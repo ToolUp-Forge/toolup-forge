@@ -14,7 +14,7 @@ ToolUp.AI.McpHost 142/245
 ToolUp.AI.SampleClientTool.Client 1/2
 ToolUp.AI.SampleClientTool.Core 4/12
 ToolUp.AI.SampleClientTool.Server 3/4
-ToolUp.AI.Server 1142/1901
+ToolUp.AI.Server 1143/1902
 ToolUp.AI.UiAwareness.Client 6/8
 ToolUp.AI.UiAwareness.Core 6/7
 ToolUp.AI.UiAwareness.Server 6/9
@@ -96,7 +96,7 @@ ToolUp.Facts.Client 51/118
 ToolUp.Facts.Core 769/1399
 ToolUp.Facts.Presentation 159/257
 ToolUp.Facts.Presentation.Server 201/364
-ToolUp.Facts.Server 1562/2434
+ToolUp.Facts.Server 1653/2686
 ToolUp.Facts.Shared 288/336
 ToolUp.FeatureFlagProviders.OpenFeature 5/9
 ToolUp.Forms.Client 4/19
@@ -139,8 +139,8 @@ ToolUp.OpenXml.Spreadsheet 45/141
 ToolUp.OpenXml.SvgRasterizer.Skia 3/3
 ToolUp.Platform.Build 596/1076
 ToolUp.Platform.Client 2217/5555
-ToolUp.Platform.Core 8338/17296
-ToolUp.Platform.Server 3113/5586
+ToolUp.Platform.Core 8339/17301
+ToolUp.Platform.Server 3117/5590
 ToolUp.Platform.Server.Audit 384/705
 ToolUp.Platform.Server.Config 396/662
 ToolUp.Platform.Server.Infra 2301/3933

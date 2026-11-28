@@ -80,6 +80,14 @@ open ToolUp.Platform.Compose
 // the certificate, which seals each calculation it admits. A deployment
 // that declares none can still assert a derived figure as a Fact first (a
 // `Computed` method naming its inputs).
+//
+// **Forecasts.** A forecast is admitted only as a DECLARED FORECAST: a
+// `fcst:` reference the server fitted by a method the deployment declared
+// (`NarrativeForecasts`), which this gate fits again from the cited series as
+// it is now. It must be stated whole — its label word, its period, its value
+// and its backtest error — so it never reads as an actual
+// (`IncompleteForecast`), and at a surface that publishes beyond the
+// conversation it must carry an interval.
 
 /// What one reference resolved to, as the pure check reads it.
 type GroundingResolution =

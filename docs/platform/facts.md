@@ -1510,9 +1510,10 @@ from composing it once:
   replacement (`StoreImplementation`), the gate's facets (`DisclosurePurposes`, `DeclassificationBudgets`,
   `DisclosureFanOut`), the table writer, the decorations over the store and the writer (`DelegateFacts`,
   `CoverageNarratives`, `DeliveryTrigger`, `ToleranceTriggers`, `TeamOutputVisibility`), the services over them
-  (`FactPublication`, `FactImport`, `CoherenceChecks`), the tools (`NarrativeCalculations`, `PipelineProfile`,
-  `SpecTools`, `Methods`, `DatasetModels`, `FactTables`), the `WithholdingSurfaces`, and the `GroundingEnvelopeSeal`
-  last, so the seal covers everything the options compose. No field has to be "inserted after" another.
+  (`FactPublication`, `FactImport`, `CoherenceChecks`), the tools (`NarrativeCalculations`, `NarrativeForecasts`,
+  `PipelineProfile`, `SpecTools`, `Methods`, `DatasetModels`, `FactTables`), the `WithholdingSurfaces`, and the
+  `GroundingEnvelopeSeal` last, so the seal covers everything the options compose. No field has to be "inserted
+  after" another.
 - **A contradiction is refused once, by name.** `FactsComposeOptions.refusals` reads the record as a whole: a
   `DeliveryTrigger` or `ToleranceTriggers` with no table writer (`FactTableWriter` or `DelegateFacts`), a malformed
   tolerance trigger or visibility declaration, a tool declared twice. `withOptions` raises the first, as a typed
