@@ -669,18 +669,21 @@ module FactsCompose =
                         signer
                         (ToolUp.Platform.Config.Background.resolveAuditLog sp))
             )
-            // Phase 985 — the narrative grounding gate rides the store knob
+            // The narrative grounding gate rides the store knob
             // too: a grounded narrative run composed anywhere finds a gate
             // whenever the fact tier is, and finds none (and refuses every
             // narrative) when it is not. Declared reference kinds are every
             // `ICitableReferenceKind` the deployment registered, and a
-            // `calc:` reference is derived again against the calculations
-            // `withNarrativeCalculations` registered (none, no kind).
+            // `calc:` reference is derived again, and a `fcst:` reference fitted
+            // again, against the calculations and forecasts the options
+            // registered (none, no kind).
             .AddSingleton<INarrativeGroundingGate>(
                 Func<IServiceProvider, INarrativeGroundingGate>(fun sp ->
-                    FactNarrativeGroundingGate.createWithCalculations
+                    FactNarrativeGroundingGate.createWithDeclarations
                         (tryService<NarrativeCalculations> sp
                          |> Option.defaultValue NarrativeCalculations.empty)
+                        (tryService<NarrativeForecasts> sp
+                         |> Option.defaultValue NarrativeForecasts.empty)
                         (sp.GetRequiredService<IFactStore>())
                         (sp.GetRequiredService<IFactDisclosureGate>())
                         (tryService<Grounding.IMetricRegistry> sp)
@@ -995,6 +998,20 @@ module FactsCompose =
             app with
                 AITools = app.AITools @ tools
           }
+
+    /// The declared forecasts: the `forecast` tool beside the fact tools, and the
+    /// grounding gate fitting every `fcst:` reference a narrative cites against
+    /// them. Empty ones change nothing.
+    let private applyNarrativeForecasts (forecasts: NarrativeForecasts) (app: ServerApp) =
+        if NarrativeForecasts.isEmpty forecasts then
+            app
+        else
+            app
+            |> declareTools (NarrativeForecasts.tools forecasts)
+            |> registerOnce
+                "NarrativeForecasts"
+                "narrative forecasts are already registered; declare them all in one NarrativeForecasts value"
+                forecasts
 
     /// The registered methods: one tool per card and `describe_method`, and the
     /// profile whose fragment (`MethodProfile.Fragment`) the system prompt serves.
@@ -1911,6 +1928,7 @@ module FactsCompose =
                 |> applyIf options.FactImport applyFactImport
                 |> applyIf options.CoherenceChecks applyCoherenceChecks
                 |> applyIf options.NarrativeCalculations applyNarrativeCalculations
+                |> applyIf options.NarrativeForecasts applyNarrativeForecasts
                 |> applyIf options.PipelineProfile applyPipelineProfile
                 |> declareTools options.SpecTools
                 |> applyIf options.Methods applyMethods

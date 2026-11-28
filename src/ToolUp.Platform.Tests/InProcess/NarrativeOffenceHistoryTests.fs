@@ -105,6 +105,9 @@ let private classifierTests =
                 SupersededReference("f-old", None), "revenue = 1,000", NarrativeOffenceClass.Superseded
                 UndisclosableReference("f-cost", "internal-only"), "cost = 900", NarrativeOffenceClass.Withheld
                 MisstatedValue("f-rev", "1,200", "1,250"), "revenue = 1,200", NarrativeOffenceClass.MisstatedValue
+                IncompleteForecast("fcst:trend", [ "label"; "period" ]),
+                "forecast = 412",
+                NarrativeOffenceClass.MisstatedValue
             ]
 
             for reason, claim, expected in table do
@@ -124,6 +127,7 @@ let private classifierTests =
                 SupersededReference("f-old", None)
                 UndisclosableReference("f-cost", "internal-only")
                 MisstatedValue("f-rev", "1,200", "1,250")
+                IncompleteForecast("fcst:trend", [ "interval" ])
             ]
 
             for reason in reasons do

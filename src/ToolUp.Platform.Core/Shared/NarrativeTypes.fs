@@ -370,6 +370,12 @@ type GroundingOffenceReason =
     | MisstatedValue of reference: string * stated: string * current: string
     /// A `<kind>:<id>` reference whose kind no deployment registered.
     | UnregisteredReferenceKind of kind: string * reference: string
+    /// A forecast stated without what must always be stated with it, so it
+    /// could read as an actual: its label word, its period, and its interval
+    /// (in a published report) or its backtest error (anywhere else).
+    /// `missing` names each absent part, in that order. A forecast stated
+    /// with the wrong value is `MisstatedValue`.
+    | IncompleteForecast of reference: string * missing: string list
 
 /// One refused claim: where it is, the text that made the claim, and why.
 type GroundingOffence = {
@@ -413,6 +419,8 @@ module GroundingOffenceReason =
             sprintf "reference '%s' is stated as '%s' but its value is '%s'" reference stated current
         | UnregisteredReferenceKind(kind, reference) ->
             sprintf "reference '%s' names kind '%s', which is not a registered citable reference kind" reference kind
+        | IncompleteForecast(reference, missing) ->
+            sprintf "forecast '%s' is stated without its %s" reference (String.concat " and " missing)
 
 module GroundingOffence =
     /// One line per offence: `location: reason — "text"`.
