@@ -118,6 +118,14 @@ let private fakeApi: IFactBrowseApi = {
 
 let private step (msg: Msg) (model: Model) = updateWith fakeApi msg model |> fst
 
+/// A remote call as a value, for comparing against the steps an update
+/// returns with `=` (a call's own equality: its method and argument).
+let private expectCall (methodName: string) (arg: 'a) : Fuaran.MVU.Step<Msg, RemoteEffect<Msg>> =
+    Fuaran.MVU.Do(
+        RemoteEffect.call methodName (fun (_: 'a) -> noCall ()) arg (fun (_: Result<obj, exn>) ->
+            Unchecked.defaultof<Msg>)
+    )
+
 /// The follow-up messages a step list asks for.
 let private dispatched (steps: Fuaran.MVU.Step<Msg, RemoteEffect<Msg>> list) : Msg list =
     steps
@@ -267,6 +275,50 @@ let private modelTests =
                 Expect.equal q.Direction TopOfRanking "top of the ranking"
                 Expect.equal q.Page 0 "first page"
             | None -> failwith "the population summary needs its first page"
+
+        testCase "choosing a day reads the detail and the open drill-down as of it, from the server"
+        <| fun _ ->
+            let opened = {
+                empty with
+                    SelectedTable = Some "prices"
+                    Detail = Loaded(detail "prices")
+                    RowQuery = Some(defaultRowQuery "prices" "elasticity")
+                    Rows = Loaded emptyRowPage
+            }
+
+            let day = DateTime(2026, 9, 1, 0, 0, 0, DateTimeKind.Utc)
+            let model, steps = updateWith fakeApi (ChooseDay(Some day)) opened
+
+            Expect.equal model.Day (Some day) "the day is held"
+            Expect.equal model.Detail Loading "the detail is read again"
+            Expect.equal (model.RowQuery |> Option.bind _.AsOfDay) (Some day) "the drill-down moves to the day"
+
+            Expect.isTrue
+                (steps = [
+                    expectCall "IFactBrowseApi.GetTableAsOf" ("prices", day)
+                    expectCall "IFactBrowseApi.QueryRows" {
+                        defaultRowQuery "prices" "elasticity" with
+                            AsOfDay = Some day
+                    }
+                ])
+                "two server reads, the slice never asked"
+
+        testCase "clearing the day reads the current run again, and opening another table drops the day"
+        <| fun _ ->
+            let day = DateTime(2026, 9, 1, 0, 0, 0, DateTimeKind.Utc)
+
+            let onDay = {
+                empty with
+                    SelectedTable = Some "prices"
+                    Day = Some day
+                    Detail = Loaded(detail "prices")
+            }
+
+            let model, steps = updateWith fakeApi (ChooseDay None) onDay
+            Expect.isNone model.Day "the current run"
+            Expect.isTrue (steps = [ expectCall "IFactBrowseApi.GetTable" "prices" ]) "the current detail"
+
+            Expect.isNone (step (OpenTable "costs") onDay).Day "another table opens on its current run"
 
         testCase "a subject prefix is typed as a path"
         <| fun _ ->
@@ -452,6 +504,25 @@ let private openedModel = {
         Runs = Loaded(noRuns "prices")
 }
 
+/// A listed table carrying a description.
+let private described (tableId: string) (description: string) : FactTableListing = {
+    listing tableId [ "sales" ] with
+        Description = Some description
+}
+
+let private firstRunDay = DateTime(2026, 9, 1, 0, 0, 0, DateTimeKind.Utc)
+let private secondRunDay = DateTime(2026, 9, 3, 0, 0, 0, DateTimeKind.Utc)
+
+/// The opened table with runs on two days.
+let private dayModel = {
+    openedModel with
+        Detail =
+            Loaded {
+                detail "prices" with
+                    RunDays = [ secondRunDay; firstRunDay ]
+            }
+}
+
 /// The table select's `set` affordance, as the reference derivation reads it
 /// off the tree.
 let private tableSet (tree: Fuaran.UI.Types.Node<Msg>) =
@@ -574,6 +645,100 @@ let private selectTests =
                     ((affordances |> List.find (fun a -> a.Id = id)).Resolve SlotValue.NoValue)
                     "a read sends no message"
             | other -> failwith $"the read did not resolve: {other}"
+
+        testCase "an instruction using a table's listed description opens it by its canonical id"
+        <| fun _ ->
+            let tree =
+                FactBrowseView.Trees.tables {
+                    empty with
+                        Tables = Loaded [ described "daily_trade" "Daily sales."; listing "costs" [ "margin" ] ]
+                }
+
+            for instruction in
+                [
+                    "open the daily sales table"
+                    "Show the daily sales table."
+                    "open daily sales"
+                ] do
+                Expect.equal
+                    (resolvedMessage instruction tree)
+                    (Some(OpenTable "daily_trade"))
+                    $"'{instruction}' sends OpenTable with the canonical id"
+
+        testCase "a table the listing carries no description for offers no alias"
+        <| fun _ ->
+            // The listing leaves a description off when the caller may not
+            // read it, so the select has nothing to offer for that table.
+            let tree =
+                FactBrowseView.Trees.tables {
+                    empty with
+                        Tables = Loaded [ listing "daily_trade" [ "sales" ]; listing "costs" [ "margin" ] ]
+                }
+
+            Expect.isNone (resolvedMessage "open the daily sales table" tree) "no alias, so nothing resolves"
+
+        testCase "two tables with the same description resolve to neither"
+        <| fun _ ->
+            let tree =
+                FactBrowseView.Trees.tables {
+                    empty with
+                        Tables =
+                            Loaded [
+                                described "daily_trade" "Daily sales"
+                                described "daily_retail" "daily sales."
+                            ]
+                }
+
+            Expect.isNone (resolvedMessage "open the daily sales table" tree) "an alias two tables share names neither"
+
+            Expect.equal
+                (resolvedMessage "open daily_retail" tree)
+                (Some(OpenTable "daily_retail"))
+                "each table still opens by its id"
+
+        testCase "the Table page names the day select, with one option per day the table has a run on"
+        <| fun _ ->
+            let tree = FactBrowseView.Trees.table dayModel noop
+
+            let set =
+                Operability.derive None tree
+                |> List.tryFind (fun a -> a.Id = "day:set")
+                |> Option.defaultWith (fun () -> failwith "the Table page has no day select")
+
+            match set.Slot with
+            | Some(Slot.Enumeration options) ->
+                Expect.equal (options |> List.map _.Value) [ "2026-09-03"; "2026-09-01" ] "the run days, newest first"
+            | other -> failwith $"the day select's slot is not the run days: {other}"
+
+        testCase
+            "choosing a day sends ChooseDay, an unknown day resolves to nothing, and clearing returns to the current run"
+        <| fun _ ->
+            let tree = FactBrowseView.Trees.table dayModel noop
+
+            for instruction in
+                [
+                    "set day to 2026-09-01"
+                    "as of 2026-09-01"
+                    "show the table as of 2026-09-01"
+                ] do
+                Expect.equal
+                    (resolvedMessage instruction tree)
+                    (Some(ChooseDay(Some firstRunDay)))
+                    $"'{instruction}' chooses the day"
+
+            Expect.isNone (resolvedMessage "set day to 2026-09-02" tree) "a day with no run is not an option"
+
+            Expect.equal
+                (resolvedMessage "clear day" tree)
+                (Some(ChooseDay None))
+                "clearing the day returns to the current run"
+
+        testCase "a table with no run day has no day select"
+        <| fun _ ->
+            Expect.isFalse
+                (Operability.derive None (FactBrowseView.Trees.table openedModel noop)
+                 |> List.exists (fun a -> a.Node = "day"))
+                "nothing to choose from"
 
         testCase "with no table listed there is no select to set"
         <| fun _ ->
@@ -827,6 +992,16 @@ let private ranks (p: FactRowPage) =
 
 let private sliceTests =
     testList "Phase 1127 — the view slice, refined locally" [
+        testCase "a held slice never answers a request read as of a day"
+        <| fun _ ->
+            let request = {
+                defaultRowQuery "t" "revenue" with
+                    AsOfDay = Some(DateTime(2026, 9, 1, 0, 0, 0, DateTimeKind.Utc))
+            }
+
+            Expect.isFalse (FactBrowseSlice.coversRows fixtureSlice request) "a slice holds current heads"
+            Expect.isTrue (FactBrowseSlice.coversRows fixtureSlice (defaultRowQuery "t" "revenue")) "the control"
+
         testCase "a page keeps a withheld head's rank, so no row is promoted"
         <| fun _ ->
             let top = page TopOfRanking [] 0 2
