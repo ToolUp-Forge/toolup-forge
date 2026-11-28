@@ -643,17 +643,35 @@ job whose change names a move records `tolerance`, and every other job records `
 always has (Phase 1045; until then a cron job's runs also recorded `data-arrival`).
 
 **Scheduled report.** Register a producer over the run; the narrative fills a template placeholder
-as a `NarrativeValue`, so the render goes through the ordinary pipeline and its export door. A
-refused narrative is the producer's `Error`, recorded on the subscription's last-run outcome. A narrative
-published with claims withheld is a success with a warning: the producer reports it through
-`ReportProducerWarning`, and the subscription's job row reads `Succeeded` with the warning beside it,
-exactly as the narrative's own job does (Phase 1181). Any producer may report one the same way; one
-that reports none is unchanged.
+as a `NarrativeValue`, so the render goes through the ordinary pipeline and its export door. There are
+two producers, and the choice is whether the subscription runs the model.
+
+- **`GroundedNarrativeProducer.fromLatest` — the narrative the run last published.** Choose it whenever
+  the narrative already runs on a trigger of its own (data arrival, a cadence, a tolerance). It reads the
+  newest narrative carrying the run's tag (`GroundedNarrativeDefinition.withTags`) from the narrative
+  store, in the subscription job's resolved scope, and makes no model call and publishes nothing: the
+  report is the narrative its readers already see, and its cost does not grow with its schedule. Its
+  edition is the narrative's id, so a tick with nothing published since the subscription last delivered is
+  skipped and sends nothing, and a new publication is sent once (see
+  [reporting.md](reporting.md#scheduled-reports)). Nothing published yet is a skip, not an error; a job
+  running under the anonymous scope is refused.
+- **`GroundedNarrativeProducer.create` — a fresh run on every tick.** Each tick runs the model under the
+  job's scope and publishes a new version, recorded with the trigger `report-subscription`. Choose it only
+  when the subscription is what should produce the narrative; beside a narrative that runs on its own
+  trigger it pays twice and replaces the version readers saw. A refused narrative is the producer's
+  `Error`, recorded on the subscription's last-run outcome.
+
+Either way a narrative published with claims withheld is a success with a warning: the producer reports
+it through `ReportProducerWarning`, and the subscription's job row reads `Succeeded` with the warning
+beside it, exactly as the narrative's own job does. `fromLatest` recognises such a narrative by the
+withheld-claims note it was published with (`GroundedRepairSummary.WithheldSectionId`). Any producer may
+report a warning the same way; one that reports none is unchanged.
 
 ```fsharp skip=fragment
-GroundedNarrativeProducer.create
+GroundedNarrativeProducer.fromLatest
     "daily-trading-summary" "Daily trading summary"
-    run "daily-trading-summary" "trading-summary-template" "body"
+    narratives "daily-trading-summary" "trading-summary-template" "body"
+|> ReportProducer.withReadAt "/insights/latest"
 |> producers.Register
 ```
 

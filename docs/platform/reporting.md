@@ -332,6 +332,37 @@ as the chart's own container. A chart that is not mounted — not yet
 rendered, already unmounted, or an id that matches nothing — comes back as
 `Error` carrying a sentence fit to show a user. Nothing on this path throws.
 
+## Scheduled reports
+
+A report subscription renders a registered **report producer** on a cron schedule and emails its
+recipients a pointer to the stored run (`ReportingCompose.withReportSubscriptions`). The email carries no
+attachment: the artefact is a versioned object behind the scope's own read path.
+
+**Nothing new, nothing sent.** A producer may report the **edition** of what it resolved
+(`ReportProducerRun.edition`): a value that is the same whenever the content is the same. The job records
+each delivered run's edition in the artefact's metadata, and a run whose edition is the one the
+subscription last delivered is **skipped**: nothing is rendered, persisted or sent, the subscription's last
+run reads `RunSkipped` with the reason and the edition it last delivered, and the job row reads
+`Succeeded` with `skipped: <reason>` beside it. A producer with nothing to deliver at all says so with
+`ReportProducerRun.skip`, to the same effect. A skip is never retried and announces nothing. A failed run
+records no edition, so the run after a failure delivers whatever the producer resolves. A producer that
+reports no edition is delivered on every run.
+
+**Where to read it.** A producer may name the page its report is read at, as a path
+(`ReportProducer.withReadAt "/insights/latest"`, or `ReportProducerRun.readAt` inside its resolve). The
+email then carries `ReportSubscriptionJobDeps.PublicBaseUrl` (the deployment's `ServerConfig.PublicBaseUrl`)
+followed by that path. With no base URL, or no path, the email is unchanged. A whole URL named as the path is
+not linked, and the run row's warning says so.
+
+**A delivery that reached nobody is visible.** A recipient with no address at the scope is skipped; when no
+recipient has one, the run fails terminally, naming that. When the notification sink skips every recipient
+(team preferences, vendor-side dedup) the run succeeds, and its row carries a warning naming the count.
+
+A grounded narrative as a report has two producers, and
+[grounded-narratives.md](grounded-narratives.md#the-triggers) says which to choose:
+`GroundedNarrativeProducer.fromLatest` delivers the narrative the run last published, once per
+publication, with no model call; `GroundedNarrativeProducer.create` runs the model on every tick.
+
 ## See also
 
 - [facts.md](facts.md) — the fact store, disclosure classes, and the

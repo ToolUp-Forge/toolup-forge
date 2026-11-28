@@ -1419,6 +1419,12 @@ A **report producer**: what fills a report. The node's `id` is the producer's ke
 `template` is the `id` of the `reportTemplate` it renders into, and `placeholder` the `key` of the one
 placeholder of that template the narrative fills (§P4.46, §P4.47).
 
+The value is the narrative the run last **published**, read where its readers read it: a host does not run
+the narrative to produce a report. Each publication is delivered once. When nothing has been published since
+a subscription over the producer last delivered, or nothing has been published at all, the host delivers
+nothing for that occurrence and records that it skipped and why; a skip is not a failure, so it is neither
+retried nor announced.
+
 ### §P3.13 `subscriptionPrincipal`
 
 | Member | Type | Presence |
