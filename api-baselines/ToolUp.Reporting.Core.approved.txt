@@ -345,6 +345,7 @@ ToolUp.Reporting.SubscriptionErrorModule.toMessage(ToolUp.Reporting.Subscription
 ToolUp.Reporting.SubscriptionRunOutcome (class)
 ToolUp.Reporting.SubscriptionRunOutcome.IsNeverRun : System.Boolean { get }
 ToolUp.Reporting.SubscriptionRunOutcome.IsRunFailed : System.Boolean { get }
+ToolUp.Reporting.SubscriptionRunOutcome.IsRunSkipped : System.Boolean { get }
 ToolUp.Reporting.SubscriptionRunOutcome.IsRunSucceeded : System.Boolean { get }
 ToolUp.Reporting.SubscriptionRunOutcome.NeverRun : ToolUp.Reporting.SubscriptionRunOutcome { get }
 ToolUp.Reporting.SubscriptionRunOutcome.Tag : System.Int32 { get }
@@ -352,6 +353,10 @@ ToolUp.Reporting.SubscriptionRunOutcome+RunFailed (class)
 ToolUp.Reporting.SubscriptionRunOutcome+RunFailed.at : System.DateTimeOffset { get }
 ToolUp.Reporting.SubscriptionRunOutcome+RunFailed.reason : System.String { get }
 ToolUp.Reporting.SubscriptionRunOutcome+RunFailed.terminal : System.Boolean { get }
+ToolUp.Reporting.SubscriptionRunOutcome+RunSkipped (class)
+ToolUp.Reporting.SubscriptionRunOutcome+RunSkipped.at : System.DateTimeOffset { get }
+ToolUp.Reporting.SubscriptionRunOutcome+RunSkipped.lastDelivered : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
+ToolUp.Reporting.SubscriptionRunOutcome+RunSkipped.reason : System.String { get }
 ToolUp.Reporting.SubscriptionRunOutcome+RunSucceeded (class)
 ToolUp.Reporting.SubscriptionRunOutcome+RunSucceeded.at : System.DateTimeOffset { get }
 ToolUp.Reporting.SubscriptionRunOutcome+RunSucceeded.dataObjectKey : System.String { get }
@@ -360,6 +365,7 @@ ToolUp.Reporting.SubscriptionRunOutcome+RunSucceeded.version : System.Int32 { ge
 ToolUp.Reporting.SubscriptionRunOutcome+Tags (class)
 ToolUp.Reporting.SubscriptionRunOutcome+Tags.NeverRun : System.Int32 (literal)
 ToolUp.Reporting.SubscriptionRunOutcome+Tags.RunFailed : System.Int32 (literal)
+ToolUp.Reporting.SubscriptionRunOutcome+Tags.RunSkipped : System.Int32 (literal)
 ToolUp.Reporting.SubscriptionRunOutcome+Tags.RunSucceeded : System.Int32 (literal)
 ToolUp.Reporting.TemplateFormat (class)
 ToolUp.Reporting.TemplateFormat.Docx : ToolUp.Reporting.TemplateFormat { get }

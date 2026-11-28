@@ -2950,6 +2950,7 @@ ToolUp.Platform.Compose.GroundedRepairSummary..ctor(System.Int32, Microsoft.FSha
 ToolUp.Platform.Compose.GroundedRepairSummary.Rounds : System.Int32 { get }
 ToolUp.Platform.Compose.GroundedRepairSummary.Withheld : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Narrative.GroundingOffence] { get }
 ToolUp.Platform.Compose.GroundedRepairSummaryModule (class)
+ToolUp.Platform.Compose.GroundedRepairSummaryModule.WithheldSectionId : System.String (literal)
 ToolUp.Platform.Compose.GroundedRepairSummaryModule.complete(System.Int32) : ToolUp.Platform.Compose.GroundedRepairSummary
 ToolUp.Platform.Compose.GroundedRepairSummaryModule.isComplete(ToolUp.Platform.Compose.GroundedRepairSummary) : System.Boolean
 ToolUp.Platform.Compose.GroundedRepairSummaryModule.warning(ToolUp.Platform.Compose.GroundedRepairSummary) : System.String
