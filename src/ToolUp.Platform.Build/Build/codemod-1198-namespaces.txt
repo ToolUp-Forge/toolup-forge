@@ -1013,6 +1013,7 @@ type ToolUp.Platform DatasetVersionRef ToolUp.Platform.Infra
 type ToolUp.Platform DeadTopic ToolUp.Platform.Compose
 type ToolUp.Platform DeclaredDataSource ToolUp.Platform.Infra
 type ToolUp.Platform DeclaredDataSources ToolUp.Platform.Infra
+type ToolUp.Platform DeclaredForecast ToolUp.Platform.Compose
 type ToolUp.Platform DeclaredPrincipalResolver ToolUp.Platform.Jobs
 type ToolUp.Platform DeclaredRouteEffects ToolUp.Platform.Compose
 type ToolUp.Platform DeclaredRouteRecord ToolUp.Platform.Compose
