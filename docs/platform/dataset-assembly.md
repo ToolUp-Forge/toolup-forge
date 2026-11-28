@@ -61,3 +61,26 @@ This keeps assembly:
 - **auditable** — the whole recipe is data recorded on the output;
 - **portable** — any executor implementation honours the same spec, because the
   spec carries no code.
+
+## Fact-slice vintages
+
+A dataset version can also be minted from facts. A **fact-slice vintage** (`FactSliceVintage` in
+`ToolUp.Facts`) reads one metric over one subject branch and one period range from `IFactStore`, at an
+as-of rule (`Current`, a fixed instant, or the close of a UTC day), judges every fact through the
+disclosure gate at the export door for the principal the read runs as, and writes the held facts as a
+columnar version: `fact_id`, `subject` (the panel unit), `period_from` (the panel period), `period_to`,
+`value` (an exact decimal, the target) and `method`. Transaction time is not a column, so two clones
+holding the same facts write the same bytes.
+
+- **Identity.** The vintage's address is a digest over the slice spec, the as-of rule, the sorted held
+  fact ids and the withheld record. When the latest version of the bound dataset carries the same
+  address, materialising returns it and writes nothing. This is stronger than a re-vintage replay above,
+  which always mints a new version over a shared content blob.
+- **Change.** A new fact is named `added`; a fact whose lineage (subject, metric, period, method) is now
+  held at a different fact is named `revised`, as `old>new`.
+- **Disclosure.** A withheld fact is absent, never interpolated. The version records the withheld count
+  and policies, never the id or value, and is labelled `fact-slice:partial`. A `Restricted` fact the gate
+  admitted labels the version `fact-disclosure:restricted:<policy>`, and the label policy above applies.
+- **Trigger.** `FactsComposeOptions.FactSliceVintages` registers the `_facts.slice-vintage` job, and,
+  where a table writer is composed, enqueues it when a table carrying the slice's metric commits. The
+  migration page is [`docs/migrations/1226-fact-slice-vintages.md`](../migrations/1226-fact-slice-vintages.md).
