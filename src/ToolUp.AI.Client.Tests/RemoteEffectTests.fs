@@ -107,6 +107,7 @@ let private noCall () : Async<'T> = async { return failwith "not called in this 
 let private fakeApi: IFactBrowseApi = {
     ListTables = fun () -> noCall ()
     GetTable = fun _ -> noCall ()
+    GetTableAsOf = fun _ -> noCall ()
     ListRuns = fun _ -> noCall ()
     GetRunMovers = fun _ -> noCall ()
     QueryRows = fun _ -> noCall ()

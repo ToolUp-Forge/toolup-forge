@@ -236,6 +236,17 @@ module FactBrowseHandler =
                 None
         | _ -> None
 
+    /// The description the browse serves for `table`, on the detail and
+    /// (within its bound) the listing alike: `FactBrowseApi.describedFor`
+    /// over the declared description and the columns' classifications.
+    let private described (deps: FactBrowseDeps) (table: FactTableDefinition) : string option =
+        FactBrowseApi.describedFor
+            (FactTableRegistry.tryDescription deps.Tables table.Id
+             |> Option.map _.Description)
+            (table.Columns
+             |> List.map (fun column ->
+                 FactTableDefinition.columnDisclosure table column = FactTableDisclosure.Surfaceable))
+
     let private listing
         (deps: FactBrowseDeps)
         (scope: ResolvedScope)
@@ -259,6 +270,7 @@ module FactBrowseHandler =
                 LatestRunOutcome = None
                 LatestRunReason = None
                 RunStamp = None
+                Description = FactBrowseApi.listingDescription (described deps table)
             }
 
             match deps.Writer with
@@ -428,7 +440,8 @@ module FactBrowseHandler =
     }
 
     /// A table's detail beside the listing row `listTables` read for it: the
-    /// declaration and its description, with no further read. Public so the
+    /// declaration and its description, with no further read, so its
+    /// `RunDays` are empty (the run history is not read). Public so the
     /// table listing tool (`FactTablesTool`) projects the rows `listTables`
     /// answered rather than reading each table's standing a second time.
     let detailOf (deps: FactBrowseDeps) (table: FactTableDefinition) (row: FactTableListing) : FactTableDetail =
@@ -452,10 +465,109 @@ module FactBrowseHandler =
             SchemaVersion = table.SchemaVersion
             RefreshCadenceSeconds = int64 table.RefreshCadence.TotalSeconds
             Requirement = sprintf "%A" table.Requirement
-            Description = description |> Option.map _.Description
+            Description = described deps table
+            RunDays = []
+            AsOfDay = None
         }
 
-    /// One table's declaration and standing.
+    /// A table's runs as the writer keeps them. `Ok []` with no writer
+    /// composed.
+    let private runsOf
+        (deps: FactBrowseDeps)
+        (scope: ResolvedScope)
+        (tableId: string)
+        : Async<Result<FactTableRunRecord list, string>> =
+        async {
+            match deps.Writer with
+            | None -> return Ok []
+            | Some writer ->
+                match! writer.Runs(scope, tableId) with
+                | Error e -> return Error(FactTableWriteError.describe e)
+                | Ok runs -> return Ok runs
+        }
+
+    let private committedOf (run: FactTableRunRecord) : FactTableCommit option =
+        match run.Status with
+        | FactTableRunStatus.Committed c -> Some c
+        | _ -> None
+
+    /// The UTC days a run of `table` committed on, newest first. None for a
+    /// `Replace` table, which keeps only its latest run.
+    let private runDaysOf (table: FactTableDefinition) (runs: FactTableRunRecord list) : DateTime list =
+        match table.HistoryMode with
+        | FactTableHistoryMode.Replace -> []
+        | _ ->
+            runs
+            |> List.choose committedOf
+            |> List.map (fun c -> FactBrowseApi.dayOf c.Watermark.CommittedAt)
+            |> List.distinct
+            |> List.sortDescending
+
+    /// The refusal of an as-of read, or `None` when `table` can be read as of
+    /// `day`. A `Replace` table keeps only its latest run, and a day with no
+    /// committed run has nothing to answer; either is refused, never
+    /// answered with the current run.
+    let private asOfRefusal (table: FactTableDefinition) (runDays: DateTime list) (day: DateTime) : string option =
+        match table.HistoryMode with
+        | FactTableHistoryMode.Replace ->
+            Some(
+                sprintf
+                    "Table '%s' keeps only its latest run (history mode Replace), so it cannot be read as of %s."
+                    table.Id
+                    (FactBrowseApi.dayText day)
+            )
+        | _ when not (List.contains (FactBrowseApi.dayOf day) runDays) ->
+            Some(
+                sprintf
+                    "Table '%s' has no committed run on %s, so it cannot be read as of that day."
+                    table.Id
+                    (FactBrowseApi.dayText day)
+            )
+        | _ -> None
+
+    /// A listing row's standing as it stood at `at`: the last run committed
+    /// by then, freshness against the cadence at `at`, and the outcome of
+    /// the last run opened by then.
+    let private standingAt
+        (table: FactTableDefinition)
+        (runs: FactTableRunRecord list)
+        (at: DateTime)
+        (row: FactTableListing)
+        : FactTableListing =
+        let lastCommit =
+            runs
+            |> List.choose committedOf
+            |> List.filter (fun c -> c.Watermark.CommittedAt <= at)
+            |> List.sortBy _.Watermark.Sequence
+            |> List.tryLast
+
+        let latest =
+            runs
+            |> List.filter (fun r -> r.OpenedAt <= at)
+            |> List.sortBy _.OpenedAt
+            |> List.tryLast
+
+        let freshness, overdue =
+            FactTableFreshness.derive table.RefreshCadence at (lastCommit |> Option.map _.Watermark.CommittedAt)
+            |> freshnessLabel
+
+        let outcome =
+            latest
+            |> Option.map (fun run -> outcomeLabel (FactTableRun.outcome table at run))
+
+        {
+            row with
+                RowCount = lastCommit |> Option.map _.RowCount
+                LastRefreshedAt = lastCommit |> Option.map _.Watermark.CommittedAt
+                RunStamp = lastCommit |> Option.map (fun c -> FactTableWatermark.render c.Watermark)
+                Freshness = freshness
+                OverdueBySeconds = overdue
+                LatestRunOutcome = outcome |> Option.map fst
+                LatestRunReason = outcome |> Option.bind snd
+        }
+
+    /// One table's declaration and standing, with the days it can be read
+    /// as of.
     let getTable
         (deps: FactBrowseDeps)
         (scope: ResolvedScope)
@@ -466,7 +578,45 @@ module FactBrowseHandler =
             | Error e -> return Error e
             | Ok table ->
                 let! row = listing deps scope table
-                return Ok(detailOf deps table row)
+
+                match! runsOf deps scope tableId with
+                | Error e -> return Error e
+                | Ok runs ->
+                    return
+                        Ok {
+                            detailOf deps table row with
+                                RunDays = runDaysOf table runs
+                        }
+        }
+
+    /// One table's declaration and its standing at the close of a UTC day
+    /// the table has a committed run on. Any other day is refused.
+    let getTableAsOf
+        (deps: FactBrowseDeps)
+        (scope: ResolvedScope)
+        (tableId: string, day: DateTime)
+        : Async<Result<FactTableDetail, string>> =
+        async {
+            match declared deps tableId with
+            | Error e -> return Error e
+            | Ok table ->
+                match! runsOf deps scope tableId with
+                | Error e -> return Error e
+                | Ok runs ->
+                    let runDays = runDaysOf table runs
+
+                    match asOfRefusal table runDays day with
+                    | Some refusal -> return Error refusal
+                    | None ->
+                        let! row = listing deps scope table
+                        let at = FactBrowseApi.closeOfDay day
+
+                        return
+                            Ok {
+                                detailOf deps table (standingAt table runs at row) with
+                                    RunDays = runDays
+                                    AsOfDay = Some(FactBrowseApi.dayOf day)
+                            }
         }
 
     /// One page of a table's run history, most recently opened first.
@@ -664,8 +814,120 @@ module FactBrowseHandler =
                         | _ -> return Error(sprintf "Run '%s' did not commit, so it has no movers." runId)
         }
 
+    /// One page of a drill-down of `table`, read at `asOf` (`None`: the
+    /// current heads).
+    let private rankedPage
+        (deps: FactBrowseDeps)
+        (scope: ResolvedScope)
+        (principal: string)
+        (table: FactTableDefinition)
+        (request: FactRowQuery)
+        (asOf: DateTime option)
+        : Async<Result<FactRowPage, string>> =
+        async {
+            let size = FactBrowseApi.clampPageSize request.PageSize
+            let index = FactBrowseApi.clampPage request.Page
+            let windowStart = index * size
+            let windowEnd = windowStart + size
+            let ceiling = PopulationQuery.MaxTopK
+
+            let level =
+                deps.Registry
+                |> Option.bind (fun r -> r.TryGetSubject table.Hierarchy)
+                |> Option.bind (fun subject -> FactTableDefinition.levelDepth subject table.Level)
+
+            let query: PopulationQuery = {
+                Metric = MetricRef request.Metric
+                Hierarchy = table.Hierarchy
+                Level = level
+                PathPrefix =
+                    if List.isEmpty request.SubjectPrefix then
+                        None
+                    else
+                        Some request.SubjectPrefix
+                PathAnyOf = None
+                PathExclude = None
+                PeriodOverlaps = None
+                Threshold = None
+                Ordering =
+                    match request.Direction with
+                    | TopOfRanking -> Descending
+                    | BottomOfRanking -> Ascending
+                TopK = max 1 (min windowEnd ceiling)
+                AsOf = asOf
+                Methods = OneMethod(tableMethod table)
+            }
+
+            match! deps.Store.QueryPopulation(scope, query) with
+            | Error refusal -> return Error(FactStoreError.describe refusal)
+            | Ok result ->
+                // One gate call over the whole ranking up to the
+                // window's end — the tool's own call for this top-k —
+                // so the magnitude suppression below is the tool's.
+                let! verdictFor = judge deps scope principal result.Ranked
+                let disclosure = PopulationDisclosure.fold verdictFor result.Ranked
+                // An as-of page is one day's view: its freshness is read
+                // at the close of that day.
+                let now = asOf |> Option.defaultWith (fun () -> deps.Clock().ToUniversalTime())
+
+                let inWindow (rank: int) = rank > windowStart && rank <= windowEnd
+
+                let rows =
+                    disclosure.Disclosable
+                    |> List.filter (fst >> inWindow)
+                    |> List.map (fun (rank, fact) -> rowOf deps now rank fact)
+
+                let withheld =
+                    result.Ranked
+                    |> List.mapi (fun i fact -> i + 1, fact)
+                    |> List.filter (fst >> inWindow)
+                    |> List.choose (fun (_, fact) ->
+                        match verdictFor fact.FactId with
+                        | FactDisclosable -> None
+                        | FactNotDisclosable policy -> Some policy)
+
+                let stats = PopulationDisclosure.disclosedStats disclosure result.Stats
+                let render = renderOf deps request.Metric
+                let renderStat = Option.map (DecimalText.ofDecimal >> Scalar >> render)
+
+                return
+                    Ok {
+                        TableId = table.Id
+                        Metric = request.Metric
+                        Direction = request.Direction
+                        SubjectPrefix = request.SubjectPrefix
+                        Page = index
+                        PageSize = size
+                        MaxPageSize = FactBrowseApi.MaxPageSize
+                        RankCeiling = ceiling
+                        Rows = rows
+                        WithheldCount = List.length withheld
+                        Withheld = withheldCounts withheld
+                        HasMore = result.Truncated && windowEnd < ceiling
+                        ReachedRankCeiling = result.Truncated && windowEnd >= ceiling
+                        Population = {
+                            SubjectCount = stats.SubjectCount
+                            FactCount = stats.FactCount
+                            ComparableCount = stats.ComparableCount
+                            NonComparableCount = stats.NonComparableCount
+                            PeriodFrom = stats.PeriodFrom
+                            PeriodTo = stats.PeriodTo
+                            FreshCount = stats.Freshness.FreshCount
+                            StaleCount = stats.Freshness.StaleCount
+                            Methods =
+                                stats.MethodMix
+                                |> List.map (fun (identity, count) -> { Method = identity; FactCount = count })
+                            Minimum = renderStat stats.Minimum
+                            Maximum = renderStat stats.Maximum
+                            Mean = renderStat stats.Mean
+                            ValueStatisticsWithheld = PopulationDisclosure.valuesWithheld disclosure
+                        }
+                    }
+        }
+
     /// One page of a drill-down — see the file header for why this is the
-    /// population tool's read.
+    /// population tool's read. A page read as of a day ranks the heads as
+    /// they stood at the close of that day.
     let queryRows
         (deps: FactBrowseDeps)
         (scope: ResolvedScope)
@@ -678,102 +940,16 @@ module FactBrowseHandler =
             | Ok table when not (List.contains request.Metric (FactTableDefinition.metrics table)) ->
                 return Error(sprintf "Table '%s' has no metric column '%s'." table.Id request.Metric)
             | Ok table ->
-                let size = FactBrowseApi.clampPageSize request.PageSize
-                let index = FactBrowseApi.clampPage request.Page
-                let windowStart = index * size
-                let windowEnd = windowStart + size
-                let ceiling = PopulationQuery.MaxTopK
-
-                let level =
-                    deps.Registry
-                    |> Option.bind (fun r -> r.TryGetSubject table.Hierarchy)
-                    |> Option.bind (fun subject -> FactTableDefinition.levelDepth subject table.Level)
-
-                let query: PopulationQuery = {
-                    Metric = MetricRef request.Metric
-                    Hierarchy = table.Hierarchy
-                    Level = level
-                    PathPrefix =
-                        if List.isEmpty request.SubjectPrefix then
-                            None
-                        else
-                            Some request.SubjectPrefix
-                    PathAnyOf = None
-                    PathExclude = None
-                    PeriodOverlaps = None
-                    Threshold = None
-                    Ordering =
-                        match request.Direction with
-                        | TopOfRanking -> Descending
-                        | BottomOfRanking -> Ascending
-                    TopK = max 1 (min windowEnd ceiling)
-                    AsOf = None
-                    Methods = OneMethod(tableMethod table)
-                }
-
-                match! deps.Store.QueryPopulation(scope, query) with
-                | Error refusal -> return Error(FactStoreError.describe refusal)
-                | Ok result ->
-                    // One gate call over the whole ranking up to the
-                    // window's end — the tool's own call for this top-k —
-                    // so the magnitude suppression below is the tool's.
-                    let! verdictFor = judge deps scope principal result.Ranked
-                    let disclosure = PopulationDisclosure.fold verdictFor result.Ranked
-                    let now = deps.Clock().ToUniversalTime()
-
-                    let inWindow (rank: int) = rank > windowStart && rank <= windowEnd
-
-                    let rows =
-                        disclosure.Disclosable
-                        |> List.filter (fst >> inWindow)
-                        |> List.map (fun (rank, fact) -> rowOf deps now rank fact)
-
-                    let withheld =
-                        result.Ranked
-                        |> List.mapi (fun i fact -> i + 1, fact)
-                        |> List.filter (fst >> inWindow)
-                        |> List.choose (fun (_, fact) ->
-                            match verdictFor fact.FactId with
-                            | FactDisclosable -> None
-                            | FactNotDisclosable policy -> Some policy)
-
-                    let stats = PopulationDisclosure.disclosedStats disclosure result.Stats
-                    let render = renderOf deps request.Metric
-                    let renderStat = Option.map (DecimalText.ofDecimal >> Scalar >> render)
-
-                    return
-                        Ok {
-                            TableId = table.Id
-                            Metric = request.Metric
-                            Direction = request.Direction
-                            SubjectPrefix = request.SubjectPrefix
-                            Page = index
-                            PageSize = size
-                            MaxPageSize = FactBrowseApi.MaxPageSize
-                            RankCeiling = ceiling
-                            Rows = rows
-                            WithheldCount = List.length withheld
-                            Withheld = withheldCounts withheld
-                            HasMore = result.Truncated && windowEnd < ceiling
-                            ReachedRankCeiling = result.Truncated && windowEnd >= ceiling
-                            Population = {
-                                SubjectCount = stats.SubjectCount
-                                FactCount = stats.FactCount
-                                ComparableCount = stats.ComparableCount
-                                NonComparableCount = stats.NonComparableCount
-                                PeriodFrom = stats.PeriodFrom
-                                PeriodTo = stats.PeriodTo
-                                FreshCount = stats.Freshness.FreshCount
-                                StaleCount = stats.Freshness.StaleCount
-                                Methods =
-                                    stats.MethodMix
-                                    |> List.map (fun (identity, count) -> { Method = identity; FactCount = count })
-                                Minimum = renderStat stats.Minimum
-                                Maximum = renderStat stats.Maximum
-                                Mean = renderStat stats.Mean
-                                ValueStatisticsWithheld = PopulationDisclosure.valuesWithheld disclosure
-                            }
-                        }
+                match request.AsOfDay with
+                | None -> return! rankedPage deps scope principal table request None
+                | Some day ->
+                    match! runsOf deps scope table.Id with
+                    | Error e -> return Error e
+                    | Ok runs ->
+                        match asOfRefusal table (runDaysOf table runs) day with
+                        | Some refusal -> return Error refusal
+                        | None ->
+                            return! rankedPage deps scope principal table request (Some(FactBrowseApi.closeOfDay day))
         }
 
     /// One fact by id and its supersession chain, each step gated. A fact
@@ -1252,6 +1428,7 @@ module FactBrowseHandler =
     let api (deps: FactBrowseDeps) (scope: ResolvedScope) (principal: string) : IFactBrowseApi = {
         ListTables = fun () -> listTables deps scope
         GetTable = getTable deps scope
+        GetTableAsOf = getTableAsOf deps scope
         ListRuns = listRuns deps scope
         GetRunMovers = getRunMovers deps scope principal
         QueryRows = queryRows deps scope principal
@@ -1278,6 +1455,7 @@ module FactBrowseHandler =
         {
             ListTables = fun () -> refusal ()
             GetTable = fun _ -> refusal ()
+            GetTableAsOf = fun _ -> refusal ()
             ListRuns = fun _ -> refusal ()
             GetRunMovers = fun _ -> refusal ()
             QueryRows = fun _ -> refusal ()

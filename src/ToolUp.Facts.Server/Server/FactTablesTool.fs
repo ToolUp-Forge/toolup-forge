@@ -256,6 +256,7 @@ module FactTablesTool =
                     SubjectPrefix = []
                     Page = 0
                     PageSize = CoverageTool.DisclosureProbeK
+                    AsOfDay = None
                 }
 
             match page with
@@ -320,6 +321,7 @@ module FactTablesTool =
                     SubjectPrefix = []
                     Page = page
                     PageSize = FactBrowseApi.MaxPageSize
+                    AsOfDay = None
                 }
 
             match read with

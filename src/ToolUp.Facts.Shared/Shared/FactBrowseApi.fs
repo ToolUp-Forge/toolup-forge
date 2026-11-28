@@ -82,6 +82,13 @@ type FactTableListing = {
     /// into it. A slice whose stamp differs from the listing's is stale.
     /// `None` until the table has committed a run.
     RunStamp: string option
+    /// What the table is for, as its declaring composition describes it:
+    /// the detail's own description, under the same rule
+    /// (`FactBrowseApi.describedFor`), when it is at most
+    /// `FactBrowseApi.MaxListingDescriptionLength` characters. `None` when
+    /// the table is undescribed, when the rule withholds it, or when it is
+    /// longer than the bound; the detail then carries it whole.
+    Description: string option
 }
 
 /// One declared column of a table.
@@ -113,8 +120,16 @@ type FactTableDetail = {
     /// `Required` or `Optional`.
     Requirement: string
     /// What the table is for and how its rows are derived, as the declaring
-    /// composition describes it. `None` when the table is undescribed.
+    /// composition describes it. `None` when the table is undescribed, or
+    /// when `FactBrowseApi.describedFor` withholds it.
     Description: string option
+    /// The UTC days on which a run of the table committed, newest first,
+    /// each at midnight UTC: the days the detail and the drill-down can be
+    /// read as of. Empty for a table that keeps only its latest run
+    /// (`Replace`), which cannot be read as of a past day.
+    RunDays: DateTime list
+    /// The day this detail was read as of. `None` for the current standing.
+    AsOfDay: DateTime option
 }
 
 /// A run's change counts against the run before it. Counts are
@@ -241,6 +256,12 @@ type FactRowQuery = {
     Page: int
     /// Rows per page. Clamped into `[1, FactBrowseApi.MaxPageSize]`.
     PageSize: int
+    /// The UTC day the ranking is read as of: the heads as they stood at the
+    /// close of that day. Must be one of the table's `RunDays`; any other
+    /// day, and any day on a table or store that cannot answer it, is
+    /// refused, never answered with the current run. `None` reads the
+    /// current heads.
+    AsOfDay: DateTime option
 }
 
 /// One ranked row the viewer may see.
@@ -685,6 +706,11 @@ type IFactBrowseApi = {
     /// One table's declaration and standing.
     [<RequiresClaim "scope">]
     GetTable: string -> Async<Result<FactTableDetail, string>>
+    /// One table's declaration and its standing as of the close of a UTC
+    /// day. Arguments: table id, the day (one of the detail's `RunDays`).
+    /// Any other day is refused.
+    [<RequiresClaim "scope">]
+    GetTableAsOf: string * DateTime -> Async<Result<FactTableDetail, string>>
     /// One page of a table's run history. Arguments: table id, 0-based
     /// page, page size (clamped).
     [<RequiresClaim "scope">]
@@ -782,6 +808,47 @@ module FactBrowseApi =
 
     /// The exclusive end of `AllPeriodsFrom`'s range.
     let AllPeriodsTo = DateTime.MaxValue
+
+    /// The longest description a table listing carries. A longer one is
+    /// left off the listing whole, never cut, so every description the
+    /// listing carries (and every alias the table select derives from one)
+    /// is the declared text.
+    [<Literal>]
+    let MaxListingDescriptionLength = 120
+
+    /// The description a browse read serves for a table, given its declared
+    /// description and the effective disclosure of each of its columns. The
+    /// rule is the table's declared classification: a table none of whose
+    /// columns is `Surfaceable` serves no description, since nothing it
+    /// holds may reach the browse's door unqualified. One rule for the
+    /// detail and the listing.
+    let describedFor (description: string option) (columnsSurfaceable: bool list) : string option =
+        if List.exists id columnsSurfaceable then
+            description |> Option.filter (fun d -> d.Trim() <> "")
+        else
+            None
+
+    /// A listing's description: `describedFor`'s answer when it fits the
+    /// bound.
+    let listingDescription (described: string option) : string option =
+        described |> Option.filter (fun d -> d.Length <= MaxListingDescriptionLength)
+
+    /// The UTC day an instant falls on, at midnight UTC.
+    let dayOf (instant: DateTime) : DateTime =
+        let utc =
+            if instant.Kind = DateTimeKind.Local then
+                instant.ToUniversalTime()
+            else
+                instant
+
+        DateTime(utc.Year, utc.Month, utc.Day, 0, 0, 0, DateTimeKind.Utc)
+
+    /// The last instant of a UTC day: what an as-of read of that day reads
+    /// at.
+    let closeOfDay (day: DateTime) : DateTime = (dayOf day).AddDays(1.0).AddTicks(-1L)
+
+    /// A day as the contract writes it (`yyyy-MM-dd`).
+    let dayText (day: DateTime) : string = (dayOf day).ToString "yyyy-MM-dd"
 
     /// ToolUp.Remoting route builder: `/api/_facts/browse/<method>`.
     let routeBuilder (_typeName: string) (methodName: string) =
@@ -1146,9 +1213,12 @@ module FactBrowseSlice =
 
     /// Whether a drill-down request is answerable from the slice: same
     /// table, a metric it carries, a prefix inside its branch, and a slice
-    /// over every period (the drill-down has no period range).
+    /// over every period (the drill-down has no period range). A slice holds
+    /// current heads, so a request read as of a day is never answerable
+    /// from one.
     let coversRows (slice: FactSlice) (query: FactRowQuery) : bool =
-        slice.TableId = query.TableId
+        query.AsOfDay.IsNone
+        && slice.TableId = query.TableId
         && carries slice query.Metric
         && isPrefixOf slice.SubjectPrefix query.SubjectPrefix
         && slice.PeriodFrom = FactBrowseApi.AllPeriodsFrom

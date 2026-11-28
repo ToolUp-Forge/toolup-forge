@@ -315,11 +315,14 @@ let private RunsSection (tableId: string) (model: Model) (dispatch: Msg -> unit)
 
 /// The Tables page and the Table page as Fuaran-UI trees. Each page is a
 /// group named for itself, and the table selection is the select named
-/// `table`: its options are the listed tables, the selected one is chosen,
-/// and a change sends `OpenTable`. What an instruction may set on the browse
-/// is therefore read off the tree (`Fuaran.UI.Operability.derive`), not off
-/// a declaration kept beside it. The run history keeps its held page, so it
-/// stays React inside the detail tree.
+/// `table`: its options are the listed tables, each listed description an
+/// alias of its table, the selected one is chosen, and a change sends
+/// `OpenTable`. The Table page's day selection is the select named `day`:
+/// its options are the days the table has a run on, and a change sends
+/// `ChooseDay`. What an instruction may set on the browse is therefore read
+/// off the tree (`Fuaran.UI.Operability.derive`), not off a declaration kept
+/// beside it. The run history keeps its held page, so it stays React inside
+/// the detail tree.
 module internal Trees =
     open Fuaran.UI
     open Fuaran.UI.Types
@@ -357,8 +360,37 @@ module internal Trees =
     /// forms its label already yields.
     let tablePatterns = [ "open {value}"; "open the {value} table"; "show the {value} table" ]
 
-    /// The table selection: one option per listed table, the selected one
-    /// chosen when it is listed, and `OpenTable` on a change.
+    /// A description as an instruction would say it: trimmed, without its
+    /// closing punctuation, ASCII-lowered with its whitespace collapsed.
+    let private spoken (description: string) : string =
+        let mutable t = description.Trim()
+
+        while t.Length > 0 && (t.EndsWith "." || t.EndsWith "!" || t.EndsWith "?") do
+            t <- t.Substring(0, t.Length - 1).TrimEnd()
+
+        String.Join(" ", t.ToLowerInvariant().Split([| ' '; '\t'; '\n'; '\r' |], StringSplitOptions.RemoveEmptyEntries))
+
+    /// Each listed description as an alias of its table. A description two
+    /// tables share, or one that spells another table's id, names no one
+    /// table, so it is an alias of neither.
+    let tableAliases (tables: FactTableListing list) : AffordanceAlias list =
+        let ids = tables |> List.map (fun t -> t.TableId.ToLowerInvariant()) |> Set.ofList
+
+        tables
+        |> List.choose (fun t ->
+            t.Description
+            |> Option.map spoken
+            |> Option.filter (fun alias -> alias <> "" && not (ids.Contains alias))
+            |> Option.map (fun alias -> alias, t.TableId))
+        |> List.groupBy fst
+        |> List.choose (fun (alias, owners) ->
+            match owners with
+            | [ (_, tableId) ] -> Some({ Alias = alias; Value = tableId }: AffordanceAlias)
+            | _ -> None)
+
+    /// The table selection: one option per listed table, each listed
+    /// description an alias of its table, the selected one chosen when it is
+    /// listed, and `OpenTable` on a change.
     let tableSelect (tables: FactTableListing list) (selected: string option) : Node<Msg> =
         let options: SelectOption list =
             tables
@@ -386,7 +418,58 @@ module internal Trees =
                     Some {
                         Defaults.affordance with
                             Patterns = tablePatterns
+                            Aliases = tableAliases tables
                             Description = Some "The declared fact table the browse shows."
+                    }
+        }
+
+    /// The phrasings the day select answers beyond the `set`, `change` and
+    /// `clear` forms its label already yields.
+    let dayPatterns = [ "as of {value}"; "show the table as of {value}" ]
+
+    /// The day selection: one option per day the table has a run on, written
+    /// `yyyy-MM-dd`, the chosen day selected, `ChooseDay` on a change, and
+    /// clearing it returns to the current run.
+    let daySelect (runDays: DateTime list) (chosen: DateTime option) : Node<Msg> =
+        let options: SelectOption list =
+            runDays
+            |> List.map (fun day -> {
+                Label = literal (FactBrowseApi.dayText day)
+                Value = FactBrowseApi.dayText day
+            })
+
+        let dayOf (text: string) =
+            runDays |> List.tryFind (fun day -> FactBrowseApi.dayText day = text)
+
+        Fuaran.select "day" {
+            Defaults.select with
+                Label = literal "Day"
+                Source = Binding.Static(Some options)
+                Value =
+                    Some(
+                        Binding.Static(
+                            chosen
+                            |> Option.map FactBrowseApi.dayText
+                            |> Option.filter (dayOf >> Option.isSome)
+                        )
+                    )
+                Placeholder = Some(literal "Current run")
+                OnChange =
+                    Some(fun value ->
+                        match value |> Option.filter (fun v -> v <> "") with
+                        | None -> Action.dispatch (ChooseDay None)
+                        | Some text ->
+                            match dayOf text with
+                            | Some day -> Action.dispatch (ChooseDay(Some day))
+                            | None -> Action.Chain [])
+                Affordance =
+                    Some {
+                        Defaults.affordance with
+                            Patterns = dayPatterns
+                            Clearable = true
+                            Description =
+                                Some
+                                    "The UTC day the table is read as of: its rows and figures as they stood at the close of that day."
                     }
         }
 
@@ -596,6 +679,18 @@ module internal Trees =
 
                 if not (List.isEmpty listed) then
                     tableSelect listed (Some selected)
+
+                if not (List.isEmpty detail.RunDays) then
+                    daySelect detail.RunDays model.Day
+
+                match detail.AsOfDay with
+                | Some day ->
+                    Nodes.text
+                        "table-as-of"
+                        (sprintf
+                            "Read as of %s: the rows and figures as they stood at the close of that day (UTC)."
+                            (FactBrowseApi.dayText day))
+                | None -> ()
 
                 match detail.Description with
                 | Some description -> Nodes.text "table-description" description
