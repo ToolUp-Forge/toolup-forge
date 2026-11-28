@@ -202,6 +202,10 @@ type FactsComposeOptions = {
     /// The deployment's authorised narrative calculations, which the grounding
     /// gate derives every `calc:` reference against.
     NarrativeCalculations: NarrativeCalculations option
+    /// The deployment's declared forecasts: the `forecast` tool beside the
+    /// fact tools, and every `fcst:` reference fitted again at the grounding
+    /// gate against them.
+    NarrativeForecasts: NarrativeForecasts option
     /// The pipeline profile `evaluate_pipeline` reads every pipeline against.
     PipelineProfile: RegisteredPipelineProfile option
     /// "Spec in, Facts out" tools (`FactsComposeOptions.specTool`), declared
@@ -245,6 +249,7 @@ module FactsComposeOptions =
         FactImport = None
         CoherenceChecks = None
         NarrativeCalculations = None
+        NarrativeForecasts = None
         PipelineProfile = None
         SpecTools = []
         Methods = None
@@ -260,6 +265,10 @@ module FactsComposeOptions =
     /// The tools the options declare beside the fact tools, as (field, tool
     /// name), in the order they compose.
     let internal declaredTools (options: FactsComposeOptions) : (string * string) list = [
+        match options.NarrativeForecasts with
+        | Some forecasts when not (NarrativeForecasts.isEmpty forecasts) ->
+            "NarrativeForecasts", DeclaredForecast.ToolName
+        | _ -> ()
         for definition, _ in options.SpecTools do
             "SpecTools", definition.Name
         match options.Methods with

@@ -714,6 +714,7 @@ let private registeredTests =
         PageRequestResolverTests.tests
         LayoutToolsTests.tests
         NarrativeCalculationTests.tests
+        NarrativeForecastTests.tests
         LanguageProfileTests.tests
         IdentitySeamCensusTests.tests
         JobApiHandlerNamespaceTests.tests

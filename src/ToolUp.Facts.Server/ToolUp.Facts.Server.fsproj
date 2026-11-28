@@ -152,6 +152,11 @@
              gate resolves a calc reference through. After the certificate
              files (it builds a calculation admission), before the gate. -->
         <Compile Include="Server\NarrativeCalculations.fs" />
+        <!-- Declared narrative forecasts: the declarations, the forecast tool
+             (through Fuaran.Compute) and the independent fit the gate resolves
+             a fcst reference through. After the calculations (it reuses their
+             rounding and formats), before the gate. -->
+        <Compile Include="Server\NarrativeForecasts.fs" />
         <!-- The narrative grounding gate: every number in a model-written
              narrative must be a current, disclosable Fact reference stating
              its value. After the certificate files (it certifies a published

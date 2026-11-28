@@ -83,6 +83,28 @@ module AuthorisedCalculation =
     [<Literal>]
     let ToolName = "calculate"
 
+/// The names a declared forecast is known by on both sides of the seam, for
+/// the reason `AuthorisedCalculation`'s are: the fact tier declares the
+/// forecasts, computes them (the `forecast` tool) and fits every `fcst:`
+/// reference again at its gate; the grounded run gives the model the tool
+/// and tells it to request a forecast rather than compute one.
+[<RequireQualifiedAccess>]
+module DeclaredForecast =
+    /// The reference kind of a declared forecast: a narrative cites one as
+    /// `fcst:<declaration>@<version>/<series>/<range>/<horizon>/<as-of>/<content address>`.
+    /// The fact tier resolves it itself, so a deployment never registers an
+    /// `ICitableReferenceKind` of this name.
+    [<Literal>]
+    let ReferenceKind = "fcst"
+
+    /// The narrative tool the model requests a forecast with.
+    [<Literal>]
+    let ToolName = "forecast"
+
+    /// The kind a forecast's admission carries in a grounding certificate.
+    [<Literal>]
+    let AdmissionKind = "forecast"
+
 /// A grounding certificate issued over a published grounded narrative: the
 /// narrative id at its root and a `CitesFact` edge to every Fact it cites.
 type NarrativeGroundingCertificate = {

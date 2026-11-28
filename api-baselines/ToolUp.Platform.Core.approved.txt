@@ -10313,6 +10313,7 @@ ToolUp.Platform.Narrative.GroundingOffence.Reason : ToolUp.Platform.Narrative.Gr
 ToolUp.Platform.Narrative.GroundingOffenceModule (class)
 ToolUp.Platform.Narrative.GroundingOffenceModule.describe(ToolUp.Platform.Narrative.GroundingOffence) : System.String
 ToolUp.Platform.Narrative.GroundingOffenceReason (class)
+ToolUp.Platform.Narrative.GroundingOffenceReason.IsIncompleteForecast : System.Boolean { get }
 ToolUp.Platform.Narrative.GroundingOffenceReason.IsMetricWithoutReference : System.Boolean { get }
 ToolUp.Platform.Narrative.GroundingOffenceReason.IsMisstatedValue : System.Boolean { get }
 ToolUp.Platform.Narrative.GroundingOffenceReason.IsSupersededReference : System.Boolean { get }
@@ -10323,6 +10324,9 @@ ToolUp.Platform.Narrative.GroundingOffenceReason.IsUnresolvedReference : System.
 ToolUp.Platform.Narrative.GroundingOffenceReason.MetricWithoutReference : ToolUp.Platform.Narrative.GroundingOffenceReason { get }
 ToolUp.Platform.Narrative.GroundingOffenceReason.Tag : System.Int32 { get }
 ToolUp.Platform.Narrative.GroundingOffenceReason.UnreferencedNumber : ToolUp.Platform.Narrative.GroundingOffenceReason { get }
+ToolUp.Platform.Narrative.GroundingOffenceReason+IncompleteForecast (class)
+ToolUp.Platform.Narrative.GroundingOffenceReason+IncompleteForecast.missing : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
+ToolUp.Platform.Narrative.GroundingOffenceReason+IncompleteForecast.reference : System.String { get }
 ToolUp.Platform.Narrative.GroundingOffenceReason+MisstatedValue (class)
 ToolUp.Platform.Narrative.GroundingOffenceReason+MisstatedValue.current : System.String { get }
 ToolUp.Platform.Narrative.GroundingOffenceReason+MisstatedValue.reference : System.String { get }
@@ -10331,6 +10335,7 @@ ToolUp.Platform.Narrative.GroundingOffenceReason+SupersededReference (class)
 ToolUp.Platform.Narrative.GroundingOffenceReason+SupersededReference.reference : System.String { get }
 ToolUp.Platform.Narrative.GroundingOffenceReason+SupersededReference.supersededBy : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
 ToolUp.Platform.Narrative.GroundingOffenceReason+Tags (class)
+ToolUp.Platform.Narrative.GroundingOffenceReason+Tags.IncompleteForecast : System.Int32 (literal)
 ToolUp.Platform.Narrative.GroundingOffenceReason+Tags.MetricWithoutReference : System.Int32 (literal)
 ToolUp.Platform.Narrative.GroundingOffenceReason+Tags.MisstatedValue : System.Int32 (literal)
 ToolUp.Platform.Narrative.GroundingOffenceReason+Tags.SupersededReference : System.Int32 (literal)

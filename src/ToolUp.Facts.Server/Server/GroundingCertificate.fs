@@ -152,17 +152,34 @@ module CertificateAdmission =
     [<Literal>]
     let AddressAttribute = "address"
 
-    /// The admission of an authorised calculation (kind
-    /// `AuthorisedCalculation.ReferenceKind`) cited as `reference` at
-    /// `location`, with its details as attributes, ordered by name as the
-    /// signed body orders them.
-    let ofCalculation
+    /// A forecast's method (`linearTrend`).
+    [<Literal>]
+    let MethodAttribute = "method"
+
+    /// The transaction time a forecast's inputs were read as of.
+    [<Literal>]
+    let AsOfAttribute = "asOf"
+
+    /// A forecast's history: its first period, then its last.
+    [<Literal>]
+    let HistoryAttribute = "history"
+
+    /// How many periods ahead a forecast reaches.
+    [<Literal>]
+    let HorizonAttribute = "horizon"
+
+    /// A forecast's backtest: its measure, then its error.
+    [<Literal>]
+    let BacktestAttribute = "backtest"
+
+    let private ofDeclared
+        (kind: string)
         (location: string)
         (reference: string)
         (attributes: (string * string list) list)
         : CertificateAdmission =
         {
-            Kind = AuthorisedCalculation.ReferenceKind
+            Kind = kind
             Reference = reference
             Location = location
             Attributes =
@@ -170,6 +187,20 @@ module CertificateAdmission =
                 |> List.sortBy fst
                 |> List.map (fun (name, values) -> { Name = name; Values = values })
         }
+
+    /// The admission of an authorised calculation (kind
+    /// `AuthorisedCalculation.ReferenceKind`) cited as `reference` at
+    /// `location`, with its details as attributes, ordered by name as the
+    /// signed body orders them.
+    let ofCalculation (location: string) (reference: string) (attributes: (string * string list) list) =
+        ofDeclared AuthorisedCalculation.ReferenceKind location reference attributes
+
+    /// The admission of a declared forecast (kind
+    /// `DeclaredForecast.AdmissionKind`) cited as `reference` at `location`,
+    /// with its method, inputs, as-of, history, horizon, points and backtest
+    /// as attributes, ordered by name as the signed body orders them.
+    let ofForecast (location: string) (reference: string) (attributes: (string * string list) list) =
+        ofDeclared DeclaredForecast.AdmissionKind location reference attributes
 
     /// The values of the attribute `name`, when the admission carries it.
     let attribute (name: string) (admission: CertificateAdmission) : string list option =

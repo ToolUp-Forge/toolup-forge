@@ -80,6 +80,14 @@ open ToolUp.Platform.Compose
 // the certificate, which seals each calculation it admits. A deployment
 // that declares none can still assert a derived figure as a Fact first (a
 // `Computed` method naming its inputs).
+//
+// **Forecasts.** A forecast is admitted only as a DECLARED FORECAST: a
+// `fcst:` reference the server fitted by a method the deployment declared
+// (`NarrativeForecasts`), which this gate fits again from the cited series as
+// it is now. It must be stated whole — its label word, its period, its value
+// and its backtest error — so it never reads as an actual
+// (`IncompleteForecast`), and at a surface that publishes beyond the
+// conversation it must carry an interval.
 
 /// What one reference resolved to, as the pure check reads it.
 type GroundingResolution =
@@ -91,6 +99,9 @@ type GroundingResolution =
     | GroundingSuperseded of supersededBy: string option
     | GroundingWithheld of policyRef: string
     | GroundingUnregisteredKind of kind: string
+    /// A declared forecast that holds: the points a span may state, and what
+    /// each must be stated with.
+    | GroundingForecast of statement: ForecastStatement
 
 /// The tunable half of the gate. Deliberately small: what a number IS may
 /// vary by language; what a grounded number must be does not.
@@ -852,6 +863,80 @@ module NarrativeGrounding =
                 abs (figure - target) <= halfUnit
             | _ -> false
 
+    /// The offences of a forecast stated as `stated` (`None`: cited without
+    /// a stated value, as a chart cites). A point stated exactly as rendered
+    /// passes where no interval is required. A stated value that is no
+    /// point's, or a backtest error that is not the one fitted, is misstated;
+    /// a point's value stated without its label word, its period, or its
+    /// backtest error (an interval, where one is required) is incomplete,
+    /// naming what is missing.
+    let private judgeForecast
+        (offence: GroundingOffenceReason -> GroundingOffence)
+        (reference: string)
+        (stated: string option)
+        (statement: ForecastStatement)
+        : GroundingOffence list =
+        let accuracyPart =
+            if statement.RequiresInterval then
+                "interval"
+            else
+                "backtest error"
+
+        let contains (text: string) (part: string) =
+            (normalise text).IndexOf(normalise part, StringComparison.OrdinalIgnoreCase)
+            >= 0
+
+        // The point's value stated as a figure: the whole text a plain
+        // figure at its precision, or the value's rendering as a token.
+        let statesPoint (text: string) (point: ForecastPoint) =
+            match parseStated text with
+            | Some(figure, halfUnit, _) -> abs (figure - point.Stated) <= halfUnit
+            | None ->
+                Regex.IsMatch(
+                    normalise text,
+                    sprintf @"(?<![\d.,])%s(?![\d.,]*\d)" (Regex.Escape(normalise point.Value)),
+                    RegexOptions.CultureInvariant
+                )
+
+        match stated with
+        | None -> [ offence (IncompleteForecast(reference, [ "label"; "period"; accuracyPart ])) ]
+        | Some text ->
+            let verbatim =
+                statement.Points
+                |> List.exists (fun p -> normalise p.Rendering = normalise text)
+
+            if verbatim then
+                if statement.RequiresInterval then
+                    [ offence (IncompleteForecast(reference, [ "interval" ])) ]
+                else
+                    []
+            else
+                match statement.Points |> List.tryFind (statesPoint text) with
+                | None ->
+                    let current =
+                        statement.Points
+                        |> List.tryHead
+                        |> Option.map _.Rendering
+                        |> Option.defaultValue "no stated form"
+
+                    [ offence (MisstatedValue(reference, text, current)) ]
+                | Some point ->
+                    let accuracyStated = contains text statement.Accuracy
+                    let accuracyWritten = contains text "backtest"
+
+                    let missing = [
+                        if not (contains text statement.Label) then
+                            "label"
+                        if not (contains text point.Period) then
+                            "period"
+                        if statement.RequiresInterval || not (accuracyStated || accuracyWritten) then
+                            accuracyPart
+                    ]
+
+                    match missing with
+                    | missing when not (List.isEmpty missing) -> [ offence (IncompleteForecast(reference, missing)) ]
+                    | _ -> [ offence (MisstatedValue(reference, text, point.Rendering)) ]
+
     // ── The check ───────────────────────────────────────────────────
 
     /// The pure check under `options`: given how every reference resolved
@@ -970,6 +1055,7 @@ module NarrativeGrounding =
             | GroundingUnregisteredKind kind -> [ offence loc claim (UnregisteredReferenceKind(kind, reference)) ]
             | GroundingWithheld policyRef -> [ offence loc claim (UndisclosableReference(reference, policyRef)) ]
             | GroundingSuperseded head -> [ offence loc claim (SupersededReference(reference, head)) ]
+            | GroundingForecast statement -> judgeForecast (offence loc claim) reference stated statement
             | GroundingCurrent(renderings, value, asFraction) ->
                 match stated with
                 | Some s when not (statesValue s renderings value asFraction) ->
@@ -977,17 +1063,21 @@ module NarrativeGrounding =
                     [ offence loc claim (MisstatedValue(reference, s, current)) ]
                 | _ -> []
 
-        // An authorised calculation the document cites is an admission too:
-        // the certificate seals it where it is cited.
+        // An authorised calculation or a declared forecast the document cites
+        // is an admission too: the certificate seals it where it is cited.
         let calculation (loc: string) (reference: string) : (string * NarrativeCitation) list =
             match referenceKind reference with
-            | kind, _ when kind = AuthorisedCalculation.ReferenceKind -> [
-                loc,
-                {
-                    ReferenceKind = kind
-                    Reference = reference
-                }
-              ]
+            | kind, _ when
+                kind = AuthorisedCalculation.ReferenceKind
+                || kind = DeclaredForecast.ReferenceKind
+                  ->
+                  [
+                      loc,
+                      {
+                          ReferenceKind = kind
+                          Reference = reference
+                      }
+                  ]
             | _ -> []
 
         let prose (context: ClaimContext) (loc: string) (text: string) =
@@ -1124,7 +1214,8 @@ type FactNarrativeGroundingGate
         kinds: ICitableReferenceKind list,
         issuer: IGroundingCertificateIssuer,
         policy: GroundingPolicy,
-        calculations: NarrativeCalculations
+        calculations: NarrativeCalculations,
+        forecasts: NarrativeForecasts
     ) =
 
     let kindsByName = kinds |> List.map (fun k -> k.Kind, k) |> Map.ofList
@@ -1133,6 +1224,11 @@ type FactNarrativeGroundingGate
     let isCalculation (reference: string) =
         not (NarrativeCalculations.isEmpty calculations)
         && fst (NarrativeGrounding.referenceKind reference) = AuthorisedCalculation.ReferenceKind
+
+    /// Is `reference` a declared forecast this gate fits itself?
+    let isForecast (reference: string) =
+        not (NarrativeForecasts.isEmpty forecasts)
+        && fst (NarrativeGrounding.referenceKind reference) = DeclaredForecast.ReferenceKind
 
     let currentOf (fact: Fact) : GroundingResolution =
         let metric = registry |> Option.bind (fun r -> r.TryGetMetric fact.Metric.Value)
@@ -1219,9 +1315,24 @@ type FactNarrativeGroundingGate
         | CalculationRefused _ -> return reference, GroundingUnresolved, None
     }
 
+    /// A `fcst:` reference, fitted again from its series at `surface`, and
+    /// its record when it holds.
+    let resolveForecast (scope: ResolvedScope) (principal: string) (surface: FactEgressSurface) (reference: string) = async {
+        let _, id = NarrativeGrounding.referenceKind reference
+
+        let! check = NarrativeForecasts.rederive forecasts store disclosure registry scope principal surface id
+
+        match check with
+        | ForecastHolds record ->
+            return reference, GroundingForecast(NarrativeForecasts.statement surface record), Some record
+        | ForecastMoved successor -> return reference, GroundingSuperseded successor, None
+        | ForecastWithheld policyRef -> return reference, GroundingWithheld policyRef, None
+        | ForecastRefused _ -> return reference, GroundingUnresolved, None
+    }
+
     /// How every reference `document` cites resolves in `scope` for
     /// `principal` at `surface`, the subject of each current Fact, and the
-    /// record of each authorised calculation that holds.
+    /// record of each authorised calculation and declared forecast that holds.
     let resolving
         (scope: ResolvedScope)
         (principal: string)
@@ -1236,6 +1347,7 @@ type FactNarrativeGroundingGate
                 |> List.partition (fun r -> fst (NarrativeGrounding.referenceKind r) = NarrativeGrounding.FactKind)
 
             let calculated, declared = declared |> List.partition isCalculation
+            let forecast, declared = declared |> List.partition isForecast
 
             let! facts, subjects = resolveFacts scope principal surface factIds
 
@@ -1249,10 +1361,21 @@ type FactNarrativeGroundingGate
                 |> List.map (resolveCalculation scope principal surface)
                 |> Async.Sequential
 
+            let! fitted =
+                forecast
+                |> List.map (resolveForecast scope principal surface)
+                |> Async.Sequential
+
             let resolutions =
                 Map.fold
                     (fun acc k v -> Map.add k v acc)
-                    (Map.ofArray (Array.append others (derived |> Array.map (fun (r, g, _) -> r, g))))
+                    (Map.ofArray (
+                        Array.concat [
+                            others
+                            derived |> Array.map (fun (r, g, _) -> r, g)
+                            fitted |> Array.map (fun (r, g, _) -> r, g)
+                        ]
+                    ))
                     facts
 
             let records =
@@ -1260,10 +1383,15 @@ type FactNarrativeGroundingGate
                 |> Array.choose (fun (r, _, record) -> record |> Option.map (fun record -> r, record))
                 |> Map.ofArray
 
+            let forecastRecords =
+                fitted
+                |> Array.choose (fun (r, _, record) -> record |> Option.map (fun record -> r, record))
+                |> Map.ofArray
+
             let resolve reference =
                 resolutions.TryFind reference |> Option.defaultValue GroundingUnresolved
 
-            return resolve, subjects.TryFind, records
+            return resolve, subjects.TryFind, records, forecastRecords
         }
 
     let checkWith
@@ -1274,7 +1402,7 @@ type FactNarrativeGroundingGate
         (options: GroundingCheckOptions)
         =
         async {
-            let! resolve, subjectOf, _ = resolving scope principal surface document
+            let! resolve, subjectOf, _, _ = resolving scope principal surface document
             return NarrativeGrounding.checkWith policy resolve subjectOf options document
         }
 
@@ -1300,9 +1428,31 @@ type FactNarrativeGroundingGate
     /// data from the narrative at the root.
     static member CertificateDepth = 8
 
-    /// The gate with no authorised calculation.
+    /// The gate with no authorised calculation and no declared forecast.
     new(store, disclosure, registry, kinds, issuer, policy) =
-        FactNarrativeGroundingGate(store, disclosure, registry, kinds, issuer, policy, NarrativeCalculations.empty)
+        FactNarrativeGroundingGate(
+            store,
+            disclosure,
+            registry,
+            kinds,
+            issuer,
+            policy,
+            NarrativeCalculations.empty,
+            NarrativeForecasts.empty
+        )
+
+    /// The gate with no declared forecast.
+    new(store, disclosure, registry, kinds, issuer, policy, calculations) =
+        FactNarrativeGroundingGate(
+            store,
+            disclosure,
+            registry,
+            kinds,
+            issuer,
+            policy,
+            calculations,
+            NarrativeForecasts.empty
+        )
 
     interface IInstructedNarrativeGroundingGate with
         member _.CheckWith(scope, principal, surface, document, options) =
@@ -1314,7 +1464,7 @@ type FactNarrativeGroundingGate
         // caller's record of the verdict, and a disagreement is refused
         // rather than sealed either way.
         member _.CertifyWith(scope, principal, surface, narrativeId, document, options, citations) = async {
-            let! resolve, subjectOf, records = resolving scope principal surface document
+            let! resolve, subjectOf, records, forecastRecords = resolving scope principal surface document
 
             match NarrativeGrounding.admissionsWith policy resolve subjectOf options document with
             | Error offences ->
@@ -1327,21 +1477,27 @@ type FactNarrativeGroundingGate
                     )
             | Ok admissions ->
                 // A calculation the gate derived is sealed with its operator,
-                // inputs, rounding, format and result.
+                // inputs, rounding, format and result; a forecast it fitted,
+                // with its method, inputs, as-of, horizon, points and backtest.
                 let admissions =
                     admissions
                     |> List.map (fun admission ->
-                        match records.TryFind admission.Reference with
-                        | Some record when admission.Kind = AuthorisedCalculation.ReferenceKind ->
+                        match records.TryFind admission.Reference, forecastRecords.TryFind admission.Reference with
+                        | Some record, _ when admission.Kind = AuthorisedCalculation.ReferenceKind ->
                             NarrativeCalculations.admission admission.Location record
+                        | _, Some record when admission.Kind = DeclaredForecast.ReferenceKind ->
+                            NarrativeForecasts.admission admission.Location record
                         | _ -> admission)
 
                 let found = admissions |> List.map _.Reference |> set
 
+                let declared (kind: string) =
+                    kind = AuthorisedCalculation.ReferenceKind
+                    || kind = DeclaredForecast.ReferenceKind
+
                 let recorded =
                     NarrativeCitation.admissions citations
-                    @ (citations
-                       |> List.filter (fun c -> c.ReferenceKind = AuthorisedCalculation.ReferenceKind))
+                    @ (citations |> List.filter (fun c -> declared c.ReferenceKind))
                     |> List.map _.Reference
                     |> set
 
@@ -1354,12 +1510,14 @@ type FactNarrativeGroundingGate
                                 (recorded |> String.concat ", ")
                         )
                 else
-                    // A calculation's inputs are cited Facts too: the chain
-                    // reaches each one's lineage.
+                    // A calculation's or a forecast's inputs are cited Facts
+                    // too: the chain reaches each one's lineage.
                     let citedFactIds =
                         NarrativeCitation.factIds citations
                         @ (admissions
-                           |> List.filter (fun a -> a.Kind = AuthorisedCalculation.ReferenceKind)
+                           |> List.filter (fun a ->
+                               a.Kind = AuthorisedCalculation.ReferenceKind
+                               || a.Kind = DeclaredForecast.AdmissionKind)
                            |> List.collect (fun a ->
                                CertificateAdmission.attribute CertificateAdmission.InputsAttribute a
                                |> Option.defaultValue []))
@@ -1421,5 +1579,29 @@ module FactNarrativeGroundingGate =
             issuer,
             NarrativeGrounding.defaultPolicy,
             calculations
+        )
+        :> INarrativeGroundingGate
+
+    /// The gate under the default policy, deriving every `calc:` reference
+    /// again against `calculations` and fitting every `fcst:` reference again
+    /// against `forecasts` (both empty, it is `create`'s gate).
+    let createWithDeclarations
+        (calculations: NarrativeCalculations)
+        (forecasts: NarrativeForecasts)
+        (store: IFactStore)
+        (disclosure: IFactDisclosureGate)
+        (registry: Grounding.IMetricRegistry option)
+        (kinds: ICitableReferenceKind list)
+        (issuer: IGroundingCertificateIssuer)
+        : INarrativeGroundingGate =
+        FactNarrativeGroundingGate(
+            store,
+            disclosure,
+            registry,
+            kinds,
+            issuer,
+            NarrativeGrounding.defaultPolicy,
+            calculations,
+            forecasts
         )
         :> INarrativeGroundingGate

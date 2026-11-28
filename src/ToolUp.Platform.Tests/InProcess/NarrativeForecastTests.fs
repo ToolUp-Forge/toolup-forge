@@ -1,0 +1,968 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) Andrew J. Willshire / ToolUp Analytics Ltd (UK)
+
+module ToolUp.Platform.Tests.InProcess.NarrativeForecastTests
+
+open System
+open System.Text.Json
+open Expecto
+open ToolUp.Remoting.Json.SystemTextJson
+open ToolUp.Platform
+open ToolUp.Platform.Grounding
+open ToolUp.Platform.Narrative
+open ToolUp.Platform.Secrets
+open ToolUp.Platform.VectorKnowledgeTypes
+open ToolUp.ArtefactSigning
+open Fuaran.Facts
+open ToolUp.Facts
+open ToolUp.Platform.Tests
+open ToolUp.Platform.Tests.Contracts.InMemoryBlobStorage
+open ToolUp.Platform.Infra
+open ToolUp.Platform.Infra.Metrics
+open ToolUp.Platform.Audit
+open ToolUp.Platform.Compose
+open ToolUp.Platform.Testing
+
+// ─── Declared narrative forecasts ───────────────────────────
+//
+// A grounded report states a forecast only as a `fcst:` reference the server
+// fitted by a declared method, and the gate admits it only after fitting the
+// same figure again on its own, stated with its label word, its period and
+// its backtest error. Covered here: the declarations and their refusals; the
+// closed form and the backtest worked by hand; the two evaluations held equal
+// over a generated corpus (flat, rising, single-point, tied, huge-magnitude
+// series); the tool and the gate over a real fact store; every refusal by
+// name; the published-surface rule; the signed forecast admission and its
+// tamper check; the run's instruction; and a deployment with no declarations
+// seeing no change.
+
+// ── Declarations ──────────────────────────────────────────────────
+
+let private trend: ForecastDeclaration = {
+    Name = "weekly-trend"
+    Version = 1
+    Method = ForecastMethod.LinearTrend
+    Metrics = [ "revenue" ]
+    Period = ForecastPeriod.IsoWeek
+    MinimumHistory = 4
+    MaximumHorizon = 4
+    MaximumHorizonFraction = 0.5m
+    StructuralBreaks = [ "2025-W40" ]
+    ErrorMeasure = ForecastErrorMeasure.Mae
+    Label = "Forecast"
+    Rounding = {
+        Places = 0
+        Mode = CalculationRoundingMode.HalfEven
+    }
+    Format = CalculationFormat.Number
+}
+
+let private declared (declarations: ForecastDeclaration list) : NarrativeForecasts =
+    match NarrativeForecasts.declare declarations with
+    | Ok forecasts -> forecasts
+    | Error refusals -> failtestf "the declarations must be accepted: %A" refusals
+
+let private forecasts = declared [ trend ]
+
+let declarationTests =
+    testList "declarations" [
+
+        test "a malformed declaration is refused naming each problem" {
+            let bad = {
+                trend with
+                    Name = "bad name"
+                    Version = 0
+                    Metrics = []
+                    MinimumHistory = 2
+                    MaximumHorizon = 0
+                    MaximumHorizonFraction = 1.5m
+                    StructuralBreaks = [ "2026-08" ]
+                    Label = "Forecast 2"
+                    Rounding = { trend.Rounding with Places = 11 }
+                    Format = CalculationFormat.Currency "POUND"
+            }
+
+            match NarrativeForecasts.declare [ bad; trend; trend ] with
+            | Ok _ -> failtest "malformed declarations must be refused"
+            | Error refusals ->
+                let text = String.concat "\n" refusals
+
+                for expected in
+                    [
+                        "forecast name 'bad name' must be letters, digits, '-' and '_'"
+                        "has version 0; a version is 1 or more"
+                        "must name at least one metric"
+                        "needs 2 periods of history; a minimum history is 3 to 366"
+                        "reaches 0 periods ahead; a horizon is 1 or more"
+                        "the fraction is above 0 and at most 1"
+                        "declares a break at '2026-08', which is not a period of its grain"
+                        "has label 'Forecast 2'; a label is letters and spaces"
+                        "rounds to 11 places; places are 0 to 10"
+                        "names currency 'POUND', which is not an ISO 4217 code"
+                        "forecast 'weekly-trend' is declared more than once"
+                    ] do
+                    Expect.stringContains text expected (sprintf "names: %s" expected)
+        }
+
+        test "no declaration, no tool; declarations give the run exactly the forecast tool" {
+            Expect.isEmpty (NarrativeForecasts.tools NarrativeForecasts.empty) "empty: no tool (GP 13)"
+            Expect.isEmpty (NarrativeForecasts.tools (declared [])) "an empty list is the same"
+
+            Expect.equal
+                (NarrativeForecasts.tools forecasts |> List.map (fun (d, _) -> d.Name))
+                [ DeclaredForecast.ToolName ]
+                "one tool"
+
+            let description = (NarrativeForecasts.definition forecasts).Description
+            Expect.stringContains description "weekly-trend (linearTrend over revenue" "the declarations are listed"
+            Expect.stringContains description "you pass no numbers" "the model is told it computes nothing"
+        }
+
+        test "an ISO week, a month, a quarter, a day and a year each label and parse their own grain" {
+            for grain, label in
+                [
+                    ForecastPeriod.IsoWeek, "2026-W32"
+                    ForecastPeriod.IsoWeek, "2026-W01"
+                    ForecastPeriod.IsoWeek, "2020-W53"
+                    ForecastPeriod.Month, "2026-08"
+                    ForecastPeriod.Quarter, "2026-Q3"
+                    ForecastPeriod.Day, "2026-08-03"
+                    ForecastPeriod.Year, "2026"
+                ] do
+                match ForecastPeriodIndex.tryParse grain label with
+                | None -> failtestf "%s must parse as %A" label grain
+                | Some index ->
+                    Expect.equal (ForecastPeriodIndex.label grain index) label "the label round-trips"
+
+                    Expect.equal
+                        (ForecastPeriodIndex.label grain (index + 1L))
+                        (ForecastPeriodIndex.label
+                            grain
+                            (ForecastPeriodIndex.tryParse grain label |> Option.get |> (+) 1L))
+                        "consecutive periods are consecutive indices"
+
+                    Expect.isTrue
+                        (NarrativeGrounding.isPeriodLabel NarrativeGrounding.defaultPolicy label)
+                        "every label is a period key to the gate"
+
+            Expect.equal
+                (ForecastPeriodIndex.tryParse ForecastPeriod.IsoWeek "2026-W01"
+                 |> Option.map ((+) -1L)
+                 |> Option.map (ForecastPeriodIndex.label ForecastPeriod.IsoWeek))
+                (Some "2025-W52")
+                "a week before the first of the year is the last of the year before"
+
+            Expect.isNone (ForecastPeriodIndex.tryParse ForecastPeriod.IsoWeek "2026-W54") "no week 54"
+            Expect.isNone (ForecastPeriodIndex.tryParse ForecastPeriod.Month "2026-W32") "a week is not a month"
+            Expect.isNone (ForecastPeriodIndex.tryParse ForecastPeriod.Year "1250") "a free number is not a year"
+        }
+    ]
+
+// ── The closed form and the two evaluations ───────────────────────
+
+let private series (ys: decimal list) = ys |> List.mapi (fun i y -> int64 i, y)
+
+let private targetsAfter (points: (int64 * decimal) list) (horizon: int) =
+    let last = points |> List.map fst |> List.max
+    [ for k in 1..horizon -> last + int64 k ]
+
+let private bothPaths (declaration: ForecastDeclaration) (points: (int64 * decimal) list) (horizon: int) =
+    let targets = targetsAfter points horizon
+    ForecastCompute.evaluate declaration points targets, ForecastDeclaration.evaluate declaration points targets
+
+let private asText (declaration: ForecastDeclaration) (result: Result<ForecastResult, ForecastRefusal>) =
+    match result with
+    | Ok r ->
+        sprintf
+            "points %s; error %s"
+            (r.Points
+             |> List.map (ForecastDeclaration.fixedText declaration)
+             |> String.concat ",")
+            (ForecastDeclaration.fixedText declaration r.Error)
+    | Error e -> sprintf "refused: %s" (ForecastRefusal.describe e)
+
+let differentialTests =
+    let random = Random 1218
+
+    let draw () =
+        let n = random.Next(3, 14)
+        let scale = [| 1m; 0.01m; 1000m; 1_000_000m |].[random.Next 4]
+
+        [ for _ in 1..n -> decimal (random.Next(-5000, 50000)) * scale / 100m ]
+
+    let corpus = [
+        "flat", series [ 5m; 5m; 5m; 5m; 5m ]
+        "rising", series [ 10m; 12m; 14m; 16m; 18m; 20m ]
+        "falling and fractional", series [ 9.75m; 9.5m; 8.25m; 8m; 6.5m ]
+        "noisy", series [ 10m; 13m; 13m; 17m ]
+        "single point", series [ 7m ]
+        "tied", [ 3L, 1m; 3L, 2m; 3L, 5m ]
+        "huge magnitude", series [ 1e20m; 1.2e20m; 1.3e20m; 1.7e20m; 2e20m ]
+        "beyond a decimal", series [ 7e28m; 7.5e28m; 7.9e28m; 7.9e28m ]
+        "with a zero", series [ 0m; 4m; 0m; 6m; 7m ]
+        yield! [ for k in 1..60 -> sprintf "generated %d" k, series (draw ()) ]
+    ]
+
+    let variants = [
+        trend
+        {
+            trend with
+                ErrorMeasure = ForecastErrorMeasure.Mape
+                Rounding = {
+                    Places = 2
+                    Mode = CalculationRoundingMode.HalfAwayFromZero
+                }
+        }
+        {
+            trend with
+                Format = CalculationFormat.Percent
+                Rounding = { trend.Rounding with Places = 1 }
+        }
+        {
+            trend with
+                Format = CalculationFormat.Scaled CalculationScale.Thousand
+                Rounding = { trend.Rounding with Places = 3 }
+        }
+        {
+            trend with
+                Format = CalculationFormat.Currency "GBP"
+                ErrorMeasure = ForecastErrorMeasure.Mape
+                Rounding = { trend.Rounding with Places = 2 }
+        }
+    ]
+
+    testList "two independent evaluations, held equal" [
+
+        test "the closed form and the rolling-origin backtest, worked by hand" {
+            // y = 10, 13, 13, 17 at t = 0..3: b = 42/20 = 2.1, a = 202/20 = 10.1,
+            // so t = 4 is 18.5, half-even to 18, and t = 5 is 20.6, to 21. Backtest: from two points,
+            // 16 at t = 2 (error 3); from three, 15 at t = 3 (error 2); MAE
+            // 2.5, half-even to 2.
+            let compute, gate = bothPaths trend (series [ 10m; 13m; 13m; 17m ]) 2
+            Expect.equal (asText trend gate) "points 18,21; error 2" "the gate's exact fit"
+            Expect.equal (asText trend compute) (asText trend gate) "the tool's fit agrees"
+
+            let mape = {
+                trend with
+                    ErrorMeasure = ForecastErrorMeasure.Mape
+                    Rounding = { trend.Rounding with Places = 1 }
+            }
+
+            // |3| / 13 = 23.08% to 23.1; |2| / 17 = 11.76% to 11.8; mean 17.45,
+            // half-even to 17.4.
+            let compute, gate = bothPaths mape (series [ 10m; 13m; 13m; 17m ]) 1
+            Expect.equal (asText mape gate) "points 18.5; error 17.4" "MAPE averages the stated percentages"
+            Expect.equal (asText mape compute) (asText mape gate) "on both paths"
+        }
+
+        test "every series of the corpus gives one answer on both paths, under every format and measure" {
+            for declaration in variants do
+                for name, points in corpus do
+                    for horizon in [ 1; 3 ] do
+                        let compute, gate = bothPaths declaration points horizon
+
+                        Expect.equal
+                            (asText declaration compute)
+                            (asText declaration gate)
+                            (sprintf "%s, %A %A, horizon %d" name declaration.Format declaration.ErrorMeasure horizon)
+        }
+
+        test "a degenerate series is a declared refusal on both paths, never infinity or NaN" {
+            for points in [ series [ 7m ]; [ 3L, 1m; 3L, 2m; 3L, 5m ] ] do
+                let compute, gate = bothPaths trend points 1
+
+                for result in [ compute; gate ] do
+                    match result with
+                    | Error(DegenerateDesign "weekly-trend") -> ()
+                    | other -> failtestf "a design with every t equal must be refused, got %A" other
+        }
+
+        test "a zero actual under MAPE, and a result no decimal holds, are declared refusals on both paths" {
+            let mape = {
+                trend with
+                    ErrorMeasure = ForecastErrorMeasure.Mape
+            }
+
+            let compute, gate = bothPaths mape (series [ 4m; 5m; 0m; 6m; 7m ]) 1
+            Expect.equal compute (Error(ZeroActual "weekly-trend")) "the tool refuses"
+            Expect.equal gate (Error(ZeroActual "weekly-trend")) "the gate refuses"
+
+            let compute, gate = bothPaths trend (series [ 7e28m; 7.5e28m; 7.9e28m; 7.9e28m ]) 3
+            Expect.equal compute (Error(ForecastRefusal.ResultOutOfRange "weekly-trend")) "the tool refuses"
+            Expect.equal gate (Error(ForecastRefusal.ResultOutOfRange "weekly-trend")) "the gate refuses"
+        }
+    ]
+
+// ── The tool and the gate over a real fact store ──────────────────
+
+let private week (label: string) : int64 =
+    ForecastPeriodIndex.tryParse ForecastPeriod.IsoWeek label
+    |> Option.defaultWith (fun () -> failtestf "'%s' is not a week" label)
+
+let private weekPeriod (index: int64) : TemporalExtent =
+    KernelFixtures.period
+        (ForecastPeriodIndex.start ForecastPeriod.IsoWeek index)
+        (ForecastPeriodIndex.start ForecastPeriod.IsoWeek (index + 1L))
+        (Some(ForecastPeriodIndex.label ForecastPeriod.IsoWeek index))
+
+let private draft (index: int64) (value: decimal) (disclosure: Disclosure) : FactDraft = {
+    Subject = {
+        Hierarchy = "brand"
+        Path = [ "acme" ]
+    }
+    Metric = MetricRef "revenue"
+    Value = KernelFixtures.scalar value
+    Period = weekPeriod index
+    Method = HumanAsserted "analyst"
+    Evidence = {
+        ResultRef = None
+        InputHashes = []
+        TriggerRef = None
+    }
+    Confidence = None
+    Disclosure = disclosure
+}
+
+let private acme: ForecastSeries = {
+    Metric = "revenue"
+    Subject = {
+        Hierarchy = "brand"
+        Path = [ "acme" ]
+    }
+}
+
+type private Fixture = {
+    Store: IFactStore
+    Disclosure: IFactDisclosureGate
+    Issuer: IGroundingCertificateIssuer
+    Secrets: ISecretStore
+    Scope: string
+}
+
+let private fixture () : Fixture =
+    let events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
+    let store = BlobFactStore.create (InMemoryBlobStorage()) events
+    let disclosure = FactDisclosureGate.create store events
+    let lineage = LineageStore.EventStoreLineageStore(events) :> ILineageStore
+
+    let graph =
+        ProvenanceGraph.createWithFacts lineage (FactStoreEvidenceSource.create store)
+
+    let secrets = Fakes.TestSecretStore() :> ISecretStore
+    let audit = NoOpAuditLog() :> IAuditLog
+
+    let signer =
+        DefaultArtefactSigner.createSystem secrets audit "grounding-fcst" Ed25519
+
+    {
+        Store = store
+        Disclosure = disclosure
+        Issuer = GroundingCertificate.createIssuer graph store disclosure events (Some signer)
+        Secrets = secrets
+        Scope = "team-" + Guid.NewGuid().ToString "N"
+    }
+
+let private assertFact (f: Fixture) (d: FactDraft) : Fact =
+    match f.Store.Assert(TestScope.resolved f.Scope, d) |> Async.RunSynchronously with
+    | Ok fact -> fact
+    | Error e -> failtestf "assert failed: %s" (FactStoreError.describe e)
+
+/// Revenue for 2026-W01 to W04: 10, 13, 13, 17 — the worked example.
+let private history (f: Fixture) : Fact list =
+    [ 10m; 13m; 13m; 17m ]
+    |> List.mapi (fun i v -> assertFact f (draft (week "2026-W01" + int64 i) v Surfaceable))
+
+let private gateOver (f: Fixture) (declared: NarrativeForecasts) =
+    FactNarrativeGroundingGate.createWithDeclarations
+        NarrativeCalculations.empty
+        declared
+        f.Store
+        f.Disclosure
+        None
+        []
+        f.Issuer
+
+/// Ask the `forecast` tool, as the model would.
+let private ask (f: Fixture) (declared: NarrativeForecasts) (args: obj) : JsonElement =
+    let json =
+        NarrativeForecasts.executeWith
+            declared
+            f.Store
+            f.Disclosure
+            None
+            (TestScope.resolved f.Scope)
+            "analyst"
+            (JsonSerializer.Serialize args)
+        |> Async.RunSynchronously
+
+    JsonDocument.Parse(json).RootElement.Clone()
+
+let private request (name: string) (from: string) (to': string) (horizon: int) : obj =
+    box {|
+        forecast = name
+        metric = "revenue"
+        subject_hierarchy = "brand"
+        subject_path = "acme"
+        from = from
+        ``to`` = to'
+        horizon = horizon
+    |}
+
+let private property (name: string) (root: JsonElement) =
+    match root.TryGetProperty name with
+    | true, v when v.ValueKind = JsonValueKind.String -> Some(v.GetString())
+    | _ -> None
+
+/// The reference and the first point's rendering the tool returned.
+let private requested (f: Fixture) declared args : string * string =
+    let root = ask f declared args
+
+    match property "reference" root with
+    | Some reference -> reference, root.GetProperty("points").[0].GetProperty("rendering").GetString()
+    | None -> failtestf "the forecast must be computed, got %s" (root.GetRawText())
+
+let private refusalOf (f: Fixture) declared args : string =
+    match ask f declared args |> property "error" with
+    | Some error -> error
+    | None -> failtestf "the forecast must be refused"
+
+let private docOf (spans: InlineSpan list) : NarrativeDocument = {
+    Title = "Weekly outlook"
+    Subtitle = None
+    Sections = [
+        {
+            Id = "summary"
+            Heading = "Next week"
+            Subheading = None
+            Elements = [ NarrativeElement.Paragraph spans ]
+        }
+    ]
+    Provenance = None
+    Lang = None
+    CanonicalUrl = None
+}
+
+let private stating (value: string) (reference: string) =
+    docOf [
+        InlineSpan.Text "Revenue is expected to keep rising: "
+        InlineSpan.Metric("forecast", value, Some reference)
+        InlineSpan.Text "."
+    ]
+
+let private checkAt (surface: FactEgressSurface) (f: Fixture) (gate: INarrativeGroundingGate) document =
+    gate.Check(TestScope.resolved f.Scope, "reader", surface, document)
+    |> Async.RunSynchronously
+
+/// An internal report or a chat answer: the surface a forecast may carry its
+/// backtest error at.
+let private check = checkAt FactToolResult
+
+let private reasonsOf (verdict: NarrativeGroundingVerdict) : GroundingOffenceReason list =
+    match verdict with
+    | Ungrounded offences -> offences |> List.map _.Reason
+    | Grounded _ -> []
+
+let gateTests =
+    testList "the forecast tool and the fcst reference kind" [
+
+        test "a declared forecast is fitted by the server, rendered as a forecast, and passes the gate" {
+            let f = fixture ()
+            let facts = history f
+            let root = ask f forecasts (request "weekly-trend" "2026-W01" "2026-W04" 2)
+
+            let reference, rendering =
+                requested f forecasts (request "weekly-trend" "2026-W01" "2026-W04" 2)
+
+            Expect.equal rendering "Forecast for 2026-W05: 18 (backtest MAE 2)" "label, period, value and accuracy"
+
+            Expect.equal
+                (root.GetProperty("points").[1].GetProperty("rendering").GetString())
+                "Forecast for 2026-W06: 21 (backtest MAE 2)"
+                "every period ahead is rendered"
+
+            Expect.stringStarts
+                reference
+                "fcst:weekly-trend@1/revenue~brand~acme/2026-W01..2026-W04/2/"
+                "the reference names the declaration, its version, the series, the history and the horizon"
+
+            Expect.equal
+                [
+                    for i in root.GetProperty("history").GetProperty("inputs").EnumerateArray() -> i.GetString()
+                ]
+                (facts |> List.map _.FactId)
+                "the inputs, in period order"
+
+            let fit = root.GetProperty "fit"
+            Expect.equal (fit.GetProperty("n").GetInt32()) 4 "the points fitted"
+            Expect.equal (fit.GetProperty("rSquared").GetDecimal()) 0.8909m "R² = 1 - 2.7/24.75"
+
+            match check f (gateOver f forecasts) (stating rendering reference) with
+            | Grounded citations ->
+                Expect.contains
+                    citations
+                    {
+                        ReferenceKind = DeclaredForecast.ReferenceKind
+                        Reference = reference
+                    }
+                    "cited as a forecast"
+            | other -> failtestf "the gate must admit what it fits again, got %A" other
+
+            Expect.isEmpty
+                (reasonsOf (
+                    check f (gateOver f forecasts) (stating "Forecast for 2026-W06: 21 (backtest MAE 2)" reference)
+                ))
+                "any period ahead the reference covers may be stated"
+        }
+
+        test "a forecast stated without its label, its period or its accuracy is refused as incomplete" {
+            let f = fixture ()
+            history f |> ignore
+
+            let reference, _ =
+                requested f forecasts (request "weekly-trend" "2026-W01" "2026-W04" 1)
+
+            let gate = gateOver f forecasts
+
+            for stated, missing in
+                [
+                    "18", [ "label"; "period"; "backtest error" ]
+                    "Forecast: 18", [ "period"; "backtest error" ]
+                    "2026-W05: 18 (backtest MAE 2)", [ "label" ]
+                    "Forecast for 2026-W05: 18", [ "backtest error" ]
+                    "18 in 2026-W05", [ "label"; "backtest error" ]
+                ] do
+                Expect.equal
+                    (reasonsOf (check f gate (stating stated reference)))
+                    [ IncompleteForecast(reference, missing) ]
+                    (sprintf "'%s' never reads as an actual" stated)
+        }
+
+        test "a misquoted forecast value is MisstatedValue, naming the rendering the server fitted" {
+            let f = fixture ()
+            history f |> ignore
+
+            let reference, rendering =
+                requested f forecasts (request "weekly-trend" "2026-W01" "2026-W04" 1)
+
+            for stated in
+                [
+                    "19"
+                    "Forecast for 2026-W05: 19 (backtest MAE 2)"
+                    "Forecast for 2026-W05: 18 (backtest MAE 3)"
+                ] do
+                Expect.equal
+                    (reasonsOf (check f (gateOver f forecasts) (stating stated reference)))
+                    [ MisstatedValue(reference, stated, rendering) ]
+                    (sprintf "'%s' is misstated" stated)
+        }
+
+        test "a published report refuses a forecast with no interval; chat and internal reports admit it" {
+            let f = fixture ()
+            history f |> ignore
+
+            let reference, rendering =
+                requested f forecasts (request "weekly-trend" "2026-W01" "2026-W04" 1)
+
+            let gate = gateOver f forecasts
+
+            for surface in [ FactNarrativePublication; FactExport; FactWebhook; FactPeerEgress ] do
+                Expect.equal
+                    (reasonsOf (checkAt surface f gate (stating rendering reference)))
+                    [ IncompleteForecast(reference, [ "interval" ]) ]
+                    (sprintf "%A requires an interval" surface)
+
+            for surface in [ FactToolResult; FactRetrieval ] do
+                Expect.isEmpty
+                    (reasonsOf (checkAt surface f gate (stating rendering reference)))
+                    (sprintf "%A admits it" surface)
+        }
+
+        test "a chart citing a forecast has no rendering to carry its label, and is refused" {
+            let f = fixture ()
+            history f |> ignore
+
+            let reference, _ =
+                requested f forecasts (request "weekly-trend" "2026-W01" "2026-W04" 1)
+
+            let chart =
+                docOf [ InlineSpan.Text "Outlook" ]
+                |> fun d -> {
+                    d with
+                        Sections = [
+                            {
+                                d.Sections.Head with
+                                    Elements = [
+                                        NarrativeElement.Component(
+                                            "line-chart",
+                                            Map.ofList [ NarrativeGrounding.FactRefsProp, reference ]
+                                        )
+                                    ]
+                            }
+                        ]
+                }
+
+            Expect.equal
+                (reasonsOf (check f (gateOver f forecasts) chart))
+                [ IncompleteForecast(reference, [ "label"; "period"; "backtest error" ]) ]
+                "a forecast is stated in words, or not at all"
+        }
+
+        test "an undeclared forecast is refused by the tool and by the gate" {
+            let f = fixture ()
+            history f |> ignore
+
+            Expect.stringContains
+                (refusalOf f forecasts (request "monthly-trend" "2026-W01" "2026-W04" 1))
+                "forecast 'monthly-trend' is not declared; the declared ones are weekly-trend"
+                "the tool names what is declared"
+
+            let forged =
+                sprintf "fcst:monthly-trend@1/revenue~brand~acme/2026-W01..2026-W04/1/0/%s" (String('0', 64))
+
+            Expect.equal
+                (reasonsOf (
+                    check f (gateOver f forecasts) (stating "Forecast for 2026-W05: 18 (backtest MAE 2)" forged)
+                ))
+                [ UnresolvedReference forged ]
+                "the gate fits no undeclared forecast"
+        }
+
+        test "each request the declaration does not admit is refused by name" {
+            let f = fixture ()
+            history f |> ignore
+            assertFact f (draft (week "2026-W06") 20m Surfaceable) |> ignore
+
+            for args, expected in
+                [
+                    request "weekly-trend" "2026-W01" "2026-W03" 1,
+                    "forecast 'weekly-trend' needs 4 periods of history, and 3 were asked for"
+                    request "weekly-trend" "2026-W01" "2026-W04" 3,
+                    "forecast 'weekly-trend' reaches at most 2 periods ahead over this history, and 3 were asked for"
+                    request "weekly-trend" "2026-W01" "2026-W06" 1, "forecast 'weekly-trend' has no point for 2026-W05"
+                    request "weekly-trend" "2025-W38" "2026-W04" 1,
+                    "forecast 'weekly-trend' declares a break at 2025-W40, inside the history"
+                    request "weekly-trend" "2026-08" "2026-W04" 1, "'2026-08' is not an ISO week (2026-W32)"
+                    request "weekly-trend" "2026-W01" "2026-W04" 0, "a horizon is 1 or more periods"
+                    box {|
+                        forecast = "weekly-trend"
+                        metric = "units"
+                        subject_hierarchy = "brand"
+                        subject_path = "acme"
+                        from = "2026-W01"
+                        ``to`` = "2026-W04"
+                        horizon = 1
+                    |},
+                    "forecast 'weekly-trend' is declared over revenue, not 'units'"
+                    box {|
+                        forecast = "weekly-trend"
+                        metric = "revenue"
+                        subject_hierarchy = "brand"
+                        from = "2026-W01"
+                        ``to`` = "2026-W04"
+                        horizon = 1
+                        values = [ 10; 13; 13; 17 ]
+                    |},
+                    "the forecast tool takes no values; it reads the series itself and takes no numbers"
+                ] do
+                Expect.stringContains (refusalOf f forecasts args) expected expected
+        }
+
+        test "a point the caller may not read is refused, never filled in, by the tool and the gate" {
+            let f = fixture ()
+
+            let facts =
+                [ 10m; 13m; 13m; 17m ]
+                |> List.mapi (fun i v ->
+                    assertFact f (draft (week "2026-W01" + int64 i) v (if i = 2 then Internal else Surfaceable)))
+
+            Expect.stringContains
+                (refusalOf f forecasts (request "weekly-trend" "2026-W01" "2026-W04" 1))
+                (sprintf "the series point '%s' is not disclosable here" facts[2].FactId)
+                "the tool checks disclosure before it fits"
+
+            // A reference built by hand over the same points, as if issued
+            // where the point was visible: the gate withholds it at a
+            // publication surface.
+            let points = facts |> List.mapi (fun i fact -> int64 i, [ 10m; 13m; 13m; 17m ][i])
+
+            let result =
+                ForecastDeclaration.evaluate trend points [ 4L ]
+                |> Result.defaultWith (failtestf "%A")
+
+            let record =
+                ForecastDeclaration.record
+                    trend
+                    acme
+                    (week "2026-W01")
+                    (week "2026-W04")
+                    1
+                    (facts |> List.map _.AsOf |> List.max)
+                    (facts |> List.map _.FactId)
+                    points
+                    result
+                |> Result.defaultWith (failtestf "%A")
+
+            match
+                reasonsOf (
+                    checkAt
+                        FactNarrativePublication
+                        f
+                        (gateOver f forecasts)
+                        (stating record.Points.Head.Rendering record.Reference)
+                )
+            with
+            | [ UndisclosableReference(cited, _) ] -> Expect.equal cited record.Reference "withheld at the surface"
+            | other -> failtestf "a withheld point must be refused, got %A" other
+        }
+
+        test "a revised point supersedes the forecast, naming the reference it has now" {
+            let f = fixture ()
+            history f |> ignore
+
+            let reference, rendering =
+                requested f forecasts (request "weekly-trend" "2026-W01" "2026-W04" 1)
+
+            // W04 is revised from 17 to 21.
+            assertFact f (draft (week "2026-W04") 21m Surfaceable) |> ignore
+            let now, _ = requested f forecasts (request "weekly-trend" "2026-W01" "2026-W04" 1)
+            Expect.notEqual now reference "the forecast moved with its input"
+
+            Expect.equal
+                (reasonsOf (check f (gateOver f forecasts) (stating rendering reference)))
+                [ SupersededReference(reference, Some now) ]
+                "the 1180 rule: superseded, naming the successor"
+        }
+
+        test "a declaration whose version moved, and an address that does not match, are refused" {
+            let f = fixture ()
+            history f |> ignore
+
+            let reference, rendering =
+                requested f forecasts (request "weekly-trend" "2026-W01" "2026-W04" 1)
+
+            let moved = declared [ { trend with Version = 2 } ]
+            let now, _ = requested f moved (request "weekly-trend" "2026-W01" "2026-W04" 1)
+
+            Expect.equal
+                (reasonsOf (check f (gateOver f moved) (stating rendering reference)))
+                [ SupersededReference(reference, Some now) ]
+                "a moved version supersedes every reference issued under the old one"
+
+            let tampered = reference.Substring(0, reference.Length - 64) + String('a', 64)
+
+            Expect.equal
+                (reasonsOf (check f (gateOver f forecasts) (stating rendering tampered)))
+                [ UnresolvedReference tampered ]
+                "an address that matches nothing the series fits to is refused"
+        }
+
+        test "a deployment that declares no forecast sees a fcst reference as an unregistered kind" {
+            let f = fixture ()
+            history f |> ignore
+
+            let reference, rendering =
+                requested f forecasts (request "weekly-trend" "2026-W01" "2026-W04" 1)
+
+            for gate in
+                [
+                    gateOver f NarrativeForecasts.empty
+                    FactNarrativeGroundingGate.create f.Store f.Disclosure None [] f.Issuer
+                ] do
+                Expect.equal
+                    (reasonsOf (check f gate (stating rendering reference)))
+                    [ UnregisteredReferenceKind(DeclaredForecast.ReferenceKind, reference) ]
+                    "no declaration, no kind (GP 13)"
+        }
+    ]
+
+// ── Composition ──────────────────────────────────────────────────
+
+let compositionTests =
+    testList "the options record" [
+
+        test "declared forecasts put the forecast tool beside the fact tools; none change nothing" {
+            let composed =
+                ServerApp.empty
+                |> FactsCompose.withOptions {
+                    FactsComposeOptions.defaults with
+                        EnableStore = true
+                        NarrativeForecasts = Some forecasts
+                }
+
+            let bare =
+                ServerApp.empty
+                |> FactsCompose.withOptions {
+                    FactsComposeOptions.defaults with
+                        EnableStore = true
+                        NarrativeForecasts = Some NarrativeForecasts.empty
+                }
+
+            let names (app: ServerApp) =
+                app.AITools |> List.map (fun (d, _) -> d.Name)
+
+            Expect.contains (names composed) DeclaredForecast.ToolName "the tool is declared"
+            Expect.isFalse (List.contains DeclaredForecast.ToolName (names bare)) "empty: no tool (GP 13)"
+
+            Expect.equal
+                (names composed |> List.filter ((<>) DeclaredForecast.ToolName))
+                (names bare)
+                "and nothing else moves"
+        }
+    ]
+
+// ── The run's instruction ─────────────────────────────────────────
+
+let promptTests =
+    testList "the run's instruction" [
+
+        test "a run given the forecast tool is told to request, never compute; a run without it is unchanged" {
+            let definition =
+                GroundedNarrativeDefinition.create
+                    "weekly"
+                    "Weekly outlook"
+                    "sales"
+                    "narrator"
+                    "Weekly outlook"
+                    "Summarise the week and what comes next."
+                    [
+                        {
+                            Id = "summary"
+                            Heading = "Summary"
+                            Guidance = "One paragraph."
+                        }
+                    ]
+
+            let rule = ToolUp.AI.GroundedNarrativeRun.forecastRule DeclaredForecast.ToolName
+
+            let without =
+                ToolUp.AI.GroundedNarrativeRun.systemPrompt definition [ "query_facts" ]
+
+            let given =
+                ToolUp.AI.GroundedNarrativeRun.systemPrompt definition [ "query_facts"; DeclaredForecast.ToolName ]
+
+            Expect.isFalse (without.Contains rule) "no tool, no rule"
+            Expect.stringContains given rule "the tool brings the rule"
+
+            Expect.stringContains
+                rule
+                "Never forecast, extrapolate or project a figure yourself"
+                "request, never compute"
+
+            Expect.equal
+                (given.Replace(rule + Environment.NewLine, ""))
+                (without.Replace("query_facts", "query_facts, forecast"))
+                "and nothing else moves"
+        }
+    ]
+
+// ── Signing ───────────────────────────────────────────────────────
+
+let signingTests =
+    testList "the signed forecast admission" [
+
+        testCaseAsync "every forecast a report uses is sealed in its certificate as a forecast, and an edit fails"
+        <| async {
+            let f = fixture ()
+            let facts = history f
+
+            let reference, rendering =
+                requested f forecasts (request "weekly-trend" "2026-W01" "2026-W04" 1)
+
+            let gate = gateOver f forecasts
+            let document = stating rendering reference
+            let scope = TestScope.resolved f.Scope
+
+            let! verdict = gate.Check(scope, "reader", FactToolResult, document)
+
+            let citations =
+                match verdict with
+                | Grounded citations -> citations
+                | other -> failtestf "must pass first, got %A" other
+
+            let instructed = gate :?> IInstructedNarrativeGroundingGate
+
+            match!
+                instructed.CertifyWith(
+                    scope,
+                    "reader",
+                    FactToolResult,
+                    "narrative-fcst",
+                    document,
+                    GroundingCheckOptions.none,
+                    citations
+                )
+            with
+            | Error reason -> failtestf "the certificate must issue: %s" reason
+            | Ok issued ->
+                Expect.containsAll
+                    issued.CitedFactIds
+                    (facts |> List.map _.FactId)
+                    "the chain reaches the forecast's inputs"
+
+                let sealedCert =
+                    JsonSerializer.Deserialize<GroundingCertificate>(issued.CertificateJson, PlatformJson.options)
+
+                let admission =
+                    match sealedCert.Body.Admissions with
+                    | Some [ admission ] -> admission
+                    | other -> failtestf "one admission must be sealed, got %A" other
+
+                Expect.equal admission.Kind DeclaredForecast.AdmissionKind "Kind=forecast"
+                Expect.equal admission.Reference reference "as cited"
+                Expect.equal admission.Location "section 'summary' › element 1 › span 2" "where it is cited"
+
+                let attribute name =
+                    CertificateAdmission.attribute name admission |> Option.defaultValue []
+
+                Expect.equal (attribute CertificateAdmission.MethodAttribute) [ "linearTrend" ] "its method"
+                Expect.equal (attribute CertificateAdmission.InputsAttribute) (facts |> List.map _.FactId) "its inputs"
+                Expect.equal (attribute CertificateAdmission.HistoryAttribute) [ "2026-W01"; "2026-W04" ] "its history"
+                Expect.equal (attribute CertificateAdmission.HorizonAttribute) [ "1" ] "its horizon"
+                Expect.equal (attribute CertificateAdmission.ResultAttribute) [ "2026-W05=18" ] "its points"
+                Expect.equal (attribute CertificateAdmission.BacktestAttribute) [ "MAE"; "2" ] "its backtest"
+
+                Expect.equal
+                    (attribute CertificateAdmission.AsOfAttribute)
+                    [ Instant.toWire (facts |> List.map _.AsOf |> List.max) ]
+                    "its as-of"
+
+                let verifier = DefaultArtefactVerifier.create f.Secrets
+
+                match! GroundingCertificate.verify verifier sealedCert with
+                | Ok() -> ()
+                | Error e -> failtestf "the certificate must verify: %s" (VerificationError.describe e)
+
+                let edited = {
+                    admission with
+                        Attributes =
+                            admission.Attributes
+                            |> List.map (fun a ->
+                                if a.Name = CertificateAdmission.ResultAttribute then
+                                    { a with Values = [ "2026-W05=19" ] }
+                                else
+                                    a)
+                }
+
+                let tampered = {
+                    sealedCert with
+                        Body = {
+                            sealedCert.Body with
+                                Admissions = Some [ edited ]
+                        }
+                }
+
+                match! GroundingCertificate.verify verifier tampered with
+                | Error Tampered -> ()
+                | other -> failtestf "an edited forecast admission must fail verification; got %A" other
+        }
+    ]
+
+let tests =
+    testList "declared narrative forecasts" [
+        declarationTests
+        differentialTests
+        gateTests
+        compositionTests
+        promptTests
+        signingTests
+    ]

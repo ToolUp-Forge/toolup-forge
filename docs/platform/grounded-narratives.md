@@ -119,6 +119,7 @@ A refusal is `Ungrounded` with **every** offending claim, in document order:
 | `UndisclosableReference` | the surface may not disclose it (policy named, value never) |
 | `MisstatedValue` | the stated value is not the reference's value |
 | `UnregisteredReferenceKind` | `<kind>:` names a kind nobody registered |
+| `IncompleteForecast` | a declared forecast stated without its label, its period or its accuracy ([Declared forecasts](#declared-forecasts)) |
 
 **A percentage the model computed from two Facts is refused.** As prose it is an unreferenced
 number; as a span citing one of its inputs it misstates that input. A derived figure is admitted
@@ -220,6 +221,116 @@ operator, inputs, rounding, format, result and address as attributes; its inputs
 certificate's chain cites. Editing any of it fails verification.
 
 Recipe: [`docs/migrations/1180-authorised-narrative-calculations.md`](../migrations/1180-authorised-narrative-calculations.md).
+
+## Declared forecasts
+
+A forecast is neither a Fact nor a calculation, and a conjecture may hold no digit, so a report could
+not state one. A **declared forecast** is the third kind of number the gate admits, on the
+calculation's rule: the model chooses the forecast and never computes it. The deployment declares its
+forecasts; the model names a declaration, a series and a horizon to the `forecast` tool; the server
+reads the series, fits, predicts and backtests it; and the gate fits it again from the cited Facts
+before it admits it, and refuses it stated differently or stated without what makes it read as a
+forecast.
+
+**Declaring.** One method this release, from a closed set: `linearTrend`, the declared trend
+y = a + b·t over the period index t, fitted by least squares in closed form,
+b = (nΣty − ΣtΣy) / (nΣt² − (Σt)²) and a = (ΣyΣt² − ΣtΣty) / (nΣt² − (Σt)²).
+
+```fsharp skip=fragment
+let forecasts =
+    NarrativeForecasts.declare [
+        {
+            Name = "weekly-trend"
+            Version = 1
+            Method = ForecastMethod.LinearTrend
+            Metrics = [ "revenue" ]
+            Period = ForecastPeriod.IsoWeek
+            MinimumHistory = 8
+            MaximumHorizon = 4
+            MaximumHorizonFraction = 0.25m
+            StructuralBreaks = [ "2026-W14" ]
+            ErrorMeasure = ForecastErrorMeasure.Mae
+            Label = "Forecast"
+            Rounding = { Places = 0; Mode = CalculationRoundingMode.HalfEven }
+            Format = CalculationFormat.Number
+        }
+    ]
+    |> Result.defaultWith (fun refusals -> failwith (String.concat "; " refusals))
+
+app
+|> FactsCompose.withOptions {
+    FactsComposeOptions.defaults with
+        NarrativeForecasts = Some forecasts
+}
+
+let options =
+    GroundedNarrativeRunOptions.create (NarrativeGrounding.factTools @ NarrativeForecasts.tools forecasts)
+```
+
+A series is read in one calendar grain (`Day`, `IsoWeek`, `Month`, `Quarter`, `Year`), and its periods
+are labelled the way the gate reads a period key (`2026-08-03`, `2026-W32`, `2026-08`, `2026-Q3`,
+`2026`), so a forecast table's rows pass as keys. `NarrativeForecasts.declare` refuses, by name, a
+malformed name, a version below 1, no metric, a minimum history outside 3 to 366 periods, a horizon
+below 1, a horizon fraction outside (0, 1], a break that is not a period of the grain, a label that is
+not words, places outside 0 to 10, a currency that is not ISO 4217 and a name declared twice.
+Declaring nothing changes nothing: no tool, no kind, and a `fcst:` reference is an unregistered kind
+(GP 13).
+
+**Requesting.** The `forecast` tool takes a declaration, the series (`metric`, `subject_hierarchy`,
+`subject_path`), the history's first and last periods (`from`, `to`) and a `horizon`. It takes no
+numbers, and an argument it does not name is refused. It refuses, by name: an undeclared forecast, a
+metric the declaration does not cover, too little history, a history over 366 periods, a horizon over
+either cap, a declared break inside the history, a gap in it, a point that is not a number, two points
+for one period, and a point the caller may not read at the tool-result or the narrative-publication
+surface (a withheld point is never filled in). A design whose periods are all equal, a zero actual
+under MAPE and a result no `decimal` holds are declared refusals, never infinity or NaN. It answers
+with the reference, each period ahead's rendering, the inputs and as-of, the backtest and the fit's
+summary (n, R² and the residual standard error, which are for the reader of the answer and are not
+citable):
+
+    fcst:<declaration>@<version>/<metric>~<hierarchy>~<path>/<from>..<to>/<horizon>/<as-of ticks>/<content address>
+
+The as-of is the latest transaction time among the inputs; the content address is the SHA-256 of the
+canonical (declaration, version, method, series, history, horizon, as-of, inputs in period order,
+points, backtest) tuple.
+
+**The backtest** is rolling-origin and one period ahead: from the third point on, the trend is fitted
+over the points before each one and predicted at it, rounded as it would have been stated. MAE is the
+mean absolute error of those predictions, rounded once at the declared places; MAPE is the mean of each
+origin's absolute percentage error, each rounded at the declared places, rounded once more.
+
+**Always shown as a forecast.** A span states one period ahead exactly as the tool rendered it, with
+its label word, its period, its value and its backtest error:
+
+    [[forecast|Forecast for 2026-W32: 412 (backtest MAE 18)|fcst:weekly-trend@1/…]]
+
+| Case | Offence |
+|---|---|
+| the value is stated without its label, its period or its backtest error | `IncompleteForecast`, naming each missing part |
+| a chart cites the forecast in `factRefs`, with no words to carry the label | `IncompleteForecast` |
+| the value, or the backtest error, is not the one the gate fits | `MisstatedValue`, naming the rendering the gate fitted |
+| a point was revised since the as-of, or the declaration's version moved | `SupersededReference`, naming the reference the forecast has now |
+| a point may not be disclosed here | `UndisclosableReference`, naming the policy |
+| an undeclared forecast, a request the declaration refuses, or an address that does not match | `UnresolvedReference` |
+
+**Published reports need an interval.** A forecast may be stated with its backtest error in a tool
+result or retrieved context: a chat answer, or an internal report whose definition checks at
+`FactToolResult`. At every surface that publishes beyond the conversation (a published narrative, an
+export, a webhook, a peer) it must carry a prediction interval, and until forecasts carry one each is
+refused there as `IncompleteForecast` naming the interval.
+
+**Two fits, held equal.** The tool fits through `Fuaran.Compute`'s exact decimal column operations
+(`Derive`d t·y and t², a `GroupBy` of decimal `Sum`s, one `Quotient` per prediction); the gate through
+exact rational arithmetic. A differential test runs both over a generated corpus (flat, rising,
+single-point, tied and huge-magnitude series, under every format and measure) and requires identical
+answers.
+
+**Signing.** Each forecast a narrative cites is sealed into its certificate as an admission of kind
+`forecast`, at its location, with its declaration, version, method, inputs, as-of, history, horizon,
+points, backtest and address as attributes; its inputs join the Facts the chain cites. Editing any of
+it fails verification.
+
+Recipe: [`docs/migrations/1218-declared-forecasts.md`](../migrations/1218-declared-forecasts.md).
 
 ## Declared citable references
 

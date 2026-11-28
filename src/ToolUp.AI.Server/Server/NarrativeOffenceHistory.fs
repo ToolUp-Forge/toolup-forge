@@ -105,7 +105,8 @@ module NarrativeOffenceClassifier =
         | UnregisteredReferenceKind _ -> NarrativeOffenceClass.MisattributedReference
         | SupersededReference _ -> NarrativeOffenceClass.Superseded
         | UndisclosableReference _ -> NarrativeOffenceClass.Withheld
-        | MisstatedValue _ -> NarrativeOffenceClass.MisstatedValue
+        | MisstatedValue _
+        | IncompleteForecast _ -> NarrativeOffenceClass.MisstatedValue
 
     /// The reason wordings of `GroundingOffenceReason.describe`, each with
     /// the class it names (`None`: decided by the claim).
@@ -118,6 +119,7 @@ module NarrativeOffenceClassifier =
         @"reference '.*?' is superseded(?: by '.*?')?", Some NarrativeOffenceClass.Superseded
         @"reference '.*?' is not disclosable here under policy .*?", Some NarrativeOffenceClass.Withheld
         @"reference '.*?' is stated as '.*?' but its value is '.*?'", Some NarrativeOffenceClass.MisstatedValue
+        @"forecast '.*?' is stated without its .*?", Some NarrativeOffenceClass.MisstatedValue
     ]
 
     let private described =

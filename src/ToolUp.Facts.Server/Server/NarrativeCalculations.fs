@@ -282,7 +282,7 @@ module CalculationDeclaration =
     // ── The declaration's own evaluation (the gate's path) ─────────
 
     /// A decimal as an exact fraction (numerator, positive denominator).
-    let private rational (d: decimal) : BigInteger * BigInteger =
+    let internal rational (d: decimal) : BigInteger * BigInteger =
         let bits = Decimal.GetBits d
 
         let mantissa =
@@ -312,7 +312,7 @@ module CalculationDeclaration =
                     n, m
             )
 
-    let private scaleFactor (scale: CalculationScale) : BigInteger =
+    let internal scaleFactor (scale: CalculationScale) : BigInteger =
         match scale with
         | CalculationScale.Thousand -> BigInteger 1_000
         | CalculationScale.Million -> BigInteger 1_000_000
@@ -322,8 +322,8 @@ module CalculationDeclaration =
     let private maxMantissa = BigInteger.Pow(BigInteger 2, 96) - BigInteger.One
 
     /// The exact fraction `p / q` (q > 0) rounded once to `places` under
-    /// `mode`, as a `decimal`, or `None` when no `decimal` holds it exactly.
-    let private round (rounding: CalculationRounding) (p: BigInteger, q: BigInteger) : decimal option =
+    /// `mode`, as the integer count of units of the last place.
+    let internal roundedAt (rounding: CalculationRounding) (p: BigInteger, q: BigInteger) : BigInteger =
         let n = p * BigInteger.Pow(BigInteger 10, rounding.Places)
         let mutable remainder = BigInteger.Zero
         let quotient = BigInteger.DivRem(n, q, &remainder)
@@ -338,7 +338,12 @@ module CalculationDeclaration =
                 | CalculationRoundingMode.HalfEven -> not quotient.IsEven
             | _ -> false
 
-        let rounded = if bump then quotient + BigInteger(n.Sign) else quotient
+        if bump then quotient + BigInteger(n.Sign) else quotient
+
+    /// The exact fraction `p / q` (q > 0) rounded once to `places` under
+    /// `mode`, as a `decimal`, or `None` when no `decimal` holds it exactly.
+    let internal round (rounding: CalculationRounding) (p: BigInteger, q: BigInteger) : decimal option =
+        let rounded = roundedAt rounding (p, q)
 
         // Strip trailing zeros, so the range test is on the value and not on
         // the places it was rounded to.
@@ -409,12 +414,12 @@ module CalculationDeclaration =
     let resultText (declaration: CalculationDeclaration) (display: decimal) : string =
         display.ToString("F" + string declaration.Rounding.Places, CultureInfo.InvariantCulture)
 
-    /// The canonical rendering of a display value.
-    let render (declaration: CalculationDeclaration) (display: decimal) : string =
+    /// The canonical rendering of a display value at `places` in `format`.
+    let internal renderIn (places: int) (format: CalculationFormat) (display: decimal) : string =
         let number (d: decimal) =
-            d.ToString("N" + string declaration.Rounding.Places, CultureInfo.InvariantCulture)
+            d.ToString("N" + string places, CultureInfo.InvariantCulture)
 
-        match declaration.Format with
+        match format with
         | CalculationFormat.Percent -> number display + "%"
         | CalculationFormat.Number -> number display
         | CalculationFormat.Scaled scale ->
@@ -432,17 +437,26 @@ module CalculationDeclaration =
 
             (if display < 0m then "-" else "") + symbol + number (abs display)
 
-    /// The figure a narrative states for `display`, in the units the gate
-    /// compares a stated value in. `None` when it overflows.
-    let stated (declaration: CalculationDeclaration) (display: decimal) : decimal option =
+    /// The canonical rendering of a display value.
+    let render (declaration: CalculationDeclaration) (display: decimal) : string =
+        renderIn declaration.Rounding.Places declaration.Format display
+
+    /// The figure a narrative states for `display` in `format`, in the units
+    /// the gate compares a stated value in. `None` when it overflows.
+    let internal statedIn (format: CalculationFormat) (display: decimal) : decimal option =
         try
-            match declaration.Format with
+            match format with
             | CalculationFormat.Scaled CalculationScale.Thousand -> Some(display * 1_000m)
             | CalculationFormat.Scaled CalculationScale.Million -> Some(display * 1_000_000m)
             | CalculationFormat.Scaled CalculationScale.Billion -> Some(display * 1_000_000_000m)
             | _ -> Some display
         with :? OverflowException ->
             None
+
+    /// The figure a narrative states for `display`, in the units the gate
+    /// compares a stated value in. `None` when it overflows.
+    let stated (declaration: CalculationDeclaration) (display: decimal) : decimal option =
+        statedIn declaration.Format display
 
     /// The content address: lowercase-hex SHA-256 over the canonical
     /// (declaration, version, inputs in order, result) tuple.
@@ -522,10 +536,10 @@ module internal CalculationCompute =
     open Fuaran.Core
     open Fuaran.Compute
 
-    let private text (d: decimal) =
+    let text (d: decimal) =
         d.ToString(CultureInfo.InvariantCulture)
 
-    let private literal (d: decimal) : ColExpr =
+    let literal (d: decimal) : ColExpr =
         match Cell.decimal (text d) with
         | Some cell -> Lit cell
         | None -> failwithf "'%s' is not decimal text" (text d)

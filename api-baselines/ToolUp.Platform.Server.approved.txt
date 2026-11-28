@@ -1989,6 +1989,10 @@ ToolUp.Platform.Compose.DeadTopic (class)
 ToolUp.Platform.Compose.DeadTopic..ctor(ToolUp.Platform.Compose.EventKind, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.ComponentId])
 ToolUp.Platform.Compose.DeadTopic.EmittedBy : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.ComponentId] { get }
 ToolUp.Platform.Compose.DeadTopic.Kind : ToolUp.Platform.Compose.EventKind { get }
+ToolUp.Platform.Compose.DeclaredForecast (class)
+ToolUp.Platform.Compose.DeclaredForecast.AdmissionKind : System.String (literal)
+ToolUp.Platform.Compose.DeclaredForecast.ReferenceKind : System.String (literal)
+ToolUp.Platform.Compose.DeclaredForecast.ToolName : System.String (literal)
 ToolUp.Platform.Compose.DeclaredRouteEffects (class)
 ToolUp.Platform.Compose.DeclaredRouteEffects..ctor(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Compose.DeclaredRouteRecord])
 ToolUp.Platform.Compose.DeclaredRouteEffects.Routes : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Compose.DeclaredRouteRecord] { get }

@@ -395,6 +395,14 @@ let calculationRule (toolName: string) : string =
         "To state a change, difference, ratio, share, sum or mean, call %s with a declared calculation and the input fact ids, and cite the reference it returns as [[label|value|calc:...]], with the value exactly as it was rendered. Never compute a figure yourself: a figure no tool returned is refused."
         toolName
 
+/// The instruction a run given the declared-forecast tool adds: a forecast
+/// is requested, never computed, and stated whole. A run without the tool
+/// gets no such line, so its instruction is unchanged.
+let forecastRule (toolName: string) : string =
+    sprintf
+        "To state a forecast, call %s with a declared forecast, the series and the horizon, and cite one point as [[forecast|rendering|fcst:...]], with the rendering exactly as it was returned: its label, its period, its value and its backtest error. Never forecast, extrapolate or project a figure yourself: a forecast no tool returned, or one stated without its label, period and accuracy, is refused."
+        toolName
+
 /// The instruction the model works from: the definition's wording (the
 /// declared one, or an administrator's in its place), then `rulesFor` it.
 let systemPrompt (definition: GroundedNarrativeDefinition) (toolNames: string list) : string =
@@ -425,6 +433,9 @@ let systemPrompt (definition: GroundedNarrativeDefinition) (toolNames: string li
 
     if List.contains AuthorisedCalculation.ToolName toolNames then
         line (calculationRule AuthorisedCalculation.ToolName)
+
+    if List.contains DeclaredForecast.ToolName toolNames then
+        line (forecastRule DeclaredForecast.ToolName)
 
     line ""
 
@@ -869,6 +880,7 @@ module GroundedRepair =
         | UndisclosableReference _ -> "a figure that may not be disclosed here"
         | MisstatedValue _ -> "a figure that does not match its recorded value"
         | UnregisteredReferenceKind _ -> "a figure citing an unknown kind of reference"
+        | IncompleteForecast _ -> "a forecast not stated with its label, period and accuracy"
 
     /// The note a report published with withheld claims carries: each
     /// withheld claim's place (the section by its heading, the kind of unit
