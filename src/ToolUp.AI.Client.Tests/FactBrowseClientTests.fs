@@ -54,6 +54,7 @@ let private listing (tableId: string) (metrics: string list) : FactTableListing 
     LatestRunOutcome = None
     LatestRunReason = None
     RunStamp = None
+    Description = None
 }
 
 let private detail (tableId: string) : FactTableDetail = {
@@ -71,6 +72,8 @@ let private detail (tableId: string) : FactTableDetail = {
     RefreshCadenceSeconds = 86_400L
     Requirement = "Optional"
     Description = None
+    RunDays = []
+    AsOfDay = None
 }
 
 /// The same table, described: a table description and one column hint.
@@ -104,6 +107,7 @@ let private noCall () : Async<'T> = async { return failwith "not called in this 
 let private fakeApi: IFactBrowseApi = {
     ListTables = fun () -> noCall ()
     GetTable = fun _ -> noCall ()
+    GetTableAsOf = fun _ -> noCall ()
     ListRuns = fun _ -> noCall ()
     GetRunMovers = fun _ -> noCall ()
     QueryRows = fun _ -> noCall ()

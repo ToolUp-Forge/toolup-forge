@@ -21,7 +21,9 @@ module ToolUp.Facts.Client.FactBrowseModel
 // (another table) or its run stamp moves: the table's listing carries the
 // current stamp, so a refreshed detail or table list that names a
 // different one drops the slice, and so does the per-run notification
-// for the table. The bound is the contract's: a table whose slice would
+// for the table. A day chosen on the Table page reads the detail and the
+// drill-down as of that day from the server, since a slice holds only the
+// current heads; clearing it returns to the slice. The bound is the contract's: a table whose slice would
 // exceed `FactBrowseApi.MaxSliceCells` is refused before the gate, and the
 // drill-down then reads page by page from the server exactly as before —
 // so a table too large to hold is never held. `GetFact` (one fact's
@@ -34,6 +36,7 @@ module ToolUp.Facts.Client.FactBrowseModel
 // (`RemoteEffect`); `updateWith` runs them on the loop and `update` binds
 // the real proxy.
 
+open System
 open Fuaran.MVU
 open ToolUp.Platform
 open ToolUp.Facts
@@ -60,6 +63,9 @@ type Model = {
     SelectedTable: string option
     /// The selected table's declaration and standing.
     Detail: Load<FactTableDetail>
+    /// The UTC day the selected table is read as of. `None` reads its
+    /// current run.
+    Day: DateTime option
     /// The page of the selected table's run history.
     Runs: Load<FactRunPage>
     /// The run whose movers are open, and their state.
@@ -92,6 +98,9 @@ type Msg =
     | OpenTable of tableId: string
     /// The selected table's detail arrived.
     | DetailLoaded of Result<FactTableDetail, string>
+    /// Read the selected table as of a UTC day it has a run on, or (with
+    /// `None`) as of its current run again.
+    | ChooseDay of day: DateTime option
     /// Ask for a page of the selected table's runs.
     | RunsPageRequested of page: int
     /// A page of runs arrived.
@@ -121,6 +130,7 @@ let empty: Model = {
     MetricFilter = None
     SelectedTable = None
     Detail = NotAsked
+    Day = None
     Runs = NotAsked
     Movers = None
     RowQuery = None
@@ -138,6 +148,7 @@ let defaultRowQuery (tableId: string) (metric: string) : FactRowQuery = {
     SubjectPrefix = []
     Page = 0
     PageSize = FactBrowseApi.DefaultPageSize
+    AsOfDay = None
 }
 
 /// The tables the list page shows under the model's metric filter.
@@ -190,6 +201,22 @@ let private loadDetail (api: IFactBrowseApi) (tableId: string) : Steps = [
     Do(RemoteEffect.call "IFactBrowseApi.GetTable" api.GetTable tableId (RemoteEffect.flatten >> DetailLoaded))
 ]
 
+let private loadDetailAsOf (api: IFactBrowseApi) (tableId: string) (day: DateTime) : Steps = [
+    Do(
+        RemoteEffect.call
+            "IFactBrowseApi.GetTableAsOf"
+            api.GetTableAsOf
+            (tableId, day)
+            (RemoteEffect.flatten >> DetailLoaded)
+    )
+]
+
+/// The detail read for the model's selected day.
+let private loadDetailFor (api: IFactBrowseApi) (model: Model) (tableId: string) : Steps =
+    match model.Day with
+    | Some day -> loadDetailAsOf api tableId day
+    | None -> loadDetail api tableId
+
 /// The slice a table's drill-down reads: every metric over
 /// every period across the whole table, so every drill-down request on the
 /// table is answered inside it.
@@ -216,6 +243,7 @@ let private requestRows (api: IFactBrowseApi) (model: Model) (query: FactRowQuer
     let model = { model with RowQuery = Some query }
 
     match model.Slice with
+    | _ when query.AsOfDay.IsSome -> { model with Rows = Loading }, loadRows api query
     | Loaded held when FactBrowseSlice.coversRows held.Slice query ->
         {
             model with
@@ -257,7 +285,7 @@ let updateWith (api: IFactBrowseApi) (msg: Msg) (model: Model) : Model * Step<Ms
     | RefreshTables ->
         let reloadSelected =
             match model.SelectedTable with
-            | Some tableId -> [ loadDetail api tableId; loadRuns api tableId 0 ]
+            | Some tableId -> [ loadDetailFor api model tableId; loadRuns api tableId 0 ]
             | None -> []
 
         { model with Tables = Loading }, loadTables api @ List.concat reloadSelected
@@ -302,6 +330,9 @@ let updateWith (api: IFactBrowseApi) (msg: Msg) (model: Model) : Model * Step<Ms
             model with
                 SelectedTable = Some tableId
                 Detail = Loading
+                // A day is the selected table's: another table opens on its
+                // current run.
+                Day = None
                 Runs = Loading
                 Movers = None
                 RowQuery = None
@@ -315,13 +346,34 @@ let updateWith (api: IFactBrowseApi) (msg: Msg) (model: Model) : Model * Step<Ms
         },
         loadDetail api tableId @ loadRuns api tableId 0
 
+    | ChooseDay day ->
+        match model.SelectedTable with
+        | Some tableId when model.Day <> day ->
+            let model = {
+                model with
+                    Day = day
+                    Detail = Loading
+                    Movers = None
+            }
+
+            // The open drill-down moves to the day; the detail's arrival asks
+            // for the first page when none is open.
+            match model.RowQuery with
+            | Some query ->
+                let model, rows = requestRows api model { query with AsOfDay = day; Page = 0 }
+                model, loadDetailFor api model tableId @ rows
+            | None -> model, loadDetailFor api model tableId
+        | _ -> model, []
+
     | DetailLoaded result ->
         let model = { model with Detail = settle result }
 
         let model, refresh =
             match result with
-            | Ok detail -> dropStaleSlice api detail.Listing model
-            | Error _ -> model, []
+            // An as-of detail names a past run's stamp, which says nothing
+            // about the held slice of current heads.
+            | Ok detail when detail.AsOfDay.IsNone -> dropStaleSlice api detail.Listing model
+            | _ -> model, []
 
         match result, model.RowQuery with
         // The detail names the table's metrics, so the drill-down's first
@@ -331,7 +383,10 @@ let updateWith (api: IFactBrowseApi) (msg: Msg) (model: Model) : Model * Step<Ms
             match detail.Listing.Metrics with
             | metric :: _ ->
                 let model, cmd =
-                    requestRows api model (defaultRowQuery detail.Listing.TableId metric)
+                    requestRows api model {
+                        defaultRowQuery detail.Listing.TableId metric with
+                            AsOfDay = model.Day
+                    }
 
                 model, refresh @ cmd
             | [] -> model, refresh
@@ -423,8 +478,10 @@ let updateWith (api: IFactBrowseApi) (msg: Msg) (model: Model) : Model * Step<Ms
                         SubjectPrefix = fact.Row.SubjectPath
                 }
 
+                // A fact opens on the current run, so a table read as of a
+                // day is read again.
                 let reloadTable =
-                    if model.SelectedTable = Some tableId then
+                    if model.SelectedTable = Some tableId && model.Day.IsNone then
                         []
                     else
                         [ loadDetail api tableId; loadRuns api tableId 0 ]
@@ -435,6 +492,7 @@ let updateWith (api: IFactBrowseApi) (msg: Msg) (model: Model) : Model * Step<Ms
                         {
                             model with
                                 SelectedTable = Some tableId
+                                Day = None
                                 Detail = (if reloadTable.IsEmpty then model.Detail else Loading)
                                 Runs = (if reloadTable.IsEmpty then model.Runs else Loading)
                                 Movers = (if reloadTable.IsEmpty then model.Movers else None)
@@ -462,7 +520,7 @@ let updateWith (api: IFactBrowseApi) (msg: Msg) (model: Model) : Model * Step<Ms
             model,
             List.concat [
                 loadTables api
-                loadDetail api notice.TableId
+                loadDetailFor api model notice.TableId
                 loadRuns api notice.TableId 0
                 rows
             ]

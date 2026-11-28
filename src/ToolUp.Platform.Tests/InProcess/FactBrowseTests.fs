@@ -286,6 +286,7 @@ let private query (metric: string) (direction: FactRowDirection) (page: int) (si
     SubjectPrefix = []
     Page = page
     PageSize = size
+    AsOfDay = None
 }
 
 /// Phase 1113 — a series request over the whole table at its own level,
@@ -3255,6 +3256,275 @@ let private viewSeriesTests =
         }
     ]
 
+// ─── The day control and the listing's descriptions ──────────────────
+
+/// The sku table keeping every run, so a past day can be read.
+let private dailyTable: FactTableDefinition = {
+    skuTable with
+        Id = "sku-daily"
+        HistoryMode = FactTableHistoryMode.AppendByRun
+}
+
+let private dailyTables: IFactTableRegistry =
+    FactTableRegistry.build [
+        {
+            FactTableRegistration.Module = "sales"
+            Definition = dailyTable
+        }
+    ] [ BindAllFactTables DefaultFactTableWriter.Destination ]
+
+let private firstDay = DateTime(2026, 9, 1, 0, 0, 0, DateTimeKind.Utc)
+let private secondDay = DateTime(2026, 9, 3, 0, 0, 0, DateTimeKind.Utc)
+
+/// A world over the daily table whose clock reads `at` and moves one second
+/// per reading, so a test sets the day a run commits on.
+let private dailyWorld () : World * DateTime ref =
+    let at = ref (firstDay.AddHours 10.0)
+
+    let clock () =
+        at.Value <- at.Value.AddSeconds 1.0
+        at.Value
+
+    let storage = InMemoryBlobStorage()
+    let events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
+
+    let store =
+        BlobFactStore.createWithSurface storage events (Some registry) clock FactSurfaceOptions.defaults
+
+    let writer =
+        DefaultFactTableWriter.createWithClock store storage events dailyTables (Some registry) clock
+
+    let gate = RecordingGate(FactDisclosureGate(store, events), Set.empty)
+
+    {
+        Deps = {
+            Tables = dailyTables
+            Writer = Some writer
+            Store = store
+            Gate = gate
+            Registry = Some registry
+            Clock = clock
+            Views = None
+        }
+        Writer = writer
+        Store = store
+        Events = events
+        Scope = TestScope.resolved (newScope ())
+    },
+    at
+
+let private runDaily (w: World) (rows: FactTableRow list) : FactTableCommit =
+    let opened =
+        match w.Writer.OpenRun(w.Scope, dailyTable.Id) |> Async.RunSynchronously with
+        | Ok r -> r
+        | Error e -> failtestf "open: %s" (FactTableWriteError.describe e)
+
+    match w.Writer.WriteRows(w.Scope, opened.RunId, rows) |> Async.RunSynchronously with
+    | Ok _ -> ()
+    | Error e -> failtestf "write: %s" (FactTableWriteError.describe e)
+
+    match w.Writer.Commit(w.Scope, opened.RunId) |> Async.RunSynchronously with
+    | Ok commit -> commit
+    | Error e -> failtestf "commit: %s" (FactTableWriteError.describe e)
+
+/// Two runs, on two days: a1 = 10 and z1 = 50 on the first, a1 = 70 and
+/// z1 = 40 on the second.
+let private twoDays () : World * FactTableCommit * FactTableCommit =
+    let w, at = dailyWorld ()
+    let first = runDaily w [ row "acme" "a1" 10m; row "zeta" "z1" 50m ]
+    at.Value <- secondDay.AddHours 9.0
+    let second = runDaily w [ row "acme" "a1" 70m; row "zeta" "z1" 40m ]
+    w, first, second
+
+let private dailyQuery (day: DateTime option) : FactRowQuery = {
+    query "revenue" TopOfRanking 0 10 with
+        TableId = dailyTable.Id
+        AsOfDay = day
+}
+
+let private ranking (page: FactRowPage) =
+    page.Rows |> List.map (fun r -> List.last r.SubjectPath, r.Rendering)
+
+let private refused (label: string) (r: Async<Result<'T, string>>) : string =
+    match Async.RunSynchronously r with
+    | Ok _ -> failtestf "%s: expected a refusal" label
+    | Error e -> e
+
+/// A registry declaring `table` with `description`.
+let private describedRegistry (table: FactTableDefinition) (description: string) : IFactTableRegistry =
+    ServerApp.empty
+    |> ServerApp.addModules [
+        ServerModule.create "sales"
+        |> ServerModule.declareFactTables [ table ]
+        |> ServerModule.describeFactTables [
+            {
+                TableId = table.Id
+                Description = description
+                Columns = []
+            }
+        ]
+    ]
+    |> ServerApp.bindFactTables (BindAllFactTables DefaultFactTableWriter.Destination)
+    |> ServerApp.factTableRegistry
+    |> Option.defaultWith (fun () -> failtest "a declaring composition registers a table registry")
+
+let private listedDescription (deps: FactBrowseHandler.FactBrowseDeps) (scope: ResolvedScope) (tableId: string) =
+    ok "tables" (FactBrowseHandler.listTables deps scope)
+    |> List.find (fun t -> t.TableId = tableId)
+    |> _.Description
+
+let private dayTests =
+    testList "the Table page reads one day, and the listing carries its descriptions" [
+        test "with no day chosen, the browse reads the current run and names the days it can be read as of" {
+            let w, _, second = twoDays ()
+            let detail = ok "table" (FactBrowseHandler.getTable w.Deps w.Scope dailyTable.Id)
+
+            Expect.equal detail.RunDays [ secondDay; firstDay ] "the days with a committed run, newest first"
+            Expect.isNone detail.AsOfDay "the current standing"
+
+            Expect.equal
+                detail.Listing.RunStamp
+                (Some(FactTableWatermark.render second.Watermark))
+                "the current run's stamp"
+
+            let page =
+                ok "rows" (FactBrowseHandler.queryRows w.Deps w.Scope "p" (dailyQuery None))
+
+            Expect.equal (ranking page) [ "a1", "70"; "z1", "40" ] "the current run's ranking"
+        }
+
+        test "a chosen day reads that day's rows, figures and standing, never the current run's" {
+            let w, first, _ = twoDays ()
+
+            let page =
+                ok "rows" (FactBrowseHandler.queryRows w.Deps w.Scope "p" (dailyQuery (Some firstDay)))
+
+            Expect.equal (ranking page) [ "z1", "50"; "a1", "10" ] "the first day's ranking"
+            Expect.equal page.Population.Maximum (Some "50") "the first day's maximum"
+            Expect.equal page.Population.Minimum (Some "10") "the first day's minimum"
+
+            let detail =
+                ok "table" (FactBrowseHandler.getTableAsOf w.Deps w.Scope (dailyTable.Id, firstDay.AddHours 15.0))
+
+            Expect.equal detail.AsOfDay (Some firstDay) "read as of the first day, whatever hour named it"
+
+            Expect.equal
+                detail.Listing.RunStamp
+                (Some(FactTableWatermark.render first.Watermark))
+                "the first run's stamp"
+
+            Expect.equal detail.Listing.RowCount (Some 2) "the first run's rows"
+            Expect.equal detail.Listing.LastRefreshedAt (Some first.Watermark.CommittedAt) "the first run's commit"
+            Expect.equal detail.RunDays [ secondDay; firstDay ] "and the days it can move to"
+        }
+
+        test "a day with no committed run is refused, on the rows and on the detail" {
+            let w, _, _ = twoDays ()
+            let unknown = DateTime(2026, 9, 2, 0, 0, 0, DateTimeKind.Utc)
+
+            let rows =
+                refused "rows" (FactBrowseHandler.queryRows w.Deps w.Scope "p" (dailyQuery (Some unknown)))
+
+            Expect.stringContains rows "no committed run on 2026-09-02" "the rows read names the day"
+
+            let detail =
+                refused "detail" (FactBrowseHandler.getTableAsOf w.Deps w.Scope (dailyTable.Id, unknown))
+
+            Expect.stringContains detail "no committed run on 2026-09-02" "the detail read names the day"
+        }
+
+        test "a table that keeps only its latest run offers no day and refuses one" {
+            let w = world ()
+            let _, commit = run w [ row "acme" "a1" 10m ]
+            let detail = ok "table" (FactBrowseHandler.getTable w.Deps w.Scope skuTable.Id)
+            Expect.isEmpty detail.RunDays "a Replace table offers no day"
+
+            let today = FactBrowseApi.dayOf commit.Watermark.CommittedAt
+
+            let message =
+                refused
+                    "rows"
+                    (FactBrowseHandler.queryRows w.Deps w.Scope "p" {
+                        query "revenue" TopOfRanking 0 10 with
+                            AsOfDay = Some today
+                    })
+
+            Expect.stringContains message "history mode Replace" "refused, never answered with the current run"
+
+            Expect.stringContains
+                (refused "detail" (FactBrowseHandler.getTableAsOf w.Deps w.Scope (skuTable.Id, today)))
+                "history mode Replace"
+                "and the detail likewise"
+        }
+
+        test "the listing carries a surfaceable table's description, the detail's own words" {
+            let w = world ()
+
+            let deps = {
+                w.Deps with
+                    Tables = describedRegistry skuTable skuDescription.Description
+            }
+
+            Expect.equal (listedDescription deps w.Scope skuTable.Id) (Some skuDescription.Description) "on the listing"
+
+            Expect.equal
+                (ok "table" (FactBrowseHandler.getTable deps w.Scope skuTable.Id)).Description
+                (Some skuDescription.Description)
+                "and on the detail, under the same rule"
+        }
+
+        test "a table none of whose columns is surfaceable serves no description, on the listing or the detail" {
+            let internalTable = {
+                skuTable with
+                    Disclosure = FactTableDisclosure.Internal
+                    Columns = skuTable.Columns |> List.map (fun c -> { c with Disclosure = None })
+            }
+
+            let w = world ()
+
+            let deps = {
+                w.Deps with
+                    Tables = describedRegistry internalTable "Daily sales"
+            }
+
+            Expect.isNone (listedDescription deps w.Scope internalTable.Id) "no description on the listing"
+
+            Expect.isNone
+                (ok "table" (FactBrowseHandler.getTable deps w.Scope internalTable.Id)).Description
+                "nor on the detail"
+        }
+
+        test "a description over the bound is left off the listing whole, and the detail carries it" {
+            let long = String.replicate (FactBrowseApi.MaxListingDescriptionLength + 1) "x"
+            let w = world ()
+
+            let deps = {
+                w.Deps with
+                    Tables = describedRegistry skuTable long
+            }
+
+            Expect.isNone (listedDescription deps w.Scope skuTable.Id) "never cut"
+
+            Expect.equal
+                (ok "table" (FactBrowseHandler.getTable deps w.Scope skuTable.Id)).Description
+                (Some long)
+                "whole on the detail"
+
+            let atBound = String.replicate FactBrowseApi.MaxListingDescriptionLength "x"
+
+            Expect.equal
+                (listedDescription
+                    {
+                        deps with
+                            Tables = describedRegistry skuTable atBound
+                    }
+                    w.Scope
+                    skuTable.Id)
+                (Some atBound)
+                "a description at the bound is listed"
+        }
+    ]
+
 let tests =
     testList "Phase 895 — fact browse surface" [
         boundedTests
@@ -3274,4 +3544,5 @@ let tests =
         sessionCostTests
         descriptionTests
         viewSeriesTests
+        dayTests
     ]
