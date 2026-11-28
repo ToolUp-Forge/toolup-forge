@@ -206,6 +206,10 @@ type FactsComposeOptions = {
     /// fact tools, and every `fcst:` reference fitted again at the grounding
     /// gate against them.
     NarrativeForecasts: NarrativeForecasts option
+    /// Fact-slice vintages: each binding's slice materialised as a version of
+    /// its dataset by the `FactSliceVintageJob` handler, and enqueued when a
+    /// table carrying its metric commits (where a table writer is composed).
+    FactSliceVintages: FactSliceVintageBinding list
     /// The pipeline profile `evaluate_pipeline` reads every pipeline against.
     PipelineProfile: RegisteredPipelineProfile option
     /// "Spec in, Facts out" tools (`FactsComposeOptions.specTool`), declared
@@ -250,6 +254,7 @@ module FactsComposeOptions =
         CoherenceChecks = None
         NarrativeCalculations = None
         NarrativeForecasts = None
+        FactSliceVintages = []
         PipelineProfile = None
         SpecTools = []
         Methods = None
@@ -316,6 +321,10 @@ module FactsComposeOptions =
         [
             match ToleranceTrigger.malformed options.ToleranceTriggers with
             | problem :: _ -> CompositionRefusal.InvalidDeclaration(field "ToleranceTriggers", problem)
+            | [] -> ()
+
+            match FactSliceVintage.malformed options.FactSliceVintages with
+            | problem :: _ -> CompositionRefusal.InvalidDeclaration(field "FactSliceVintages", problem)
             | [] -> ()
 
             match options.TeamOutputVisibility with

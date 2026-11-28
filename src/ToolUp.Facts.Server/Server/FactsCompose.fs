@@ -1475,6 +1475,39 @@ module FactsCompose =
                         (captured.Resolve sp))
             ))
 
+    /// Fact-slice vintages: the job that materialises each binding, registered
+    /// with the scheduler at startup and declared protected, and, where a table
+    /// writer is composed, the decoration that enqueues it when a table carrying
+    /// a binding's metric commits. With no writer the job runs on whatever
+    /// cadence the deployment schedules it.
+    let private applyFactSliceVintages (bindings: FactSliceVintageBinding list) (app: ServerApp) =
+        app
+        |> contribute (fun services ->
+            services
+            |> JobApiHandler.declareProtected FactSliceVintageJob.HandlerName
+            |> ignore
+
+            Hosting.register
+                services
+                (BackgroundUnit.create
+                    "fact-slice-vintage-handler-registration"
+                    OnceAtStart
+                    (FactSliceVintageJob.hostedService bindings))
+            |> ignore
+
+            match ServiceComposition.captureDescriptor<IFactTableWriter> services with
+            | None -> services
+            | Some captured ->
+                services.AddSingleton<IFactTableWriter>(
+                    Func<IServiceProvider, IFactTableWriter>(fun sp ->
+                        FactSliceVintageJob.decorate
+                            bindings
+                            (fun () -> tryService<Grounding.IFactTableRegistry> sp)
+                            (fun () -> tryService<IJobScheduler> sp)
+                            (sp.GetRequiredService<ILogger>())
+                            (captured.Resolve sp))
+                ))
+
     /// The answer planner's explicit question compiler. It outranks a
     /// registered `IAIProvider` and the AI tier's `IAIProviderFactory`; the
     /// last choice registered wins.
@@ -1929,6 +1962,10 @@ module FactsCompose =
                 |> applyIf options.CoherenceChecks applyCoherenceChecks
                 |> applyIf options.NarrativeCalculations applyNarrativeCalculations
                 |> applyIf options.NarrativeForecasts applyNarrativeForecasts
+                |> (if options.FactSliceVintages.IsEmpty then
+                        id
+                    else
+                        applyFactSliceVintages options.FactSliceVintages)
                 |> applyIf options.PipelineProfile applyPipelineProfile
                 |> declareTools options.SpecTools
                 |> applyIf options.Methods applyMethods

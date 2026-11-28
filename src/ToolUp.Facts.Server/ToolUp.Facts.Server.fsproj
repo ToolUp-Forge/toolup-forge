@@ -124,6 +124,11 @@
              the data-change seam it reacts on; before FactsCompose.fs,
              which composes it. -->
         <Compile Include="Server\FactTableChangeSignal.fs" />
+        <!-- The fact-slice vintage: a metric slice read through the
+             disclosure gate into a content-addressed dataset version, its
+             job, and the writer decoration that enqueues it. After the
+             writer it decorates; before FactsCompose.fs, which composes it. -->
+        <Compile Include="Server\FactSliceVintage.fs" />
         <!-- Phase 889 — the delegate fact: a delegated table's writer, the
              IFactStore decorator its reads go through, and the refresh.
              After the writer (it reuses its row validation and blob I/O),
