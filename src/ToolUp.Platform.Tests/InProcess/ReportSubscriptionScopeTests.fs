@@ -174,6 +174,7 @@ type private World(producers: ReportProducerRegistry) =
         Config = ReportApiConfig.defaults
         RetryPolicy = retryPolicy
         Disclosure = None
+        PublicBaseUrl = None
     }
 
     let apiDeps: ReportSubscriptionApiHandler.ReportSubscriptionApiDeps = {
@@ -472,7 +473,11 @@ let private answer (paragraph: string) =
 /// judged by.
 type private NarratingModel() =
     let results = ConcurrentQueue<string>()
+    let mutable calls = 0
     member _.ToolResults = List.ofSeq results
+
+    /// How many times the model was called.
+    member _.Calls = calls
 
     interface IAIProvider with
         member _.Capabilities = {
@@ -487,6 +492,8 @@ type private NarratingModel() =
         }
 
         member _.SendMessage(messages, _tools, _systemPrompt, _onStream, _retryPolicy) = async {
+            Interlocked.Increment &calls |> ignore
+
             match messages |> List.collect _.ToolResults |> List.tryLast with
             | None ->
                 return
@@ -562,6 +569,12 @@ let private constantEmbedder =
         member _.Dimensions = 8
     }
 
+/// The tag the monthly summary publishes with, which the latest-run
+/// producer reads by.
+let private latestTag = "monthly-brand-summary"
+
+let private latestKey = "latest.monthly-brand-summary"
+
 let private summaryRun: GroundedNarrativeDefinition =
     GroundedNarrativeDefinition.create
         "monthly-brand-summary"
@@ -578,6 +591,7 @@ let private summaryRun: GroundedNarrativeDefinition =
             }
         ]
     |> GroundedNarrativeDefinition.dependingOn [ "revenue" ]
+    |> GroundedNarrativeDefinition.withTags [ latestTag ]
 
 let private groundedKey = "grounded.monthly-brand-summary"
 
@@ -678,6 +692,11 @@ let private deploy () : Deployment =
             summaryRun.Key
             templateId
             "body"
+    )
+    |> ignore
+
+    producers.Register(
+        GroundedNarrativeProducer.fromLatest latestKey "Monthly brand summary" narratives latestTag templateId "body"
     )
     |> ignore
 
@@ -1701,6 +1720,192 @@ let producerWarningTests =
         }
     ]
 
+
+// ── The latest-run producer: what was published, once per publication ──
+
+/// A published narrative's document, optionally with the withheld-claims
+/// note a run published with claims withheld carries.
+let private publishedDocument (title: string) (withheld: string list) : NarrativeDocument = {
+    Title = title
+    Subtitle = None
+    Sections = [
+        {
+            Id = "summary"
+            Heading = "Summary"
+            Subheading = None
+            Elements = [ Paragraph [ InlineSpan.Text $"{title}: no figures this month." ] ]
+        }
+        if not (List.isEmpty withheld) then
+            {
+                Id = GroundedRepairSummary.WithheldSectionId
+                Heading = "Withheld claims"
+                Subheading = None
+                Elements = [
+                    Paragraph [ InlineSpan.Text "Some claims could not be grounded, so they were withheld:" ]
+                    BulletList(withheld |> List.map (fun claim -> [ InlineSpan.Text claim ]))
+                ]
+            }
+    ]
+    Provenance = None
+    Lang = None
+    CanonicalUrl = None
+}
+
+let private publishAt (narratives: INarrativeStore) (scopeId: string) (document: NarrativeDocument) =
+    narratives.PublishTagged(scopeId, "sales", None, document, [ latestTag; "grounded" ])
+    |> Async.RunSynchronously
+
+/// A world whose one producer reads the latest narrative tagged `latestTag`.
+let private latestWorld () =
+    let narratives = InMemoryNarrativeStore() :> INarrativeStore
+
+    let world =
+        worldWith (GroundedNarrativeProducer.fromLatest latestKey "Latest" narratives latestTag templateId "body")
+
+    world, narratives
+
+let latestRunProducerTests =
+    testList "the latest-run producer delivers what was published, once per publication" [
+
+        test "it delivers the published narrative with no model call, and publishes nothing" {
+            let deployment = deploy ()
+            let team = newTeam ()
+            let scope = ScopeResolution.ofStorageScope (storageFor team)
+            assertOk deployment.Store team (revenue 1250m) |> ignore
+
+            createAndRun deployment.World (deployment.World.ApiUnder scope team) team groundedKey
+            |> expectSucceeded
+
+            let callsAfterRun = deployment.Model.Calls
+            Expect.isGreaterThan callsAfterRun 0 "the running producer called the model"
+
+            createAndRun deployment.World (deployment.World.ApiUnder scope team) team latestKey
+            |> expectSucceeded
+
+            Expect.equal deployment.Model.Calls callsAfterRun "the latest-run producer made no model call"
+
+            Expect.equal
+                (deployment.Narratives.List(team, 50) |> Async.RunSynchronously |> List.length)
+                1
+                "and published nothing: the one narrative is the run's"
+
+            Expect.equal
+                (deployment.World.Sink.Sent |> List.map fst)
+                [ team; team ]
+                "each report was delivered at the team's scope"
+        }
+
+        test "two ticks over one publication deliver once; a new publication is delivered once more" {
+            let world, narratives = latestWorld ()
+            let team = newTeam ()
+            let api = world.ApiUnder (ScopeResolution.ofStorageScope (storageFor team)) team
+            let first = publishAt narratives team (publishedDocument "September" [])
+
+            let created = createVia api latestKey
+            let delivered = runAgain world api team created.Id
+            expectSucceeded delivered
+            Expect.equal (List.length world.Sink.Sent) 1 "the publication was delivered"
+
+            match runAgain world api team created.Id with
+            | RunSkipped(_, reason, lastDelivered) ->
+                Expect.stringContains reason "nothing new" "the second tick says why it sent nothing"
+                Expect.equal lastDelivered (Some(string first)) "judged against the narrative it delivered"
+            | other -> failtestf "expected the second tick to skip, got %A" other
+
+            Expect.equal (List.length world.Sink.Sent) 1 "the second tick sent nothing"
+
+            publishAt narratives team (publishedDocument "October" []) |> ignore
+
+            runAgain world api team created.Id |> expectSucceeded
+            Expect.equal (List.length world.Sink.Sent) 2 "the new publication was delivered, once"
+        }
+
+        test "a narrative with no published version is a skip, not an error" {
+            let world, _ = latestWorld ()
+            let team = newTeam ()
+
+            match
+                createAndRun
+                    world
+                    (world.ApiUnder (ScopeResolution.ofStorageScope (storageFor team)) team)
+                    team
+                    latestKey
+            with
+            | RunSkipped(_, reason, lastDelivered) ->
+                Expect.stringContains reason "no narrative tagged" "the reason says nothing has been published"
+                Expect.isNone lastDelivered "and nothing has been delivered"
+            | other -> failtestf "expected a skip, got %A" other
+
+            let row, _ = completedRun world team
+            Expect.equal row.Status JobRunStatus.Succeeded "the job row reads succeeded"
+            Expect.isTrue (row.Warning |> Option.exists _.Contains("skipped")) "with the reason beside it"
+            Expect.isEmpty world.Sink.Sent "and nothing was sent, not even a failure warning"
+        }
+
+        test "another team's publication is not read" {
+            let world, narratives = latestWorld ()
+            let owner = newTeam ()
+            let other = newTeam ()
+            publishAt narratives owner (publishedDocument "September" []) |> ignore
+
+            match
+                createAndRun
+                    world
+                    (world.ApiUnder (ScopeResolution.ofStorageScope (storageFor other)) other)
+                    other
+                    latestKey
+            with
+            | RunSkipped _ -> ()
+            | outcome -> failtestf "expected the other team's run to find nothing, got %A" outcome
+
+            Expect.isEmpty world.Sink.Sent "nothing was delivered"
+        }
+
+        test "a narrative published with claims withheld is delivered with the warning" {
+            let world, narratives = latestWorld ()
+            let team = newTeam ()
+
+            publishAt narratives team (publishedDocument "September" [ "a list item in the section \"Summary\"" ])
+            |> ignore
+
+            createAndRun world (world.ApiUnder (ScopeResolution.ofStorageScope (storageFor team)) team) team latestKey
+            |> expectSucceeded
+
+            let row, _ = completedRun world team
+            Expect.equal row.Status JobRunStatus.Succeeded "the run row is Succeeded"
+
+            match row.Warning with
+            | Some warning ->
+                Expect.stringContains warning "1 claim(s) withheld" "the warning counts the withheld claim"
+            | None -> failtest "expected the withheld-claims warning"
+
+            Expect.equal (List.length world.Sink.Sent) 1 "and the narrative was delivered"
+        }
+
+        test "under the anonymous scope it refuses, rather than read the anonymous shard" {
+            let world, narratives = latestWorld ()
+            let team = newTeam ()
+
+            publishAt narratives ResolvedScope.AnonymousScopeId (publishedDocument "Anonymous" [])
+            |> ignore
+
+            match createAndRun world (world.ApiWithoutScope team) team latestKey with
+            | RunFailed(_, reason, _) -> Expect.stringContains reason "anonymous scope" "the refusal names the cause"
+            | other -> failtestf "expected a refusal, got %A" other
+
+            Expect.isEmpty
+                (world.Sink.Sent
+                 |> List.filter (fun (_, envelope) ->
+                     match envelope.Notification with
+                     | TransactionalEmail email ->
+                         match email.Content with
+                         | InlineEmail(subject, _, _) -> not (subject.EndsWith "failed")
+                         | _ -> true
+                     | _ -> true))
+                "no report was delivered"
+        }
+    ]
+
 let tests =
     testList "Phase 990 — report subscriptions run under the scope that created them" [
         carriedScopeTests
@@ -1710,4 +1915,5 @@ let tests =
         reissueTests
         standingSubscriptionTests
         producerWarningTests
+        latestRunProducerTests
     ]

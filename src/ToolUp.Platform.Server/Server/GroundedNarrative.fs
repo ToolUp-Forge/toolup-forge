@@ -386,6 +386,13 @@ module GroundedRepairSummary =
     /// Whether the narrative was published whole.
     let isComplete (summary: GroundedRepairSummary) : bool = List.isEmpty summary.Withheld
 
+    /// The id of the section a narrative published with claims withheld
+    /// carries its withheld-claims note as. A reader of the published
+    /// document, which never sees the run's summary, recognises such a
+    /// narrative by it.
+    [<Literal>]
+    let WithheldSectionId = "withheld-claims"
+
     /// The warning a job that published with withheld claims carries: the
     /// count, the rounds and each claim with its reason.
     let warning (summary: GroundedRepairSummary) : string =

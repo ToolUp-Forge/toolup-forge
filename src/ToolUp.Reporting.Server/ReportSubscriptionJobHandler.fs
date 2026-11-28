@@ -12,15 +12,16 @@ open ToolUp.Platform.Infra
 open ToolUp.Platform.Jobs
 open ToolUp.Platform.Compose
 
-// ─── Phase 534.B — subscription execution ────────────────────────────
+// ─── Subscription execution ──────────────────────────────────────────
 //
 // The `IJobHandler` registered under
 // `ReportSubscription.JobHandlerName`. One dispatch = one subscription
 // run:
 //
 //   resolve subscription  → skip cleanly when disabled or deleted
-//   resolve producer      → parameters into a render request
-//   render                → through the Phase 23 registry, so a
+//   resolve producer      → parameters into a render request, or a skip
+//                           when there is nothing new to deliver
+//   render                → through the renderer registry, so a
 //                           subscription and an interactive render
 //                           reach the same renderer by the same route
 //   persist               → IDataObjectStore, versioned: the run
@@ -63,7 +64,7 @@ type SubscriptionRunAudit = {
     SubscriptionId: SubscriptionId
     ScopeId: string
     ProducerKey: ReportProducerKey
-    /// Phase 1005 — the principal the run acted as: the subscription's
+    /// The principal the run acted as: the subscription's
     /// `CreatedBy`, which is the creating request's caller for a
     /// subscription created on a request, and the declared principal's user
     /// id for a standing one. The artefact is saved as it, too.
@@ -86,7 +87,8 @@ type SubscriptionRunAudit = {
 }
 
 /// Side-effect callback invoked after every subscription run, succeeded
-/// or failed.
+/// or failed. A skipped run sends nothing, so it is not audited; it is
+/// recorded on the subscription's `LastRun`.
 type AuditOnSubscriptionRun = SubscriptionRunAudit -> Async<unit>
 
 /// Everything the subscription job needs, gathered so the compose
@@ -109,6 +111,11 @@ type ReportSubscriptionJobDeps = {
     /// interactive path applies it. `None` when the deployment composes
     /// no fact tier (GP 13).
     Disclosure: (IFactDisclosureGate * string) option
+    /// The deployment's public base URL (`ServerConfig.PublicBaseUrl`). The
+    /// delivered email links to the page a producer names
+    /// (`ReportProducerRun.readAt`) under it; `None` leaves the email
+    /// without a link.
+    PublicBaseUrl: string option
 }
 
 module ReportSubscriptionJobHandler =
@@ -126,10 +133,18 @@ module ReportSubscriptionJobHandler =
         Version: int
         Delivered: int
         Skipped: int
-        /// Phase 1181 — the warning the producer reported beside its
-        /// render request (`ReportProducerWarning`), if any.
-        Warning: string option
+        /// What an operator should see beside the success: the producer's
+        /// own warning (`ReportProducerWarning`), a read-at path that is
+        /// not a path, and a delivery that reached nobody.
+        Warnings: string list
     }
+
+    /// What a run that did not fail did.
+    type private RunDone =
+        | Delivered of RunSuccess
+        /// Nothing new to deliver, for this reason. Nothing was rendered,
+        /// persisted or sent.
+        | Skipped of reason: string
 
     /// A run that did not. `Terminal` is the handler's own judgement —
     /// "waiting will not help" — before the attempt count is consulted.
@@ -180,12 +195,15 @@ module ReportSubscriptionJobHandler =
     /// scope-isolated read path, and attaching it would copy scope-owned
     /// content into a vendor's mail store — outside every retention and
     /// audit control the deployment has. A deployment that wants
-    /// attachments composes a sink that fetches the object.
+    /// attachments composes a sink that fetches the object. `link` is the
+    /// page the report is read at (`readAtLink`); without one the mail
+    /// points at the report history.
     let internal deliveryContent
         (subscription: ReportSubscription)
         (name: string)
         (objectKey: string)
         (version: int)
+        (link: string option)
         : EmailContent =
         let body =
             StringBuilder()
@@ -194,10 +212,34 @@ module ReportSubscriptionJobHandler =
                 .AppendLine($"Format : {extensionFor subscription.Format}")
                 .AppendLine($"Stored : {objectKey} (version {version})")
                 .AppendLine()
-                .AppendLine("Retrieve it through your deployment's report history.")
+                .AppendLine(
+                    match link with
+                    | Some url -> $"Read it at {url}"
+                    | None -> "Retrieve it through your deployment's report history."
+                )
                 .ToString()
 
         InlineEmail($"{name} — scheduled report", body, None)
+
+    /// The address of the page a report is read at: the deployment's public
+    /// base URL and the path the producer named. `Ok None` when either is
+    /// absent, so the mail is unchanged; `Error` naming the value when the
+    /// producer named a whole URL rather than a path under the base.
+    let internal readAtLink (publicBaseUrl: string option) (path: string option) : Result<string option, string> =
+        match
+            publicBaseUrl |> Option.filter (String.IsNullOrWhiteSpace >> not),
+            path |> Option.filter (String.IsNullOrWhiteSpace >> not)
+        with
+        | Some _, Some path when path.Contains "://" || path.StartsWith "//" ->
+            Error
+                $"the producer named '{path}' as the page its report is read at, which is not a path under the deployment's public base URL; the email carries no link"
+        | Some baseUrl, Some path -> Ok(Some(baseUrl.Trim().TrimEnd '/' + "/" + path.TrimStart '/'))
+        | _ -> Ok None
+
+    /// The artefact metadata key a run's edition (`ReportProducerRun.edition`)
+    /// is recorded under: what the next run compares its own edition with.
+    [<Literal>]
+    let EditionMetadataKey = "edition"
 
     let internal failureContent (subscription: ReportSubscription) (reason: string) : EmailContent =
         let body =
@@ -222,24 +264,27 @@ module ReportSubscriptionJobHandler =
     /// dead-lettering a report because one of five people never
     /// registered an address would be the wrong trade. A subscription
     /// where NOBODY is reachable is a different thing: it rendered and
-    /// reached no one, so it fails terminally, naming that condition.
+    /// reached no one, so it fails terminally, naming that condition. A
+    /// sink that skips every recipient is a success that reached nobody,
+    /// and says so in the warning it returns beside the counts.
     let private deliver
         (deps: ReportSubscriptionJobDeps)
         (subscription: ReportSubscription)
         (name: string)
         (objectKey: string)
         (version: int)
-        : Async<Result<int * int, RunFailure>> =
+        (link: string option)
+        : Async<Result<int * int * string option, RunFailure>> =
         async {
             let! resolved =
                 subscription.RecipientUserIds
                 |> List.map (fun userId -> async {
                     // A report subscription addresses platform users
                     // only — `ReportSubscription.RecipientUserIds` is a
-                    // separate record from the notification envelopes
-                    // and Phase 6f.A deliberately left it as `string
-                    // list`: a subscription names people who can open
-                    // the report, which an external contact cannot.
+                    // separate record from the notification envelopes,
+                    // deliberately left a `string list`: a subscription
+                    // names people who can open the report, which an
+                    // external contact cannot.
                     let! address = deps.AddressBook.ResolveEmail(RecipientId.User(UserId userId), subscription.ScopeId)
                     return userId, Option.isSome address
                 })
@@ -262,7 +307,7 @@ module ReportSubscriptionJobHandler =
                         subscription.ScopeId
                         (TransactionalEmail {
                             Recipients = RecipientId.ofUserIds reachable
-                            Content = deliveryContent subscription name objectKey version
+                            Content = deliveryContent subscription name objectKey version link
                             // Keyed on the artefact VERSION, so a
                             // scheduler retry of one run de-duplicates
                             // at the vendor while next week's run does
@@ -273,11 +318,19 @@ module ReportSubscriptionJobHandler =
                 let! result = deps.Sink.Send(subscription.ScopeId, envelope)
 
                 match result with
-                | SinkResult.Delivered _ -> return Ok(List.length reachable, skipped)
+                | SinkResult.Delivered _ -> return Ok(List.length reachable, skipped, None)
                 // The sink decided not to deliver — team preferences
                 // off, vendor-side dedup. That is a correct decision,
-                // not a failure: retrying reaches the same one.
-                | SinkResult.Skipped _ -> return Ok(0, total)
+                // not a failure: retrying reaches the same one. It is
+                // still a report nobody received, which the run row says.
+                | SinkResult.Skipped reason ->
+                    return
+                        Ok(
+                            0,
+                            total,
+                            Some
+                                $"the report reached nobody: the notification sink skipped all {total} recipient(s) ({reason})"
+                        )
                 | SinkResult.TransientFailure error -> return Error { Terminal = false; Reason = error }
                 | SinkResult.PermanentFailure error -> return Error { Terminal = true; Reason = error }
         }
@@ -288,6 +341,7 @@ module ReportSubscriptionJobHandler =
         (template: ReportTemplate)
         (name: string)
         (bytes: byte[])
+        (edition: string option)
         : Async<Result<DataObject, RunFailure>> =
         async {
             let metadata =
@@ -298,6 +352,9 @@ module ReportSubscriptionJobHandler =
                     "displayName", name
                     "mimeType", ReportApiConfig.mimeFor template.Format deps.Config
                 ]
+                // The edition this run delivers, which the next run is
+                // judged against.
+                |> Option.foldBack (Map.add EditionMetadataKey) edition
 
             let! saved =
                 deps.Artefacts.Save(
@@ -383,13 +440,34 @@ module ReportSubscriptionJobHandler =
                             }
         }
 
+    /// The edition the subscription last delivered: carried on a skip, and
+    /// read from the artefact metadata of the version a success names. A
+    /// failed run carries none, so the run after a failure delivers whatever
+    /// the producer resolves — a repeat is the better error than a report
+    /// that never arrives.
+    let private lastDelivered
+        (deps: ReportSubscriptionJobDeps)
+        (subscription: ReportSubscription)
+        : Async<string option> =
+        async {
+            match subscription.LastRun with
+            | RunSkipped(lastDelivered = edition) -> return edition
+            | RunSucceeded(_, objectKey, version, _) ->
+                match! deps.Artefacts.GetVersion(subscription.ScopeId, objectKey, version) with
+                | Result.Ok(artefact, _) -> return artefact.Metadata |> Map.tryFind EditionMetadataKey
+                | Result.Error _ -> return None
+            | NeverRun
+            | RunFailed _ -> return None
+        }
+
     /// The whole run, from producer resolution to delivery. Every step
     /// short-circuits into the same `RunFailure`, so `Execute` below has
-    /// exactly one success path and one failure path to account for.
+    /// exactly one failure path, and a skip or a delivery to account for.
     let private runOnce
         (deps: ReportSubscriptionJobDeps)
         (subscription: ReportSubscription)
-        : Async<Result<RunSuccess, RunFailure>> =
+        (delivered: string option)
+        : Async<Result<RunDone, RunFailure>> =
         async {
             match deps.Producers.TryResolve subscription.ProducerKey with
             | None ->
@@ -399,30 +477,44 @@ module ReportSubscriptionJobHandler =
                         Reason = SubscriptionError.toMessage (UnknownProducer subscription.ProducerKey)
                     }
             | Some producer ->
-                let! resolved, warning =
-                    ReportProducerWarning.collect (producer.Resolve subscription.ScopeId subscription.Parameters)
+                let! (resolved, notes), warning =
+                    producer.Resolve subscription.ScopeId subscription.Parameters
+                    |> ReportProducerRun.collect
+                    |> ReportProducerWarning.collect
 
-                match resolved with
-                | Error reason ->
+                match notes.Skipped, resolved with
+                | Some reason, _ -> return Ok(Skipped reason)
+                | None, Ok _ when notes.Edition.IsSome && notes.Edition = delivered ->
+                    return
+                        Ok(
+                            Skipped
+                                $"nothing new since the last delivery: edition '{Option.get notes.Edition}' was delivered already"
+                        )
+                | None, Error reason ->
                     return
                         Error {
                             Terminal = true
                             Reason = $"report producer could not resolve: {reason}"
                         }
-                | Ok request ->
+                | None, Ok request ->
+                    let link, linkWarning =
+                        match readAtLink deps.PublicBaseUrl notes.ReadAt with
+                        | Ok link -> link, None
+                        | Error warning -> None, Some warning
+
                     let! rendered = render deps subscription request
 
                     match rendered with
                     | Error failure -> return Error failure
                     | Ok(template, bytes) ->
                         let name = artefactName subscription request.FileNameStem
-                        let! stored = persist deps subscription template name bytes
+                        let! stored = persist deps subscription template name bytes notes.Edition
 
                         match stored with
                         | Error failure -> return Error failure
                         | Ok artefact ->
                             let objectKey = ReportSubscription.artefactObjectId subscription.Id
-                            let! delivery = deliver deps subscription name objectKey artefact.Version
+                            let! delivery = deliver deps subscription name objectKey artefact.Version link
 
                             match delivery with
                             | Error failure ->
@@ -431,16 +523,18 @@ module ReportSubscriptionJobHandler =
                                         failure with
                                             Reason = $"delivery failed: {failure.Reason}"
                                     }
-                            | Ok(delivered, skipped) ->
+                            | Ok(reached, skipped, deliveryWarning) ->
                                 return
-                                    Ok {
-                                        Bytes = bytes.Length
-                                        ObjectKey = objectKey
-                                        Version = artefact.Version
-                                        Delivered = delivered
-                                        Skipped = skipped
-                                        Warning = warning
-                                    }
+                                    Ok(
+                                        Delivered {
+                                            Bytes = bytes.Length
+                                            ObjectKey = objectKey
+                                            Version = artefact.Version
+                                            Delivered = reached
+                                            Skipped = skipped
+                                            Warnings = List.choose id [ warning; linkWarning; deliveryWarning ]
+                                        }
+                                    )
         }
 
     /// Record the outcome on the subscription. Best-effort by design: a
@@ -460,7 +554,7 @@ module ReportSubscriptionJobHandler =
             return ()
         }
 
-    /// Phase 990 — the reason a run whose scope did not re-mint adds to its
+    /// The reason a run whose scope did not re-mint adds to its
     /// failure. A subscription's job names a real scope (`JobContext.ScopeId`)
     /// but ran under the anonymous one (`JobContext.Scope`): the job carries
     /// no scope token the platform accepts. Either it was scheduled without
@@ -469,7 +563,7 @@ module ReportSubscriptionJobHandler =
     /// token was refused (issued over another key ring, or by a scheduler
     /// whose own carrier did not survive a restart). The run fails closed — it
     /// read nothing scoped — and this says why, on the subscription's last-run
-    /// outcome and in the audit row. Since Phase 991 either is repaired by
+    /// outcome and in the audit row. Either is repaired by
     /// saving the subscription again through `createUnder` (the default
     /// composition's factory), which re-issues the job's scope in place.
     [<Literal>]
@@ -506,13 +600,22 @@ module ReportSubscriptionJobHandler =
                     // Paused. Same reasoning: not an error, nothing to do.
                     | Some subscription when not subscription.Enabled -> return Success
                     | Some subscription ->
-                        // Phase 985 — the job's resolved scope rides the
-                        // async chain to the producer (GP 7); a producer that
-                        // needs it reads `ReportProducerScope`.
-                        let! outcome = ReportProducerScope.within ctx.Scope (runOnce deps subscription)
+                        let! delivered = lastDelivered deps subscription
+
+                        // The job's resolved scope rides the async chain to
+                        // the producer (GP 7); a producer that needs it reads
+                        // `ReportProducerScope`.
+                        let! outcome = ReportProducerScope.within ctx.Scope (runOnce deps subscription delivered)
 
                         match outcome with
-                        | Ok success ->
+                        // Nothing new: nothing was rendered, persisted or
+                        // sent, so there is nothing to audit or announce. The
+                        // run row reads Succeeded with the reason beside it,
+                        // and the edition last delivered is carried forward.
+                        | Ok(Skipped reason) ->
+                            do! recordOutcome deps subscription (RunSkipped(DateTimeOffset.UtcNow, reason, delivered))
+                            return SuccessWithWarning $"skipped: {reason}"
+                        | Ok(Delivered success) ->
                             do!
                                 recordOutcome
                                     deps
@@ -539,11 +642,11 @@ module ReportSubscriptionJobHandler =
                                     Terminal = false
                                 }
 
-                            // Phase 1181 — a producer's warning rides to the
-                            // run row as 1175's narrative job carries its own.
-                            match success.Warning with
-                            | Some warning -> return SuccessWithWarning warning
-                            | None -> return Success
+                            // A warning rides to the run row as a grounded
+                            // narrative's own job carries one.
+                            match success.Warnings with
+                            | [] -> return Success
+                            | warnings -> return SuccessWithWarning(String.concat "; " warnings)
 
                         | Error failure ->
                             let failure =

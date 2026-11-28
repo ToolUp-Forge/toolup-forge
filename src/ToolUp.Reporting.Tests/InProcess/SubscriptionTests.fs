@@ -74,6 +74,38 @@ let private revenueProducer =
             }
     })
 
+/// A producer whose edition is whatever `current` holds when it resolves.
+let private editioned (key: string) (current: string ref) =
+    ReportProducer.create key "Editioned" [] (fun _ _ -> async {
+        ReportProducerRun.edition current.Value
+
+        return
+            Ok {
+                TemplateId = templateId
+                Values = Map [ "title", TextValue current.Value; "revenue", TextValue "1,234" ]
+                FileNameStem = None
+            }
+    })
+
+/// The revenue report without its parameter, under `test.linked`, naming
+/// `path` as the page it is read at.
+let private linkedRevenue (path: string) =
+    {
+        revenueProducer with
+            Descriptor = {
+                revenueProducer.Descriptor with
+                    Key = "test.linked"
+                    Parameters = []
+            }
+    }
+    |> ReportProducer.withReadAt path
+
+/// The text of an inline email.
+let private emailBody (email: EmailEnvelope) =
+    match email.Content with
+    | InlineEmail(_, body, _) -> body
+    | other -> failtestf "expected an inline email, got %A" other
+
 let private newSubscription: NewReportSubscription = {
     DisplayName = "Monday revenue"
     ProducerKey = "test.revenue"
@@ -82,6 +114,13 @@ let private newSubscription: NewReportSubscription = {
     RecipientUserIds = [ "alice" ]
     Format = Markdown
     Enabled = true
+}
+
+/// The subscription to `producerKey`, which takes no parameters.
+let private subscriptionTo (producerKey: string) = {
+    newSubscription with
+        ProducerKey = producerKey
+        Parameters = Map.empty
 }
 
 let private retryPolicy = {
@@ -117,9 +156,16 @@ type private SubscriptionDeleteRefusingBlobStorage(inner: BlobStorage.IBlobStora
         member _.Erase(c, prefix, policy, dryRun) = inner.Erase(c, prefix, policy, dryRun)
 
 /// One wired-up world. Every test builds its own, so nothing leaks
-/// between cases. `refuseSubscriptionDeletes` (Phase 971) puts the store
-/// over a blob layer that refuses subscription deletes while it is set.
-type private World(?sink: RecordingSink, ?addresses: (string * string) list, ?refuseSubscriptionDeletes: bool ref) =
+/// between cases. `refuseSubscriptionDeletes` puts the store over a blob
+/// layer that refuses subscription deletes while it is set;
+/// `publicBaseUrl` is the deployment's public base URL.
+type private World
+    (
+        ?sink: RecordingSink,
+        ?addresses: (string * string) list,
+        ?refuseSubscriptionDeletes: bool ref,
+        ?publicBaseUrl: string
+    ) =
     let blobs =
         let standard = ToolUp.Platform.Testing.Fakes.standardBlobStorage ()
 
@@ -167,6 +213,7 @@ type private World(?sink: RecordingSink, ?addresses: (string * string) list, ?re
         Config = ReportApiConfig.defaults
         RetryPolicy = retryPolicy
         Disclosure = None
+        PublicBaseUrl = publicBaseUrl
     }
 
     member _.ApiDeps: ReportSubscriptionApiHandler.ReportSubscriptionApiDeps = {
@@ -736,15 +783,191 @@ let tests =
                 let created =
                     (world.Api scopeA).CreateSubscription newSubscription |> run |> expectOk
 
-                Expect.equal
-                    (world.Handler.Execute(jobContext scopeA 1 (ReportSubscriptionJobHandler.encodePayload created.Id))
-                     |> run)
-                    Success
-                    "the sink decided correctly not to deliver; retrying reaches the same decision"
+                match
+                    world.Handler.Execute(jobContext scopeA 1 (ReportSubscriptionJobHandler.encodePayload created.Id))
+                    |> run
+                with
+                | SuccessWithWarning warning ->
+                    Expect.stringContains
+                        warning
+                        "reached nobody"
+                        "the sink decided correctly not to deliver, and the run row says nobody received it"
+
+                    Expect.stringContains warning "all 1 recipient(s)" "naming the count"
+                | other -> failtestf "expected a success with a warning, not a retry: got %A" other
 
                 match world.Audit.Last with
                 | Some entry -> Expect.equal entry.DeliveredTo 0 "and the audit is honest that nobody received it"
                 | None -> failtest "no audit event"
+            }
+        ]
+
+        testList "a run with nothing new skips; a delivery names where to read it" [
+
+            test "a producer reporting the edition it last delivered is skipped, and a new edition is delivered once" {
+                let world = World()
+                let current = ref "edition-1"
+
+                world.Producers.Register(editioned "test.editioned" current) |> expectOk
+
+                let created =
+                    (world.Api scopeA).CreateSubscription(subscriptionTo "test.editioned")
+                    |> run
+                    |> expectOk
+
+                let tick () =
+                    world.Handler.Execute(jobContext scopeA 1 (ReportSubscriptionJobHandler.encodePayload created.Id))
+                    |> run
+
+                let versions () =
+                    world.Artefacts.ListVersions(scopeA, ReportSubscription.artefactObjectId created.Id)
+                    |> run
+
+                Expect.equal (tick ()) Success "the first edition is delivered"
+                Expect.equal (List.length world.Sink.Emails) 1 "one email"
+
+                Expect.equal
+                    (versions ()
+                     |> List.map (fun v -> v.Metadata.TryFind ReportSubscriptionJobHandler.EditionMetadataKey))
+                    [ Some "edition-1" ]
+                    "the artefact records the edition it delivered"
+
+                for attempt in 1..2 do
+                    match tick () with
+                    | SuccessWithWarning reason ->
+                        Expect.stringContains reason "skipped" "the run row reads succeeded, with the reason"
+                        Expect.stringContains reason "edition-1" "naming the edition already delivered"
+                    | other -> failtestf "tick %d: expected a skip, got %A" (attempt + 1) other
+
+                    match (world.Subscriptions.Get(scopeA, created.Id) |> run |> Option.get).LastRun with
+                    | RunSkipped(_, reason, lastDelivered) ->
+                        Expect.stringContains reason "nothing new" "the subscription records the skip and its reason"
+
+                        Expect.equal
+                            lastDelivered
+                            (Some "edition-1")
+                            "and carries the edition it last delivered forward"
+                    | other -> failtestf "expected RunSkipped, got %A" other
+
+                Expect.equal (List.length world.Sink.Emails) 1 "a skip sends nothing, not even a failure warning"
+                Expect.equal (List.length (versions ())) 1 "and persists nothing"
+                Expect.equal (List.length world.Audit.Entries) 1 "and is not audited, having egressed nothing"
+
+                current.Value <- "edition-2"
+
+                Expect.equal (tick ()) Success "a new edition is delivered"
+                Expect.equal (List.length world.Sink.Emails) 2 "once"
+                Expect.equal (List.length (versions ())) 2 "as a new version"
+            }
+
+            test "a producer that has nothing to deliver skips; nothing is rendered, persisted, sent or retried" {
+                let world = World()
+
+                world.Producers.Register(
+                    ReportProducer.create "test.nothing-yet" "Nothing yet" [] (fun _ _ -> async {
+                        return ReportProducerRun.skip "nothing has been published yet"
+                    })
+                )
+                |> expectOk
+
+                let created =
+                    (world.Api scopeA).CreateSubscription(subscriptionTo "test.nothing-yet")
+                    |> run
+                    |> expectOk
+
+                Expect.equal
+                    (world.Handler.Execute(jobContext scopeA 1 (ReportSubscriptionJobHandler.encodePayload created.Id))
+                     |> run)
+                    (SuccessWithWarning "skipped: nothing has been published yet")
+                    "a skip is a success, never a failure the scheduler retries"
+
+                Expect.isEmpty world.Sink.Emails "nothing was sent: no report, no failure warning"
+
+                Expect.isEmpty
+                    (world.Artefacts.ListVersions(scopeA, ReportSubscription.artefactObjectId created.Id)
+                     |> run)
+                    "nothing was persisted"
+
+                match (world.Subscriptions.Get(scopeA, created.Id) |> run |> Option.get).LastRun with
+                | RunSkipped(_, reason, lastDelivered) ->
+                    Expect.equal reason "nothing has been published yet" "the reason is recorded"
+                    Expect.isNone lastDelivered "and nothing has been delivered yet"
+                | other -> failtestf "expected RunSkipped, got %A" other
+            }
+
+            test "the email links to the page the producer names under the deployment's public base URL" {
+                let world = World(publicBaseUrl = "https://reports.example.test/")
+
+                world.Producers.Register(linkedRevenue "/insights/latest") |> expectOk
+
+                let created =
+                    (world.Api scopeA).CreateSubscription(subscriptionTo "test.linked")
+                    |> run
+                    |> expectOk
+
+                Expect.equal
+                    (world.Handler.Execute(jobContext scopeA 1 (ReportSubscriptionJobHandler.encodePayload created.Id))
+                     |> run)
+                    Success
+                    "delivered"
+
+                let body = world.Sink.Emails |> List.exactlyOne |> snd |> emailBody
+
+                Expect.stringContains
+                    body
+                    "Read it at https://reports.example.test/insights/latest"
+                    "the base URL and the path, joined once"
+
+                Expect.isFalse (body.Contains "report history") "and the mail points at the page instead"
+            }
+
+            test "with no base URL, or no path, the email is unchanged" {
+                let unlinkedBody (world: World) (subscription: NewReportSubscription) =
+                    let created = (world.Api scopeA).CreateSubscription subscription |> run |> expectOk
+
+                    world.Handler.Execute(jobContext scopeA 1 (ReportSubscriptionJobHandler.encodePayload created.Id))
+                    |> run
+                    |> ignore
+
+                    world.Sink.Emails |> List.exactlyOne |> snd |> emailBody
+
+                let noBase = World()
+                noBase.Producers.Register(linkedRevenue "/insights/latest") |> expectOk
+                let noPath = World(publicBaseUrl = "https://reports.example.test")
+
+                for body in
+                    [
+                        unlinkedBody noBase (subscriptionTo "test.linked")
+                        unlinkedBody noPath newSubscription
+                    ] do
+                    Expect.stringContains
+                        body
+                        "Retrieve it through your deployment's report history."
+                        "the mail points at the report history, as it always has"
+
+                    Expect.isFalse (body.Contains "Read it at") "and carries no link"
+            }
+
+            test "a whole URL named as the read-at path is not linked, and the run row says why" {
+                let world = World(publicBaseUrl = "https://reports.example.test")
+
+                world.Producers.Register(linkedRevenue "https://elsewhere.example.test/report")
+                |> expectOk
+
+                let created =
+                    (world.Api scopeA).CreateSubscription(subscriptionTo "test.linked")
+                    |> run
+                    |> expectOk
+
+                match
+                    world.Handler.Execute(jobContext scopeA 1 (ReportSubscriptionJobHandler.encodePayload created.Id))
+                    |> run
+                with
+                | SuccessWithWarning warning -> Expect.stringContains warning "not a path" "the warning names the fault"
+                | other -> failtestf "expected a success with a warning, got %A" other
+
+                let body = world.Sink.Emails |> List.exactlyOne |> snd |> emailBody
+                Expect.isFalse (body.Contains "elsewhere") "and the mail does not carry the URL"
             }
         ]
 

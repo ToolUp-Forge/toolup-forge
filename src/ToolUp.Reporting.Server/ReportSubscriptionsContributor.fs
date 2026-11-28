@@ -2,7 +2,7 @@ namespace ToolUp.Reporting
 
 open ToolUp.Platform
 
-// ─── Phase 534.C — the operator view ─────────────────────────────────
+// ─── The operator view ───────────────────────────────────────────────
 //
 // "Which subscriptions exist at this scope, and is each one working?"
 // answered without reading the composition root or querying the job
@@ -47,6 +47,12 @@ type ReportSubscriptionsContributor
                   |}
                 | RunFailed(at, reason, terminal) -> {|
                     state = (if terminal then "failed-terminal" else "failed-retrying")
+                    at = Some(at.ToString "o")
+                    detail = Some reason
+                    deliveredTo = None
+                  |}
+                | RunSkipped(at, reason, _) -> {|
+                    state = "skipped"
                     at = Some(at.ToString "o")
                     detail = Some reason
                     deliveredTo = None

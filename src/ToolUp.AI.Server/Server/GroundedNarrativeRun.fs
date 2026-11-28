@@ -863,7 +863,7 @@ module GroundedRepair =
 
     /// The id of the section the withheld-claims note is published as.
     [<Literal>]
-    let WithheldSectionId = "withheld-claims"
+    let WithheldSectionId = GroundedRepairSummary.WithheldSectionId
 
     /// The heading the withheld-claims note carries.
     [<Literal>]

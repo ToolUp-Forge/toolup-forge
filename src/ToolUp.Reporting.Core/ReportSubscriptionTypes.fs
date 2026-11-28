@@ -2,11 +2,11 @@ namespace ToolUp.Reporting
 
 open System
 
-// ─── Phase 534 — scheduled report subscriptions: shared types ────────
+// ─── Scheduled report subscriptions: shared types ────────────────────
 //
 // "Email me this report every Monday" is composition, not new
-// infrastructure: Reporting (Phase 23) renders, the job scheduler
-// (Phase 9b) fires, transactional sinks (Phase 6f) deliver. What was
+// infrastructure: Reporting renders, the job scheduler fires,
+// transactional sinks deliver. What was
 // missing is the *subject* those three seams operate on — a persisted
 // record saying which report, with which parameters, on what schedule,
 // to whom, in what format.
@@ -127,6 +127,15 @@ type SubscriptionRunOutcome =
     /// again" from "this attempt was the last one" — the latter is what
     /// raises the warning notification and the audit event.
     | RunFailed of at: DateTimeOffset * reason: string * terminal: bool
+    /// The run had nothing new to deliver, so it rendered, persisted and
+    /// sent nothing: the producer reported that the content it would
+    /// deliver is the content this subscription last delivered, or that
+    /// there is nothing to deliver yet. A skip is a success, not a
+    /// failure: it is not retried and announces nothing. `lastDelivered`
+    /// is the edition the subscription last delivered (see
+    /// `ReportProducerRun.edition`), carried forward so the next run judges
+    /// against it; `None` when nothing has been delivered yet.
+    | RunSkipped of at: DateTimeOffset * reason: string * lastDelivered: string option
 
 /// A scheduled report subscription. Persisted per scope under
 /// `_platform/report-subscriptions/{scopeId}/`.
@@ -293,7 +302,7 @@ module ReportSubscription =
             Ok()
         else
             Error(UnsupportedFormat(requested, declared))
-// ─── Phase 1005 — standing subscriptions, declared in composition ────
+// ─── Standing subscriptions, declared in composition ─────────────────
 //
 // A `ReportSubscription` is runtime data: a request creates it, and its
 // job carries the scope that request resolved (Phases 990/991). That
@@ -307,7 +316,7 @@ module ReportSubscription =
 // the server tier resolves that principal through the deployment's own
 // resolver at startup and schedules the job under the resolution. No
 // field here is a scope id, so no declaration can name a shard its
-// principal does not resolve to (Phase 797).
+// principal does not resolve to.
 //
 // The seeding is idempotent: a declaration's row is keyed on its `Key`,
 // so a re-deploy updates the row it seeded before, and a declaration
@@ -316,7 +325,7 @@ module ReportSubscription =
 // can never carry the standing prefix.
 
 /// A principal a deployment declares for standing subscriptions to run as.
-/// Since Phase 1029 this is `ToolUp.Platform.DeclaredPrincipal` — the one
+/// This is `ToolUp.Platform.DeclaredPrincipal` — the one
 /// declared-principal shape every kind of declared work runs as — under its
 /// earlier name: same fields, same construction, same resolution.
 [<Obsolete("Use ToolUp.Platform.DeclaredPrincipal (ToolUp.Platform.Core), the same record under its shared name. See docs/migrations/1029-one-declared-principal-shape.md. StandingSubscriptionPrincipal will be removed in a future major.")>]

@@ -3,7 +3,7 @@ namespace ToolUp.Reporting
 open System.Collections.Concurrent
 open ToolUp.Platform.Compose
 
-// ─── Phase 534.A — the report-producer registry ──────────────────────
+// ─── The report-producer registry ────────────────────────────────────
 //
 // A module registers a *report producer* the way it registers a data
 // type: a key, a display name, the parameters it takes, and the code
@@ -12,7 +12,7 @@ open ToolUp.Platform.Compose
 //
 // **What a producer returns is a render REQUEST, not bytes.** The
 // obvious alternative — let a producer render its own document — would
-// have put a second rendering path beside the Phase 23 pipeline, and
+// have put a second rendering path beside the rendering pipeline, and
 // the two would agree until they did not: only one of them would apply
 // the disclosure export door, honour `ReportApiConfig`, or route a
 // deck-tier format to its typed refusal. A producer therefore answers
@@ -28,7 +28,7 @@ open ToolUp.Platform.Compose
 // tier (GP 10).
 
 /// What a producer resolved to: a template to render and the values to
-/// fill it with. Both halves are ordinary Phase 23 vocabulary, so the
+/// fill it with. Both halves are ordinary reporting vocabulary, so the
 /// subscription path and the interactive `Render` path converge on the
 /// same renderer call.
 type ReportRenderRequest = {
@@ -62,6 +62,74 @@ type ReportProducer = {
     /// on the next attempt.
     Resolve: string -> Map<string, string> -> Async<Result<ReportRenderRequest, string>>
 }
+
+/// What a report producer says about a run beside its render request: the
+/// edition of what it resolved, the page its report is read at, or that there
+/// is nothing to deliver. The subscription job collects these around
+/// `Resolve`, as it collects `ReportProducerWarning`, and a producer that says
+/// none of them is unchanged.
+///
+/// **A companion seam, not a field**, for the reason `ReportProducerWarning`
+/// is one: `ReportRenderRequest` and `ReportProducer` are records consumers
+/// construct in full. Each call made outside a collecting run (a direct
+/// `Resolve` call) is dropped.
+module ReportProducerRun =
+    type internal Notes = {
+        mutable Edition: string option
+        mutable ReadAt: string option
+        mutable Skipped: string option
+    }
+
+    let private current = System.Threading.AsyncLocal<Notes option>()
+
+    let private noting (note: Notes -> unit) (value: string) =
+        match current.Value with
+        | Some notes when not (System.String.IsNullOrWhiteSpace value) -> note notes
+        | _ -> ()
+
+    /// The edition of the content this resolve produced: a value that is the
+    /// same whenever the content is the same, such as the id of a published
+    /// narrative. The job records it with the run's artefact and compares the
+    /// next run's edition with the one the subscription last delivered: the
+    /// same edition again is a skip, and nothing is rendered, persisted or
+    /// sent. A producer that reports no edition is delivered on every run.
+    /// The last edition reported wins.
+    let edition (identity: string) : unit =
+        identity |> noting (fun notes -> notes.Edition <- Some(identity.Trim()))
+
+    /// The page the report is read at, as a path under the deployment's
+    /// public base URL. The delivered email links to it when the deployment
+    /// sets one; with no base URL the email is unchanged.
+    let readAt (path: string) : unit =
+        path |> noting (fun notes -> notes.ReadAt <- Some(path.Trim()))
+
+    /// There is nothing to deliver this run, for `reason`. Return the result
+    /// from `Resolve`: the job then renders, persists and sends nothing, and
+    /// records the run as skipped with `reason`, a success that is neither
+    /// retried nor announced. A skip wins over anything the resolve returns.
+    /// Outside a collecting run it is an ordinary `Error` naming the reason.
+    let skip (reason: string) : Result<ReportRenderRequest, string> =
+        reason |> noting (fun notes -> notes.Skipped <- Some reason)
+        Error reason
+
+    /// Run `work` collecting what producers note inside it.
+    let internal collect (work: Async<'T>) : Async<'T * Notes> = async {
+        let previous = current.Value
+
+        let notes = {
+            Edition = None
+            ReadAt = None
+            Skipped = None
+        }
+
+        current.Value <- Some notes
+
+        try
+            let! result = work
+            return result, notes
+        finally
+            current.Value <- previous
+    }
 
 module ReportProducer =
     /// Build a producer from its parts. The fluent path for the common
@@ -102,6 +170,24 @@ module ReportProducer =
                     Formats = formats
             }
     }
+
+    /// Name the page this producer's report is read at, as a path under the
+    /// deployment's public base URL (`ReportProducerRun.readAt` on every
+    /// resolve). **Sets** the path: it is noted after the producer's own
+    /// resolve, so it replaces any path that resolve noted, and a later call
+    /// replaces an earlier one.
+    let withReadAt (path: string) (producer: ReportProducer) =
+        let resolve = producer.Resolve
+
+        {
+            producer with
+                Resolve =
+                    fun scopeId parameters -> async {
+                        let! resolved = resolve scopeId parameters
+                        ReportProducerRun.readAt path
+                        return resolved
+                    }
+        }
 
 /// In-process registry of report producers, populated at compose time.
 ///
@@ -152,7 +238,7 @@ type ReportProducerRegistry() =
     /// How many producers are registered. Read by the compose-time
     /// diagnostic and the `/dev/inspect` panel.
     member _.Count = producers.Count
-// ─── Phase 985 — a grounded narrative as a report producer ───────────
+// ─── A grounded narrative as a report producer ───────────────────────
 //
 // A grounded narrative run (a model-written report published only when
 // every number is a Fact) becomes a scheduled report through the same
@@ -164,7 +250,7 @@ type ReportProducerRegistry() =
 // subscription's last-run outcome; nothing is rendered or delivered.
 //
 // **The scope.** The run reads facts through the request-path fact tools,
-// which take only a scope the platform resolved (Phase 797), and
+// which take only a scope the platform resolved, and
 // `Resolve` is handed the subscription's scope id as a string. The resolved
 // scope therefore rides the async chain (GP 7): the subscription job
 // handler places its `JobContext.Scope` in `ReportProducerScope` for the
@@ -193,7 +279,7 @@ module ReportProducerScope =
             current.Value <- previous
     }
 
-/// Phase 1181 — a warning a report producer reports beside its render
+/// A warning a report producer reports beside its render
 /// request: the producer did its work, and something about the result is
 /// worth an admin's attention (a grounded narrative published with claims
 /// withheld). The subscription job collects it around `Resolve` and returns
@@ -274,7 +360,7 @@ module GroundedNarrativeProducer =
                 match outcome with
                 | GroundedNarrativePublished(document = document) ->
                     // Published with claims withheld: the narrative job's own
-                    // warning (Phase 1175), carried to the subscription's job.
+                    // warning, carried to the subscription's job.
                     match GroundedNarrativeOutcome.toJobResult outcome with
                     | SuccessWithWarning warning -> ReportProducerWarning.report warning
                     | _ -> ()
@@ -286,10 +372,79 @@ module GroundedNarrativeProducer =
                             FileNameStem = None
                         }
                 // A producer `Error` is terminal for the subscription run, so
-                // an unfunded scope (Phase 995) is not retried here either.
+                // an unfunded scope is not retried here either.
                 | GroundedNarrativeRefused _
                 | GroundedNarrativeFailed _
                 | GroundedNarrativeUnfunded _
                 | GroundedNarrativeOverBudget _ -> return Error(GroundedNarrativeOutcome.describe outcome)
         })
         |> ReportProducer.withDescription "A model-written narrative, published only when every number in it is a Fact."
+
+    /// The warning a latest narrative published with claims withheld carries:
+    /// the published document holds the withheld-claims note, whose list
+    /// names each withheld claim.
+    let private withheldWarning (document: ToolUp.Platform.Narrative.NarrativeDocument) : string option =
+        document.Sections
+        |> List.tryFind (fun section -> section.Id = GroundedRepairSummary.WithheldSectionId)
+        |> Option.map (fun note ->
+            let count =
+                note.Elements
+                |> List.sumBy (function
+                    | ToolUp.Platform.Narrative.BulletList items -> List.length items
+                    | _ -> 0)
+
+            $"the latest published narrative was published with {count} claim(s) withheld; its withheld-claims section names each one")
+
+    /// A report producer over the narrative a run last PUBLISHED: the newest
+    /// narrative in `narratives` carrying `tag` (the tag the run's definition
+    /// publishes with, `GroundedNarrativeDefinition.withTags`), read in the
+    /// subscription job's resolved scope, fills `placeholder` in `templateId`.
+    ///
+    /// It makes no model call and publishes nothing, so the report is the
+    /// narrative its readers already see, and what it costs does not grow with
+    /// its schedule. Its edition is the narrative's id: a run with nothing
+    /// published since the subscription last delivered is skipped and sends
+    /// nothing, and a run with nothing published at all is skipped too. A
+    /// narrative published with claims withheld is delivered with the warning
+    /// `ReportProducerWarning` carries. Prefer it to `create` wherever the
+    /// narrative already runs on its own trigger; `create` runs the model on
+    /// every tick and publishes a new version each time.
+    let fromLatest
+        (key: ReportProducerKey)
+        (displayName: string)
+        (narratives: INarrativeStore)
+        (tag: string)
+        (templateId: TemplateId)
+        (placeholder: string)
+        : ReportProducer =
+        ReportProducer.create key displayName [] (fun _scopeId _parameters -> async {
+            match ReportProducerScope.get () with
+            | None ->
+                return
+                    Error
+                        "a published narrative report needs the subscription job's resolved scope, and none was carried to the producer"
+            | Some scope when scope.IsAnonymous ->
+                return
+                    Error
+                        "a published narrative report runs under the anonymous scope, which holds no narrative a reader publishes; save the subscription from a request resolved to the scope it reports on"
+            | Some scope ->
+                let nothingPublished =
+                    $"no narrative tagged '{tag}' has been published at this scope yet"
+
+                match! narratives.ListByTag(scope.ScopeId, 1, Some tag) with
+                | [] -> return ReportProducerRun.skip nothingPublished
+                | latest :: _ ->
+                    match! narratives.Get(scope.ScopeId, latest.Id) with
+                    | None -> return ReportProducerRun.skip nothingPublished
+                    | Some entry ->
+                        ReportProducerRun.edition (string entry.Id)
+                        withheldWarning entry.Document |> Option.iter ReportProducerWarning.report
+
+                        return
+                            Ok {
+                                TemplateId = templateId
+                                Values = Map.ofList [ placeholder, NarrativeValue entry.Document ]
+                                FileNameStem = None
+                            }
+        })
+        |> ReportProducer.withDescription "The narrative a run last published, delivered once per publication."
