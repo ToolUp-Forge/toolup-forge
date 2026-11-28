@@ -29,7 +29,22 @@ Nothing declares a field on the browse. A host derives the select's affordance f
 (`Fuaran.UI.Operability.derive`): it is named `table`, its value space is the listed table ids, and it answers
 `set table to {value}`, `change table to {value}`, `what is table`, `open {value}`, `open the {value} table` and
 `show the {value} table`. [What the fact browse lets a resolver set](../platform/facts.md#what-the-fact-browse-lets-a-resolver-set-phase-1162)
-has the whole surface, and what is not a control yet (a day, a level, descriptions as aliases).
+has the whole surface.
+
+## Since then: a day, and descriptions as aliases
+
+Both were ruled in and built after this page shipped, in the 0.44.0 draft:
+
+- **Descriptions are on the listing.** `FactTableListing.Description` carries a table's description (at most
+  `FactBrowseApi.MaxListingDescriptionLength` characters, under the detail's rule), and the `table` select offers each
+  listed description as an alias of its table.
+- **A day control is on the Table page.** The select named `day` offers the days the table has a committed run on
+  (`FactTableDetail.RunDays`). Choosing one reads the detail (`IFactBrowseApi.GetTableAsOf`) and the drill-down
+  (`FactRowQuery.AsOfDay`) as of the close of that day. A day the table cannot answer is refused.
+
+`FactTableListing`, `FactTableDetail`, `FactRowQuery` and `IFactBrowseApi` each gained a member, so a literal or a
+fake of any of them adds `Description = None`, `RunDays = []` with `AsOfDay = None`, `AsOfDay = None`, or
+`GetTableAsOf`.
 
 ## What to do
 

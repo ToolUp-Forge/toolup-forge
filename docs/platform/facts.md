@@ -1248,6 +1248,14 @@ ServerModule.create "trade"
   descriptions. The browse's `GetTable` and the model's fact tools resolve the same registry
   (`FactBrowseHandler.factBrowseDeps`). `FactTableDetail.Description` and each `FactTableColumnView.Description` carry
   the text, and the table page shows it under the title, with each column's description as its hint.
+- **On the listing too, bounded and filtered.** `FactTableListing.Description` carries the same text, so the table
+  select can offer it as an alias. Both reads apply one rule, `FactBrowseApi.describedFor`: a table none of whose
+  columns is `Surfaceable` (each `Internal` or `Restricted`) serves no description on either read, because nothing it
+  holds may reach the browse's door unqualified. The listing's bound is `FactBrowseApi.MaxListingDescriptionLength`,
+  120 characters. A longer description is left off the listing whole, never cut, and the detail carries it in full.
+  So every listed description, and every alias derived from one, is the declared text. 120 characters holds a
+  one-sentence statement of what a table is for, such as the 93-character example above. A paragraph belongs on the
+  detail.
 
 Migration: [`1150-fact-table-descriptions.md`](../migrations/1150-fact-table-descriptions.md).
 
@@ -1442,10 +1450,13 @@ this SDK declares a field for it.
 | Value | `Model.SelectedTable`, when that table is listed |
 | Change | `Action.Dispatch (OpenTable tableId)` |
 | Phrasings | the derived `set table to {value}` and `change table to {value}`, the read `what is table`, and the declared `open {value}`, `open the {value} table` and `show the {value} table` |
-| Aliases | none: a table's description is not on the listing (below) |
+| Aliases | each listed table's description (`FactTableListing.Description`), lowered and without its closing punctuation, as an alias of that table. An alias that two tables share, or that spells a table id, is dropped, so it names neither table |
 
-An instruction resolves only when one of those phrasings matches it whole and its value is a listed table id, so
-"open the costs table" sends `OpenTable "costs"` and "bring up the costs numbers" resolves to nothing. On the Tables
+An instruction resolves only when one of those phrasings matches it whole and its value is a listed table id or alias,
+so "open the costs table" sends `OpenTable "costs"`, "open the daily sales table" sends `OpenTable "daily_trade"` when
+`daily_trade` is described as "Daily sales.", and "bring up the costs numbers" resolves to nothing. A description
+containing the words "and" or "then" is split into clauses by the resolver, so it does not work as an alias. Keep a
+description that should be spoken to a short noun phrase. On the Tables
 page the page's own dispatch also shows the Table page after an `OpenTable`, as the listing's links did; on the Table
 page the change opens the chosen table in place. A host that operates the derived affordance through the module's
 dispatch rather than the tree's sets the selection and leaves the page where it is.
@@ -1463,19 +1474,42 @@ What else the browse holds, and what sets it, is unchanged and is not on a tree 
 | The run history page | `Model.Runs` | `RunsPageRequested page` (the Table page's run history, a React island in its tree) | a page index |
 | The opened fact | `Model.Fact` | `OpenFact factId`, `CloseFact` | a fact id from a page of rows |
 
-Three things an instruction might name are not controls here:
+**The day is the Table page's second control.** When the selected table has committed runs it can be read as of, the
+Table page carries the select named `day`, labelled "Day":
 
-- **A day.** The browse reads each table's current run. Neither the model nor the read contract (`FactRowQuery`)
-  carries a day or an as-of, so no tree has a day to name. A day control would be a read-contract change first.
+| On the tree | What it is |
+|---|---|
+| Node name | `day`, a `Select`, clearable |
+| Options | one per day in `FactTableDetail.RunDays`, the UTC days a run of the table committed on, newest first, each written `yyyy-MM-dd` |
+| Value | `Model.Day`, when it is one of those days. With none chosen, the placeholder "Current run" shows |
+| Change | `Action.Dispatch (ChooseDay (Some day))`; clearing it dispatches `ChooseDay None` |
+| Phrasings | the derived `set day to {value}`, `change day to {value}`, `clear day` and `what is day`, and the declared `as of {value}` and `show the table as of {value}` |
+
+A chosen day is a whole page: the detail (`IFactBrowseApi.GetTableAsOf`), the drill-down (`FactRowQuery.AsOfDay`) and
+the population figures beside it are all read as the table stood at the close of that UTC day. The page then states
+the day it is reading. The as-of rules are set in the read contract, not in the client:
+
+- **A day must be one of the table's `RunDays`.** Any other day is refused, naming the table and the day.
+- **A `Replace` table has no days.** It keeps only its latest run, so its `RunDays` are empty, the page has no day
+  select, and an as-of read of it is refused. A store whose history for the table is approximate (a delegated
+  `Replace` table) refuses an as-of population read on its own error channel. No read answers an as-of with the
+  current run.
+- **A slice holds current heads,** so a request read as of a day goes to the server page by page
+  (`FactBrowseSlice.coversRows` is false for it). Clearing the day returns to the held slice.
+- **No day chosen is today's browse.** `GetTable`, `QueryRows` with `AsOfDay = None`, and opening a table all read
+  the current run, as before. Opening another table, or opening a fact, drops the day.
+
+Two things an instruction might name are not controls here:
+
 - **A level.** A table sits at one declared level (`FactTableListing.Level`), which both pages show. It is a property
   of the table, not a choice.
-- **A table's description as an alias.** A description (see
-  [What a declared table is for](#what-a-declared-table-is-for-its-description)) reaches the client on the selected
-  table's detail (`FactTableDetail.Description`), not on the listing, so the select has no description to offer as an
-  option's alias. Carrying it on `FactTableListing` would let the select declare one alias per described table.
+- **Switching to the browse.** The module declares no phrasing such as "go to the fact browse". Moving between
+  modules and between the module's pages is the shell's navigation, over the pages the module declares by name
+  (`TablesRoute`, `TableRoute`, `RowsRoute`) and the page groups the trees name ("Fact tables", "Table"). A phrasing
+  declared here would be a second, module-local spelling of what the shell's navigation already derives from those
+  names.
 
-Whether the browse gains a day control, and whether the listing carries descriptions, are open decisions; neither is
-built. The move from the Feliz pages:
+The move from the Feliz pages:
 [`1164-the-fact-browse-renders-as-a-fuaran-ui-tree.md`](../migrations/1164-the-fact-browse-renders-as-a-fuaran-ui-tree.md).
 
 ## Composition
