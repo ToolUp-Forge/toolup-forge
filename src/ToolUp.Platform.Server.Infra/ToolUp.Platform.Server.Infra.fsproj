@@ -304,6 +304,11 @@
              calls `ModelTransition.invoke` keeps the pre-644 path exactly
              (GP 11) and constructs none of this (GP 13). -->
         <Compile Include="..\ToolUp.Platform.Server\Server\ModelTransitionSeam.fs" />
+        <!-- Model lines: a stable name resolving to the current promoted
+             artifact, with an append-only promotion history. After the
+             transition seam, whose author and grant it reuses and through
+             which a retirement is driven. Nothing composes it (GP 13). -->
+        <Compile Include="..\ToolUp.Platform.Server\Server\ModelLine.fs" />
         <!-- Promotion-time provenance transfer. The transfer
              seam lands a final artifact, its opaque spec payload and its
              provenance attachments as ONE recorded act, signs it on

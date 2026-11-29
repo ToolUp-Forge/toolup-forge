@@ -25,6 +25,8 @@ let private registeredTests =
         IExternalHandleStoreContract.tests
         IExternalHandleStoreContract.selfTests
         SidecarStoreTests.tests
+        ModelLineTests.contractTests
+        ModelLineTests.tests
         IColumnMappingStoreContract.tests
         DataCatalogTests.tests
         LineageStoreTests.tests

@@ -41,6 +41,7 @@
         <Compile Include="..\ToolUp.Platform.Tests\Contracts\ILogStoreContract.fs" Link="Contracts\ILogStoreContract.fs" />
         <Compile Include="..\ToolUp.Platform.Tests\Contracts\IDatasetStoreContract.fs" Link="Contracts\IDatasetStoreContract.fs" />
         <Compile Include="..\ToolUp.Platform.Tests\Contracts\IModelRegistryContract.fs" Link="Contracts\IModelRegistryContract.fs" />
+        <Compile Include="..\ToolUp.Platform.Tests\Contracts\IModelLineStoreContract.fs" Link="Contracts\IModelLineStoreContract.fs" />
         <Compile Include="..\ToolUp.Platform.Tests\Contracts\IExternalHandleStoreContract.fs" Link="Contracts\IExternalHandleStoreContract.fs" />
         <Compile Include="..\ToolUp.Platform.Tests\Contracts\ITelemetrySinkContract.fs" Link="Contracts\ITelemetrySinkContract.fs" />
         <Compile Include="..\ToolUp.Platform.Tests\InProcess\LocalFileStorageTests.fs" Link="InProcess\LocalFileStorageTests.fs" />
@@ -55,6 +56,7 @@
         <Compile Include="..\ToolUp.Platform.Tests\InProcess\DatasetStoreTests.fs" Link="InProcess\DatasetStoreTests.fs" />
         <Compile Include="..\ToolUp.Platform.Tests\InProcess\VirtualDatasetTests.fs" Link="InProcess\VirtualDatasetTests.fs" />
         <Compile Include="..\ToolUp.Platform.Tests\InProcess\SidecarStoreTests.fs" Link="InProcess\SidecarStoreTests.fs" />
+        <Compile Include="..\ToolUp.Platform.Tests\InProcess\ModelLineTests.fs" Link="InProcess\ModelLineTests.fs" />
         <Compile Include="..\ToolUp.Platform.Tests\InProcess\TimeSeriesStoreTests.fs" Link="InProcess\TimeSeriesStoreTests.fs" />
         <Compile Include="..\ToolUp.Platform.Tests\InProcess\SqliteLogStoreTests.fs" Link="InProcess\SqliteLogStoreTests.fs" />
         <Compile Include="..\ToolUp.Platform.Tests\InProcess\TelemetrySinkTests.fs" Link="InProcess\TelemetrySinkTests.fs" />
