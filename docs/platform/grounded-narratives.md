@@ -232,9 +232,11 @@ reads the series, fits, predicts and backtests it; and the gate fits it again fr
 before it admits it, and refuses it stated differently or stated without what makes it read as a
 forecast.
 
-**Declaring.** One method this release, from a closed set: `linearTrend`, the declared trend
-y = a + b·t over the period index t, fitted by least squares in closed form,
-b = (nΣty − ΣtΣy) / (nΣt² − (Σt)²) and a = (ΣyΣt² − ΣtΣty) / (nΣt² − (Σt)²).
+**Declaring.** Three methods, from a closed set. `linearTrend` is the declared trend y = a + b·t over
+the period index t, fitted by least squares in closed form,
+b = (nΣty − ΣtΣy) / (nΣt² − (Σt)²) and a = (ΣyΣt² − ΣtΣty) / (nΣt² − (Σt)²). `linearTrendSeasonal`
+and `linearTrendWithEvents` add calendar features to the trend and are fitted by `Fuaran.Compute`'s
+`Fit` (see [Seasonal and event forecasts](#seasonal-and-event-forecasts) below).
 
 ```fsharp skip=fragment
 let forecasts =
@@ -253,6 +255,8 @@ let forecasts =
             Label = "Forecast"
             Rounding = { Places = 0; Mode = CalculationRoundingMode.HalfEven }
             Format = CalculationFormat.Number
+            Events = []
+            IntervalLevel = None // linearTrend states no interval
         }
     ]
     |> Result.defaultWith (fun refusals -> failwith (String.concat "; " refusals))
@@ -272,8 +276,9 @@ are labelled the way the gate reads a period key (`2026-08-03`, `2026-W32`, `202
 `2026`), so a forecast table's rows pass as keys. `NarrativeForecasts.declare` refuses, by name, a
 malformed name, a version below 1, no metric, a minimum history outside 3 to 366 periods, a horizon
 below 1, a horizon fraction outside (0, 1], a break that is not a period of the grain, a label that is
-not words, places outside 0 to 10, a currency that is not ISO 4217 and a name declared twice.
-Declaring nothing changes nothing: no tool, no kind, and a `fcst:` reference is an unregistered kind
+not words, places outside 0 to 10, a currency that is not ISO 4217, an interval level outside (0, 1)
+or on `linearTrend`, an event named twice or on `linearTrend`, a fitted method without calendar features,
+and a name declared twice. Declaring nothing changes nothing: no tool, no kind, and a `fcst:` reference is an unregistered kind
 (GP 13).
 
 **Requesting.** The `forecast` tool takes a declaration, the series (`metric`, `subject_hierarchy`,
@@ -300,15 +305,17 @@ mean absolute error of those predictions, rounded once at the declared places; M
 origin's absolute percentage error, each rounded at the declared places, rounded once more.
 
 **Always shown as a forecast.** A span states one period ahead exactly as the tool rendered it, with
-its label word, its period, its value and its backtest error:
+its label word, its period, its value, its interval where the declaration states one, and its backtest
+error:
 
     [[forecast|Forecast for 2026-W32: 412 (backtest MAE 18)|fcst:weekly-trend@1/…]]
+    [[forecast|Forecast for 2026-W32: 412 (80% interval 371–453, backtest MAE 18)|fcst:weekly-seasonal@1/…]]
 
 | Case | Offence |
 |---|---|
 | the value is stated without its label, its period or its backtest error | `IncompleteForecast`, naming each missing part |
 | a chart cites the forecast in `factRefs`, with no words to carry the label | `IncompleteForecast` |
-| the value, or the backtest error, is not the one the gate fits | `MisstatedValue`, naming the rendering the gate fitted |
+| the value, an interval bound, or the backtest error, is not the one the gate fits | `MisstatedValue`, naming the rendering the gate fitted |
 | a point was revised since the as-of, or the declaration's version moved | `SupersededReference`, naming the reference the forecast has now |
 | a point may not be disclosed here | `UndisclosableReference`, naming the policy |
 | an undeclared forecast, a request the declaration refuses, or an address that does not match | `UnresolvedReference` |
@@ -316,21 +323,79 @@ its label word, its period, its value and its backtest error:
 **Published reports need an interval.** A forecast may be stated with its backtest error in a tool
 result or retrieved context: a chat answer, or an internal report whose definition checks at
 `FactToolResult`. At every surface that publishes beyond the conversation (a published narrative, an
-export, a webhook, a peer) it must carry a prediction interval, and until forecasts carry one each is
-refused there as `IncompleteForecast` naming the interval.
+export, a webhook, a peer) it must carry a prediction interval: a fitted method's forecast declared
+with an `IntervalLevel`, stated as rendered, is admitted there; one stated without its interval, and
+every `linearTrend` forecast, is refused as `IncompleteForecast` naming the interval.
 
 **Two fits, held equal.** The tool fits through `Fuaran.Compute`'s exact decimal column operations
 (`Derive`d t·y and t², a `GroupBy` of decimal `Sum`s, one `Quotient` per prediction); the gate through
 exact rational arithmetic. A differential test runs both over a generated corpus (flat, rising,
 single-point, tied and huge-magnitude series, under every format and measure) and requires identical
-answers.
+answers. A fitted method has one evaluation, the pinned `Fuaran.Compute` kernel: the gate re-evaluates
+it from the cited Facts as they are now, and its bytes must equal the tool's.
 
 **Signing.** Each forecast a narrative cites is sealed into its certificate as an admission of kind
 `forecast`, at its location, with its declaration, version, method, inputs, as-of, history, horizon,
-points, backtest and address as attributes; its inputs join the Facts the chain cites. Editing any of
-it fails verification.
+points (each with its interval, where it has one), backtest and address as attributes; its inputs join
+the Facts the chain cites. Editing any of it fails verification.
 
-Recipe: [`docs/migrations/1218-declared-forecasts.md`](../migrations/1218-declared-forecasts.md).
+### Seasonal and event forecasts
+
+A straight line over seasonal trade is often wrong, and leaving a 53rd week or a moveable event for a
+seasonal indicator to absorb misaligns the years. So the calendar is **declared as data**: one row per
+period, labelled in the forecasts' grain, giving its position in the cycle, whether it is a long
+cycle's extra period (the 53rd week of a 53-week year), and the event flags set at it. The fit's frame
+joins it by the period's label.
+
+```fsharp skip=fragment
+let calendar: ForecastCalendarFeatures = {
+    Period = ForecastPeriod.IsoWeek
+    CycleLength = 52
+    Events = [ "promo" ]
+    Periods = [
+        // one row per week the forecasts may read or reach
+        { Period = "2026-W52"; PeriodIndex = 52; LongCycle = false; Events = [] }
+        { Period = "2026-W53"; PeriodIndex = 52; LongCycle = true; Events = [] }
+        { Period = "2027-W01"; PeriodIndex = 1; LongCycle = false; Events = [ "promo" ] }
+    ]
+}
+
+let forecasts =
+    NarrativeForecasts.declareWithCalendar calendar [
+        { weeklyTrend with // the linearTrend declaration above, by name
+            Name = "weekly-seasonal"
+            Method = ForecastMethod.LinearTrendSeasonal
+            MinimumHistory = 104 // more than the design's columns
+            Events = [ "promo" ]
+            IntervalLevel = Some 0.8m }
+    ]
+```
+
+- **`linearTrendSeasonal`**: the trend, a period-of-cycle indicator (the position, as a categorical
+  term), the long-cycle flag, and any declared events.
+- **`linearTrendWithEvents`**: the trend and the declared events, at least one.
+
+A long cycle's extra period keeps the indicator of the position the deployment gives it and has the
+long-cycle flag's coefficient of its own, so the years stay aligned. Both methods are fitted by `Fit`
+and scored by `Predict`, which states the prediction interval at `IntervalLevel` from the t quantile;
+each figure is rounded once, in decimal, from the kernel's float.
+
+Declaring refuses, by name: calendar features with a cycle below 2, an event name that is not letters,
+digits, `-` and `_` or is declared twice, no period, a period that is not of the grain or is given twice,
+a position outside the cycle, a period setting an undeclared event; a fitted method without calendar
+features, in another grain, naming an event the calendar does not declare, or with a minimum history no
+larger than its design; and `linearTrendWithEvents` naming no event. A request is refused, by name, for
+a period of the history or the horizon the calendar does not label, a period ahead with a feature the
+history never has (its effect cannot be fitted), a design with a term the history does not separate
+from the others, and a fit that did not converge. A feature the history never sets, and no period ahead
+sets, is simply not a term.
+
+The backtest is rolling-origin and one period ahead, from every origin whose earlier points hold each
+feature of the period it predicts and outnumber the design's columns; an origin that does not is not
+scored.
+
+Recipes: [`docs/migrations/1218-declared-forecasts.md`](../migrations/1218-declared-forecasts.md) and
+[`docs/migrations/1219-seasonal-forecasts-and-intervals.md`](../migrations/1219-seasonal-forecasts-and-intervals.md).
 
 ## Declared citable references
 

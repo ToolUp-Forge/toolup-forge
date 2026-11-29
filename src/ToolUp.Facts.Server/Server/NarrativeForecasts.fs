@@ -196,14 +196,30 @@ type ForecastRefusal =
     | AddressMismatch of reference: string
     /// A period of the history or of the horizon the calendar features do
     /// not label.
-    | CalendarGap of forecast: string * period: string
+    | CalendarGap of
+        /// The declaration's name.
+        forecast: string *
+        /// The period's label.
+        period: string
     /// A period of the horizon sets a feature the history never sets, so no
     /// fit can state its effect.
-    | FeatureUnseen of forecast: string * feature: string * period: string
+    | FeatureUnseen of
+        /// The declaration's name.
+        forecast: string *
+        /// The feature, as a refusal names it (`event 'promo'`).
+        feature: string *
+        /// The period ahead that sets it.
+        period: string
     /// The fit's design has terms no history separates from the others.
-    | RankDeficient of forecast: string * aliased: string list
+    | RankDeficient of
+        /// The declaration's name.
+        forecast: string *
+        /// The aliased terms, as the fit's coefficient table names them.
+        aliased: string list
     /// The fit did not converge.
-    | NotConverged of forecast: string
+    | NotConverged of
+        /// The declaration's name.
+        forecast: string
 
 module ForecastRefusal =
     /// The refusal's wording.
@@ -269,8 +285,9 @@ module ForecastRefusal =
 type ForecastInterval = {
     /// The declared coverage, as a fraction (`0.8`).
     Level: decimal
-    /// The bounds in display units, rounded to the declared places.
+    /// The lower bound in display units, rounded to the declared places.
     Lower: decimal
+    /// The upper bound in display units, rounded to the declared places.
     Upper: decimal
     /// As every rendering of the point states it: `80% interval 371–453`.
     Rendering: string
