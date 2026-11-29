@@ -184,6 +184,11 @@
              cap and the assertion door, written once for every "spec in,
              Facts out" tool. Before the compose module, which registers one. -->
         <Compile Include="Server\SpecTool.fs" />
+        <!-- Forecasts kept as facts through the spec-tool door's assertion,
+             and forecast accuracy as a query over them. After the door and
+             the forecasts, before the compose module, which declares the
+             asserting tool. -->
+        <Compile Include="Server\ForecastAccuracy.fs" />
         <!-- Method cards: one spec tool per registered card, the method
              profile and describe_method, and the registry that checks and
              registers them. Before the compose module, which composes them. -->

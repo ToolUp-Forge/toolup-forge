@@ -999,15 +999,21 @@ module FactsCompose =
                 AITools = app.AITools @ tools
           }
 
-    /// The declared forecasts: the `forecast` tool beside the fact tools, and the
+    /// The declared forecasts: the `forecast` tool beside the fact tools (the
+    /// asserting one when `keep` says forecasts are kept as facts), and the
     /// grounding gate fitting every `fcst:` reference a narrative cites against
     /// them. Empty ones change nothing.
-    let private applyNarrativeForecasts (forecasts: NarrativeForecasts) (app: ServerApp) =
+    let private applyNarrativeForecasts (keep: bool) (forecasts: NarrativeForecasts) (app: ServerApp) =
         if NarrativeForecasts.isEmpty forecasts then
             app
         else
             app
-            |> declareTools (NarrativeForecasts.tools forecasts)
+            |> declareTools (
+                if keep then
+                    ForecastFacts.tools forecasts
+                else
+                    NarrativeForecasts.tools forecasts
+            )
             |> registerOnce
                 "NarrativeForecasts"
                 "narrative forecasts are already registered; declare them all in one NarrativeForecasts value"
@@ -1961,7 +1967,7 @@ module FactsCompose =
                 |> applyIf options.FactImport applyFactImport
                 |> applyIf options.CoherenceChecks applyCoherenceChecks
                 |> applyIf options.NarrativeCalculations applyNarrativeCalculations
-                |> applyIf options.NarrativeForecasts applyNarrativeForecasts
+                |> applyIf options.NarrativeForecasts (applyNarrativeForecasts options.ForecastFacts)
                 |> (if options.FactSliceVintages.IsEmpty then
                         id
                     else

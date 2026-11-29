@@ -210,6 +210,11 @@ type FactsComposeOptions = {
     /// its dataset by the `FactSliceVintageJob` handler, and enqueued when a
     /// table carrying its metric commits (where a table writer is composed).
     FactSliceVintages: FactSliceVintageBinding list
+    /// Forecasts kept as facts: the `forecast` tool takes `assert` and keeps a
+    /// forecast as `Computed` facts of the series' metric, one per period
+    /// ahead, with the write declared beside its read (`ForecastFacts`). Needs
+    /// `NarrativeForecasts` in the same record. `false` keeps no forecast.
+    ForecastFacts: bool
     /// The pipeline profile `evaluate_pipeline` reads every pipeline against.
     PipelineProfile: RegisteredPipelineProfile option
     /// "Spec in, Facts out" tools (`FactsComposeOptions.specTool`), declared
@@ -255,6 +260,7 @@ module FactsComposeOptions =
         NarrativeCalculations = None
         NarrativeForecasts = None
         FactSliceVintages = []
+        ForecastFacts = false
         PipelineProfile = None
         SpecTools = []
         Methods = None
@@ -340,12 +346,23 @@ module FactsComposeOptions =
             if not options.ToleranceTriggers.IsEmpty && not hasWriter then
                 needsWriter "ToleranceTriggers"
 
+            match options.ForecastFacts, options.NarrativeForecasts with
+            | true, Some forecasts when not (NarrativeForecasts.isEmpty forecasts) -> ()
+            | true, _ ->
+                CompositionRefusal.MissingDependency(
+                    field "ForecastFacts",
+                    "NarrativeForecasts",
+                    "declare the forecasts it keeps in the same record: NarrativeForecasts = Some forecasts"
+                )
+            | false, _ -> ()
+
             for owner, name in duplicateTools do
                 CompositionRefusal.InvalidDeclaration(field owner, sprintf "a tool named '%s' is already declared" name)
         ]
 
     /// The refusals of `options` taken as a whole, composed onto an app that
     /// composes no table writer and declares no tool: a delivery or tolerance
-    /// trigger with no table writer, a malformed trigger or visibility
-    /// declaration, and a tool declared twice. Empty when the options compose.
+    /// trigger with no table writer, forecast facts with no forecasts, a
+    /// malformed trigger or visibility declaration, and a tool declared twice.
+    /// Empty when the options compose.
     let refusals (options: FactsComposeOptions) : CompositionRefusal list = refusalsOver false Set.empty options

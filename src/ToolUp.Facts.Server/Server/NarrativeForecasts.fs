@@ -405,18 +405,18 @@ module ForecastDeclaration =
 
     // ── The declaration's own evaluation (the gate's path) ─────────
 
-    type private Q = BigInteger * BigInteger
+    type internal Q = BigInteger * BigInteger
 
     let private rational = CalculationDeclaration.rational
-    let private int' (n: int64) : Q = BigInteger n, BigInteger.One
+    let internal int' (n: int64) : Q = BigInteger n, BigInteger.One
 
-    let private add ((a, b): Q) ((c, d): Q) : Q = a * d + c * b, b * d
-    let private sub ((a, b): Q) ((c, d): Q) : Q = a * d - c * b, b * d
-    let private mul ((a, b): Q) ((c, d): Q) : Q = a * c, b * d
-    let private absQ ((a, b): Q) : Q = BigInteger.Abs a, b
+    let internal add ((a, b): Q) ((c, d): Q) : Q = a * d + c * b, b * d
+    let internal sub ((a, b): Q) ((c, d): Q) : Q = a * d - c * b, b * d
+    let internal mul ((a, b): Q) ((c, d): Q) : Q = a * c, b * d
+    let internal absQ ((a, b): Q) : Q = BigInteger.Abs a, b
 
     /// `x / y`, with a positive denominator; `None` when `y` is zero.
-    let private divide ((a, b): Q) ((c, d): Q) : Q option =
+    let internal divide ((a, b): Q) ((c, d): Q) : Q option =
         if c.IsZero then
             None
         else
@@ -429,7 +429,7 @@ module ForecastDeclaration =
                     n, m
             )
 
-    let private sum (qs: Q list) : Q = qs |> List.fold add (int' 0L)
+    let internal sum (qs: Q list) : Q = qs |> List.fold add (int' 0L)
 
     /// The format's scaling from base units to display units, as a
     /// (multiplier, divisor) pair.
@@ -1727,6 +1727,20 @@ module NarrativeForecasts =
 
     // ── Reading the series ────────────────────────────────────────
 
+    /// The `Computed` operation id a forecast asserted as a fact carries
+    /// (`ForecastFacts`): its method is `Computed(FactOperationId,
+    /// <declaration>@<version>, <as-of and history>)`.
+    [<Literal>]
+    let FactOperationId = "toolup.facts.forecast"
+
+    /// Whether `fact` is a forecast asserted as a fact. A series never reads
+    /// one: a forecast is never history, and never fills a gap.
+    let internal isAssertedForecast (fact: Fact) : bool =
+        match fact.Method with
+        | Computed(operationId, _, _) -> operationId = FactOperationId
+        | HumanAsserted _
+        | Imported _ -> false
+
     /// The request checked against the declaration: the history's first and
     /// last period indices.
     let private window
@@ -1835,9 +1849,11 @@ module NarrativeForecasts =
 
             let! facts = store.Query(scope, query) |> FactStoreResult.orRaiseAsync
 
-            // A Fact of another extent is not a point of this series.
+            // A Fact of another extent, or an asserted forecast, is not a
+            // point of this series.
             let points =
                 facts
+                |> List.filter (isAssertedForecast >> not)
                 |> List.choose (fun fact ->
                     ForecastPeriodIndex.ofExtent grain fact.Period
                     |> Option.filter (fun i -> i >= first && i <= last)
@@ -2129,7 +2145,8 @@ module NarrativeForecasts =
         Effects = ToolEffectDeclaration.readFacts
     }
 
-    let private arguments =
+    /// The arguments the `forecast` tool takes.
+    let internal arguments =
         set [
             "forecast"
             "metric"
@@ -2139,6 +2156,95 @@ module NarrativeForecasts =
             "to"
             "horizon"
         ]
+
+    /// A request's declaration name, series, history and horizon, from an
+    /// argument object holding no member outside `accepted`.
+    let internal requestOf
+        (accepted: Set<string>)
+        (root: JsonElement)
+        : Result<string * ForecastSeries * string * string * int, string> =
+        let required = FactTool.requiredArg "see the tool's parameters"
+
+        let extra =
+            root.EnumerateObject()
+            |> Seq.map _.Name
+            |> Seq.filter (fun n -> not (accepted.Contains n))
+            |> List.ofSeq
+
+        if not (List.isEmpty extra) then
+            Error(
+                sprintf
+                    "the forecast tool takes no %s; it reads the series itself and takes no numbers"
+                    (String.concat ", " extra)
+            )
+        else
+            required root "forecast"
+            |> Result.bind (fun name ->
+                required root "metric"
+                |> Result.bind (fun metric ->
+                    required root "subject_hierarchy"
+                    |> Result.bind (fun hierarchy ->
+                        FactTool.stringArg root "subject_path"
+                        |> Result.bind (fun path ->
+                            required root "from"
+                            |> Result.bind (fun from ->
+                                required root "to"
+                                |> Result.bind (fun to' ->
+                                    FactTool.intArg root "horizon"
+                                    |> Result.bind (function
+                                        | None -> Error "Argument 'horizon' is required."
+                                        | Some horizon ->
+                                            Ok(
+                                                name,
+                                                {
+                                                    Metric = metric
+                                                    Subject = {
+                                                        Hierarchy = hierarchy
+                                                        Path =
+                                                            path
+                                                            |> Option.map FactTool.pathSegments
+                                                            |> Option.defaultValue []
+                                                    }
+                                                },
+                                                from,
+                                                to',
+                                                horizon
+                                            ))))))))
+
+    /// A computed forecast as the tool's answer states it.
+    let internal answerOf (record: ForecastRecord) = {|
+        reference = record.Reference
+        forecast = record.Declaration.Name
+        ``method`` = ForecastMethod.name record.Declaration.Method
+        history = {|
+            from = record.From
+            ``to`` = record.To
+            inputs = record.Inputs
+            asOf = Instant.toWire record.AsOf
+        |}
+        points =
+            record.Points
+            |> List.map (fun p -> {|
+                period = p.Period
+                rendering = p.Rendering
+                interval =
+                    match p.Interval with
+                    | Some i ->
+                        box {|
+                            level = i.Level
+                            lower = i.Lower
+                            upper = i.Upper
+                        |}
+                    | None -> null
+                cite = sprintf "[[forecast|%s|%s]]" p.Rendering record.Reference
+            |})
+        backtest = record.Accuracy
+        fit = {|
+            n = record.Fit.Points
+            rSquared = record.Fit.RSquared |> Option.toNullable
+            sigma = record.Fit.Sigma |> Option.toNullable
+        |}
+    |}
 
     /// The executor over explicit dependencies, which `tools` adapts the
     /// request context onto.
@@ -2152,58 +2258,7 @@ module NarrativeForecasts =
         (argsJson: string)
         : Async<string> =
         async {
-            let required = FactTool.requiredArg "see the tool's parameters"
-
-            let args =
-                FactTool.parseObject argsJson
-                |> Result.bind (fun root ->
-                    let extra =
-                        root.EnumerateObject()
-                        |> Seq.map _.Name
-                        |> Seq.filter (fun n -> not (arguments.Contains n))
-                        |> List.ofSeq
-
-                    if not (List.isEmpty extra) then
-                        Error(
-                            sprintf
-                                "the forecast tool takes no %s; it reads the series itself and takes no numbers"
-                                (String.concat ", " extra)
-                        )
-                    else
-                        required root "forecast"
-                        |> Result.bind (fun name ->
-                            required root "metric"
-                            |> Result.bind (fun metric ->
-                                required root "subject_hierarchy"
-                                |> Result.bind (fun hierarchy ->
-                                    FactTool.stringArg root "subject_path"
-                                    |> Result.bind (fun path ->
-                                        required root "from"
-                                        |> Result.bind (fun from ->
-                                            required root "to"
-                                            |> Result.bind (fun to' ->
-                                                FactTool.intArg root "horizon"
-                                                |> Result.bind (function
-                                                    | None -> Error "Argument 'horizon' is required."
-                                                    | Some horizon ->
-                                                        Ok(
-                                                            name,
-                                                            {
-                                                                Metric = metric
-                                                                Subject = {
-                                                                    Hierarchy = hierarchy
-                                                                    Path =
-                                                                        path
-                                                                        |> Option.map FactTool.pathSegments
-                                                                        |> Option.defaultValue []
-                                                                }
-                                                            },
-                                                            from,
-                                                            to',
-                                                            horizon
-                                                        )))))))))
-
-            match args with
+            match FactTool.parseObject argsJson |> Result.bind (requestOf arguments) with
             | Error message -> return FactTool.serialize {| error = message |}
             | Ok(name, series, from, to', horizon) ->
                 match! compute forecasts store disclosure registry scope principal name series from to' horizon with
@@ -2212,41 +2267,7 @@ module NarrativeForecasts =
                         FactTool.serialize {|
                             error = ForecastRefusal.describe refusal
                         |}
-                | Ok record ->
-                    return
-                        FactTool.serialize {|
-                            reference = record.Reference
-                            forecast = record.Declaration.Name
-                            ``method`` = ForecastMethod.name record.Declaration.Method
-                            history = {|
-                                from = record.From
-                                ``to`` = record.To
-                                inputs = record.Inputs
-                                asOf = Instant.toWire record.AsOf
-                            |}
-                            points =
-                                record.Points
-                                |> List.map (fun p -> {|
-                                    period = p.Period
-                                    rendering = p.Rendering
-                                    interval =
-                                        match p.Interval with
-                                        | Some i ->
-                                            box {|
-                                                level = i.Level
-                                                lower = i.Lower
-                                                upper = i.Upper
-                                            |}
-                                        | None -> null
-                                    cite = sprintf "[[forecast|%s|%s]]" p.Rendering record.Reference
-                                |})
-                            backtest = record.Accuracy
-                            fit = {|
-                                n = record.Fit.Points
-                                rSquared = record.Fit.RSquared |> Option.toNullable
-                                sigma = record.Fit.Sigma |> Option.toNullable
-                            |}
-                        |}
+                | Ok record -> return FactTool.serialize (answerOf record)
         }
 
     /// The narrative tools the forecasts give a grounded run: the `forecast`

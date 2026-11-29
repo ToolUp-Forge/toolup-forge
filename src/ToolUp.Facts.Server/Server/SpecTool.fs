@@ -374,6 +374,67 @@ module SpecTool =
             | Some e -> Error e
             | None -> Ok()
 
+    /// `drafts` asserted for `principal` in `scope` as one audited batch, then
+    /// read back and judged at the tool-result door: each fact with its id
+    /// and, where the gate admits it, its rendering under `definitionOf` its
+    /// metric. The store's error is the batch's refusal, described.
+    let internal assertDrafts
+        (store: IFactStore)
+        (gate: IHeldFactDisclosureGate)
+        (scope: ResolvedScope)
+        (principal: string)
+        (definitionOf: string -> MetricDefinition option)
+        (drafts: FactDraft list)
+        : Async<Result<SpecAssertion, string>> =
+        async {
+            match! store.AssertBatch(scope, drafts) with
+            | Error reason -> return Error(FactStoreError.describe reason)
+            | Ok receipt ->
+                let ids = drafts |> List.map factIdOf
+
+                let! stored =
+                    ids
+                    |> List.map (fun id -> store.Get(scope, id) |> FactStoreResult.orRaiseAsync)
+                    |> Async.Sequential
+
+                let held = stored |> Array.choose id |> List.ofArray
+
+                let! verdicts =
+                    (FactBrowseHandler.atSurface FactToolResult gate)
+                        .CheckHeld(scope, principal, FactToolResult, ids, held)
+
+                let facts =
+                    List.zip ids drafts
+                    |> List.map (fun (factId, d) ->
+                        let withheld =
+                            match verdicts.TryFind factId with
+                            | Some FactDisclosable -> None
+                            | Some(FactNotDisclosable policy) -> Some policy
+                            | None -> Some "unknown-fact"
+
+                        {
+                            FactId = factId
+                            Subject = Fact.subjectRendering d.Subject
+                            Metric = d.Metric.Value
+                            Rendering =
+                                match withheld with
+                                | None -> Some(FactRendering.renderFor (definitionOf d.Metric.Value) d.Value)
+                                | Some _ -> None
+                            WithheldPolicy = withheld
+                            InputCount = List.length d.Evidence.InputHashes
+                        }
+                        : PipelineAssertedFact)
+
+                return
+                    Ok {
+                        Facts = facts
+                        AssertedCount = receipt.AssertedCount
+                        SupersedingCount = receipt.SupersedingCount
+                        IdempotentCount = receipt.IdempotentCount
+                        ReceiptDigest = receipt.Digest
+                    }
+        }
+
     /// The rows asserted for `principal` in `scope` as facts of the spec
     /// `spec`: each metric checked as derived by the tool's operation and each
     /// row's inputs named, then one audited batch, read back and judged at the
@@ -401,55 +462,13 @@ module SpecTool =
 
                 let method = Computed(tool.OperationId, tool.Version, tool.Hash spec)
                 let trigger = Some(sprintf "%s:%s" tool.Definition.Name principal)
-                let drafts = rows |> List.map (draftOf method trigger)
 
-                match! deps.Store.AssertBatch(scope, drafts) with
-                | Error reason ->
-                    return Error(tool.OfDoor(SpecDoorRefusal.AssertionFailed(FactStoreError.describe reason)))
-                | Ok receipt ->
-                    let ids = drafts |> List.map factIdOf
+                let! asserted =
+                    rows
+                    |> List.map (draftOf method trigger)
+                    |> assertDrafts deps.Store deps.Gate scope principal definitions.TryFind
 
-                    let! stored =
-                        ids
-                        |> List.map (fun id -> deps.Store.Get(scope, id) |> FactStoreResult.orRaiseAsync)
-                        |> Async.Sequential
-
-                    let held = stored |> Array.choose id |> List.ofArray
-
-                    let! verdicts =
-                        (FactBrowseHandler.atSurface FactToolResult deps.Gate)
-                            .CheckHeld(scope, principal, FactToolResult, ids, held)
-
-                    let facts =
-                        List.zip3 ids drafts rows
-                        |> List.map (fun (factId, d, row) ->
-                            let withheld =
-                                match verdicts.TryFind factId with
-                                | Some FactDisclosable -> None
-                                | Some(FactNotDisclosable policy) -> Some policy
-                                | None -> Some "unknown-fact"
-
-                            {
-                                FactId = factId
-                                Subject = Fact.subjectRendering d.Subject
-                                Metric = row.Metric
-                                Rendering =
-                                    match withheld with
-                                    | None -> Some(FactRendering.renderFor (definitions.TryFind row.Metric) d.Value)
-                                    | Some _ -> None
-                                WithheldPolicy = withheld
-                                InputCount = List.length d.Evidence.InputHashes
-                            }
-                            : PipelineAssertedFact)
-
-                    return
-                        Ok {
-                            Facts = facts
-                            AssertedCount = receipt.AssertedCount
-                            SupersedingCount = receipt.SupersedingCount
-                            IdempotentCount = receipt.IdempotentCount
-                            ReceiptDigest = receipt.Digest
-                        }
+                return asserted |> Result.mapError (SpecDoorRefusal.AssertionFailed >> tool.OfDoor)
         }
 
     /// The door: the evaluation, and, when its result declares rows as facts,
