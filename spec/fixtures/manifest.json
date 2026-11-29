@@ -3,7 +3,7 @@
   "formatVersion": 1,
   "profile": "server-app-host",
   "profileKind": "vocabulary",
-  "profileVersion": "7.6",
+  "profileVersion": "7.7",
   "registry": "../registry.json",
   "conformanceFamilies": [
     "document",
@@ -1024,6 +1024,52 @@
       "file": "profile-server-app-host/standing-subscription.json",
       "sha256": "83ebf0aacfd735da150d7ff6ae3f1514be031dc14c1d6f7b1f42af287a4dd255",
       "description": "A standing report subscription (3.5): a trigger-free grounded narrative a producer writes into the one text placeholder of a Markdown template, delivered every Monday at 06:00 as transactional email through an Smtp transactionalSink, on the selected jobScheduler, as a declared principal. The template also declares an optional number placeholder carrying a format hint, its empty columns OMITTED and both required members WRITTEN as boolean strings; the subscription binds one parameter and names one recipient. Every 3.5 rule is met. An emitter that writes empty columns as [], omits an empty placeholders or recipients array, or writes required as a JSON boolean fails it."
+    },
+    {
+      "id": "profile-server-app-host/standing-subscription-digest",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "round-trip",
+      "file": "profile-server-app-host/standing-subscription-digest.json",
+      "sha256": "912fe27cdeaaddcbeec0ce59b026fd1b9bfaf31125fa68eeef7d411175bb747d",
+      "description": "A standing subscription whose email carries a digest (7.7, section P3.14): two sections of its producer's narrative in an order of the subscription's own, risks before summary, a cap of 2000 characters written as a string, and one further producer whose narrative joins the email when new and leads its subject with Moved:. The unit's disclosure policy permits the email surface beside export (section P2.17), so the token round-trips. Every 7.7 rule is met. An emitter that writes maxCharacters as a JSON number, writes the digest's members out of order or drops further fails it."
+    },
+    {
+      "id": "profile-server-app-host/reject-digest-section-undeclared",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-digest-section-undeclared.json",
+      "sha256": "2d9d8413cb384fd4122c56bd4f578c738f35d5fabef52cb93393022f943e137b",
+      "reject": "digest-section-undeclared",
+      "detect": "profile",
+      "description": "A digest naming the section outlook, which the narrative its producer names does not declare (section P4.90). Every other member is the standing-subscription-digest round-trip vector's, so the vector exhibits this class and no other."
+    },
+    {
+      "id": "profile-server-app-host/reject-digest-malformed",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-digest-malformed.json",
+      "sha256": "af80b2b29dbb6008bf19984b09b7d5cf75d772509360b38d6bf03c405ac0073c",
+      "reject": "digest-malformed",
+      "detect": "profile",
+      "description": "A digest whose cap is 0 characters, which admits no text (section P4.89). Every other member is the standing-subscription-digest round-trip vector's."
+    },
+    {
+      "id": "profile-server-app-host/reject-subscription-reference-undeclared-digest",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-subscription-reference-undeclared-digest.json",
+      "sha256": "9ae2137a120b39f807afdf4dbfe9aa50ff89275fde1be5ed1190a489e71efca4",
+      "reject": "subscription-reference-undeclared",
+      "detect": "profile",
+      "description": "A digest whose further entry names the producer absent, which the composition does not declare (section P4.46, widened at 7.7 to the producers a digest names). Every other member is the standing-subscription-digest round-trip vector's."
     },
     {
       "id": "profile-server-app-host/reject-subscription-key-invalid",

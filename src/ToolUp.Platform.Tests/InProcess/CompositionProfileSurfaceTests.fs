@@ -931,6 +931,138 @@ let principalFindings (p: Profile) (read: string -> JsonElement) : string list =
         "no accepted vector names its user from a setting, so §P3.13's second form went untested"
 ]
 
+// ── 3c. a subscription's digest ──────────────────────────────────────
+
+/// §P4.89, as (fault, subscription id). The fault names which way the digest fails the rule.
+let private digestShapeFaults (doc: JsonElement) : (string * string) list = [
+    for n in nodesOfKind "standingSubscription" doc do
+        match prop "digest" n with
+        | None -> ()
+        | Some digest ->
+            let id = str "id" n |> Option.defaultValue "?"
+            let sections = strings (prop "sections" digest)
+
+            if sections.IsEmpty then
+                "no-section", id
+
+            if List.length (List.distinct sections) <> List.length sections then
+                "section-twice", id
+
+            match str "maxCharacters" digest with
+            | Some cap when Regex.IsMatch(cap, @"\A[1-9][0-9]{0,5}\z") && Int32.Parse cap <= 100000 -> ()
+            | _ -> "cap", id
+
+            match prop "further" digest with
+            | None -> ()
+            | Some further ->
+                let entries = [ for f in further.EnumerateArray() -> f ]
+                let producers = entries |> List.choose (str "producer")
+
+                if entries.IsEmpty then
+                    "further-empty", id
+
+                if List.length (List.distinct producers) <> List.length producers then
+                    "further-twice", id
+
+                if
+                    entries
+                    |> List.exists (fun f -> str "subjectPrefix" f |> Option.exists String.IsNullOrWhiteSpace)
+                then
+                    "prefix-blank", id
+]
+
+/// §P4.90, as (subscription id, section): each section a digest names that the narrative its producer
+/// names does not declare. A subscription whose producer or narrative is undeclared is §P4.46's.
+let private digestSectionFaults (doc: JsonElement) : (string * string) list =
+    let narrativeOf =
+        nodesOfKind "reportProducer" doc
+        |> List.choose (fun n -> Option.map2 (fun id narrative -> id, narrative) (str "id" n) (str "narrative" n))
+        |> Map.ofList
+
+    let declared =
+        nodesOfKind "groundedNarrative" doc
+        |> List.choose (fun n ->
+            str "id" n
+            |> Option.map (fun id ->
+                id,
+                [
+                    match prop "sections" n with
+                    | Some sections when sections.ValueKind = JsonValueKind.Array ->
+                        for s in sections.EnumerateArray() do
+                            yield! str "id" s |> Option.toList
+                    | _ -> ()
+                ]))
+        |> Map.ofList
+
+    [
+        for n in nodesOfKind "standingSubscription" doc do
+            match
+                prop "digest" n,
+                str "producer" n
+                |> Option.bind narrativeOf.TryFind
+                |> Option.bind declared.TryFind
+            with
+            | Some digest, Some sections ->
+                for section in strings (prop "sections" digest) do
+                    if not (List.contains section sections) then
+                        str "id" n |> Option.defaultValue "?", section
+            | _ -> ()
+    ]
+
+/// The two digest rules, executed over every vector with `read` supplying each composition. A refused
+/// vector must fail its rule, every other vector must pass both, and an accepted vector must carry a
+/// digest, so a vector accepted or refused for the wrong reason goes red here.
+let digestFindings (p: Profile) (read: string -> JsonElement) : string list = [
+    let mutable carried = 0
+    let refused = Collections.Generic.HashSet<string>()
+
+    for e in vectorEntries p do
+        let id = str "id" e |> Option.defaultValue "?"
+        let doc = read (str "file" e |> Option.defaultValue "")
+        let shape = digestShapeFaults doc
+        let sections = digestSectionFaults doc
+
+        match str "reject" e with
+        | Some "digest-malformed" ->
+            refused.Add "digest-malformed" |> ignore
+
+            if shape.IsEmpty then
+                sprintf "%s: refused as digest-malformed, and every digest is well formed" id
+
+            if not sections.IsEmpty then
+                sprintf "%s: refused as digest-malformed, and it also fails §P4.90: %A" id sections
+        | Some "digest-section-undeclared" ->
+            refused.Add "digest-section-undeclared" |> ignore
+
+            if sections.IsEmpty then
+                sprintf "%s: refused as digest-section-undeclared, and every section it names is declared" id
+
+            if not shape.IsEmpty then
+                sprintf "%s: refused as digest-section-undeclared, and it also fails §P4.89: %A" id shape
+        | _ ->
+            if not shape.IsEmpty then
+                sprintf "%s: §P4.89 refuses it, and the vector does not say so: %A" id shape
+
+            if not sections.IsEmpty then
+                sprintf "%s: §P4.90 refuses it, and the vector does not say so: %A" id sections
+
+            let accepted = str "kind" e = Some "round-trip" || str "kind" e = Some "accept"
+
+            if
+                accepted
+                && nodesOfKind "standingSubscription" doc
+                   |> List.exists (prop "digest" >> Option.isSome)
+            then
+                carried <- carried + 1
+
+    for rule in [ "digest-malformed"; "digest-section-undeclared" ] do
+        if not (refused.Contains rule) then
+            sprintf "no vector is refused as %s, so that rule went untested" rule
+
+    if carried = 0 then
+        "no accepted vector carries a digest, so §P3.14's digest went untested"
+]
+
 let private readVector (p: Profile) (file: string) =
     readJson (Path.Combine(p.Dir, "fixtures", file))
 
@@ -1380,6 +1512,11 @@ let tests =
             expectNone (principalFindings p (readVector p))
         }
 
+        test "a digest is well formed and names only sections its narrative declares" {
+            let p = load ()
+            expectNone (digestFindings p (readVector p))
+        }
+
         test "§P8's facet declaration is certified against the core's facet-family vectors" {
             expectNone (facetFindings (load ()))
         }
@@ -1429,7 +1566,27 @@ let tests =
                     }
                     (readVector p)
 
+            // One vector's composition, edited as text, through the digest rules.
+            let digestWith (vector: string) (from: string) (into: string) =
+                digestFindings p (fun file ->
+                    let source = (readVector p file).GetRawText()
+
+                    if file.EndsWith("/" + vector + ".json") then
+                        Expect.stringContains source from (sprintf "the plant must land in %s" vector)
+                        JsonDocument.Parse(source.Replace(from, into)).RootElement
+                    else
+                        JsonDocument.Parse(source).RootElement)
+
             let planted = [
+                // a digest vector refused, or accepted, for the wrong reason.
+                "an undeclared section in the accepted digest vector",
+                digestWith "standing-subscription-digest" "\"sections\":[\"risks\"" "\"sections\":[\"outlook\""
+                "the undeclared section declared after all",
+                digestWith "reject-digest-section-undeclared" "\"outlook\"" "\"summary\""
+                "the malformed cap made whole",
+                digestWith "reject-digest-malformed" "\"maxCharacters\":\"0\"" "\"maxCharacters\":\"2000\""
+                "a cap past the bound in the accepted vector",
+                digestWith "standing-subscription-digest" "\"maxCharacters\":\"2000\"" "\"maxCharacters\":\"200000\""
                 // a refused vector names one user after all.
                 "a both-forms vector with one form dropped",
                 principalWith "reject-principal-user-both" "\"userId\":\"svc-briefer\"," ""

@@ -9,7 +9,7 @@ layers, companion slots and settings forge composes, registered as found on forg
 
 ## Which profile version this release satisfies
 
-**This release of forge satisfies `server-app-host` 7.6**, the version in `spec/composition-profile.md`, its
+**This release of forge satisfies `server-app-host` 7.7**, the version in `spec/composition-profile.md`, its
 registry and its fixture manifest. The profile is versioned with the surface it describes, so the version a forge
 release satisfies is the one in that release's own `spec/` folder. Pin a profile version, not a forge commit; a
 profile version moves only when its vocabulary does (§P1 of the profile).
@@ -44,6 +44,14 @@ evaluator that reduces one: [`docs/migrations/1348-dataset-model-and-views.md`](
 encodes byte for byte as before, and an evaluator that reduces one with it writes the setting into the client entry it
 generates. The member says nothing about who administers, which stays the deployment's roles.
 
+7.7 lets a standing subscription's email carry a digest (§P3.14): the optional `digest` member reduces to
+`StandingReportSubscription.Digest` (`ReportDigest`: its `sections`, `maxCharacters` and `further`, each further entry a
+`ReportDigestNarrative` naming a registered producer), and the `email` surface token (§P2.9, §P2.17) to
+`FactEgressSurface.FactEmail`. §P4.89 and §P4.90 are the checks `ReportSubscription.validateDigest` makes at create, update
+and startup, against the sections a producer declares (`ReportProducer.withSections`). It is additive: a composition
+without the member encodes byte for byte as before, and its subscriptions send the email they sent. What it asks of a
+deployment: [`docs/migrations/1248-scheduled-email-digest.md`](../migrations/1248-scheduled-email-digest.md).
+
 ## How the check works
 
 `CompositionProfileSurfaceTests`, in the Platform test pack that `verify.ps1` runs, is the profile's §P7 gate. It is
@@ -56,6 +64,7 @@ eight checks, each a pure function that returns the disagreements it finds:
 | Setting grammars | A vector that must be accepted carrying a registered setting its grammar does not admit, a `knob-value-unregistered` vector carrying none, or a grammar no vector refuses under. |
 | Declared content | A vector that declares content and names no `contentRoot`, a declared file under its `contentRoot` that is absent or does not hash to its `contentHash`, or a `content-hash-mismatch` vector whose files all match (so §P4.81 would test nothing). |
 | Principals | A vector §P4.82 would refuse that does not say so, a `principal-user-malformed` vector whose principals each name one user, a `principal-setting-unresolved` vector whose environment gives work every user it reads (or that states none, or is not detected at the `runtime` layer), an accepted vector whose principal names a setting with no environment supplying it, or a way of failing either rule that no vector refuses. Forge executes these two rules over the vectors, as it does the setting grammars and declared content; the other §P4 rules are an evaluator's to run. |
+| Digests | A vector §P4.89 or §P4.90 would refuse that does not say so, a `digest-malformed` or `digest-section-undeclared` vector whose digest meets its rule, either rule with no vector refused under it, or no accepted vector carrying a digest. Forge executes both rules over the vectors, as it does the principal rules. |
 | Facet declaration | A §P8 value no pinned specification vector for this profile demonstrates, or a pinned vector demonstrating a value §P8 does not honour (core §11.3), or a declaration missing an axis or a note (core §11.4). The vectors are the specification's own facet-family vectors, copied to `spec/fixtures/core/` and held to the digests the specification's manifest records at the pinned commit. Whether each vector's content exhibits what it claims is checked by the specification's own suite, where the vectors live. |
 | Root bases | A duplicated `appRoot.base` token, or a pinned `vocabulary-unresolved` vector whose root names a base this profile registers (it would then resolve, and falsify nothing). The specification checks base ownership only where a vocabulary registry is published, which is here. |
 | Composable surface | See below. |

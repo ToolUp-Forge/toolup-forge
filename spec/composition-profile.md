@@ -1,6 +1,6 @@
 # forge composition profile — `server-app-host`
 
-**Profile version 7.6.** forge's evaluator profile of the **App-composition wire specification, format version 1**
+**Profile version 7.7.** forge's evaluator profile of the **App-composition wire specification, format version 1**
 (<https://github.com/Fuaran-Build/fuaran-app-composition-specification>, cited throughout as *core*). Sections §P1–§P8 are **normative** within this profile. §P0 and Appendix P-A
 are not.
 
@@ -47,7 +47,7 @@ Each shape this profile fills in is the core's, cited by its section: the root (
 | | |
 |---|---|
 | Profile identifier | `server-app-host` |
-| Profile version | 7.6 |
+| Profile version | 7.7 |
 | Profile kind | vocabulary (core §8.6) |
 | Core | App-composition wire specification, format version 1 — <https://github.com/Fuaran-Build/fuaran-app-composition-specification> |
 | Core version | 1 |
@@ -433,6 +433,18 @@ vocabulary (§P2.26) has the one token `separate`. No composition rule is added:
 which stays the deployment's roles. Every 7.5 composition carries no `adminArea`, so it encodes byte for byte as before
 and is valid at 7.6 with the same verdict.
 
+**7.6 → 7.7 lets a standing subscription's email carry a digest, checked where it leaves, additively.** Until 7.7 a
+subscription's email named where to read its report and carried nothing of it, so every reader had to open the report
+to learn whether anything in it mattered. 7.7 gives `standingSubscription` the OPTIONAL `digest` member (§P3.14): the
+sections of the producer's narrative the email carries, in order, a character cap, and further producers whose
+narrative joins the email only when it has published since the subscription last delivered. It registers the `email`
+egress surface (§P2.9, §P2.17), at which every figure a digest carries is checked, and which a disclosure policy that
+does not name it denies. Two rules are added, each with its refusal class: a digest is well formed (§P4.89,
+`digest-malformed`), and it names only sections its narrative declares (§P4.90, `digest-section-undeclared`); §P4.46
+widens to the producers a digest names. Every 7.6 composition carries no `digest` and no policy naming `email`, so it
+encodes byte for byte as before and is valid at 7.7 with the same verdict: a host gives an email no figure a policy
+has not permitted there.
+
 ## §P2. Token vocabularies
 
 ### §P2.1 `appRoot.base` — **closed**
@@ -758,6 +770,7 @@ disclosure stance is evaluated against for this narrative.
 | `peerEgress` | An answer leaving the deployment across a federation seam. |
 | `browse` | A reader browsing the fact base directly. |
 | `teamPublication` | Publication into a team's shared space. |
+| `email` | A figure in the body of a transactional email a host sends, such as a subscription's digest (7.7). |
 
 A token outside this set is `token-unregistered`.
 
@@ -867,10 +880,13 @@ The egress surfaces at which a fact classified under the policy may be disclosed
 | `peerEgress` | An answer leaving the deployment across a federation seam. |
 | `browse` | A reader browsing the fact base directly. |
 | `teamPublication` | Publication into a team's shared space. |
+| `email` | A figure in the body of a transactional email a host sends, such as a subscription's digest (7.7). |
 
 A token outside this set is `token-unregistered`. A surface absent from a policy's list is denied there;
 the empty list is a sealed policy, denied at every surface. No surface means "a public page": publishing
-to a page is `narrativePublication`.
+to a page is `narrativePublication`. No surface implies another: a policy that permits `export` denies at
+`email`, because permitting a document a reader downloads is not deciding to send its figures through a mail
+provider, whose store sits outside the host's retention and audit controls.
 
 ### §P2.18 `reportTemplate.format` and `standingSubscription.format` — **closed**
 
@@ -1478,6 +1494,7 @@ it may do with one setting.
 | `principal` | string | REQUIRED |
 | `recipients` | array of string | REQUIRED |
 | `format` | profile token (§P2.18) | REQUIRED |
+| `digest` | digest object | OPTIONAL (7.7); absent when the email carries only where to read the report |
 
 A parameter object is `{ "name": string, "value": string }`, both REQUIRED, in that order.
 
@@ -1491,6 +1508,41 @@ message to each of `recipients` — identities, resolved to an address by the ho
 A subscription binding no parameter omits `parameters`, and an empty `parameters` array is a malformed
 node. `recipients` is REQUIRED, so its absence and a non-string entry are malformed nodes; an empty
 array reads, and is refused by §P4.48 — "deliver to nobody" is a declaration error, not a spelling.
+
+A digest object, in this order:
+
+| Member | Type | Presence |
+|---|---|---|
+| `sections` | array of string | REQUIRED; never empty |
+| `maxCharacters` | string | REQUIRED; a whole number from 1 to 100000 with no leading zero |
+| `further` | array of further objects | OPTIONAL; absent when no further narrative joins the email, never empty |
+
+A further object is `{ "producer": string, "subjectPrefix": string }`, `producer` REQUIRED and `subjectPrefix`
+OPTIONAL, in that order.
+
+`digest` is what the email carries beside where to read the report (7.7). Without it a host sends exactly the email it
+sent before 7.7. With it a host:
+
+- carries each section of the narrative the subscription's producer names (§P3.12) whose id `sections` lists, in the
+  order listed. Prose, headings, lists, callouts and quotations leave as written; a table, a chart or component, media
+  and nested layouts never leave, and each is replaced by one line pointing to the report. A section the published
+  narrative does not carry, or that is left with nothing, is left out;
+- checks every figure the digest would carry at the `email` surface (§P2.17), under the scope the subscription runs in
+  and for its least-privileged recipient, and withholds a figure whose disclosure does not admit it exactly as at any
+  other door: the figure is replaced by a statement naming the policy, never its value. A host whose deployment checks
+  no disclosure withholds every figure that cites a fact. A figure that leaves carries no citation markup;
+- keeps the digest's plain text within `maxCharacters` characters by ending it at the last whole element that fits, and
+  then says that it was shortened. A figure is never cut;
+- says, for a narrative published with claims withheld, that it was, and points to the report, carrying none of the
+  claims;
+- adds, for each `further` entry, the narrative its `producer` delivers, when that producer has delivered something
+  other than it had when this subscription last delivered, and leaves it out otherwise. The first such narrative
+  carrying a `subjectPrefix` leads the email's subject with it. No model is consulted on what to include: a further
+  narrative is included because it is new, and for no other reason;
+- calls no model. The digest is drawn from narrative already published.
+
+A digest changes what an email carries and never what the subscription reports, stores or skips: an occurrence with
+nothing new from the subscription's own producer sends nothing, whatever a further producer holds.
 
 ### §P3.15 `factBrowse`
 
@@ -2072,8 +2124,8 @@ escaped.
 ### §P4.46 What a subscription and a producer name is declared — `subscription-reference-undeclared`
 
 A `standingSubscription`'s `producer` is the `id` of a `reportProducer`, its `template` the `id` of a
-`reportTemplate`, and its `principal` the `id` of a `subscriptionPrincipal`, each in the same
-composition. A `reportProducer`'s `narrative` is the `id` of a `groundedNarrative` and its `template` the
+`reportTemplate`, its `principal` the `id` of a `subscriptionPrincipal`, and each `producer` its `digest`'s
+`further` entries name the `id` of a `reportProducer` (7.7), each in the same composition. A `reportProducer`'s `narrative` is the `id` of a `groundedNarrative` and its `template` the
 `id` of a `reportTemplate`. A reference to anything else would run, render or deliver as something that
 is not there. Each undeclared reference is one refusal.
 
@@ -2413,6 +2465,21 @@ two tables only along a declared relation, on exactly its keys; and answers a cl
 view's `columns`, in order (7.5). A sort key a call would choose is refused: a request never chooses an identifier the
 model has not vouched for. The rule is the check of a pipeline against a dataset model, and a host runs it at start; a
 composition meeting it reduces to a host that starts.
+
+### §P4.89 A digest is one a host can carry — `digest-malformed`
+
+A `standingSubscription`'s `digest` lists at least one section and none twice, holds a `maxCharacters` that is a whole
+number from 1 to 100000 written with no leading zero, and, when it carries `further`, lists at least one entry, names
+no producer twice and carries no blank `subjectPrefix` (7.7). A digest naming nothing carries nothing, a cap of no
+characters admits no text, and a blank prefix is a subject nobody can read. Refused once per subscription.
+
+### §P4.90 A digest names only what its narrative declares — `digest-section-undeclared`
+
+Each entry of a `standingSubscription`'s `digest` `sections` is the `id` of a section the `groundedNarrative` declares
+that the subscription's `producer` names as its `narrative` (7.7). A section the narrative does not declare is one no
+publication of it carries, so the digest would be silently empty there. Each undeclared section is one refusal. (A
+subscription whose `producer` names no `reportProducer`, or a producer whose `narrative` names no `groundedNarrative`,
+is §P4.46's, and is not also refused here.)
 
 ## §P5. Extension
 
