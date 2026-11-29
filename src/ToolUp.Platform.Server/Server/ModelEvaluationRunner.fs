@@ -583,6 +583,321 @@ module ModelEvaluationRunner =
         : IModelEvaluationRunner =
         ModelEvaluationRunner(fitProviders, registry, scorer, datasets, dataObjects, audit) :> IModelEvaluationRunner
 
+// ─── Shadow comparison — a candidate beside the artifact it would replace ──
+//
+// Before a candidate can displace the artifact in use, both are evaluated on
+// the same holdout through the runner above, and the comparison records two
+// things: each one's provider-computed metrics, and a stability report — how
+// far each holdout row's prediction moved between them, and how far each
+// fit-reported diagnostic moved. The comparison is stored by the candidate's
+// key, so every promotion of that candidate, by a rule or by a person, finds
+// the same evidence. Forge computes no statistic here: the metrics are the
+// provider's, and the movement is a difference between two stored
+// prediction frames.
+
+/// How far one holdout row's prediction moved between the incumbent and the
+/// candidate, in one predicted column.
+type PredictionMovement = {
+    /// The row's 0-based position in the holdout.
+    Row: int
+    /// The predicted column (a column the scored frame added to the holdout).
+    Column: string
+    Incumbent: float
+    Candidate: float
+    /// `|Candidate - Incumbent|`.
+    Shift: float
+}
+
+/// A candidate evaluated beside an incumbent on one holdout, with the
+/// stability report between them.
+type ShadowComparison = {
+    /// Deterministic over `(scope, candidate, incumbent, holdout)`.
+    ComparisonId: string
+    ScopeId: string
+    CandidateKeyHash: string
+    IncumbentKeyHash: string
+    /// The holdout both were evaluated on.
+    Holdout: DatasetVersionRef
+    /// The candidate's holdout metrics, and its diagnostics under
+    /// `diagnostic.<name>`.
+    Candidate: Map<string, float>
+    /// The incumbent's, in the same names.
+    Incumbent: Map<string, float>
+    /// Every row's movement, per predicted column, in holdout order.
+    Movements: PredictionMovement list
+    /// The movement summarised under `stability.*` names a tolerance can
+    /// read (`ShadowComparison.MaxShift` and its siblings).
+    Stability: Map<string, float>
+    ComparedBy: string
+    ComparedAt: DateTimeOffset
+}
+
+/// A request to compare `CandidateKeyHash` with `IncumbentKeyHash` on `Holdout`.
+type ShadowComparisonRequest = {
+    ScopeId: string
+    CandidateKeyHash: string
+    IncumbentKeyHash: string
+    Holdout: DatasetVersionRef
+    ComparedBy: string
+}
+
+[<RequireQualifiedAccess>]
+module ShadowComparison =
+
+    /// The largest absolute movement of any row's prediction.
+    [<Literal>]
+    let MaxShift = "stability.maxShift"
+
+    /// The mean absolute movement over every row.
+    [<Literal>]
+    let MeanShift = "stability.meanShift"
+
+    /// The largest movement relative to the incumbent's prediction, over the
+    /// rows whose incumbent prediction is not zero.
+    [<Literal>]
+    let MaxRelativeShift = "stability.maxRelativeShift"
+
+    /// The prefix a fit-reported diagnostic carries in `Candidate` and
+    /// `Incumbent`.
+    [<Literal>]
+    let DiagnosticPrefix = "diagnostic."
+
+    /// Lowercase SHA-256 hex over the comparison's coordinates.
+    let id (scopeId: string) (candidate: string) (incumbent: string) (holdout: DatasetVersionRef) : string =
+        Sha256.hexOfUtf8 (
+            sprintf
+                "shadow|scope=%s|candidate=%s|incumbent=%s|holdout=%s"
+                scopeId
+                candidate
+                incumbent
+                (DatasetVersionRef.key holdout)
+        )
+
+    /// What a promotion tolerance reads as the candidate's observed values:
+    /// its metrics and diagnostics, and the stability report.
+    let observed (comparison: ShadowComparison) : Map<string, float> =
+        Map.fold (fun acc key value -> Map.add key value acc) comparison.Candidate comparison.Stability
+
+    /// The stability report from two prediction frames over one holdout.
+    /// `Error` when the frames do not line up row for row, or name no
+    /// predicted column in common.
+    let movement
+        (holdout: DatasetSchema)
+        (incumbent: DatasetSchema * DatasetRow list)
+        (candidate: DatasetSchema * DatasetRow list)
+        : Result<PredictionMovement list * Map<string, float>, string> =
+        let incumbentSchema, incumbentRows = incumbent
+        let candidateSchema, candidateRows = candidate
+
+        let held = holdout.Columns |> List.map (fun c -> c.Name) |> Set.ofList
+
+        let added (schema: DatasetSchema) =
+            schema.Columns
+            |> List.indexed
+            |> List.filter (fun (_, c) -> not (held.Contains c.Name))
+            |> List.map (fun (i, c) -> c.Name, i)
+            |> Map.ofList
+
+        let number (value: DatasetValue) : float option =
+            match value with
+            | DatasetValue.Float f -> Some f
+            | DatasetValue.Int i -> Some(float i)
+            | DatasetValue.Decimal digits ->
+                match
+                    Double.TryParse(
+                        digits,
+                        Globalization.NumberStyles.Float,
+                        Globalization.CultureInfo.InvariantCulture
+                    )
+                with
+                | true, f -> Some f
+                | _ -> None
+            | _ -> None
+
+        let incumbentColumns = added incumbentSchema
+        let candidateColumns = added candidateSchema
+
+        let shared =
+            candidateColumns
+            |> Map.toList
+            |> List.choose (fun (name, ci) -> Map.tryFind name incumbentColumns |> Option.map (fun ii -> name, ii, ci))
+
+        if List.length incumbentRows <> List.length candidateRows then
+            Error(
+                sprintf
+                    "the incumbent scored %d rows and the candidate %d"
+                    (List.length incumbentRows)
+                    (List.length candidateRows)
+            )
+        elif List.isEmpty shared then
+            Error "the two prediction frames add no column in common"
+        else
+            let movements =
+                List.zip incumbentRows candidateRows
+                |> List.indexed
+                |> List.collect (fun (row, (i, c)) ->
+                    shared
+                    |> List.choose (fun (name, ii, ci) ->
+                        match number (List.item ii i.Cells), number (List.item ci c.Cells) with
+                        | Some before, Some after ->
+                            Some {
+                                Row = row
+                                Column = name
+                                Incumbent = before
+                                Candidate = after
+                                Shift = abs (after - before)
+                            }
+                        | _ -> None))
+
+            match movements with
+            | [] -> Error "no row carries a numeric prediction in both frames"
+            | _ ->
+                let relative =
+                    movements
+                    |> List.filter (fun m -> m.Incumbent <> 0.0)
+                    |> List.map (fun m -> m.Shift / abs m.Incumbent)
+
+                let stability =
+                    Map.ofList [
+                        MaxShift, movements |> List.map _.Shift |> List.max
+                        MeanShift, movements |> List.averageBy _.Shift
+                        if not (List.isEmpty relative) then
+                            MaxRelativeShift, List.max relative
+                    ]
+
+                Ok(movements, stability)
+
+/// Run, store and read shadow comparisons over a composed evaluation runner.
+[<RequireQualifiedAccess>]
+module ShadowComparisons =
+
+    [<Literal>]
+    let DataType = "toolup.modelshadowcomparison"
+
+    [<Literal>]
+    let CandidateKey = "shadow.candidate"
+
+    let private store (dataObjects: IDataObjectStore) =
+        SidecarStore<ShadowComparison>(dataObjects, SidecarStore.json DataType Versioned [ CandidateKey ])
+
+    let private prefixed (diagnostics: Map<string, float>) =
+        diagnostics
+        |> Map.toList
+        |> List.map (fun (name, value) -> ShadowComparison.DiagnosticPrefix + name, value)
+
+    let private judged (run: EvaluationRun) (artifact: ModelArtifact) : Map<string, float> =
+        Map.ofList (Map.toList run.Metrics @ prefixed artifact.Diagnostics)
+
+    /// Evaluate both artifacts on the holdout through `runner`, read the two
+    /// prediction frames it stored, and store the comparison. Every failure
+    /// is the runner's typed error; nothing is stored unless both evaluations
+    /// and the movement were read.
+    let compare
+        (runner: IModelEvaluationRunner)
+        (registry: IModelRegistry)
+        (datasets: IDatasetStore)
+        (dataObjects: IDataObjectStore)
+        (now: unit -> DateTimeOffset)
+        (request: ShadowComparisonRequest)
+        : Async<Result<ShadowComparison, EvaluationError>> =
+        let evaluate (key: string) =
+            runner.Evaluate {
+                ScopeId = request.ScopeId
+                ArtifactKeyHash = key
+                Holdout = request.Holdout
+                Plan = None
+                EvaluatedBy = request.ComparedBy
+            }
+
+        let artifact (key: string) = async {
+            match! registry.Get(request.ScopeId, key) with
+            | Ok artifact -> return Ok artifact
+            | Error ModelRegistryError.NotFound -> return Error EvaluationError.ArtifactNotFound
+            | Error e -> return Error(EvaluationError.RegistryFailure(ModelRegistryError.describe e))
+        }
+
+        let frame (r: DatasetVersionRef) = async {
+            match! datasets.GetVersion(r.ScopeId, r.DatasetId, r.Version) with
+            | Error e -> return Error(EvaluationError.InputUnavailable(DatasetError.describe e))
+            | Ok version ->
+                match! DatasetStore.readAll datasets r.ScopeId r.DatasetId r.Version with
+                | Error e -> return Error(EvaluationError.InputUnavailable(DatasetError.describe e))
+                | Ok(_, rows) -> return Ok(version.Schema, rows)
+        }
+
+        async {
+            match! evaluate request.CandidateKeyHash with
+            | Error e -> return Error e
+            | Ok candidateRun ->
+                match! evaluate request.IncumbentKeyHash with
+                | Error e -> return Error e
+                | Ok incumbentRun ->
+                    let! candidate = artifact request.CandidateKeyHash
+                    let! incumbent = artifact request.IncumbentKeyHash
+                    let! holdout = frame request.Holdout
+                    let! candidateFrame = frame candidateRun.Predictions
+                    let! incumbentFrame = frame incumbentRun.Predictions
+
+                    match candidate, incumbent, holdout, candidateFrame, incumbentFrame with
+                    | Ok candidate, Ok incumbent, Ok(holdoutSchema, _), Ok candidateFrame, Ok incumbentFrame ->
+                        match ShadowComparison.movement holdoutSchema incumbentFrame candidateFrame with
+                        | Error reason -> return Error(EvaluationError.InputUnavailable reason)
+                        | Ok(movements, stability) ->
+                            let comparison = {
+                                ComparisonId =
+                                    ShadowComparison.id
+                                        request.ScopeId
+                                        request.CandidateKeyHash
+                                        request.IncumbentKeyHash
+                                        request.Holdout
+                                ScopeId = request.ScopeId
+                                CandidateKeyHash = request.CandidateKeyHash
+                                IncumbentKeyHash = request.IncumbentKeyHash
+                                Holdout = request.Holdout
+                                Candidate = judged candidateRun candidate
+                                Incumbent = judged incumbentRun incumbent
+                                Movements = movements
+                                Stability = stability
+                                ComparedBy = request.ComparedBy
+                                ComparedAt = now ()
+                            }
+
+                            match!
+                                (store dataObjects)
+                                    .Save(
+                                        request.ScopeId,
+                                        comparison.ComparisonId,
+                                        SidecarStore.encode comparison,
+                                        request.ComparedBy,
+                                        Map [ CandidateKey, request.CandidateKeyHash ]
+                                    )
+                            with
+                            | Ok _ -> return Ok comparison
+                            | Error e -> return Error(EvaluationError.StorageFailure(sprintf "%A" e))
+                    | Error e, _, _, _, _
+                    | _, Error e, _, _, _
+                    | _, _, Error e, _, _
+                    | _, _, _, Error e, _
+                    | _, _, _, _, Error e -> return Error e
+        }
+
+    /// The most recent stored comparison of `candidateKeyHash`, against
+    /// whichever incumbent it was compared with.
+    let latestFor
+        (dataObjects: IDataObjectStore)
+        (scopeId: string)
+        (candidateKeyHash: string)
+        : Async<ShadowComparison option> =
+        async {
+            let! comparisons = (store dataObjects).QueryBy(scopeId, CandidateKey, candidateKeyHash)
+
+            return
+                comparisons
+                |> List.filter (fun c -> c.CandidateKeyHash = candidateKeyHash)
+                |> List.sortByDescending _.ComparedAt
+                |> List.tryHead
+        }
+
 /// Typed failure of a gated promotion (task 456.C). A refused promotion is
 /// data, never an exception — and never a silent fallback to the ungated
 /// transition.

@@ -82,6 +82,7 @@ let private depsOf (stack: Stack) (evaluations: IModelEvaluationRunner option) :
     DataObjects = stack.DataObjects
     Audit = stack.Audit
     Now = fun () -> t0
+    Lines = None
 }
 
 [<Literal>]
@@ -91,30 +92,40 @@ let private SpecPayload = "promotion-spec"
 /// what the policy judges, so a test states them directly rather than
 /// arranging for a provider to produce them — the arithmetic that would
 /// stand between the two is not what is under test.
-let private register (stack: Stack) (seed: int64) (diagnostics: (string * float) list) = async {
-    let spec = ModelSpecRef.ofPayload SpecPayload
+let private registerWith
+    (stack: Stack)
+    (specPayload: string)
+    (annotations: Map<string, string>)
+    (seed: int64)
+    (diagnostics: (string * float) list)
+    =
+    async {
+        let spec = ModelSpecRef.ofPayload specPayload
 
-    let compositeKey =
-        FitCompositeKey.compute spec.SpecHash $"{scope}/panel@v1" seed "reference" "1.0.0"
+        let compositeKey =
+            FitCompositeKey.compute spec.SpecHash $"{scope}/panel@v1" seed "reference" "1.0.0"
 
-    let outcome: FitOutcome = {
-        CompositeKey = compositeKey
-        ArtifactRef = {
-            ArtifactId = $"artifact-{seed}"
-            ContentHash = compositeKey.Hash
-            ByteLength = 42L
+        let outcome: FitOutcome = {
+            CompositeKey = compositeKey
+            ArtifactRef = {
+                ArtifactId = $"artifact-{seed}"
+                ContentHash = compositeKey.Hash
+                ByteLength = 42L
+            }
+            Diagnostics = Map.ofList diagnostics
+            DiagnosticUnits = Map.empty
+            GateVerdicts = []
+            DurationMs = 1L
+            CostUnits = 0.0
         }
-        Diagnostics = Map.ofList diagnostics
-        DiagnosticUnits = Map.empty
-        GateVerdicts = []
-        DurationMs = 1L
-        CostUnits = 0.0
+
+        match! stack.Registry.Register(scope, outcome, "u1", annotations, "") with
+        | Ok artifact -> return artifact
+        | Error e -> return failwithf "register failed: %s" (ModelRegistryError.describe e)
     }
 
-    match! stack.Registry.Register(scope, outcome, "u1", Map.empty, "") with
-    | Ok artifact -> return artifact
-    | Error e -> return failwithf "register failed: %s" (ModelRegistryError.describe e)
-}
+let private register (stack: Stack) (seed: int64) (diagnostics: (string * float) list) =
+    registerWith stack SpecPayload Map.empty seed diagnostics
 
 /// Promote an artifact the ordinary Phase 453 way — the incumbent a policy
 /// then judges a challenger against.
@@ -177,6 +188,221 @@ let private evaluateOk (evaluator: ModelPromotionPolicyEvaluator) (keyHash: stri
     | Ok decision -> return decision
     | Error e -> return failwithf "evaluation failed: %s" (PromotionPolicyError.describe e)
 }
+
+// ─── A policy bound to a model line ──────────────────────────────────
+
+[<Literal>]
+let private LineName = "demand"
+
+let private candidateOf (line: string) =
+    Map [ PromotionPolicy.LineAnnotation, line ]
+
+/// The tolerant policy, bound to the line, declared by a named person, and
+/// granted only what a line promotion needs.
+let private linePolicy = {
+    tolerantPolicy with
+        PolicyId = "line-refit"
+        Line = Some LineName
+        DeclaredBy = Some "owner-1"
+        Grant = ModelTransitionAuthority.ofTargets [ ModelArtifactStatus.name ModelArtifactStatus.Approved ]
+}
+
+let private lineDepsOf (stack: Stack) (lines: IModelLineStore) : ModelLineDeps = {
+    Registry = stack.Registry
+    Lines = lines
+    Audit = stack.Audit
+    Now = fun () -> t0
+}
+
+/// An approved incumbent a person promoted onto the line.
+let private lineWithIncumbent (stack: Stack) (lines: IModelLineStore) = async {
+    let! incumbent = register stack 1L [ "error", 0.50; "score", 0.80 ]
+    let! _ = approve stack incumbent.CompositeKey.Hash
+
+    match!
+        ModelLines.promote (lineDepsOf stack lines) scope ModelTransitionAuthority.full {
+            Line = LineName
+            ArtifactKey = incumbent.CompositeKey.Hash
+            Author = ModelTransitionAuthor.LocalUser(UserId "owner-1", Owner)
+            Reason = None
+        }
+    with
+    | Ok _ -> return incumbent
+    | Error e -> return failwithf "the first promotion failed: %s" (ModelLineRefusal.describe e)
+}
+
+let private currentOf (stack: Stack) (lines: IModelLineStore) = async {
+    match! ModelLines.resolve (lineDepsOf stack lines) scope LineName t0 with
+    | Ok resolution -> return ModelLineResolution.artifactKey resolution
+    | Error e -> return failwithf "resolve failed: %s" (ModelLineRefusal.describe e)
+}
+
+let private lineDeps (stack: Stack) (lines: IModelLineStore) = {
+    depsOf stack None with
+        Lines = Some lines
+}
+
+let private lineTests =
+    testList "promotion policies bound to a model line" [
+
+        testAsync
+            "inside its bands a line policy promotes onto the line, names the rule and its author, and retires nothing" {
+            use dir = TempDir.create "promotion-line"
+            let stack = freshStack dir
+            let lines = InMemoryModelLineStore() :> IModelLineStore
+            let! incumbent = lineWithIncumbent stack lines
+
+            let! candidate = registerWith stack SpecPayload (candidateOf LineName) 2L [ "error", 0.40; "score", 0.82 ]
+
+            let evaluator =
+                ModelPromotionPolicyEvaluator.create [ linePolicy ] (lineDeps stack lines)
+
+            let! decision = evaluateOk evaluator candidate.CompositeKey.Hash
+
+            Expect.equal decision.Verdict (PromotionPolicyVerdict.name PromotionPolicyVerdict.AutoPromote) "promoted"
+            Expect.isTrue decision.TransitionApplied "the promotion landed"
+            Expect.equal decision.Line (Some LineName) "the decision names the line"
+            Expect.equal decision.DeclaredBy (Some "owner-1") "and who declared the rule"
+
+            Expect.equal
+                decision.IncumbentKeyHash
+                (Some incumbent.CompositeKey.Hash)
+                "judged against the line's artifact"
+
+            Expect.equal decision.SupersededKeyHash (Some incumbent.CompositeKey.Hash) "and naming what it displaced"
+
+            let! current = currentOf stack lines
+            Expect.equal current (Some candidate.CompositeKey.Hash) "the line names the candidate"
+
+            let! incumbentStatus = statusOf stack incumbent.CompositeKey.Hash
+            Expect.equal incumbentStatus ModelArtifactStatus.Approved "the displaced artifact stays approved"
+
+            match! lines.Get(scope, LineName) with
+            | Ok(Some line) ->
+                let last = List.last line.History
+                Expect.equal last.AuthorKind "policy" "the line entry is the policy's"
+                Expect.equal last.AuthorId "line-refit" "naming the policy"
+
+                Expect.stringContains
+                    last.Reason
+                    "policy 'line-refit' v1, declared by owner-1"
+                    "and the rule's version and author"
+            | other -> failtestf "the line could not be read: %A" other
+
+            let superseded = supersededRows stack.Audit
+            Expect.hasLength superseded 1 "the displacement is recorded"
+            Expect.isFalse superseded.Head.Retired "as a displacement that retired nothing"
+        }
+
+        testAsync "outside its bands a line policy queues and the line is unchanged" {
+            use dir = TempDir.create "promotion-line-queue"
+            let stack = freshStack dir
+            let lines = InMemoryModelLineStore() :> IModelLineStore
+            let! incumbent = lineWithIncumbent stack lines
+
+            let! candidate = registerWith stack SpecPayload (candidateOf LineName) 2L [ "error", 0.40; "score", 0.60 ]
+
+            let evaluator =
+                ModelPromotionPolicyEvaluator.create [ linePolicy ] (lineDeps stack lines)
+
+            let! decision = evaluateOk evaluator candidate.CompositeKey.Hash
+
+            Expect.equal decision.Verdict (PromotionPolicyVerdict.name PromotionPolicyVerdict.QueueForCuration) "queued"
+
+            let! current = currentOf stack lines
+            Expect.equal current (Some incumbent.CompositeKey.Hash) "the line still names the incumbent"
+            let! candidateStatus = statusOf stack candidate.CompositeKey.Hash
+            Expect.equal candidateStatus ModelArtifactStatus.Fitted "the candidate waits for a person"
+        }
+
+        testAsync "a candidate of another spec than the line's artifact is a person's to promote" {
+            use dir = TempDir.create "promotion-line-respec"
+            let stack = freshStack dir
+            let lines = InMemoryModelLineStore() :> IModelLineStore
+            let! incumbent = lineWithIncumbent stack lines
+
+            let! respecified =
+                registerWith stack "another-spec" (candidateOf LineName) 3L [ "error", 0.10; "score", 0.95 ]
+
+            let evaluator =
+                ModelPromotionPolicyEvaluator.create [ linePolicy ] (lineDeps stack lines)
+
+            let! decision = evaluateOk evaluator respecified.CompositeKey.Hash
+
+            Expect.equal decision.Verdict (PromotionPolicyVerdict.name PromotionPolicyVerdict.QueueForCuration) "queued"
+
+            Expect.stringContains decision.Reason "re-specification is promoted by a person" "the reason says why"
+            let! current = currentOf stack lines
+            Expect.equal current (Some incumbent.CompositeKey.Hash) "the line is unchanged"
+        }
+
+        testAsync "a line policy naming nobody, or a line with no artifact, promotes nothing" {
+            use dir = TempDir.create "promotion-line-nobody"
+            let stack = freshStack dir
+            let lines = InMemoryModelLineStore() :> IModelLineStore
+
+            let! first = registerWith stack SpecPayload (candidateOf LineName) 4L [ "error", 0.40; "score", 0.82 ]
+
+            let evaluator =
+                ModelPromotionPolicyEvaluator.create [ linePolicy ] (lineDeps stack lines)
+
+            let! decision = evaluateOk evaluator first.CompositeKey.Hash
+
+            Expect.stringContains decision.Reason "the first promotion onto a line is a person's" "an empty line queues"
+
+            let! _ = lineWithIncumbent stack lines
+
+            let! candidate = registerWith stack SpecPayload (candidateOf LineName) 5L [ "error", 0.40; "score", 0.82 ]
+
+            let anonymous =
+                ModelPromotionPolicyEvaluator.create [ { linePolicy with DeclaredBy = None } ] (lineDeps stack lines)
+
+            let! decision = evaluateOk anonymous candidate.CompositeKey.Hash
+            Expect.stringContains decision.Reason "names nobody who declared it" "a rule nobody declared queues"
+            let! status = statusOf stack candidate.CompositeKey.Hash
+            Expect.equal status ModelArtifactStatus.Fitted "nothing moved"
+        }
+
+        testAsync "an artifact that is no line's candidate keeps the spec-hash rule beside a line policy" {
+            use dir = TempDir.create "promotion-line-spec-rule"
+            let stack = freshStack dir
+            let lines = InMemoryModelLineStore() :> IModelLineStore
+
+            let evaluator =
+                ModelPromotionPolicyEvaluator.create [ linePolicy; tolerantPolicy ] (lineDeps stack lines)
+
+            let! incumbent = register stack 1L [ "error", 0.50; "score", 0.80 ]
+            let! _ = approve stack incumbent.CompositeKey.Hash
+            let! challenger = register stack 2L [ "error", 0.40; "score", 0.82 ]
+
+            let! decision = evaluateOk evaluator challenger.CompositeKey.Hash
+
+            Expect.equal decision.PolicyId "auto-refit" "the spec-hash policy judged"
+            Expect.equal decision.Line None "no line was involved"
+            let! incumbentStatus = statusOf stack incumbent.CompositeKey.Hash
+            Expect.equal incumbentStatus ModelArtifactStatus.Retired "the spec-hash rule retires its incumbent"
+        }
+
+        testAsync "a line's candidate no line policy governs queues rather than falling to the spec-hash rule" {
+            use dir = TempDir.create "promotion-line-ungoverned"
+            let stack = freshStack dir
+            let lines = InMemoryModelLineStore() :> IModelLineStore
+            let! incumbent = lineWithIncumbent stack lines
+
+            let! candidate = registerWith stack SpecPayload (candidateOf LineName) 2L [ "error", 0.40; "score", 0.82 ]
+
+            let evaluator =
+                ModelPromotionPolicyEvaluator.create [ tolerantPolicy ] (lineDeps stack lines)
+
+            let! decision = evaluateOk evaluator candidate.CompositeKey.Hash
+
+            Expect.equal decision.Verdict (PromotionPolicyVerdict.name PromotionPolicyVerdict.QueueForCuration) "queued"
+
+            Expect.stringContains decision.Reason "no promotion policy is declared for line 'demand'" "naming the line"
+            let! incumbentStatus = statusOf stack incumbent.CompositeKey.Hash
+            Expect.equal incumbentStatus ModelArtifactStatus.Approved "nothing was retired"
+        }
+    ]
 
 let tests =
     testList "Phase 645 — registry promotion policies" [
@@ -759,4 +985,6 @@ let tests =
             | PermanentFailure _ -> ()
             | other -> failtestf "an unknown artifact is terminal; expected PermanentFailure, got %A" other
         }
+
+        lineTests
     ]

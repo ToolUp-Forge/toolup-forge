@@ -181,6 +181,13 @@ type PromotionMetricSource =
     /// `IModelEvaluationRunner` to be composed; a policy declaring it
     /// without one queues rather than promoting on nothing.
     | LatestEvaluation
+    /// The most recent stored shadow comparison of the artifact against the
+    /// incumbent (`ShadowComparisons`): the candidate's holdout metrics, its
+    /// diagnostics as `diagnostic.<name>` and the stability report as
+    /// `stability.*`, judged against the incumbent's metrics and diagnostics
+    /// on the same holdout. A comparison against an artifact other than the
+    /// incumbent is stale, and queues.
+    | ShadowComparison
 
 [<RequireQualifiedAccess>]
 module PromotionMetricSource =
@@ -190,6 +197,7 @@ module PromotionMetricSource =
         match source with
         | PromotionMetricSource.Diagnostics -> "diagnostics"
         | PromotionMetricSource.LatestEvaluation -> "latest-evaluation"
+        | PromotionMetricSource.ShadowComparison -> "shadow-comparison"
 
 /// A declared promotion policy — versioned like any other declared config.
 ///
@@ -231,10 +239,30 @@ type PromotionPolicy = {
     /// `Approved` for auto-promotion; `Retired` for rejection AND for
     /// retiring a superseded incumbent.
     Grant: ModelTransitionAuthority
+    /// The model line the policy promotes onto. `None` (the default) is the
+    /// spec-hash rule: the incumbent is the most recently registered approved
+    /// artifact of the same spec, and a promotion retires it. `Some line`
+    /// governs only the artifacts registered as that line's candidates
+    /// (`PromotionPolicy.LineAnnotation`): the incumbent is the line's current
+    /// artifact, a promotion is a line promotion that retires nothing, a
+    /// candidate of another spec than the incumbent's is queued, and a line
+    /// with no current artifact is queued.
+    Line: string option
+    /// The person who declared the rules, recorded on every promotion the
+    /// policy makes onto a line. A line policy that names nobody queues.
+    DeclaredBy: string option
 }
 
 [<RequireQualifiedAccess>]
 module PromotionPolicy =
+
+    /// The annotation naming the model line an artifact is a candidate for.
+    [<Literal>]
+    let LineAnnotation = "modelLine.candidate"
+
+    /// The line `artifact` is registered as a candidate for, if any.
+    let candidateLine (artifact: ModelArtifact) : string option =
+        Map.tryFind LineAnnotation artifact.Annotations
 
     /// The grant a policy that both promotes and supersedes needs:
     /// `Approved` (the promotion) plus `Retired` (the incumbent it
@@ -256,31 +284,34 @@ module PromotionPolicy =
         RejectUnless = []
         PromoteWhen = []
         Grant = ModelTransitionAuthority.none
+        Line = None
+        DeclaredBy = None
     }
 
-    /// Does this policy govern `artifact`?
+    /// Does this policy govern `artifact`? A line policy governs only its
+    /// line's candidates, and a spec-hash policy only artifacts that are no
+    /// line's candidate.
     let governs (artifact: ModelArtifact) (policy: PromotionPolicy) : bool =
-        List.isEmpty policy.SpecHashes
-        || List.contains artifact.CompositeKey.SpecHash policy.SpecHashes
+        policy.Line = candidateLine artifact
+        && (List.isEmpty policy.SpecHashes
+            || List.contains artifact.CompositeKey.SpecHash policy.SpecHashes)
 
     /// Resolve the policy governing `artifact` from the declared set.
     ///
-    /// **Specific beats general, then declaration order.** A policy naming
-    /// the artifact's spec hash wins over the deployment-wide default; among
-    /// equals the first declared wins. Both tiers are decided by data the
-    /// deployment controls, so the resolution is deterministic without
-    /// needing a tie-break nobody declared. `None` — no policy at all —
-    /// queues (the fail-safe default).
+    /// **One rule per artifact.** A line's candidate is governed only by a
+    /// policy of that line, so a candidate no line policy governs queues
+    /// rather than falling through to the spec-hash rule, whose incumbent
+    /// and supersession are another rule's. Among the policies that may
+    /// govern, **specific beats general, then declaration order**: a policy
+    /// naming the artifact's spec hash wins over one naming none; among
+    /// equals the first declared wins. `None` — no policy at all — queues
+    /// (the fail-safe default).
     let resolve (policies: PromotionPolicy list) (artifact: ModelArtifact) : PromotionPolicy option =
-        let specific =
-            policies
-            |> List.tryFind (fun p ->
-                not (List.isEmpty p.SpecHashes)
-                && List.contains artifact.CompositeKey.SpecHash p.SpecHashes)
+        let eligible = policies |> List.filter (governs artifact)
 
-        match specific with
+        match eligible |> List.tryFind (fun p -> not (List.isEmpty p.SpecHashes)) with
         | Some policy -> Some policy
-        | None -> policies |> List.tryFind (fun p -> List.isEmpty p.SpecHashes)
+        | None -> eligible |> List.tryHead
 
 /// The verdict a policy reached for one artifact.
 ///
@@ -407,6 +438,11 @@ type PromotionDecision = {
     SupersessionRefusal: string
     /// When the decision was recorded.
     DecidedAt: DateTimeOffset
+    /// The model line the judging policy promotes onto; `None` for the
+    /// spec-hash rule (and on every decision recorded before lines).
+    Line: string option
+    /// Who declared the judging policy's rules, where it says.
+    DeclaredBy: string option
 }
 
 [<RequireQualifiedAccess>]
@@ -675,6 +711,9 @@ type PromotionPolicyDeps = {
     /// Supplied rather than read from the clock, so a test can assert a
     /// recorded instant without freezing one globally (GP 12 rule 6).
     Now: unit -> DateTimeOffset
+    /// The model lines a line policy promotes onto. `None` when the
+    /// deployment composes none; a line policy then queues.
+    Lines: IModelLineStore option
 }
 
 /// Storage plumbing for decision records: one `SidecarStore` over
@@ -757,8 +796,16 @@ type ModelPromotionPolicyEvaluator(policies: PromotionPolicy list, deps: Promoti
         Now = deps.Now
     }
 
-    /// The metrics a policy judges, for one artifact. `Error` is a reason
-    /// string that becomes a queued decision — never a promotion.
+    let lineDeps (lines: IModelLineStore) : ModelLineDeps = {
+        Registry = deps.Registry
+        Lines = lines
+        Audit = deps.Audit
+        Now = deps.Now
+    }
+
+    /// The metrics a policy judges, for one artifact, from the artifact's
+    /// own record or its evaluation track record. `Error` is a reason string
+    /// that becomes a queued decision — never a promotion.
     let metricsFor
         (policy: PromotionPolicy)
         (scopeId: string)
@@ -776,31 +823,137 @@ type ModelPromotionPolicyEvaluator(policies: PromotionPolicy list, deps: Promoti
                     match runs with
                     | [] -> return Error "no stored evaluation run for this artifact"
                     | _ -> return Ok (runs |> List.maxBy _.EvaluatedAt).Metrics
+            | PromotionMetricSource.ShadowComparison ->
+                return Error "a shadow comparison is read with the incumbent it compared against"
         }
 
-    /// The incumbent: the currently-`Approved` artifact fit from the same
-    /// opaque spec.
-    ///
-    /// **Same spec hash, not same anything else** — that is exactly Phase
-    /// 453's "all vintages of one modelling decision", so the incumbent is
-    /// the artifact a consumer resolving this model would get today. The
-    /// ordering is most-recently-registered first, tie-broken by ordinal
-    /// composite-key hash, so two clones resolve the same incumbent from the
-    /// same store.
-    let incumbentFor (scopeId: string) (artifact: ModelArtifact) : Async<ModelArtifact option> = async {
-        let! sameSpec = deps.Registry.QueryBySpecHash(scopeId, artifact.CompositeKey.SpecHash)
+    /// The observed metrics and the incumbent's, for one artifact judged
+    /// against `incumbent`.
+    let evidenceFor
+        (policy: PromotionPolicy)
+        (scopeId: string)
+        (artifact: ModelArtifact)
+        (incumbent: ModelArtifact option)
+        : Async<Result<Map<string, float> * Map<string, float> option, string>> =
+        async {
+            match policy.Source with
+            | PromotionMetricSource.ShadowComparison ->
+                match! ShadowComparisons.latestFor deps.DataObjects scopeId artifact.CompositeKey.Hash with
+                | None -> return Error "no stored shadow comparison for this artifact"
+                | Some comparison ->
+                    match incumbent with
+                    | Some champion when champion.CompositeKey.Hash <> comparison.IncumbentKeyHash ->
+                        return
+                            Error(
+                                sprintf
+                                    "the stored shadow comparison is against %s, not the incumbent %s"
+                                    comparison.IncumbentKeyHash
+                                    champion.CompositeKey.Hash
+                            )
+                    | Some _ -> return Ok(ShadowComparison.observed comparison, Some comparison.Incumbent)
+                    | None -> return Ok(ShadowComparison.observed comparison, None)
+            | PromotionMetricSource.Diagnostics
+            | PromotionMetricSource.LatestEvaluation ->
+                match! metricsFor policy scopeId artifact with
+                | Error reason -> return Error reason
+                | Ok observed ->
+                    let! incumbentMetrics = async {
+                        match incumbent with
+                        | None -> return None
+                        | Some champion ->
+                            match! metricsFor policy scopeId champion with
+                            | Ok metrics -> return Some metrics
+                            | Error _ -> return None
+                    }
 
-        return
-            sameSpec
-            |> List.filter (fun a ->
-                a.Status = ModelArtifactStatus.Approved
-                && a.CompositeKey.Hash <> artifact.CompositeKey.Hash)
-            |> List.sortWith (fun a b ->
-                match compare b.RegisteredAt a.RegisteredAt with
-                | 0 -> String.CompareOrdinal(a.CompositeKey.Hash, b.CompositeKey.Hash)
-                | ordering -> ordering)
-            |> List.tryHead
-    }
+                    return Ok(observed, incumbentMetrics)
+        }
+
+    /// The incumbent a policy judges `artifact` against.
+    ///
+    /// **The spec-hash rule** (a policy with no line): the currently-`Approved`
+    /// artifact fit from the same opaque spec — Phase 453's "all vintages of
+    /// one modelling decision" — most recently registered first, tie-broken
+    /// by ordinal composite-key hash, so two clones resolve the same
+    /// incumbent from the same store. **The line rule** (a policy with a
+    /// line): the artifact the line names now. A line with no current
+    /// artifact has no incumbent.
+    let incumbentFor
+        (policy: PromotionPolicy)
+        (scopeId: string)
+        (artifact: ModelArtifact)
+        : Async<Result<ModelArtifact option, string>> =
+        async {
+            match policy.Line with
+            | None ->
+                let! sameSpec = deps.Registry.QueryBySpecHash(scopeId, artifact.CompositeKey.SpecHash)
+
+                return
+                    sameSpec
+                    |> List.filter (fun a ->
+                        a.Status = ModelArtifactStatus.Approved
+                        && a.CompositeKey.Hash <> artifact.CompositeKey.Hash)
+                    |> List.sortWith (fun a b ->
+                        match compare b.RegisteredAt a.RegisteredAt with
+                        | 0 -> String.CompareOrdinal(a.CompositeKey.Hash, b.CompositeKey.Hash)
+                        | ordering -> ordering)
+                    |> List.tryHead
+                    |> Ok
+            | Some line ->
+                match deps.Lines with
+                | None ->
+                    return
+                        Error(
+                            sprintf
+                                "policy '%s' promotes onto line '%s' and no IModelLineStore is composed"
+                                policy.PolicyId
+                                line
+                        )
+                | Some lines ->
+                    match! ModelLines.resolve (lineDeps lines) scopeId line (deps.Now()) with
+                    | Ok(ModelLineResolution.Resolved(_, _, key, _)) ->
+                        match! deps.Registry.Get(scopeId, key) with
+                        | Ok current -> return Ok(Some current)
+                        | Error e ->
+                            return
+                                Error(
+                                    sprintf
+                                        "line '%s' names %s, which could not be read: %s"
+                                        line
+                                        key
+                                        (ModelRegistryError.describe e)
+                                )
+                    | Ok(ModelLineResolution.NoCurrentArtifact _)
+                    | Error(ModelLineRefusal.UnknownLine _) -> return Ok None
+                    | Error refusal -> return Error(ModelLineRefusal.describe refusal)
+        }
+
+    /// Why a line policy may not decide about `artifact` at all, if it may
+    /// not: the first promotion onto a line, a candidate of another spec,
+    /// and a rule nobody is named as declaring are each a person's call.
+    let lineObjection
+        (policy: PromotionPolicy)
+        (artifact: ModelArtifact)
+        (incumbent: ModelArtifact option)
+        : string option =
+        let declaredBy =
+            policy.DeclaredBy |> Option.filter (String.IsNullOrWhiteSpace >> not)
+
+        match policy.Line, incumbent, declaredBy with
+        | None, _, _ -> None
+        | Some line, None, _ ->
+            Some(sprintf "line '%s' has no current artifact, and the first promotion onto a line is a person's" line)
+        | Some line, _, None ->
+            Some(sprintf "policy '%s' promotes onto line '%s' and names nobody who declared it" policy.PolicyId line)
+        | Some line, Some current, Some _ when current.CompositeKey.SpecHash <> artifact.CompositeKey.SpecHash ->
+            Some(
+                sprintf
+                    "the candidate's spec %s is not the spec %s of line '%s''s current artifact, and a re-specification is promoted by a person"
+                    artifact.CompositeKey.SpecHash
+                    current.CompositeKey.SpecHash
+                    line
+            )
+        | Some _, Some _, Some _ -> None
 
     /// Drive one transition through the Phase 644 seam as the policy.
     let transition
@@ -817,14 +970,13 @@ type ModelPromotionPolicyEvaluator(policies: PromotionPolicy list, deps: Promoti
             Rationale = Some rationale
         }
 
-    /// Build the decision a resolution failure produces: always a queue,
-    /// never a promotion, and always recorded.
+    /// The decision a queue produces — and, with its verdict replaced, every
+    /// other decision. A resolution failure is always a queue, never a
+    /// promotion, and always recorded.
     let queuedDecision
         (scopeId: string)
         (artifactKeyHash: string)
-        (policyId: string)
-        (policyVersion: int)
-        (source: string)
+        (policy: PromotionPolicy option)
         (incumbent: string option)
         (checks: PromotionToleranceCheck list)
         (reason: string)
@@ -833,9 +985,12 @@ type ModelPromotionPolicyEvaluator(policies: PromotionPolicy list, deps: Promoti
             DecisionId = PromotionDecision.id scopeId artifactKeyHash
             ScopeId = scopeId
             ArtifactKeyHash = artifactKeyHash
-            PolicyId = policyId
-            PolicyVersion = policyVersion
-            MetricSource = source
+            PolicyId = policy |> Option.map _.PolicyId |> Option.defaultValue ""
+            PolicyVersion = policy |> Option.map _.Version |> Option.defaultValue 0
+            MetricSource =
+                policy
+                |> Option.map (fun p -> PromotionMetricSource.label p.Source)
+                |> Option.defaultValue ""
             Verdict = PromotionPolicyVerdict.name PromotionPolicyVerdict.QueueForCuration
             Reason = reason
             IncumbentKeyHash = incumbent
@@ -845,6 +1000,8 @@ type ModelPromotionPolicyEvaluator(policies: PromotionPolicy list, deps: Promoti
             SupersededKeyHash = None
             SupersessionRefusal = ""
             DecidedAt = deps.Now()
+            Line = policy |> Option.bind _.Line
+            DeclaredBy = policy |> Option.bind _.DeclaredBy
         }
 
     /// Persist the decision and emit its audit row, then hand it back.
@@ -888,7 +1045,8 @@ type ModelPromotionPolicyEvaluator(policies: PromotionPolicy list, deps: Promoti
                             SupersededKeyHash = superseded
                             PolicyId = decision.PolicyId
                             MetricCount = List.length (PromotionDecision.supersessionDeltas decision)
-                            Retired = decision.SupersessionRefusal = ""
+                            // A line promotion displaces without retiring.
+                            Retired = decision.Line.IsNone && decision.SupersessionRefusal = ""
                             ScopeId = decision.ScopeId
                         }
                     )
@@ -897,6 +1055,31 @@ type ModelPromotionPolicyEvaluator(policies: PromotionPolicy list, deps: Promoti
 
             return Ok decision
     }
+
+    /// Promote an approved candidate onto the policy's line, as the policy.
+    /// The entry's reason names the rule, its version and who declared it.
+    let promoteOntoLine
+        (scopeId: string)
+        (policy: PromotionPolicy)
+        (line: string)
+        (lines: IModelLineStore)
+        (artifact: ModelArtifact)
+        (reason: string)
+        : Async<Result<ModelLine, ModelLineRefusal>> =
+        ModelLines.promote (lineDeps lines) scopeId policy.Grant {
+            Line = line
+            ArtifactKey = artifact.CompositeKey.Hash
+            Author = ModelTransitionAuthor.PolicyVerdict policy.PolicyId
+            Reason =
+                Some(
+                    sprintf
+                        "policy '%s' v%d, declared by %s: %s"
+                        policy.PolicyId
+                        policy.Version
+                        (policy.DeclaredBy |> Option.defaultValue "")
+                        reason
+                )
+        }
 
     /// Evaluate the declared policies against one artifact and execute the
     /// verdict — the "a new artifact exists, decide what happens to it"
@@ -921,58 +1104,40 @@ type ModelPromotionPolicyEvaluator(policies: PromotionPolicy list, deps: Promoti
                     // promoted. The decision is still recorded, because "no
                     // policy governed this" is an answer an operator needs and
                     // an absent record is not one.
-                    return!
-                        recordDecision (
-                            queuedDecision
-                                scopeId
-                                artifactKeyHash
-                                ""
-                                0
-                                ""
-                                None
-                                []
-                                "queued — no promotion policy is declared for this artifact"
-                        )
-                | Some policy ->
-                    let source = PromotionMetricSource.label policy.Source
+                    let reason =
+                        match PromotionPolicy.candidateLine artifact with
+                        | Some line -> sprintf "queued — no promotion policy is declared for line '%s'" line
+                        | None -> "queued — no promotion policy is declared for this artifact"
 
+                    return! recordDecision (queuedDecision scopeId artifactKeyHash None None [] reason)
+                | Some policy ->
                     // Every resolution step is inside the guard: a metric source
                     // that raises is a policy evaluation error, and a policy
                     // evaluation error queues (it must never promote).
                     let! resolved = async {
                         try
-                            let! observed = metricsFor policy scopeId artifact
-
-                            match observed with
-                            | Error reason -> return Error reason
-                            | Ok observed ->
-                                let! incumbent = incumbentFor scopeId artifact
-
-                                let! incumbentMetrics = async {
-                                    match incumbent with
-                                    | None -> return None
-                                    | Some champion ->
-                                        match! metricsFor policy scopeId champion with
-                                        | Ok metrics -> return Some metrics
-                                        | Error _ -> return None
-                                }
-
-                                return Ok(observed, incumbent, incumbentMetrics)
+                            match! incumbentFor policy scopeId artifact with
+                            | Error reason -> return Error(reason, None)
+                            | Ok incumbent ->
+                                match lineObjection policy artifact incumbent with
+                                | Some objection -> return Error(objection, incumbent)
+                                | None ->
+                                    match! evidenceFor policy scopeId artifact incumbent with
+                                    | Error reason -> return Error(reason, incumbent)
+                                    | Ok(observed, incumbentMetrics) -> return Ok(observed, incumbent, incumbentMetrics)
                         with ex ->
-                            return Error(sprintf "policy evaluation failed: %s" ex.Message)
+                            return Error(sprintf "policy evaluation failed: %s" ex.Message, None)
                     }
 
                     match resolved with
-                    | Error reason ->
+                    | Error(reason, incumbent) ->
                         return!
                             recordDecision (
                                 queuedDecision
                                     scopeId
                                     artifactKeyHash
-                                    policy.PolicyId
-                                    policy.Version
-                                    source
-                                    None
+                                    (Some policy)
+                                    (incumbent |> Option.map (fun a -> a.CompositeKey.Hash))
                                     []
                                     (sprintf "queued — %s" reason)
                             )
@@ -981,21 +1146,8 @@ type ModelPromotionPolicyEvaluator(policies: PromotionPolicy list, deps: Promoti
                         let verdict, checks, reason = PromotionJudge.judge policy observed incumbentMetrics
 
                         let decision = {
-                            DecisionId = PromotionDecision.id scopeId artifactKeyHash
-                            ScopeId = scopeId
-                            ArtifactKeyHash = artifactKeyHash
-                            PolicyId = policy.PolicyId
-                            PolicyVersion = policy.Version
-                            MetricSource = source
-                            Verdict = PromotionPolicyVerdict.name verdict
-                            Reason = reason
-                            IncumbentKeyHash = incumbentKey
-                            Checks = checks
-                            TransitionApplied = false
-                            TransitionRefusal = ""
-                            SupersededKeyHash = None
-                            SupersessionRefusal = ""
-                            DecidedAt = deps.Now()
+                            queuedDecision scopeId artifactKeyHash (Some policy) incumbentKey checks reason with
+                                Verdict = PromotionPolicyVerdict.name verdict
                         }
 
                         match PromotionPolicyVerdict.target verdict with
@@ -1019,8 +1171,29 @@ type ModelPromotionPolicyEvaluator(policies: PromotionPolicy list, deps: Promoti
                                         TransitionApplied = true
                                 }
 
-                                match verdict, incumbent with
-                                | PromotionPolicyVerdict.AutoPromote, Some champion ->
+                                match verdict, policy.Line, deps.Lines, incumbent with
+                                | PromotionPolicyVerdict.AutoPromote, Some line, Some lines, _ ->
+                                    // A line promotion retires nothing: the
+                                    // displaced artifact stays approved, so a
+                                    // rollback is a promotion of it.
+                                    match! promoteOntoLine scopeId policy line lines artifact reason with
+                                    | Ok _ ->
+                                        return!
+                                            recordDecision {
+                                                applied with
+                                                    SupersededKeyHash = incumbentKey
+                                            }
+                                    | Error refusal ->
+                                        return!
+                                            recordDecision {
+                                                decision with
+                                                    TransitionRefusal =
+                                                        sprintf
+                                                            "approved, and the promotion onto line '%s' was refused: %s"
+                                                            line
+                                                            (ModelLineRefusal.describe refusal)
+                                            }
+                                | PromotionPolicyVerdict.AutoPromote, None, _, Some champion ->
                                     // Supersession is explicit, always. The
                                     // promotion happens first: if retiring the
                                     // incumbent then fails, the deployment has

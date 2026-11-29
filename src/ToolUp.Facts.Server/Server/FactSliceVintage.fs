@@ -596,13 +596,16 @@ module FactSliceVintageJob =
             |> List.filter (fun b -> b.Spec.Subjects.Hierarchy = table.Hierarchy && metrics.Contains b.Spec.Metric)
 
     /// The job: materialise the payload's binding under the job's resolved
-    /// scope, read as the principal the job runs as.
+    /// scope, read as the principal the job runs as, and hand every version
+    /// it mints to `minted`. An unchanged slice mints nothing and hands on
+    /// nothing.
     let job
         (bindings: FactSliceVintageBinding list)
         (store: IFactStore)
         (gate: IFactDisclosureGate)
         (datasets: IDatasetStore)
         (now: unit -> DateTime)
+        (minted: ResolvedScope -> FactSliceVintageBinding -> DatasetVersion -> Async<unit>)
         : RunJob<FactSliceVintageJobPayload> =
         RunJob.ofPayload HandlerName (fun ctx payload -> async {
             match bindings |> List.tryFind (fun b -> b.DatasetId = payload.DatasetId) with
@@ -618,7 +621,10 @@ module FactSliceVintageJob =
                 match!
                     FactSliceVintage.materialise store gate datasets now ctx.Scope ctx.AccessContext.UserId binding
                 with
-                | Ok _ -> return Ok()
+                | Ok(FactSliceVintageOutcome.Minted(version, _)) ->
+                    do! minted ctx.Scope binding version
+                    return Ok()
+                | Ok(FactSliceVintageOutcome.Unchanged _) -> return Ok()
                 | Error(FactSliceVintageError.FactRead _ as e)
                 | Error(FactSliceVintageError.DatasetWrite(DatasetError.StorageFailure _) as e) ->
                     return Error(RunFailure.Retryable(FactSliceVintageError.describe e))
@@ -626,9 +632,11 @@ module FactSliceVintageJob =
         })
 
     /// Register the job handler with the composed scheduler at startup, when
-    /// a scheduler, a dataset store, a fact store and its gate are composed.
+    /// a scheduler, a dataset store, a fact store and its gate are composed;
+    /// `minted` is told of each version the job mints.
     let hostedService
         (bindings: FactSliceVintageBinding list)
+        (minted: IServiceProvider -> ResolvedScope -> FactSliceVintageBinding -> DatasetVersion -> Async<unit>)
         (sp: IServiceProvider)
         : Microsoft.Extensions.Hosting.IHostedService =
         { new Microsoft.Extensions.Hosting.IHostedService with
@@ -647,7 +655,7 @@ module FactSliceVintageJob =
 
                     scheduler.RegisterHandler(
                         HandlerName,
-                        RunJob.handler logger (job bindings store gate datasets (fun () -> DateTime.UtcNow))
+                        RunJob.handler logger (job bindings store gate datasets (fun () -> DateTime.UtcNow) (minted sp))
                     )
                 | _ -> ()
 

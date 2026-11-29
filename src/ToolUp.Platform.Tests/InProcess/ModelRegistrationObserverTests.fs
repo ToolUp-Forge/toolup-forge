@@ -125,6 +125,7 @@ let private policyDeps (stack: Stack) (evaluations: IModelEvaluationRunner optio
     DataObjects = stack.DataObjects
     Audit = stack.Audit
     Now = fun () -> t0
+    Lines = None
 }
 
 [<Literal>]
