@@ -307,6 +307,16 @@ a dispatcher that declares none is never handed one and its fits resolve by poll
 A decorator states what it carries: the execution-profile gate a `Verified` deployment wraps the dispatcher in
 carries the backend's callback and posture, so composing it costs the push path nothing.
 
+## When you do not need a worker
+
+A fit that `Fuaran.Compute` can express — a regressor pipeline ending in one `Fit` step — needs no worker at all.
+`ComputeFitModelProvider` (in `ToolUp.Facts`) runs it in process on the pinned kernel under the provider id
+`fuaran.compute.fit`, stores its coefficient and summary tables as the artifact, and scores with `Predict`, so the
+same rows score to the same bytes on every host. Its artifacts carry the same composite key, lifecycle, scoring and
+evaluation as a worker's; the key's spec hash is the pipeline's `sha256:` content address and its seed is `0`.
+Reach for a worker when the model is something the kernel cannot express. The composition and the refusals are in
+[`../migrations/1221-compute-fit-provider.md`](../migrations/1221-compute-fit-provider.md).
+
 ## See also
 
 - [`external-compute.md`](external-compute.md) — the dispatcher seam, the handle, and the outcome vocabulary this contract rides on.

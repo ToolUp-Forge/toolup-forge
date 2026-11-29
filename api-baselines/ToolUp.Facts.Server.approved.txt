@@ -520,6 +520,82 @@ ToolUp.Facts.CoherenceJobHandler..ctor(ToolUp.Facts.IFactStore, Microsoft.FSharp
 ToolUp.Facts.CoherenceJobHandlerModule (class)
 ToolUp.Facts.CoherenceJobHandlerModule.HandlerName : System.String (literal)
 ToolUp.Facts.CoherenceJobHandlerModule.create(ToolUp.Facts.IFactStore, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Grounding.IMetricRegistry], ToolUp.Platform.INotificationChannel, ToolUp.Platform.IEventStore, ToolUp.Facts.CoherenceConfig, Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, System.DateTime], ToolUp.Platform.ILogger) : ToolUp.Platform.Jobs.IJobHandler
+ToolUp.Facts.ComputeFitModelProvider (class)
+ToolUp.Facts.ComputeFitModelProvider..ctor(ToolUp.Platform.Infra.IDatasetStore, ToolUp.Platform.Infra.IDataObjectStore)
+ToolUp.Facts.ComputeFitModelProviderModule (class)
+ToolUp.Facts.ComputeFitModelProviderModule.ArtifactDataType : System.String (literal)
+ToolUp.Facts.ComputeFitModelProviderModule.ArtifactFormat : System.String (literal)
+ToolUp.Facts.ComputeFitModelProviderModule.DeclaredGates : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
+ToolUp.Facts.ComputeFitModelProviderModule.DeclaredMetrics : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
+ToolUp.Facts.ComputeFitModelProviderModule.Kind : System.String (literal)
+ToolUp.Facts.ComputeFitModelProviderModule.NoSeed : System.Int64 (literal)
+ToolUp.Facts.ComputeFitModelProviderModule.PredictedColumn : System.String (literal)
+ToolUp.Facts.ComputeFitModelProviderModule.ProviderVersion : System.String { get }
+ToolUp.Facts.ComputeFitModelProviderModule.artifactObjectId(ToolUp.Platform.Infra.FitCompositeKey) : System.String
+ToolUp.Facts.ComputeFitModelProviderModule.evaluateMetricsOf(ToolUp.Platform.DatasetSchema, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.DatasetRow], ToolUp.Platform.DatasetSchema) : Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.Double], System.String]
+ToolUp.Facts.ComputeFitModelProviderModule.fitWith(ToolUp.Platform.Infra.IDatasetStore, ToolUp.Platform.Infra.IDataObjectStore, ToolUp.Platform.Infra.FitRequest) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Platform.Infra.FitOutcome, ToolUp.Facts.ComputeFitRefusal]]
+ToolUp.Facts.ComputeFitModelProviderModule.predictWith(ToolUp.Platform.Infra.IDataObjectStore, ToolUp.Platform.Infra.ScoreContext, ToolUp.Platform.DatasetSchema, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.DatasetRow]) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Platform.Infra.ScorePrediction, ToolUp.Facts.ComputeFitRefusal]]
+ToolUp.Facts.ComputeFitModelProviderModule.request(ToolUp.Platform.Infra.DatasetVersionRef, Microsoft.FSharp.Collections.FSharpList`1[Fuaran.Compute.Transform], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Infra.GateSpec], ToolUp.Platform.SubmitterClass) : Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Platform.Infra.FitRequest, ToolUp.Facts.ComputeFitRefusal]
+ToolUp.Facts.ComputeFitModelProviderModule.spec(Microsoft.FSharp.Collections.FSharpList`1[Fuaran.Compute.Transform]) : Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Platform.Infra.ModelSpecRef, ToolUp.Facts.ComputeFitRefusal]
+ToolUp.Facts.ComputeFitRefusal (class)
+ToolUp.Facts.ComputeFitRefusal.IsArtifactUnavailable : System.Boolean { get }
+ToolUp.Facts.ComputeFitRefusal.IsColumnUnsupported : System.Boolean { get }
+ToolUp.Facts.ComputeFitRefusal.IsDatasetUnavailable : System.Boolean { get }
+ToolUp.Facts.ComputeFitRefusal.IsEvaluationFailed : System.Boolean { get }
+ToolUp.Facts.ComputeFitRefusal.IsNotAFit : System.Boolean { get }
+ToolUp.Facts.ComputeFitRefusal.IsNotConverged : System.Boolean { get }
+ToolUp.Facts.ComputeFitRefusal.IsNotExact : System.Boolean { get }
+ToolUp.Facts.ComputeFitRefusal.IsRankDeficient : System.Boolean { get }
+ToolUp.Facts.ComputeFitRefusal.IsSeedNotNone : System.Boolean { get }
+ToolUp.Facts.ComputeFitRefusal.IsSpecHashMismatch : System.Boolean { get }
+ToolUp.Facts.ComputeFitRefusal.IsSpecUnreadable : System.Boolean { get }
+ToolUp.Facts.ComputeFitRefusal.IsValueOutOfRange : System.Boolean { get }
+ToolUp.Facts.ComputeFitRefusal.NotConverged : ToolUp.Facts.ComputeFitRefusal { get }
+ToolUp.Facts.ComputeFitRefusal.Tag : System.Int32 { get }
+ToolUp.Facts.ComputeFitRefusal+ArtifactUnavailable (class)
+ToolUp.Facts.ComputeFitRefusal+ArtifactUnavailable.reason : System.String { get }
+ToolUp.Facts.ComputeFitRefusal+ColumnUnsupported (class)
+ToolUp.Facts.ComputeFitRefusal+ColumnUnsupported.column : System.String { get }
+ToolUp.Facts.ComputeFitRefusal+ColumnUnsupported.dtype : System.String { get }
+ToolUp.Facts.ComputeFitRefusal+DatasetUnavailable (class)
+ToolUp.Facts.ComputeFitRefusal+DatasetUnavailable.reason : System.String { get }
+ToolUp.Facts.ComputeFitRefusal+EvaluationFailed (class)
+ToolUp.Facts.ComputeFitRefusal+EvaluationFailed.reason : System.String { get }
+ToolUp.Facts.ComputeFitRefusal+NotAFit (class)
+ToolUp.Facts.ComputeFitRefusal+NotAFit.reason : System.String { get }
+ToolUp.Facts.ComputeFitRefusal+NotExact (class)
+ToolUp.Facts.ComputeFitRefusal+NotExact.column : System.String { get }
+ToolUp.Facts.ComputeFitRefusal+RankDeficient (class)
+ToolUp.Facts.ComputeFitRefusal+RankDeficient.terms : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
+ToolUp.Facts.ComputeFitRefusal+SeedNotNone (class)
+ToolUp.Facts.ComputeFitRefusal+SeedNotNone.seed : System.Int64 { get }
+ToolUp.Facts.ComputeFitRefusal+SpecHashMismatch (class)
+ToolUp.Facts.ComputeFitRefusal+SpecHashMismatch.computed : System.String { get }
+ToolUp.Facts.ComputeFitRefusal+SpecHashMismatch.declared : System.String { get }
+ToolUp.Facts.ComputeFitRefusal+SpecUnreadable (class)
+ToolUp.Facts.ComputeFitRefusal+SpecUnreadable.reason : System.String { get }
+ToolUp.Facts.ComputeFitRefusal+Tags (class)
+ToolUp.Facts.ComputeFitRefusal+Tags.ArtifactUnavailable : System.Int32 (literal)
+ToolUp.Facts.ComputeFitRefusal+Tags.ColumnUnsupported : System.Int32 (literal)
+ToolUp.Facts.ComputeFitRefusal+Tags.DatasetUnavailable : System.Int32 (literal)
+ToolUp.Facts.ComputeFitRefusal+Tags.EvaluationFailed : System.Int32 (literal)
+ToolUp.Facts.ComputeFitRefusal+Tags.NotAFit : System.Int32 (literal)
+ToolUp.Facts.ComputeFitRefusal+Tags.NotConverged : System.Int32 (literal)
+ToolUp.Facts.ComputeFitRefusal+Tags.NotExact : System.Int32 (literal)
+ToolUp.Facts.ComputeFitRefusal+Tags.RankDeficient : System.Int32 (literal)
+ToolUp.Facts.ComputeFitRefusal+Tags.SeedNotNone : System.Int32 (literal)
+ToolUp.Facts.ComputeFitRefusal+Tags.SpecHashMismatch : System.Int32 (literal)
+ToolUp.Facts.ComputeFitRefusal+Tags.SpecUnreadable : System.Int32 (literal)
+ToolUp.Facts.ComputeFitRefusal+Tags.ValueOutOfRange : System.Int32 (literal)
+ToolUp.Facts.ComputeFitRefusal+ValueOutOfRange (class)
+ToolUp.Facts.ComputeFitRefusal+ValueOutOfRange.column : System.String { get }
+ToolUp.Facts.ComputeFitRefusalModule (class)
+ToolUp.Facts.ComputeFitRefusalModule.describe(ToolUp.Facts.ComputeFitRefusal) : System.String
+ToolUp.Facts.ComputeFitRefused (class)
+ToolUp.Facts.ComputeFitRefused..ctor()
+ToolUp.Facts.ComputeFitRefused..ctor(ToolUp.Facts.ComputeFitRefusal)
+ToolUp.Facts.ComputeFitRefused.Data0 : ToolUp.Facts.ComputeFitRefusal { get }
+ToolUp.Facts.ComputeFitRefused.Message : System.String { get }
 ToolUp.Facts.ComputedLineage (class)
 ToolUp.Facts.ComputedLineage..ctor(Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.TaintLabel]])
 ToolUp.Facts.ComputedLineage.LabelOf : Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.TaintLabel]] { get }
