@@ -721,6 +721,99 @@ let private blockTests =
         }
     ]
 
+// ─── 6. The model switch ────────────────────────────────────────────
+
+let private underProfile (profile: PipelineProfile) (w: World) (args: string) =
+    match PipelineProfile.register profile with
+    | Error refusals -> failtestf "the profile must register: %A" refusals
+    | Ok registered ->
+        PipelineTool.answerUnder (Some registered) w.Deps w.Scope "u" args
+        |> Async.RunSynchronously
+
+/// Revenue by subject, fitted over the request's own table.
+let private predictOver (source: DataSource) : Transform =
+    Predict(PredictSpec.ofTraining (FitSpec.ols "revenue" [ "subject", Col FactBrowseSlice.SubjectColumn ]) source)
+
+let private modelTests =
+    testList "the model switch" [
+        test "fit and predict are off in every profile until the switch admits them, and predict only with it" {
+            let off = PipelineProfile.defaultProfile |> PipelineProfile.withSteps [ "predict" ]
+
+            match PipelineProfile.register off with
+            | Error refusals ->
+                Expect.contains
+                    refusals
+                    (PipelineProfileRefusal.ReadsAnotherSource "predict")
+                    "predict needs the switch"
+
+                Expect.stringContains
+                    (PipelineProfileRefusal.describe (PipelineProfileRefusal.ReadsAnotherSource "predict"))
+                    "PipelineProfile.withModels"
+                    "the refusal names the switch"
+            | Ok _ -> failtest "predict without the switch must be refused"
+
+            Expect.isFalse PipelineProfile.defaultProfile.Models "the switch is off by default"
+
+            let w = world ()
+
+            match underProfile PipelineProfile.defaultProfile w (revenueArgs [ predictOver (Ref trade.Id) ]) with
+            | Error(PipelineRefusal.OutsideProfile(1, "verb", "predict", _)) -> ()
+            | other -> failtestf "the default profile must refuse predict as a verb, got %A" other
+
+            let on = PipelineProfile.defaultProfile |> PipelineProfile.withModels
+
+            match PipelineProfile.register on with
+            | Ok registered ->
+                Expect.isTrue (registered.Profile.Steps.Contains "fit") "the switch admits fit"
+                Expect.isTrue (registered.Profile.Steps.Contains "predict") "and predict"
+
+                Expect.stringContains
+                    registered.Fragment
+                    "Models: a `predict` step's model"
+                    "the fragment says where a model is fitted"
+            | Error refusals -> failtestf "the switched profile must register: %A" refusals
+        }
+
+        test "a prediction under the switch fits its model over the request's own table and scores every row" {
+            let w = world ()
+            let on = PipelineProfile.defaultProfile |> PipelineProfile.withModels
+
+            match underProfile on w (revenueArgs [ predictOver (Ref trade.Id) ]) with
+            | Error refusal -> failtestf "the prediction must evaluate, got %s" (PipelineRefusal.describe refusal)
+            | Ok result ->
+                let table = tableOf result
+                Expect.equal result.Rows 6 "every row of the slice is scored"
+                Expect.contains result.Columns "predicted" "the prediction's column"
+                Expect.contains result.Columns "se_pred" "and its standard error"
+
+                Expect.equal (cells "predicted" table |> List.distinct |> List.length) 2 "one fitted mean per subject"
+        }
+
+        test "a prediction whose model reads another table, or one written into the pipeline, is refused by name" {
+            let w = world ()
+            let on = PipelineProfile.defaultProfile |> PipelineProfile.withModels
+
+            match underProfile on w (revenueArgs [ predictOver (Ref margins.Id) ]) with
+            | Error(PipelineRefusal.OutsideProfile(1, "predict model source", source, [ own ])) ->
+                Expect.equal source margins.Id "the other table, by id"
+                Expect.equal own trade.Id "the one table a model may be fitted over"
+            | other -> failtestf "another table must be refused, got %A" other
+
+            let written = {
+                Schema = [ Field.create "revenue" DecimalType ]
+                Columns = [
+                    Column.ofCells "revenue" DecimalType []
+                    |> Result.defaultWith (fun e -> failtestf "%A" e)
+                ]
+            }
+
+            match underProfile on w (revenueArgs [ predictOver (Embedded written) ]) with
+            | Error(PipelineRefusal.OutsideProfile(1, "predict model source", "a table written into the pipeline", _)) ->
+                ()
+            | other -> failtestf "a written table must be refused, got %A" other
+        }
+    ]
+
 let tests =
     testList "Phase 1145 — evaluate_pipeline computes over a gated fact slice" [
         refusalTests
@@ -728,4 +821,5 @@ let tests =
         withheldTests
         answerTests
         blockTests
+        modelTests
     ]

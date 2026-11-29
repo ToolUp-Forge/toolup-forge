@@ -34,7 +34,9 @@ open ToolUp.Platform.Testing
 // series); the tool and the gate over a real fact store; every refusal by
 // name; the published-surface rule; the signed forecast admission and its
 // tamper check; the run's instruction; and a deployment with no declarations
-// seeing no change.
+// seeing no change. And the fitted methods over declared calendar features:
+// their refusals, a 53-week year, a moveable event, the interval at a
+// published surface, and the gate's re-fit equal to the tool's bytes.
 
 // ── Declarations ──────────────────────────────────────────────────
 
@@ -959,11 +961,372 @@ let signingTests =
         }
     ]
 
+// ── Seasonal and event forecasts on Fit ───────────────────────────
+
+/// ISO weekly calendar features for `count` weeks from `from`: a week's
+/// position is its week of the year, a 53rd week keeps position 52 and sets
+/// the long-cycle flag, and `promo` is set at the weeks named in `promo`.
+let private weeklyCalendar (from: string) (count: int) (promo: string list) : ForecastCalendarFeatures = {
+    Period = ForecastPeriod.IsoWeek
+    CycleLength = 52
+    Events = [ "promo" ]
+    Periods = [
+        for i in week from .. week from + int64 count - 1L do
+            let label = ForecastPeriodIndex.label ForecastPeriod.IsoWeek i
+            let w = int (label.Substring 6)
+
+            {
+                Period = label
+                PeriodIndex = min w 52
+                LongCycle = (w = 53)
+                Events = if List.contains label promo then [ "promo" ] else []
+            }
+    ]
+}
+
+/// A fitted declaration with an 80% interval.
+let private fitted (method: ForecastMethod) (minimum: int) (events: string list) : ForecastDeclaration = {
+    trend with
+        Name = "weekly-fitted"
+        Method = method
+        MinimumHistory = minimum
+        MaximumHorizon = 14
+        MaximumHorizonFraction = 0.5m
+        StructuralBreaks = []
+        Events = events
+        IntervalLevel = Some 0.8m
+}
+
+let private declaredOver (calendar: ForecastCalendarFeatures) (declarations: ForecastDeclaration list) =
+    match NarrativeForecasts.declareWithCalendar calendar declarations with
+    | Ok forecasts -> forecasts
+    | Error refusals -> failtestf "the declarations must be accepted: %A" refusals
+
+/// A small deterministic disturbance, -5 to 5, so every fit has a residual.
+let private noise (i: int) = decimal ((i * 37) % 11 - 5)
+
+/// `values` asserted as weekly revenue from `from`.
+let private weekly (f: Fixture) (from: string) (values: decimal list) : Fact list =
+    values
+    |> List.mapi (fun i v -> assertFact f (draft (week from + int64 i) v Surfaceable))
+
+/// The points the tool returned: each period, its value, its interval's
+/// bounds and its rendering.
+let private pointsOf (root: JsonElement) : (string * decimal * decimal * decimal * string) list = [
+    for p in root.GetProperty("points").EnumerateArray() do
+        let interval = p.GetProperty "interval"
+        let rendering = p.GetProperty("rendering").GetString()
+
+        let value =
+            rendering.Substring(rendering.IndexOf(": ") + 2).Split(' ').[0].Replace(",", "")
+
+        p.GetProperty("period").GetString(),
+        Decimal.Parse(value, Globalization.CultureInfo.InvariantCulture),
+        interval.GetProperty("lower").GetDecimal(),
+        interval.GetProperty("upper").GetDecimal(),
+        rendering
+]
+
+/// Weekly revenue from 2026-W01 to W30: a trend of 3 a week and 80 more in
+/// each week the calendar sets `promo` at.
+let private eventHistory (f: Fixture) (promo: string list) : Fact list =
+    [
+        for i in 0..29 ->
+            let label =
+                ForecastPeriodIndex.label ForecastPeriod.IsoWeek (week "2026-W01" + int64 i)
+
+            500m
+            + 3m * decimal i
+            + (if List.contains label promo then 80m else 0m)
+            + noise i
+    ]
+    |> weekly f "2026-W01"
+
+let private eventForecasts (promo: string list) =
+    declaredOver (weeklyCalendar "2026-W01" 45 promo) [ fitted ForecastMethod.LinearTrendWithEvents 10 [ "promo" ] ]
+
+let private eventRequest = request "weekly-fitted" "2026-W01" "2026-W30" 6
+
+let fittedTests =
+    testList "seasonal and event forecasts on Fit" [
+
+        test "calendar features are data, and a fitted method is refused by name without them or beyond them" {
+            let calendar = weeklyCalendar "2026-W01" 45 []
+
+            let refusalsOf result =
+                match result with
+                | Error refusals -> String.concat "\n" refusals
+                | Ok _ -> failtest "the declarations must be refused"
+
+            Expect.stringContains
+                (refusalsOf (NarrativeForecasts.declare [ fitted ForecastMethod.LinearTrendSeasonal 60 [] ]))
+                "forecast 'weekly-fitted' is declared linearTrendSeasonal, which reads calendar features, and none are declared"
+                "a deployment without calendar features cannot declare a seasonal method"
+
+            let refused =
+                refusalsOf (
+                    NarrativeForecasts.declareWithCalendar
+                        {
+                            calendar with
+                                Periods =
+                                    calendar.Periods
+                                    @ [
+                                        {
+                                            Period = "2027-W30"
+                                            PeriodIndex = 60
+                                            LongCycle = false
+                                            Events = [ "holiday" ]
+                                        }
+                                    ]
+                        }
+                        [
+                            fitted ForecastMethod.LinearTrendWithEvents 10 [ "holiday" ]
+                            {
+                                fitted ForecastMethod.LinearTrendSeasonal 40 [] with
+                                    Name = "short-seasonal"
+                            }
+                            {
+                                fitted ForecastMethod.LinearTrendWithEvents 10 [] with
+                                    Name = "no-event"
+                            }
+                            {
+                                trend with
+                                    Name = "trend-interval"
+                                    IntervalLevel = Some 0.8m
+                            }
+                            {
+                                fitted ForecastMethod.LinearTrendSeasonal 60 [] with
+                                    Name = "full-cover"
+                                    IntervalLevel = Some 1m
+                            }
+                        ]
+                )
+
+            for expected in
+                [
+                    "calendar period '2027-W30' is at position 60; a position is 1 to the cycle's 52"
+                    "calendar period '2027-W30' sets event 'holiday', which the calendar features do not declare"
+                    "forecast 'weekly-fitted' names event 'holiday', which the calendar features do not declare"
+                    "forecast 'short-seasonal' is declared linearTrendSeasonal with a minimum history of 40 periods; it needs more than 54"
+                    "forecast 'no-event' is declared linearTrendWithEvents and names no event"
+                    "forecast 'trend-interval' is declared linearTrend, which states no interval"
+                    "forecast 'full-cover' states a 1 interval; a level is strictly between 0 and 1"
+                ] do
+                Expect.stringContains refused expected (sprintf "refused by name: %s" expected)
+        }
+
+        test "a seasonal series with a 53-week year forecasts the right weeks, the long week by its own flag" {
+            let f = fixture ()
+            let calendar = weeklyCalendar "2020-W30" 340 []
+            let positions = calendar.Periods |> List.map (fun p -> p.Period, p) |> Map.ofList
+            let season (position: int) = decimal ((position * 7) % 13) * 10m
+            let first = week "2020-W30"
+            let count = int (week "2026-W40" - first) + 1
+
+            [
+                for i in 0 .. count - 1 ->
+                    let p =
+                        positions[ForecastPeriodIndex.label ForecastPeriod.IsoWeek (first + int64 i)]
+
+                    1000m
+                    + 2m * decimal i
+                    + season p.PeriodIndex
+                    + (if p.LongCycle then 300m else 0m)
+                    + noise i
+            ]
+            |> weekly f "2020-W30"
+            |> ignore
+
+            let declared =
+                declaredOver calendar [ fitted ForecastMethod.LinearTrendSeasonal 60 [] ]
+
+            let root = ask f declared (request "weekly-fitted" "2020-W30" "2026-W40" 14)
+            let points = pointsOf root
+
+            Expect.equal
+                (points |> List.map (fun (period, _, _, _, _) -> period))
+                ([ for w in 41..53 -> sprintf "2026-W%02d" w ] @ [ "2027-W01" ])
+                "the weeks ahead run through the 53rd week into the next year"
+
+            let valueAt label =
+                points |> List.pick (fun (p, v, _, _, _) -> if p = label then Some v else None)
+
+            let truth (label: string) =
+                let p = positions[label]
+                let i = int (week label - first)
+
+                1000m
+                + 2m * decimal i
+                + season p.PeriodIndex
+                + (if p.LongCycle then 300m else 0m)
+
+            for period, value, lower, upper, _ in points do
+                Expect.isLessThanOrEqual
+                    (abs (value - truth period))
+                    10m
+                    (sprintf "%s is forecast near its truth" period)
+
+                Expect.isTrue (lower < value && value < upper) (sprintf "%s carries an interval around it" period)
+
+            Expect.isGreaterThan
+                (valueAt "2026-W53" - valueAt "2026-W52")
+                250m
+                "the long week takes its flag's effect, not its position's indicator alone"
+
+            let _, _, _, _, rendering =
+                points |> List.find (fun (p, _, _, _, _) -> p = "2026-W53")
+
+            Expect.equal
+                rendering
+                "Forecast for 2026-W53: 1,971 (80% interval 1,966–1,976, backtest MAE 3)"
+                "the long week's rendering, pinned from a run at this Compute pin"
+
+            let reference = property "reference" root |> Option.get
+
+            Expect.isEmpty
+                (reasonsOf (checkAt FactNarrativePublication f (gateOver f declared) (stating rendering reference)))
+                "a published report states a seasonal forecast with its interval"
+        }
+
+        test "an event week moves with the declared flag" {
+            let bumpOf (promo: string list) =
+                let f = fixture ()
+                eventHistory f [ "2026-W08"; "2026-W19" ] |> ignore
+
+                let points =
+                    pointsOf (ask f (eventForecasts ([ "2026-W08"; "2026-W19" ] @ promo)) eventRequest)
+
+                points
+                |> List.pairwise
+                |> List.map (fun ((_, a, _, _, _), (p, b, _, _, _)) -> p, b - a)
+
+            let rises (bumps: (string * decimal) list) =
+                bumps |> List.filter (fun (_, step) -> step > 40m) |> List.map fst
+
+            Expect.equal (rises (bumpOf [ "2026-W33" ])) [ "2026-W33" ] "the event lifts the week it is declared at"
+
+            Expect.equal
+                (rises (bumpOf [ "2026-W35" ]))
+                [ "2026-W35" ]
+                "declared two weeks later, the lift moves with it"
+
+            Expect.isEmpty (rises (bumpOf [])) "with no event ahead, nothing lifts"
+        }
+
+        test "a misquoted interval is refused, and a published report needs the interval stated" {
+            let f = fixture ()
+            eventHistory f [ "2026-W08"; "2026-W19" ] |> ignore
+            let declared = eventForecasts [ "2026-W08"; "2026-W19"; "2026-W33" ]
+            let root = ask f declared eventRequest
+            let reference = property "reference" root |> Option.get
+            let period, value, _, _, rendering = pointsOf root |> List.head
+            let gate = gateOver f declared
+
+            Expect.stringContains rendering "(80% interval " "the rendering states the interval at the declared level"
+
+            Expect.isEmpty
+                (reasonsOf (checkAt FactNarrativePublication f gate (stating rendering reference)))
+                "stated as rendered, it is admitted at a published surface"
+
+            let misquoted =
+                Text.RegularExpressions.Regex.Replace(rendering, "–[^,]+(?=, backtest)", "–99999")
+
+            Expect.equal
+                (reasonsOf (checkAt FactNarrativePublication f gate (stating misquoted reference)))
+                [ MisstatedValue(reference, misquoted, rendering) ]
+                "a bound that is not the one fitted is misstated"
+
+            let accuracy = rendering.Substring(rendering.IndexOf "backtest").TrimEnd(')')
+
+            let withoutInterval =
+                sprintf "Forecast for %s: %s (%s)" period (string value) accuracy
+
+            Expect.equal
+                (reasonsOf (checkAt FactNarrativePublication f gate (stating withoutInterval reference)))
+                [ IncompleteForecast(reference, [ "interval" ]) ]
+                "a published report refuses it stated without its interval"
+        }
+
+        test "the gate's re-fit equals the tool's bytes" {
+            let f = fixture ()
+            eventHistory f [ "2026-W08"; "2026-W19" ] |> ignore
+            let declared = eventForecasts [ "2026-W08"; "2026-W19"; "2026-W33" ]
+            let scope = TestScope.resolved f.Scope
+
+            let tool =
+                NarrativeForecasts.compute
+                    declared
+                    f.Store
+                    f.Disclosure
+                    None
+                    scope
+                    "analyst"
+                    "weekly-fitted"
+                    acme
+                    "2026-W01"
+                    "2026-W30"
+                    6
+                |> Async.RunSynchronously
+                |> Result.defaultWith (fun refusal -> failtestf "%s" (ForecastRefusal.describe refusal))
+
+            let id = tool.Reference.Substring(DeclaredForecast.ReferenceKind.Length + 1)
+
+            match
+                NarrativeForecasts.rederive
+                    declared
+                    f.Store
+                    f.Disclosure
+                    None
+                    scope
+                    "reader"
+                    FactNarrativePublication
+                    id
+                |> Async.RunSynchronously
+            with
+            | ForecastHolds gate ->
+                Expect.equal gate.Points tool.Points "every point, its interval and its rendering"
+                Expect.equal gate.Error tool.Error "the backtest"
+                Expect.equal gate.Address tool.Address "the content address"
+                Expect.isSome (List.head gate.Points).Interval "the interval is part of what is re-fitted"
+            | other -> failtestf "the gate must hold the forecast it fits again, got %A" other
+        }
+
+        test "a feature the history never sets, an aliased term and an unlabelled week are refused by name" {
+            let f = fixture ()
+            eventHistory f [] |> ignore
+
+            Expect.equal
+                (refusalOf f (eventForecasts [ "2026-W33" ]) eventRequest)
+                "forecast 'weekly-fitted' has event 'promo' at 2026-W33, which the history never has; a feature's effect is fitted only from history that holds it"
+                "an event ahead the history never sets"
+
+            let everyWeek = [
+                for i in 0..44 -> ForecastPeriodIndex.label ForecastPeriod.IsoWeek (week "2026-W01" + int64 i)
+            ]
+
+            Expect.stringStarts
+                (refusalOf f (eventForecasts everyWeek) eventRequest)
+                "forecast 'weekly-fitted' cannot separate event_promo"
+                "an event set at every week is not separable from the intercept"
+
+            Expect.equal
+                (refusalOf
+                    f
+                    (declaredOver (weeklyCalendar "2026-W05" 40 []) [
+                        fitted ForecastMethod.LinearTrendWithEvents 10 [ "promo" ]
+                    ])
+                    eventRequest)
+                "forecast 'weekly-fitted' reads calendar features, and the calendar does not label 2026-W01"
+                "a week the calendar does not label"
+        }
+    ]
+
 let tests =
     testList "declared narrative forecasts" [
         declarationTests
         differentialTests
         gateTests
+        fittedTests
         compositionTests
         promptTests
         signingTests
