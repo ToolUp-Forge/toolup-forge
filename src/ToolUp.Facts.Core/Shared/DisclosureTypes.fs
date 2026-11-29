@@ -388,6 +388,7 @@ module DisclosureTaintConfig =
         FactPeerEgress
         FactBrowse
         FactTeamPublication
+        FactEmail
     ]
 
     /// What the config can withhold at `surfaces` (Phase 1252). A policy

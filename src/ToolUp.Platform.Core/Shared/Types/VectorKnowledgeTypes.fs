@@ -729,6 +729,14 @@ type FactEgressSurface =
     /// restricted output past the team's own output level. A row with any
     /// cell denied here is ABSENT from the publication.
     | FactTeamPublication
+    /// A figure leaving the deployment in the body of a transactional email
+    /// (a scheduled report's digest). Its own door, and closed unless a
+    /// policy names it: a deployment that permits a document download has
+    /// not thereby decided to send figures through a mail provider, whose
+    /// store sits outside the deployment's retention and audit controls. Its
+    /// audience is the message's recipients, wider than whoever scheduled
+    /// it, so a `Restricted` fact is decided for the least-privileged viewer.
+    | FactEmail
 
 module FactEgressSurface =
     /// Canonical string form, shared by audit events and diagnostics.
@@ -742,6 +750,7 @@ module FactEgressSurface =
         | FactPeerEgress -> "PeerEgress"
         | FactBrowse -> "Browse"
         | FactTeamPublication -> "TeamPublication"
+        | FactEmail -> "Email"
 
 /// Per-fact outcome of the disclosure predicate at one egress surface.
 type FactDisclosureVerdict =

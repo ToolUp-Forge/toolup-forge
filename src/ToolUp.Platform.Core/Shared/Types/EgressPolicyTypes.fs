@@ -321,7 +321,7 @@ module DisclosurePolicyRefSnapshot =
     /// report, so an operator reading the report and a composition tier
     /// reading its mirror can say whether they hold the same vocabulary.
     [<Literal>]
-    let Version = "897.1"
+    let Version = "1248.1"
 
     /// The token a payload with no computed lineage renders as — the one
     /// value in the vocabulary that is not a policy ref.
@@ -348,6 +348,7 @@ module DisclosurePolicyRefSnapshot =
         "PeerEgress"
         "Browse"
         "TeamPublication"
+        "Email"
     ]
 
     /// The outbound-call surfaces the egress policy decides over — the
