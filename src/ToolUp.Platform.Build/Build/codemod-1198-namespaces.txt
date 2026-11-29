@@ -508,6 +508,7 @@ case ToolUp.Platform SeededRandom ToolUp.Platform.Infra
 case ToolUp.Platform Serverless ToolUp.Platform.Compose
 case ToolUp.Platform Service ToolUp.Platform.Compose
 case ToolUp.Platform ServiceAccountPrincipal ToolUp.Platform.Compose
+case ToolUp.Platform ShadowComparison ToolUp.Platform.Jobs
 case ToolUp.Platform SharedWork ToolUp.Platform.Compose
 case ToolUp.Platform ShellFirst ToolUp.Platform.Infra
 case ToolUp.Platform SignatureInvalid ToolUp.Platform.Infra
@@ -1760,6 +1761,7 @@ type ToolUp.Platform PlatformInHandlerGates ToolUp.Platform.Compose
 type ToolUp.Platform PlatformRuntimeConfigStore ToolUp.Platform.Infra
 type ToolUp.Platform PlatformSchema ToolUp.Platform.Compose
 type ToolUp.Platform PlatformTenantApiHandler ToolUp.Platform.Compose
+type ToolUp.Platform PredictionMovement ToolUp.Platform.Jobs
 type ToolUp.Platform PremiumUserApi ToolUp.Platform.Scope
 type ToolUp.Platform PrerenderedRoutesMiddleware ToolUp.Platform.Infra
 type ToolUp.Platform PrerenderedRoutesPath ToolUp.Platform.Infra
@@ -1955,6 +1957,9 @@ type ToolUp.Platform SessionApiHandler ToolUp.Platform.Scope
 type ToolUp.Platform SessionFileStoreInstanceValidator ToolUp.Platform.Files
 type ToolUp.Platform SessionRegistry ToolUp.Platform.Scope
 type ToolUp.Platform SessionRevocation ToolUp.Platform.Scope
+type ToolUp.Platform ShadowComparison ToolUp.Platform.Jobs
+type ToolUp.Platform ShadowComparisonRequest ToolUp.Platform.Jobs
+type ToolUp.Platform ShadowComparisons ToolUp.Platform.Jobs
 type ToolUp.Platform ShareTokenAuth ToolUp.Platform.Scope
 type ToolUp.Platform ShareTokenSigningKeyProvenanceValidator ToolUp.Platform.Scope
 type ToolUp.Platform ShareTokenStore ToolUp.Platform.Scope

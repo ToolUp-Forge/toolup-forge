@@ -1261,40 +1261,36 @@ module ModelLineRefreshJob =
         })
 
     /// The slice job's hook: enqueue the refresh of every line watching the
-    /// dataset a vintage was minted for, under the vintage's scope. A
-    /// refusal is logged at Warning and never reaches the slice job.
+    /// dataset a vintage was minted for, under the vintage's scope, on the
+    /// scheduler the slice job runs on. A refusal is logged at Warning and
+    /// never reaches the slice job.
     let onMinted
         (policies: ModelLineRefreshPolicy list)
-        (sp: IServiceProvider)
+        (jobs: IJobScheduler)
+        (logger: ILogger)
         (scope: ResolvedScope)
         (binding: FactSliceVintageBinding)
         (version: DatasetVersion)
         : Async<unit> =
         async {
-            let logger = sp.GetService<ILogger>()
-
             let refused (line: string) (reason: string) =
-                if not (isNull (box logger)) then
-                    logger.Warn(
-                        sprintf "[ModelLineRefresh] line '%s' on vintage %s: %s" line (string version.Version) reason
-                    )
+                logger.Warn(
+                    sprintf "[ModelLineRefresh] line '%s' on vintage %s: %s" line (string version.Version) reason
+                )
 
             for policy in policies |> List.filter (fun p -> p.DatasetId = binding.DatasetId) do
-                match sp.GetService(typeof<IJobScheduler>) with
-                | :? IJobScheduler as jobs ->
-                    let cause = sprintf "%s@v%d" version.DatasetId version.Version
-                    let registration = registrationFor scope.ScopeId policy.Line cause Trigger.Manual
+                let cause = sprintf "%s@v%d" version.DatasetId version.Version
+                let registration = registrationFor scope.ScopeId policy.Line cause Trigger.Manual
 
-                    match! Async.Catch(jobs.Schedule(scope, registration)) with
-                    | Choice1Of2(Ok(Scheduled jobId)) ->
-                        match! jobs.TriggerOnce(scope.ScopeId, jobId, UserId Actor) with
-                        | Ok() -> ()
-                        | Error refusal -> refused policy.Line (TriggerError.message refusal)
-                    | Choice1Of2(Ok(Coalesced _)) -> ()
-                    | Choice1Of2(Error refusal) ->
-                        refused policy.Line (sprintf "the scheduler refused the job (%A)" refusal)
-                    | Choice2Of2 ex -> refused policy.Line (sprintf "scheduling threw (%s)" ex.Message)
-                | _ -> refused policy.Line "no IJobScheduler is composed, so the refresh was not enqueued"
+                match! Async.Catch(jobs.Schedule(scope, registration)) with
+                | Choice1Of2(Ok(Scheduled jobId)) ->
+                    match! jobs.TriggerOnce(scope.ScopeId, jobId, UserId Actor) with
+                    | Ok() -> ()
+                    | Error refusal -> refused policy.Line (TriggerError.message refusal)
+                | Choice1Of2(Ok(Coalesced _)) -> ()
+                | Choice1Of2(Error refusal) ->
+                    refused policy.Line (sprintf "the scheduler refused the job (%A)" refusal)
+                | Choice2Of2 ex -> refused policy.Line (sprintf "scheduling threw (%s)" ex.Message)
         }
 
     /// Register the job handler with the composed scheduler at startup.

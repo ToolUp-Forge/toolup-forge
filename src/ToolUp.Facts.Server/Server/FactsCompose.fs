@@ -1495,7 +1495,7 @@ module FactsCompose =
         let minted =
             match refresh with
             | Some declared -> ModelLineRefreshJob.onMinted declared.Policies
-            | None -> fun _ _ _ _ -> async.Return()
+            | None -> fun _ _ _ _ _ -> async.Return()
 
         app
         |> contribute (fun services ->

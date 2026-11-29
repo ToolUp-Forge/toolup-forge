@@ -633,10 +633,11 @@ module FactSliceVintageJob =
 
     /// Register the job handler with the composed scheduler at startup, when
     /// a scheduler, a dataset store, a fact store and its gate are composed;
-    /// `minted` is told of each version the job mints.
+    /// `minted` is told of each version the job mints, with the scheduler
+    /// and the logger the job runs with.
     let hostedService
         (bindings: FactSliceVintageBinding list)
-        (minted: IServiceProvider -> ResolvedScope -> FactSliceVintageBinding -> DatasetVersion -> Async<unit>)
+        (minted: IJobScheduler -> ILogger -> ResolvedScope -> FactSliceVintageBinding -> DatasetVersion -> Async<unit>)
         (sp: IServiceProvider)
         : Microsoft.Extensions.Hosting.IHostedService =
         { new Microsoft.Extensions.Hosting.IHostedService with
@@ -655,7 +656,9 @@ module FactSliceVintageJob =
 
                     scheduler.RegisterHandler(
                         HandlerName,
-                        RunJob.handler logger (job bindings store gate datasets (fun () -> DateTime.UtcNow) (minted sp))
+                        RunJob.handler
+                            logger
+                            (job bindings store gate datasets (fun () -> DateTime.UtcNow) (minted scheduler logger))
                     )
                 | _ -> ()
 

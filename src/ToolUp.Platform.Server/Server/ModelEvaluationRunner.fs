@@ -197,6 +197,20 @@ module private ModelEvaluationStorage =
         | DataObjectError.PolicyMismatch _ -> EvaluationError.StorageFailure "record versioning policy mismatch"
         | DataObjectError.StorageFailure m -> EvaluationError.StorageFailure m
 
+    /// Read a vintage's schema + all rows. `Error` is `InputUnavailable`.
+    let readFrame
+        (datasets: IDatasetStore)
+        (input: DatasetVersionRef)
+        : Async<Result<DatasetSchema * DatasetRow list, EvaluationError>> =
+        async {
+            match! datasets.GetVersion(input.ScopeId, input.DatasetId, input.Version) with
+            | Error e -> return Error(EvaluationError.InputUnavailable(DatasetError.describe e))
+            | Ok version ->
+                match! DatasetStore.readAll datasets input.ScopeId input.DatasetId input.Version with
+                | Error e -> return Error(EvaluationError.InputUnavailable(DatasetError.describe e))
+                | Ok(_, rows) -> return Ok(version.Schema, rows)
+        }
+
 /// Default `IModelEvaluationRunner` over the composed modelling substrate.
 /// Providers are resolved from the fit-provider registry by the
 /// artifact's `ProviderId` — the provider that fitted an artifact evaluates
@@ -251,16 +265,6 @@ type ModelEvaluationRunner
             | Ok _ -> return Ok()
             | Error e -> return Error(ModelEvaluationStorage.mapDataObjectError e)
         }
-
-    /// Read a vintage's schema + all rows. `Error` is `InputUnavailable`.
-    let readFrame (input: DatasetVersionRef) : Async<Result<DatasetSchema * DatasetRow list, EvaluationError>> = async {
-        match! datasets.GetVersion(input.ScopeId, input.DatasetId, input.Version) with
-        | Error e -> return Error(EvaluationError.InputUnavailable(DatasetError.describe e))
-        | Ok version ->
-            match! DatasetStore.readAll datasets input.ScopeId input.DatasetId input.Version with
-            | Error e -> return Error(EvaluationError.InputUnavailable(DatasetError.describe e))
-            | Ok(_, rows) -> return Ok(version.Schema, rows)
-    }
 
     /// The stored evaluation for one `(artifact, holdout vintage)` pair —
     /// `None` when the pair has never been evaluated (or the record is
@@ -400,10 +404,10 @@ type ModelEvaluationRunner
                     match! scorer.Score scoreRequest with
                     | Error e -> return Error(EvaluationError.ScoreFailed e)
                     | Ok predictionsRef ->
-                        match! readFrame predictionsRef with
+                        match! ModelEvaluationStorage.readFrame datasets predictionsRef with
                         | Error e -> return Error e
                         | Ok(predictionsSchema, predictions) ->
-                            match! readFrame request.Holdout with
+                            match! ModelEvaluationStorage.readFrame datasets request.Holdout with
                             | Error e -> return Error e
                             | Ok(actualsSchema, actuals) ->
                                 let plan = EvaluationPlan.resolve request.Plan
@@ -813,15 +817,6 @@ module ShadowComparisons =
             | Error e -> return Error(EvaluationError.RegistryFailure(ModelRegistryError.describe e))
         }
 
-        let frame (r: DatasetVersionRef) = async {
-            match! datasets.GetVersion(r.ScopeId, r.DatasetId, r.Version) with
-            | Error e -> return Error(EvaluationError.InputUnavailable(DatasetError.describe e))
-            | Ok version ->
-                match! DatasetStore.readAll datasets r.ScopeId r.DatasetId r.Version with
-                | Error e -> return Error(EvaluationError.InputUnavailable(DatasetError.describe e))
-                | Ok(_, rows) -> return Ok(version.Schema, rows)
-        }
-
         async {
             match! evaluate request.CandidateKeyHash with
             | Error e -> return Error e
@@ -831,9 +826,9 @@ module ShadowComparisons =
                 | Ok incumbentRun ->
                     let! candidate = artifact request.CandidateKeyHash
                     let! incumbent = artifact request.IncumbentKeyHash
-                    let! holdout = frame request.Holdout
-                    let! candidateFrame = frame candidateRun.Predictions
-                    let! incumbentFrame = frame incumbentRun.Predictions
+                    let! holdout = ModelEvaluationStorage.readFrame datasets request.Holdout
+                    let! candidateFrame = ModelEvaluationStorage.readFrame datasets candidateRun.Predictions
+                    let! incumbentFrame = ModelEvaluationStorage.readFrame datasets incumbentRun.Predictions
 
                     match candidate, incumbent, holdout, candidateFrame, incumbentFrame with
                     | Ok candidate, Ok incumbent, Ok(holdoutSchema, _), Ok candidateFrame, Ok incumbentFrame ->

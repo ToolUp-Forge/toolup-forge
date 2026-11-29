@@ -23,8 +23,9 @@ would replace**.
   phase.
 - **`PromotionMetricSource` gains a case**, `ShadowComparison`. A match over the union adds it.
 - **`FactSliceVintageJob.job` and `FactSliceVintageJob.hostedService` take a `minted` hook**, told of each
-  version the job mints. A caller with nothing to tell passes `fun _ _ _ -> async.Return()` (and `fun _ _ _ _ ->
-  async.Return()` for the hosted service).
+  version the job mints (the hosted service's is handed the scheduler and the logger the job runs with). A caller
+  with nothing to tell passes `fun _ _ _ -> async.Return()` (and `fun _ _ _ _ _ -> async.Return()` for the hosted
+  service).
 
 ## A promotion policy bound to a line
 
