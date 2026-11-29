@@ -717,6 +717,7 @@ let private registeredTests =
         NarrativeForecastTests.tests
         ForecastAccuracyTests.tests
         FactSliceVintageTests.tests
+        ComputeFitModelProviderTests.tests
         LanguageProfileTests.tests
         IdentitySeamCensusTests.tests
         JobApiHandlerNamespaceTests.tests

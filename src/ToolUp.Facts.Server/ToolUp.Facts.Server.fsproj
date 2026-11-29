@@ -180,6 +180,9 @@
              check the profile reads; then the assistant's tool over it. -->
         <Compile Include="Server\DatasetModelRegistry.fs" />
         <Compile Include="Server\DatasetModelTools.fs" />
+        <!-- A Compute fit as a governed model artifact: the in-process fit,
+             score and evaluation provider over the pinned kernel. -->
+        <Compile Include="Server\ComputeFitModelProvider.fs" />
         <!-- The spec-tool door: decode, validate, the gated slice read, the
              cap and the assertion door, written once for every "spec in,
              Facts out" tool. Before the compose module, which registers one. -->
