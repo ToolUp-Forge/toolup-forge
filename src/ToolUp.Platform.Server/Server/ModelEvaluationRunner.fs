@@ -8,15 +8,15 @@ open ToolUp.Platform.Infra
 
 open System
 
-// ─── Phase 456 — model evaluation runner + champion-challenger gate ─────
+// ─── Model evaluation runner + champion-challenger gate ─────────────────
 //
 // The evaluation envelope (plan Stage 6): score a holdout vintage through
-// the Phase 454 seam, hand predictions + actuals to the provider that
+// the scoring seam, hand predictions + actuals to the provider that
 // fitted the artifact (`IModelFitProvider.Evaluate`, dispatching to its
 // `IModelEvaluationMetrics`), and store the provider-computed metric map as
 // an `EvaluationRun` against the artifact. Comparisons order stored metrics
 // (pure float sort — the whole of forge's judgment, plan D10); the
-// champion-challenger gate narrows the Phase 453 `Approved` transition
+// champion-challenger gate narrows the registry's `Approved` transition
 // behind a stored comparison verdict — and never performs it: promotion
 // remains the human, Owner/Admin-gated `TransitionStatus`.
 //
@@ -25,7 +25,7 @@ open System
 // idiom (queryable coordinates mirrored into the metadata sidecar; content
 // decoded only for matches). **Nothing here is composed by default
 // (GP 13)** — a deployment constructs the runner / gate / job handlers
-// explicitly, exactly as it constructs the Phase 454 `ModelScorer`; an
+// explicitly, exactly as it constructs the `ModelScorer`; an
 // unconfigured deployment is byte-for-byte unchanged.
 //
 // **Six portability rules (GP 12).**
@@ -43,7 +43,7 @@ open System
 // 6. *Precision at the lower bound* — timestamps are `DateTimeOffset`;
 //    identities are exact SHA-256 keys (no approximate matching).
 //
-// **GP 12 audit of the phase-652 widening** (plans, folds, the plan-aware
+// **GP 12 audit of the plan widening** (plans, folds, the plan-aware
 // provider seam, per-fold outcomes, declared comparison aggregation):
 // 1. *Identity by value* — a plan is a closed DU of primitives; a fold is a
 //    string id + int index + an ordinal-valued window; a fold outcome is
@@ -66,19 +66,19 @@ open System
 //    observation ordinals (half-open ranges); no fractional split points, no
 //    implicit rounding a second implementation could disagree about.
 
-/// A request to evaluate `ArtifactKeyHash` against the `Holdout` vintage
-/// (task 456.A). Also the persisted payload for a `_platform.modeleval.run`
+/// A request to evaluate `ArtifactKeyHash` against the `Holdout` vintage.
+/// Also the persisted payload for a `_platform.modeleval.run`
 /// job — the run references the artifact by composite-key hash, so a
 /// scheduled evaluation always reads the artifact's *current* record.
 type EvaluationRequest = {
     /// Scope the evaluation runs + writes under (GP 4).
     ScopeId: string
-    /// Composite-key hash of the artifact to evaluate (Phase 453).
+    /// Composite-key hash of the artifact to evaluate.
     ArtifactKeyHash: string
-    /// The immutable holdout vintage to evaluate against (Phase 448).
+    /// The immutable holdout vintage to evaluate against.
     Holdout: DatasetVersionRef
-    /// The evaluation plan to run under (phase 652). `None` is the
-    /// degenerate `TailHoldout` plan — the Phase 456 behaviour, and what a
+    /// The evaluation plan to run under. `None` is the
+    /// degenerate `TailHoldout` plan — the tail-holdout behaviour, and what a
     /// persisted job payload written before this phase deserialises to.
     Plan: EvaluationPlan option
     /// Actor the run is attributed to.
@@ -86,7 +86,7 @@ type EvaluationRequest = {
 }
 
 /// A request to compare `Entrants` on one holdout vintage under a declared
-/// primary metric + direction (task 456.B).
+/// primary metric + direction.
 type ComparisonRequest = {
     /// Scope the comparison runs under (GP 4).
     ScopeId: string
@@ -99,9 +99,9 @@ type ComparisonRequest = {
     /// Which way the metric improves.
     Direction: MetricDirection
     /// How each entrant's metric evidence is reduced to the ranked value
-    /// (phase 652) — **declared, never defaulted**: a fold family only means
+    /// — **declared, never defaulted**: a fold family only means
     /// something once the comparer says which number it is judged by.
-    /// `FoldAggregation.AggregateMetric` is the Phase 456 ranking and keeps
+    /// `FoldAggregation.AggregateMetric` is the aggregate ranking and keeps
     /// the pre-652 comparison identity byte-for-byte.
     Aggregation: FoldAggregation
     /// Actor the comparison is attributed to.
@@ -111,9 +111,9 @@ type ComparisonRequest = {
 /// The forge-facing evaluation harness (plan Stage 6). Every method is
 /// team-scoped (GP 4); every stored outcome is queryable back out — the
 /// per-artifact track record is the read surface downstream decision-level
-/// validation builds on (task 456.D).
+/// validation builds on.
 type IModelEvaluationRunner =
-    /// Run one holdout evaluation: score the holdout through the Phase 454
+    /// Run one holdout evaluation: score the holdout through the scoring
     /// seam, dispatch predictions + actuals to the artifact's provider for
     /// metric computation (plan D10), and store the outcome as an
     /// `EvaluationRun`. Idempotent per `(artifact, holdout vintage)` — the
@@ -122,7 +122,7 @@ type IModelEvaluationRunner =
     abstract Evaluate: request: EvaluationRequest -> Async<Result<EvaluationRun, EvaluationError>>
 
     /// Every stored evaluation of one artifact in the scope, ascending by
-    /// `EvaluatedAt` — the out-of-time metric track record (task 456.D).
+    /// `EvaluatedAt` — the out-of-time metric track record.
     /// Empty when the artifact has never been evaluated.
     abstract GetTrackRecord: scopeId: string * artifactKeyHash: string -> Async<EvaluationRun list>
 
@@ -134,7 +134,7 @@ type IModelEvaluationRunner =
 
     /// Compare N artifacts' stored evaluations on one holdout vintage under
     /// the declared primary metric + direction, and store the ordered
-    /// verdict (task 456.B). A pure float ordering over provider metrics —
+    /// verdict. A pure float ordering over provider metrics —
     /// ties and missing metrics are typed outcomes on the stored record.
     abstract Compare: request: ComparisonRequest -> Async<Result<ModelComparison, EvaluationError>>
 
@@ -144,7 +144,7 @@ type IModelEvaluationRunner =
 
     /// Register a standing re-evaluation: whenever a new vintage of
     /// `holdoutDatasetId` lands, the re-evaluation sweep evaluates the
-    /// artifact against it (task 456.D). **Idempotent**: re-registering an
+    /// artifact against it. **Idempotent**: re-registering an
     /// existing `(artifact, dataset)` pair returns the existing registration
     /// unchanged.
     abstract RegisterReevaluation:
@@ -165,7 +165,7 @@ module private ModelEvaluationStorage =
     [<Literal>]
     let ComparisonDataType = "toolup.modelcomparison"
 
-    /// Per-fold outcomes (phase 652) — their own data type, so the
+    /// Per-fold outcomes — their own data type, so the
     /// aggregate-row query surface (`GetTrackRecord`) is untouched by their
     /// arrival and an existing consumer sees exactly what it saw before.
     [<Literal>]
@@ -198,7 +198,7 @@ module private ModelEvaluationStorage =
         | DataObjectError.StorageFailure m -> EvaluationError.StorageFailure m
 
 /// Default `IModelEvaluationRunner` over the composed modelling substrate.
-/// Providers are resolved from the Phase 449 fit-provider registry by the
+/// Providers are resolved from the fit-provider registry by the
 /// artifact's `ProviderId` — the provider that fitted an artifact evaluates
 /// it. Construct via `ModelEvaluationRunner.create`.
 type ModelEvaluationRunner
@@ -278,10 +278,10 @@ type ModelEvaluationRunner
         return outcomes |> List.sortBy _.FoldIndex
     }
 
-    /// Phase 652 — run the declared plan: derive its fold family, evaluate
+    /// Run the declared plan: derive its fold family, evaluate
     /// the **aggregate** row and every fold through the provider, persist the
     /// per-fold outcomes, and return the aggregate metric map (the run's
-    /// `Metrics`, unchanged in meaning from Phase 456).
+    /// `Metrics`, unchanged in meaning by a plan).
     ///
     /// Three properties are load-bearing here:
     ///
@@ -477,9 +477,9 @@ type ModelEvaluationRunner
                 let aggregate =
                     run |> Option.bind (fun r -> Map.tryFind request.PrimaryMetric r.Metrics)
 
-                // Phase 652 — the fold evidence is read only when the
+                // The fold evidence is read only when the
                 // declared aggregation ranks on it. `AggregateMetric` (the
-                // Phase 456 ranking) touches no fold store at all, so an
+                // aggregate ranking) touches no fold store at all, so an
                 // existing comparison does exactly the reads it always did.
                 let! foldMetrics =
                     match request.Aggregation, run with
@@ -570,8 +570,8 @@ type ModelEvaluationRunner
 
 module ModelEvaluationRunner =
     /// Construct the default evaluation runner over the composed modelling
-    /// substrate (Phase 449 providers, Phase 453 registry, Phase 454
-    /// scorer, Phase 448 datasets). Nothing is registered by default —
+    /// substrate (fit providers, the registry, the
+    /// scorer, datasets). Nothing is registered by default —
     /// deployments compose this explicitly (GP 13).
     let create
         (fitProviders: ModelFitProviderRegistry)
@@ -898,7 +898,7 @@ module ShadowComparisons =
                 |> List.tryHead
         }
 
-/// Typed failure of a gated promotion (task 456.C). A refused promotion is
+/// Typed failure of a gated promotion. A refused promotion is
 /// data, never an exception — and never a silent fallback to the ungated
 /// transition.
 [<RequireQualifiedAccess>]
@@ -910,7 +910,7 @@ type PromotionError =
     | GateRefused of PromotionVerdict
     /// Reading an entrant's registry record failed.
     | RegistryReadFailed of reason: string
-    /// The Phase 453 transition itself was refused (role gate, illegal
+    /// The registry transition itself was refused (role gate, illegal
     /// edge) or failed — the human gate is intact underneath this policy.
     | TransitionFailed of ModelRegistryError
     /// Reading the stored comparison failed.
@@ -926,11 +926,11 @@ module PromotionError =
         | PromotionError.TransitionFailed e -> sprintf "artifact transition failed: %s" (ModelRegistryError.describe e)
         | PromotionError.StorageFailure r -> sprintf "promotion storage failure: %s" r
 
-/// The opt-in champion/challenger promotion gate (task 456.C): a challenger
+/// The opt-in champion/challenger promotion gate: a challenger
 /// may transition to `Approved` only with a stored comparison verdict
 /// beating the current champion on the declared metric by the policy margin.
 /// **The gate narrows; it never promotes** — the transition it permits is
-/// still the human-initiated, Owner/Admin-gated Phase 453
+/// still the human-initiated, Owner/Admin-gated registry
 /// `TransitionStatus`, and the gate is a separate service a governed
 /// deployment composes explicitly (GP 13: deployments without it are
 /// unchanged, and nothing anywhere calls it automatically).
@@ -968,7 +968,7 @@ type ChampionChallengerGate
     /// Attempt the gated promotion of `challengerKeyHash` to `Approved`
     /// under the stored comparison `comparisonId`. The gate checks the
     /// stored verdict (pure float comparison + policy margin, plan D10);
-    /// only a permitted verdict reaches the Phase 453 transition — which
+    /// only a permitted verdict reaches the registry transition — which
     /// still enforces the Owner/Admin role itself, so a policy pass never
     /// bypasses the human gate. A refusal is typed and audited as a denied
     /// transition (GP 6).
@@ -999,7 +999,7 @@ type ChampionChallengerGate
                         | Error e -> return Error(PromotionError.TransitionFailed e)
                     else
                         // The refusal is itself audit-worthy — a denied
-                        // promotion, in the Phase 453 denied-transition
+                        // promotion, in the registry's denied-transition
                         // shape (no new audit vocabulary needed).
                         do!
                             audit.Record(
@@ -1020,7 +1020,7 @@ type ChampionChallengerGate
 
 module ChampionChallengerGate =
     /// Construct the opt-in promotion gate. Deployments that never construct
-    /// it keep ungated (but still role-gated) Phase 453 transitions (GP 13).
+    /// it keep ungated (but still role-gated) registry transitions (GP 13).
     let create
         (registry: IModelRegistry)
         (runner: IModelEvaluationRunner)
@@ -1083,7 +1083,7 @@ type ReevaluationSweepRequest = {
 }
 
 /// The job bound to `_platform.modeleval.revintage` — the standing
-/// re-evaluation sweep (task 456.D). For each standing registration in the
+/// re-evaluation sweep. For each standing registration in the
 /// scope: resolve the holdout dataset's latest vintage and, if the artifact
 /// has not yet been evaluated against it, run the evaluation — so the
 /// out-of-time track record accumulates per artifact with no bespoke code.

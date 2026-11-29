@@ -1327,8 +1327,8 @@ ToolUp.Facts.FactSliceVintageJob (class)
 ToolUp.Facts.FactSliceVintageJob.Actor : System.String (literal)
 ToolUp.Facts.FactSliceVintageJob.HandlerName : System.String (literal)
 ToolUp.Facts.FactSliceVintageJob.decorate(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.FactSliceVintageBinding], Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Grounding.IFactTableRegistry]], Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Jobs.IJobScheduler]], ToolUp.Platform.ILogger, ToolUp.Facts.IFactTableWriter) : ToolUp.Facts.IFactTableWriter
-ToolUp.Facts.FactSliceVintageJob.hostedService(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.FactSliceVintageBinding], System.IServiceProvider) : Microsoft.Extensions.Hosting.IHostedService
-ToolUp.Facts.FactSliceVintageJob.job(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.FactSliceVintageBinding], ToolUp.Facts.IFactStore, ToolUp.Platform.VectorKnowledgeTypes+IFactDisclosureGate, ToolUp.Platform.Infra.IDatasetStore, Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, System.DateTime]) : ToolUp.Platform.Jobs.RunJob`1[ToolUp.Facts.FactSliceVintageJobPayload]
+ToolUp.Facts.FactSliceVintageJob.hostedService(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.FactSliceVintageBinding], Microsoft.FSharp.Core.FSharpFunc`2[System.IServiceProvider, Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Platform.ResolvedScope, Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Facts.FactSliceVintageBinding, Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Platform.DatasetVersion, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.Unit]]]]], System.IServiceProvider) : Microsoft.Extensions.Hosting.IHostedService
+ToolUp.Facts.FactSliceVintageJob.job(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.FactSliceVintageBinding], ToolUp.Facts.IFactStore, ToolUp.Platform.VectorKnowledgeTypes+IFactDisclosureGate, ToolUp.Platform.Infra.IDatasetStore, Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, System.DateTime], Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Platform.ResolvedScope, Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Facts.FactSliceVintageBinding, Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Platform.DatasetVersion, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.Unit]]]]) : ToolUp.Platform.Jobs.RunJob`1[ToolUp.Facts.FactSliceVintageJobPayload]
 ToolUp.Facts.FactSliceVintageJob.registrationFor(System.String, System.String, System.String, ToolUp.Platform.Trigger) : ToolUp.Platform.JobRegistration
 ToolUp.Facts.FactSliceVintageJob.watching(Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Grounding.IFactTableRegistry], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.FactSliceVintageBinding], System.String) : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.FactSliceVintageBinding]
 ToolUp.Facts.FactSliceVintageJobPayload (class)
@@ -1749,7 +1749,7 @@ ToolUp.Facts.FactsCompose.withToleranceTriggers(Microsoft.FSharp.Collections.FSh
 ToolUp.Facts.FactsCompose.withWithholdingSurface(System.String, ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface, ToolUp.Platform.Compose.ServerApp) : ToolUp.Platform.Compose.ServerApp
 ToolUp.Facts.FactsCompose.withWithholdingSurface(System.String, ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface, ToolUp.Platform.Compose.ServerApp) : ToolUp.Platform.Compose.ServerApp  (obsolete)
 ToolUp.Facts.FactsComposeOptions (class)
-ToolUp.Facts.FactsComposeOptions..ctor(System.Boolean, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.FactStoreReplacement], Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.CompiledQuestion, System.String]]]], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.DisclosurePurposeConfig], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.DeclassificationBudgetConfig], Microsoft.FSharp.Core.FSharpOption`1[System.Int32], System.Boolean, Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.CoverageNarrative+CoverageNarrativeOptions], Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String]]], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.ToleranceTrigger], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.TeamOutputVisibilityDeclaration], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.FactPublicationConfig], Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.PeerTrustAnchor]], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.CoherenceCheckSchedule], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.NarrativeCalculations], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.NarrativeForecasts], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.FactSliceVintageBinding], System.Boolean, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.RegisteredPipelineProfile], Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[ToolUp.Platform.AIToolDefinition, Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.AspNetCore.Http.HttpContext, Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Control.FSharpAsync`1[System.String]]]]], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.MethodProfile], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.DatasetModelsDeclaration], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.FactTablesOptions], Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[System.String, ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface]], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.GroundingEnvelopeSealDeclaration])
+ToolUp.Facts.FactsComposeOptions..ctor(System.Boolean, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.FactStoreReplacement], Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.CompiledQuestion, System.String]]]], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.DisclosurePurposeConfig], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.DeclassificationBudgetConfig], Microsoft.FSharp.Core.FSharpOption`1[System.Int32], System.Boolean, Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.CoverageNarrative+CoverageNarrativeOptions], Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String]]], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.ToleranceTrigger], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.TeamOutputVisibilityDeclaration], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.FactPublicationConfig], Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.PeerTrustAnchor]], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.CoherenceCheckSchedule], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.NarrativeCalculations], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.NarrativeForecasts], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.FactSliceVintageBinding], System.Boolean, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.ModelLineRefreshDeclaration], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.RegisteredPipelineProfile], Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[ToolUp.Platform.AIToolDefinition, Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.AspNetCore.Http.HttpContext, Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Control.FSharpAsync`1[System.String]]]]], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.MethodProfile], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.DatasetModelsDeclaration], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.FactTablesOptions], Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[System.String, ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface]], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.GroundingEnvelopeSealDeclaration])
 ToolUp.Facts.FactsComposeOptions.CoherenceChecks : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.CoherenceCheckSchedule] { get }
 ToolUp.Facts.FactsComposeOptions.CoverageNarratives : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.CoverageNarrative+CoverageNarrativeOptions] { get }
 ToolUp.Facts.FactsComposeOptions.DatasetModels : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.DatasetModelsDeclaration] { get }
@@ -1767,6 +1767,7 @@ ToolUp.Facts.FactsComposeOptions.FactTables : Microsoft.FSharp.Core.FSharpOption
 ToolUp.Facts.FactsComposeOptions.ForecastFacts : System.Boolean { get }
 ToolUp.Facts.FactsComposeOptions.GroundingEnvelopeSeal : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.GroundingEnvelopeSealDeclaration] { get }
 ToolUp.Facts.FactsComposeOptions.Methods : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.MethodProfile] { get }
+ToolUp.Facts.FactsComposeOptions.ModelLineRefresh : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.ModelLineRefreshDeclaration] { get }
 ToolUp.Facts.FactsComposeOptions.NarrativeCalculations : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.NarrativeCalculations] { get }
 ToolUp.Facts.FactsComposeOptions.NarrativeForecasts : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.NarrativeForecasts] { get }
 ToolUp.Facts.FactsComposeOptions.PipelineProfile : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.RegisteredPipelineProfile] { get }
@@ -2515,6 +2516,142 @@ ToolUp.Facts.MethodToolBuild..ctor(ToolUp.Platform.AIToolDefinition, Microsoft.F
 ToolUp.Facts.MethodToolBuild.Answer : Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Facts.FactBrowseHandler+FactBrowseDeps, Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Platform.ResolvedScope, Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Control.FSharpAsync`1[System.String]]]]] { get }
 ToolUp.Facts.MethodToolBuild.Definition : ToolUp.Platform.AIToolDefinition { get }
 ToolUp.Facts.MethodToolBuild.Executor : Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.AspNetCore.Http.HttpContext, Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Control.FSharpAsync`1[System.String]]] { get }
+ToolUp.Facts.ModelLineFreshness (class)
+ToolUp.Facts.ModelLineFreshness..ctor(System.String, Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Infra.DatasetVersionRef], Microsoft.FSharp.Core.FSharpOption`1[System.DateTimeOffset], System.Boolean)
+ToolUp.Facts.ModelLineFreshness.Current : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
+ToolUp.Facts.ModelLineFreshness.DataAsOf : Microsoft.FSharp.Core.FSharpOption`1[System.DateTimeOffset] { get }
+ToolUp.Facts.ModelLineFreshness.Line : System.String { get }
+ToolUp.Facts.ModelLineFreshness.Stale : System.Boolean { get }
+ToolUp.Facts.ModelLineFreshness.TrainedOn : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Infra.DatasetVersionRef] { get }
+ToolUp.Facts.ModelLineRefresh (class)
+ToolUp.Facts.ModelLineRefresh.HoldoutSuffix : System.String (literal)
+ToolUp.Facts.ModelLineRefresh.LineKey : System.String (literal)
+ToolUp.Facts.ModelLineRefresh.RecordDataType : System.String (literal)
+ToolUp.Facts.ModelLineRefresh.SourceKey : System.String (literal)
+ToolUp.Facts.ModelLineRefresh.VintageAnnotation : System.String (literal)
+ToolUp.Facts.ModelLineRefresh.WindowSuffix : System.String (literal)
+ToolUp.Facts.ModelLineRefresh.freshness(ToolUp.Facts.ModelLineRefreshDeps, System.String, ToolUp.Facts.ModelLineRefreshPolicy) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.ModelLineFreshness, ToolUp.Facts.ModelLineRefreshError]]
+ToolUp.Facts.ModelLineRefresh.history(ToolUp.Platform.Infra.IDataObjectStore, System.String, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.ModelLineRefreshRecord]]
+ToolUp.Facts.ModelLineRefresh.recordId(System.String, System.String, System.Int32, System.String) : System.String
+ToolUp.Facts.ModelLineRefresh.refresh(ToolUp.Facts.ModelLineRefreshDeps, System.String, System.String, ToolUp.Facts.ModelLineRefreshPolicy) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.ModelLineRefreshRecord, ToolUp.Facts.ModelLineRefreshError]]
+ToolUp.Facts.ModelLineRefreshDeclaration (class)
+ToolUp.Facts.ModelLineRefreshDeclaration..ctor(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.ModelLineRefreshPolicy], Microsoft.FSharp.Core.FSharpFunc`2[System.IServiceProvider, ToolUp.Facts.ModelLineRefreshDeps])
+ToolUp.Facts.ModelLineRefreshDeclaration.Deps : Microsoft.FSharp.Core.FSharpFunc`2[System.IServiceProvider, ToolUp.Facts.ModelLineRefreshDeps] { get }
+ToolUp.Facts.ModelLineRefreshDeclaration.Policies : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.ModelLineRefreshPolicy] { get }
+ToolUp.Facts.ModelLineRefreshDeps (class)
+ToolUp.Facts.ModelLineRefreshDeps..ctor(ToolUp.Platform.Infra.IModelRegistry, ToolUp.Platform.Infra.IModelLineStore, ToolUp.Platform.Infra.ModelFitProviderRegistry, ToolUp.Platform.Jobs.IModelEvaluationRunner, ToolUp.Platform.Infra.IDatasetStore, ToolUp.Platform.Infra.IDataObjectStore, ToolUp.Platform.IAuditLog, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Infra.ComputeBudgetGuard], Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, System.DateTimeOffset])
+ToolUp.Facts.ModelLineRefreshDeps.Audit : ToolUp.Platform.IAuditLog { get }
+ToolUp.Facts.ModelLineRefreshDeps.Budget : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Infra.ComputeBudgetGuard] { get }
+ToolUp.Facts.ModelLineRefreshDeps.DataObjects : ToolUp.Platform.Infra.IDataObjectStore { get }
+ToolUp.Facts.ModelLineRefreshDeps.Datasets : ToolUp.Platform.Infra.IDatasetStore { get }
+ToolUp.Facts.ModelLineRefreshDeps.Evaluations : ToolUp.Platform.Jobs.IModelEvaluationRunner { get }
+ToolUp.Facts.ModelLineRefreshDeps.Fits : ToolUp.Platform.Infra.ModelFitProviderRegistry { get }
+ToolUp.Facts.ModelLineRefreshDeps.Lines : ToolUp.Platform.Infra.IModelLineStore { get }
+ToolUp.Facts.ModelLineRefreshDeps.Now : Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, System.DateTimeOffset] { get }
+ToolUp.Facts.ModelLineRefreshDeps.Registry : ToolUp.Platform.Infra.IModelRegistry { get }
+ToolUp.Facts.ModelLineRefreshError (class)
+ToolUp.Facts.ModelLineRefreshError.IsMalformed : System.Boolean { get }
+ToolUp.Facts.ModelLineRefreshError.IsPromotionFailure : System.Boolean { get }
+ToolUp.Facts.ModelLineRefreshError.IsStoreFailure : System.Boolean { get }
+ToolUp.Facts.ModelLineRefreshError.Tag : System.Int32 { get }
+ToolUp.Facts.ModelLineRefreshError+Malformed (class)
+ToolUp.Facts.ModelLineRefreshError+Malformed.reason : System.String { get }
+ToolUp.Facts.ModelLineRefreshError+PromotionFailure (class)
+ToolUp.Facts.ModelLineRefreshError+PromotionFailure.Item : ToolUp.Platform.Jobs.PromotionPolicyError { get }
+ToolUp.Facts.ModelLineRefreshError+StoreFailure (class)
+ToolUp.Facts.ModelLineRefreshError+StoreFailure.reason : System.String { get }
+ToolUp.Facts.ModelLineRefreshError+Tags (class)
+ToolUp.Facts.ModelLineRefreshError+Tags.Malformed : System.Int32 (literal)
+ToolUp.Facts.ModelLineRefreshError+Tags.PromotionFailure : System.Int32 (literal)
+ToolUp.Facts.ModelLineRefreshError+Tags.StoreFailure : System.Int32 (literal)
+ToolUp.Facts.ModelLineRefreshErrorModule (class)
+ToolUp.Facts.ModelLineRefreshErrorModule.describe(ToolUp.Facts.ModelLineRefreshError) : System.String
+ToolUp.Facts.ModelLineRefreshJob (class)
+ToolUp.Facts.ModelLineRefreshJob.Actor : System.String (literal)
+ToolUp.Facts.ModelLineRefreshJob.HandlerName : System.String (literal)
+ToolUp.Facts.ModelLineRefreshJob.hostedService(ToolUp.Facts.ModelLineRefreshDeclaration, System.IServiceProvider) : Microsoft.Extensions.Hosting.IHostedService
+ToolUp.Facts.ModelLineRefreshJob.job(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.ModelLineRefreshPolicy], ToolUp.Facts.ModelLineRefreshDeps) : ToolUp.Platform.Jobs.RunJob`1[ToolUp.Facts.ModelLineRefreshJobPayload]
+ToolUp.Facts.ModelLineRefreshJob.onMinted(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.ModelLineRefreshPolicy], System.IServiceProvider, ToolUp.Platform.ResolvedScope, ToolUp.Facts.FactSliceVintageBinding, ToolUp.Platform.DatasetVersion) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.Unit]
+ToolUp.Facts.ModelLineRefreshJob.registrationFor(System.String, System.String, System.String, ToolUp.Platform.Trigger) : ToolUp.Platform.JobRegistration
+ToolUp.Facts.ModelLineRefreshJobPayload (class)
+ToolUp.Facts.ModelLineRefreshJobPayload..ctor(System.String)
+ToolUp.Facts.ModelLineRefreshJobPayload.Line : System.String { get }
+ToolUp.Facts.ModelLineRefreshOutcome (class)
+ToolUp.Facts.ModelLineRefreshOutcome.BudgetDenied : ToolUp.Facts.ModelLineRefreshOutcome { get }
+ToolUp.Facts.ModelLineRefreshOutcome.Deferred : ToolUp.Facts.ModelLineRefreshOutcome { get }
+ToolUp.Facts.ModelLineRefreshOutcome.FitFailed : ToolUp.Facts.ModelLineRefreshOutcome { get }
+ToolUp.Facts.ModelLineRefreshOutcome.GateFailed : ToolUp.Facts.ModelLineRefreshOutcome { get }
+ToolUp.Facts.ModelLineRefreshOutcome.IsBudgetDenied : System.Boolean { get }
+ToolUp.Facts.ModelLineRefreshOutcome.IsDeferred : System.Boolean { get }
+ToolUp.Facts.ModelLineRefreshOutcome.IsFitFailed : System.Boolean { get }
+ToolUp.Facts.ModelLineRefreshOutcome.IsGateFailed : System.Boolean { get }
+ToolUp.Facts.ModelLineRefreshOutcome.IsNoIncumbent : System.Boolean { get }
+ToolUp.Facts.ModelLineRefreshOutcome.IsNoVintage : System.Boolean { get }
+ToolUp.Facts.ModelLineRefreshOutcome.IsPromoted : System.Boolean { get }
+ToolUp.Facts.ModelLineRefreshOutcome.IsQueued : System.Boolean { get }
+ToolUp.Facts.ModelLineRefreshOutcome.IsRejected : System.Boolean { get }
+ToolUp.Facts.ModelLineRefreshOutcome.IsUpToDate : System.Boolean { get }
+ToolUp.Facts.ModelLineRefreshOutcome.IsVintageRefused : System.Boolean { get }
+ToolUp.Facts.ModelLineRefreshOutcome.NoIncumbent : ToolUp.Facts.ModelLineRefreshOutcome { get }
+ToolUp.Facts.ModelLineRefreshOutcome.NoVintage : ToolUp.Facts.ModelLineRefreshOutcome { get }
+ToolUp.Facts.ModelLineRefreshOutcome.Promoted : ToolUp.Facts.ModelLineRefreshOutcome { get }
+ToolUp.Facts.ModelLineRefreshOutcome.Queued : ToolUp.Facts.ModelLineRefreshOutcome { get }
+ToolUp.Facts.ModelLineRefreshOutcome.Rejected : ToolUp.Facts.ModelLineRefreshOutcome { get }
+ToolUp.Facts.ModelLineRefreshOutcome.Tag : System.Int32 { get }
+ToolUp.Facts.ModelLineRefreshOutcome.UpToDate : ToolUp.Facts.ModelLineRefreshOutcome { get }
+ToolUp.Facts.ModelLineRefreshOutcome.VintageRefused : ToolUp.Facts.ModelLineRefreshOutcome { get }
+ToolUp.Facts.ModelLineRefreshOutcome+Tags (class)
+ToolUp.Facts.ModelLineRefreshOutcome+Tags.BudgetDenied : System.Int32 (literal)
+ToolUp.Facts.ModelLineRefreshOutcome+Tags.Deferred : System.Int32 (literal)
+ToolUp.Facts.ModelLineRefreshOutcome+Tags.FitFailed : System.Int32 (literal)
+ToolUp.Facts.ModelLineRefreshOutcome+Tags.GateFailed : System.Int32 (literal)
+ToolUp.Facts.ModelLineRefreshOutcome+Tags.NoIncumbent : System.Int32 (literal)
+ToolUp.Facts.ModelLineRefreshOutcome+Tags.NoVintage : System.Int32 (literal)
+ToolUp.Facts.ModelLineRefreshOutcome+Tags.Promoted : System.Int32 (literal)
+ToolUp.Facts.ModelLineRefreshOutcome+Tags.Queued : System.Int32 (literal)
+ToolUp.Facts.ModelLineRefreshOutcome+Tags.Rejected : System.Int32 (literal)
+ToolUp.Facts.ModelLineRefreshOutcome+Tags.UpToDate : System.Int32 (literal)
+ToolUp.Facts.ModelLineRefreshOutcome+Tags.VintageRefused : System.Int32 (literal)
+ToolUp.Facts.ModelLineRefreshOutcomeModule (class)
+ToolUp.Facts.ModelLineRefreshOutcomeModule.isFinal(ToolUp.Facts.ModelLineRefreshOutcome) : System.Boolean
+ToolUp.Facts.ModelLineRefreshPolicy (class)
+ToolUp.Facts.ModelLineRefreshPolicy..ctor(System.String, System.String, System.Int32, Microsoft.FSharp.Core.FSharpOption`1[System.String], System.String, ToolUp.Facts.RefitSpec, ToolUp.Facts.RefreshWindow, ToolUp.Facts.RefitCadence, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Jobs.PromotionTolerance], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Jobs.PromotionTolerance], ToolUp.Platform.Infra.ModelTransitionAuthority, Microsoft.FSharp.Core.FSharpOption`1[System.TimeSpan], ToolUp.Facts.VintageQualityOptions)
+ToolUp.Facts.ModelLineRefreshPolicy.Cadence : ToolUp.Facts.RefitCadence { get }
+ToolUp.Facts.ModelLineRefreshPolicy.DatasetId : System.String { get }
+ToolUp.Facts.ModelLineRefreshPolicy.DeclaredBy : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
+ToolUp.Facts.ModelLineRefreshPolicy.Grant : ToolUp.Platform.Infra.ModelTransitionAuthority { get }
+ToolUp.Facts.ModelLineRefreshPolicy.Line : System.String { get }
+ToolUp.Facts.ModelLineRefreshPolicy.PolicyId : System.String { get }
+ToolUp.Facts.ModelLineRefreshPolicy.PromoteWhen : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Jobs.PromotionTolerance] { get }
+ToolUp.Facts.ModelLineRefreshPolicy.Quality : ToolUp.Facts.VintageQualityOptions { get }
+ToolUp.Facts.ModelLineRefreshPolicy.Refit : ToolUp.Facts.RefitSpec { get }
+ToolUp.Facts.ModelLineRefreshPolicy.RejectUnless : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Jobs.PromotionTolerance] { get }
+ToolUp.Facts.ModelLineRefreshPolicy.StalenessLimit : Microsoft.FSharp.Core.FSharpOption`1[System.TimeSpan] { get }
+ToolUp.Facts.ModelLineRefreshPolicy.Version : System.Int32 { get }
+ToolUp.Facts.ModelLineRefreshPolicy.Window : ToolUp.Facts.RefreshWindow { get }
+ToolUp.Facts.ModelLineRefreshPolicyModule (class)
+ToolUp.Facts.ModelLineRefreshPolicyModule.create(System.String, System.String, System.String, ToolUp.Facts.RefitSpec) : ToolUp.Facts.ModelLineRefreshPolicy
+ToolUp.Facts.ModelLineRefreshPolicyModule.malformed(Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.ModelLineRefreshPolicy]) : Microsoft.FSharp.Collections.FSharpList`1[System.String]
+ToolUp.Facts.ModelLineRefreshPolicyModule.promotionGrant : ToolUp.Platform.Infra.ModelTransitionAuthority { get }
+ToolUp.Facts.ModelLineRefreshPolicyModule.promotionPolicy(ToolUp.Facts.ModelLineRefreshPolicy) : ToolUp.Platform.Jobs.PromotionPolicy
+ToolUp.Facts.ModelLineRefreshRecord (class)
+ToolUp.Facts.ModelLineRefreshRecord..ctor(System.String, System.String, System.String, System.String, System.Int32, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Infra.DatasetVersionRef], System.String, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.VintageQualityCheck], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Infra.DatasetVersionRef], Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Infra.DatasetVersionRef], Microsoft.FSharp.Core.FSharpOption`1[System.String], ToolUp.Facts.ModelLineRefreshOutcome, System.String, System.DateTimeOffset)
+ToolUp.Facts.ModelLineRefreshRecord.CandidateKeyHash : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
+ToolUp.Facts.ModelLineRefreshRecord.ComparisonId : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
+ToolUp.Facts.ModelLineRefreshRecord.Detail : System.String { get }
+ToolUp.Facts.ModelLineRefreshRecord.Holdout : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Infra.DatasetVersionRef] { get }
+ToolUp.Facts.ModelLineRefreshRecord.IncumbentKeyHash : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
+ToolUp.Facts.ModelLineRefreshRecord.Input : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Infra.DatasetVersionRef] { get }
+ToolUp.Facts.ModelLineRefreshRecord.Line : System.String { get }
+ToolUp.Facts.ModelLineRefreshRecord.Outcome : ToolUp.Facts.ModelLineRefreshOutcome { get }
+ToolUp.Facts.ModelLineRefreshRecord.PolicyId : System.String { get }
+ToolUp.Facts.ModelLineRefreshRecord.PolicyVersion : System.Int32 { get }
+ToolUp.Facts.ModelLineRefreshRecord.Quality : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.VintageQualityCheck] { get }
+ToolUp.Facts.ModelLineRefreshRecord.RecordId : System.String { get }
+ToolUp.Facts.ModelLineRefreshRecord.RecordedAt : System.DateTimeOffset { get }
+ToolUp.Facts.ModelLineRefreshRecord.ScopeId : System.String { get }
+ToolUp.Facts.ModelLineRefreshRecord.Vintage : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Infra.DatasetVersionRef] { get }
+ToolUp.Facts.ModelLineRefreshRecord.VintageAddress : System.String { get }
 ToolUp.Facts.NarrativeCalculations (class)
 ToolUp.Facts.NarrativeCalculations.Declarations : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.CalculationDeclaration] { get }
 ToolUp.Facts.NarrativeCalculationsModule (class)
@@ -2784,6 +2921,32 @@ ToolUp.Facts.RecomputeJobHandlerModule.scheduleRecompute(ToolUp.Platform.Jobs.IJ
 ToolUp.Facts.RecomputeJobPayload (class)
 ToolUp.Facts.RecomputeJobPayload..ctor(System.String)
 ToolUp.Facts.RecomputeJobPayload.factId : System.String { get }
+ToolUp.Facts.RefitCadence (class)
+ToolUp.Facts.RefitCadence.EveryVintage : ToolUp.Facts.RefitCadence { get }
+ToolUp.Facts.RefitCadence.IsAtMostEvery : System.Boolean { get }
+ToolUp.Facts.RefitCadence.IsEveryVintage : System.Boolean { get }
+ToolUp.Facts.RefitCadence.Tag : System.Int32 { get }
+ToolUp.Facts.RefitCadence+AtMostEvery (class)
+ToolUp.Facts.RefitCadence+AtMostEvery.interval : System.TimeSpan { get }
+ToolUp.Facts.RefitCadence+Tags (class)
+ToolUp.Facts.RefitCadence+Tags.AtMostEvery : System.Int32 (literal)
+ToolUp.Facts.RefitCadence+Tags.EveryVintage : System.Int32 (literal)
+ToolUp.Facts.RefitSpec (class)
+ToolUp.Facts.RefitSpec..ctor(System.String, ToolUp.Platform.Infra.ModelSpecRef, System.Int64, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Infra.GateSpec])
+ToolUp.Facts.RefitSpec.Gates : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Infra.GateSpec] { get }
+ToolUp.Facts.RefitSpec.ProviderKind : System.String { get }
+ToolUp.Facts.RefitSpec.Seed : System.Int64 { get }
+ToolUp.Facts.RefitSpec.Spec : ToolUp.Platform.Infra.ModelSpecRef { get }
+ToolUp.Facts.RefreshWindow (class)
+ToolUp.Facts.RefreshWindow.Expanding : ToolUp.Facts.RefreshWindow { get }
+ToolUp.Facts.RefreshWindow.IsExpanding : System.Boolean { get }
+ToolUp.Facts.RefreshWindow.IsSliding : System.Boolean { get }
+ToolUp.Facts.RefreshWindow.Tag : System.Int32 { get }
+ToolUp.Facts.RefreshWindow+Sliding (class)
+ToolUp.Facts.RefreshWindow+Sliding.periods : System.Int32 { get }
+ToolUp.Facts.RefreshWindow+Tags (class)
+ToolUp.Facts.RefreshWindow+Tags.Expanding : System.Int32 (literal)
+ToolUp.Facts.RefreshWindow+Tags.Sliding : System.Int32 (literal)
 ToolUp.Facts.RefusedFactJob (class)
 ToolUp.Facts.RefusedFactJob..ctor(System.Guid, System.String, System.String, System.DateTime)
 ToolUp.Facts.RefusedFactJob.CreatedAt : System.DateTime { get }
@@ -3032,6 +3195,32 @@ ToolUp.Facts.ViewerAwareDisclosureModule (class)
 ToolUp.Facts.ViewerAwareDisclosureModule.UnreadableRef : System.String (literal)
 ToolUp.Facts.ViewerAwareDisclosureModule.audienceIsRequester(ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface) : System.Boolean
 ToolUp.Facts.ViewerAwareDisclosureModule.resolveViewer(ToolUp.Facts.DisclosureViewerSources, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Scope.RequestViewer], System.String, Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Core.FSharpOption`1[System.String]], ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.DisclosureViewer, System.String]]
+ToolUp.Facts.VintageQuality (class)
+ToolUp.Facts.VintageQuality.MaxFindings : System.Int32 (literal)
+ToolUp.Facts.VintageQuality.PeriodEndColumn : System.String (literal)
+ToolUp.Facts.VintageQuality.defaults : ToolUp.Facts.VintageQualityOptions { get }
+ToolUp.Facts.VintageQuality.latestPeriod(ToolUp.Platform.DatasetSchema, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.DatasetRow]) : Microsoft.FSharp.Core.FSharpOption`1[System.DateTimeOffset]
+ToolUp.Facts.VintageQuality.periodStart(ToolUp.Platform.DatasetSchema) : Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Platform.DatasetRow, Microsoft.FSharp.Core.FSharpOption`1[System.DateTimeOffset]]]
+ToolUp.Facts.VintageQuality.refuses(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.VintageQualityCheck]) : System.Boolean
+ToolUp.Facts.VintageQuality.run(ToolUp.Facts.VintageQualityOptions, ToolUp.Platform.DatasetSchema, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.DatasetRow]) : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.VintageQualityCheck]
+ToolUp.Facts.VintageQualityCheck (class)
+ToolUp.Facts.VintageQualityCheck..ctor(System.String, ToolUp.Facts.VintageQualityKind, System.Boolean, Microsoft.FSharp.Collections.FSharpList`1[System.String])
+ToolUp.Facts.VintageQualityCheck.Findings : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
+ToolUp.Facts.VintageQualityCheck.Kind : ToolUp.Facts.VintageQualityKind { get }
+ToolUp.Facts.VintageQualityCheck.Name : System.String { get }
+ToolUp.Facts.VintageQualityCheck.Passed : System.Boolean { get }
+ToolUp.Facts.VintageQualityKind (class)
+ToolUp.Facts.VintageQualityKind.Advisory : ToolUp.Facts.VintageQualityKind { get }
+ToolUp.Facts.VintageQualityKind.IsAdvisory : System.Boolean { get }
+ToolUp.Facts.VintageQualityKind.IsStructural : System.Boolean { get }
+ToolUp.Facts.VintageQualityKind.Structural : ToolUp.Facts.VintageQualityKind { get }
+ToolUp.Facts.VintageQualityKind.Tag : System.Int32 { get }
+ToolUp.Facts.VintageQualityKind+Tags (class)
+ToolUp.Facts.VintageQualityKind+Tags.Advisory : System.Int32 (literal)
+ToolUp.Facts.VintageQualityKind+Tags.Structural : System.Int32 (literal)
+ToolUp.Facts.VintageQualityOptions (class)
+ToolUp.Facts.VintageQualityOptions..ctor(System.Double)
+ToolUp.Facts.VintageQualityOptions.ScaleShiftFactor : System.Double { get }
 ToolUp.Facts.WithholdingSurface (class)
 ToolUp.Facts.WithholdingSurface..ctor(System.String, ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface)
 ToolUp.Facts.WithholdingSurface.Name : System.String { get }

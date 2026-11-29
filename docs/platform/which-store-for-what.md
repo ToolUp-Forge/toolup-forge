@@ -158,6 +158,23 @@ so a rollback is a promotion of an earlier artifact. `ModelLines.retire` drives 
 resolution, never handed out. The durable store is `BlobModelLineStore` over `IDataObjectStore`; the
 process-local one is `InMemoryModelLineStore`. Nothing composes either (GP 13).
 
+## A line that refreshes itself keeps its evidence beside the artifacts
+
+A line declared with a refresh policy (`FactsComposeOptions.ModelLineRefresh`) is refitted on each new
+fact-slice vintage and promoted onto by a rule inside declared bands. Each step leaves a record in the
+store that owns its kind of thing, and none of them is a second copy of another:
+
+| Record | Lives in | Keyed by |
+|---|---|---|
+| The refit | `IModelRegistry`, annotated `modelLine.candidate` and `modelLine.vintage` | its composite key, as every fit |
+| A sliding window, a shadow holdout | `IDatasetStore`, as `<dataset>.window` and `<dataset>.shadow` versions naming the vintage they came from | `(datasetId, version)` |
+| The shadow comparison | `IDataObjectStore` (`toolup.modelshadowcomparison`) | the candidate's composite key |
+| The promotion decision | `IDataObjectStore` (`toolup.modelpromotiondecision`) | `(scope, artifact)` |
+| The refresh record: the quality battery, the inputs, the outcome | `IDataObjectStore` (`toolup.modellinerefresh`) | `(scope, line, policy version, vintage)` |
+| The promotion itself | `IModelLineStore`, authored by the policy, its reason naming the rule and who declared it | `(scope, line)` |
+
+The full description is [`docs/migrations/1227-model-line-refresh.md`](../migrations/1227-model-line-refresh.md).
+
 ## Provenance ties them together
 
 Model-artifact registration emits a **lineage edge** (`ILineageStore`, Phase 8a)
@@ -176,3 +193,5 @@ nodes it connects.
 - `ILineageStore` — the lineage query surface (Phase 8a).
 - `IModelLineStore` / `ModelLines` — model lines; see
   [`docs/migrations/1225-model-lines.md`](../migrations/1225-model-lines.md).
+- `ModelLineRefresh` — a line refreshed by declared rules; see
+  [`docs/migrations/1227-model-line-refresh.md`](../migrations/1227-model-line-refresh.md).

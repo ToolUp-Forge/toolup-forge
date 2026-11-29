@@ -585,6 +585,7 @@
         <Compile Include="InProcess\ForecastAccuracyTests.fs" />
         <Compile Include="InProcess\FactSliceVintageTests.fs" />
         <Compile Include="InProcess\ComputeFitModelProviderTests.fs" />
+        <Compile Include="InProcess\ModelLineRefreshTests.fs" />
         <Compile Include="InProcess\LanguageProfileTests.fs" />
         <Compile Include="InProcess\IdentitySeamCensusTests.fs" />
         <Compile Include="JobApiHandlerNamespaceTests.fs" />

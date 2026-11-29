@@ -12,7 +12,7 @@ open ToolUp.Platform.Infra
 open ToolUp.Platform.Jobs
 open ToolUp.Platform.Testing
 
-// ─── Phase 645 — registry promotion policies ────────────────────────────
+// ─── Registry promotion policies ────────────────────────────────────────
 //
 // Two halves, deliberately tested apart.
 //
@@ -25,8 +25,8 @@ open ToolUp.Platform.Testing
 // the function cannot reach the wrong one.
 //
 // The **evaluator** is exercised over the real blob-backed registry, so the
-// transitions it drives are real Phase 453 versioned writes judged by the
-// real Phase 644 seam. It asserts:
+// transitions it drives are real versioned registry writes judged by the
+// real transition seam. It asserts:
 //   * a fit within tolerance auto-promotes, and the promotion is attributed
 //     to the POLICY (author kind `policy`, author id = the policy id) —
 //     i.e. it went through 644's seam rather than around it;
@@ -127,7 +127,7 @@ let private registerWith
 let private register (stack: Stack) (seed: int64) (diagnostics: (string * float) list) =
     registerWith stack SpecPayload Map.empty seed diagnostics
 
-/// Promote an artifact the ordinary Phase 453 way — the incumbent a policy
+/// Promote an artifact the ordinary registry way — the incumbent a policy
 /// then judges a challenger against.
 let private approve (stack: Stack) (keyHash: string) = async {
     match! stack.Registry.TransitionStatus(scope, keyHash, ModelArtifactStatus.Approved, Owner, UserId "u1") with
@@ -692,7 +692,7 @@ let tests =
             Expect.equal superseded.Head.SupersedingKeyHash challenger.CompositeKey.Hash "and the one that displaced it"
             Expect.isTrue superseded.Head.Retired "and recording that the retirement completed"
 
-            // Both transitions went through the Phase 644 seam AS THE
+            // Both transitions went through the transition seam AS THE
             // POLICY — this is the assertion that the phase added a case
             // rather than a second state machine.
             let attributed = attributedRows stack.Audit |> List.filter _.Admitted
@@ -890,7 +890,7 @@ let tests =
         }
 
         testAsync "a policy holding no grant judges and records but moves nothing" {
-            // Phase 644 takes the grant as a parameter precisely so an
+            // The transition seam takes the grant as a parameter precisely so an
             // author cannot carry one it controls. A policy record IS the
             // deployment's declaration — and one that declares no grant is a
             // legitimate dry run, not a broken policy.

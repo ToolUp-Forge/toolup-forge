@@ -9,7 +9,7 @@ open ToolUp.Platform.Infra
 open System
 open System.Text
 
-// ─── Phase 645 — registry promotion policies ────────────────────────────
+// ─── Registry promotion policies ────────────────────────────────────────
 //
 // Governed always-on modelling needs "auto-promote only within declared
 // tolerances, otherwise queue for human curation" as substrate, not as app
@@ -19,7 +19,7 @@ open System.Text
 // one, or refused outright.
 //
 // **It adds no second state machine.** Every verdict that moves an artifact
-// is executed through the Phase 644 author-agnostic seam
+// is executed through the author-agnostic transition seam
 // (`ModelTransition.invoke`) with `ModelTransitionAuthor.PolicyVerdict` —
 // the case 644 cut for exactly this. The lifecycle graph, the declared-grant
 // check and the attributed audit row are therefore written once and judged
@@ -95,7 +95,7 @@ type PromotionComparator =
     | AtMost of threshold: float
     /// The observed metric must beat the incumbent's, **in the tolerance's
     /// declared direction**, by more than `margin` (`0.0` = any strict
-    /// improvement). The champion-challenger comparison (Phase 456) as a
+    /// improvement). The champion-challenger comparison as a
     /// declared predicate.
     | ImprovesOnIncumbentBy of margin: float
     /// Stability: the observed metric may be worse than the incumbent's, in
@@ -157,7 +157,7 @@ type PromotionTolerance = {
     /// The metric name to look up in the observed (and incumbent) map. A
     /// name forge looks up — never a statistic forge computes (plan D10).
     Metric: string
-    /// Which way this metric improves (Phase 456's `MetricDirection`, reused
+    /// Which way this metric improves (the evaluation harness's `MetricDirection`, reused
     /// rather than re-declared so a comparison and a policy cannot disagree
     /// about what "better" means).
     Direction: MetricDirection
@@ -172,12 +172,12 @@ type PromotionTolerance = {
 /// whose evidence source is the caller's choice is not a declared policy.
 [<RequireQualifiedAccess>]
 type PromotionMetricSource =
-    /// The artifact's fit-reported diagnostics (Phase 453), carried verbatim
+    /// The artifact's fit-reported diagnostics, carried verbatim
     /// from the fit. Available on every registered artifact with no further
     /// substrate composed.
     | Diagnostics
     /// The most recent stored holdout-evaluation run's provider-computed
-    /// metrics (Phase 456) — i.e. score / comparison output. Requires an
+    /// metrics — i.e. score / comparison output. Requires an
     /// `IModelEvaluationRunner` to be composed; a policy declaring it
     /// without one queues rather than promoting on nothing.
     | LatestEvaluation
@@ -208,7 +208,7 @@ module PromotionMetricSource =
 /// exists to make that a visible omission rather than an invisible one.
 ///
 /// **The grant is declared here because a policy's authority is the
-/// deployment's statement, not the policy's own claim.** Phase 644 takes the
+/// deployment's statement, not the policy's own claim.** The transition seam takes the
 /// grant as a parameter precisely so an author cannot carry one it controls;
 /// a policy record IS a deployment declaration, so this is where the
 /// deployment says what its policy may do. `ModelTransitionAuthority.none`
@@ -235,7 +235,7 @@ type PromotionPolicy = {
     /// nothing is ever auto-promoted** — see the file header on why the
     /// vacuous-truth reading is refused.
     PromoteWhen: PromotionTolerance list
-    /// What this policy is permitted to drive an artifact into (Phase 644).
+    /// What this policy is permitted to drive an artifact into, through the transition seam.
     /// `Approved` for auto-promotion; `Retired` for rejection AND for
     /// retiring a superseded incumbent.
     Grant: ModelTransitionAuthority
@@ -322,7 +322,7 @@ module PromotionPolicy =
 type PromotionPolicyVerdict =
     /// Within every declared promotion tolerance — promote without a human.
     | AutoPromote
-    /// Held for human curation. The artifact stays where Phase 453's
+    /// Held for human curation. The artifact stays where the
     /// lifecycle already puts an unpromoted fit (`Fitted`); nothing moves.
     | QueueForCuration
     /// A declared floor was proven breached — the artifact is retired
@@ -393,7 +393,7 @@ type PromotionToleranceCheck = {
 /// reached it, the evidence it rested on, and what it moved.
 ///
 /// **This is the durable half of the phase.** A verdict that promoted
-/// something leaves an attributed transition row (Phase 644); a verdict that
+/// something leaves an attributed transition row; a verdict that
 /// queued leaves no transition at all, so without this record the queue
 /// would be an operator's memory and the evidence would be gone the moment
 /// the process exited.
@@ -404,7 +404,7 @@ type PromotionDecision = {
     DecisionId: string
     /// Scope the decision was made under (GP 4).
     ScopeId: string
-    /// Composite-key hash of the judged artifact (Phase 453, plan D5).
+    /// Composite-key hash of the judged artifact (plan D5).
     ArtifactKeyHash: string
     /// The policy that judged. `""` when no policy governed the artifact —
     /// the fail-safe queue still records a decision, and pretending a policy
@@ -562,7 +562,7 @@ module PromotionJudge =
                     | PromotionComparator.AtLeast threshold -> value >= threshold
                     | PromotionComparator.AtMost threshold -> value <= threshold
                     | PromotionComparator.ImprovesOnIncumbentBy margin ->
-                        // Phase 456's comparison, reused verbatim so a
+                        // The champion-challenger comparison, reused verbatim so a
                         // policy and a champion-challenger verdict cannot
                         // disagree about the same two numbers.
                         MetricDirection.beats tolerance.Direction margin value (Option.get incumbentValue)
@@ -701,7 +701,7 @@ type PromotionQueueEntry = {
 /// declares `LatestEvaluation` without one queues, with the reason saying so.
 type PromotionPolicyDeps = {
     Registry: IModelRegistry
-    /// Phase 456 runner — the source of holdout metrics. `None` when the
+    /// The evaluation runner — the source of holdout metrics. `None` when the
     /// deployment composes none.
     Evaluations: IModelEvaluationRunner option
     /// Where decision records live (the `BlobModelRegistry` idiom — no new
@@ -778,13 +778,13 @@ module private ModelPromotionStorage =
         }
 
 /// The policy evaluator: judge a newly registered artifact against the
-/// declared policies and execute the verdict through the Phase 644 seam.
+/// declared policies and execute the verdict through the transition seam.
 ///
 /// **Composed explicitly or not at all (GP 13).** Nothing in forge calls
 /// this; a deployment wires it to whatever its "a new artifact exists"
-/// moment is — the Phase 599 batch-item registration, a Phase 601
+/// moment is — a batch-item registration, a
 /// re-vintage-triggered refit, or the job handler below. A deployment that
-/// never constructs it is byte-for-byte unchanged (GP 11), and Phase 453
+/// never constructs it is byte-for-byte unchanged (GP 11), and ordinary
 /// transitions stay exactly as they were.
 type ModelPromotionPolicyEvaluator(policies: PromotionPolicy list, deps: PromotionPolicyDeps) =
 
@@ -872,7 +872,7 @@ type ModelPromotionPolicyEvaluator(policies: PromotionPolicy list, deps: Promoti
     /// The incumbent a policy judges `artifact` against.
     ///
     /// **The spec-hash rule** (a policy with no line): the currently-`Approved`
-    /// artifact fit from the same opaque spec — Phase 453's "all vintages of
+    /// artifact fit from the same opaque spec — "all vintages of
     /// one modelling decision" — most recently registered first, tie-broken
     /// by ordinal composite-key hash, so two clones resolve the same
     /// incumbent from the same store. **The line rule** (a policy with a
@@ -955,7 +955,7 @@ type ModelPromotionPolicyEvaluator(policies: PromotionPolicy list, deps: Promoti
             )
         | Some _, Some _, Some _ -> None
 
-    /// Drive one transition through the Phase 644 seam as the policy.
+    /// Drive one transition through the transition seam as the policy.
     let transition
         (scopeId: string)
         (policy: PromotionPolicy)
@@ -1153,7 +1153,7 @@ type ModelPromotionPolicyEvaluator(policies: PromotionPolicy list, deps: Promoti
                         match PromotionPolicyVerdict.target verdict with
                         | None ->
                             // A queue moves nothing. The artifact stays in the
-                            // status Phase 453's lifecycle already holds an
+                            // status the lifecycle already holds an
                             // uncurated fit in, which is what makes the queue a
                             // registry query rather than a new status.
                             return! recordDecision decision
@@ -1244,7 +1244,7 @@ type ModelPromotionPolicyEvaluator(policies: PromotionPolicy list, deps: Promoti
     /// no human has moved since.
     ///
     /// **A registry query, narrowed by the standing decision.** The status
-    /// half is `QueryByStatus(scope, Fitted)` — Phase 453 already models
+    /// half is `QueryByStatus(scope, Fitted)` — the lifecycle already models
     /// "registered, not yet promoted" as `Fitted`, so an artifact awaiting
     /// curation is one the lifecycle already holds there. Ordered by
     /// decision time, oldest first, so a queue is worked in the order it
@@ -1288,20 +1288,20 @@ module ModelPromotionPolicyEvaluator =
     let create (policies: PromotionPolicy list) (deps: PromotionPolicyDeps) : ModelPromotionPolicyEvaluator =
         ModelPromotionPolicyEvaluator(policies, deps)
 
-// ─── Phase 651 — the policy as a registration observer ──────────────────
+// ─── The policy as a registration observer ──────────────────────────────
 //
 // The evaluator above answers "a new artifact exists, decide what happens
-// to it", and until Phase 651 the *first half of that sentence* was the
+// to it", and the *first half of that sentence* would otherwise be the
 // consumer's job to notice. This binding closes it: composing promotion
 // policies over a registry means every successful, non-replay registration
 // is evaluated and its verdict executed, with no per-deployment glue.
 
-/// Phase 651 — the promotion evaluator, as an observer of registration.
+/// The promotion evaluator, as an observer of registration.
 ///
 /// **What "fails" here, and what does not.** Every uncertainty INSIDE a
 /// judgment — an unevaluable tolerance, an absent incumbent, a metric
 /// source that raised, no declared policy at all — is already a recorded
-/// `QueueForCuration` decision rather than an error (Phase 645's fail-safe
+/// `QueueForCuration` decision rather than an error (the fail-safe
 /// rule), so it never reaches this observer as a failure and the artifact
 /// is left exactly where the lifecycle holds an uncurated fit. What DOES
 /// raise is the envelope failing outright: no artifact, an unreadable
@@ -1331,7 +1331,7 @@ module ModelPromotionPolicyObserver =
     let create (evaluator: ModelPromotionPolicyEvaluator) : IModelRegistrationObserver =
         ModelPromotionPolicyObserver(evaluator) :> IModelRegistrationObserver
 
-    /// Phase 651 — compose declared promotion policies over a registry in
+    /// Compose declared promotion policies over a registry in
     /// one call: register → evaluate → verdict-as-transition, end to end.
     ///
     /// Returns the registry a deployment should hand out **and** the
