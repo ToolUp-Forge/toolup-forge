@@ -43,6 +43,12 @@ open ToolUp.Platform
 // joined table is named by its id (a `Ref` source), never written into the
 // pipeline, and is read through the same gated slice read as the request's
 // table.
+//
+// **Models behind a switch.** The model switch (`PipelineProfile.withModels`)
+// admits `fit` and `predict` together; it is off in every profile until a
+// deployment turns it on. `predict` is admitted only with it: its model is
+// fitted over the request's own table, named by its id, so the slice is still
+// the only source.
 
 /// A join step, as a relation check reads it.
 type PipelineJoin = {
@@ -94,6 +100,10 @@ type PipelineProfile = {
     Fields: Map<string, Set<string>>
     /// The check a join step must pass. A profile admits `join` only with one.
     RelationCheck: PipelineRelationCheck option
+    /// The model switch: on, `fit` and `predict` are admitted, and `predict`
+    /// is admitted only when it is on. Off unless `PipelineProfile.withModels`
+    /// turns it on.
+    Models: bool
 }
 
 /// Why a profile was refused at registration. Nothing was registered.
@@ -349,6 +359,12 @@ module PipelineProfile =
     /// expressions that need a binding no evaluation gives.
     let private otherSourceSteps = set [ "union"; "intersect"; "except"; "predict" ]
 
+    [<Literal>]
+    let private PredictStep = "predict"
+
+    /// The verbs the model switch admits.
+    let modelSteps: string list = [ "fit"; PredictStep ]
+
     let private unbindable = set [ "param"; "now" ]
 
     [<Literal>]
@@ -365,6 +381,7 @@ module PipelineProfile =
         Functions = Set.empty
         Fields = Map.empty
         RelationCheck = None
+        Models = false
     }
 
     /// The default profile: `filter`, `project`, `derive`, `groupBy`, `sort`,
@@ -455,6 +472,15 @@ module PipelineProfile =
             Fields = profile.Fields.Add(step, Set.ofList fields)
     }
 
+    /// Turn the model switch on and admit `fit` and `predict`: a fit over
+    /// the slice, and a prediction from a model fitted over the request's
+    /// own table.
+    let withModels (profile: PipelineProfile) : PipelineProfile = {
+        profile with
+            Models = true
+            Steps = Set.union profile.Steps (Set.ofList modelSteps)
+    }
+
     /// The relation check every join step must pass. Admitting `join` needs
     /// one.
     let withRelationCheck (check: PipelineRelationCheck) (profile: PipelineProfile) : PipelineProfile = {
@@ -532,6 +558,15 @@ module PipelineProfile =
             for (step, fields) in narrowed do
                 line (sprintf "- %s: %s" (code step) (codes fields))
 
+        if profile.Models then
+            line ""
+
+            line (
+                "Models: a `predict` step's model is fitted over this request's own fact table, named by its id in the model's `source`, "
+                + wire (ColumnCodec.encodeJson (Ref "<fact table id>"))
+                + ", never another table or a table written into the pipeline. A prediction reads every row of the table, so it is withheld wherever any cell of the table is."
+            )
+
         if profile.Steps.Contains JoinStep then
             line ""
 
@@ -563,7 +598,9 @@ module PipelineProfile =
             for step in profile.Steps do
                 if not (steps.Contains step) then
                     PipelineProfileRefusal.UnknownStep step
-                elif otherSourceSteps.Contains step then
+                // A prediction reads its model's training rows from the
+                // request's own table, which only the model switch admits.
+                elif otherSourceSteps.Contains step && not (step = PredictStep && profile.Models) then
                     PipelineProfileRefusal.ReadsAnotherSource step
             if profile.Steps.Contains JoinStep && profile.RelationCheck.IsNone then
                 PipelineProfileRefusal.JoinWithoutRelationCheck
@@ -732,6 +769,24 @@ module PipelineProfile =
                     // built around `register` still never joins.
                     | Join _, None ->
                         Error(PipelineRefusal.JoinRefused(i, "this deployment supplies no relation check"))
+                    // A prediction's model is fitted over the request's own
+                    // table, the slice, and nothing else.
+                    | Predict spec, _ ->
+                        match spec.Model with
+                        | PredictModel.Training(Ref source) when source = table && profile.Models -> go acc rest
+                        | PredictModel.Training(Ref source)
+                        | PredictModel.Coefficients(Ref source) ->
+                            Error(PipelineRefusal.OutsideProfile(i, "predict model source", source, [ table ]))
+                        | PredictModel.Training(Embedded _)
+                        | PredictModel.Coefficients(Embedded _) ->
+                            Error(
+                                PipelineRefusal.OutsideProfile(
+                                    i,
+                                    "predict model source",
+                                    "a table written into the pipeline",
+                                    [ table ]
+                                )
+                            )
                     | _ -> go acc rest
 
         go [] (List.indexed pipeline |> List.map (fun (i, step) -> i + 1, step))
@@ -755,6 +810,8 @@ module PipelineProfileRefusal =
         | PipelineProfileRefusal.UnknownField(step, field) -> sprintf "verb '%s' has no field '%s'" step field
         | PipelineProfileRefusal.FieldsOfUnadmittedStep step ->
             sprintf "the profile narrows the fields of verb '%s', which it does not admit" step
+        | PipelineProfileRefusal.ReadsAnotherSource "predict" ->
+            "verb 'predict' reads its model's training rows from another source, which a profile admits only with its model switch on (PipelineProfile.withModels), and then from the request's own table"
         | PipelineProfileRefusal.ReadsAnotherSource step ->
             sprintf
                 "verb '%s' reads another source, which no profile may admit: the slice is the only source, and only a join through a relation check reads another"

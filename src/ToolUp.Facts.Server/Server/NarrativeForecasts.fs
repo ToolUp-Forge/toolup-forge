@@ -62,46 +62,60 @@ open ToolUp.Platform.Compose
 // superseded, naming the reference the same forecast has now; any other
 // difference is an address mismatch.
 //
-// **Two evaluations, held equal.** The tool fits through `Fuaran.Compute`'s
-// exact decimal column operations (`ForecastCompute`): `Derive`d t·y and t²,
-// a `GroupBy` of exact decimal `Sum`s, and one `Quotient` per prediction.
-// The gate fits through `ForecastDeclaration.evaluate`, exact rational
-// arithmetic over `BigInteger`. Neither uses floating point.
+// **Two evaluations, held equal.** The tool fits `linearTrend` through
+// `Fuaran.Compute`'s exact decimal column operations (`ForecastCompute`):
+// `Derive`d t·y and t², a `GroupBy` of exact decimal `Sum`s, and one
+// `Quotient` per prediction. The gate fits it through
+// `ForecastDeclaration.evaluate`, exact rational arithmetic over
+// `BigInteger`. Neither uses floating point.
+//
+// **The fitted methods.** `linearTrendSeasonal` adds a period-of-cycle
+// indicator and the long-cycle flag to the trend; `linearTrendWithEvents`
+// adds the declared event flags (a seasonal declaration may name events
+// too). Both read the deployment's calendar features
+// (`ForecastCalendarFeatures`), joined into the frame by the period's label,
+// and are fitted by `Fuaran.Compute`'s `Fit` and scored by its `Predict`,
+// which states the prediction interval at the declared level
+// (`ForecastFit`). The gate re-evaluates them through the same pinned
+// kernel, from the cited Facts as they are now, and its bytes must equal
+// the tool's: the kernel is the re-derivation. A feature the history never
+// sets is not a term; a target that sets one is refused, and so is a design
+// with an aliased term or a fit that did not converge.
 //
 // **Always shown as a forecast.** A `fcst:` span states one point exactly as
-// the tool rendered it: the label word, the period, the value and the
-// backtest error. A value stated without one of those is refused
-// (`IncompleteForecast`), and so is any forecast at a surface that publishes
-// beyond the conversation (`NarrativeForecasts.requiresInterval`), until
-// forecasts carry an interval.
+// the tool rendered it: the label word, the period, the value, its interval
+// where the declaration states one, and the backtest error. A value stated
+// without one of those is refused (`IncompleteForecast`), and at a surface
+// that publishes beyond the conversation
+// (`NarrativeForecasts.requiresInterval`) a forecast without an interval is
+// refused too.
 
 /// The closed set of methods a forecast may be declared with.
 [<RequireQualifiedAccess>]
 type ForecastMethod =
     /// y = a + b·t over the period index, by least squares.
     | LinearTrend
+    /// The trend, a period-of-cycle indicator, the long-cycle flag and any
+    /// declared events, fitted by `Fit`. Needs calendar features.
+    | LinearTrendSeasonal
+    /// The trend and the declared event flags, fitted by `Fit`. Needs
+    /// calendar features and at least one event.
+    | LinearTrendWithEvents
 
 module ForecastMethod =
     /// The method's wire name.
     let name (method: ForecastMethod) : string =
         match method with
         | ForecastMethod.LinearTrend -> "linearTrend"
+        | ForecastMethod.LinearTrendSeasonal -> "linearTrendSeasonal"
+        | ForecastMethod.LinearTrendWithEvents -> "linearTrendWithEvents"
 
-/// The calendar grain a forecast's series is read in. A point is a Fact
-/// whose period is exactly one period of the grain; a Fact of another
-/// extent is not a point of the series.
-[<RequireQualifiedAccess>]
-type ForecastPeriod =
-    /// A UTC day, labelled `2026-08-03`.
-    | Day
-    /// An ISO week from its Monday, labelled `2026-W32`.
-    | IsoWeek
-    /// A calendar month, labelled `2026-08`.
-    | Month
-    /// A calendar quarter, labelled `2026-Q3`.
-    | Quarter
-    /// A calendar year, labelled `2026`.
-    | Year
+    /// Is the method fitted by `Fit` over the calendar features?
+    let isFitted (method: ForecastMethod) : bool =
+        match method with
+        | ForecastMethod.LinearTrend -> false
+        | ForecastMethod.LinearTrendSeasonal
+        | ForecastMethod.LinearTrendWithEvents -> true
 
 /// How a forecast's backtest error is measured.
 [<RequireQualifiedAccess>]
@@ -142,6 +156,15 @@ type ForecastDeclaration = {
     Rounding: CalculationRounding
     /// How a point is shown.
     Format: CalculationFormat
+    /// The calendar events a fitted method adds as terms, each one the
+    /// calendar features declare. None for `linearTrend`; at least one for
+    /// `linearTrendWithEvents`.
+    Events: string list
+    /// The prediction interval's coverage, strictly between 0 and 1 (`0.8`
+    /// for an 80% interval), which a fitted method states with every point.
+    /// `None`: no interval, so the forecast may be stated in a tool result or
+    /// retrieved context only. `linearTrend` states none.
+    IntervalLevel: decimal option
 }
 
 /// The series a forecast is fitted over: one metric of one subject.
@@ -171,6 +194,16 @@ type ForecastRefusal =
     | EvaluationFailed of forecast: string * reason: string
     | MalformedReference of reference: string
     | AddressMismatch of reference: string
+    /// A period of the history or of the horizon the calendar features do
+    /// not label.
+    | CalendarGap of forecast: string * period: string
+    /// A period of the horizon sets a feature the history never sets, so no
+    /// fit can state its effect.
+    | FeatureUnseen of forecast: string * feature: string * period: string
+    /// The fit's design has terms no history separates from the others.
+    | RankDeficient of forecast: string * aliased: string list
+    /// The fit did not converge.
+    | NotConverged of forecast: string
 
 module ForecastRefusal =
     /// The refusal's wording.
@@ -217,6 +250,31 @@ module ForecastRefusal =
         | EvaluationFailed(name, reason) -> sprintf "forecast '%s' could not be evaluated: %s" name reason
         | MalformedReference reference -> sprintf "'%s' is not a forecast reference" reference
         | AddressMismatch reference -> sprintf "reference '%s' does not match the forecast it names" reference
+        | CalendarGap(name, period) ->
+            sprintf "forecast '%s' reads calendar features, and the calendar does not label %s" name period
+        | FeatureUnseen(name, feature, period) ->
+            sprintf
+                "forecast '%s' has %s at %s, which the history never has; a feature's effect is fitted only from history that holds it"
+                name
+                feature
+                period
+        | RankDeficient(name, aliased) ->
+            sprintf
+                "forecast '%s' cannot separate %s from its other terms over this history"
+                name
+                (String.concat ", " aliased)
+        | NotConverged name -> sprintf "forecast '%s' did not converge over this history" name
+
+/// A point's prediction interval.
+type ForecastInterval = {
+    /// The declared coverage, as a fraction (`0.8`).
+    Level: decimal
+    /// The bounds in display units, rounded to the declared places.
+    Lower: decimal
+    Upper: decimal
+    /// As every rendering of the point states it: `80% interval 371–453`.
+    Rendering: string
+}
 
 /// One predicted period.
 type ForecastPoint = {
@@ -228,7 +286,11 @@ type ForecastPoint = {
     Stated: decimal
     /// The value alone, as rendered (`412`, `£1,250.50`).
     Value: string
-    /// The whole statement: `<label> for <period>: <value> (backtest <measure> <error>)`.
+    /// The prediction interval, where the declaration states one.
+    Interval: ForecastInterval option
+    /// The whole statement: `<label> for <period>: <value> (backtest <measure>
+    /// <error>)`, or with an interval `<label> for <period>: <value> (<level>%
+    /// interval <lower>–<upper>, backtest <measure> <error>)`.
     Rendering: string
 }
 
@@ -249,8 +311,14 @@ type ForecastFit = {
 type ForecastResult = {
     /// Each predicted period's value, in display units.
     Points: decimal list
+    /// Each predicted period's interval bounds (lower, upper), in display
+    /// units; empty when the declaration states no interval.
+    Intervals: (decimal * decimal) list
     /// The backtest error, in display units (MAE) or as a percentage (MAPE).
     Error: decimal
+    /// The fit's summary as the evaluation stated it; `None` for
+    /// `linearTrend`, whose summary is read off the history exactly.
+    Fit: ForecastFit option
 }
 
 /// A computed forecast: what the tool returns and the gate admits.
@@ -299,119 +367,22 @@ type ForecastCheck =
     /// Anything else, named.
     | ForecastRefused of ForecastRefusal
 
-/// A deployment's validated forecast declarations. Build with
-/// `NarrativeForecasts.declare`; empty, there is no tool and no kind.
+/// A deployment's validated forecast declarations and the calendar features
+/// they read. Build with `NarrativeForecasts.declare` or
+/// `NarrativeForecasts.declareWithCalendar`; empty, there is no tool and no
+/// kind.
 type NarrativeForecasts = private {
     ByName: Map<string, ForecastDeclaration>
+    Calendar: (ForecastCalendarFeatures * Map<int64, ForecastCalendarPeriod>) option
 } with
 
     /// The declarations, by name.
     member this.Declarations: ForecastDeclaration list =
         this.ByName |> Map.toList |> List.map snd
 
-/// Periods of each grain as consecutive integers, and their labels.
-module ForecastPeriodIndex =
-    let private ticksPerDay = TimeSpan.TicksPerDay
-
-    let private week = Regex(@"^(\d{4})-W(\d{2})$", RegexOptions.CultureInvariant)
-    let private month = Regex(@"^(\d{4})-(\d{2})$", RegexOptions.CultureInvariant)
-    let private quarter = Regex(@"^(\d{4})-Q([1-4])$", RegexOptions.CultureInvariant)
-    let private year = Regex(@"^(\d{4})$", RegexOptions.CultureInvariant)
-
-    let private inRange (y: int) = y >= 1900 && y <= 2199
-
-    /// The UTC instant period `index` starts at.
-    let start (grain: ForecastPeriod) (index: int64) : DateTime =
-        match grain with
-        | ForecastPeriod.Day -> DateTime(index * ticksPerDay, DateTimeKind.Utc)
-        // 0001-01-01 is a Monday, so a week index is the Monday's day over 7.
-        | ForecastPeriod.IsoWeek -> DateTime(index * 7L * ticksPerDay, DateTimeKind.Utc)
-        | ForecastPeriod.Month -> DateTime(int (index / 12L), int (index % 12L) + 1, 1, 0, 0, 0, DateTimeKind.Utc)
-        | ForecastPeriod.Quarter -> DateTime(int (index / 4L), int (index % 4L) * 3 + 1, 1, 0, 0, 0, DateTimeKind.Utc)
-        | ForecastPeriod.Year -> DateTime(int index, 1, 1, 0, 0, 0, DateTimeKind.Utc)
-
-    /// The index of the period that starts exactly at `at`, if one does.
-    let ofStart (grain: ForecastPeriod) (at: DateTime) : int64 option =
-        let midnight = at.TimeOfDay = TimeSpan.Zero
-
-        match grain with
-        | ForecastPeriod.Day when midnight -> Some(at.Ticks / ticksPerDay)
-        | ForecastPeriod.IsoWeek when midnight && at.DayOfWeek = DayOfWeek.Monday -> Some(at.Ticks / ticksPerDay / 7L)
-        | ForecastPeriod.Month when midnight && at.Day = 1 -> Some(int64 at.Year * 12L + int64 (at.Month - 1))
-        | ForecastPeriod.Quarter when midnight && at.Day = 1 && (at.Month - 1) % 3 = 0 ->
-            Some(int64 at.Year * 4L + int64 ((at.Month - 1) / 3))
-        | ForecastPeriod.Year when midnight && at.Day = 1 && at.Month = 1 -> Some(int64 at.Year)
-        | _ -> None
-
-    /// The period's label: one the grounding gate reads as a period key.
-    let label (grain: ForecastPeriod) (index: int64) : string =
-        let s = start grain index
-
-        match grain with
-        | ForecastPeriod.Day -> s.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
-        | ForecastPeriod.IsoWeek -> sprintf "%04d-W%02d" (ISOWeek.GetYear s) (ISOWeek.GetWeekOfYear s)
-        | ForecastPeriod.Month -> s.ToString("yyyy-MM", CultureInfo.InvariantCulture)
-        | ForecastPeriod.Quarter -> sprintf "%04d-Q%d" s.Year ((s.Month - 1) / 3 + 1)
-        | ForecastPeriod.Year -> sprintf "%04d" s.Year
-
-    /// The index a label names, in the grain's own form only, for a year
-    /// from 1900 to 2199.
-    let tryParse (grain: ForecastPeriod) (text: string) : int64 option =
-        let text = if isNull text then "" else text.Trim()
-
-        let number (m: Match) (g: int) =
-            Int32.Parse(m.Groups[g].Value, CultureInfo.InvariantCulture)
-
-        match grain with
-        | ForecastPeriod.Day ->
-            match
-                DateTime.TryParseExact(
-                    text,
-                    "yyyy-MM-dd",
-                    CultureInfo.InvariantCulture,
-                    DateTimeStyles.AdjustToUniversal ||| DateTimeStyles.AssumeUniversal
-                )
-            with
-            | true, d when inRange d.Year -> ofStart grain (DateTime.SpecifyKind(d.Date, DateTimeKind.Utc))
-            | _ -> None
-        | ForecastPeriod.IsoWeek ->
-            let m = week.Match text
-
-            if not m.Success || not (inRange (number m 1)) then
-                None
-            else
-                let y, w = number m 1, number m 2
-
-                if w < 1 || w > ISOWeek.GetWeeksInYear y then
-                    None
-                else
-                    ofStart grain (DateTime.SpecifyKind(ISOWeek.ToDateTime(y, w, DayOfWeek.Monday), DateTimeKind.Utc))
-        | ForecastPeriod.Month ->
-            let m = month.Match text
-
-            if m.Success && inRange (number m 1) && number m 2 >= 1 && number m 2 <= 12 then
-                Some(int64 (number m 1) * 12L + int64 (number m 2 - 1))
-            else
-                None
-        | ForecastPeriod.Quarter ->
-            let m = quarter.Match text
-
-            if m.Success && inRange (number m 1) then
-                Some(int64 (number m 1) * 4L + int64 (number m 2 - 1))
-            else
-                None
-        | ForecastPeriod.Year ->
-            let m = year.Match text
-
-            if m.Success && inRange (number m 1) then
-                Some(int64 (number m 1))
-            else
-                None
-
-    /// The index of `extent` when it is exactly one period of the grain.
-    let ofExtent (grain: ForecastPeriod) (extent: TemporalExtent) : int64 option =
-        ofStart grain (Instant.toDateTime extent.From)
-        |> Option.filter (fun i -> Instant.toDateTime extent.To = start grain (i + 1L))
+    /// The calendar features the declarations read, when any are declared.
+    member this.CalendarFeatures: ForecastCalendarFeatures option =
+        this.Calendar |> Option.map fst
 
 module ForecastDeclaration =
 
@@ -565,7 +536,15 @@ module ForecastDeclaration =
                             |> Option.map Ok
                             |> Option.defaultValue (Error(ResultOutOfRange name))
 
-            error |> Result.map (fun e -> ({ Points = points'; Error = e }: ForecastResult))
+            error
+            |> Result.map (fun e ->
+                ({
+                    Points = points'
+                    Intervals = []
+                    Error = e
+                    Fit = None
+                }
+                : ForecastResult))
 
     /// ⌊√(p/q) · 10^places⌉ / 10^places for p/q ≥ 0, by integer square root.
     let private sqrtAt (places: int) ((p, q): Q) : decimal option =
@@ -651,6 +630,10 @@ module ForecastDeclaration =
 
         sprintf "backtest %s %s" (measureName declaration) shown
 
+    /// An interval's coverage as a rendering states it: `80%`.
+    let levelText (level: decimal) : string =
+        (level * 100m).ToString("0.##########", CultureInfo.InvariantCulture) + "%"
+
     /// A figure as the content address hashes it: fixed at the declared
     /// places, invariant culture.
     let internal fixedText (declaration: ForecastDeclaration) (d: decimal) =
@@ -710,6 +693,18 @@ module ForecastDeclaration =
                 String.concat "," inputs
                 result.Points |> List.map (fixedText declaration) |> String.concat ","
                 measureName declaration + " " + fixedText declaration result.Error
+                // An interval enters the tuple only where one is stated, so a
+                // forecast without one keeps the address it always had.
+                match declaration.IntervalLevel, result.Intervals with
+                | Some level, (_ :: _ as bounds) ->
+                    sprintf
+                        "interval %s %s"
+                        (level.ToString(CultureInfo.InvariantCulture))
+                        (bounds
+                         |> List.map (fun (lower, upper) ->
+                             fixedText declaration lower + ".." + fixedText declaration upper)
+                         |> String.concat ",")
+                | _ -> ()
             ]
 
         SHA256.HashData(Encoding.UTF8.GetBytes canonical)
@@ -733,24 +728,47 @@ module ForecastDeclaration =
         let range = sprintf "%s..%s" (label first) (label last)
         let accuracy = accuracy declaration result.Error
 
-        let points =
-            result.Points
-            |> List.mapi (fun k display ->
-                let period = label (last + int64 k + 1L)
+        let render =
+            CalculationDeclaration.renderIn declaration.Rounding.Places declaration.Format
 
-                let value =
-                    CalculationDeclaration.renderIn declaration.Rounding.Places declaration.Format display
+        let intervals =
+            match declaration.IntervalLevel with
+            | Some level when List.length result.Intervals = List.length result.Points ->
+                result.Intervals
+                |> List.map (fun (lower, upper) ->
+                    Some {
+                        Level = level
+                        Lower = lower
+                        Upper = upper
+                        Rendering = sprintf "%s interval %s–%s" (levelText level) (render lower) (render upper)
+                    })
+            | _ -> result.Points |> List.map (fun _ -> None)
+
+        let points =
+            List.zip result.Points intervals
+            |> List.mapi (fun k (display, interval) ->
+                let period = label (last + int64 k + 1L)
+                let value = render display
+
+                let stated =
+                    match interval with
+                    | Some i -> sprintf "%s, %s" i.Rendering accuracy
+                    | None -> accuracy
 
                 CalculationDeclaration.statedIn declaration.Format display
-                |> Option.map (fun stated -> {
+                |> Option.map (fun figure -> {
                     Period = period
                     Display = display
-                    Stated = stated
+                    Stated = figure
                     Value = value
-                    Rendering = sprintf "%s for %s: %s (%s)" declaration.Label period value accuracy
+                    Interval = interval
+                    Rendering = sprintf "%s for %s: %s (%s)" declaration.Label period value stated
                 }))
 
-        if points |> List.exists Option.isNone then
+        if
+            points |> List.exists Option.isNone
+            || (declaration.IntervalLevel.IsSome && intervals |> List.exists Option.isNone)
+        then
             Error(ResultOutOfRange declaration.Name)
         else
             let address = address declaration series range horizon asOf inputs result
@@ -766,7 +784,7 @@ module ForecastDeclaration =
                 Points = points |> List.choose id
                 Error = result.Error
                 Accuracy = accuracy
-                Fit = fitSummary declaration history
+                Fit = result.Fit |> Option.defaultWith (fun () -> fitSummary declaration history)
                 Address = address
                 Reference =
                     sprintf
@@ -823,7 +841,7 @@ module internal ForecastCompute =
     let private (-.) a b = Binary(Sub, a, b)
     let private (+.) a b = Binary(Add, a, b)
 
-    let private rounding (declaration: ForecastDeclaration) : Rounding = {
+    let internal rounding (declaration: ForecastDeclaration) : Rounding = {
         Scale = Slot.Lit declaration.Rounding.Places
         Mode =
             match declaration.Rounding.Mode with
@@ -963,15 +981,91 @@ module internal ForecastCompute =
                 else
                     Ok(values |> List.choose id))
 
+    /// The backtest error of `predicted` against `actuals` (one per origin,
+    /// in display units), in the declared measure, rounded once. Every
+    /// method's backtest is measured through it.
+    let backtestError
+        (declaration: ForecastDeclaration)
+        (points: int)
+        (actuals: decimal list)
+        (predicted: decimal list)
+        : Result<decimal, ForecastRefusal> =
+        let name = declaration.Name
+        let m, s = ForecastDeclaration.scaling declaration.Format
+
+        if List.isEmpty actuals then
+            Error(TooLittleHistory(name, points, 3))
+        else
+            match table [ "y", actuals; "p", predicted ] with
+            | Error e -> Error(EvaluationFailed(name, e))
+            | Ok source ->
+                let count = int' (int64 (List.length actuals))
+                // |y·m − p·s|: the error in display units, times s.
+                let error =
+                    ApplyFn(Abs, [ (Col "y" *. literal (decimal m)) -. (Col "p" *. literal (decimal s)) ])
+
+                let steps =
+                    match declaration.ErrorMeasure with
+                    | ForecastErrorMeasure.Mae -> [
+                        Derive("e", error)
+                        GroupBy(
+                            [],
+                            [
+                                {
+                                    Name = "se"
+                                    Fn = AggFn.Sum
+                                    Of = "e"
+                                }
+                            ]
+                        )
+                        Derive("error", Quotient(Col "se", count *. literal (decimal s), rounding declaration))
+                      ]
+                    | ForecastErrorMeasure.Mape -> [
+                        Derive(
+                            "pe",
+                            Quotient(
+                                error *. literal 100m,
+                                ApplyFn(Abs, [ Col "y" ]) *. literal (decimal m),
+                                rounding declaration
+                            )
+                        )
+                        GroupBy(
+                            [],
+                            [
+                                {
+                                    Name = "spe"
+                                    Fn = AggFn.Sum
+                                    Of = "pe"
+                                }
+                                {
+                                    Name = "zeros"
+                                    Fn = AggFn.Count
+                                    Of = "pe"
+                                }
+                            ]
+                        )
+                        Derive("error", Quotient(Col "spe", count, rounding declaration))
+                      ]
+
+                let columns =
+                    match declaration.ErrorMeasure with
+                    | ForecastErrorMeasure.Mae -> [ "error" ]
+                    | ForecastErrorMeasure.Mape -> [ "error"; "zeros" ]
+
+                match run name steps source columns with
+                | Error e -> Error e
+                | Ok [ Some error ] -> Ok error
+                | Ok [ Some error; Some counted ] when counted = decimal (List.length actuals) -> Ok error
+                // A null percentage error (a zero actual) is not counted.
+                | Ok [ _; Some _ ] -> Error(ZeroActual name)
+                | Ok _ -> Error(EvaluationFailed(name, "no backtest"))
+
     /// The tool's fit and backtest over `points`, predicting at `targets`.
     let evaluate
         (declaration: ForecastDeclaration)
         (points: (int64 * decimal) list)
         (targets: int64 list)
         : Result<ForecastResult, ForecastRefusal> =
-        let name = declaration.Name
-        let m, s = ForecastDeclaration.scaling declaration.Format
-
         let origins () =
             [ 2 .. List.length points - 1 ]
             |> List.map (fun o -> predict declaration (List.take o points) [ fst (List.item o points) ])
@@ -994,76 +1088,408 @@ module internal ForecastCompute =
                 let predicted = origins |> List.collect (Result.defaultValue [])
                 let actuals = [ for o in 2 .. List.length points - 1 -> snd (List.item o points) ]
 
-                let backtest () =
-                    match table [ "y", actuals; "p", predicted ] with
-                    | Error e -> Error(EvaluationFailed(name, e))
-                    | Ok source ->
-                        let count = int' (int64 (List.length actuals))
-                        // |y·m − p·s|: the error in display units, times s.
-                        let error =
-                            ApplyFn(Abs, [ (Col "y" *. literal (decimal m)) -. (Col "p" *. literal (decimal s)) ])
+                backtestError declaration (List.length points) actuals predicted
+                |> Result.map (fun error -> {
+                    Points = forecast
+                    Intervals = []
+                    Error = error
+                    Fit = None
+                })
 
-                        let steps =
-                            match declaration.ErrorMeasure with
-                            | ForecastErrorMeasure.Mae -> [
-                                Derive("e", error)
-                                GroupBy(
-                                    [],
-                                    [
-                                        {
-                                            Name = "se"
-                                            Fn = AggFn.Sum
-                                            Of = "e"
-                                        }
-                                    ]
-                                )
-                                Derive("error", Quotient(Col "se", count *. literal (decimal s), rounding declaration))
-                              ]
-                            | ForecastErrorMeasure.Mape -> [
-                                Derive(
-                                    "pe",
-                                    Quotient(
-                                        error *. literal 100m,
-                                        ApplyFn(Abs, [ Col "y" ]) *. literal (decimal m),
-                                        rounding declaration
-                                    )
-                                )
-                                GroupBy(
-                                    [],
-                                    [
-                                        {
-                                            Name = "spe"
-                                            Fn = AggFn.Sum
-                                            Of = "pe"
-                                        }
-                                        {
-                                            Name = "zeros"
-                                            Fn = AggFn.Count
-                                            Of = "pe"
-                                        }
-                                    ]
-                                )
-                                Derive("error", Quotient(Col "spe", count, rounding declaration))
-                              ]
+/// The fitted methods' evaluation: the series and the calendar features
+/// joined by the period's label, fitted by `Fuaran.Compute`'s `Fit` and
+/// scored by its `Predict`, each figure rounded once in decimal from the
+/// kernel's float. The tool and the gate both evaluate through it: the
+/// pinned kernel is the re-derivation, so the gate's bytes equal the tool's.
+module internal ForecastFit =
+    open Fuaran.Core
+    open Fuaran.Compute
 
-                        let columns =
-                            match declaration.ErrorMeasure with
-                            | ForecastErrorMeasure.Mae -> [ "error" ]
-                            | ForecastErrorMeasure.Mape -> [ "error"; "zeros" ]
+    let private literal = CalculationCompute.literal
+    let private ( *. ) a b = Binary(Mul, a, b)
 
-                        match run name steps source columns with
-                        | Error e -> Error e
-                        | Ok [ Some error ] -> Ok error
-                        | Ok [ Some error; Some counted ] when counted = decimal (List.length actuals) -> Ok error
-                        // A null percentage error (a zero actual) is not counted.
-                        | Ok [ _; Some _ ] -> Error(ZeroActual name)
-                        | Ok _ -> Error(EvaluationFailed(name, "no backtest"))
+    /// One period of the frame: its index from the history's first period,
+    /// its label, its value (none for a period ahead) and its features.
+    type private Row = {
+        T: int64
+        Period: string
+        Y: decimal option
+        Features: ForecastCalendarPeriod
+    }
 
-                if List.isEmpty actuals then
-                    Error(TooLittleHistory(name, List.length points, 3))
+    /// The features a fit over a window carries as terms: the
+    /// period-of-cycle indicator under the seasonal method, the long-cycle
+    /// flag and each declared event where the window holds it.
+    type private Terms = {
+        Season: bool
+        LongCycle: bool
+        Events: string list
+    }
+
+    let private seasonal (declaration: ForecastDeclaration) =
+        declaration.Method = ForecastMethod.LinearTrendSeasonal
+
+    let private termsOver (declaration: ForecastDeclaration) (window: Row list) : Terms = {
+        Season = seasonal declaration
+        LongCycle = seasonal declaration && window |> List.exists _.Features.LongCycle
+        Events =
+            declaration.Events
+            |> List.filter (fun e -> window |> List.exists (fun r -> List.contains e r.Features.Events))
+    }
+
+    /// The design's width over `window`: the intercept, the trend, one
+    /// indicator per period index past the first, and each flag.
+    let private width (terms: Terms) (window: Row list) : int =
+        let seasons =
+            if terms.Season then
+                (window |> List.map _.Features.PeriodIndex |> List.distinct |> List.length) - 1
+            else
+                0
+
+        2 + seasons + (if terms.LongCycle then 1 else 0) + List.length terms.Events
+
+    /// The first feature `row` has that a fit over `window` has no term for.
+    let private unseen (declaration: ForecastDeclaration) (terms: Terms) (window: Row list) (row: Row) : string option =
+        if
+            terms.Season
+            && not (
+                window
+                |> List.exists (fun r -> r.Features.PeriodIndex = row.Features.PeriodIndex)
+            )
+        then
+            Some(sprintf "period index %d" row.Features.PeriodIndex)
+        elif seasonal declaration && row.Features.LongCycle && not terms.LongCycle then
+            Some "the long-cycle flag"
+        else
+            declaration.Events
+            |> List.tryFind (fun e -> List.contains e row.Features.Events && not (List.contains e terms.Events))
+            |> Option.map (sprintf "event '%s'")
+
+    let private predictors (terms: Terms) : (string * ColExpr) list = [
+        "t", Col "t"
+        if terms.Season then
+            ForecastCalendarFeatures.SeasonColumn, Col ForecastCalendarFeatures.SeasonColumn
+        if terms.LongCycle then
+            ForecastCalendarFeatures.LongCycleColumn, Col ForecastCalendarFeatures.LongCycleColumn
+        for e in terms.Events do
+            let column = ForecastCalendarFeatures.eventColumn e
+            column, Col column
+    ]
+
+    let private spec (terms: Terms) (output: FitOutput) : FitSpec = {
+        FitSpec.ols "y" (predictors terms) with
+            Output = output
+    }
+
+    let private tableOf (columns: (string * ColumnType * Cell list) list) : Result<Table, string> =
+        let built =
+            columns
+            |> List.map (fun (name, ty, cells) ->
+                Column.ofCells name ty cells
+                |> Result.map (fun c -> Field.create name ty, c)
+                |> Result.mapError (sprintf "%A"))
+
+        match
+            built
+            |> List.tryPick (function
+                | Error e -> Some e
+                | Ok _ -> None)
+        with
+        | Some e -> Error e
+        | None ->
+            let pairs = built |> List.choose Result.toOption
+
+            Ok {
+                Schema = pairs |> List.map fst
+                Columns = pairs |> List.map snd
+            }
+
+    let private flag (set: bool) = Cell.Int(if set then 1 else 0)
+
+    /// The calendar features as a table keyed by the period's label: the
+    /// period index as text, the long-cycle flag and each declared event.
+    let private calendarTable (calendar: ForecastCalendarFeatures) : Result<Table, string> =
+        let periods = calendar.Periods
+
+        tableOf [
+            ForecastCalendarFeatures.PeriodColumn, StringType, periods |> List.map (fun p -> Str p.Period)
+            ForecastCalendarFeatures.SeasonColumn, StringType, periods |> List.map (fun p -> Str(string p.PeriodIndex))
+            ForecastCalendarFeatures.LongCycleColumn, IntType, periods |> List.map (fun p -> flag p.LongCycle)
+            for e in calendar.Events do
+                ForecastCalendarFeatures.eventColumn e,
+                IntType,
+                periods |> List.map (fun p -> flag (List.contains e p.Events))
+        ]
+
+    /// `rows` joined with the calendar features by the period's label, in
+    /// period order.
+    let private frame (calendar: Table) (rows: Row list) : Result<Table, string> =
+        let values = rows |> List.choose _.Y
+
+        let series =
+            tableOf [
+                ForecastCalendarFeatures.PeriodColumn, StringType, rows |> List.map (fun r -> Str r.Period)
+                "t", IntType, rows |> List.map (fun r -> Cell.Int(int r.T))
+                if values.Length = rows.Length then
+                    "y", DecimalType, values |> List.choose (fun v -> Cell.decimal (CalculationCompute.text v))
+            ]
+
+        series
+        |> Result.bind (fun source ->
+            DataFrame.evalPipeline
+                [
+                    Join(
+                        Embedded calendar,
+                        [ ForecastCalendarFeatures.PeriodColumn, ForecastCalendarFeatures.PeriodColumn ],
+                        Inner
+                    )
+                    Transform.sortBy [ "t", Asc ]
+                ]
+                source
+            |> Result.mapError DataFrame.errorString)
+
+    let private rowsOf (table: Table) (from: int) (count: int) : Result<Table, string> =
+        DataFrame.evalPipeline [ Transform.limit count from ] table
+        |> Result.mapError DataFrame.errorString
+
+    let private decimalsOf (name: string) (column: string) (table: Table) : Result<decimal list, ForecastRefusal> =
+        let cells =
+            Table.tryColumn column table
+            |> Option.map Column.toCells
+            |> Option.defaultValue []
+
+        cells
+        |> List.map (fun cell ->
+            match cell with
+            | Cell.Decimal digits ->
+                match
+                    Decimal.TryParse(
+                        digits,
+                        NumberStyles.AllowLeadingSign ||| NumberStyles.AllowDecimalPoint,
+                        CultureInfo.InvariantCulture
+                    )
+                with
+                | true, value -> Ok value
+                | _ -> Error(ResultOutOfRange name)
+            | other -> Error(EvaluationFailed(name, sprintf "unexpected %s cell %A" column other)))
+        |> List.fold
+            (fun acc r ->
+                match acc, r with
+                | Error e, _ -> Error e
+                | Ok xs, Ok x -> Ok(xs @ [ x ])
+                | Ok _, Error e -> Error e)
+            (Ok [])
+
+    /// A kernel figure in display units, rounded once in decimal.
+    let private display (declaration: ForecastDeclaration) (column: string) : ColExpr =
+        let m, s = ForecastDeclaration.scaling declaration.Format
+
+        Quotient(
+            Cast(DecimalType, Col column) *. literal (decimal m),
+            literal (decimal s),
+            ForecastCompute.rounding declaration
+        )
+
+    /// `targets` scored against a fit of `terms` over `training`, in display
+    /// units, with the interval at `level` when one is asked for.
+    let private score
+        (declaration: ForecastDeclaration)
+        (terms: Terms)
+        (training: Table)
+        (targets: Table)
+        (level: decimal option)
+        : Result<decimal list * (decimal * decimal) list, ForecastRefusal> =
+        let name = declaration.Name
+
+        let predict =
+            Predict {
+                Fit = spec terms FitOutput.Coefficients
+                Model = PredictModel.Training(Embedded training)
+                Scale = PredictScale.Response
+                Interval =
+                    level
+                    |> Option.map (fun l -> {
+                        Kind = IntervalKind.Prediction
+                        Level = Slot.Lit(float l)
+                    })
+            }
+
+        let steps = [
+            predict
+            Derive("point", display declaration "predicted")
+            if level.IsSome then
+                Derive("lower_bound", display declaration "lower")
+                Derive("upper_bound", display declaration "upper")
+        ]
+
+        match DataFrame.evalPipeline steps targets with
+        | Error e -> Error(EvaluationFailed(name, DataFrame.errorString e))
+        | Ok result ->
+            decimalsOf name "point" result
+            |> Result.bind (fun points ->
+                if level.IsNone then
+                    Ok(points, [])
                 else
-                    backtest ()
-                    |> Result.map (fun error -> ({ Points = forecast; Error = error }: ForecastResult))
+                    decimalsOf name "lower_bound" result
+                    |> Result.bind (fun lower ->
+                        decimalsOf name "upper_bound" result
+                        |> Result.map (fun upper -> points, List.zip lower upper)))
+
+    /// The fit over `training` checked by its own tables: an aliased term is
+    /// a rank-deficient design, and a fit that did not converge is refused;
+    /// and its summary, for the reader.
+    let private checkedFit
+        (declaration: ForecastDeclaration)
+        (terms: Terms)
+        (training: Table)
+        : Result<ForecastFit, ForecastRefusal> =
+        let name = declaration.Name
+
+        let run output =
+            DataFrame.evalPipeline [ Fit(spec terms output) ] training
+            |> Result.mapError (fun e -> EvaluationFailed(name, DataFrame.errorString e))
+
+        let cells column table =
+            Table.tryColumn column table
+            |> Option.map Column.toCells
+            |> Option.defaultValue []
+
+        // The summary is informative and never cited, so its figures are
+        // read as the kernel states them and rounded here.
+        let rounded (places: int) (cell: Cell) =
+            match cell with
+            | Float f when Double.IsFinite f -> Some(Decimal.Round(decimal f, places, MidpointRounding.ToEven))
+            | _ -> None
+
+        run FitOutput.Coefficients
+        |> Result.bind (fun coefficients ->
+            let aliased =
+                List.zip (cells "term" coefficients) (cells "estimate" coefficients)
+                |> List.choose (function
+                    | Str term, Null -> Some term
+                    | _ -> None)
+
+            if not (List.isEmpty aliased) then
+                Error(RankDeficient(name, aliased))
+            else
+                run FitOutput.Summary
+                |> Result.bind (fun summary ->
+                    match cells "converged" summary with
+                    | [ Bool false ] -> Error(NotConverged name)
+                    | _ ->
+                        Ok {
+                            Points = Table.rowCount training
+                            RSquared = cells "r2" summary |> List.tryHead |> Option.bind (rounded 4)
+                            Sigma =
+                                cells "sigma" summary
+                                |> List.tryHead
+                                |> Option.bind (rounded declaration.Rounding.Places)
+                        }))
+
+    /// The fitted method's forecast over `points` (period index from
+    /// `first`, value; in period order) at `targets`, with its interval and
+    /// its backtest. The backtest is rolling-origin, one period ahead, from
+    /// every origin whose earlier points hold each feature of the period it
+    /// predicts and outnumber the design's columns; an origin that does not
+    /// is not scored.
+    let evaluate
+        (calendar: ForecastCalendarFeatures * Map<int64, ForecastCalendarPeriod>)
+        (declaration: ForecastDeclaration)
+        (first: int64)
+        (points: (int64 * decimal) list)
+        (targets: int64 list)
+        : Result<ForecastResult, ForecastRefusal> =
+        let name = declaration.Name
+        let features, byIndex = calendar
+        let label = ForecastPeriodIndex.label declaration.Period
+        let failed (e: string) = EvaluationFailed(name, e)
+
+        let rowOf (t: int64) (y: decimal option) =
+            let period = label (first + t)
+
+            match byIndex.TryFind(first + t) with
+            | None -> Error(CalendarGap(name, period))
+            | Some f ->
+                Ok {
+                    T = t
+                    Period = period
+                    Y = y
+                    Features = f
+                }
+
+        let collect (rows: Result<'a, ForecastRefusal> list) : Result<'a list, ForecastRefusal> =
+            rows
+            |> List.fold
+                (fun acc r ->
+                    match acc, r with
+                    | Error e, _ -> Error e
+                    | Ok xs, Ok x -> Ok(xs @ [ x ])
+                    | Ok _, Error e -> Error e)
+                (Ok [])
+
+        // One period ahead from every origin the history can score.
+        let backtest (history: Row list) (training: Table) =
+            [ 2 .. List.length history - 1 ]
+            |> List.choose (fun o ->
+                let window = List.take o history
+                let row = List.item o history
+                let terms = termsOver declaration window
+
+                if o > width terms window && (unseen declaration terms window row).IsNone then
+                    Some(o, terms, row)
+                else
+                    None)
+            |> List.map (fun (o, terms, row) ->
+                match rowsOf training 0 o, rowsOf training o 1 with
+                | Ok window, Ok target ->
+                    score declaration terms window target None
+                    |> Result.map (fun (predicted, _) -> row.Y.Value, List.exactlyOne predicted)
+                | Error e, _
+                | _, Error e -> Error(failed e))
+            |> collect
+
+        match
+            collect (points |> List.map (fun (t, y) -> rowOf t (Some y))),
+            collect (targets |> List.map (fun t -> rowOf t None))
+        with
+        | Error e, _
+        | _, Error e -> Error e
+        | Ok history, Ok ahead ->
+            let terms = termsOver declaration history
+
+            match
+                ahead
+                |> List.tryPick (fun r -> unseen declaration terms history r |> Option.map (fun f -> f, r))
+            with
+            | Some(feature, row) -> Error(FeatureUnseen(name, feature, row.Period))
+            | None ->
+                calendarTable features
+                |> Result.mapError failed
+                |> Result.bind (fun calendarFeatures ->
+                    frame calendarFeatures history
+                    |> Result.mapError failed
+                    |> Result.bind (fun training ->
+                        frame calendarFeatures ahead
+                        |> Result.mapError failed
+                        |> Result.map (fun scored -> training, scored)))
+                |> Result.bind (fun (training, scored) ->
+                    checkedFit declaration terms training
+                    |> Result.bind (fun fit ->
+                        score declaration terms training scored declaration.IntervalLevel
+                        |> Result.bind (fun (forecast, intervals) ->
+                            backtest history training
+                            |> Result.bind (fun pairs ->
+                                ForecastCompute.backtestError
+                                    declaration
+                                    (List.length history)
+                                    (List.map fst pairs)
+                                    (List.map snd pairs))
+                            |> Result.map (fun error -> {
+                                Points = forecast
+                                Intervals = intervals
+                                Error = error
+                                Fit = Some fit
+                            }))))
 
 module NarrativeForecasts =
 
@@ -1072,7 +1498,7 @@ module NarrativeForecasts =
     let MaxHistory = 366
 
     /// No forecasts: no tool, no kind.
-    let empty: NarrativeForecasts = { ByName = Map.empty }
+    let empty: NarrativeForecasts = { ByName = Map.empty; Calendar = None }
 
     /// Is nothing declared?
     let isEmpty (forecasts: NarrativeForecasts) : bool = Map.isEmpty forecasts.ByName
@@ -1098,81 +1524,184 @@ module NarrativeForecasts =
     let private isCurrencyCode (code: string) =
         not (isNull code) && code.Length = 3 && code |> Seq.forall Char.IsAsciiLetter
 
-    let private refusalsOf (declaration: ForecastDeclaration) : string list = [
-        let name = declaration.Name
+    let private refusalsOf
+        (calendar: ForecastCalendarFeatures option)
+        (declaration: ForecastDeclaration)
+        : string list =
+        [
+            let name = declaration.Name
+            let methodName = ForecastMethod.name declaration.Method
 
-        if not (validName name) then
-            yield sprintf "forecast name '%s' must be letters, digits, '-' and '_'" name
+            if not (validName name) then
+                yield sprintf "forecast name '%s' must be letters, digits, '-' and '_'" name
 
-        if declaration.Version < 1 then
-            yield sprintf "forecast '%s' has version %d; a version is 1 or more" name declaration.Version
+            if declaration.Version < 1 then
+                yield sprintf "forecast '%s' has version %d; a version is 1 or more" name declaration.Version
 
-        if
-            List.isEmpty declaration.Metrics
-            || declaration.Metrics |> List.exists String.IsNullOrWhiteSpace
-        then
-            yield sprintf "forecast '%s' must name at least one metric, and no empty one" name
+            if
+                List.isEmpty declaration.Metrics
+                || declaration.Metrics |> List.exists String.IsNullOrWhiteSpace
+            then
+                yield sprintf "forecast '%s' must name at least one metric, and no empty one" name
 
-        if declaration.MinimumHistory < 3 || declaration.MinimumHistory > MaxHistory then
-            yield
-                sprintf
-                    "forecast '%s' needs %d periods of history; a minimum history is 3 to %d"
-                    name
-                    declaration.MinimumHistory
-                    MaxHistory
+            if declaration.MinimumHistory < 3 || declaration.MinimumHistory > MaxHistory then
+                yield
+                    sprintf
+                        "forecast '%s' needs %d periods of history; a minimum history is 3 to %d"
+                        name
+                        declaration.MinimumHistory
+                        MaxHistory
 
-        if declaration.MaximumHorizon < 1 then
-            yield
-                sprintf "forecast '%s' reaches %d periods ahead; a horizon is 1 or more" name declaration.MaximumHorizon
+            if declaration.MaximumHorizon < 1 then
+                yield
+                    sprintf
+                        "forecast '%s' reaches %d periods ahead; a horizon is 1 or more"
+                        name
+                        declaration.MaximumHorizon
 
-        if
-            declaration.MaximumHorizonFraction <= 0m
-            || declaration.MaximumHorizonFraction > 1m
-        then
-            yield
-                sprintf
-                    "forecast '%s' reaches %s of its history ahead; the fraction is above 0 and at most 1"
-                    name
-                    (declaration.MaximumHorizonFraction.ToString CultureInfo.InvariantCulture)
+            if
+                declaration.MaximumHorizonFraction <= 0m
+                || declaration.MaximumHorizonFraction > 1m
+            then
+                yield
+                    sprintf
+                        "forecast '%s' reaches %s of its history ahead; the fraction is above 0 and at most 1"
+                        name
+                        (declaration.MaximumHorizonFraction.ToString CultureInfo.InvariantCulture)
 
-        for label in declaration.StructuralBreaks do
-            if (ForecastPeriodIndex.tryParse declaration.Period label).IsNone then
-                yield sprintf "forecast '%s' declares a break at '%s', which is not a period of its grain" name label
+            for label in declaration.StructuralBreaks do
+                if (ForecastPeriodIndex.tryParse declaration.Period label).IsNone then
+                    yield
+                        sprintf "forecast '%s' declares a break at '%s', which is not a period of its grain" name label
 
-        if
-            String.IsNullOrWhiteSpace declaration.Label
-            || not (declaration.Label |> Seq.forall (fun c -> Char.IsLetter c || c = ' '))
-        then
-            yield sprintf "forecast '%s' has label '%s'; a label is letters and spaces" name declaration.Label
+            if
+                String.IsNullOrWhiteSpace declaration.Label
+                || not (declaration.Label |> Seq.forall (fun c -> Char.IsLetter c || c = ' '))
+            then
+                yield sprintf "forecast '%s' has label '%s'; a label is letters and spaces" name declaration.Label
 
-        if declaration.Rounding.Places < 0 || declaration.Rounding.Places > 10 then
-            yield sprintf "forecast '%s' rounds to %d places; places are 0 to 10" name declaration.Rounding.Places
+            if declaration.Rounding.Places < 0 || declaration.Rounding.Places > 10 then
+                yield sprintf "forecast '%s' rounds to %d places; places are 0 to 10" name declaration.Rounding.Places
 
-        match declaration.Format with
-        | CalculationFormat.Currency code when not (isCurrencyCode code) ->
-            yield sprintf "forecast '%s' names currency '%s', which is not an ISO 4217 code" name code
-        | _ -> ()
-    ]
+            match declaration.Format with
+            | CalculationFormat.Currency code when not (isCurrencyCode code) ->
+                yield sprintf "forecast '%s' names currency '%s', which is not an ISO 4217 code" name code
+            | _ -> ()
 
-    /// Validate and hold `declarations`. Every problem is refused by name: a
-    /// malformed name, a version below 1, no metric, a minimum history
-    /// outside 3 to `MaxHistory`, a horizon below 1, a horizon fraction
-    /// outside (0, 1], a break that is not a period of the grain, a label
-    /// that is not words, places outside 0 to 10, a currency code that is not
-    /// ISO 4217, and a name declared twice.
-    let declare (declarations: ForecastDeclaration list) : Result<NarrativeForecasts, string list> =
+            match declaration.IntervalLevel with
+            | Some _ when declaration.Method = ForecastMethod.LinearTrend ->
+                yield
+                    sprintf
+                        "forecast '%s' is declared linearTrend, which states no interval; declare a fitted method for one"
+                        name
+            | Some level when level <= 0m || level >= 1m ->
+                yield
+                    sprintf
+                        "forecast '%s' states a %s interval; a level is strictly between 0 and 1"
+                        name
+                        (level.ToString CultureInfo.InvariantCulture)
+            | _ -> ()
+
+            for event, count in declaration.Events |> List.countBy id do
+                if count > 1 then
+                    yield sprintf "forecast '%s' names event '%s' more than once" name event
+
+            match declaration.Method, calendar with
+            | ForecastMethod.LinearTrend, _ when not (List.isEmpty declaration.Events) ->
+                yield sprintf "forecast '%s' is declared linearTrend, which reads no event" name
+            | ForecastMethod.LinearTrend, _ -> ()
+            | _, None ->
+                yield
+                    sprintf
+                        "forecast '%s' is declared %s, which reads calendar features, and none are declared"
+                        name
+                        methodName
+            | _, Some calendar ->
+                if calendar.Period <> declaration.Period then
+                    yield
+                        sprintf "forecast '%s' is read in another grain than its calendar features are labelled in" name
+
+                for event in declaration.Events do
+                    if not (List.contains event calendar.Events) then
+                        yield
+                            sprintf
+                                "forecast '%s' names event '%s', which the calendar features do not declare"
+                                name
+                                event
+
+                // The intercept, the trend, the period-of-cycle indicators and
+                // each flag, and one point more, so the fit has a residual.
+                let columns =
+                    match declaration.Method with
+                    | ForecastMethod.LinearTrendSeasonal -> calendar.CycleLength + 2 + List.length declaration.Events
+                    | _ -> 2 + List.length declaration.Events
+
+                if declaration.MinimumHistory <= columns then
+                    yield
+                        sprintf
+                            "forecast '%s' is declared %s with a minimum history of %d periods; it needs more than %d"
+                            name
+                            methodName
+                            declaration.MinimumHistory
+                            columns
+
+                if
+                    declaration.Method = ForecastMethod.LinearTrendWithEvents
+                    && List.isEmpty declaration.Events
+                then
+                    yield sprintf "forecast '%s' is declared linearTrendWithEvents and names no event" name
+        ]
+
+    let private declareOver
+        (calendar: ForecastCalendarFeatures option)
+        (declarations: ForecastDeclaration list)
+        : Result<NarrativeForecasts, string list> =
         let duplicates =
             declarations
             |> List.countBy _.Name
             |> List.filter (fun (_, n) -> n > 1)
             |> List.map (fun (name, _) -> sprintf "forecast '%s' is declared more than once" name)
 
-        match (declarations |> List.collect refusalsOf) @ duplicates with
+        let calendarRefusals =
+            calendar
+            |> Option.map ForecastCalendarFeatures.refusals
+            |> Option.defaultValue []
+
+        match
+            calendarRefusals
+            @ (declarations |> List.collect (refusalsOf calendar))
+            @ duplicates
+        with
         | [] ->
             Ok {
                 ByName = declarations |> List.map (fun d -> d.Name, d) |> Map.ofList
+                Calendar = calendar |> Option.map (fun c -> c, ForecastCalendarFeatures.byIndex c)
             }
         | refusals -> Error refusals
+
+    /// Validate and hold `declarations`, with no calendar features. Every
+    /// problem is refused by name: a malformed name, a version below 1, no
+    /// metric, a minimum history outside 3 to `MaxHistory`, a horizon below
+    /// 1, a horizon fraction outside (0, 1], a break that is not a period of
+    /// the grain, a label that is not words, places outside 0 to 10, a
+    /// currency code that is not ISO 4217, an interval level outside (0, 1)
+    /// or on `linearTrend`, an event named twice or on `linearTrend`, a
+    /// fitted method (which needs calendar features), and a name declared
+    /// twice.
+    let declare (declarations: ForecastDeclaration list) : Result<NarrativeForecasts, string list> =
+        declareOver None declarations
+
+    /// Validate and hold `declarations` over the deployment's calendar
+    /// features. Every problem `declare` refuses is refused, and every
+    /// problem with the calendar (`ForecastCalendarFeatures.refusals`), a
+    /// fitted method's event the calendar does not declare, a grain other
+    /// than the calendar's, a fitted method's minimum history no larger than
+    /// its design, and `linearTrendWithEvents` naming no event.
+    let declareWithCalendar
+        (calendar: ForecastCalendarFeatures)
+        (declarations: ForecastDeclaration list)
+        : Result<NarrativeForecasts, string list> =
+        declareOver (Some calendar) declarations
 
     let private declared (forecasts: NarrativeForecasts) (name: string) =
         match tryFind name forecasts with
@@ -1346,11 +1875,25 @@ module NarrativeForecasts =
         | Scalar d -> DecimalText.toDecimal d
         | _ -> 0m
 
+    /// The evaluation the tool (`gate = false`) or the gate fits
+    /// `declaration` through: `linearTrend`'s two independent exact
+    /// evaluations, or the fitted methods' one pinned kernel.
+    let private evaluation
+        (forecasts: NarrativeForecasts)
+        (gate: bool)
+        (declaration: ForecastDeclaration)
+        : int64 -> (int64 * decimal) list -> int64 list -> Result<ForecastResult, ForecastRefusal> =
+        match declaration.Method, forecasts.Calendar with
+        | ForecastMethod.LinearTrend, _ when gate -> fun _ -> ForecastDeclaration.evaluate declaration
+        | ForecastMethod.LinearTrend, _ -> fun _ -> ForecastCompute.evaluate declaration
+        | _, Some calendar -> ForecastFit.evaluate calendar declaration
+        // `declare` refuses a fitted method without calendar features.
+        | _, None -> fun _ _ _ -> Error(EvaluationFailed(declaration.Name, "no calendar features are declared"))
+
     /// The record of the series `points` under `evaluate` — the tool's
     /// evaluation or the gate's.
     let private recordOver
-        (evaluate:
-            ForecastDeclaration -> (int64 * decimal) list -> int64 list -> Result<ForecastResult, ForecastRefusal>)
+        (evaluate: int64 -> (int64 * decimal) list -> int64 list -> Result<ForecastResult, ForecastRefusal>)
         (declaration: ForecastDeclaration)
         (series: ForecastSeries)
         (first: int64)
@@ -1365,7 +1908,7 @@ module NarrativeForecasts =
         let asOf = points |> List.map (fun (_, f) -> f.AsOf) |> List.max
         let inputs = points |> List.map (fun (_, f) -> f.FactId)
 
-        evaluate declaration history targets
+        evaluate first history targets
         |> Result.bind (ForecastDeclaration.record declaration series first last horizon asOf inputs history)
 
     /// The tool's path: fit the forecast `name` over `series` through
@@ -1406,7 +1949,9 @@ module NarrativeForecasts =
 
                 return
                     points
-                    |> Result.bind (recordOver ForecastCompute.evaluate declaration series first last horizon)
+                    |> Result.bind (
+                        recordOver (evaluation forecasts false declaration) declaration series first last horizon
+                    )
         }
 
     /// The gate's path: fit the forecast a `fcst:` reference names again,
@@ -1441,7 +1986,7 @@ module NarrativeForecasts =
                         return
                             points
                             |> Result.bind (
-                                recordOver ForecastDeclaration.evaluate declaration series first last horizon
+                                recordOver (evaluation forecasts true declaration) declaration series first last horizon
                             )
                     }
 
@@ -1489,7 +2034,19 @@ module NarrativeForecasts =
             CertificateAdmission.HorizonAttribute, [ string record.Horizon ]
             CertificateAdmission.ResultAttribute,
             record.Points
-            |> List.map (fun p -> sprintf "%s=%s" p.Period (ForecastDeclaration.fixedText declaration p.Display))
+            |> List.map (fun p ->
+                let value = ForecastDeclaration.fixedText declaration p.Display
+
+                match p.Interval with
+                | None -> sprintf "%s=%s" p.Period value
+                | Some i ->
+                    sprintf
+                        "%s=%s (%s %s..%s)"
+                        p.Period
+                        value
+                        (ForecastDeclaration.levelText i.Level)
+                        (ForecastDeclaration.fixedText declaration i.Lower)
+                        (ForecastDeclaration.fixedText declaration i.Upper))
             CertificateAdmission.BacktestAttribute,
             [
                 ForecastDeclaration.measureName declaration
@@ -1502,7 +2059,7 @@ module NarrativeForecasts =
 
     let private describeDeclaration (declaration: ForecastDeclaration) =
         sprintf
-            "%s (%s over %s, by %s; at least %d periods of history; at most %d ahead)"
+            "%s (%s over %s, by %s; at least %d periods of history; at most %d ahead%s)"
             declaration.Name
             (ForecastMethod.name declaration.Method)
             (String.concat ", " declaration.Metrics)
@@ -1514,6 +2071,9 @@ module NarrativeForecasts =
              | ForecastPeriod.Year -> "year, 2026")
             declaration.MinimumHistory
             declaration.MaximumHorizon
+            (match declaration.IntervalLevel with
+             | Some level -> sprintf "; with a %s prediction interval" (ForecastDeclaration.levelText level)
+             | None -> "")
 
     let private parameter (name: string) (type': string) (description: string) (required: bool) : ToolParameterSchema = {
         Name = name
@@ -1652,6 +2212,15 @@ module NarrativeForecasts =
                                 |> List.map (fun p -> {|
                                     period = p.Period
                                     rendering = p.Rendering
+                                    interval =
+                                        match p.Interval with
+                                        | Some i ->
+                                            box {|
+                                                level = i.Level
+                                                lower = i.Lower
+                                                upper = i.Upper
+                                            |}
+                                        | None -> null
                                     cite = sprintf "[[forecast|%s|%s]]" p.Rendering record.Reference
                                 |})
                             backtest = record.Accuracy

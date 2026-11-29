@@ -55,6 +55,8 @@ let private trend: ForecastDeclaration = {
         Mode = CalculationRoundingMode.HalfEven
     }
     Format = CalculationFormat.Number
+    Events = []
+    IntervalLevel = None
 }
 
 let private declared (declarations: ForecastDeclaration list) : NarrativeForecasts =

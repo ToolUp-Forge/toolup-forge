@@ -865,11 +865,12 @@ module NarrativeGrounding =
 
     /// The offences of a forecast stated as `stated` (`None`: cited without
     /// a stated value, as a chart cites). A point stated exactly as rendered
-    /// passes where no interval is required. A stated value that is no
-    /// point's, or a backtest error that is not the one fitted, is misstated;
-    /// a point's value stated without its label word, its period, or its
-    /// backtest error (an interval, where one is required) is incomplete,
-    /// naming what is missing.
+    /// passes, where an interval is required only when it carries one. A
+    /// stated value that is no point's, or a backtest error or interval bound
+    /// that is not the one fitted, is misstated; a point's value stated
+    /// without its label word, its period, or its backtest error (its
+    /// interval, where one is required) is incomplete, naming what is
+    /// missing.
     let private judgeForecast
         (offence: GroundingOffenceReason -> GroundingOffence)
         (reference: string)
@@ -905,8 +906,12 @@ module NarrativeGrounding =
                 statement.Points
                 |> List.exists (fun p -> normalise p.Rendering = normalise text)
 
+            let carriesInterval =
+                statement.Points
+                |> List.exists (fun p -> normalise p.Rendering = normalise text && p.Interval.IsSome)
+
             if verbatim then
-                if statement.RequiresInterval then
+                if statement.RequiresInterval && not carriesInterval then
                     [ offence (IncompleteForecast(reference, [ "interval" ])) ]
                 else
                     []
@@ -923,13 +928,18 @@ module NarrativeGrounding =
                 | Some point ->
                     let accuracyStated = contains text statement.Accuracy
                     let accuracyWritten = contains text "backtest"
+                    // An interval the point has, written at all: its bounds
+                    // are then judged with the rest of the statement.
+                    let intervalWritten = point.Interval.IsSome && contains text "interval"
 
                     let missing = [
                         if not (contains text statement.Label) then
                             "label"
                         if not (contains text point.Period) then
                             "period"
-                        if statement.RequiresInterval || not (accuracyStated || accuracyWritten) then
+                        if statement.RequiresInterval && not intervalWritten then
+                            accuracyPart
+                        elif not statement.RequiresInterval && not (accuracyStated || accuracyWritten) then
                             accuracyPart
                     ]
 

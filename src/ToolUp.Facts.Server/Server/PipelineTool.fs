@@ -276,8 +276,10 @@ module PipelineTool =
 
     /// The refusals decided by the pipeline alone, before anything is read:
     /// another source, a parameter, the clock. A join the profile's relation
-    /// check admitted (`joined`) is the one other source read.
-    let private preflight (joined: bool) (pipeline: Transform list) : Result<unit, PipelineRefusal> =
+    /// check admitted (`joined`), and a prediction over the request's own
+    /// table where the profile's model switch is on (`models`), are the other
+    /// sources read.
+    let private preflight (joined: bool) (models: bool) (pipeline: Transform list) : Result<unit, PipelineRefusal> =
         pipeline
         |> List.mapi (fun i step -> i + 1, step)
         |> List.tryPick (fun (i, step) ->
@@ -285,6 +287,7 @@ module PipelineTool =
             | Some verb ->
                 match step with
                 | Join _ when joined -> None
+                | Predict _ when models -> None
                 | _ -> Some(PipelineRefusal.NamedSource(i, verb))
             | None ->
                 match Transform.paramsOf [ step ] with
@@ -698,12 +701,30 @@ module PipelineTool =
                     }
             ]
 
+            // A prediction's model is fitted over the request's own table,
+            // as the slice was read; a join's table is its own slice.
             let resolve (name: string) =
                 match tables.TryFind name with
                 | Some t -> Ok t
+                | None when name = request.TableId -> Ok source
                 | None -> Error(UnresolvedSource name)
 
-            match walk source.Schema (tables |> Map.map (fun _ t -> t.Schema)) pipeline with
+            let schemas =
+                tables
+                |> Map.map (fun _ t -> t.Schema)
+                |> fun m ->
+                    let predicts =
+                        pipeline
+                        |> List.exists (function
+                            | Predict _ -> true
+                            | _ -> false)
+
+                    if m.ContainsKey request.TableId || not predicts then
+                        m
+                    else
+                        m.Add(request.TableId, source.Schema)
+
+            match walk source.Schema schemas pipeline with
             | Error refusal -> Error refusal
             | Ok lineage ->
                 match DataFrame.evalPrepared resolve Map.empty pipeline held.Prepared with
@@ -871,10 +892,12 @@ module PipelineTool =
         | None ->
             match PipelineProfile.notOffered PipelineProfile.knownSteps pipeline with
             | Some refusal -> Error refusal
-            | None -> preflight false pipeline |> Result.map (fun () -> [])
+            | None -> preflight false false pipeline |> Result.map (fun () -> [])
         | Some registered ->
             PipelineProfile.admit registered caller table pipeline
-            |> Result.bind (fun joins -> preflight (not joins.IsEmpty) pipeline |> Result.map (fun () -> joins))
+            |> Result.bind (fun joins ->
+                preflight (not joins.IsEmpty) registered.Profile.Models pipeline
+                |> Result.map (fun () -> joins))
 
     // ── Over the spec-tool door ───────────────────────────────────
 

@@ -157,6 +157,10 @@
              gate resolves a calc reference through. After the certificate
              files (it builds a calculation admission), before the gate. -->
         <Compile Include="Server\NarrativeCalculations.fs" />
+        <!-- A forecast's calendar: its grain, its period index, and the
+             deployment's calendar features, joined into a seasonal or event
+             forecast's fit frame. Before the forecasts. -->
+        <Compile Include="Server\ForecastCalendarFeatures.fs" />
         <!-- Declared narrative forecasts: the declarations, the forecast tool
              (through Fuaran.Compute) and the independent fit the gate resolves
              a fcst reference through. After the calculations (it reuses their
