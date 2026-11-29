@@ -304,6 +304,9 @@ ToolUp.Platform.Infra.BlobMapStore`1.Read(ToolUp.Platform.ScopeKey, System.Strin
 ToolUp.Platform.Infra.BlobMapStore`1.SupportsConditionalWrites(System.String, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[System.Boolean]
 ToolUp.Platform.Infra.BlobMapStore`1.Update`1(System.String, System.String, Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.FSharpOption`1[T], ToolUp.Platform.Infra.BlobUpdate`2[T, R]]) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[R, ToolUp.Platform.Infra.BlobMapStoreError]]
 ToolUp.Platform.Infra.BlobMapStore`1.Update`1(ToolUp.Platform.ScopeKey, System.String, Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.FSharpOption`1[T], ToolUp.Platform.Infra.BlobUpdate`2[T, R]]) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[R, ToolUp.Platform.Infra.BlobMapStoreError]]
+ToolUp.Platform.Infra.BlobModelLineStore (class)
+ToolUp.Platform.Infra.BlobModelLineStore..ctor(ToolUp.Platform.Infra.IDataObjectStore)
+ToolUp.Platform.Infra.BlobModelLineStore.DataType : System.String { get }
 ToolUp.Platform.Infra.BlobModelRegistry (class)
 ToolUp.Platform.Infra.BlobModelRegistry..ctor(ToolUp.Platform.Infra.IDataObjectStore, ToolUp.Platform.IAuditLog, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Infra.ILineageStore], ToolUp.Platform.Infra.ProvenanceAttachmentLimits)
 ToolUp.Platform.Infra.BlobModelRegistryModule (class)
@@ -1819,6 +1822,10 @@ ToolUp.Platform.Infra.IModelFitProvider.DeclareGates() : Microsoft.FSharp.Collec
 ToolUp.Platform.Infra.IModelFitProvider.Fit(ToolUp.Platform.Infra.FitRequest) : Microsoft.FSharp.Control.FSharpAsync`1[ToolUp.Platform.Infra.FitOutcome]
 ToolUp.Platform.Infra.IModelFitProvider.Kind : System.String { get }
 ToolUp.Platform.Infra.IModelFitProvider.ProviderVersion : System.String { get }
+ToolUp.Platform.Infra.IModelLineStore (interface)
+ToolUp.Platform.Infra.IModelLineStore.Append(System.String, System.String, System.Int32, ToolUp.Platform.Infra.ModelLineEntry) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Platform.Infra.ModelLine, ToolUp.Platform.Infra.ModelLineStoreError]]
+ToolUp.Platform.Infra.IModelLineStore.Get(System.String, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Infra.ModelLine], ToolUp.Platform.Infra.ModelLineStoreError]]
+ToolUp.Platform.Infra.IModelLineStore.List(System.String) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Infra.ModelLine]]
 ToolUp.Platform.Infra.IModelRegistrationNovelty (interface)
 ToolUp.Platform.Infra.IModelRegistrationNovelty.RegisterReporting(System.String, ToolUp.Platform.Infra.FitOutcome, System.String, Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.String], System.String) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Platform.Infra.ModelRegistration, ToolUp.Platform.Infra.ModelRegistryError]]
 ToolUp.Platform.Infra.IModelRegistrationObserver (interface)
@@ -2167,6 +2174,8 @@ ToolUp.Platform.Infra.InMemoryEventStore+InMemoryEventStore..ctor()
 ToolUp.Platform.Infra.InMemoryExternalHandleStore (class)
 ToolUp.Platform.Infra.InMemoryExternalHandleStore..ctor()
 ToolUp.Platform.Infra.InMemoryExternalHandleStore.Count : System.Int32 { get }
+ToolUp.Platform.Infra.InMemoryModelLineStore (class)
+ToolUp.Platform.Infra.InMemoryModelLineStore..ctor()
 ToolUp.Platform.Infra.InMemoryOAuth1aStateStore (class)
 ToolUp.Platform.Infra.InMemoryOAuth1aStateStore..ctor()
 ToolUp.Platform.Infra.InMemoryOAuth1aStateStoreModule (class)
@@ -2494,6 +2503,154 @@ ToolUp.Platform.Infra.ModelFitProviderRegistry..ctor(Microsoft.FSharp.Collection
 ToolUp.Platform.Infra.ModelFitProviderRegistry.Kinds : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
 ToolUp.Platform.Infra.ModelFitProviderRegistry.Providers : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Infra.IModelFitProvider] { get }
 ToolUp.Platform.Infra.ModelFitProviderRegistry.TryResolve(System.String) : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Infra.IModelFitProvider]
+ToolUp.Platform.Infra.ModelLine (class)
+ToolUp.Platform.Infra.ModelLine..ctor(System.String, System.String, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Infra.ModelLineEntry])
+ToolUp.Platform.Infra.ModelLine.History : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Infra.ModelLineEntry] { get }
+ToolUp.Platform.Infra.ModelLine.Name : System.String { get }
+ToolUp.Platform.Infra.ModelLine.ScopeId : System.String { get }
+ToolUp.Platform.Infra.ModelLineDeps (class)
+ToolUp.Platform.Infra.ModelLineDeps..ctor(ToolUp.Platform.Infra.IModelRegistry, ToolUp.Platform.Infra.IModelLineStore, ToolUp.Platform.IAuditLog, Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, System.DateTimeOffset])
+ToolUp.Platform.Infra.ModelLineDeps.Audit : ToolUp.Platform.IAuditLog { get }
+ToolUp.Platform.Infra.ModelLineDeps.Lines : ToolUp.Platform.Infra.IModelLineStore { get }
+ToolUp.Platform.Infra.ModelLineDeps.Now : Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, System.DateTimeOffset] { get }
+ToolUp.Platform.Infra.ModelLineDeps.Registry : ToolUp.Platform.Infra.IModelRegistry { get }
+ToolUp.Platform.Infra.ModelLineEntry (class)
+ToolUp.Platform.Infra.ModelLineEntry..ctor(System.Int32, System.String, System.String, System.String, System.String, System.String, System.String, System.DateTimeOffset)
+ToolUp.Platform.Infra.ModelLineEntry.ArtifactKey : System.String { get }
+ToolUp.Platform.Infra.ModelLineEntry.AuthorId : System.String { get }
+ToolUp.Platform.Infra.ModelLineEntry.AuthorKind : System.String { get }
+ToolUp.Platform.Infra.ModelLineEntry.Channel : System.String { get }
+ToolUp.Platform.Infra.ModelLineEntry.Kind : System.String { get }
+ToolUp.Platform.Infra.ModelLineEntry.Reason : System.String { get }
+ToolUp.Platform.Infra.ModelLineEntry.RecordedAt : System.DateTimeOffset { get }
+ToolUp.Platform.Infra.ModelLineEntry.Sequence : System.Int32 { get }
+ToolUp.Platform.Infra.ModelLineEntryModule (class)
+ToolUp.Platform.Infra.ModelLineEntryModule.Promoted : System.String (literal)
+ToolUp.Platform.Infra.ModelLineEntryModule.Vacated : System.String (literal)
+ToolUp.Platform.Infra.ModelLineModule (class)
+ToolUp.Platform.Infra.ModelLineModule.MaxNameLength : System.Int32 (literal)
+ToolUp.Platform.Infra.ModelLineModule.current(ToolUp.Platform.Infra.ModelLine) : Microsoft.FSharp.Core.FSharpOption`1[System.String]
+ToolUp.Platform.Infra.ModelLineModule.entryAt(System.DateTimeOffset, ToolUp.Platform.Infra.ModelLine) : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Infra.ModelLineEntry]
+ToolUp.Platform.Infra.ModelLineModule.nameProblem(System.String) : Microsoft.FSharp.Core.FSharpOption`1[System.String]
+ToolUp.Platform.Infra.ModelLineModule.promotions(ToolUp.Platform.Infra.ModelLine) : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Infra.ModelLineEntry]
+ToolUp.Platform.Infra.ModelLineModule.resolveAt(System.DateTimeOffset, ToolUp.Platform.Infra.ModelLine) : ToolUp.Platform.Infra.ModelLineResolution
+ToolUp.Platform.Infra.ModelLinePromotion (class)
+ToolUp.Platform.Infra.ModelLinePromotion..ctor(System.String, System.String, ToolUp.Platform.Infra.ModelTransitionAuthor, Microsoft.FSharp.Core.FSharpOption`1[System.String])
+ToolUp.Platform.Infra.ModelLinePromotion.ArtifactKey : System.String { get }
+ToolUp.Platform.Infra.ModelLinePromotion.Author : ToolUp.Platform.Infra.ModelTransitionAuthor { get }
+ToolUp.Platform.Infra.ModelLinePromotion.Line : System.String { get }
+ToolUp.Platform.Infra.ModelLinePromotion.Reason : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
+ToolUp.Platform.Infra.ModelLineRefusal (class)
+ToolUp.Platform.Infra.ModelLineRefusal.IsAlreadyCurrent : System.Boolean { get }
+ToolUp.Platform.Infra.ModelLineRefusal.IsArtifactNotApproved : System.Boolean { get }
+ToolUp.Platform.Infra.ModelLineRefusal.IsContended : System.Boolean { get }
+ToolUp.Platform.Infra.ModelLineRefusal.IsInsufficientAuthority : System.Boolean { get }
+ToolUp.Platform.Infra.ModelLineRefusal.IsInvalidLineName : System.Boolean { get }
+ToolUp.Platform.Infra.ModelLineRefusal.IsNoCurrentArtifact : System.Boolean { get }
+ToolUp.Platform.Infra.ModelLineRefusal.IsStoreFailure : System.Boolean { get }
+ToolUp.Platform.Infra.ModelLineRefusal.IsTransitionRefused : System.Boolean { get }
+ToolUp.Platform.Infra.ModelLineRefusal.IsUnknownArtifact : System.Boolean { get }
+ToolUp.Platform.Infra.ModelLineRefusal.IsUnknownLine : System.Boolean { get }
+ToolUp.Platform.Infra.ModelLineRefusal.Tag : System.Int32 { get }
+ToolUp.Platform.Infra.ModelLineRefusal+AlreadyCurrent (class)
+ToolUp.Platform.Infra.ModelLineRefusal+AlreadyCurrent.artifactKey : System.String { get }
+ToolUp.Platform.Infra.ModelLineRefusal+AlreadyCurrent.name : System.String { get }
+ToolUp.Platform.Infra.ModelLineRefusal+ArtifactNotApproved (class)
+ToolUp.Platform.Infra.ModelLineRefusal+ArtifactNotApproved.artifactKey : System.String { get }
+ToolUp.Platform.Infra.ModelLineRefusal+ArtifactNotApproved.status : System.String { get }
+ToolUp.Platform.Infra.ModelLineRefusal+Contended (class)
+ToolUp.Platform.Infra.ModelLineRefusal+Contended.name : System.String { get }
+ToolUp.Platform.Infra.ModelLineRefusal+InsufficientAuthority (class)
+ToolUp.Platform.Infra.ModelLineRefusal+InsufficientAuthority.author : System.String { get }
+ToolUp.Platform.Infra.ModelLineRefusal+InsufficientAuthority.name : System.String { get }
+ToolUp.Platform.Infra.ModelLineRefusal+InvalidLineName (class)
+ToolUp.Platform.Infra.ModelLineRefusal+InvalidLineName.name : System.String { get }
+ToolUp.Platform.Infra.ModelLineRefusal+InvalidLineName.reason : System.String { get }
+ToolUp.Platform.Infra.ModelLineRefusal+NoCurrentArtifact (class)
+ToolUp.Platform.Infra.ModelLineRefusal+NoCurrentArtifact.name : System.String { get }
+ToolUp.Platform.Infra.ModelLineRefusal+StoreFailure (class)
+ToolUp.Platform.Infra.ModelLineRefusal+StoreFailure.reason : System.String { get }
+ToolUp.Platform.Infra.ModelLineRefusal+Tags (class)
+ToolUp.Platform.Infra.ModelLineRefusal+Tags.AlreadyCurrent : System.Int32 (literal)
+ToolUp.Platform.Infra.ModelLineRefusal+Tags.ArtifactNotApproved : System.Int32 (literal)
+ToolUp.Platform.Infra.ModelLineRefusal+Tags.Contended : System.Int32 (literal)
+ToolUp.Platform.Infra.ModelLineRefusal+Tags.InsufficientAuthority : System.Int32 (literal)
+ToolUp.Platform.Infra.ModelLineRefusal+Tags.InvalidLineName : System.Int32 (literal)
+ToolUp.Platform.Infra.ModelLineRefusal+Tags.NoCurrentArtifact : System.Int32 (literal)
+ToolUp.Platform.Infra.ModelLineRefusal+Tags.StoreFailure : System.Int32 (literal)
+ToolUp.Platform.Infra.ModelLineRefusal+Tags.TransitionRefused : System.Int32 (literal)
+ToolUp.Platform.Infra.ModelLineRefusal+Tags.UnknownArtifact : System.Int32 (literal)
+ToolUp.Platform.Infra.ModelLineRefusal+Tags.UnknownLine : System.Int32 (literal)
+ToolUp.Platform.Infra.ModelLineRefusal+TransitionRefused (class)
+ToolUp.Platform.Infra.ModelLineRefusal+TransitionRefused.Item : ToolUp.Platform.Infra.ModelTransitionRefusal { get }
+ToolUp.Platform.Infra.ModelLineRefusal+UnknownArtifact (class)
+ToolUp.Platform.Infra.ModelLineRefusal+UnknownArtifact.artifactKey : System.String { get }
+ToolUp.Platform.Infra.ModelLineRefusal+UnknownLine (class)
+ToolUp.Platform.Infra.ModelLineRefusal+UnknownLine.name : System.String { get }
+ToolUp.Platform.Infra.ModelLineRefusalModule (class)
+ToolUp.Platform.Infra.ModelLineRefusalModule.describe(ToolUp.Platform.Infra.ModelLineRefusal) : System.String
+ToolUp.Platform.Infra.ModelLineResolution (class)
+ToolUp.Platform.Infra.ModelLineResolution.IsNoCurrentArtifact : System.Boolean { get }
+ToolUp.Platform.Infra.ModelLineResolution.IsResolved : System.Boolean { get }
+ToolUp.Platform.Infra.ModelLineResolution.Tag : System.Int32 { get }
+ToolUp.Platform.Infra.ModelLineResolution+NoCurrentArtifact (class)
+ToolUp.Platform.Infra.ModelLineResolution+NoCurrentArtifact.asOf : System.DateTimeOffset { get }
+ToolUp.Platform.Infra.ModelLineResolution+NoCurrentArtifact.line : System.String { get }
+ToolUp.Platform.Infra.ModelLineResolution+NoCurrentArtifact.vacancy : ToolUp.Platform.Infra.ModelLineVacancy { get }
+ToolUp.Platform.Infra.ModelLineResolution+Resolved (class)
+ToolUp.Platform.Infra.ModelLineResolution+Resolved.artifactKey : System.String { get }
+ToolUp.Platform.Infra.ModelLineResolution+Resolved.asOf : System.DateTimeOffset { get }
+ToolUp.Platform.Infra.ModelLineResolution+Resolved.line : System.String { get }
+ToolUp.Platform.Infra.ModelLineResolution+Resolved.promotion : ToolUp.Platform.Infra.ModelLineEntry { get }
+ToolUp.Platform.Infra.ModelLineResolution+Tags (class)
+ToolUp.Platform.Infra.ModelLineResolution+Tags.NoCurrentArtifact : System.Int32 (literal)
+ToolUp.Platform.Infra.ModelLineResolution+Tags.Resolved : System.Int32 (literal)
+ToolUp.Platform.Infra.ModelLineResolutionModule (class)
+ToolUp.Platform.Infra.ModelLineResolutionModule.artifactKey(ToolUp.Platform.Infra.ModelLineResolution) : Microsoft.FSharp.Core.FSharpOption`1[System.String]
+ToolUp.Platform.Infra.ModelLineRetirement (class)
+ToolUp.Platform.Infra.ModelLineRetirement..ctor(System.String, ToolUp.Platform.Infra.ModelTransitionAuthor, Microsoft.FSharp.Core.FSharpOption`1[System.String])
+ToolUp.Platform.Infra.ModelLineRetirement.Author : ToolUp.Platform.Infra.ModelTransitionAuthor { get }
+ToolUp.Platform.Infra.ModelLineRetirement.Line : System.String { get }
+ToolUp.Platform.Infra.ModelLineRetirement.Reason : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
+ToolUp.Platform.Infra.ModelLineStoreError (class)
+ToolUp.Platform.Infra.ModelLineStoreError.IsHistoryMoved : System.Boolean { get }
+ToolUp.Platform.Infra.ModelLineStoreError.IsInvalidEntry : System.Boolean { get }
+ToolUp.Platform.Infra.ModelLineStoreError.IsStorageFailure : System.Boolean { get }
+ToolUp.Platform.Infra.ModelLineStoreError.Tag : System.Int32 { get }
+ToolUp.Platform.Infra.ModelLineStoreError+HistoryMoved (class)
+ToolUp.Platform.Infra.ModelLineStoreError+HistoryMoved.actual : System.Int32 { get }
+ToolUp.Platform.Infra.ModelLineStoreError+HistoryMoved.expected : System.Int32 { get }
+ToolUp.Platform.Infra.ModelLineStoreError+InvalidEntry (class)
+ToolUp.Platform.Infra.ModelLineStoreError+InvalidEntry.reason : System.String { get }
+ToolUp.Platform.Infra.ModelLineStoreError+StorageFailure (class)
+ToolUp.Platform.Infra.ModelLineStoreError+StorageFailure.reason : System.String { get }
+ToolUp.Platform.Infra.ModelLineStoreError+Tags (class)
+ToolUp.Platform.Infra.ModelLineStoreError+Tags.HistoryMoved : System.Int32 (literal)
+ToolUp.Platform.Infra.ModelLineStoreError+Tags.InvalidEntry : System.Int32 (literal)
+ToolUp.Platform.Infra.ModelLineStoreError+Tags.StorageFailure : System.Int32 (literal)
+ToolUp.Platform.Infra.ModelLineStoreErrorModule (class)
+ToolUp.Platform.Infra.ModelLineStoreErrorModule.describe(ToolUp.Platform.Infra.ModelLineStoreError) : System.String
+ToolUp.Platform.Infra.ModelLineVacancy (class)
+ToolUp.Platform.Infra.ModelLineVacancy.IsNotYetPromoted : System.Boolean { get }
+ToolUp.Platform.Infra.ModelLineVacancy.IsRetiredOutsideLine : System.Boolean { get }
+ToolUp.Platform.Infra.ModelLineVacancy.IsVacated : System.Boolean { get }
+ToolUp.Platform.Infra.ModelLineVacancy.NotYetPromoted : ToolUp.Platform.Infra.ModelLineVacancy { get }
+ToolUp.Platform.Infra.ModelLineVacancy.Tag : System.Int32 { get }
+ToolUp.Platform.Infra.ModelLineVacancy+RetiredOutsideLine (class)
+ToolUp.Platform.Infra.ModelLineVacancy+RetiredOutsideLine.artifactKey : System.String { get }
+ToolUp.Platform.Infra.ModelLineVacancy+Tags (class)
+ToolUp.Platform.Infra.ModelLineVacancy+Tags.NotYetPromoted : System.Int32 (literal)
+ToolUp.Platform.Infra.ModelLineVacancy+Tags.RetiredOutsideLine : System.Int32 (literal)
+ToolUp.Platform.Infra.ModelLineVacancy+Tags.Vacated : System.Int32 (literal)
+ToolUp.Platform.Infra.ModelLineVacancy+Vacated (class)
+ToolUp.Platform.Infra.ModelLineVacancy+Vacated.artifactKey : System.String { get }
+ToolUp.Platform.Infra.ModelLineVacancyModule (class)
+ToolUp.Platform.Infra.ModelLineVacancyModule.describe(ToolUp.Platform.Infra.ModelLineVacancy) : System.String
+ToolUp.Platform.Infra.ModelLines (class)
+ToolUp.Platform.Infra.ModelLines.MaxAppendAttempts : System.Int32 (literal)
+ToolUp.Platform.Infra.ModelLines.promote(ToolUp.Platform.Infra.ModelLineDeps, System.String, ToolUp.Platform.Infra.ModelTransitionAuthority, ToolUp.Platform.Infra.ModelLinePromotion) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Platform.Infra.ModelLine, ToolUp.Platform.Infra.ModelLineRefusal]]
+ToolUp.Platform.Infra.ModelLines.resolve(ToolUp.Platform.Infra.ModelLineDeps, System.String, System.String, System.DateTimeOffset) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Platform.Infra.ModelLineResolution, ToolUp.Platform.Infra.ModelLineRefusal]]
+ToolUp.Platform.Infra.ModelLines.retire(ToolUp.Platform.Infra.ModelLineDeps, System.String, ToolUp.Platform.Infra.ModelTransitionAuthority, ToolUp.Platform.Infra.ModelLineRetirement) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Platform.Infra.ModelLine, ToolUp.Platform.Infra.ModelLineRefusal]]
 ToolUp.Platform.Infra.ModelPromotion (class)
 ToolUp.Platform.Infra.ModelPromotion.accept(ToolUp.Platform.Infra.ModelPromotionDeps, System.String, ToolUp.Platform.Infra.ModelTransitionAuthority, ToolUp.Platform.Infra.PromotedArtifact) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Platform.Infra.ModelPromotionRecord, ToolUp.Platform.Infra.ModelPromotionRefusal]]
 ToolUp.Platform.Infra.ModelPromotion.arriving(ToolUp.Platform.Infra.PromotedArtifact) : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Infra.ProvenanceAttachment]
