@@ -1172,6 +1172,37 @@ point *at* the artifact — the fact never inlines it. Likewise a `Series`
 value references a data-object *version* rather than inlining its points (a
 fact is an assertion *about* data, not a copy of it).
 
+## A forecast kept as a fact, and how accurate it was
+
+Forecastness is derived, never declared: a fact is a forecast iff its valid time extends beyond its
+transaction time (`Period.To > AsOf`, `ForecastFacts.isForecast`). A declared forecast's `fcst:` reference
+([grounded-narratives.md](grounded-narratives.md), "Declared forecasts") is transient; a deployment that
+wants its forecasts kept and tracked opts in with `FactsComposeOptions.ForecastFacts = true` beside
+`NarrativeForecasts` (alone it is refused by name). The `forecast` tool then takes `assert: true` and
+declares the write beside its read, and the forecast is asserted through the spec-tool door's batch, read back
+and judged at the tool-result door, as an asserted pipeline result is:
+
+- one `Computed` fact per period ahead, of the series' **own** metric and subject, so the actual that lands
+  later is a competing fact of another method;
+- the method `Computed("toolup.facts.forecast", "<name>@<version>", "asOf=<as-of>;history=<from>..<to>")`: a
+  forecast made from another as-of is another lineage, so earlier forecasts stay current beside later ones;
+- the value in the metric's own units; the history's facts as its inputs (`fact:<id>`) and the `fcst:` reference
+  as its result; a prediction interval kept as the confidence (the level, and `interval:<lower>..<upper>`);
+- a period ahead that has already ended is refused, since it would not be a forecast once asserted.
+
+A series never reads an asserted forecast as history: it never fills a gap, and never competes with the
+actual it predicted in a later fit. Other readers of the metric see the forecast as a competing method, as D19
+surfaces every competitor; a metric with a declared `CanonicalMethod` keeps its method-less reads on the actuals.
+
+**Accuracy is a query.** `ForecastAccuracy.query` takes one declared forecast, one series and an as-of range,
+and pairs each forecast fact made in the range with the actual that landed for its period: the current head of a
+lineage that is not a forecast, read through the disclosure gate at the caller's surface. The error is the
+declaration's measure (MAE in display units, MAPE as a percentage), each pair's and the mean's rounded once at
+the declared places. An actual that has not landed is `Awaiting`, never interpolated; a revised actual
+supersedes and the accuracy follows the head; two competing actuals are `Contested` until a method is named;
+one the caller may not see is `Withheld`, by id. A forecast that kept an interval says whether the actual
+fell inside it.
+
 ## The method a derived table's run declares (Phase 1040)
 
 A declared fact table ([fact-tables.md](fact-tables.md)) writes every cell as a fact whose `Method`
@@ -1549,7 +1580,8 @@ from composing it once:
   `GroundingEnvelopeSeal` last, so the seal covers everything the options compose. No field has to be "inserted
   after" another.
 - **A contradiction is refused once, by name.** `FactsComposeOptions.refusals` reads the record as a whole: a
-  `DeliveryTrigger` or `ToleranceTriggers` with no table writer (`FactTableWriter` or `DelegateFacts`), a malformed
+  `DeliveryTrigger` or `ToleranceTriggers` with no table writer (`FactTableWriter` or `DelegateFacts`),
+  `ForecastFacts` with no `NarrativeForecasts` (it decides which `forecast` tool those declare), a malformed
   tolerance trigger or visibility declaration, a tool declared twice. `withOptions` raises the first, as a typed
   `CompositionRefused` naming the field (`FactsComposeOptions.DeliveryTrigger`), before anything composes. A
   deployment without the fact store composes nothing and refuses nothing.
@@ -1834,7 +1866,10 @@ let prompt =
   no `param` and no `now`. Widen or narrow it with `withSteps` / `withoutSteps`, `withExpressions` /
   `withoutExpressions`, `withOperators` / `withoutOperators`, `withFunctions` / `withoutFunctions` and
   `withFields`. No profile can admit `union`, `intersect`, `except` or `predict` (they read another
-  source), or `param` and `now` (nothing binds them).
+  source), or `param` and `now` (nothing binds them), except that the model switch,
+  `PipelineProfile.withModels`, admits `fit` and `predict`, a `predict` reading a model fitted over the
+  request's own table. It is off by default; an exploratory prediction is a computation, not a forecast
+  ([grounded-narratives.md](grounded-narratives.md), "Seasonal and event forecasts").
 - **The fragment is rendered once**, at registration: one line per admitted verb and expression with
   its wire spelling and an example, then the operators, the functions and any narrowed fields. Every
   example decodes through `DataFrameCodec` and encodes back to the same bytes, which a test holds. The

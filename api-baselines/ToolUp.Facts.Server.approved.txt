@@ -1673,7 +1673,7 @@ ToolUp.Facts.FactsCompose.withToleranceTriggers(Microsoft.FSharp.Collections.FSh
 ToolUp.Facts.FactsCompose.withWithholdingSurface(System.String, ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface, ToolUp.Platform.Compose.ServerApp) : ToolUp.Platform.Compose.ServerApp
 ToolUp.Facts.FactsCompose.withWithholdingSurface(System.String, ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface, ToolUp.Platform.Compose.ServerApp) : ToolUp.Platform.Compose.ServerApp  (obsolete)
 ToolUp.Facts.FactsComposeOptions (class)
-ToolUp.Facts.FactsComposeOptions..ctor(System.Boolean, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.FactStoreReplacement], Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.CompiledQuestion, System.String]]]], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.DisclosurePurposeConfig], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.DeclassificationBudgetConfig], Microsoft.FSharp.Core.FSharpOption`1[System.Int32], System.Boolean, Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.CoverageNarrative+CoverageNarrativeOptions], Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String]]], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.ToleranceTrigger], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.TeamOutputVisibilityDeclaration], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.FactPublicationConfig], Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.PeerTrustAnchor]], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.CoherenceCheckSchedule], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.NarrativeCalculations], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.NarrativeForecasts], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.FactSliceVintageBinding], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.RegisteredPipelineProfile], Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[ToolUp.Platform.AIToolDefinition, Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.AspNetCore.Http.HttpContext, Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Control.FSharpAsync`1[System.String]]]]], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.MethodProfile], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.DatasetModelsDeclaration], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.FactTablesOptions], Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[System.String, ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface]], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.GroundingEnvelopeSealDeclaration])
+ToolUp.Facts.FactsComposeOptions..ctor(System.Boolean, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.FactStoreReplacement], Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.CompiledQuestion, System.String]]]], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.DisclosurePurposeConfig], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.DeclassificationBudgetConfig], Microsoft.FSharp.Core.FSharpOption`1[System.Int32], System.Boolean, Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.CoverageNarrative+CoverageNarrativeOptions], Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String]]], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.ToleranceTrigger], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.TeamOutputVisibilityDeclaration], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.FactPublicationConfig], Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.PeerTrustAnchor]], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.CoherenceCheckSchedule], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.NarrativeCalculations], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.NarrativeForecasts], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.FactSliceVintageBinding], System.Boolean, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.RegisteredPipelineProfile], Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[ToolUp.Platform.AIToolDefinition, Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.AspNetCore.Http.HttpContext, Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Control.FSharpAsync`1[System.String]]]]], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.MethodProfile], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.DatasetModelsDeclaration], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.FactTablesOptions], Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[System.String, ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface]], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.GroundingEnvelopeSealDeclaration])
 ToolUp.Facts.FactsComposeOptions.CoherenceChecks : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.CoherenceCheckSchedule] { get }
 ToolUp.Facts.FactsComposeOptions.CoverageNarratives : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.CoverageNarrative+CoverageNarrativeOptions] { get }
 ToolUp.Facts.FactsComposeOptions.DatasetModels : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.DatasetModelsDeclaration] { get }
@@ -1688,6 +1688,7 @@ ToolUp.Facts.FactsComposeOptions.FactPublication : Microsoft.FSharp.Core.FSharpO
 ToolUp.Facts.FactsComposeOptions.FactSliceVintages : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.FactSliceVintageBinding] { get }
 ToolUp.Facts.FactsComposeOptions.FactTableWriter : System.Boolean { get }
 ToolUp.Facts.FactsComposeOptions.FactTables : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.FactTablesOptions] { get }
+ToolUp.Facts.FactsComposeOptions.ForecastFacts : System.Boolean { get }
 ToolUp.Facts.FactsComposeOptions.GroundingEnvelopeSeal : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.GroundingEnvelopeSealDeclaration] { get }
 ToolUp.Facts.FactsComposeOptions.Methods : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.MethodProfile] { get }
 ToolUp.Facts.FactsComposeOptions.NarrativeCalculations : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.NarrativeCalculations] { get }
@@ -1710,6 +1711,66 @@ ToolUp.Facts.FactsOperatorTasks.AttributeDelegateRows : System.String (literal)
 ToolUp.Facts.FactsOperatorTasks.ReissueJobs : System.String (literal)
 ToolUp.Facts.FactsOperatorTasks.attributeDelegateRowsTask : ToolUp.Platform.Compose.StartupModes+OperatorTask { get }
 ToolUp.Facts.FactsOperatorTasks.reissueJobsTask : ToolUp.Platform.Compose.StartupModes+OperatorTask { get }
+ToolUp.Facts.ForecastAccuracy (class)
+ToolUp.Facts.ForecastAccuracy.query(ToolUp.Facts.NarrativeForecasts, ToolUp.Facts.IFactStore, ToolUp.Platform.VectorKnowledgeTypes+IFactDisclosureGate, ToolUp.Platform.ResolvedScope, System.String, ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface, ToolUp.Facts.ForecastAccuracyRequest) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.ForecastAccuracyReport, ToolUp.Facts.ForecastRefusal]]
+ToolUp.Facts.ForecastAccuracyPair (class)
+ToolUp.Facts.ForecastAccuracyPair..ctor(System.String, System.String, System.String, Fuaran.Facts.Instant, Microsoft.FSharp.Core.FSharpOption`1[System.Decimal], ToolUp.Facts.ForecastActual)
+ToolUp.Facts.ForecastAccuracyPair.Actual : ToolUp.Facts.ForecastActual { get }
+ToolUp.Facts.ForecastAccuracyPair.AsOf : Fuaran.Facts.Instant { get }
+ToolUp.Facts.ForecastAccuracyPair.Forecast : Microsoft.FSharp.Core.FSharpOption`1[System.Decimal] { get }
+ToolUp.Facts.ForecastAccuracyPair.ForecastFactId : System.String { get }
+ToolUp.Facts.ForecastAccuracyPair.Identity : System.String { get }
+ToolUp.Facts.ForecastAccuracyPair.Period : System.String { get }
+ToolUp.Facts.ForecastAccuracyReport (class)
+ToolUp.Facts.ForecastAccuracyReport..ctor(System.String, ToolUp.Facts.ForecastSeries, ToolUp.Facts.ForecastErrorMeasure, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.ForecastAccuracyPair], System.Int32, Microsoft.FSharp.Core.FSharpOption`1[System.Decimal], Microsoft.FSharp.Core.FSharpOption`1[System.String])
+ToolUp.Facts.ForecastAccuracyReport.Error : Microsoft.FSharp.Core.FSharpOption`1[System.Decimal] { get }
+ToolUp.Facts.ForecastAccuracyReport.Forecast : System.String { get }
+ToolUp.Facts.ForecastAccuracyReport.Measure : ToolUp.Facts.ForecastErrorMeasure { get }
+ToolUp.Facts.ForecastAccuracyReport.Paired : System.Int32 { get }
+ToolUp.Facts.ForecastAccuracyReport.Pairs : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.ForecastAccuracyPair] { get }
+ToolUp.Facts.ForecastAccuracyReport.Rendering : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
+ToolUp.Facts.ForecastAccuracyReport.Series : ToolUp.Facts.ForecastSeries { get }
+ToolUp.Facts.ForecastAccuracyRequest (class)
+ToolUp.Facts.ForecastAccuracyRequest..ctor(System.String, ToolUp.Facts.ForecastSeries, System.DateTime, System.DateTime, Microsoft.FSharp.Core.FSharpOption`1[Fuaran.Facts.MethodRef])
+ToolUp.Facts.ForecastAccuracyRequest.ActualMethod : Microsoft.FSharp.Core.FSharpOption`1[Fuaran.Facts.MethodRef] { get }
+ToolUp.Facts.ForecastAccuracyRequest.AsOfFrom : System.DateTime { get }
+ToolUp.Facts.ForecastAccuracyRequest.AsOfTo : System.DateTime { get }
+ToolUp.Facts.ForecastAccuracyRequest.Forecast : System.String { get }
+ToolUp.Facts.ForecastAccuracyRequest.Series : ToolUp.Facts.ForecastSeries { get }
+ToolUp.Facts.ForecastActual (class)
+ToolUp.Facts.ForecastActual.Awaiting : ToolUp.Facts.ForecastActual { get }
+ToolUp.Facts.ForecastActual.IsAwaiting : System.Boolean { get }
+ToolUp.Facts.ForecastActual.IsContested : System.Boolean { get }
+ToolUp.Facts.ForecastActual.IsForecastWithheld : System.Boolean { get }
+ToolUp.Facts.ForecastActual.IsLanded : System.Boolean { get }
+ToolUp.Facts.ForecastActual.IsNotANumber : System.Boolean { get }
+ToolUp.Facts.ForecastActual.IsWithheld : System.Boolean { get }
+ToolUp.Facts.ForecastActual.IsZeroActual : System.Boolean { get }
+ToolUp.Facts.ForecastActual.Tag : System.Int32 { get }
+ToolUp.Facts.ForecastActual+Contested (class)
+ToolUp.Facts.ForecastActual+Contested.factIds : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
+ToolUp.Facts.ForecastActual+ForecastWithheld (class)
+ToolUp.Facts.ForecastActual+ForecastWithheld.policyRef : System.String { get }
+ToolUp.Facts.ForecastActual+Landed (class)
+ToolUp.Facts.ForecastActual+Landed.error : System.Decimal { get }
+ToolUp.Facts.ForecastActual+Landed.factId : System.String { get }
+ToolUp.Facts.ForecastActual+Landed.value : System.Decimal { get }
+ToolUp.Facts.ForecastActual+Landed.withinInterval : Microsoft.FSharp.Core.FSharpOption`1[System.Boolean] { get }
+ToolUp.Facts.ForecastActual+NotANumber (class)
+ToolUp.Facts.ForecastActual+NotANumber.factId : System.String { get }
+ToolUp.Facts.ForecastActual+Tags (class)
+ToolUp.Facts.ForecastActual+Tags.Awaiting : System.Int32 (literal)
+ToolUp.Facts.ForecastActual+Tags.Contested : System.Int32 (literal)
+ToolUp.Facts.ForecastActual+Tags.ForecastWithheld : System.Int32 (literal)
+ToolUp.Facts.ForecastActual+Tags.Landed : System.Int32 (literal)
+ToolUp.Facts.ForecastActual+Tags.NotANumber : System.Int32 (literal)
+ToolUp.Facts.ForecastActual+Tags.Withheld : System.Int32 (literal)
+ToolUp.Facts.ForecastActual+Tags.ZeroActual : System.Int32 (literal)
+ToolUp.Facts.ForecastActual+Withheld (class)
+ToolUp.Facts.ForecastActual+Withheld.factId : System.String { get }
+ToolUp.Facts.ForecastActual+Withheld.policyRef : System.String { get }
+ToolUp.Facts.ForecastActual+ZeroActual (class)
+ToolUp.Facts.ForecastActual+ZeroActual.factId : System.String { get }
 ToolUp.Facts.ForecastCalendarFeatures (class)
 ToolUp.Facts.ForecastCalendarFeatures..ctor(ToolUp.Facts.ForecastPeriod, System.Int32, Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.ForecastCalendarPeriod])
 ToolUp.Facts.ForecastCalendarFeatures.CycleLength : System.Int32 { get }
@@ -1784,6 +1845,24 @@ ToolUp.Facts.ForecastErrorMeasure.Tag : System.Int32 { get }
 ToolUp.Facts.ForecastErrorMeasure+Tags (class)
 ToolUp.Facts.ForecastErrorMeasure+Tags.Mae : System.Int32 (literal)
 ToolUp.Facts.ForecastErrorMeasure+Tags.Mape : System.Int32 (literal)
+ToolUp.Facts.ForecastFactPoint (class)
+ToolUp.Facts.ForecastFactPoint..ctor(Fuaran.Facts.TemporalExtent, System.Decimal, Microsoft.FSharp.Core.FSharpOption`1[System.Tuple`3[System.Decimal, System.Decimal, System.Decimal]])
+ToolUp.Facts.ForecastFactPoint.Interval : Microsoft.FSharp.Core.FSharpOption`1[System.Tuple`3[System.Decimal, System.Decimal, System.Decimal]] { get }
+ToolUp.Facts.ForecastFactPoint.Period : Fuaran.Facts.TemporalExtent { get }
+ToolUp.Facts.ForecastFactPoint.Value : System.Decimal { get }
+ToolUp.Facts.ForecastFacts (class)
+ToolUp.Facts.ForecastFacts.AssertArgument : System.String (literal)
+ToolUp.Facts.ForecastFacts.OperationId : System.String (literal)
+ToolUp.Facts.ForecastFacts.assertRecord(System.DateTime, ToolUp.Facts.IFactStore, ToolUp.Platform.VectorKnowledgeTypes+IFactDisclosureGate, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Grounding.IMetricRegistry], ToolUp.Platform.ResolvedScope, System.String, ToolUp.Facts.ForecastRecord) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.SpecAssertion, System.String]]
+ToolUp.Facts.ForecastFacts.definition(ToolUp.Facts.NarrativeForecasts) : ToolUp.Platform.AIToolDefinition
+ToolUp.Facts.ForecastFacts.drafts(ToolUp.Facts.ForecastSeries, Fuaran.Facts.MethodRef, Microsoft.FSharp.Collections.FSharpList`1[System.String], System.String, Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.ForecastFactPoint]) : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.FactDraft]
+ToolUp.Facts.ForecastFacts.executeWith(Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, System.DateTime], ToolUp.Facts.NarrativeForecasts, ToolUp.Facts.IFactStore, ToolUp.Platform.VectorKnowledgeTypes+IFactDisclosureGate, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Grounding.IMetricRegistry], ToolUp.Platform.ResolvedScope, System.String, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[System.String]
+ToolUp.Facts.ForecastFacts.identityOf(Fuaran.Facts.MethodRef) : Microsoft.FSharp.Core.FSharpOption`1[System.String]
+ToolUp.Facts.ForecastFacts.intervalOf(Fuaran.Facts.Fact) : Microsoft.FSharp.Core.FSharpOption`1[System.Tuple`2[System.Decimal, System.Decimal]]
+ToolUp.Facts.ForecastFacts.isForecast(Fuaran.Facts.Fact) : System.Boolean
+ToolUp.Facts.ForecastFacts.methodOf(System.String, Fuaran.Facts.Instant, System.String) : Fuaran.Facts.MethodRef
+ToolUp.Facts.ForecastFacts.pointsOf(ToolUp.Facts.ForecastRecord) : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.ForecastFactPoint]
+ToolUp.Facts.ForecastFacts.tools(ToolUp.Facts.NarrativeForecasts) : Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[ToolUp.Platform.AIToolDefinition, Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.AspNetCore.Http.HttpContext, Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Control.FSharpAsync`1[System.String]]]]]
 ToolUp.Facts.ForecastFit (class)
 ToolUp.Facts.ForecastFit..ctor(System.Int32, Microsoft.FSharp.Core.FSharpOption`1[System.Decimal], Microsoft.FSharp.Core.FSharpOption`1[System.Decimal])
 ToolUp.Facts.ForecastFit.Points : System.Int32 { get }
@@ -2377,6 +2456,7 @@ ToolUp.Facts.NarrativeForecasts (class)
 ToolUp.Facts.NarrativeForecasts.CalendarFeatures : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.ForecastCalendarFeatures] { get }
 ToolUp.Facts.NarrativeForecasts.Declarations : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.ForecastDeclaration] { get }
 ToolUp.Facts.NarrativeForecastsModule (class)
+ToolUp.Facts.NarrativeForecastsModule.FactOperationId : System.String (literal)
 ToolUp.Facts.NarrativeForecastsModule.MaxHistory : System.Int32 (literal)
 ToolUp.Facts.NarrativeForecastsModule.admission(System.String, ToolUp.Facts.ForecastRecord) : ToolUp.Facts.CertificateAdmission
 ToolUp.Facts.NarrativeForecastsModule.compute(ToolUp.Facts.NarrativeForecasts, ToolUp.Facts.IFactStore, ToolUp.Platform.VectorKnowledgeTypes+IFactDisclosureGate, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Grounding.IMetricRegistry], ToolUp.Platform.ResolvedScope, System.String, System.String, ToolUp.Facts.ForecastSeries, System.String, System.String, System.Int32) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.ForecastRecord, ToolUp.Facts.ForecastRefusal]]
