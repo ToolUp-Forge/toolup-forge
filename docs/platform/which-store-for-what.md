@@ -15,6 +15,7 @@ result history. This page draws the lines.
 | **`IDatasetStore`** | Rectangular typed **datasets** — immutable vintages | `(scopeId, datasetId, version)` | Immutable versions ("vintages") |
 | **`IResultStore`** | An analytical **module's outputs** — a result cache/history | `(scopeId, moduleName, resultType)` | `StrictlyVersioned` history of the latest computed result |
 | **`IModelRegistry`** | A fitted **model artifact** — governed, provenance-complete | The fit **composite key** `(specHash, datasetVersion, seed, providerId, providerVersion)` | Lifecycle status (`Draft` → `Fitted` → `Approved` → `Retired`) |
+| **`IModelLineStore`** | A **model line** — a stable name for the current promoted artifact, and its history | `(scopeId, lineName)` | Append-only history of promotions and vacancies |
 | **Knowledge Base** (`ToolUp.KnowledgeBase`) | User **documents** for retrieval (RAG) | `(scopeId, documentId)` | Ingested → chunked → embedded; erasable |
 
 If you can answer "what is the natural key of the thing?", the surface follows:
@@ -23,6 +24,7 @@ If you can answer "what is the natural key of the thing?", the surface follows:
 - Keyed by **a dataset + its version** → `IDatasetStore`.
 - Keyed by **which module produced it** → `IResultStore`.
 - Keyed by **the reproducible identity of a fit** → `IModelRegistry`.
+- Keyed by **a name that should outlive every refit** → `IModelLineStore`.
 - Keyed by **a document a user uploaded to ask questions about** → Knowledge Base.
 
 ## `IModelRegistry` vs `IResultStore` — the decision that trips people up
@@ -141,6 +143,21 @@ because it needs only substrate forge already composes; a default scorer would n
 a forge defect rather than an unconfigured deployment. Compose your own — through `withScorer` or
 directly — when you use `RequestScore`.
 
+## A model line names the artifact a consumer uses
+
+Every refit is a new artifact, because its composite key carries the vintage it read. A deployment, a
+forecast or an assistant that named an artifact would have to be edited on every refit, so it names a
+**model line** instead: a stable name in a scope whose append-only history records each promotion (the
+artifact, its author — a person, a peer or a policy, as the transition seam records them — the reason
+and the instant) and each vacancy. The line resolves at an as-of from its history alone, so the answer
+changes only when a promotion is recorded, and two clones reading one store give the same answer.
+
+`ModelLines.promote` needs an `Approved` artifact and a grant admitting `Approved`, and retires nothing,
+so a rollback is a promotion of an earlier artifact. `ModelLines.retire` drives the transition seam to
+`Retired` and records the vacancy; a current artifact retired by another route is stated as vacant at
+resolution, never handed out. The durable store is `BlobModelLineStore` over `IDataObjectStore`; the
+process-local one is `InMemoryModelLineStore`. Nothing composes either (GP 13).
+
 ## Provenance ties them together
 
 Model-artifact registration emits a **lineage edge** (`ILineageStore`, Phase 8a)
@@ -157,3 +174,5 @@ nodes it connects.
   `FitOutcome` is what `IModelRegistry.Register` consumes.
 - `IResultStore` — analytical module output persistence (Phase 8 / 21c).
 - `ILineageStore` — the lineage query surface (Phase 8a).
+- `IModelLineStore` / `ModelLines` — model lines; see
+  [`docs/migrations/1225-model-lines.md`](../migrations/1225-model-lines.md).
