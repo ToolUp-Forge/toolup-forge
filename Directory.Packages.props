@@ -7,6 +7,7 @@
          PackageVersion entries beside FSharp.Core). Both are public:
          released versions on nuget.org, never a local-feed build. -->
     <FuaranRestorePath>public</FuaranRestorePath>
+    <!-- cohort-lag(0.46.0): held at 0.45.0: the FuaranCoResolution probe refuses a Core floor above the one the published Fuaran.UI tier is built on (0.107.0 and 0.109.1 are on Core 0.45.0; see docs/platform/open-core-boundary.md); moves when a Fuaran.UI built on Core 0.46.0 is released, or with a declared lead row -->
     <FuaranCoreVersion>0.45.0</FuaranCoreVersion>
     <!-- Compute 0.47.0 is additive over 0.46.0 and built on the same Core
          (0.45.0), so it meets every floor below without moving another pin. -->
