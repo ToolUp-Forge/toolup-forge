@@ -118,6 +118,279 @@ type ReportSubscriptionJobDeps = {
     PublicBaseUrl: string option
 }
 
+/// The digest a subscription's email carries (`ReportSubscription.Digest`):
+/// the declared sections of the narrative it delivers, and any further
+/// narrative that is new, as plain text and HTML.
+///
+/// **What leaves, and what decides it.** Text-bearing elements leave as
+/// written. A table, a chart or component, media and nested layouts never
+/// leave: each becomes one line pointing to the report. Every figure that
+/// does leave is checked at the `FactEmail` disclosure surface under the
+/// job's scope, and a figure the policy does not permit there is withheld to
+/// the same policy-naming marker the export door writes. A deployment that
+/// composes no gate withholds every cited figure, because the surface is
+/// closed unless a policy names it. Figures leave without their citation
+/// markup. No model is called: the text is narrative already published.
+module SubscriptionDigest =
+    open ToolUp.Platform.Narrative
+
+    /// The policy ref a cited figure is withheld under when the deployment
+    /// composes no disclosure gate: nothing can permit the email surface, so
+    /// nothing cited leaves by it.
+    [<Literal>]
+    let NoDisclosureGateRef = "no-disclosure-gate"
+
+    /// One narrative's share of a digest: its title, the sections drawn
+    /// from it, and how many claims it was published without.
+    type internal Part = {
+        Title: string
+        Sections: NarrativeSection list
+        WithheldClaims: int option
+    }
+
+    /// The digest, rendered.
+    type internal Rendered = {
+        Text: string
+        Html: string
+        /// Figures withheld at the email surface.
+        Withheld: int
+    }
+
+    /// The part a subscription's own narrative contributes: its declared
+    /// sections, in the digest's order. A section the published narrative
+    /// does not carry contributes nothing.
+    let internal mainPart (sectionIds: string list) (document: NarrativeDocument) : Part = {
+        Title = document.Title
+        Sections =
+            sectionIds
+            |> List.choose (fun id -> document.Sections |> List.tryFind (fun s -> s.Id = id))
+        WithheldClaims = GroundedNarrativeProducer.withheldClaims document
+    }
+
+    /// The part a further narrative contributes: every section but its
+    /// withheld-claims note, under one heading, its own section headings as
+    /// sub-headings.
+    let internal furtherPart (document: NarrativeDocument) : Part = {
+        Title = document.Title
+        Sections = [
+            {
+                Id = "further"
+                Heading = document.Title
+                Subheading = None
+                Elements =
+                    document.Sections
+                    |> List.filter (fun s -> s.Id <> GroundedRepairSummary.WithheldSectionId)
+                    |> List.collect (fun s -> Heading(3, [ Text s.Heading ]) :: s.Elements)
+            }
+        ]
+        WithheldClaims = GroundedNarrativeProducer.withheldClaims document
+    }
+
+    let private isTextBearing (element: NarrativeElement) =
+        match element with
+        | Paragraph _
+        | Heading _
+        | BulletList _
+        | OrderedList _
+        | KeyValueGrid _
+        | Callout _
+        | Blockquote _ -> true
+        | _ -> false
+
+    let private pointing (link: string option) (text: string) : NarrativeElement =
+        match link with
+        | Some url -> Paragraph [ Text $"{text}: "; Link(url, [ Text "read it there" ]) ]
+        | None -> Paragraph [ Text $"{text}." ]
+
+    /// What an element becomes in the email: itself when it bears text, a
+    /// line pointing to the report otherwise, nothing for a divider.
+    let private forEmail (link: string option) (element: NarrativeElement) : NarrativeElement option =
+        match element with
+        | element when isTextBearing element -> Some element
+        | Divider -> None
+        | Table _ -> Some(pointing link "A table is in the full report")
+        | Component _ -> Some(pointing link "A chart or component is in the full report")
+        | _ -> Some(pointing link "More of this section is in the full report")
+
+    let rec private uncited (span: InlineSpan) : InlineSpan =
+        match span with
+        | Metric(label, value, Some _) -> Metric(label, value, None)
+        | Link(href, spans) -> Link(href, List.map uncited spans)
+        | other -> other
+
+    /// The element with every citation dropped: the figure stays as written.
+    let private withoutCitations (element: NarrativeElement) : NarrativeElement =
+        let spans = List.map uncited
+
+        match element with
+        | Paragraph s -> Paragraph(spans s)
+        | Heading(level, s) -> Heading(level, spans s)
+        | BulletList items -> BulletList(List.map spans items)
+        | OrderedList items -> OrderedList(List.map spans items)
+        | KeyValueGrid pairs -> KeyValueGrid(pairs |> List.map (fun (k, s) -> k, spans s))
+        | Callout(severity, s) -> Callout(severity, spans s)
+        | Blockquote(citation, s) -> Blockquote(citation, spans s)
+        | other -> other
+
+    let private documentOf (title: string) (sections: NarrativeSection list) : NarrativeDocument = {
+        Title = title
+        Subtitle = None
+        Sections = sections
+        Provenance = None
+        Lang = None
+        CanonicalUrl = None
+    }
+
+    /// The figures `sections` cite that may not leave by email: each with
+    /// the policy ref that withholds it.
+    let private withheldAt
+        (disclosure: (IFactDisclosureGate * string) option)
+        (scope: ResolvedScope)
+        (sections: NarrativeSection list)
+        : Async<Map<string, string>> =
+        async {
+            match NarrativeFacts.factRefs (documentOf "" sections) |> Set.toList with
+            | [] -> return Map.empty
+            | refs ->
+                match disclosure with
+                | None -> return refs |> List.map (fun id -> id, NoDisclosureGateRef) |> Map.ofList
+                | Some(gate, principal) ->
+                    let! verdicts = gate.Check(scope, principal, FactEmail, refs)
+
+                    // Fail closed: a ref the gate gave no verdict for is withheld.
+                    return
+                        refs
+                        |> List.choose (fun id ->
+                            match verdicts.TryFind id with
+                            | Some FactDisclosable -> None
+                            | Some(FactNotDisclosable policyRef) -> Some(id, policyRef)
+                            | None -> Some(id, "unknown-fact"))
+                        |> Map.ofList
+        }
+
+    /// Cut `sections` at the last element whose inclusion keeps the plain
+    /// text of `title` and the sections within `cap`. `true` when anything
+    /// was left out.
+    let private capped (cap: int) (title: string) (sections: NarrativeSection list) : NarrativeSection list * bool =
+        let length (kept: NarrativeSection list) =
+            (NarrativePlaintext.render (documentOf title kept)).Length
+
+        let elements =
+            sections |> List.collect (fun s -> s.Elements |> List.map (fun e -> s, e))
+
+        let prefix (count: int) =
+            elements
+            |> List.truncate count
+            |> List.groupBy (fun (s, _) -> s.Id)
+            |> List.map (fun (_, entries) -> {
+                (fst entries.Head) with
+                    Elements = entries |> List.map snd
+            })
+
+        let fits =
+            [ 1 .. List.length elements ]
+            |> List.takeWhile (fun count -> length (prefix count) <= cap)
+            |> List.tryLast
+            |> Option.defaultValue 0
+
+        prefix fits, fits < List.length elements
+
+    /// Render the digest of `parts` for a run whose report is read at
+    /// `link`: each part's sections drawn for email, checked at the email
+    /// surface, stripped of citation markup and cut to `cap`, then what was
+    /// withheld or shortened said beneath. A section left with nothing is
+    /// dropped.
+    let internal render
+        (disclosure: (IFactDisclosureGate * string) option)
+        (scope: ResolvedScope)
+        (cap: int)
+        (link: string option)
+        (parts: Part list)
+        : Async<Rendered> =
+        async {
+            let drawn =
+                parts
+                |> List.collect (fun part ->
+                    part.Sections
+                    |> List.map (fun s -> {
+                        s with
+                            Elements = s.Elements |> List.choose (forEmail link)
+                    }))
+                |> List.filter (fun s -> not (List.isEmpty s.Elements))
+
+            let! withheld = withheldAt disclosure scope drawn
+
+            let disclosed =
+                drawn
+                |> List.map (fun s -> {
+                    s with
+                        Elements =
+                            s.Elements
+                            |> List.map (NarrativeFacts.redactElement withheld >> withoutCitations)
+                })
+
+            let title = parts |> List.tryHead |> Option.map _.Title |> Option.defaultValue ""
+
+            let kept, shortened = capped cap title disclosed
+
+            let notes = [
+                if shortened then
+                    pointing link "The digest is shortened here; the full report has the rest"
+                for part in parts do
+                    match part.WithheldClaims with
+                    | Some count ->
+                        pointing
+                            link
+                            $"'{part.Title}' was published with {count} claim(s) withheld; the full report lists them"
+                    | None -> ()
+            ]
+
+            let document =
+                documentOf
+                    title
+                    (kept
+                     @ [
+                         if not (List.isEmpty notes) then
+                             {
+                                 Id = "digest-notes"
+                                 Heading = "About this digest"
+                                 Subheading = None
+                                 Elements = notes
+                             }
+                     ])
+
+            return {
+                Text = NarrativePlaintext.render document
+                Html = NarrativeHtml.render document
+                Withheld = withheld.Count
+            }
+        }
+
+    /// The email a digest run sends: the digest above the pointer email's
+    /// own text, the HTML body carrying both, and the subject led by
+    /// `prefix` when one is set.
+    let internal content (prefix: string option) (digest: Rendered) (pointer: EmailContent) : EmailContent =
+        match pointer with
+        | InlineEmail(subject, body, _) ->
+            let subject =
+                match prefix with
+                | Some prefix -> $"{prefix.Trim()} {subject}"
+                | None -> subject
+
+            let pointerHtml =
+                body.Split([| '\n' |])
+                |> Array.map _.TrimEnd('\r')
+                |> Array.filter (String.IsNullOrWhiteSpace >> not)
+                |> Array.map (fun line -> $"<p>{Net.WebUtility.HtmlEncode line}</p>")
+                |> String.concat Environment.NewLine
+
+            InlineEmail(
+                subject,
+                digest.Text + Environment.NewLine + body,
+                Some(digest.Html + Environment.NewLine + pointerHtml)
+            )
+        | other -> other
+
 module ReportSubscriptionJobHandler =
 
     /// The job payload: a subscription id and nothing else. Every other
@@ -241,6 +514,13 @@ module ReportSubscriptionJobHandler =
     [<Literal>]
     let EditionMetadataKey = "edition"
 
+    /// The artefact metadata key a digest's further narrative's edition is
+    /// recorded under, followed by its producer key: the newest edition of
+    /// it seen when the subscription last delivered, which decides whether
+    /// it is new next time.
+    [<Literal>]
+    let FurtherEditionMetadataPrefix = "edition:"
+
     let internal failureContent (subscription: ReportSubscription) (reason: string) : EmailContent =
         let body =
             StringBuilder()
@@ -270,10 +550,8 @@ module ReportSubscriptionJobHandler =
     let private deliver
         (deps: ReportSubscriptionJobDeps)
         (subscription: ReportSubscription)
-        (name: string)
-        (objectKey: string)
         (version: int)
-        (link: string option)
+        (content: EmailContent)
         : Async<Result<int * int * string option, RunFailure>> =
         async {
             let! resolved =
@@ -307,7 +585,7 @@ module ReportSubscriptionJobHandler =
                         subscription.ScopeId
                         (TransactionalEmail {
                             Recipients = RecipientId.ofUserIds reachable
-                            Content = deliveryContent subscription name objectKey version link
+                            Content = content
                             // Keyed on the artefact VERSION, so a
                             // scheduler retry of one run de-duplicates
                             // at the vendor while next week's run does
@@ -341,7 +619,7 @@ module ReportSubscriptionJobHandler =
         (template: ReportTemplate)
         (name: string)
         (bytes: byte[])
-        (edition: string option)
+        (editions: Map<string, string>)
         : Async<Result<DataObject, RunFailure>> =
         async {
             let metadata =
@@ -352,9 +630,9 @@ module ReportSubscriptionJobHandler =
                     "displayName", name
                     "mimeType", ReportApiConfig.mimeFor template.Format deps.Config
                 ]
-                // The edition this run delivers, which the next run is
+                // The editions this run delivers, which the next run is
                 // judged against.
-                |> Option.foldBack (Map.add EditionMetadataKey) edition
+                |> Map.foldBack Map.add editions
 
             let! saved =
                 deps.Artefacts.Save(
@@ -440,24 +718,147 @@ module ReportSubscriptionJobHandler =
                             }
         }
 
-    /// The edition the subscription last delivered: carried on a skip, and
-    /// read from the artefact metadata of the version a success names. A
-    /// failed run carries none, so the run after a failure delivers whatever
-    /// the producer resolves — a repeat is the better error than a report
-    /// that never arrives.
+    /// The editions the subscription last delivered, keyed as the artefact
+    /// metadata records them: read from the version a success names, and
+    /// carried on a skip. A skip carries the subscription's own edition, and
+    /// one whose digest names further narratives reads theirs from the latest
+    /// artefact, which a skip never replaces, when that artefact delivered the
+    /// edition the skip carries. A failed run carries none, so the run after a
+    /// failure delivers whatever the producer resolves — a repeat is the
+    /// better error than a report that never arrives.
     let private lastDelivered
         (deps: ReportSubscriptionJobDeps)
         (subscription: ReportSubscription)
-        : Async<string option> =
+        : Async<Map<string, string>> =
+        let editionsOf (artefact: DataObject) =
+            artefact.Metadata
+            |> Map.filter (fun key _ -> key = EditionMetadataKey || key.StartsWith FurtherEditionMetadataPrefix)
+
+        let further =
+            subscription.Digest
+            |> Option.exists (fun digest -> not (isNull (box digest.Further) || List.isEmpty digest.Further))
+
         async {
             match subscription.LastRun with
-            | RunSkipped(lastDelivered = edition) -> return edition
+            | RunSkipped(lastDelivered = Some edition) when further ->
+                match!
+                    deps.Artefacts.Get(subscription.ScopeId, ReportSubscription.artefactObjectId subscription.Id)
+                with
+                | Result.Ok(artefact, _) when artefact.Metadata.TryFind EditionMetadataKey = Some edition ->
+                    return editionsOf artefact
+                | _ -> return Map [ EditionMetadataKey, edition ]
+            | RunSkipped(lastDelivered = Some edition) -> return Map [ EditionMetadataKey, edition ]
             | RunSucceeded(_, objectKey, version, _) ->
                 match! deps.Artefacts.GetVersion(subscription.ScopeId, objectKey, version) with
-                | Result.Ok(artefact, _) -> return artefact.Metadata |> Map.tryFind EditionMetadataKey
-                | Result.Error _ -> return None
+                | Result.Ok(artefact, _) -> return editionsOf artefact
+                | Result.Error _ -> return Map.empty
+            | RunSkipped(lastDelivered = None)
             | NeverRun
-            | RunFailed _ -> return None
+            | RunFailed _ -> return Map.empty
+        }
+
+    /// A digest's further narrative, resolved for this run.
+    type private Further = {
+        Narrative: ReportDigestNarrative
+        /// Its narrative, when it is new since the subscription last
+        /// delivered; `None` when it is not, or has nothing to deliver.
+        Included: Narrative.NarrativeDocument option
+        /// The edition to record for it: the one it resolved to, else the
+        /// one last delivered.
+        Edition: string option
+        Warning: string option
+    }
+
+    /// Resolve a digest's further narrative through its producer, exactly as
+    /// the subscription's own producer is resolved: included only when its
+    /// edition is not the one recorded at the last delivery. A producer with
+    /// nothing to deliver contributes nothing; one that fails contributes
+    /// nothing and says so beside the success.
+    let private resolveFurther
+        (deps: ReportSubscriptionJobDeps)
+        (subscription: ReportSubscription)
+        (delivered: Map<string, string>)
+        (further: ReportDigestNarrative)
+        : Async<Further> =
+        async {
+            let key = FurtherEditionMetadataPrefix + further.ProducerKey
+            let previous = delivered.TryFind key
+
+            let excluded warning = {
+                Narrative = further
+                Included = None
+                Edition = previous
+                Warning = warning
+            }
+
+            match deps.Producers.TryResolve further.ProducerKey with
+            | None -> return excluded (Some $"the digest's further narrative '{further.ProducerKey}' has no producer")
+            | Some producer ->
+                let! (resolved, notes), warning =
+                    producer.Resolve subscription.ScopeId Map.empty
+                    |> ReportProducerRun.collect
+                    |> ReportProducerWarning.collect
+
+                match notes.Skipped, resolved, notes.Narrative with
+                | Some _, _, _ -> return excluded None
+                | None, Error reason, _ ->
+                    return
+                        excluded (
+                            Some $"the digest's further narrative '{further.ProducerKey}' did not resolve: {reason}"
+                        )
+                | None, Ok _, None ->
+                    return excluded (Some $"the digest's further narrative '{further.ProducerKey}' named no narrative")
+                | None, Ok _, Some _ when notes.Edition.IsSome && notes.Edition = previous -> return excluded warning
+                | None, Ok _, Some document ->
+                    return {
+                        Narrative = further
+                        Included = Some document
+                        Edition = notes.Edition |> Option.orElse previous
+                        Warning = warning
+                    }
+        }
+
+    /// The email a run sends: the pointer email alone without a digest, and
+    /// with one, the digest of the producer's narrative and of each further
+    /// narrative that is new, checked at the email surface under the job's
+    /// scope. Beside it, what an operator should see: figures withheld, a
+    /// producer that named no narrative, a further narrative that failed.
+    let private digestContent
+        (deps: ReportSubscriptionJobDeps)
+        (subscription: ReportSubscription)
+        (notes: ReportProducerRun.Notes)
+        (link: string option)
+        (further: Further array)
+        (pointer: EmailContent)
+        : Async<EmailContent * string list> =
+        async {
+            match subscription.Digest, notes.Narrative with
+            | None, _ -> return pointer, []
+            | Some _, None ->
+                return pointer, [ "the digest was not sent: the producer named no narrative to draw it from" ]
+            | Some digest, Some document ->
+                let included = further |> Array.choose _.Included |> List.ofArray
+
+                let! drawn =
+                    SubscriptionDigest.render
+                        deps.Disclosure
+                        (ReportProducerScope.get () |> Option.defaultValue ResolvedScope.anonymous)
+                        digest.MaxCharacters
+                        link
+                        (SubscriptionDigest.mainPart digest.Sections document
+                         :: List.map SubscriptionDigest.furtherPart included)
+
+                let prefix =
+                    further
+                    |> Array.tryPick (fun f -> f.Included |> Option.bind (fun _ -> f.Narrative.SubjectPrefix))
+
+                return
+                    SubscriptionDigest.content prefix drawn pointer,
+                    [
+                        if drawn.Withheld > 0 then
+                            $"the digest withheld {drawn.Withheld} figure(s) its disclosure policy does not permit by email"
+                        yield! further |> Array.choose _.Warning
+                    ]
         }
 
     /// The whole run, from producer resolution to delivery. Every step
@@ -466,7 +867,7 @@ module ReportSubscriptionJobHandler =
     let private runOnce
         (deps: ReportSubscriptionJobDeps)
         (subscription: ReportSubscription)
-        (delivered: string option)
+        (delivered: Map<string, string>)
         : Async<Result<RunDone, RunFailure>> =
         async {
             match deps.Producers.TryResolve subscription.ProducerKey with
@@ -484,7 +885,7 @@ module ReportSubscriptionJobHandler =
 
                 match notes.Skipped, resolved with
                 | Some reason, _ -> return Ok(Skipped reason)
-                | None, Ok _ when notes.Edition.IsSome && notes.Edition = delivered ->
+                | None, Ok _ when notes.Edition.IsSome && notes.Edition = delivered.TryFind EditionMetadataKey ->
                     return
                         Ok(
                             Skipped
@@ -502,19 +903,39 @@ module ReportSubscriptionJobHandler =
                         | Ok link -> link, None
                         | Error warning -> None, Some warning
 
+                    let! further =
+                        match subscription.Digest with
+                        | Some digest when not (isNull (box digest.Further)) ->
+                            digest.Further
+                            |> List.map (resolveFurther deps subscription delivered)
+                            |> Async.Sequential
+                        | _ -> async.Return [||]
+
+                    let editions =
+                        [
+                            yield! notes.Edition |> Option.map (fun e -> EditionMetadataKey, e) |> Option.toList
+                            for f in further do
+                                match f.Edition with
+                                | Some e -> FurtherEditionMetadataPrefix + f.Narrative.ProducerKey, e
+                                | None -> ()
+                        ]
+                        |> Map.ofList
+
                     let! rendered = render deps subscription request
 
                     match rendered with
                     | Error failure -> return Error failure
                     | Ok(template, bytes) ->
                         let name = artefactName subscription request.FileNameStem
-                        let! stored = persist deps subscription template name bytes notes.Edition
+                        let! stored = persist deps subscription template name bytes editions
 
                         match stored with
                         | Error failure -> return Error failure
                         | Ok artefact ->
                             let objectKey = ReportSubscription.artefactObjectId subscription.Id
-                            let! delivery = deliver deps subscription name objectKey artefact.Version link
+                            let pointer = deliveryContent subscription name objectKey artefact.Version link
+                            let! content, digestWarnings = digestContent deps subscription notes link further pointer
+                            let! delivery = deliver deps subscription artefact.Version content
 
                             match delivery with
                             | Error failure ->
@@ -532,7 +953,9 @@ module ReportSubscriptionJobHandler =
                                             Version = artefact.Version
                                             Delivered = reached
                                             Skipped = skipped
-                                            Warnings = List.choose id [ warning; linkWarning; deliveryWarning ]
+                                            Warnings =
+                                                List.choose id [ warning; linkWarning; deliveryWarning ]
+                                                @ digestWarnings
                                         }
                                     )
         }
@@ -613,7 +1036,12 @@ module ReportSubscriptionJobHandler =
                         // run row reads Succeeded with the reason beside it,
                         // and the edition last delivered is carried forward.
                         | Ok(Skipped reason) ->
-                            do! recordOutcome deps subscription (RunSkipped(DateTimeOffset.UtcNow, reason, delivered))
+                            do!
+                                recordOutcome
+                                    deps
+                                    subscription
+                                    (RunSkipped(DateTimeOffset.UtcNow, reason, delivered.TryFind EditionMetadataKey))
+
                             return SuccessWithWarning $"skipped: {reason}"
                         | Ok(Delivered success) ->
                             do!

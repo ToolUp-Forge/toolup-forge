@@ -5,6 +5,7 @@ module ToolUp.Reporting.Tests.NarrativeEgressTests
 
 open System.Text
 open Expecto
+open ToolUp.Platform
 open ToolUp.OpenXml
 open ToolUp.Platform.Narrative
 open ToolUp.Platform.VectorKnowledgeTypes
@@ -14,6 +15,7 @@ open ToolUp.Reporting.Tests.Fakes
 open ToolUp.Platform.Infra
 open ToolUp.Platform.Audit
 open ToolUp.Platform.Compose
+open ToolUp.Platform.Jobs
 
 // ─── Phase 575's spillover, closed (Phase 534) ───────────────────────
 //
@@ -186,6 +188,141 @@ let private renderThroughApi (api: IReportApi) (values: Map<string, PlaceholderV
     | Ok other -> failtestf "expected an inline render, got %A" other
     | Error e -> failtestf "render failed: %A" e
 
+// ─── The email door ──────────────────────────────────────────────────
+//
+// A scheduled email's digest carries narrative text out of the deployment,
+// so every figure in it is checked at the email surface, which is closed
+// unless a policy names it. What is asserted is the bytes handed to the
+// sink.
+
+/// A gate deciding as a deployment's policy decides: `fact-revenue` is
+/// restricted under `trading-figures`, which permits exactly `permits`;
+/// every other fact is surfaceable. Records each surface it was asked at.
+type private PolicyGate(permits: FactEgressSurface list) =
+    let mutable consulted = []
+    member _.Consulted = List.rev consulted
+
+    interface IFactDisclosureGate with
+        member _.Check(_: ToolUp.Platform.ResolvedScope, _: string, surface: FactEgressSurface, factIds: string list) = async {
+            consulted <- surface :: consulted
+
+            return
+                factIds
+                |> List.map (fun id ->
+                    if id <> "fact-revenue" || List.contains surface permits then
+                        id, FactDisclosable
+                    else
+                        id, FactNotDisclosable "trading-figures")
+                |> Map.ofList
+        }
+
+let private digestTemplate: ReportTemplate = {
+    Id = "digest-body"
+    DisplayName = "Digest body"
+    Format = Markdown
+    Body = Encoding.UTF8.GetBytes "{{body}}"
+    Placeholders = [
+        {
+            Key = "body"
+            DisplayName = "Body"
+            Kind = PlaceholderKind.Text
+            Required = true
+        }
+    ]
+    Version = 1
+}
+
+/// Run one scheduled delivery of `structuredNarrative`, with a digest of its
+/// findings, under `gate`. The run's result, the email handed to the sink,
+/// and the stored report's text.
+let private digestRunUnder (gate: IFactDisclosureGate option) =
+    let blobs = ToolUp.Platform.Testing.Fakes.standardBlobStorage ()
+    let subscriptions = ReportSubscriptionStore.create blobs
+    let artefacts = DataObjectStore.DataObjectStore(blobs) :> IDataObjectStore
+    let producers = ReportProducerRegistry()
+    let templates = InMemoryTemplateStore()
+    let sink = RecordingSink()
+    templates.Seed(scopeId, digestTemplate)
+
+    producers.Register(
+        ReportProducer.create "egress.narrative" "Quarterly review" [] (fun _ _ -> async {
+            ReportProducerRun.narrative structuredNarrative
+
+            return
+                Ok {
+                    TemplateId = digestTemplate.Id
+                    Values = Map [ "body", NarrativeValue structuredNarrative ]
+                    FileNameStem = None
+                }
+        })
+        |> ReportProducer.withSections [ "findings" ]
+    )
+    |> ignore
+
+    let subscription =
+        match
+            ReportSubscriptionStore.validate producers scopeId "egress" "operator" System.DateTimeOffset.UtcNow NeverRun {
+                DisplayName = "Quarterly review"
+                ProducerKey = "egress.narrative"
+                Parameters = Map.empty
+                Schedule = "0 6 * * 1"
+                RecipientUserIds = [ "alice" ]
+                Format = Markdown
+                Enabled = true
+                Digest =
+                    Some {
+                        Sections = [ "findings" ]
+                        MaxCharacters = 4000
+                        Further = []
+                    }
+            }
+        with
+        | Ok subscription -> subscription
+        | Error e -> failtestf "the subscription was refused: %A" e
+
+    subscriptions.Save(scopeId, subscription) |> Async.RunSynchronously |> ignore
+
+    let handler =
+        ReportSubscriptionJobHandler.create {
+            Subscriptions = subscriptions
+            Producers = producers
+            Templates = templates
+            Renderers = ReportingCompose.buildDefaultRegistry ()
+            Artefacts = artefacts
+            AddressBook = StubAddressBook [ "alice", scopeId ]
+            Sink = sink
+            Audit = AuditCollector().Callback
+            Config = ReportApiConfig.defaults
+            RetryPolicy = JobRetryPolicy.defaults
+            Disclosure = gate |> Option.map (fun gate -> gate, "operator")
+            PublicBaseUrl = None
+        }
+
+    let result =
+        handler.Execute(jobContext scopeId 1 (ReportSubscriptionJobHandler.encodePayload subscription.Id))
+        |> Async.RunSynchronously
+
+    let email =
+        match sink.Emails with
+        | [ _, email ] -> email
+        | other -> failtestf "expected one email, got %A" other
+
+    let stored =
+        match
+            artefacts.Get(scopeId, ReportSubscription.artefactObjectId subscription.Id)
+            |> Async.RunSynchronously
+        with
+        | Ok(_, bytes) -> Encoding.UTF8.GetString bytes
+        | Error e -> failtestf "no stored report: %A" e
+
+    result, email, stored
+
+/// The plain text and the HTML of an inline email, as handed to the sink.
+let private bodiesOf (email: EmailEnvelope) =
+    match email.Content with
+    | InlineEmail(_, text, Some html) -> text, html
+    | other -> failtestf "expected an inline email with an HTML body, got %A" other
+
 [<Tests>]
 let tests =
     testList "Phase 575 spillover — the Docx narrative egress path" [
@@ -324,6 +461,56 @@ let tests =
                     "Revenue held up."
                     "the markdown path still renders the narrative as text"
             | other -> failtestf "expected an inline markdown render, got %A" other
+        }
+
+        test "a figure under a policy that does not name the email surface never reaches the sink, in text or HTML" {
+            let gate = PolicyGate [ FactExport; FactNarrativePublication ]
+            let result, email, stored = digestRunUnder (Some(gate :> IFactDisclosureGate))
+            let text, html = bodiesOf email
+
+            for body, form in [ text, "text"; html, "HTML" ] do
+                Expect.isFalse (body.Contains "1.2m") $"the withheld figure is absent from the {form} body"
+
+                Expect.stringContains
+                    body
+                    "[not disclosable under policy trading-figures]"
+                    $"and the {form} body names the policy, as every other door does"
+
+            Expect.stringContains text "Revenue held up." "the prose the policy does not govern still leaves"
+            Expect.contains gate.Consulted FactEmail "the digest was checked at the email surface"
+
+            Expect.stringContains
+                stored
+                "1.2m"
+                "the export the policy permits is unaffected: permitting a document is not permitting an email"
+
+            match result with
+            | SuccessWithWarning warning ->
+                Expect.stringContains warning "withheld 1 figure" "the run row says a figure was withheld"
+            | other -> failtestf "expected a success with a warning, got %A" other
+        }
+
+        test "the same figure under a policy that names the email surface reaches the sink" {
+            let gate = PolicyGate [ FactExport; FactEmail ]
+            let result, email, _ = digestRunUnder (Some(gate :> IFactDisclosureGate))
+            let text, html = bodiesOf email
+
+            Expect.stringContains text "Revenue = 1.2m" "the permitted figure leaves in the text body"
+            Expect.stringContains html "1.2m" "and in the HTML body"
+            Expect.equal result Success "nothing was withheld, so nothing is said"
+        }
+
+        test "with no disclosure gate composed, no cited figure leaves by email" {
+            let _, email, _ = digestRunUnder None
+            let text, html = bodiesOf email
+
+            for body in [ text; html ] do
+                Expect.isFalse (body.Contains "1.2m") "the figure is withheld"
+
+                Expect.stringContains
+                    body
+                    $"[not disclosable under policy {SubscriptionDigest.NoDisclosureGateRef}]"
+                    "naming why"
         }
     ]
 

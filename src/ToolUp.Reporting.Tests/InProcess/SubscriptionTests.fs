@@ -114,6 +114,7 @@ let private newSubscription: NewReportSubscription = {
     RecipientUserIds = [ "alice" ]
     Format = Markdown
     Enabled = true
+    Digest = None
 }
 
 /// The subscription to `producerKey`, which takes no parameters.
@@ -158,13 +159,15 @@ type private SubscriptionDeleteRefusingBlobStorage(inner: BlobStorage.IBlobStora
 /// One wired-up world. Every test builds its own, so nothing leaks
 /// between cases. `refuseSubscriptionDeletes` puts the store over a blob
 /// layer that refuses subscription deletes while it is set;
-/// `publicBaseUrl` is the deployment's public base URL.
+/// `publicBaseUrl` is the deployment's public base URL; `disclosure` the
+/// gate and principal a run checks figures with.
 type private World
     (
         ?sink: RecordingSink,
         ?addresses: (string * string) list,
         ?refuseSubscriptionDeletes: bool ref,
-        ?publicBaseUrl: string
+        ?publicBaseUrl: string,
+        ?disclosure: VectorKnowledgeTypes.IFactDisclosureGate * string
     ) =
     let blobs =
         let standard = ToolUp.Platform.Testing.Fakes.standardBlobStorage ()
@@ -212,7 +215,7 @@ type private World
         Audit = audit.Callback
         Config = ReportApiConfig.defaults
         RetryPolicy = retryPolicy
-        Disclosure = None
+        Disclosure = disclosure
         PublicBaseUrl = publicBaseUrl
     }
 
@@ -245,6 +248,125 @@ let private expectError result =
     match result with
     | Error e -> e
     | Ok value -> failtestf "expected Error, got Ok %A" value
+
+// ─── The digest a scheduled email can carry ──────────────────────────
+
+/// The narrative a digest is drawn from: a figure citing a fact, a table
+/// and a chart component, and two sections a digest may leave out.
+let private dailyNarrative: Narrative.NarrativeDocument = {
+    Title = "Daily trading"
+    Subtitle = None
+    Provenance = None
+    Lang = None
+    CanonicalUrl = None
+    Sections = [
+        {
+            Id = "summary"
+            Heading = "Summary"
+            Subheading = None
+            Elements = [
+                Narrative.NarrativeElement.Paragraph [
+                    Narrative.InlineSpan.Text "Sales rose to "
+                    Narrative.InlineSpan.Metric("Revenue", "1.2m", Some "fact-revenue")
+                    Narrative.InlineSpan.Text " this week."
+                ]
+                Narrative.NarrativeElement.Table(
+                    [
+                        "Region", Narrative.TableAlignment.Left
+                        "Value", Narrative.TableAlignment.Right
+                    ],
+                    [
+                        [ [ Narrative.InlineSpan.Text "North" ]; [ Narrative.InlineSpan.Text "42" ] ]
+                    ]
+                )
+                Narrative.NarrativeElement.Component("chart", Map.empty)
+            ]
+        }
+        {
+            Id = "risks"
+            Heading = "Risks"
+            Subheading = None
+            Elements = [
+                Narrative.NarrativeElement.BulletList [ [ Narrative.InlineSpan.Text "Stock is low in the north." ] ]
+            ]
+        }
+        {
+            Id = "appendix"
+            Heading = "Appendix"
+            Subheading = None
+            Elements = [
+                Narrative.NarrativeElement.Paragraph [ Narrative.InlineSpan.Text "Methodology notes." ]
+            ]
+        }
+    ]
+}
+
+/// A producer delivering `narrative` at `edition`, declaring the daily
+/// narrative's sections. `resolves` counts its resolves.
+let private narrated
+    (key: string)
+    (narrative: Narrative.NarrativeDocument ref)
+    (edition: string ref)
+    (resolves: int ref)
+    =
+    ReportProducer.create key "Narrated" [] (fun _ _ -> async {
+        resolves.Value <- resolves.Value + 1
+        ReportProducerRun.edition edition.Value
+        ReportProducerRun.narrative narrative.Value
+
+        return
+            Ok {
+                TemplateId = templateId
+                Values = Map [ "title", TextValue "Daily"; "revenue", TextValue "in the digest" ]
+                FileNameStem = None
+            }
+    })
+    |> ReportProducer.withSections [ "summary"; "risks"; "appendix" ]
+
+/// A gate permitting every fact at every surface, recording each surface
+/// it was asked about.
+type private PermittingGate() =
+    let mutable surfaces = []
+    member _.Surfaces = List.rev surfaces
+
+    interface VectorKnowledgeTypes.IFactDisclosureGate with
+        member _.Check(_, _, surface, factIds) = async {
+            surfaces <- surface :: surfaces
+
+            return
+                factIds
+                |> List.map (fun id -> id, VectorKnowledgeTypes.FactDisclosable)
+                |> Map.ofList
+        }
+
+let private digestOf (sections: string list) (cap: int) (further: ReportDigestNarrative list) =
+    Some {
+        Sections = sections
+        MaxCharacters = cap
+        Further = further
+    }
+
+/// The subscription to the narrated producer `key` with `digest`.
+let private digested (key: string) (digest: ReportDigest option) = {
+    subscriptionTo key with
+        Digest = digest
+}
+
+/// The HTML body of an inline email.
+let private emailHtml (email: EmailEnvelope) =
+    match email.Content with
+    | InlineEmail(_, _, Some html) -> html
+    | other -> failtestf "expected an inline email with an HTML body, got %A" other
+
+let private emailSubject (email: EmailEnvelope) =
+    match email.Content with
+    | InlineEmail(subject, _, _) -> subject
+    | other -> failtestf "expected an inline email, got %A" other
+
+/// Run subscription `created` once at scope A.
+let private tickOnce (world: World) (created: ReportSubscription) =
+    world.Handler.Execute(jobContext scopeA 1 (ReportSubscriptionJobHandler.encodePayload created.Id))
+    |> run
 
 [<Tests>]
 let tests =
@@ -1044,6 +1166,7 @@ let tests =
                     LastRun = NeverRun
                     CreatedBy = "attacker"
                     CreatedAt = DateTimeOffset.UtcNow
+                    Digest = None
                 }
 
                 let saved = world.Subscriptions.Save(scopeA, forged) |> run |> expectOk
@@ -1165,6 +1288,351 @@ let tests =
                 Expect.throwsT<ReportingCompose.ReportSubscriptionsNotComposable>
                     (fun () -> ReportingCompose.withReportSubscriptions [] world.JobDeps mismatched |> ignore)
                     "the handler's terminal-failure judgement and the job's retry budget must be one value"
+            }
+        ]
+
+        testList "a scheduled email can carry a digest of declared sections" [
+
+            test "a digest naming a section the narrative does not declare is refused at create and at update" {
+                let world = World()
+
+                world.Producers.Register(narrated "test.narrated" (ref dailyNarrative) (ref "e1") (ref 0))
+                |> expectOk
+
+                let api = world.Api scopeA
+
+                match
+                    api.CreateSubscription(digested "test.narrated" (digestOf [ "summary"; "outlook" ] 500 []))
+                    |> run
+                    |> expectError
+                with
+                | DigestSectionUndeclared("outlook", declared) ->
+                    Expect.equal declared [ "summary"; "risks"; "appendix" ] "the refusal names what is declared"
+                | other -> failtestf "expected DigestSectionUndeclared, got %A" other
+
+                let created =
+                    api.CreateSubscription(digested "test.narrated" (digestOf [ "summary" ] 500 []))
+                    |> run
+                    |> expectOk
+
+                Expect.equal created.Digest (digestOf [ "summary" ] 500 []) "a declared section is accepted and stored"
+
+                match
+                    api.UpdateSubscription(created.Id, digested "test.narrated" (digestOf [ "outlook" ] 500 []))
+                    |> run
+                    |> expectError
+                with
+                | DigestSectionUndeclared("outlook", _) -> ()
+                | other -> failtestf "expected the update refused, got %A" other
+
+                Expect.equal
+                    (world.Subscriptions.Get(scopeA, created.Id) |> run |> Option.map _.Digest)
+                    (Some(digestOf [ "summary" ] 500 []))
+                    "the refused update changed nothing"
+            }
+
+            test "a digest no run can carry is refused, and a producer declaring no section admits no digest" {
+                let world = World()
+
+                world.Producers.Register(narrated "test.narrated" (ref dailyNarrative) (ref "e1") (ref 0))
+                |> expectOk
+
+                let create digest =
+                    (world.Api scopeA).CreateSubscription digest |> run
+
+                let invalid (digest: ReportDigest option) (says: string) =
+                    match create (digested "test.narrated" digest) with
+                    | Error(InvalidDigest reason) -> Expect.stringContains reason says $"refused: {reason}"
+                    | other -> failtestf "expected InvalidDigest (%s), got %A" says other
+
+                invalid (digestOf [] 500 []) "no section"
+                invalid (digestOf [ "summary"; "summary" ] 500 []) "more than once"
+                invalid (digestOf [ "summary" ] 0 []) "admits no text"
+
+                invalid
+                    (digestOf [ "summary" ] 500 [
+                        {
+                            ProducerKey = "test.absent"
+                            SubjectPrefix = None
+                        }
+                    ])
+                    "no producer is registered"
+
+                invalid
+                    (digestOf [ "summary" ] 500 [
+                        {
+                            ProducerKey = "test.narrated"
+                            SubjectPrefix = Some " "
+                        }
+                    ])
+                    "blank subject prefix"
+
+                match
+                    create {
+                        newSubscription with
+                            Digest = digestOf [ "summary" ] 500 []
+                    }
+                with
+                | Error(DigestSectionUndeclared("summary", [])) -> ()
+                | other -> failtestf "expected the revenue producer, declaring no section, to refuse; got %A" other
+            }
+
+            test
+                "the digest carries the declared sections in order, figures as written; a table and a chart are pointers" {
+                let gate = PermittingGate()
+
+                let world =
+                    World(
+                        publicBaseUrl = "https://reports.example.test",
+                        disclosure = ((gate :> VectorKnowledgeTypes.IFactDisclosureGate), "narrator")
+                    )
+
+                let resolves = ref 0
+
+                world.Producers.Register(
+                    narrated "test.narrated" (ref dailyNarrative) (ref "e1") resolves
+                    |> ReportProducer.withReadAt "/insights/daily"
+                )
+                |> expectOk
+
+                let created =
+                    (world.Api scopeA)
+                        .CreateSubscription(digested "test.narrated" (digestOf [ "risks"; "summary" ] 2000 []))
+                    |> run
+                    |> expectOk
+
+                Expect.equal (tickOnce world created) Success "delivered"
+                let email = world.Sink.Emails |> List.exactlyOne |> snd
+                let body = emailBody email
+                let html = emailHtml email
+
+                Expect.stringContains body "Revenue = 1.2m" "the figure is as written"
+                Expect.stringContains html "1.2m" "in the HTML too"
+                Expect.isFalse (html.Contains "data-fact") "without its citation markup"
+                Expect.isFalse (body.Contains "fact-revenue") "nor its fact id"
+
+                Expect.isLessThan
+                    (body.IndexOf "Stock is low")
+                    (body.IndexOf "Sales rose")
+                    "the sections are in the digest's order, not the narrative's"
+
+                Expect.isFalse (body.Contains "Methodology") "a section the digest does not name is left out"
+                Expect.isFalse (body.Contains "North") "a table's cells never leave"
+
+                Expect.stringContains
+                    body
+                    "A table is in the full report: read it there (https://reports.example.test/insights/daily)"
+                    "a table becomes one line pointing to the report"
+
+                Expect.stringContains body "A chart or component is in the full report" "and so does a chart"
+                Expect.stringContains body "Read it at https://reports.example.test/insights/daily" "the link stays"
+
+                Expect.equal
+                    gate.Surfaces
+                    [ VectorKnowledgeTypes.FactEmail ]
+                    "the figures were checked at the email surface"
+
+                Expect.equal resolves.Value 1 "the digest is drawn from the producer's own resolve: no further call"
+            }
+
+            test "the cap cuts at an element boundary and says so, never through a figure" {
+                let gate = PermittingGate()
+
+                let world =
+                    World(disclosure = ((gate :> VectorKnowledgeTypes.IFactDisclosureGate), "narrator"))
+
+                world.Producers.Register(narrated "test.narrated" (ref dailyNarrative) (ref "e1") (ref 0))
+                |> expectOk
+
+                // Room for the title and the risks section, and not for the
+                // paragraph that carries the figure.
+                let risksOnly =
+                    Narrative.NarrativePlaintext.render {
+                        dailyNarrative with
+                            Sections = dailyNarrative.Sections |> List.filter (fun s -> s.Id = "risks")
+                    }
+
+                let created =
+                    (world.Api scopeA)
+                        .CreateSubscription(
+                            digested "test.narrated" (digestOf [ "risks"; "summary" ] (risksOnly.Length + 20) [])
+                        )
+                    |> run
+                    |> expectOk
+
+                Expect.equal (tickOnce world created) Success "delivered"
+                let body = world.Sink.Emails |> List.exactlyOne |> snd |> emailBody
+
+                Expect.stringContains body "Stock is low in the north." "what fits is carried whole"
+                Expect.isFalse (body.Contains "Sales rose") "the element that does not fit is left out whole"
+                Expect.isFalse (body.Contains "1.2") "no part of its figure leaves"
+                Expect.stringContains body "The digest is shortened here" "and the digest says it was cut"
+            }
+
+            test "a narrative published with claims withheld says so in the digest and points to the report" {
+                let world =
+                    World(disclosure = ((PermittingGate() :> VectorKnowledgeTypes.IFactDisclosureGate), "narrator"))
+
+                let withheld = {
+                    dailyNarrative with
+                        Sections =
+                            dailyNarrative.Sections
+                            @ [
+                                {
+                                    Id = GroundedRepairSummary.WithheldSectionId
+                                    Heading = "Withheld claims"
+                                    Subheading = None
+                                    Elements = [
+                                        Narrative.NarrativeElement.BulletList [
+                                            [ Narrative.InlineSpan.Text "A claim about margins." ]
+                                            [ Narrative.InlineSpan.Text "A claim about stock." ]
+                                        ]
+                                    ]
+                                }
+                            ]
+                }
+
+                world.Producers.Register(narrated "test.narrated" (ref withheld) (ref "e1") (ref 0))
+                |> expectOk
+
+                let created =
+                    (world.Api scopeA).CreateSubscription(digested "test.narrated" (digestOf [ "risks" ] 2000 []))
+                    |> run
+                    |> expectOk
+
+                tickOnce world created |> ignore
+                let body = world.Sink.Emails |> List.exactlyOne |> snd |> emailBody
+
+                Expect.stringContains
+                    body
+                    "'Daily trading' was published with 2 claim(s) withheld; the full report lists them."
+                    "the digest says claims were withheld"
+
+                Expect.isFalse (body.Contains "A claim about") "and carries none of them"
+            }
+
+            test
+                "a further narrative is included only when it has published since the last delivery, and sets the subject" {
+                let gate = PermittingGate()
+
+                let world =
+                    World(disclosure = ((gate :> VectorKnowledgeTypes.IFactDisclosureGate), "narrator"))
+
+                let mainEdition = ref "daily-1"
+                let movesEdition = ref "moves-1"
+
+                let moves = {
+                    dailyNarrative with
+                        Title = "What moved"
+                        Sections = [
+                            {
+                                Id = "moves"
+                                Heading = "Moves"
+                                Subheading = None
+                                Elements = [
+                                    Narrative.NarrativeElement.Paragraph [
+                                        Narrative.InlineSpan.Text "Footfall fell in the east."
+                                    ]
+                                ]
+                            }
+                        ]
+                }
+
+                world.Producers.Register(narrated "test.narrated" (ref dailyNarrative) mainEdition (ref 0))
+                |> expectOk
+
+                world.Producers.Register(narrated "test.moves" (ref moves) movesEdition (ref 0))
+                |> expectOk
+
+                let created =
+                    (world.Api scopeA)
+                        .CreateSubscription(
+                            digested
+                                "test.narrated"
+                                (digestOf [ "risks" ] 2000 [
+                                    {
+                                        ProducerKey = "test.moves"
+                                        SubjectPrefix = Some "Moved:"
+                                    }
+                                ])
+                        )
+                    |> run
+                    |> expectOk
+
+                let lastEmail () = world.Sink.Emails |> List.last |> snd
+
+                Expect.equal (tickOnce world created) Success "the first delivery"
+
+                Expect.stringContains
+                    (emailBody (lastEmail ()))
+                    "Footfall fell in the east."
+                    "a new further narrative is included"
+
+                Expect.stringStarts (emailSubject (lastEmail ())) "Moved: " "and sets the subject's prefix"
+
+                // Nothing new from the subscription's own producer: a skip,
+                // whatever the further narrative holds.
+                match tickOnce world created with
+                | SuccessWithWarning reason -> Expect.stringContains reason "skipped" "a skip"
+                | other -> failtestf "expected a skip, got %A" other
+
+                mainEdition.Value <- "daily-2"
+                Expect.equal (tickOnce world created) Success "a new edition is delivered"
+                Expect.equal (List.length world.Sink.Emails) 2 "once"
+
+                Expect.isFalse
+                    ((emailBody (lastEmail ())).Contains "Footfall")
+                    "the further narrative delivered last time is not included again, across the skip"
+
+                Expect.isFalse ((emailSubject (lastEmail ())).StartsWith "Moved:") "and does not set the subject"
+
+                mainEdition.Value <- "daily-3"
+                movesEdition.Value <- "moves-2"
+                Expect.equal (tickOnce world created) Success "delivered"
+                Expect.stringContains (emailBody (lastEmail ())) "Footfall" "a new publication of it is included again"
+            }
+
+            test "with no digest, every byte of the send is the pointer email's" {
+                let world = World()
+
+                let created =
+                    (world.Api scopeA).CreateSubscription newSubscription |> run |> expectOk
+
+                Expect.isNone created.Digest "no digest declared"
+
+                Expect.equal (tickOnce world created) Success "delivered"
+                let email = world.Sink.Emails |> List.exactlyOne |> snd
+                let objectKey = ReportSubscription.artefactObjectId created.Id
+
+                // The send as the pointer email was before digests existed,
+                // spelled out byte for byte.
+                let expected =
+                    String.concat Environment.NewLine [
+                        "Your scheduled report 'Monday revenue' is ready."
+                        ""
+                        "Format : md"
+                        $"Stored : {objectKey} (version 1)"
+                        ""
+                        "Retrieve it through your deployment's report history."
+                        ""
+                    ]
+
+                Expect.equal
+                    email.Content
+                    (InlineEmail("Monday revenue — scheduled report", expected, None))
+                    "the subject and the body, with no HTML part"
+
+                Expect.equal email.Recipients (RecipientId.ofUserIds [ "alice" ]) "the recipients"
+
+                Expect.equal email.CorrelationId (Some $"report-subscription:{created.Id}:1") "the correlation id"
+
+                let version =
+                    world.Artefacts.ListVersions(scopeA, objectKey) |> run |> List.exactlyOne
+
+                Expect.equal
+                    (version.Metadata |> Map.keys |> List.ofSeq |> List.sort)
+                    [ "displayName"; "format"; "mimeType"; "producerKey"; "subscriptionId" ]
+                    "and the artefact records exactly what it recorded"
             }
         ]
     ]

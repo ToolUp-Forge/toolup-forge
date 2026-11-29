@@ -99,6 +99,41 @@ type ReportProducerDescriptor = {
     /// list means the producer declares no restriction and any format
     /// the renderer registry serves is permitted.
     Formats: TemplateFormat list
+    /// The section ids of the narrative this producer delivers, in its
+    /// order: what a subscription's digest may name. Empty for a producer
+    /// that delivers no narrative a digest can be drawn from, over which
+    /// every digest is refused.
+    Sections: string list
+}
+
+/// A further narrative a digest carries in the same email: the latest
+/// publication of another registered producer, included only when it has
+/// published since the subscription last delivered.
+type ReportDigestNarrative = {
+    /// The registered producer whose narrative is included. Its edition
+    /// (`ReportProducerRun.edition`) decides whether it is new.
+    ProducerKey: ReportProducerKey
+    /// Set on the email's subject when this narrative is included, before
+    /// the subscription's own subject. The first included narrative that
+    /// sets one wins.
+    SubjectPrefix: string option
+}
+
+/// What a subscription's email carries beside the link to its report: the
+/// named sections of the narrative it delivers, as plain text and HTML, cut
+/// at an element boundary to `MaxCharacters`. Every figure in it is checked
+/// at the email disclosure surface first. A subscription with no digest
+/// sends the pointer email alone.
+type ReportDigest = {
+    /// Section ids of the producer's narrative, in the order they appear in
+    /// the email. Each is one the producer declares
+    /// (`ReportProducerDescriptor.Sections`).
+    Sections: string list
+    /// The longest the digest's plain text may be, in characters. A digest
+    /// that would be longer ends at the last element that fits and says so.
+    MaxCharacters: int
+    /// Further narratives the same email carries, each only when new.
+    Further: ReportDigestNarrative list
 }
 
 /// Outcome of the most recent run, carried on the subscription itself
@@ -167,6 +202,9 @@ type ReportSubscription = {
     LastRun: SubscriptionRunOutcome
     CreatedBy: string
     CreatedAt: DateTimeOffset
+    /// What the email carries beside the link. `None`: the pointer email
+    /// alone, exactly as a subscription before digests.
+    Digest: ReportDigest option
 }
 
 /// Create/update request. Carries only the fields a caller may choose —
@@ -181,6 +219,7 @@ type NewReportSubscription = {
     RecipientUserIds: string list
     Format: TemplateFormat
     Enabled: bool
+    Digest: ReportDigest option
 }
 
 /// Why a subscription operation was refused. Every case names the thing
@@ -215,6 +254,13 @@ type SubscriptionError =
     /// Run-now could not reach the scheduler — either none is composed,
     /// or the job for this subscription is not registered.
     | SchedulerUnavailable of reason: string
+    /// The digest names a section the producer's narrative does not
+    /// declare. `declared` is what it does declare.
+    | DigestSectionUndeclared of section: string * declared: string list
+    /// The digest is not one a run can carry: no section, one named twice,
+    /// a cap below one character, or a further narrative that is blank,
+    /// unregistered or named twice.
+    | InvalidDigest of reason: string
 
 module SubscriptionError =
     let toMessage =
@@ -237,6 +283,18 @@ module SubscriptionError =
         | SubscriptionNotAuthorised reason -> reason
         | SubscriptionStorageFailure e -> $"Subscription storage failed: {e}"
         | SchedulerUnavailable reason -> $"Scheduler unavailable: {reason}"
+        | DigestSectionUndeclared(section, declared) ->
+            let names =
+                if List.isEmpty declared then
+                    "it declares none"
+                else
+                    declared
+                    |> List.map (sprintf "'%s'")
+                    |> String.concat ", "
+                    |> sprintf "its sections are %s"
+
+            $"The digest names section '{section}', which the producer's narrative does not declare ({names})"
+        | InvalidDigest reason -> $"Digest: {reason}"
 
 module ReportSubscription =
 
@@ -302,6 +360,56 @@ module ReportSubscription =
             Ok()
         else
             Error(UnsupportedFormat(requested, declared))
+
+    /// Validate a digest against the sections the producer's narrative
+    /// declares (`declared`) and the producers the deployment registers
+    /// (`registered`). `None` — no digest — is always valid. The first
+    /// fault is returned, as `validateParameters` returns its first.
+    let validateDigest
+        (declared: string list)
+        (registered: ReportProducerKey -> bool)
+        (digest: ReportDigest option)
+        : Result<unit, SubscriptionError> =
+        let repeated (names: string list) =
+            names |> List.countBy id |> List.tryFind (fun (_, n) -> n > 1) |> Option.map fst
+
+        match digest with
+        | None -> Ok()
+        | Some digest ->
+            // A digest read from a record that predates a member holds null
+            // there; it is refused, never read as empty.
+            let sections = if isNull (box digest.Sections) then [] else digest.Sections
+            let further = if isNull (box digest.Further) then [] else digest.Further
+            let furtherKeys = further |> List.map _.ProducerKey
+
+            if List.isEmpty sections then
+                Error(InvalidDigest "it names no section")
+            elif digest.MaxCharacters < 1 then
+                Error(InvalidDigest $"its cap of {digest.MaxCharacters} characters admits no text")
+            else
+                match
+                    sections |> List.tryFind (fun s -> not (List.contains s declared)),
+                    repeated sections,
+                    furtherKeys
+                    |> List.tryFind (fun key -> String.IsNullOrWhiteSpace key || not (registered key)),
+                    repeated furtherKeys
+                with
+                | Some section, _, _, _ -> Error(DigestSectionUndeclared(section, declared))
+                | None, Some section, _, _ -> Error(InvalidDigest $"it names section '{section}' more than once")
+                | None, None, Some key, _ ->
+                    Error(InvalidDigest $"it names further narrative '{key}', and no producer is registered under it")
+                | None, None, None, Some key ->
+                    Error(InvalidDigest $"it names further narrative '{key}' more than once")
+                | None, None, None, None ->
+                    match
+                        further
+                        |> List.tryPick (fun n ->
+                            n.SubjectPrefix
+                            |> Option.filter String.IsNullOrWhiteSpace
+                            |> Option.map (fun _ -> n.ProducerKey))
+                    with
+                    | Some key -> Error(InvalidDigest $"further narrative '{key}' sets a blank subject prefix")
+                    | None -> Ok()
 // ─── Standing subscriptions, declared in composition ─────────────────
 //
 // A `ReportSubscription` is runtime data: a request creates it, and its
@@ -359,6 +467,9 @@ type StandingReportSubscription = {
     RecipientUserIds: string list
     /// Output format.
     Format: TemplateFormat
+    /// What the email carries beside the link; `None` for the pointer
+    /// email alone.
+    Digest: ReportDigest option
 }
 
 module StandingReportSubscription =
@@ -402,4 +513,5 @@ module StandingReportSubscription =
         RecipientUserIds = declaration.RecipientUserIds
         Format = declaration.Format
         Enabled = true
+        Digest = declaration.Digest
     }

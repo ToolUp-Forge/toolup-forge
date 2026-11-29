@@ -233,6 +233,7 @@ let private subscriptionTo (producerKey: string) : NewReportSubscription = {
     RecipientUserIds = [ "alice" ]
     Format = Markdown
     Enabled = true
+    Digest = None
 }
 
 /// Create a subscription through `api`, fire it now, and wait for its run
@@ -1188,6 +1189,7 @@ let private standingTo (key: string) (producerKey: string) (principal: string) :
     Principal = principal
     RecipientUserIds = [ "alice" ]
     Format = Markdown
+    Digest = None
 }
 
 let private seed
@@ -1537,6 +1539,36 @@ let standingSubscriptionTests =
                 ReportingCompose.InvalidStandingSubscription("bad-cadence", InvalidSchedule("not a cron", _)) ] ->
                 Expect.equal scope team "the template was looked for at the principal's team"
             | other -> failtestf "expected both refusals at once, got %A" other
+        }
+
+        test "a digest naming a section its producer's narrative does not declare refuses startup" {
+            let world = worldWith (probe (ConcurrentQueue()))
+            let teamStore, resolver = teamResolution ()
+            let principal = principalNamed "trading"
+            memberOfNewTeam teamStore principal.UserId.Value |> ignore
+
+            let refusals =
+                startRefusals world (providerWith (Some resolver)) {
+                    Principals = [ principal ]
+                    Subscriptions = [
+                        {
+                            standingTo "digested" "test.scope-probe" "trading" with
+                                Digest =
+                                    Some {
+                                        Sections = [ "summary" ]
+                                        MaxCharacters = 2000
+                                        Further = []
+                                    }
+                        }
+                    ]
+                }
+
+            Expect.equal
+                refusals
+                [
+                    ReportingCompose.InvalidStandingSubscription("digested", DigestSectionUndeclared("summary", []))
+                ]
+                "the probe producer declares no section, so the declaration is refused before anything is seeded"
         }
 
         test "declared subscriptions with no platform resolver composed refuse startup; none declared needs none" {

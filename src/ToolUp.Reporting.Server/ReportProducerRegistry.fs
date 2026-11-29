@@ -78,6 +78,7 @@ module ReportProducerRun =
         mutable Edition: string option
         mutable ReadAt: string option
         mutable Skipped: string option
+        mutable Narrative: ToolUp.Platform.Narrative.NarrativeDocument option
     }
 
     let private current = System.Threading.AsyncLocal<Notes option>()
@@ -112,6 +113,15 @@ module ReportProducerRun =
         reason |> noting (fun notes -> notes.Skipped <- Some reason)
         Error reason
 
+    /// The narrative this run delivers: what a subscription's digest is
+    /// drawn from, and what a digest's further narrative contributes. A
+    /// producer that notes none delivers no digest content; the run then
+    /// sends its pointer email with a warning. The last narrative noted wins.
+    let narrative (document: ToolUp.Platform.Narrative.NarrativeDocument) : unit =
+        match current.Value with
+        | Some notes -> notes.Narrative <- Some document
+        | None -> ()
+
     /// Run `work` collecting what producers note inside it.
     let internal collect (work: Async<'T>) : Async<'T * Notes> = async {
         let previous = current.Value
@@ -120,6 +130,7 @@ module ReportProducerRun =
             Edition = None
             ReadAt = None
             Skipped = None
+            Narrative = None
         }
 
         current.Value <- Some notes
@@ -148,6 +159,7 @@ module ReportProducer =
                 Description = None
                 Parameters = parameters
                 Formats = []
+                Sections = []
             }
             Resolve = resolve
         }
@@ -168,6 +180,18 @@ module ReportProducer =
             Descriptor = {
                 producer.Descriptor with
                     Formats = formats
+            }
+    }
+
+    /// Declare the section ids of the narrative this producer delivers, in
+    /// its order: the sections a subscription's digest may name. For a
+    /// grounded narrative, its definition's section ids
+    /// (`definition.Sections |> List.map _.Id`). **Sets** the list.
+    let withSections (sections: string list) (producer: ReportProducer) = {
+        producer with
+            Descriptor = {
+                producer.Descriptor with
+                    Sections = sections
             }
     }
 
@@ -365,6 +389,8 @@ module GroundedNarrativeProducer =
                     | SuccessWithWarning warning -> ReportProducerWarning.report warning
                     | _ -> ()
 
+                    ReportProducerRun.narrative document
+
                     return
                         Ok {
                             TemplateId = templateId
@@ -380,19 +406,22 @@ module GroundedNarrativeProducer =
         })
         |> ReportProducer.withDescription "A model-written narrative, published only when every number in it is a Fact."
 
-    /// The warning a latest narrative published with claims withheld carries:
-    /// the published document holds the withheld-claims note, whose list
-    /// names each withheld claim.
-    let private withheldWarning (document: ToolUp.Platform.Narrative.NarrativeDocument) : string option =
+    /// How many claims a published narrative was published without: the
+    /// published document holds the withheld-claims note, whose list names
+    /// each withheld claim. `None` for a narrative published whole.
+    let withheldClaims (document: ToolUp.Platform.Narrative.NarrativeDocument) : int option =
         document.Sections
         |> List.tryFind (fun section -> section.Id = GroundedRepairSummary.WithheldSectionId)
         |> Option.map (fun note ->
-            let count =
-                note.Elements
-                |> List.sumBy (function
-                    | ToolUp.Platform.Narrative.BulletList items -> List.length items
-                    | _ -> 0)
+            note.Elements
+            |> List.sumBy (function
+                | ToolUp.Platform.Narrative.BulletList items -> List.length items
+                | _ -> 0))
 
+    /// The warning a latest narrative published with claims withheld carries.
+    let private withheldWarning (document: ToolUp.Platform.Narrative.NarrativeDocument) : string option =
+        withheldClaims document
+        |> Option.map (fun count ->
             $"the latest published narrative was published with {count} claim(s) withheld; its withheld-claims section names each one")
 
     /// A report producer over the narrative a run last PUBLISHED: the newest
@@ -438,6 +467,7 @@ module GroundedNarrativeProducer =
                     | None -> return ReportProducerRun.skip nothingPublished
                     | Some entry ->
                         ReportProducerRun.edition (string entry.Id)
+                        ReportProducerRun.narrative entry.Document
                         withheldWarning entry.Document |> Option.iter ReportProducerWarning.report
 
                         return

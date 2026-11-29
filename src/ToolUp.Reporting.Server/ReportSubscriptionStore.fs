@@ -135,9 +135,11 @@ module ReportSubscriptionStore =
     /// BEFORE anything is persisted: a subscription that would fail at
     /// its first tick — an unparseable cron, a missing required
     /// parameter, a format the producer does not serve, no recipients
-    /// at all — is refused while the caller is still present to be told
+    /// at all, a digest naming a section the producer's narrative does not
+    /// declare — is refused while the caller is still present to be told
     /// why. Discovering any of those at 06:00 on a Monday, in a log, is
-    /// the failure mode this exists to prevent.
+    /// the failure mode this exists to prevent. A standing subscription is
+    /// validated here too, at startup.
     let validate
         (registry: ReportProducerRegistry)
         (scopeId: string)
@@ -177,6 +179,11 @@ module ReportSubscriptionStore =
                     ReportSubscription.validateParameters producer.Descriptor.Parameters parameters
                     |> Result.bind (fun () ->
                         ReportSubscription.validateFormat producer.Descriptor.Formats request.Format)
+                    |> Result.bind (fun () ->
+                        ReportSubscription.validateDigest
+                            producer.Descriptor.Sections
+                            (registry.TryResolve >> Option.isSome)
+                            request.Digest)
                     |> Result.map (fun () -> {
                         Id = id
                         ScopeId = scopeId
@@ -190,6 +197,7 @@ module ReportSubscriptionStore =
                         LastRun = lastRun
                         CreatedBy = createdBy
                         CreatedAt = createdAt
+                        Digest = request.Digest
                     })
 
     /// Blob-backed store. One JSON blob per subscription.
