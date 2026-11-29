@@ -26,6 +26,8 @@ let private registeredTests =
         IModelFitProviderContract.tests
         IModelFitProviderContract.opacityTests
         IModelScorerContract.tests
+        IModelScoreProviderContract.tests "reference" IModelScoreProviderContract.referenceSubject
+        IModelEvaluationMetricsContract.tests "reference" IModelEvaluationMetricsContract.referenceSubject
         IModelEvaluationPlanMetricsContract.tests
         IExternalComputeDispatcherContract.tests
         IExternalComputeDispatcherContract.wireTests

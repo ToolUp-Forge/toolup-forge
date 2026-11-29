@@ -88,6 +88,8 @@
         <Compile Include="Contracts\IModelFitProviderContract.fs" />
         <Compile Include="Contracts\IModelRegistryContract.fs" />
         <Compile Include="Contracts\IModelScorerContract.fs" />
+        <Compile Include="Contracts\IModelScoreProviderContract.fs" />
+        <Compile Include="Contracts\IModelEvaluationMetricsContract.fs" />
         <Compile Include="Contracts\IModelEvaluationPlanMetricsContract.fs" />
         <Compile Include="Contracts\IExternalComputeDispatcherContract.fs" />
         <Compile Include="Contracts\IFactStoreContract.fs" />

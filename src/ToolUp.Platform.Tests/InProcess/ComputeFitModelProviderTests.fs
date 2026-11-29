@@ -16,6 +16,7 @@ open ToolUp.Platform.Infra
 open ToolUp.Platform.Infra.DataObjectStore
 open ToolUp.Platform.Jobs
 open ToolUp.Platform.Testing
+open ToolUp.Platform.Tests.Contracts
 
 // ─── A Compute fit as a governed model artifact ─────────────────────────
 //
@@ -199,6 +200,51 @@ let private computePin () : string =
 
     let text = File.ReadAllText(find (DirectoryInfo AppContext.BaseDirectory))
     Regex.Match(text, "<FuaranComputeVersion>([^<]+)</FuaranComputeVersion>").Groups[1].Value
+
+/// The provider's subject for the score-provider pack: a fitted artifact and a holdout.
+let private scoreSubject () : Async<IModelScoreProviderContract.Subject> = async {
+    let host = freshHost ()
+    let! training = seed host "training" trainingXs
+    let! holdout = seed host "holdout" holdoutXs
+    let! outcome, artifact = fitAndRegister host training linear
+
+    match! DatasetStore.readAll host.Datasets holdout.ScopeId holdout.DatasetId holdout.Version with
+    | Error e -> return failtestf "holdout unreadable: %s" (DatasetError.describe e)
+    | Ok(holdoutSchema, rows) ->
+        return {
+            Provider = host.Provider :> IModelScoreProvider
+            Context = {
+                ScopeId = "team-1"
+                CompositeKey = outcome.CompositeKey
+                Artifact = outcome.ArtifactRef
+                Status = artifact.Status
+                Spec = None
+                Annotations = Map.empty
+                Input = holdout
+            }
+            Schema = holdoutSchema
+            Rows = rows
+        }
+}
+
+/// The provider's subject for the evaluation-metrics pack: the holdout scored.
+let private metricsSubject () : Async<IModelEvaluationMetricsContract.Subject> = async {
+    let! s = scoreSubject ()
+
+    match! s.Provider.Predict(s.Context, s.Schema, s.Rows) with
+    | Error e -> return failtestf "the holdout must score: %s" (ScoreError.describe e)
+    | Ok prediction ->
+        let provider = s.Provider :?> ComputeFitModelProvider
+
+        return {
+            Metrics = (provider :> IModelFitProvider).Capabilities.Metrics.Value
+            DeclaredMetrics = ComputeFitModelProvider.DeclaredMetrics
+            PredictionsSchema = prediction.Schema
+            Predictions = prediction.Rows
+            ActualsSchema = s.Schema
+            Actuals = s.Rows
+        }
+}
 
 let tests =
     testList "ComputeFitModelProvider — a Compute fit as a governed model artifact" [
@@ -446,4 +492,7 @@ let tests =
             | Ok promoted -> Expect.equal promoted.Status ModelArtifactStatus.Approved "the challenger is promoted"
             | Error e -> failtestf "promotion failed: %s" (PromotionError.describe e)
         }
+
+        IModelScoreProviderContract.tests ComputeFitModelProvider.Kind scoreSubject
+        IModelEvaluationMetricsContract.tests ComputeFitModelProvider.Kind metricsSubject
     ]
