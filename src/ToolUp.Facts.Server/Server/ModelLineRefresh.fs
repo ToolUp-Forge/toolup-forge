@@ -291,18 +291,6 @@ module VintageQuality =
 
     let private instant (t: DateTimeOffset) = t.UtcDateTime.ToString("o")
 
-    let private number (value: DatasetValue) : float option =
-        match value with
-        | DatasetValue.Float f -> Some f
-        | DatasetValue.Int i -> Some(float i)
-        | DatasetValue.Decimal digits ->
-            match
-                Double.TryParse(digits, Globalization.NumberStyles.Float, Globalization.CultureInfo.InvariantCulture)
-            with
-            | true, f -> Some f
-            | _ -> None
-        | _ -> None
-
     let private timestamp (value: DatasetValue) : DateTimeOffset option =
         match value with
         | DatasetValue.Timestamp t -> Some t
@@ -374,7 +362,7 @@ module VintageQuality =
                             | _ -> ""
                         From = from
                         To = toAt |> Option.bind (cell >> timestamp)
-                        Value = number (cell valueAt)
+                        Value = ShadowComparison.numberOf (cell valueAt)
                     }))
 
             let undated = List.length rows - List.length observations

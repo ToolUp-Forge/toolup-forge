@@ -1506,6 +1506,7 @@ ToolUp.Platform.Jobs.ShadowComparisonModule.MaxShift : System.String (literal)
 ToolUp.Platform.Jobs.ShadowComparisonModule.MeanShift : System.String (literal)
 ToolUp.Platform.Jobs.ShadowComparisonModule.id(System.String, System.String, System.String, ToolUp.Platform.Infra.DatasetVersionRef) : System.String
 ToolUp.Platform.Jobs.ShadowComparisonModule.movement(ToolUp.Platform.DatasetSchema, ToolUp.Platform.DatasetSchema, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.DatasetRow], ToolUp.Platform.DatasetSchema, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.DatasetRow]) : Microsoft.FSharp.Core.FSharpResult`2[System.Tuple`2[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Jobs.PredictionMovement], Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.Double]], System.String]
+ToolUp.Platform.Jobs.ShadowComparisonModule.numberOf(ToolUp.Platform.DatasetValue) : Microsoft.FSharp.Core.FSharpOption`1[System.Double]
 ToolUp.Platform.Jobs.ShadowComparisonModule.observed(ToolUp.Platform.Jobs.ShadowComparison) : Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.Double]
 ToolUp.Platform.Jobs.ShadowComparisonRequest (class)
 ToolUp.Platform.Jobs.ShadowComparisonRequest..ctor(System.String, System.String, System.String, ToolUp.Platform.Infra.DatasetVersionRef, System.String)

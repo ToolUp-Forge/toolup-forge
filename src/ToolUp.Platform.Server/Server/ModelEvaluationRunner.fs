@@ -678,6 +678,19 @@ module ShadowComparison =
     let observed (comparison: ShadowComparison) : Map<string, float> =
         Map.fold (fun acc key value -> Map.add key value acc) comparison.Candidate comparison.Stability
 
+    /// A cell's value as a float, where it holds a number.
+    let numberOf (value: DatasetValue) : float option =
+        match value with
+        | DatasetValue.Float f -> Some f
+        | DatasetValue.Int i -> Some(float i)
+        | DatasetValue.Decimal digits ->
+            match
+                Double.TryParse(digits, Globalization.NumberStyles.Float, Globalization.CultureInfo.InvariantCulture)
+            with
+            | true, f -> Some f
+            | _ -> None
+        | _ -> None
+
     /// The stability report from two prediction frames over one holdout.
     /// `Error` when the frames do not line up row for row, or name no
     /// predicted column in common.
@@ -697,22 +710,6 @@ module ShadowComparison =
             |> List.filter (fun (_, c) -> not (held.Contains c.Name))
             |> List.map (fun (i, c) -> c.Name, i)
             |> Map.ofList
-
-        let number (value: DatasetValue) : float option =
-            match value with
-            | DatasetValue.Float f -> Some f
-            | DatasetValue.Int i -> Some(float i)
-            | DatasetValue.Decimal digits ->
-                match
-                    Double.TryParse(
-                        digits,
-                        Globalization.NumberStyles.Float,
-                        Globalization.CultureInfo.InvariantCulture
-                    )
-                with
-                | true, f -> Some f
-                | _ -> None
-            | _ -> None
 
         let incumbentColumns = added incumbentSchema
         let candidateColumns = added candidateSchema
@@ -738,7 +735,7 @@ module ShadowComparison =
                 |> List.collect (fun (row, (i, c)) ->
                     shared
                     |> List.choose (fun (name, ii, ci) ->
-                        match number (List.item ii i.Cells), number (List.item ci c.Cells) with
+                        match numberOf (List.item ii i.Cells), numberOf (List.item ci c.Cells) with
                         | Some before, Some after ->
                             Some {
                                 Row = row
