@@ -336,7 +336,8 @@ rendered, already unmounted, or an id that matches nothing — comes back as
 
 A report subscription renders a registered **report producer** on a cron schedule and emails its
 recipients a pointer to the stored run (`ReportingCompose.withReportSubscriptions`). The email carries no
-attachment: the artefact is a versioned object behind the scope's own read path.
+attachment: the artefact is a versioned object behind the scope's own read path. Without a digest, the pointer
+is all the email carries.
 
 **Nothing new, nothing sent.** A producer may report the **edition** of what it resolved
 (`ReportProducerRun.edition`): a value that is the same whenever the content is the same. The job records
@@ -357,6 +358,40 @@ not linked, and the run row's warning says so.
 **A delivery that reached nobody is visible.** A recipient with no address at the scope is skipped; when no
 recipient has one, the run fails terminally, naming that. When the notification sink skips every recipient
 (team preferences, vendor-side dedup) the run succeeds, and its row carries a warning naming the count.
+
+### A digest: what leaves the platform, and what decides it
+
+A subscription may declare a **digest** (`ReportSubscription.Digest`, a `ReportDigest`): which sections of the
+narrative it delivers go into the email body, in order, and a character cap. It is an explicit opt-in per
+subscription, because content in a mail provider's store sits outside the deployment's retention and audit
+controls; absent, the email is the pointer above, byte for byte.
+
+- **Which sections.** The ids a producer declares (`ReportProducer.withSections`; for a grounded narrative, its
+  definition's section ids). A digest naming any other id is refused when the subscription is created or updated,
+  and a standing subscription naming one refuses the host's start (`DigestSectionUndeclared`). A producer declaring
+  no section admits no digest.
+- **What leaves.** Paragraphs, headings, lists, key-value grids, callouts and quotations, as written, in plain text
+  and in an HTML body. A table, a chart or component, media and nested layouts do not leave: each becomes one line
+  pointing to the report. A section the published narrative does not carry, or that is left with nothing, is left
+  out. Figures carry no citation markup.
+- **What decides a figure.** Every figure is checked at the `FactEmail` disclosure surface, under the job's scope and
+  for the least-privileged recipient. The surface is closed unless a policy names it: a policy permitting `FactExport`
+  still withholds here, because permitting a download is not deciding to send figures through a mail provider. A
+  withheld figure is replaced by the marker naming its policy, as at the export door, and the run's row says how many
+  were withheld. A deployment that composes no disclosure gate withholds every cited figure
+  (`SubscriptionDigest.NoDisclosureGateRef`).
+- **The cap.** The digest's plain text ends at the last whole element that fits, and says it was shortened. A figure is
+  never cut.
+- **Withheld claims.** A narrative published with claims withheld says so, with the count, and points to the report;
+  none of the claims is carried.
+- **Further narratives.** `Further` names other registered producers. Each is resolved as the subscription's own is,
+  and its narrative is included only when its edition differs from the one recorded when the subscription last
+  delivered (`FurtherEditionMetadataPrefix` in the artefact's metadata). The first included one with a
+  `SubjectPrefix` leads the subject. Nothing new from the subscription's own producer is still a skip, whatever a
+  further producer holds. No model decides what is included.
+- **No model call.** The digest is drawn from the narrative the producer already resolved
+  (`ReportProducerRun.narrative`, noted by both grounded producers). A producer that notes none sends the pointer
+  email, with a warning on the run.
 
 A grounded narrative as a report has two producers, and
 [grounded-narratives.md](grounded-narratives.md#the-triggers) says which to choose:

@@ -299,6 +299,10 @@ The as-of is the latest transaction time among the inputs; the content address i
 canonical (declaration, version, method, series, history, horizon, as-of, inputs in period order,
 points, backtest) tuple.
 
+**Keeping a forecast.** Beside `FactsComposeOptions.ForecastFacts = true`, the tool also takes `assert: true`, and
+the forecast is kept as `Computed` facts of the series' own metric and judged later against the actual:
+[facts.md](facts.md#a-forecast-kept-as-a-fact-and-how-accurate-it-was).
+
 **The backtest** is rolling-origin and one period ahead: from the third point on, the trend is fitted
 over the points before each one and predicted at it, rounded as it would have been stated. MAE is the
 mean absolute error of those predictions, rounded once at the declared places; MAPE is the mean of each
@@ -732,6 +736,14 @@ beside it, exactly as the narrative's own job does. `fromLatest` recognises such
 withheld-claims note it was published with (`GroundedRepairSummary.WithheldSectionId`). Any producer may
 report a warning the same way; one that reports none is unchanged.
 
+**What the email carries.** Without a digest, only where to read the report. A subscription that declares a
+digest (`ReportSubscription.Digest`) also carries the narrative's named sections, and the subscription's
+producer declares which sections those may be: `ReportProducer.withSections (definition.Sections |> List.map _.Id)`.
+Every figure in a digest is checked again where it leaves, at the `FactEmail` surface, which a disclosure policy
+must name: a narrative whose facts may be published may still not be emailed, and its figures are then withheld in
+the email exactly as at the export door. What a digest carries, and what decides it, is
+[reporting.md](reporting.md#a-digest-what-leaves-the-platform-and-what-decides-it).
+
 ```fsharp skip=fragment
 GroundedNarrativeProducer.fromLatest
     "daily-trading-summary" "Daily trading summary"
@@ -814,6 +826,7 @@ let standing: ReportingCompose.StandingSubscriptions = {
         Principal = "trading"
         RecipientUserIds = [ "alice"; "bob" ]
         Format = Markdown
+        Digest = None                                    // or Some { Sections = …; MaxCharacters = …; Further = [] }
     } ]
 }
 
