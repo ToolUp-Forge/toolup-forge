@@ -15478,6 +15478,7 @@ ToolUp.Platform.VectorKnowledgeTypes+FactDisclosureVerdictModule (class)
 ToolUp.Platform.VectorKnowledgeTypes+FactDisclosureVerdictModule.refusalText(System.String) : System.String
 ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface (class)
 ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface.FactBrowse : ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface { get }
+ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface.FactEmail : ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface { get }
 ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface.FactExport : ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface { get }
 ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface.FactNarrativePublication : ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface { get }
 ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface.FactPeerEgress : ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface { get }
@@ -15486,6 +15487,7 @@ ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface.FactTeamPublication : Too
 ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface.FactToolResult : ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface { get }
 ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface.FactWebhook : ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface { get }
 ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface.IsFactBrowse : System.Boolean { get }
+ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface.IsFactEmail : System.Boolean { get }
 ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface.IsFactExport : System.Boolean { get }
 ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface.IsFactNarrativePublication : System.Boolean { get }
 ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface.IsFactPeerEgress : System.Boolean { get }
@@ -15496,6 +15498,7 @@ ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface.IsFactWebhook : System.Bo
 ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface.Tag : System.Int32 { get }
 ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface+Tags (class)
 ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface+Tags.FactBrowse : System.Int32 (literal)
+ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface+Tags.FactEmail : System.Int32 (literal)
 ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface+Tags.FactExport : System.Int32 (literal)
 ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface+Tags.FactNarrativePublication : System.Int32 (literal)
 ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface+Tags.FactPeerEgress : System.Int32 (literal)

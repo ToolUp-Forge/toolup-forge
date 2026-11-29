@@ -139,7 +139,7 @@ ToolUp.OpenXml.Spreadsheet 45/141
 ToolUp.OpenXml.SvgRasterizer.Skia 3/3
 ToolUp.Platform.Build 596/1076
 ToolUp.Platform.Client 2217/5555
-ToolUp.Platform.Core 8339/17301
+ToolUp.Platform.Core 8340/17304
 ToolUp.Platform.Server 3118/5591
 ToolUp.Platform.Server.Audit 384/705
 ToolUp.Platform.Server.Config 396/662
@@ -159,10 +159,10 @@ ToolUp.RAG.StaticCorpus.Server 7/9
 ToolUp.RateLimit.AzureTableStorage 6/10
 ToolUp.RateLimit.Redis 5/9
 ToolUp.Remoting.Generator 110/163
-ToolUp.Reporting.Core 147/385
+ToolUp.Reporting.Core 160/408
 ToolUp.Reporting.Docx 12/31
 ToolUp.Reporting.HtmlPdf 15/31
-ToolUp.Reporting.Server 191/335
+ToolUp.Reporting.Server 197/341
 ToolUp.Reporting.Xlsx 6/11
 ToolUp.Rerankers.Local 9/19
 ToolUp.Scheduling.Core 106/324

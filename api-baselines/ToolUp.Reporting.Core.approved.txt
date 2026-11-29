@@ -105,7 +105,8 @@ ToolUp.Reporting.IStructuralNarrativeRenderer.StructuralNarrativeFormats : Micro
 ToolUp.Reporting.MarkdownRenderer (class)
 ToolUp.Reporting.MarkdownRenderer.create() : ToolUp.Reporting.IReportRenderer
 ToolUp.Reporting.NewReportSubscription (class)
-ToolUp.Reporting.NewReportSubscription..ctor(System.String, System.String, Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.String], System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String], ToolUp.Reporting.TemplateFormat, System.Boolean)
+ToolUp.Reporting.NewReportSubscription..ctor(System.String, System.String, Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.String], System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String], ToolUp.Reporting.TemplateFormat, System.Boolean, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Reporting.ReportDigest])
+ToolUp.Reporting.NewReportSubscription.Digest : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Reporting.ReportDigest] { get }
 ToolUp.Reporting.NewReportSubscription.DisplayName : System.String { get }
 ToolUp.Reporting.NewReportSubscription.Enabled : System.Boolean { get }
 ToolUp.Reporting.NewReportSubscription.Format : ToolUp.Reporting.TemplateFormat { get }
@@ -224,6 +225,15 @@ ToolUp.Reporting.ReportComponentResult+Tags (class)
 ToolUp.Reporting.ReportComponentResult+Tags.ComponentFallback : System.Int32 (literal)
 ToolUp.Reporting.ReportComponentResult+Tags.ComponentImage : System.Int32 (literal)
 ToolUp.Reporting.ReportComponentResult+Tags.ComponentSvg : System.Int32 (literal)
+ToolUp.Reporting.ReportDigest (class)
+ToolUp.Reporting.ReportDigest..ctor(Microsoft.FSharp.Collections.FSharpList`1[System.String], System.Int32, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Reporting.ReportDigestNarrative])
+ToolUp.Reporting.ReportDigest.Further : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Reporting.ReportDigestNarrative] { get }
+ToolUp.Reporting.ReportDigest.MaxCharacters : System.Int32 { get }
+ToolUp.Reporting.ReportDigest.Sections : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
+ToolUp.Reporting.ReportDigestNarrative (class)
+ToolUp.Reporting.ReportDigestNarrative..ctor(System.String, Microsoft.FSharp.Core.FSharpOption`1[System.String])
+ToolUp.Reporting.ReportDigestNarrative.ProducerKey : System.String { get }
+ToolUp.Reporting.ReportDigestNarrative.SubjectPrefix : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
 ToolUp.Reporting.ReportParameterKind (class)
 ToolUp.Reporting.ReportParameterKind.DateParameter : ToolUp.Reporting.ReportParameterKind { get }
 ToolUp.Reporting.ReportParameterKind.IsChoiceParameter : System.Boolean { get }
@@ -247,16 +257,18 @@ ToolUp.Reporting.ReportParameterSchema.Key : System.String { get }
 ToolUp.Reporting.ReportParameterSchema.Kind : ToolUp.Reporting.ReportParameterKind { get }
 ToolUp.Reporting.ReportParameterSchema.Required : System.Boolean { get }
 ToolUp.Reporting.ReportProducerDescriptor (class)
-ToolUp.Reporting.ReportProducerDescriptor..ctor(System.String, System.String, Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Reporting.ReportParameterSchema], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Reporting.TemplateFormat])
+ToolUp.Reporting.ReportProducerDescriptor..ctor(System.String, System.String, Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Reporting.ReportParameterSchema], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Reporting.TemplateFormat], Microsoft.FSharp.Collections.FSharpList`1[System.String])
 ToolUp.Reporting.ReportProducerDescriptor.Description : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
 ToolUp.Reporting.ReportProducerDescriptor.DisplayName : System.String { get }
 ToolUp.Reporting.ReportProducerDescriptor.Formats : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Reporting.TemplateFormat] { get }
 ToolUp.Reporting.ReportProducerDescriptor.Key : System.String { get }
 ToolUp.Reporting.ReportProducerDescriptor.Parameters : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Reporting.ReportParameterSchema] { get }
+ToolUp.Reporting.ReportProducerDescriptor.Sections : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
 ToolUp.Reporting.ReportSubscription (class)
-ToolUp.Reporting.ReportSubscription..ctor(System.String, System.String, System.String, System.String, Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.String], System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String], ToolUp.Reporting.TemplateFormat, System.Boolean, ToolUp.Reporting.SubscriptionRunOutcome, System.String, System.DateTimeOffset)
+ToolUp.Reporting.ReportSubscription..ctor(System.String, System.String, System.String, System.String, Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.String], System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String], ToolUp.Reporting.TemplateFormat, System.Boolean, ToolUp.Reporting.SubscriptionRunOutcome, System.String, System.DateTimeOffset, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Reporting.ReportDigest])
 ToolUp.Reporting.ReportSubscription.CreatedAt : System.DateTimeOffset { get }
 ToolUp.Reporting.ReportSubscription.CreatedBy : System.String { get }
+ToolUp.Reporting.ReportSubscription.Digest : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Reporting.ReportDigest] { get }
 ToolUp.Reporting.ReportSubscription.DisplayName : System.String { get }
 ToolUp.Reporting.ReportSubscription.Enabled : System.Boolean { get }
 ToolUp.Reporting.ReportSubscription.Format : ToolUp.Reporting.TemplateFormat { get }
@@ -272,6 +284,7 @@ ToolUp.Reporting.ReportSubscriptionModule.ArtefactDataType : System.String (lite
 ToolUp.Reporting.ReportSubscriptionModule.JobHandlerName : System.String (literal)
 ToolUp.Reporting.ReportSubscriptionModule.StorePrefix : System.String (literal)
 ToolUp.Reporting.ReportSubscriptionModule.artefactObjectId(System.String) : System.String
+ToolUp.Reporting.ReportSubscriptionModule.validateDigest(Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Core.FSharpFunc`2[System.String, System.Boolean], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Reporting.ReportDigest]) : Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.Unit, ToolUp.Reporting.SubscriptionError]
 ToolUp.Reporting.ReportSubscriptionModule.validateFormat(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Reporting.TemplateFormat], ToolUp.Reporting.TemplateFormat) : Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.Unit, ToolUp.Reporting.SubscriptionError]
 ToolUp.Reporting.ReportSubscriptionModule.validateParameters(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Reporting.ReportParameterSchema], Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.String]) : Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.Unit, ToolUp.Reporting.SubscriptionError]
 ToolUp.Reporting.ReportTemplate (class)
@@ -283,7 +296,8 @@ ToolUp.Reporting.ReportTemplate.Id : System.String { get }
 ToolUp.Reporting.ReportTemplate.Placeholders : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Reporting.PlaceholderSchema] { get }
 ToolUp.Reporting.ReportTemplate.Version : System.Int32 { get }
 ToolUp.Reporting.StandingReportSubscription (class)
-ToolUp.Reporting.StandingReportSubscription..ctor(System.String, System.String, System.String, System.String, Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.String], System.String, System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String], ToolUp.Reporting.TemplateFormat)
+ToolUp.Reporting.StandingReportSubscription..ctor(System.String, System.String, System.String, System.String, Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.String], System.String, System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String], ToolUp.Reporting.TemplateFormat, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Reporting.ReportDigest])
+ToolUp.Reporting.StandingReportSubscription.Digest : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Reporting.ReportDigest] { get }
 ToolUp.Reporting.StandingReportSubscription.DisplayName : System.String { get }
 ToolUp.Reporting.StandingReportSubscription.Format : ToolUp.Reporting.TemplateFormat { get }
 ToolUp.Reporting.StandingReportSubscription.Key : System.String { get }
@@ -300,6 +314,8 @@ ToolUp.Reporting.StandingReportSubscriptionModule.subscriptionId(System.String) 
 ToolUp.Reporting.StandingReportSubscriptionModule.toRequest(ToolUp.Reporting.StandingReportSubscription) : ToolUp.Reporting.NewReportSubscription
 ToolUp.Reporting.StandingReportSubscriptionModule.validateKey(System.String) : Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.Unit, System.String]
 ToolUp.Reporting.SubscriptionError (class)
+ToolUp.Reporting.SubscriptionError.IsDigestSectionUndeclared : System.Boolean { get }
+ToolUp.Reporting.SubscriptionError.IsInvalidDigest : System.Boolean { get }
 ToolUp.Reporting.SubscriptionError.IsInvalidParameter : System.Boolean { get }
 ToolUp.Reporting.SubscriptionError.IsInvalidSchedule : System.Boolean { get }
 ToolUp.Reporting.SubscriptionError.IsNoRecipients : System.Boolean { get }
@@ -311,6 +327,11 @@ ToolUp.Reporting.SubscriptionError.IsUnknownProducer : System.Boolean { get }
 ToolUp.Reporting.SubscriptionError.IsUnsupportedFormat : System.Boolean { get }
 ToolUp.Reporting.SubscriptionError.NoRecipients : ToolUp.Reporting.SubscriptionError { get }
 ToolUp.Reporting.SubscriptionError.Tag : System.Int32 { get }
+ToolUp.Reporting.SubscriptionError+DigestSectionUndeclared (class)
+ToolUp.Reporting.SubscriptionError+DigestSectionUndeclared.declared : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
+ToolUp.Reporting.SubscriptionError+DigestSectionUndeclared.section : System.String { get }
+ToolUp.Reporting.SubscriptionError+InvalidDigest (class)
+ToolUp.Reporting.SubscriptionError+InvalidDigest.reason : System.String { get }
 ToolUp.Reporting.SubscriptionError+InvalidParameter (class)
 ToolUp.Reporting.SubscriptionError+InvalidParameter.key : System.String { get }
 ToolUp.Reporting.SubscriptionError+InvalidParameter.reason : System.String { get }
@@ -326,6 +347,8 @@ ToolUp.Reporting.SubscriptionError+SubscriptionNotFound.Item : System.String { g
 ToolUp.Reporting.SubscriptionError+SubscriptionStorageFailure (class)
 ToolUp.Reporting.SubscriptionError+SubscriptionStorageFailure.Item : System.String { get }
 ToolUp.Reporting.SubscriptionError+Tags (class)
+ToolUp.Reporting.SubscriptionError+Tags.DigestSectionUndeclared : System.Int32 (literal)
+ToolUp.Reporting.SubscriptionError+Tags.InvalidDigest : System.Int32 (literal)
 ToolUp.Reporting.SubscriptionError+Tags.InvalidParameter : System.Int32 (literal)
 ToolUp.Reporting.SubscriptionError+Tags.InvalidSchedule : System.Int32 (literal)
 ToolUp.Reporting.SubscriptionError+Tags.NoRecipients : System.Int32 (literal)

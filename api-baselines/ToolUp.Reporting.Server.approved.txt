@@ -9,6 +9,7 @@ ToolUp.Reporting.GroundedNarrativeProducer (class)
 ToolUp.Reporting.GroundedNarrativeProducer.TriggerName : System.String (literal)
 ToolUp.Reporting.GroundedNarrativeProducer.create(System.String, System.String, ToolUp.Platform.Compose.IGroundedNarrativeRun, System.String, System.String, System.String) : ToolUp.Reporting.ReportProducer
 ToolUp.Reporting.GroundedNarrativeProducer.fromLatest(System.String, System.String, ToolUp.Platform.Compose.INarrativeStore, System.String, System.String, System.String) : ToolUp.Reporting.ReportProducer
+ToolUp.Reporting.GroundedNarrativeProducer.withheldClaims(ToolUp.Platform.Narrative.NarrativeDocument) : Microsoft.FSharp.Core.FSharpOption`1[System.Int32]
 ToolUp.Reporting.IReportApi (class)
 ToolUp.Reporting.IReportApi..ctor(Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Reporting.ReportTemplate]]], Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Reporting.ReportTemplate, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Reporting.ReportTemplate, System.String]]], Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.Unit, System.String]]], Microsoft.FSharp.Core.FSharpFunc`2[System.Tuple`2[System.String, Microsoft.FSharp.Collections.FSharpMap`2[System.String, ToolUp.Reporting.PlaceholderValue]], Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Reporting.RenderOutcome, ToolUp.Reporting.RenderRpcError]]])
 ToolUp.Reporting.IReportApi.DeleteTemplate : Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.Unit, System.String]]] { get }
@@ -109,6 +110,7 @@ ToolUp.Reporting.ReportProducerModule.create(System.String, System.String, Micro
 ToolUp.Reporting.ReportProducerModule.withDescription(System.String, ToolUp.Reporting.ReportProducer) : ToolUp.Reporting.ReportProducer
 ToolUp.Reporting.ReportProducerModule.withFormats(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Reporting.TemplateFormat], ToolUp.Reporting.ReportProducer) : ToolUp.Reporting.ReportProducer
 ToolUp.Reporting.ReportProducerModule.withReadAt(System.String, ToolUp.Reporting.ReportProducer) : ToolUp.Reporting.ReportProducer
+ToolUp.Reporting.ReportProducerModule.withSections(Microsoft.FSharp.Collections.FSharpList`1[System.String], ToolUp.Reporting.ReportProducer) : ToolUp.Reporting.ReportProducer
 ToolUp.Reporting.ReportProducerRegistry (class)
 ToolUp.Reporting.ReportProducerRegistry..ctor()
 ToolUp.Reporting.ReportProducerRegistry.Count : System.Int32 { get }
@@ -117,6 +119,7 @@ ToolUp.Reporting.ReportProducerRegistry.Register(ToolUp.Reporting.ReportProducer
 ToolUp.Reporting.ReportProducerRegistry.TryResolve(System.String) : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Reporting.ReportProducer]
 ToolUp.Reporting.ReportProducerRun (class)
 ToolUp.Reporting.ReportProducerRun.edition(System.String) : System.Void
+ToolUp.Reporting.ReportProducerRun.narrative(ToolUp.Platform.Narrative.NarrativeDocument) : System.Void
 ToolUp.Reporting.ReportProducerRun.readAt(System.String) : System.Void
 ToolUp.Reporting.ReportProducerRun.skip(System.String) : Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Reporting.ReportRenderRequest, System.String]
 ToolUp.Reporting.ReportProducerScope (class)
@@ -160,6 +163,7 @@ ToolUp.Reporting.ReportSubscriptionJobDeps.Subscriptions : ToolUp.Reporting.IRep
 ToolUp.Reporting.ReportSubscriptionJobDeps.Templates : ToolUp.Reporting.IReportTemplateStore+IReportTemplateStore { get }
 ToolUp.Reporting.ReportSubscriptionJobHandler (class)
 ToolUp.Reporting.ReportSubscriptionJobHandler.EditionMetadataKey : System.String (literal)
+ToolUp.Reporting.ReportSubscriptionJobHandler.FurtherEditionMetadataPrefix : System.String (literal)
 ToolUp.Reporting.ReportSubscriptionJobHandler.ScopeNotReMinted : System.String (literal)
 ToolUp.Reporting.ReportSubscriptionJobHandler.create(ToolUp.Reporting.ReportSubscriptionJobDeps) : ToolUp.Platform.Jobs.IJobHandler
 ToolUp.Reporting.ReportSubscriptionJobHandler.decodePayload(System.String) : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Reporting.ReportSubscriptionJobHandler+SubscriptionJobPayload]
@@ -326,6 +330,8 @@ ToolUp.Reporting.ReportingCompose+StandingSubscriptionsRefused..ctor()
 ToolUp.Reporting.ReportingCompose+StandingSubscriptionsRefused..ctor(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Reporting.ReportingCompose+StandingSubscriptionRefusal])
 ToolUp.Reporting.ReportingCompose+StandingSubscriptionsRefused.Message : System.String { get }
 ToolUp.Reporting.ReportingCompose+StandingSubscriptionsRefused.refusals : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Reporting.ReportingCompose+StandingSubscriptionRefusal] { get }
+ToolUp.Reporting.SubscriptionDigest (class)
+ToolUp.Reporting.SubscriptionDigest.NoDisclosureGateRef : System.String (literal)
 ToolUp.Reporting.SubscriptionRunAudit (class)
 ToolUp.Reporting.SubscriptionRunAudit..ctor(System.String, System.String, System.String, System.String, ToolUp.Reporting.TemplateFormat, Microsoft.FSharp.Core.FSharpOption`1[System.Int32], System.Int32, System.Int32, System.Int32, Microsoft.FSharp.Core.FSharpOption`1[System.String], System.Boolean)
 ToolUp.Reporting.SubscriptionRunAudit.Attempt : System.Int32 { get }
