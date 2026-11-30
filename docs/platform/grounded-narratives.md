@@ -405,6 +405,32 @@ scored.
 Recipes: [`docs/migrations/1218-declared-forecasts.md`](../migrations/1218-declared-forecasts.md) and
 [`docs/migrations/1219-seasonal-forecasts-and-intervals.md`](../migrations/1219-seasonal-forecasts-and-intervals.md).
 
+### Forecasts from an approved model
+
+A deployment may also let the assistant forecast with a **model line** whose current artifact is approved
+and was fitted by the Compute fit provider. It allowlists the line on `FactsComposeOptions.ModelForecasts`
+(default deny: no line, no tool), and the assistant gains `forecast_with_model`: it names an allowed line,
+the series and how many periods after a given one, and passes no numbers. The server resolves the line at
+the request's as-of, reads the model's inputs as the facts of the series' subject at each period ahead
+(through the disclosure gate), and scores them with `Predict` over the artifact's stored coefficients.
+Approval is the authorisation, and only an artifact the gate can score again ever states a number: an
+artifact of any other provider is refused even when approved and allowlisted.
+
+The answer is a `fcst:` reference naming the line and the promotion that made the artifact current, and
+each point is stated with its label, its period and the fit's residual standard error (`fit sigma`). The
+gate scores the reference again through the same function, from the line and the inputs as they are now,
+and its bytes must equal the tool's. It refuses a misquoted value, a retired artifact, an artifact no
+longer approved, and a line taken off the allowlist; a forecast valid at its as-of whose line has since
+moved to another artifact, or whose input was revised, is superseded, naming the reference it has now.
+The stored coefficients carry no covariance, so a model-backed forecast states no interval and a published
+report refuses it: it belongs to chat and internal reports. The certificate's `forecast` admission names
+the line, the artifact's composite key and the as-of.
+
+An input is in the artifact's declared support only if the artifact declares one, and the Compute fit
+provider's artifact declares none, so no input is flagged as out of support yet.
+
+Recipe: [`docs/migrations/1222-forecast-with-model.md`](../migrations/1222-forecast-with-model.md).
+
 ## Declared citable references
 
 A narrative may cite dated references other than Facts — a calendar event, a published price list.
