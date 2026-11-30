@@ -31,6 +31,7 @@ let private switches = [
     "--fail-on-dead", "DeadCodeReport"
     "--verbose", "DeadCodeReport"
     "--json", "DeadCodeReport"
+    "--write-reach", "SubsystemNamespaces"
 ]
 
 /// Every valued option a forge target reads, with the target that reads it.
