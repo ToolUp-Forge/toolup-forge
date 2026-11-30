@@ -504,6 +504,24 @@ module GroundedNarrativeTrigger =
         /// scheduled, and an operator can re-run it from the jobs admin.
         | TriggerRefused of jobId: JobId * reason: string
 
+    /// Schedule `registration` and fire it as `actor`. Only a job this call
+    /// created is fired; a coalesced one already was.
+    let internal scheduleAndFire
+        (scheduler: IJobScheduler)
+        (resolved: ResolvedScope)
+        (actor: string)
+        (registration: JobRegistration)
+        : Async<EnqueueOutcome> =
+        async {
+            match! scheduler.Schedule(resolved, registration) with
+            | Ok(Scheduled jobId) ->
+                match! scheduler.TriggerOnce(resolved.ScopeId, jobId, UserId actor) with
+                | Ok() -> return EnqueueOutcome.Started
+                | Error refusal -> return EnqueueOutcome.TriggerRefused(jobId, TriggerError.message refusal)
+            | Ok(Coalesced _) -> return EnqueueOutcome.Coalesced
+            | Error refusal -> return EnqueueOutcome.ScheduleRefused(sprintf "%A" refusal)
+        }
+
     /// Schedule `runKey`'s job over `change` and fire it. Only a job this
     /// change created is fired.
     let enqueueChange
@@ -512,15 +530,7 @@ module GroundedNarrativeTrigger =
         (runKey: string)
         (change: Set<string>)
         : Async<EnqueueOutcome> =
-        async {
-            match! scheduler.Schedule(resolved, registrationFor resolved.ScopeId runKey change) with
-            | Ok(Scheduled jobId) ->
-                match! scheduler.TriggerOnce(resolved.ScopeId, jobId, UserId Actor) with
-                | Ok() -> return EnqueueOutcome.Started
-                | Error refusal -> return EnqueueOutcome.TriggerRefused(jobId, TriggerError.message refusal)
-            | Ok(Coalesced _) -> return EnqueueOutcome.Coalesced
-            | Error refusal -> return EnqueueOutcome.ScheduleRefused(sprintf "%A" refusal)
-        }
+        scheduleAndFire scheduler resolved Actor (registrationFor resolved.ScopeId runKey change)
 
     /// `enqueueFor`, with the runs whose job was scheduled but whose trigger
     /// was refused beside the runs it enqueued (Phase 1105).

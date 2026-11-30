@@ -689,21 +689,16 @@ module FactSliceVintageJob =
                 let registration =
                     registrationFor scope.ScopeId binding.DatasetId (table + "/" + string runId) Trigger.Manual
 
-                match! jobs.Schedule(scope, registration) with
-                | Ok(Scheduled jobId) ->
-                    match! jobs.TriggerOnce(scope.ScopeId, jobId, UserId Actor) with
-                    | Ok() -> ()
-                    | Error refusal ->
-                        refused
-                            binding.DatasetId
-                            table
-                            (sprintf
-                                "job %O was scheduled and its trigger refused (%s)"
-                                jobId
-                                (TriggerError.message refusal))
-                | Ok(Coalesced _) -> ()
-                | Error refusal ->
-                    refused binding.DatasetId table (sprintf "the scheduler refused the job (%A)" refusal)
+                match! GroundedNarrativeTrigger.scheduleAndFire jobs scope Actor registration with
+                | GroundedNarrativeTrigger.EnqueueOutcome.Started
+                | GroundedNarrativeTrigger.EnqueueOutcome.Coalesced -> ()
+                | GroundedNarrativeTrigger.EnqueueOutcome.TriggerRefused(jobId, reason) ->
+                    refused
+                        binding.DatasetId
+                        table
+                        (sprintf "job %O was scheduled and its trigger refused (%s)" jobId reason)
+                | GroundedNarrativeTrigger.EnqueueOutcome.ScheduleRefused reason ->
+                    refused binding.DatasetId table (sprintf "the scheduler refused the job (%s)" reason)
         }
 
         { new IFactTableWriter with
