@@ -2,7 +2,7 @@
   "specification": "app-composition-wire",
   "coreVersion": 1,
   "profile": "server-app-host",
-  "profileVersion": "7.7",
+  "profileVersion": "7.8",
   "note": "The machine-readable rendering of composition-profile.md sections P2, P3 and P8. Normative; the composition-profile surface check in this repository compares the two renderings and fails when they disagree. Counts appear nowhere: this file is the enumeration.",
   "tokens": {
     "appRoot.base": {
@@ -376,6 +376,14 @@
         { "name": "views", "type": "array of view objects", "presence": "optional; absent when the unit declares none, never empty" }
       ],
       "leaf": true
+    },
+    "storedPage": {
+      "members": [
+        { "name": "pageId", "type": "string", "presence": "required" },
+        { "name": "seed", "type": "string", "presence": "required" },
+        { "name": "signingKeySetting", "type": "string", "presence": "required" }
+      ],
+      "leaf": true
     }
   },
   "containment": {
@@ -398,6 +406,7 @@
       "theme",
       "uiControl",
       "datasetModel",
+      "storedPage",
       "extensionRef"
     ],
     "serverConfig": ["companionSelection", "connectorRef", "configKnob"],
@@ -525,6 +534,8 @@
     "dataset-model-table-undescribed",
     "dataset-view-pipeline-refused",
     "digest-malformed",
-    "digest-section-undeclared"
+    "digest-section-undeclared",
+    "stored-page-without-tier",
+    "stored-page-malformed"
   ]
 }

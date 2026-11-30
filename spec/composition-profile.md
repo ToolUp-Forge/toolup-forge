@@ -1,6 +1,6 @@
 # forge composition profile — `server-app-host`
 
-**Profile version 7.7.** forge's evaluator profile of the **App-composition wire specification, format version 1**
+**Profile version 7.8.** forge's evaluator profile of the **App-composition wire specification, format version 1**
 (<https://github.com/Fuaran-Build/fuaran-app-composition-specification>, cited throughout as *core*). Sections §P1–§P8 are **normative** within this profile. §P0 and Appendix P-A
 are not.
 
@@ -47,7 +47,7 @@ Each shape this profile fills in is the core's, cited by its section: the root (
 | | |
 |---|---|
 | Profile identifier | `server-app-host` |
-| Profile version | 7.7 |
+| Profile version | 7.8 |
 | Profile kind | vocabulary (core §8.6) |
 | Core | App-composition wire specification, format version 1 — <https://github.com/Fuaran-Build/fuaran-app-composition-specification> |
 | Core version | 1 |
@@ -444,6 +444,15 @@ does not name it denies. Two rules are added, each with its refusal class: a dig
 widens to the producers a digest names. Every 7.6 composition carries no `digest` and no policy naming `email`, so it
 encodes byte for byte as before and is valid at 7.7 with the same verdict: a host gives an email no figure a policy
 has not permitted there.
+
+**7.7 → 7.8 registers a stored page, additively.** Until 7.8 a composition could not say that its application keeps a
+page as a stored document: the page store, the resolvers that answer the page's requests and the routes that serve
+both were composed in the application's root by hand, where no composition showed them. 7.8 adds the node kind
+`storedPage` (§P3.20): the page as the host's page store keys it, the function in the application's own code that seeds
+it, and the setting naming the key the deployment signs its read-set with. Two rules are added, each with its refusal
+class: a stored page stands only over a fact tier (§P4.91, `stored-page-without-tier`), and it is one a host can store,
+seed and sign (§P4.92, `stored-page-malformed`). Every 7.7 composition carries no `storedPage`, so it encodes byte for
+byte as before and is valid at 7.8 with the same verdict.
 
 ## §P2. Token vocabularies
 
@@ -1770,6 +1779,48 @@ as it judges any other read of the table, withholding through the lineage of the
 assistant as one tool whose result names the view, its version and the hash of the pipeline it ran, and may let an
 assistant's own pipelines join two modelled tables along a declared relation and along nothing else.
 
+### §P3.20 `storedPage`
+
+| Member | Type | Presence |
+|---|---|---|
+| `pageId` | string | REQUIRED (7.8) |
+| `seed` | string | REQUIRED (7.8) |
+| `signingKeySetting` | string | REQUIRED (7.8) |
+
+**A stored page** (7.8): a page the host keeps as a stored document, seeds once from the application's own code,
+serves to each reader folded for that reader, and whose read-set the deployment signs. The node's `id` is its identity
+in the composition. A child of `appRoot` and a leaf; a composition may declare any number, no two naming one page
+(§P4.92).
+
+- `pageId` is the page as the host's page store keys it: `<module>/<page>`, two segments joined by one `/`. Each
+  segment is 1 to 64 ASCII letters, digits, `-` and `_`, begins with a letter or a digit, and is none of the device
+  names `CON`, `PRN`, `AUX`, `NUL`, `COM1`–`COM9` and `LPT1`–`LPT9`, in any case. On forge it is the `PageRef`
+  `{ Module; Page }` the page store keys the page's layers by, and the page is served at `/api/_pages/<module>/<page>`
+  (`PageDocumentRoute`).
+- `seed` names the function in the application's own code that produces the page's seed: its document and the
+  read-set sidecar the deployment saves with it. It is a fully-qualified name of at least two segments joined by `.`,
+  each an ASCII letter or `_` followed by ASCII letters, digits and `_`. The profile carries the name and does not
+  resolve it: the reduction calls it from the root it generates, so a name the application does not define fails the
+  application's build. When the host starts it calls the function once and offers what it returns to the page store as
+  the platform layer's seed (on forge, `IPageDocumentStore.Seed`), as the operator's principal: one the platform layer
+  admits a save from (on forge, a platform administrator, `PageAuthority`). A start never replaces a stored seed. The
+  same seed is recorded as already seeded; a different one is reported as diverged and the stored seed stays; adopting
+  it is the operator's recorded act (on forge, `IPageDocumentStore.Reseed`). The seed is the author's because the page's
+  compiled default is the application's content, which no vocabulary can carry.
+- `signingKeySetting` names the **setting** that holds the key the deployment signs the page's read-set with. It names
+  a place, never a value, in §P4.26's grammar for `keyEnv`, as `userIdSetting` does (§P3.13): the reduction declares the
+  setting as required in the deployment's environment contract, and the composition carries no key. forge holds no
+  member for it. Its page store keeps the signed read-set as the opaque sidecar saved with each layer, never reads it
+  and never re-signs it, and serves it beside the reader's folded document, so a reader's host verifies the page
+  against it.
+
+**What it reduces to.** On forge a stored page composes the page store (`PageDocumentStoreCompose.withPageDocumentStore`,
+which mounts the page route), the page request resolvers (`PresentationCompose.withPageRequests`, which mounts the
+resolution route at `/api/_facts/page-requests`, `PageRequestRoute`), and with the resolvers the demand that arms the
+fact-table change signal their cache is invalidated by (`FactTableChangeSignal.demand`). Each step composes once,
+however many stored pages the composition declares. The resolvers answer a page's requests from the fact tier, which
+is why a stored page stands only where one is composed (§P4.91).
+
 ## §P4. Composition rules
 
 Each rule names the class it is refused under. All are profile classes (core §9.2) and none is
@@ -1779,7 +1830,7 @@ numbered into the core set.
 
 | Parent | Admissible children |
 |---|---|
-| `appRoot` (root) | `serverConfig`, `dataType`, `moduleRef`, `clientShell`, `portAllocation`, `layoutRef`, `pageRef`, `groundedNarrative`, `referenceData`, `dataDelivery`, `reportTemplate`, `reportProducer`, `subscriptionPrincipal`, `standingSubscription`, `factBrowse`, `theme`, `uiControl`, `datasetModel`, `extensionRef` |
+| `appRoot` (root) | `serverConfig`, `dataType`, `moduleRef`, `clientShell`, `portAllocation`, `layoutRef`, `pageRef`, `groundedNarrative`, `referenceData`, `dataDelivery`, `reportTemplate`, `reportProducer`, `subscriptionPrincipal`, `standingSubscription`, `factBrowse`, `theme`, `uiControl`, `datasetModel`, `storedPage`, `extensionRef` |
 | `serverConfig` | `companionSelection`, `connectorRef`, `configKnob` |
 | `companionSelection` whose `slot` is `aiProvider` | `aiFunding` |
 | `companionSelection` whose `slot` is `vectorStore` or `embeddingProvider` | `entityReads` |
@@ -2481,6 +2532,22 @@ publication of it carries, so the digest would be silently empty there. Each und
 subscription whose `producer` names no `reportProducer`, or a producer whose `narrative` names no `groundedNarrative`,
 is §P4.46's, and is not also refused here.)
 
+### §P4.91 A stored page needs a fact tier — `stored-page-without-tier`
+
+A `storedPage` is admissible only in a composition whose `FactStore` setting (§P2.5) is `EnabledFactStore` (7.8). A
+stored page's requests are answered by the host's page request resolvers, which read the fact tier, so a host composes
+them only over one: a page stored in a composition with no fact tier would be served with requests nothing answers.
+Refused once per stored page.
+
+### §P4.92 A stored page is one a host can store, seed and sign — `stored-page-malformed`
+
+A `storedPage` carries `pageId`, `seed` and `signingKeySetting`, each a string in the grammar §P3.20 states for it:
+`pageId` two page-store segments joined by `/`, `seed` a fully-qualified name of at least two segments, and
+`signingKeySetting` a name in §P4.26's grammar for `keyEnv` (7.8). No two stored pages name one `pageId`. A page id the
+store cannot key is a page no host can store, a seed that is not a name is a function no reduction can call, and a
+setting no environment can hold is a key no deployment could supply; two stored pages naming one page would offer it two
+seeds, and whichever start ran second would find the first one's stored. Refused once per stored page.
+
 ## §P5. Extension
 
 This profile registers no extension declaration of its own. The core registry (core §7.4) applies
@@ -2499,10 +2566,11 @@ the profile by name. It carries every `core` obligation (core §2.1) and additio
 - refuses, on a **registered** key of §P2.5, a value its grammar does not admit;
 - reads and writes `clientShell`, `layoutRef`, `pageRef`, `groundedNarrative`, `aiFunding`,
   `referenceData`, `dataDelivery`, `entityReads`, `reportTemplate`, `reportProducer`,
-  `subscriptionPrincipal`, `standingSubscription`, `factBrowse`, `theme` and `uiControl` (§P3), and the
-  `content` member of `layoutRef` and `pageRef` (§P3.18);
-- enforces §P4.1–§P4.3, §P4.5, §P4.7–§P4.55 and §P4.57–§P4.88, builds each project the root declares as §P4.56 obliges,
+  `subscriptionPrincipal`, `standingSubscription`, `factBrowse`, `theme`, `uiControl`, `datasetModel` and
+  `storedPage` (§P3), and the `content` member of `layoutRef` and `pageRef` (§P3.18);
+- enforces §P4.1–§P4.3, §P4.5, §P4.7–§P4.55 and §P4.57–§P4.92, builds each project the root declares as §P4.56 obliges,
   serves a page as §P3.3 obliges, a fact browse as §P3.15 obliges and a client shell's home entries and browser history as §P3.1 obliges,
+  seeds and serves a stored page and declares its signing-key setting as §P3.20 obliges,
   applies a declared theme as §P3.16 obliges, inlines and serves declared content as §P3.18 obliges, enforces a
   declared allowlist as §P3.17 obliges, verifies every reference dataset as §P3.6 obliges and every binary template
   body as §P3.11 obliges before it serves, honours each unit's AI exposure and classified fields as §P3.7 obliges, and

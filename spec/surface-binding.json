@@ -1,6 +1,6 @@
 {
   "profile": "server-app-host",
-  "profileVersion": "7.7",
+  "profileVersion": "7.8",
   "note": "forge's binding of the profile's registered tokens to its own composable surface. Not part of the wire format and not normative for any other evaluator: a token is a wire spelling, and this file says which forge type, field or builder each one reduces to. It also names the parts of forge's reflected surface the profile deliberately does not register, each with its reason, so a forge release that grows its surface fails the surface check until the profile either registers the addition or says here why it does not.",
   "bases": {
     "serverApp": { "assembly": "ToolUp.Platform.Server", "type": "ToolUp.Platform.Compose.ServerApp" },
@@ -143,6 +143,36 @@
       "absent": "Off",
       "tokens": { "separate": "On" }
     }
+  },
+  "storedPage": {
+    "note": "What each member of the node kind of profile section P3.20 reduces to in forge, and the compose steps and routes the kind reduces to. None is a ServerConfig field, so each is bound here and not under settings. A member forge holds nothing for names no target and says why under unbound.",
+    "members": {
+      "pageId": {
+        "reducesTo": "The PageRef { Module; Page } the page store keys the page's layers by: the segment before the slash is Module and the one after it Page. The page route serves the reader's folded page at the path this member gives for it.",
+        "assembly": "ToolUp.Platform.Server",
+        "type": "ToolUp.Platform.Compose.PageDocumentRoute",
+        "member": "path"
+      },
+      "seed": {
+        "reducesTo": "The PageSeed the named function returns, offered once at start-up to the page store's Seed as a principal the platform layer admits a save from. A stored seed is never replaced by it: Seed answers AlreadySeeded or Diverged, and Reseed is the operator's act.",
+        "assembly": "ToolUp.Platform.Server",
+        "type": "ToolUp.Platform.Compose.IPageDocumentStore",
+        "member": "Seed"
+      },
+      "signingKeySetting": {
+        "reducesTo": "A required entry of the deployment's environment contract, read by the application's own code that signs the read-set it saves as each layer's sidecar.",
+        "unbound": "The page store keeps the sidecar as opaque bytes, never reads it and never re-signs it, so no forge type, field or builder holds the key."
+      }
+    },
+    "compose": [
+      { "assembly": "ToolUp.Platform.Server", "type": "ToolUp.Platform.Compose.PageDocumentStoreCompose", "member": "withPageDocumentStore" },
+      { "assembly": "ToolUp.Facts.Presentation.Server", "type": "ToolUp.Facts.Presentation.PresentationCompose", "member": "withPageRequests" },
+      { "assembly": "ToolUp.Facts.Server", "type": "ToolUp.Facts.FactTableChangeSignal", "member": "demand" }
+    ],
+    "routes": [
+      { "assembly": "ToolUp.Platform.Server", "type": "ToolUp.Platform.Compose.PageDocumentRoute", "member": "handler" },
+      { "assembly": "ToolUp.Facts.Presentation.Server", "type": "ToolUp.Facts.Presentation.PageRequestRoute", "member": "handler" }
+    ]
   },
   "unregisteredSettings": {
     "reason": "The setting key space is open (§P2.5): forge composes these modes and the profile gives none of them a meaning, so a composition may carry any of them and is never refused for it. Registering one is a profile change (§P7).",

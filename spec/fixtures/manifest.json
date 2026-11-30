@@ -3,7 +3,7 @@
   "formatVersion": 1,
   "profile": "server-app-host",
   "profileKind": "vocabulary",
-  "profileVersion": "7.7",
+  "profileVersion": "7.8",
   "registry": "../registry.json",
   "conformanceFamilies": [
     "document",
@@ -2351,6 +2351,40 @@
       "reject": "token-unregistered",
       "detect": "profile",
       "description": "A measure whose aggregate is total, outside section P2.24's closed vocabulary."
+    },
+    {
+      "id": "profile-server-app-host/stored-page",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "round-trip",
+      "file": "profile-server-app-host/stored-page.json",
+      "sha256": "2959a30d20a076196660e9c069208666d154a7805a89e343f93bd20251db68a3",
+      "description": "One stored page over a fact tier (7.8, section P3.20): the page trade/overview, seeded from the application's function Trade.Pages.overviewSeed, its read-set signed with the key the setting PAGE_SIGNING_KEY holds. The FactStore setting composes the fact tier, so section P4.91 is met, and every member is in its grammar, so section P4.92 is. Synthetic: no application's composition is copied. An emitter that writes the members out of order, drops the node's empty children or writes the page id as an object fails it."
+    },
+    {
+      "id": "profile-server-app-host/reject-stored-page-no-fact-store",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-stored-page-no-fact-store.json",
+      "sha256": "b9b8951cfbd4cb66c56bb77db88f4f677ce54457da97d025fc46e03a39f7caca",
+      "reject": "stored-page-without-tier",
+      "detect": "profile",
+      "description": "The stored-page round-trip vector's page in a composition whose FactStore setting composes no fact tier (section P4.91). Every member of the page is in its grammar; what is wrong is that its requests would have nothing to answer them."
+    },
+    {
+      "id": "profile-server-app-host/reject-stored-page-malformed",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-stored-page-malformed.json",
+      "sha256": "7f1b46c465a0a6676e4608bbbb065728b2750dd717ffde5fb0141b35c1d8f4b1",
+      "reject": "stored-page-malformed",
+      "detect": "profile",
+      "description": "A stored page whose pageId is overview, one segment where the page store keys a page by two (section P4.92). Every other member is the stored-page round-trip vector's, and the fact tier is composed, so the vector exhibits this class and no other."
     }
   ]
 }
