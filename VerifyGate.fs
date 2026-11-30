@@ -146,6 +146,7 @@ let driverFlags: FlagSpec =
             "--json"
             "--render"
             "--write-table"
+            "--write-reach"
             "--apply-declarations"
             "--record"
         ]

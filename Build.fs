@@ -4614,7 +4614,8 @@ let main args =
     // acts over the scan `SubsystemNamespaces.scan` performs on the part
     // project files and their sources: `--write-table` regenerates the
     // name table the Codemod target's 1198 migration ships as an embedded
-    // resource; `--apply-declarations` rewrites each tier file's header to
+    // resource (`--write-reach` rewrites the unchecked reach snapshot beside
+    // it, deliberately); `--apply-declarations` rewrites each tier file's header to
     // the namespace the map says (idempotent); `--map <file>` writes the
     // migration doc's file table. With no option it checks the committed
     // table against a fresh scan and fails on a drift.
@@ -4631,7 +4632,11 @@ let main args =
         if Flags.has "--write-table" flags then
             File.WriteAllText(tablePath, rendered, System.Text.UTF8Encoding false)
             Trace.tracefn "▶ SubsystemNamespaces: wrote %d entries to %s" entries.Length tablePath
+            acted <- true
 
+        // The reach table is a snapshot no check holds (see
+        // `SubsystemNamespaces.reachResourceName`): rewritten only on request.
+        if Flags.has "--write-reach" flags then
             File.WriteAllText(
                 Path.Combine(Path.GetDirectoryName tablePath, SubsystemNamespaces.reachResourceName),
                 SubsystemNamespaces.renderReach (SubsystemNamespaces.scanReach root),
