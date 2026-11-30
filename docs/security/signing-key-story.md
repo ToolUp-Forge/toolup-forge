@@ -67,7 +67,7 @@ hardened store to sign locally is still a key the host can leak.
 Everything above is about keys this deployment *signs* with. Verifying a document another deployment
 signed needs the opposite: a public key, and no relationship to this deployment's key material at
 all. Those anchors are composition-time DATA — `PeerTrustAnchor`, one per peer, handed to
-`FactsCompose.withFactImport` — rather than entries in a store. The reason is that a store is
+`FactsComposeOptions.FactImport` — rather than entries in a store. The reason is that a store is
 searchable: a verifier that resolves keys by looking them up will verify anything signed by any key
 it can find, and there is then no answer to "whose fact is this". An anchor list makes the set of
 peers a deployment accepts facts from readable in one place, and makes the absence of an anchor a

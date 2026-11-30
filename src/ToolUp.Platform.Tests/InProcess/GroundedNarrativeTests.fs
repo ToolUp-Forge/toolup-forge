@@ -19,7 +19,8 @@ module ToolUp.Platform.Tests.InProcess.GroundedNarrativeTests
 //   B. the fact-tier gate over a real store, and the certificate it issues
 //      over a published narrative;
 //   C. the run end to end on a RAG app composed with
-//      `RagOptions.withFacts FactsCompose.withFactTier`: a scripted model
+//      `RagOptions.withFacts` over `FactsComposeOptions.EnableStore` and
+//      `FactTableWriter`: a scripted model
 //      that reads a fact through `query_facts` and then writes each defeat
 //      case — every one refused before publication and logged, and the
 //      grounded one published, indexed, certified, and marked stale when its

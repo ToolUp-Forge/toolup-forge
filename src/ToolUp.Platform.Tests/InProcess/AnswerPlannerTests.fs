@@ -1356,7 +1356,7 @@ type private StubStructuredProvider(content: string) =
         }
 
 /// The composed fact tier the way a deployment builds it — the
-/// `FactsCompose.withFactStore` knob over a substrate-seeded collection.
+/// `FactsCompose.withOptions` under the knob, over a substrate-seeded collection.
 let private composedUnder
     (knob: FeatureMode)
     (registry: IMetricRegistry option)

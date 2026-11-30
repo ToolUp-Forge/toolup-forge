@@ -2043,7 +2043,7 @@ type DefaultFactTableWriter
 module DefaultFactTableWriter =
 
     /// The destination label the default writer serves — what
-    /// `FactsCompose.withFactTableWriter` binds every declared table to.
+    /// `FactsComposeOptions.FactTableWriter` binds every declared table to.
     [<Literal>]
     let Destination = "fact-store"
 
@@ -2182,7 +2182,7 @@ module internal CommitUnit =
 
                         Some pending
 
-/// The firing rule of `FactsCompose.withDeliveryTrigger`, and the decoration.
+/// The firing rule of `FactsComposeOptions.DeliveryTrigger`, and the decoration.
 module DeliveryTrigger =
 
     /// One commit of a watched table, under what its run declared.

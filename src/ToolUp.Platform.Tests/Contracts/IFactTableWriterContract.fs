@@ -1991,7 +1991,7 @@ let preflightTests =
                 Expect.stringContains message "sales" "names the declaring module"
             | other -> failtestf "expected Error, got %A" other
 
-            // withFactTableWriter without the fact store binds nothing, so the
+            // FactTableWriter without the fact store binds nothing, so the
             // hole stays — it is not papered over.
             let noStore =
                 app

@@ -188,7 +188,7 @@ module FactTool =
 
     /// The registered `HttpContext` executor for the fact tool `name`.
     /// Resolves the fact store, the disclosure gate and the optional metric
-    /// registry from DI — registered by the same `FactsCompose.withFactStore`
+    /// registry from DI — registered by the same `FactsCompose.withOptions`
     /// knob that declares the tool, so a composed deployment always finds
     /// them — and hands them to `query` with the request's scope and caller.
     /// Without a store or a gate the answer is the tool's named refusal.

@@ -86,7 +86,7 @@ open ToolUp.Platform.Compose
 // teams is deliberately not offered.
 //
 // **Nothing here is reachable unless a deployment composes it**
-// (`FactsCompose.withFactPublication`). A deployment that declares no grant
+// (`FactsComposeOptions.FactPublication`). A deployment that declares no grant
 // is byte-for-byte what it was (GP 11, GP 13).
 
 /// Event-type discriminators for the publication audit trail. Every record
@@ -1662,7 +1662,7 @@ type internal FactPublicationService(deps: FactPublicationDeps) =
         }
 
 /// The composition of a withholding surface, for the disclosure reach finding:
-/// the one registration `FactsCompose.withWithholdingSurface` and a builder
+/// the one registration `FactsCompose.addWithholdingSurface` and a builder
 /// arming a surface of its own both make.
 module internal WithholdingSurfaces =
 
@@ -1862,7 +1862,7 @@ module FactPublication =
     /// platform's `ScopeCarrier`, and the grants an earlier process
     /// persisted are restored when the service is built — a consent whose
     /// carried scope does not redeem is dropped, with an audit record naming
-    /// why. `FactsCompose.withFactPublication` builds this form when the
+    /// why. `FactsComposeOptions.FactPublication` builds this form when the
     /// deployment composed a carrier.
     let createDurable
         (carrier: ScopeCarrier)

@@ -1893,7 +1893,14 @@ module RagOptions =
     /// **Sets** the fact tier this RAG composition composes:
     ///
     /// ```fsharp skip=fragment
-    /// options |> RagOptions.withFacts FactsCompose.withFactTier
+    /// options
+    /// |> RagOptions.withFacts (
+    ///     FactsCompose.withOptions {
+    ///         FactsComposeOptions.defaults with
+    ///             EnableStore = true
+    ///             FactTableWriter = true
+    ///     }
+    /// )
     /// ```
     ///
     /// `factTier` is applied to the deployment when the RAG tier is
@@ -1903,7 +1910,7 @@ module RagOptions =
     /// retrieval pipeline picks up the fact resolver and the clause
     /// planner — whose question compiler resolves through this app's own
     /// `IAIProviderFactory` unless the tier chose one with
-    /// `FactsCompose.withQuestionCompiler` — so a question that names a
+    /// `FactsComposeOptions.QuestionCompiler` — so a question that names a
     /// fact pushes it into the prompt
     /// ahead of the retrieved passages, and the fact tools reach the model.
     ///

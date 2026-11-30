@@ -91,14 +91,14 @@ open ToolUp.Platform.Infra
 // the mix a *default query* sees, and the question a discovery surface
 // answers is what the store HOLDS.
 //
-// **Registration (GP 13).** `FactsCompose.withFactStore` declares this
+// **Registration (GP 13).** `FactsCompose.withOptions` declares this
 // tool on `ServerApp.AITools` beside `query_facts`,
 // `query_metric_population` and `list_fact_tables` — one knob, four
 // siblings. No fact store ⇒ never declared; no AI ⇒ never registered.
 
 /// The `list_metric_coverage` AI tool: definition + executor over the
 /// composed metric registry, `IFactStore.QueryPopulation`, and
-/// `IFactDisclosureGate`. Declared by `FactsCompose.withFactStore`;
+/// `IFactDisclosureGate`. Declared by `FactsCompose.withOptions`;
 /// consumers normally never call this module directly.
 module CoverageTool =
 

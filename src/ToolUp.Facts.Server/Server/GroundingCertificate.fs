@@ -338,7 +338,7 @@ module CertificateError =
 /// Server-side issue surface (Phase 565.C). Issues a signed certificate
 /// over an answer or a fact id; a deployment without a composed
 /// `IArtefactSigner` refuses with `SigningUnavailable` (GP 13). Registered
-/// in DI by `FactsCompose.withFactStore` whenever the fact store is
+/// in DI by `FactsCompose.withOptions` whenever the fact store is
 /// composed.
 type IGroundingCertificateIssuer =
     abstract Issue:
@@ -1070,7 +1070,7 @@ module GroundingCertificate =
         :> IGroundingCertificateIssuer
 
     /// The logging direct-path issuer with a UTC wall-clock — what
-    /// `FactsCompose.withFactStore` composes when the deployment has an
+    /// `FactsCompose.withOptions` composes when the deployment has an
     /// `IAuditLog`.
     let createIssuerAudited
         (graph: IProvenanceGraph)

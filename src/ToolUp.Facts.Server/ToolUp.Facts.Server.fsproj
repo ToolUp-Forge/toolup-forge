@@ -110,7 +110,7 @@
              on mismatch, and assert under a stance no wider than the one
              the peer sealed. Compiled after the envelope it verifies
              through; nothing is composed unless a deployment asks
-             (`FactsCompose.withFactImport`). -->
+             (`FactsComposeOptions.FactImport`). -->
         <Compile Include="Server\FactImport.fs" />
         <Compile Include="Server\RecomputeJobHandler.fs" />
         <Compile Include="Server\ReactiveDataChange.fs" />
