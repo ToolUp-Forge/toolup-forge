@@ -507,7 +507,7 @@ module AssemblyTaint =
 /// A composed surface whose contract is that a withheld point is never drawn
 /// and is named: the fact render tools, the page requests, the narrative
 /// publication read. A composition registers one per surface it arms
-/// (`FactsCompose.withWithholdingSurface`), and the startup finding below
+/// (`FactsCompose.addWithholdingSurface`), and the startup finding below
 /// reads them.
 type WithholdingSurface = {
     /// What was composed, in the words the finding uses ("render tools").

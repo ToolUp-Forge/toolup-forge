@@ -30,7 +30,7 @@ open ToolUp.Platform.Compose
 // **Always run (no database).** The companion's options and statement
 // shapes (every statement binds the scope — GP 4), the blob store's
 // multi-replica scale guard and its composition, the replacement seam
-// (`FactsCompose.withFactStoreImplementation`), and the differential pack
+// (`FactsComposeOptions.StoreImplementation`), and the differential pack
 // self-bound to two `BlobFactStore` read paths — so the pack itself is
 // proven sound on every run, not only when a database is present.
 //

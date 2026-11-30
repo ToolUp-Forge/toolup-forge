@@ -33,7 +33,7 @@ open ToolUp.Platform.Config.TeamManagement
 /// Read the two deployment declarations from DI.
 module TeamPolicySettings =
     /// The output-visibility declaration, when team output visibility is
-    /// composed (`FactsCompose.withTeamOutputVisibility`).
+    /// composed (`FactsComposeOptions.TeamOutputVisibility`).
     let output (services: IServiceProvider) : TeamOutputVisibilitySettings option =
         match services.GetService(typeof<TeamOutputVisibilitySettings>) with
         | :? TeamOutputVisibilitySettings as s -> Some s
@@ -313,7 +313,7 @@ module TeamPolicyViewer =
 /// a team chose, else the deployment default. An unreadable record is an
 /// `Error`, and the disclosure gate fails closed on it. With no blob storage
 /// composed every team sits at the default. Registered by
-/// `FactsCompose.withTeamOutputVisibility` (Phase 936) — before it, only the
+/// `FactsComposeOptions.TeamOutputVisibility` (Phase 936) — before it, only the
 /// AI companion registered it.
 type TeamPolicyOutputVisibilitySource(services: IServiceProvider) =
     interface ITeamOutputVisibilitySource with
@@ -335,7 +335,7 @@ type TeamPolicyOutputVisibilitySource(services: IServiceProvider) =
 /// Refuses, at startup, deployment DEFAULTS that already break the
 /// policy-change check: a team that chose nothing would sit at a conversation
 /// level wider than its output level. Registered with the output axis
-/// (`FactsCompose.withTeamOutputVisibility`), as an INSTANCE — the preflight
+/// (`FactsComposeOptions.TeamOutputVisibility`), as an INSTANCE — the preflight
 /// aggregator refuses a factory-registered validator. It reads the
 /// conversation declaration from the finished service collection when it
 /// runs, so the order the two axes are composed in does not matter; with no

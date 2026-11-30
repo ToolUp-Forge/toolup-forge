@@ -166,7 +166,11 @@ let calculations =
     ]
     |> Result.defaultWith (fun refusals -> failwith (String.concat "; " refusals))
 
-app |> FactsCompose.withNarrativeCalculations calculations
+app
+|> FactsCompose.withOptions {
+    FactsComposeOptions.defaults with
+        NarrativeCalculations = Some calculations
+}
 
 let options =
     GroundedNarrativeRunOptions.create (NarrativeGrounding.factTools @ NarrativeCalculations.tools calculations)
@@ -447,7 +451,13 @@ let tradingSummary =
 app
 |> RAGCompose.withRAG (
     RagOptions.create factory providerProfile embedder
-    |> RagOptions.withFacts FactsCompose.withFactTier
+    |> RagOptions.withFacts (
+        FactsCompose.withOptions {
+            FactsComposeOptions.defaults with
+                EnableStore = true
+                FactTableWriter = true
+        }
+    )
 )
 |> GroundedNarratives.compose
     (GroundedNarrativeRunOptions.create NarrativeGrounding.factTools)
@@ -878,16 +888,20 @@ it (a transient failure, backed off by its retry policy), and on its last attemp
 
 **Once per delivery.** The data-arrival trigger reads metrics: every change that invalidates a run's
 facts enqueues it. A report over a daily table wants something else: once per delivery, over the newest
-period, however many tables the delivery carries. `FactsCompose.withDeliveryTrigger` decorates the composed
-`IFactTableWriter` to do that. Compose it after `withFactTableWriter`, whose registration it decorates;
-before it, the composition is refused naming the order.
+period, however many tables the delivery carries. `FactsComposeOptions.DeliveryTrigger` decorates the composed
+`IFactTableWriter` to do that. It needs a table writer (`FactTableWriter` or `DelegateFacts`), whose registration it
+decorates; without one, `withOptions` refuses the record naming the field.
 
 ```fsharp skip=fragment
 app
-|> FactsCompose.withFactTableWriter
-|> FactsCompose.withDeliveryTrigger (function
-    | "trade.site" -> [ "narrative-daily-insights" ]
-    | _ -> [])
+|> FactsCompose.withOptions {
+    FactsComposeOptions.defaults with
+        FactTableWriter = true
+        DeliveryTrigger =
+            Some(function
+                | "trade.site" -> [ "narrative-daily-insights" ]
+                | _ -> [])
+}
 ```
 
 A delivery is the runs one unit of work opens naming the same inputs (`FactTableRunOptions`). When the
@@ -913,7 +927,7 @@ scheduler composed, a schedule or trigger refused, and a commit with no resolved
 
 **A delivery trigger and a completed-delivery hook count different events.** Use each for what it counts:
 
-| | `ServerModule.withDeliveryCompleted` | `FactsCompose.withDeliveryTrigger` |
+| | `ServerModule.withDeliveryCompleted` | `FactsComposeOptions.DeliveryTrigger` |
 |---|---|---|
 | The event | one unit of work's ingestion finished | one delivery's newest period moved in a watched fact table |
 | A re-delivery that changed nothing | fires: the ingestion ran | nothing |
@@ -929,22 +943,25 @@ itself, and fires on the response's completion under the request's resolved scop
 and the log says why.
 
 **Beyond a tolerance.** A report that is news only when a figure has moved far enough is a standing question.
-`FactsCompose.withToleranceTriggers` takes it as data, decorates the composed `IFactTableWriter`, and asks it when
-a unit of work that moved the table completes. Compose it after `withFactTableWriter`.
+`FactsComposeOptions.ToleranceTriggers` takes it as data, decorates the composed `IFactTableWriter`, and asks it when
+a unit of work that moved the table completes. It needs a table writer (`FactTableWriter` or `DelegateFacts`).
 
 ```fsharp skip=fragment
 app
-|> FactsCompose.withFactTableWriter
-|> FactsCompose.withToleranceTriggers [
-    {
-        RunKey = "reading-change"
-        Table = "sensor.reading"
-        Metric = "temperature"
-        Subjects = None
-        Comparison = ToleranceComparison.PreviousDelivery
-        Tolerance = Tolerance.Relative 0.10m
-    }
-]
+|> FactsCompose.withOptions {
+    FactsComposeOptions.defaults with
+        FactTableWriter = true
+        ToleranceTriggers = [
+            {
+                RunKey = "reading-change"
+                Table = "sensor.reading"
+                Metric = "temperature"
+                Subjects = None
+                Comparison = ToleranceComparison.PreviousDelivery
+                Tolerance = Tolerance.Relative 0.10m
+            }
+        ]
+}
 ```
 
 The newest period is the newest the table holds a fact of the metric for, over any subject. It is compared with:
@@ -1017,7 +1034,7 @@ Binding a principal composes the narrative publication read, so the disclosure r
 
 ```fsharp skip=fragment
 app
-|> FactsCompose.withWithholdingSurface FactPublication.NarrativePublicationRead FactNarrativePublication
+|> FactsCompose.addWithholdingSurface FactPublication.NarrativePublicationRead FactNarrativePublication
 ```
 
 ## The learning loop: refusals that recur, and a wording an admin approves
@@ -1133,7 +1150,7 @@ scope for reads the anonymous shard, exactly as the request itself would.
 
 [`GroundedNarrativeTests.fs`](../../src/ToolUp.Platform.Tests/InProcess/GroundedNarrativeTests.fs)
 tries to defeat the gate claim by claim, runs the fact-tier gate and certificate over a real store,
-drives the run end to end on a RAG app composed with `RagOptions.withFacts FactsCompose.withFactTier`
+drives the run end to end on a RAG app composed with `RagOptions.withFacts` over `FactsComposeOptions.EnableStore` and `FactTableWriter`
 (a scripted model that reads a fact, then writes each defeat case — every one refused, unpublished
 and logged), and exercises both triggers.
 [`ReportSubscriptionScopeTests.fs`](../../src/ToolUp.Platform.Tests/InProcess/ReportSubscriptionScopeTests.fs)

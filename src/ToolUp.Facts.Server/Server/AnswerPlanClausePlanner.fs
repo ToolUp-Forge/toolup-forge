@@ -61,7 +61,7 @@ type IPlannedAnswerRecorder =
     abstract RecordPlanned: scope: ResolvedScope * messageId: string * planId: string -> Async<bool>
 
 /// The default `IFactClausePlanner` over the Phase 560 answer planner.
-/// Registered in DI by `FactsCompose.withFactStore` alongside the planner
+/// Registered in DI by `FactsCompose.withOptions` alongside the planner
 /// itself — one compose knob, never two (GP 13).
 ///
 /// `retention` bounds how many recently-planned answers are held for the

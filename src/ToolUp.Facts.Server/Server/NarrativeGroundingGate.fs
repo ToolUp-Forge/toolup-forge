@@ -1198,7 +1198,7 @@ module NarrativeGrounding =
     let citedFactIds (citations: NarrativeCitation list) : string list = NarrativeCitation.factIds citations
 
     /// The fact tools: the ones the fact store declares on `ServerApp.AITools`
-    /// (`FactsCompose.withFactStore` reads this list), and the only ones a
+    /// (`FactsCompose.withOptions` reads this list), and the only ones a
     /// grounded run gives the model from the fact tier — the run adds the
     /// declared reference tools. The two reads, the two discovery surfaces
     /// (coverage by metric, the table listing by table), then the roll-up:

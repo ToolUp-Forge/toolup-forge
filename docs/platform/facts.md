@@ -1354,7 +1354,7 @@ Defaults: a fact whose metric is a registry-declared metric is
 birth is what makes a retrofit (reclassifying every fact ever asserted)
 unnecessary.
 
-Enforcement at the egress choke points has since shipped. Five surfaces
+Enforcement at the egress choke points has since shipped. Nine surfaces
 are gated, enumerated by the `FactEgressSurface` DU and checked through
 the single `IFactDisclosureGate` seam — no choke point re-implements the
 predicate:
@@ -1366,6 +1366,10 @@ predicate:
 | `FactNarrativePublication` | committing / publishing a fact-referencing narrative to a surfaceable store (KB commit, public-page publication) | Phase 525 |
 | `FactExport` | a rendered export leaving the deployment as a document (the Reporting render path); denied values are redacted to the policy-naming marker before rendering, and the output notes withheld refs — id + policy, never the value | Phase 564.B |
 | `FactWebhook` | an outbound fact-event webhook payload — contract-first, so the surface and gate contract landed *before* the emitter and the emitter is born consulting the gate | Phase 564.C |
+| `FactPeerEgress` | an answer leaving the deployment across a federation seam to a remote peer — its own door rather than the webhook's, so narrowing what may cross a federation edge does not narrow what may reach a webhook, and an audit row says which one it was | Phase 642 |
+| `FactBrowse` | a fact row served to a person browsing the fact tables; a row the viewer may not see is absent from the page, which reports a withheld count and no value | Phase 895 |
+| `FactTeamPublication` | a fact table row leaving its team for another team's table under a publication grant; the source team controls what leaves, a `Restricted` fact is decided for the least-privileged viewer of the source team, and a row with any cell denied is absent from the publication | Phase 897 |
+| `FactEmail` | a figure leaving the deployment in the body of a transactional email (a scheduled report's digest); closed unless a policy names it, and a `Restricted` fact is decided for the least-privileged viewer, since the audience is the message's recipients | Phase 1248 |
 
 The gate is registered by `FactsCompose` so the tier cannot be composed
 without its egress doors armed. Remaining doors (external write-back,
@@ -1448,7 +1452,7 @@ which sits below the `Fact` type and has a dozen implementers.
 **How a door reaches it.** `FactsCompose.withOptions` registers
 `IHeldFactDisclosureGate` as `FactDisclosureGate.held` over the composed
 `IFactDisclosureGate` — resolved, not registered beside it, so the two cannot
-disagree and `withTeamOutputVisibility`'s replacement gate is the one judged.
+disagree and `FactsComposeOptions.TeamOutputVisibility`'s replacement gate is the one judged.
 The platform gate is its own held form. Any other gate — a deployment's
 decorator, a test double — gets its id form behind the held entry: it is
 never bypassed, only left without the saving.
@@ -2011,7 +2015,7 @@ refusal text, summary, block part and asserted facts are unchanged.
 **What the door does not carry yet: the block part.** `evaluate_pipeline`'s block part
 (`PipelineAnsweringTool`, Phase 1156) persists the request and is drawn again by re-running it under
 the reader's gate, so it is a function of the pipeline spec and its own re-run endpoint, not of the
-result alone. A deployment's spec tool registered through `withSpecTool` answers text; a block part
+result alone. A deployment's spec tool registered through `FactsComposeOptions.SpecTools` answers text; a block part
 for it needs a spec-generic block request and re-run, which is not built here. Migration note:
 [`docs/migrations/1273-spec-tool-pattern.md`](../migrations/1273-spec-tool-pattern.md).
 
@@ -2083,7 +2087,7 @@ pipeline profile the pipeline card's entry carries the profile's fragment, so a 
 method profile does not serve the pipeline profile's fragment beside it. `PipelineCard.binding` binds
 the text-answering form; a deployment composing the presentation tier's block-answering
 `evaluate_pipeline` keeps that registration and does not register the pipeline card, whose tool name
-`withMethods` would refuse as already declared. Migration note:
+`FactsComposeOptions.Methods` would refuse as already declared. Migration note:
 [`docs/migrations/1275-method-registry.md`](../migrations/1275-method-registry.md).
 
 #### The question compiler (Phase 986)

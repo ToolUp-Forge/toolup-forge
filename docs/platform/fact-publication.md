@@ -37,10 +37,12 @@ A head office sees a region's table because the region published it, and for no 
 
    ```fsharp skip=fragment
    app
-   |> FactsCompose.withFactStore
-   |> FactsCompose.withFactTableWriter
-   |> FactsCompose.withFactPublication
-       (FactPublicationConfig.create [ FactPublicationTarget.create "group-sales" "region" ])
+   |> FactsCompose.withOptions {
+       FactsComposeOptions.defaults with
+           FactTableWriter = true
+           FactPublication =
+               Some(FactPublicationConfig.create [ FactPublicationTarget.create "group-sales" "region" ])
+   }
    ```
 
    A declaration whose origin level is not the root level, or whose table is not declared, fails at
@@ -134,7 +136,7 @@ check reads the trail by team id, as the audit records are written, so the servi
 scope per grant and the seam stays the only place that holds two. A deleted record is not caught:
 it restores nothing, which leaves the grant out of force.
 
-The composition's `FactsCompose.withFactPublication` builds the durable service whenever the
+The composition's `FactsComposeOptions.FactPublication` builds the durable service whenever the
 platform's carrier is composed. The carrier is composed beside the DataProtection key ring in every
 `ServerApp`. A service built directly with `FactPublication.createWith` still holds grants in
 process. `FactPublication.createDurable` is the durable form.
@@ -167,9 +169,9 @@ The source's own gate additionally audits every cell it denied at the publicatio
 
 ## Composition
 
-`FactsCompose.withFactPublication` registers the service and the two job handlers on the composed
+`FactsComposeOptions.FactPublication` registers the service and the two job handlers on the composed
 scheduler. It registers handlers only: a publication is scheduled by the source team's owner, and a
-refresh by the target's. A deployment that does not call it is unchanged, and one that calls it but
+refresh by the target's. A deployment that does not set it is unchanged, and one that sets it but
 records no grant writes nothing anywhere. Under `FeatureMode.Disabled` it returns the app unchanged.
 
 ## Verifying

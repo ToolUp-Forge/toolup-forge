@@ -69,7 +69,7 @@ open ToolUp.Platform.Audit
 // own composition root.
 //
 // **Nothing here is reachable unless a deployment composes it**
-// (`FactsCompose.withFactImport`). A deployment that imports nothing pays
+// (`FactsComposeOptions.FactImport`). A deployment that imports nothing pays
 // nothing (GP 13), and one that composes only the fact store is
 // byte-for-byte what it was (GP 11).
 

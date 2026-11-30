@@ -320,7 +320,7 @@ runtime binds it. The rule refuses, naming it:
   `InternalsVisibleTo` naming it, or private);
 - a reference to a Fuaran assembly the graph does not resolve at all.
 
-A package built on an older substrate is not refused for that alone: `Fuaran.Facts` 0.2.1, built
+A package built on an older substrate is not refused for that alone: `Fuaran.Facts` 0.2.2, built
 on `Fuaran.Core` 0.40.3, binds every reference beside `Fuaran.Core` 0.45.0. Every Fuaran package of
 the graph is scanned, not only those built on an older minor, because a scan costs milliseconds and
 a patch release can break a package as surely as a minor can.
