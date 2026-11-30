@@ -9,7 +9,7 @@ layers, companion slots and settings forge composes, registered as found on forg
 
 ## Which profile version this release satisfies
 
-**This release of forge satisfies `server-app-host` 7.7**, the version in `spec/composition-profile.md`, its
+**This release of forge satisfies `server-app-host` 7.8**, the version in `spec/composition-profile.md`, its
 registry and its fixture manifest. The profile is versioned with the surface it describes, so the version a forge
 release satisfies is the one in that release's own `spec/` folder. Pin a profile version, not a forge commit; a
 profile version moves only when its vocabulary does (§P1 of the profile).
@@ -52,10 +52,19 @@ and startup, against the sections a producer declares (`ReportProducer.withSecti
 without the member encodes byte for byte as before, and its subscriptions send the email they sent. What it asks of a
 deployment: [`docs/migrations/1248-scheduled-email-digest.md`](../migrations/1248-scheduled-email-digest.md).
 
+7.8 lets a composition declare a stored page (§P3.20, §P4.91, §P4.92): the `storedPage` node, which reduces to the page
+store (`PageDocumentStoreCompose.withPageDocumentStore`), the page request resolvers
+(`PresentationCompose.withPageRequests`) and the demand that arms their cache's change signal
+(`FactTableChangeSignal.demand`), with the two routes those steps mount. Its `pageId` is the `PageRef` the store keys the
+page by, its `seed` names the application's function whose result is offered to `IPageDocumentStore.Seed` once at
+start-up as a platform administrator, and its `signingKeySetting` names the setting the deployment's own signing reads;
+forge holds nothing for that key, since the store keeps the signed read-set as an opaque sidecar it never reads. It is
+additive: a composition without the node encodes byte for byte as before, and no `ToolUp.*` package surface moves.
+
 ## How the check works
 
-`CompositionProfileSurfaceTests`, in the Platform test pack that `verify.ps1` runs, is the profile's §P7 gate. It is
-eight checks, each a pure function that returns the disagreements it finds:
+`CompositionProfileSurfaceTests`, in the Platform test pack that `verify.ps1` runs, is the profile's §P7 gate. It is a
+set of checks, each a pure function that returns the disagreements it finds:
 
 | Check | What fails it |
 |---|---|
@@ -65,6 +74,7 @@ eight checks, each a pure function that returns the disagreements it finds:
 | Declared content | A vector that declares content and names no `contentRoot`, a declared file under its `contentRoot` that is absent or does not hash to its `contentHash`, or a `content-hash-mismatch` vector whose files all match (so §P4.81 would test nothing). |
 | Principals | A vector §P4.82 would refuse that does not say so, a `principal-user-malformed` vector whose principals each name one user, a `principal-setting-unresolved` vector whose environment gives work every user it reads (or that states none, or is not detected at the `runtime` layer), an accepted vector whose principal names a setting with no environment supplying it, or a way of failing either rule that no vector refuses. Forge executes these two rules over the vectors, as it does the setting grammars and declared content; the other §P4 rules are an evaluator's to run. |
 | Digests | A vector §P4.89 or §P4.90 would refuse that does not say so, a `digest-malformed` or `digest-section-undeclared` vector whose digest meets its rule, either rule with no vector refused under it, or no accepted vector carrying a digest. Forge executes both rules over the vectors, as it does the principal rules. |
+| Stored pages | A vector §P4.91 or §P4.92 would refuse that does not say so, a `stored-page-without-tier` or `stored-page-malformed` vector that meets its rule or also fails the other, either rule with no vector refused under it, or no accepted vector storing a page. Forge executes both rules over the vectors, as it does the digest rules. |
 | Facet declaration | A §P8 value no pinned specification vector for this profile demonstrates, or a pinned vector demonstrating a value §P8 does not honour (core §11.3), or a declaration missing an axis or a note (core §11.4). The vectors are the specification's own facet-family vectors, copied to `spec/fixtures/core/` and held to the digests the specification's manifest records at the pinned commit. Whether each vector's content exhibits what it claims is checked by the specification's own suite, where the vectors live. |
 | Root bases | A duplicated `appRoot.base` token, or a pinned `vocabulary-unresolved` vector whose root names a base this profile registers (it would then resolve, and falsify nothing). The specification checks base ownership only where a vocabulary registry is published, which is here. |
 | Composable surface | See below. |
@@ -99,6 +109,10 @@ one of the two, so a new mode fails the check until the profile registers it.
 
 **The tolerance triggers.** `groundedNarrative.triggers` is bound to the builder it reduces to, and the builder must
 resolve.
+
+**A stored page.** Every member the registry gives `storedPage` is bound: `pageId` to `PageDocumentRoute.path` and `seed`
+to `IPageDocumentStore.Seed`, each of which must resolve, and `signingKeySetting` to no forge member, with the reason
+stated. The three compose steps and the two routes the kind reduces to must resolve too.
 
 So a forge change that adds a companion slot, a composition-mode setting or a mode value fails the check until the
 same change either registers it in the profile (a profile version event, §P7) or says in the binding why the profile

@@ -33,7 +33,8 @@ open ToolUp.Platform.Compose
 //   3. the registered setting grammars against the vectors that must
 //      admit, or refuse, a setting value, and the content a vector
 //      declares against the files it carries under its contentRoot, and
-//      a principal's user against the rule and the environment that refuse it;
+//      a principal's user, a subscription's digest and a stored page
+//      against the rules (and the environment) that refuse them;
 //   4. §P8's facet declaration against the core's facet-family vectors for
 //      this profile, pinned by digest in `spec/fixtures/core/`;
 //   5. base-token ownership: the registry's root bases are distinct, and a
@@ -1063,6 +1064,111 @@ let digestFindings (p: Profile) (read: string -> JsonElement) : string list = [
         "no accepted vector carries a digest, so §P3.14's digest went untested"
 ]
 
+// ── 3d. a stored page ────────────────────────────────────────────────
+
+/// One segment of a stored page's id: a key the page store accepts.
+let private pageSegment (segment: string) =
+    Regex.IsMatch(segment, @"\A[A-Za-z0-9][A-Za-z0-9_-]{0,63}\z")
+    && not (Regex.IsMatch(segment, @"\A(?i:con|prn|aux|nul|com[1-9]|lpt[1-9])\z"))
+
+let private pageIdFits (pageId: string) =
+    match pageId.Split '/' with
+    | [| modulePart; pagePart |] -> pageSegment modulePart && pageSegment pagePart
+    | _ -> false
+
+/// §P4.92, as (fault, stored page id or page id). The fault names which way the page fails the rule.
+let private storedPageShapeFaults (doc: JsonElement) : (string * string) list = [
+    let pages = nodesOfKind "storedPage" doc
+
+    for n in pages do
+        let id = str "id" n |> Option.defaultValue "?"
+
+        if not (str "pageId" n |> Option.exists pageIdFits) then
+            "page-id", id
+
+        if
+            not (
+                str "seed" n
+                |> Option.exists (fun seed ->
+                    Regex.IsMatch(seed, @"\A[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)+\z"))
+            )
+        then
+            "seed", id
+
+        if
+            not (
+                str "signingKeySetting" n
+                |> Option.exists (fun setting -> Regex.IsMatch(setting, @"\A[A-Za-z_][A-Za-z0-9_]*\z"))
+            )
+        then
+            "setting", id
+
+    for pageId, count in pages |> List.choose (str "pageId") |> List.countBy (fun x -> x) do
+        if count > 1 then
+            "page-twice", pageId
+]
+
+/// §P4.91, as the id of each stored page a composition with no fact tier carries.
+let private storedPageTierFaults (doc: JsonElement) : string list =
+    let factTier =
+        nodesOfKind "configKnob" doc
+        |> List.exists (fun k -> str "key" k = Some "FactStore" && str "value" k = Some "EnabledFactStore")
+
+    if factTier then
+        []
+    else
+        nodesOfKind "storedPage" doc |> List.map (str "id" >> Option.defaultValue "?")
+
+/// The two stored-page rules, executed over every vector with `read` supplying each composition. A
+/// refused vector must fail its rule and only its rule, every other vector must pass both, and an
+/// accepted vector must carry a stored page, so a vector accepted or refused for the wrong reason goes red.
+let storedPageFindings (p: Profile) (read: string -> JsonElement) : string list = [
+    let mutable carried = 0
+    let refused = Collections.Generic.HashSet<string>()
+
+    for e in vectorEntries p do
+        let id = str "id" e |> Option.defaultValue "?"
+        let doc = read (str "file" e |> Option.defaultValue "")
+        let shape = storedPageShapeFaults doc
+        let tier = storedPageTierFaults doc
+
+        match str "reject" e with
+        | Some "stored-page-malformed" ->
+            refused.Add "stored-page-malformed" |> ignore
+
+            if shape.IsEmpty then
+                sprintf "%s: refused as stored-page-malformed, and every stored page is well formed" id
+
+            if not tier.IsEmpty then
+                sprintf "%s: refused as stored-page-malformed, and it also fails §P4.91: %A" id tier
+        | Some "stored-page-without-tier" ->
+            refused.Add "stored-page-without-tier" |> ignore
+
+            if tier.IsEmpty then
+                sprintf "%s: refused as stored-page-without-tier, and it stores no page without a fact tier" id
+
+            if not shape.IsEmpty then
+                sprintf "%s: refused as stored-page-without-tier, and it also fails §P4.92: %A" id shape
+        | _ ->
+            if not shape.IsEmpty then
+                sprintf "%s: §P4.92 refuses it, and the vector does not say so: %A" id shape
+
+            if not tier.IsEmpty then
+                sprintf "%s: §P4.91 refuses it, and the vector does not say so: %A" id tier
+
+            let accepted = str "kind" e = Some "round-trip" || str "kind" e = Some "accept"
+
+            if accepted && not (nodesOfKind "storedPage" doc).IsEmpty then
+                carried <- carried + 1
+
+    for rule in [ "stored-page-malformed"; "stored-page-without-tier" ] do
+        if not (refused.Contains rule) then
+            sprintf "no vector is refused as %s, so that rule went untested" rule
+
+    if carried = 0 then
+        "no accepted vector stores a page, so §P3.20 went untested"
+]
+
 let private readVector (p: Profile) (file: string) =
     readJson (Path.Combine(p.Dir, "fixtures", file))
 
@@ -1483,6 +1589,38 @@ let surfaceFindings (p: Profile) (surface: Surface) : string list = [
                     ("the profile (bound or the absent member)",
                      (boundTokens |> List.map snd)
                      @ Option.toList (bound |> Option.bind (str "absent")))
+
+    // A stored page: every registered member is bound, to a target that resolves or with the reason forge
+    // holds none, and every compose step and route it reduces to resolves.
+    let page = prop "storedPage" b
+    let boundMembers = page |> Option.bind (prop "members") |> members
+
+    yield!
+        both
+            "storedPage members"
+            ("the registry",
+             p.Registry
+             |> prop "nodeKinds"
+             |> Option.bind (prop "storedPage")
+             |> Option.bind (prop "members")
+             |> memberNames)
+            ("the surface binding", boundMembers |> List.map fst)
+
+    for name, target in boundMembers do
+        if (str "reducesTo" target |> Option.defaultValue "").Trim() = "" then
+            sprintf "storedPage.%s: the binding states nothing it reduces to" name
+
+        match str "unbound" target with
+        | Some reason when reason.Trim() <> "" -> ()
+        | Some _ -> sprintf "storedPage.%s: named unbound with no reason" name
+        | None -> yield! resolveTarget ("storedPage." + name) target
+
+    for key in [ "compose"; "routes" ] do
+        match page |> Option.bind (prop key) with
+        | Some steps when steps.ValueKind = JsonValueKind.Array && steps.GetArrayLength() > 0 ->
+            for step in steps.EnumerateArray() do
+                yield! resolveTarget (sprintf "storedPage %s step" key) step
+        | _ -> sprintf "storedPage: the surface binding names no %s step" key
 ]
 
 // ── the suite ─────────────────────────────────────────────────────────
@@ -1515,6 +1653,11 @@ let tests =
         test "a digest is well formed and names only sections its narrative declares" {
             let p = load ()
             expectNone (digestFindings p (readVector p))
+        }
+
+        test "a stored page is well formed and stands over a fact tier" {
+            let p = load ()
+            expectNone (storedPageFindings p (readVector p))
         }
 
         test "§P8's facet declaration is certified against the core's facet-family vectors" {
@@ -1577,7 +1720,55 @@ let tests =
                     else
                         JsonDocument.Parse(source).RootElement)
 
+            // One vector's composition, edited as text, through the stored-page rules.
+            let storedPageWith (vector: string) (from: string) (into: string) =
+                storedPageFindings p (fun file ->
+                    let source = (readVector p file).GetRawText()
+
+                    if file.EndsWith("/" + vector + ".json") then
+                        Expect.stringContains source from (sprintf "the plant must land in %s" vector)
+                        JsonDocument.Parse(source.Replace(from, into)).RootElement
+                    else
+                        JsonDocument.Parse(source).RootElement)
+
             let planted = [
+                // a stored-page vector refused, or accepted, for the wrong reason.
+                "the accepted stored page without a fact tier",
+                storedPageWith "stored-page" "\"EnabledFactStore\"" "\"NoFactStore\""
+                "the no-fact-store vector given a fact tier",
+                storedPageWith "reject-stored-page-no-fact-store" "\"NoFactStore\"" "\"EnabledFactStore\""
+                "the malformed page id made whole",
+                storedPageWith "reject-stored-page-malformed" "\"pageId\":\"overview\"" "\"pageId\":\"trade/overview\""
+                "a device name as a page segment",
+                storedPageWith "stored-page" "\"pageId\":\"trade/overview\"" "\"pageId\":\"trade/Con\""
+                "a seed that is not a qualified name",
+                storedPageWith "stored-page" "\"Trade.Pages.overviewSeed\"" "\"overviewSeed\""
+                "a signing-key setting outside the grammar",
+                storedPageWith "stored-page" "\"PAGE_SIGNING_KEY\"" "\"page-signing-key\""
+                "one page stored twice",
+                storedPageWith
+                    "stored-page"
+                    "{\"kind\":\"storedPage\","
+                    "{\"kind\":\"storedPage\",\"pageId\":\"trade/overview\",\"seed\":\"Trade.Pages.otherSeed\",\"signingKeySetting\":\"PAGE_SIGNING_KEY\",\"id\":\"twin\",\"children\":[]},{\"kind\":\"storedPage\","
+                // the kind in the document and not the registry.
+                "a stored page the registry does not carry",
+                documentFindings {
+                    p with
+                        Document = p.Document.Replace("### §P3.20 `storedPage`", "### §P3.20 `plantedPage`")
+                }
+                // a stored page's member, step or route reduces to nothing forge has.
+                "a stored page's seed bound to no member",
+                surfaceFindings
+                    (withBinding (fun t -> t.Replace("\"member\": \"Seed\"", "\"member\": \"PlantedSeed\"")))
+                    surface
+                "a stored page's compose step that is not there",
+                surfaceFindings
+                    (withBinding (fun t -> t.Replace("\"withPageRequests\"", "\"withPlantedRequests\"")))
+                    surface
+                "a registered stored-page member the binding does not bind",
+                surfaceFindings
+                    (withBinding (fun t -> t.Replace("\"signingKeySetting\": {", "\"plantedSetting\": {")))
+                    surface
                 // a digest vector refused, or accepted, for the wrong reason.
                 "an undeclared section in the accepted digest vector",
                 digestWith "standing-subscription-digest" "\"sections\":[\"risks\"" "\"sections\":[\"outlook\""
