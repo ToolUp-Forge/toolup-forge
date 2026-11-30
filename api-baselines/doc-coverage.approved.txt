@@ -96,7 +96,7 @@ ToolUp.Facts.Client 53/123
 ToolUp.Facts.Core 769/1399
 ToolUp.Facts.Presentation 159/257
 ToolUp.Facts.Presentation.Server 201/364
-ToolUp.Facts.Server 1820/3007
+ToolUp.Facts.Server 1912/3196
 ToolUp.Facts.Shared 299/347
 ToolUp.FeatureFlagProviders.OpenFeature 5/9
 ToolUp.Forms.Client 4/19
@@ -144,7 +144,7 @@ ToolUp.Platform.Server 3118/5591
 ToolUp.Platform.Server.Audit 384/705
 ToolUp.Platform.Server.Config 396/662
 ToolUp.Platform.Server.Infra 2353/4090
-ToolUp.Platform.Server.Jobs 933/1744
+ToolUp.Platform.Server.Jobs 964/1795
 ToolUp.Platform.Server.Remoting 360/1027
 ToolUp.Platform.Server.Scope 460/830
 ToolUp.Platform.Testing 185/377

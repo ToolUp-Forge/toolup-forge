@@ -1088,6 +1088,13 @@ ToolUp.Platform.Jobs.PlatformAdminStore.allowDevAdminBootstrapEnvVar : System.St
 ToolUp.Platform.Jobs.PlatformAdminStore.bootstrap(ToolUp.Platform.ILogger, Microsoft.FSharp.Core.FSharpOption`1[System.String], System.Boolean, ToolUp.Platform.Infra.IPlatformAdminStore) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.Unit]
 ToolUp.Platform.Jobs.PlatformAdminStore+BlobBackedPlatformAdminStore (class)
 ToolUp.Platform.Jobs.PlatformAdminStore+BlobBackedPlatformAdminStore..ctor(ToolUp.Platform.BlobStorage+IBlobStorage, ToolUp.Platform.IAuditLog, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Jobs.IDistributedLock])
+ToolUp.Platform.Jobs.PredictionMovement (class)
+ToolUp.Platform.Jobs.PredictionMovement..ctor(System.Int32, System.String, System.Double, System.Double, System.Double)
+ToolUp.Platform.Jobs.PredictionMovement.Candidate : System.Double { get }
+ToolUp.Platform.Jobs.PredictionMovement.Column : System.String { get }
+ToolUp.Platform.Jobs.PredictionMovement.Incumbent : System.Double { get }
+ToolUp.Platform.Jobs.PredictionMovement.Row : System.Int32 { get }
+ToolUp.Platform.Jobs.PredictionMovement.Shift : System.Double { get }
 ToolUp.Platform.Jobs.PresenceApiHandler (class)
 ToolUp.Platform.Jobs.PresenceApiHandler.forScope(ToolUp.Platform.Jobs.IPresenceTracker, ToolUp.Platform.Jobs.IEntityLockStore, System.String, System.String, Microsoft.FSharp.Core.FSharpOption`1[System.String]) : ToolUp.Platform.IPresenceApi
 ToolUp.Platform.Jobs.PresenceApiHandler.presenceApi(Microsoft.AspNetCore.Http.HttpContext) : ToolUp.Platform.IPresenceApi
@@ -1119,12 +1126,14 @@ ToolUp.Platform.Jobs.PromotionComparatorModule.bound(ToolUp.Platform.Jobs.Promot
 ToolUp.Platform.Jobs.PromotionComparatorModule.label(ToolUp.Platform.Jobs.PromotionComparator) : System.String
 ToolUp.Platform.Jobs.PromotionComparatorModule.requiresIncumbent(ToolUp.Platform.Jobs.PromotionComparator) : System.Boolean
 ToolUp.Platform.Jobs.PromotionDecision (class)
-ToolUp.Platform.Jobs.PromotionDecision..ctor(System.String, System.String, System.String, System.String, System.Int32, System.String, System.String, System.String, Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Jobs.PromotionToleranceCheck], System.Boolean, System.String, Microsoft.FSharp.Core.FSharpOption`1[System.String], System.String, System.DateTimeOffset)
+ToolUp.Platform.Jobs.PromotionDecision..ctor(System.String, System.String, System.String, System.String, System.Int32, System.String, System.String, System.String, Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Jobs.PromotionToleranceCheck], System.Boolean, System.String, Microsoft.FSharp.Core.FSharpOption`1[System.String], System.String, System.DateTimeOffset, Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[System.String])
 ToolUp.Platform.Jobs.PromotionDecision.ArtifactKeyHash : System.String { get }
 ToolUp.Platform.Jobs.PromotionDecision.Checks : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Jobs.PromotionToleranceCheck] { get }
 ToolUp.Platform.Jobs.PromotionDecision.DecidedAt : System.DateTimeOffset { get }
 ToolUp.Platform.Jobs.PromotionDecision.DecisionId : System.String { get }
+ToolUp.Platform.Jobs.PromotionDecision.DeclaredBy : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
 ToolUp.Platform.Jobs.PromotionDecision.IncumbentKeyHash : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
+ToolUp.Platform.Jobs.PromotionDecision.Line : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
 ToolUp.Platform.Jobs.PromotionDecision.MetricSource : System.String { get }
 ToolUp.Platform.Jobs.PromotionDecision.PolicyId : System.String { get }
 ToolUp.Platform.Jobs.PromotionDecision.PolicyVersion : System.Int32 { get }
@@ -1176,16 +1185,21 @@ ToolUp.Platform.Jobs.PromotionMetricSource (class)
 ToolUp.Platform.Jobs.PromotionMetricSource.Diagnostics : ToolUp.Platform.Jobs.PromotionMetricSource { get }
 ToolUp.Platform.Jobs.PromotionMetricSource.IsDiagnostics : System.Boolean { get }
 ToolUp.Platform.Jobs.PromotionMetricSource.IsLatestEvaluation : System.Boolean { get }
+ToolUp.Platform.Jobs.PromotionMetricSource.IsShadowComparison : System.Boolean { get }
 ToolUp.Platform.Jobs.PromotionMetricSource.LatestEvaluation : ToolUp.Platform.Jobs.PromotionMetricSource { get }
+ToolUp.Platform.Jobs.PromotionMetricSource.ShadowComparison : ToolUp.Platform.Jobs.PromotionMetricSource { get }
 ToolUp.Platform.Jobs.PromotionMetricSource.Tag : System.Int32 { get }
 ToolUp.Platform.Jobs.PromotionMetricSource+Tags (class)
 ToolUp.Platform.Jobs.PromotionMetricSource+Tags.Diagnostics : System.Int32 (literal)
 ToolUp.Platform.Jobs.PromotionMetricSource+Tags.LatestEvaluation : System.Int32 (literal)
+ToolUp.Platform.Jobs.PromotionMetricSource+Tags.ShadowComparison : System.Int32 (literal)
 ToolUp.Platform.Jobs.PromotionMetricSourceModule (class)
 ToolUp.Platform.Jobs.PromotionMetricSourceModule.label(ToolUp.Platform.Jobs.PromotionMetricSource) : System.String
 ToolUp.Platform.Jobs.PromotionPolicy (class)
-ToolUp.Platform.Jobs.PromotionPolicy..ctor(System.String, System.Int32, Microsoft.FSharp.Collections.FSharpList`1[System.String], ToolUp.Platform.Jobs.PromotionMetricSource, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Jobs.PromotionTolerance], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Jobs.PromotionTolerance], ToolUp.Platform.Infra.ModelTransitionAuthority)
+ToolUp.Platform.Jobs.PromotionPolicy..ctor(System.String, System.Int32, Microsoft.FSharp.Collections.FSharpList`1[System.String], ToolUp.Platform.Jobs.PromotionMetricSource, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Jobs.PromotionTolerance], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Jobs.PromotionTolerance], ToolUp.Platform.Infra.ModelTransitionAuthority, Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[System.String])
+ToolUp.Platform.Jobs.PromotionPolicy.DeclaredBy : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
 ToolUp.Platform.Jobs.PromotionPolicy.Grant : ToolUp.Platform.Infra.ModelTransitionAuthority { get }
+ToolUp.Platform.Jobs.PromotionPolicy.Line : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
 ToolUp.Platform.Jobs.PromotionPolicy.PolicyId : System.String { get }
 ToolUp.Platform.Jobs.PromotionPolicy.PromoteWhen : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Jobs.PromotionTolerance] { get }
 ToolUp.Platform.Jobs.PromotionPolicy.RejectUnless : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Jobs.PromotionTolerance] { get }
@@ -1193,10 +1207,11 @@ ToolUp.Platform.Jobs.PromotionPolicy.Source : ToolUp.Platform.Jobs.PromotionMetr
 ToolUp.Platform.Jobs.PromotionPolicy.SpecHashes : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
 ToolUp.Platform.Jobs.PromotionPolicy.Version : System.Int32 { get }
 ToolUp.Platform.Jobs.PromotionPolicyDeps (class)
-ToolUp.Platform.Jobs.PromotionPolicyDeps..ctor(ToolUp.Platform.Infra.IModelRegistry, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Jobs.IModelEvaluationRunner], ToolUp.Platform.Infra.IDataObjectStore, ToolUp.Platform.IAuditLog, Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, System.DateTimeOffset])
+ToolUp.Platform.Jobs.PromotionPolicyDeps..ctor(ToolUp.Platform.Infra.IModelRegistry, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Jobs.IModelEvaluationRunner], ToolUp.Platform.Infra.IDataObjectStore, ToolUp.Platform.IAuditLog, Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, System.DateTimeOffset], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Infra.IModelLineStore])
 ToolUp.Platform.Jobs.PromotionPolicyDeps.Audit : ToolUp.Platform.IAuditLog { get }
 ToolUp.Platform.Jobs.PromotionPolicyDeps.DataObjects : ToolUp.Platform.Infra.IDataObjectStore { get }
 ToolUp.Platform.Jobs.PromotionPolicyDeps.Evaluations : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Jobs.IModelEvaluationRunner] { get }
+ToolUp.Platform.Jobs.PromotionPolicyDeps.Lines : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Infra.IModelLineStore] { get }
 ToolUp.Platform.Jobs.PromotionPolicyDeps.Now : Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, System.DateTimeOffset] { get }
 ToolUp.Platform.Jobs.PromotionPolicyDeps.Registry : ToolUp.Platform.Infra.IModelRegistry { get }
 ToolUp.Platform.Jobs.PromotionPolicyError (class)
@@ -1216,6 +1231,8 @@ ToolUp.Platform.Jobs.PromotionPolicyError+Tags.StorageFailure : System.Int32 (li
 ToolUp.Platform.Jobs.PromotionPolicyErrorModule (class)
 ToolUp.Platform.Jobs.PromotionPolicyErrorModule.describe(ToolUp.Platform.Jobs.PromotionPolicyError) : System.String
 ToolUp.Platform.Jobs.PromotionPolicyModule (class)
+ToolUp.Platform.Jobs.PromotionPolicyModule.LineAnnotation : System.String (literal)
+ToolUp.Platform.Jobs.PromotionPolicyModule.candidateLine(ToolUp.Platform.Infra.ModelArtifact) : Microsoft.FSharp.Core.FSharpOption`1[System.String]
 ToolUp.Platform.Jobs.PromotionPolicyModule.create(System.String) : ToolUp.Platform.Jobs.PromotionPolicy
 ToolUp.Platform.Jobs.PromotionPolicyModule.governs(ToolUp.Platform.Infra.ModelArtifact, ToolUp.Platform.Jobs.PromotionPolicy) : System.Boolean
 ToolUp.Platform.Jobs.PromotionPolicyModule.promotionGrant : ToolUp.Platform.Infra.ModelTransitionAuthority { get }
@@ -1469,6 +1486,40 @@ ToolUp.Platform.Jobs.ScoreJobRequest.Input : ToolUp.Platform.Infra.DatasetVersio
 ToolUp.Platform.Jobs.ScoreJobRequest.OutputDatasetId : System.String { get }
 ToolUp.Platform.Jobs.ScoreJobRequest.ScopeId : System.String { get }
 ToolUp.Platform.Jobs.ScoreJobRequest.ScoredBy : System.String { get }
+ToolUp.Platform.Jobs.ShadowComparison (class)
+ToolUp.Platform.Jobs.ShadowComparison..ctor(System.String, System.String, System.String, System.String, ToolUp.Platform.Infra.DatasetVersionRef, Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.Double], Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.Double], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Jobs.PredictionMovement], Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.Double], System.String, System.DateTimeOffset)
+ToolUp.Platform.Jobs.ShadowComparison.Candidate : Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.Double] { get }
+ToolUp.Platform.Jobs.ShadowComparison.CandidateKeyHash : System.String { get }
+ToolUp.Platform.Jobs.ShadowComparison.ComparedAt : System.DateTimeOffset { get }
+ToolUp.Platform.Jobs.ShadowComparison.ComparedBy : System.String { get }
+ToolUp.Platform.Jobs.ShadowComparison.ComparisonId : System.String { get }
+ToolUp.Platform.Jobs.ShadowComparison.Holdout : ToolUp.Platform.Infra.DatasetVersionRef { get }
+ToolUp.Platform.Jobs.ShadowComparison.Incumbent : Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.Double] { get }
+ToolUp.Platform.Jobs.ShadowComparison.IncumbentKeyHash : System.String { get }
+ToolUp.Platform.Jobs.ShadowComparison.Movements : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Jobs.PredictionMovement] { get }
+ToolUp.Platform.Jobs.ShadowComparison.ScopeId : System.String { get }
+ToolUp.Platform.Jobs.ShadowComparison.Stability : Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.Double] { get }
+ToolUp.Platform.Jobs.ShadowComparisonModule (class)
+ToolUp.Platform.Jobs.ShadowComparisonModule.DiagnosticPrefix : System.String (literal)
+ToolUp.Platform.Jobs.ShadowComparisonModule.MaxRelativeShift : System.String (literal)
+ToolUp.Platform.Jobs.ShadowComparisonModule.MaxShift : System.String (literal)
+ToolUp.Platform.Jobs.ShadowComparisonModule.MeanShift : System.String (literal)
+ToolUp.Platform.Jobs.ShadowComparisonModule.id(System.String, System.String, System.String, ToolUp.Platform.Infra.DatasetVersionRef) : System.String
+ToolUp.Platform.Jobs.ShadowComparisonModule.movement(ToolUp.Platform.DatasetSchema, ToolUp.Platform.DatasetSchema, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.DatasetRow], ToolUp.Platform.DatasetSchema, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.DatasetRow]) : Microsoft.FSharp.Core.FSharpResult`2[System.Tuple`2[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Jobs.PredictionMovement], Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.Double]], System.String]
+ToolUp.Platform.Jobs.ShadowComparisonModule.numberOf(ToolUp.Platform.DatasetValue) : Microsoft.FSharp.Core.FSharpOption`1[System.Double]
+ToolUp.Platform.Jobs.ShadowComparisonModule.observed(ToolUp.Platform.Jobs.ShadowComparison) : Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.Double]
+ToolUp.Platform.Jobs.ShadowComparisonRequest (class)
+ToolUp.Platform.Jobs.ShadowComparisonRequest..ctor(System.String, System.String, System.String, ToolUp.Platform.Infra.DatasetVersionRef, System.String)
+ToolUp.Platform.Jobs.ShadowComparisonRequest.CandidateKeyHash : System.String { get }
+ToolUp.Platform.Jobs.ShadowComparisonRequest.ComparedBy : System.String { get }
+ToolUp.Platform.Jobs.ShadowComparisonRequest.Holdout : ToolUp.Platform.Infra.DatasetVersionRef { get }
+ToolUp.Platform.Jobs.ShadowComparisonRequest.IncumbentKeyHash : System.String { get }
+ToolUp.Platform.Jobs.ShadowComparisonRequest.ScopeId : System.String { get }
+ToolUp.Platform.Jobs.ShadowComparisons (class)
+ToolUp.Platform.Jobs.ShadowComparisons.CandidateKey : System.String (literal)
+ToolUp.Platform.Jobs.ShadowComparisons.DataType : System.String (literal)
+ToolUp.Platform.Jobs.ShadowComparisons.compare(ToolUp.Platform.Jobs.IModelEvaluationRunner, ToolUp.Platform.Infra.IModelRegistry, ToolUp.Platform.Infra.IDatasetStore, ToolUp.Platform.Infra.IDataObjectStore, Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, System.DateTimeOffset], ToolUp.Platform.Jobs.ShadowComparisonRequest) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Platform.Jobs.ShadowComparison, ToolUp.Platform.Infra.EvaluationError]]
+ToolUp.Platform.Jobs.ShadowComparisons.latestFor(ToolUp.Platform.Infra.IDataObjectStore, System.String, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Jobs.ShadowComparison]]
 ToolUp.Platform.Jobs.SinkResult (class)
 ToolUp.Platform.Jobs.SinkResult.IsDelivered : System.Boolean { get }
 ToolUp.Platform.Jobs.SinkResult.IsPermanentFailure : System.Boolean { get }

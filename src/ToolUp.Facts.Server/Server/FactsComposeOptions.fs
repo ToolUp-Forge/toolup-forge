@@ -215,6 +215,13 @@ type FactsComposeOptions = {
     /// ahead, with the write declared beside its read (`ForecastFacts`). Needs
     /// `NarrativeForecasts` in the same record. `false` keeps no forecast.
     ForecastFacts: bool
+    /// Model lines refreshed by declared rules: each policy's line refitted
+    /// on every vintage its fact slice mints, compared with the line's
+    /// current artifact, and promoted onto the line inside its declared
+    /// bands (`ModelLineRefresh`). Each policy watches a dataset a
+    /// `FactSliceVintages` binding in the same record materialises. `None`
+    /// refreshes nothing.
+    ModelLineRefresh: ModelLineRefreshDeclaration option
     /// The pipeline profile `evaluate_pipeline` reads every pipeline against.
     PipelineProfile: RegisteredPipelineProfile option
     /// "Spec in, Facts out" tools (`FactsComposeOptions.specTool`), declared
@@ -261,6 +268,7 @@ module FactsComposeOptions =
         NarrativeForecasts = None
         FactSliceVintages = []
         ForecastFacts = false
+        ModelLineRefresh = None
         PipelineProfile = None
         SpecTools = []
         Methods = None
@@ -356,6 +364,15 @@ module FactsComposeOptions =
                 )
             | false, _ -> ()
 
+            match options.ModelLineRefresh with
+            | Some declared ->
+                let bound = options.FactSliceVintages |> List.map _.DatasetId
+
+                match ModelLineRefreshPolicy.malformed bound declared.Policies with
+                | problem :: _ -> CompositionRefusal.InvalidDeclaration(field "ModelLineRefresh", problem)
+                | [] -> ()
+            | None -> ()
+
             for owner, name in duplicateTools do
                 CompositionRefusal.InvalidDeclaration(field owner, sprintf "a tool named '%s' is already declared" name)
         ]
@@ -363,6 +380,7 @@ module FactsComposeOptions =
     /// The refusals of `options` taken as a whole, composed onto an app that
     /// composes no table writer and declares no tool: a delivery or tolerance
     /// trigger with no table writer, forecast facts with no forecasts, a
-    /// malformed trigger or visibility declaration, and a tool declared twice.
+    /// malformed trigger, visibility declaration or refresh policy, and a tool
+    /// declared twice.
     /// Empty when the options compose.
     let refusals (options: FactsComposeOptions) : CompositionRefusal list = refusalsOver false Set.empty options

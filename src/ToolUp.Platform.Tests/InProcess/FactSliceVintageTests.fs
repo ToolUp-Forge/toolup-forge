@@ -270,7 +270,9 @@ let tests =
             assertFact facts (draft "leeds" 120m "a" Disclosure.Surfaceable) |> ignore
 
             let handler =
-                RunJob.handler Logger.silent (FactSliceVintageJob.job [ binding ] facts gate datasets now)
+                RunJob.handler
+                    Logger.silent
+                    (FactSliceVintageJob.job [ binding ] facts gate datasets now (fun _ _ _ -> async.Return()))
 
             let ctx (scope: ResolvedScope) (payload: string) : JobContext = {
                 JobId = Guid.NewGuid()

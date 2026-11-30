@@ -8,15 +8,15 @@ open ToolUp.Platform.Infra
 
 open System
 
-// ─── Phase 456 — model evaluation runner + champion-challenger gate ─────
+// ─── Model evaluation runner + champion-challenger gate ─────────────────
 //
 // The evaluation envelope (plan Stage 6): score a holdout vintage through
-// the Phase 454 seam, hand predictions + actuals to the provider that
+// the scoring seam, hand predictions + actuals to the provider that
 // fitted the artifact (`IModelFitProvider.Evaluate`, dispatching to its
 // `IModelEvaluationMetrics`), and store the provider-computed metric map as
 // an `EvaluationRun` against the artifact. Comparisons order stored metrics
 // (pure float sort — the whole of forge's judgment, plan D10); the
-// champion-challenger gate narrows the Phase 453 `Approved` transition
+// champion-challenger gate narrows the registry's `Approved` transition
 // behind a stored comparison verdict — and never performs it: promotion
 // remains the human, Owner/Admin-gated `TransitionStatus`.
 //
@@ -25,7 +25,7 @@ open System
 // idiom (queryable coordinates mirrored into the metadata sidecar; content
 // decoded only for matches). **Nothing here is composed by default
 // (GP 13)** — a deployment constructs the runner / gate / job handlers
-// explicitly, exactly as it constructs the Phase 454 `ModelScorer`; an
+// explicitly, exactly as it constructs the `ModelScorer`; an
 // unconfigured deployment is byte-for-byte unchanged.
 //
 // **Six portability rules (GP 12).**
@@ -43,7 +43,7 @@ open System
 // 6. *Precision at the lower bound* — timestamps are `DateTimeOffset`;
 //    identities are exact SHA-256 keys (no approximate matching).
 //
-// **GP 12 audit of the phase-652 widening** (plans, folds, the plan-aware
+// **GP 12 audit of the plan widening** (plans, folds, the plan-aware
 // provider seam, per-fold outcomes, declared comparison aggregation):
 // 1. *Identity by value* — a plan is a closed DU of primitives; a fold is a
 //    string id + int index + an ordinal-valued window; a fold outcome is
@@ -66,19 +66,19 @@ open System
 //    observation ordinals (half-open ranges); no fractional split points, no
 //    implicit rounding a second implementation could disagree about.
 
-/// A request to evaluate `ArtifactKeyHash` against the `Holdout` vintage
-/// (task 456.A). Also the persisted payload for a `_platform.modeleval.run`
+/// A request to evaluate `ArtifactKeyHash` against the `Holdout` vintage.
+/// Also the persisted payload for a `_platform.modeleval.run`
 /// job — the run references the artifact by composite-key hash, so a
 /// scheduled evaluation always reads the artifact's *current* record.
 type EvaluationRequest = {
     /// Scope the evaluation runs + writes under (GP 4).
     ScopeId: string
-    /// Composite-key hash of the artifact to evaluate (Phase 453).
+    /// Composite-key hash of the artifact to evaluate.
     ArtifactKeyHash: string
-    /// The immutable holdout vintage to evaluate against (Phase 448).
+    /// The immutable holdout vintage to evaluate against.
     Holdout: DatasetVersionRef
-    /// The evaluation plan to run under (phase 652). `None` is the
-    /// degenerate `TailHoldout` plan — the Phase 456 behaviour, and what a
+    /// The evaluation plan to run under. `None` is the
+    /// degenerate `TailHoldout` plan — the tail-holdout behaviour, and what a
     /// persisted job payload written before this phase deserialises to.
     Plan: EvaluationPlan option
     /// Actor the run is attributed to.
@@ -86,7 +86,7 @@ type EvaluationRequest = {
 }
 
 /// A request to compare `Entrants` on one holdout vintage under a declared
-/// primary metric + direction (task 456.B).
+/// primary metric + direction.
 type ComparisonRequest = {
     /// Scope the comparison runs under (GP 4).
     ScopeId: string
@@ -99,9 +99,9 @@ type ComparisonRequest = {
     /// Which way the metric improves.
     Direction: MetricDirection
     /// How each entrant's metric evidence is reduced to the ranked value
-    /// (phase 652) — **declared, never defaulted**: a fold family only means
+    /// — **declared, never defaulted**: a fold family only means
     /// something once the comparer says which number it is judged by.
-    /// `FoldAggregation.AggregateMetric` is the Phase 456 ranking and keeps
+    /// `FoldAggregation.AggregateMetric` is the aggregate ranking and keeps
     /// the pre-652 comparison identity byte-for-byte.
     Aggregation: FoldAggregation
     /// Actor the comparison is attributed to.
@@ -111,9 +111,9 @@ type ComparisonRequest = {
 /// The forge-facing evaluation harness (plan Stage 6). Every method is
 /// team-scoped (GP 4); every stored outcome is queryable back out — the
 /// per-artifact track record is the read surface downstream decision-level
-/// validation builds on (task 456.D).
+/// validation builds on.
 type IModelEvaluationRunner =
-    /// Run one holdout evaluation: score the holdout through the Phase 454
+    /// Run one holdout evaluation: score the holdout through the scoring
     /// seam, dispatch predictions + actuals to the artifact's provider for
     /// metric computation (plan D10), and store the outcome as an
     /// `EvaluationRun`. Idempotent per `(artifact, holdout vintage)` — the
@@ -122,7 +122,7 @@ type IModelEvaluationRunner =
     abstract Evaluate: request: EvaluationRequest -> Async<Result<EvaluationRun, EvaluationError>>
 
     /// Every stored evaluation of one artifact in the scope, ascending by
-    /// `EvaluatedAt` — the out-of-time metric track record (task 456.D).
+    /// `EvaluatedAt` — the out-of-time metric track record.
     /// Empty when the artifact has never been evaluated.
     abstract GetTrackRecord: scopeId: string * artifactKeyHash: string -> Async<EvaluationRun list>
 
@@ -134,7 +134,7 @@ type IModelEvaluationRunner =
 
     /// Compare N artifacts' stored evaluations on one holdout vintage under
     /// the declared primary metric + direction, and store the ordered
-    /// verdict (task 456.B). A pure float ordering over provider metrics —
+    /// verdict. A pure float ordering over provider metrics —
     /// ties and missing metrics are typed outcomes on the stored record.
     abstract Compare: request: ComparisonRequest -> Async<Result<ModelComparison, EvaluationError>>
 
@@ -144,7 +144,7 @@ type IModelEvaluationRunner =
 
     /// Register a standing re-evaluation: whenever a new vintage of
     /// `holdoutDatasetId` lands, the re-evaluation sweep evaluates the
-    /// artifact against it (task 456.D). **Idempotent**: re-registering an
+    /// artifact against it. **Idempotent**: re-registering an
     /// existing `(artifact, dataset)` pair returns the existing registration
     /// unchanged.
     abstract RegisterReevaluation:
@@ -165,7 +165,7 @@ module private ModelEvaluationStorage =
     [<Literal>]
     let ComparisonDataType = "toolup.modelcomparison"
 
-    /// Per-fold outcomes (phase 652) — their own data type, so the
+    /// Per-fold outcomes — their own data type, so the
     /// aggregate-row query surface (`GetTrackRecord`) is untouched by their
     /// arrival and an existing consumer sees exactly what it saw before.
     [<Literal>]
@@ -197,8 +197,22 @@ module private ModelEvaluationStorage =
         | DataObjectError.PolicyMismatch _ -> EvaluationError.StorageFailure "record versioning policy mismatch"
         | DataObjectError.StorageFailure m -> EvaluationError.StorageFailure m
 
+    /// Read a vintage's schema + all rows. `Error` is `InputUnavailable`.
+    let readFrame
+        (datasets: IDatasetStore)
+        (input: DatasetVersionRef)
+        : Async<Result<DatasetSchema * DatasetRow list, EvaluationError>> =
+        async {
+            match! datasets.GetVersion(input.ScopeId, input.DatasetId, input.Version) with
+            | Error e -> return Error(EvaluationError.InputUnavailable(DatasetError.describe e))
+            | Ok version ->
+                match! DatasetStore.readAll datasets input.ScopeId input.DatasetId input.Version with
+                | Error e -> return Error(EvaluationError.InputUnavailable(DatasetError.describe e))
+                | Ok(_, rows) -> return Ok(version.Schema, rows)
+        }
+
 /// Default `IModelEvaluationRunner` over the composed modelling substrate.
-/// Providers are resolved from the Phase 449 fit-provider registry by the
+/// Providers are resolved from the fit-provider registry by the
 /// artifact's `ProviderId` — the provider that fitted an artifact evaluates
 /// it. Construct via `ModelEvaluationRunner.create`.
 type ModelEvaluationRunner
@@ -252,16 +266,6 @@ type ModelEvaluationRunner
             | Error e -> return Error(ModelEvaluationStorage.mapDataObjectError e)
         }
 
-    /// Read a vintage's schema + all rows. `Error` is `InputUnavailable`.
-    let readFrame (input: DatasetVersionRef) : Async<Result<DatasetSchema * DatasetRow list, EvaluationError>> = async {
-        match! datasets.GetVersion(input.ScopeId, input.DatasetId, input.Version) with
-        | Error e -> return Error(EvaluationError.InputUnavailable(DatasetError.describe e))
-        | Ok version ->
-            match! DatasetStore.readAll datasets input.ScopeId input.DatasetId input.Version with
-            | Error e -> return Error(EvaluationError.InputUnavailable(DatasetError.describe e))
-            | Ok(_, rows) -> return Ok(version.Schema, rows)
-    }
-
     /// The stored evaluation for one `(artifact, holdout vintage)` pair —
     /// `None` when the pair has never been evaluated (or the record is
     /// unreadable). The comparison's per-entrant metric source.
@@ -278,10 +282,10 @@ type ModelEvaluationRunner
         return outcomes |> List.sortBy _.FoldIndex
     }
 
-    /// Phase 652 — run the declared plan: derive its fold family, evaluate
+    /// Run the declared plan: derive its fold family, evaluate
     /// the **aggregate** row and every fold through the provider, persist the
     /// per-fold outcomes, and return the aggregate metric map (the run's
-    /// `Metrics`, unchanged in meaning from Phase 456).
+    /// `Metrics`, unchanged in meaning by a plan).
     ///
     /// Three properties are load-bearing here:
     ///
@@ -400,10 +404,10 @@ type ModelEvaluationRunner
                     match! scorer.Score scoreRequest with
                     | Error e -> return Error(EvaluationError.ScoreFailed e)
                     | Ok predictionsRef ->
-                        match! readFrame predictionsRef with
+                        match! ModelEvaluationStorage.readFrame datasets predictionsRef with
                         | Error e -> return Error e
                         | Ok(predictionsSchema, predictions) ->
-                            match! readFrame request.Holdout with
+                            match! ModelEvaluationStorage.readFrame datasets request.Holdout with
                             | Error e -> return Error e
                             | Ok(actualsSchema, actuals) ->
                                 let plan = EvaluationPlan.resolve request.Plan
@@ -477,9 +481,9 @@ type ModelEvaluationRunner
                 let aggregate =
                     run |> Option.bind (fun r -> Map.tryFind request.PrimaryMetric r.Metrics)
 
-                // Phase 652 — the fold evidence is read only when the
+                // The fold evidence is read only when the
                 // declared aggregation ranks on it. `AggregateMetric` (the
-                // Phase 456 ranking) touches no fold store at all, so an
+                // aggregate ranking) touches no fold store at all, so an
                 // existing comparison does exactly the reads it always did.
                 let! foldMetrics =
                     match request.Aggregation, run with
@@ -570,8 +574,8 @@ type ModelEvaluationRunner
 
 module ModelEvaluationRunner =
     /// Construct the default evaluation runner over the composed modelling
-    /// substrate (Phase 449 providers, Phase 453 registry, Phase 454
-    /// scorer, Phase 448 datasets). Nothing is registered by default —
+    /// substrate (fit providers, the registry, the
+    /// scorer, datasets). Nothing is registered by default —
     /// deployments compose this explicitly (GP 13).
     let create
         (fitProviders: ModelFitProviderRegistry)
@@ -583,7 +587,310 @@ module ModelEvaluationRunner =
         : IModelEvaluationRunner =
         ModelEvaluationRunner(fitProviders, registry, scorer, datasets, dataObjects, audit) :> IModelEvaluationRunner
 
-/// Typed failure of a gated promotion (task 456.C). A refused promotion is
+// ─── Shadow comparison — a candidate beside the artifact it would replace ──
+//
+// Before a candidate can displace the artifact in use, both are evaluated on
+// the same holdout through the runner above, and the comparison records two
+// things: each one's provider-computed metrics, and a stability report — how
+// far each holdout row's prediction moved between them, and how far each
+// fit-reported diagnostic moved. The comparison is stored by the candidate's
+// key, so every promotion of that candidate, by a rule or by a person, finds
+// the same evidence. Forge computes no statistic here: the metrics are the
+// provider's, and the movement is a difference between two stored
+// prediction frames.
+
+/// How far one holdout row's prediction moved between the incumbent and the
+/// candidate, in one predicted column.
+type PredictionMovement = {
+    /// The row's 0-based position in the holdout.
+    Row: int
+    /// The predicted column (a column the scored frame added to the holdout).
+    Column: string
+    Incumbent: float
+    Candidate: float
+    /// `|Candidate - Incumbent|`.
+    Shift: float
+}
+
+/// A candidate evaluated beside an incumbent on one holdout, with the
+/// stability report between them.
+type ShadowComparison = {
+    /// Deterministic over `(scope, candidate, incumbent, holdout)`.
+    ComparisonId: string
+    ScopeId: string
+    CandidateKeyHash: string
+    IncumbentKeyHash: string
+    /// The holdout both were evaluated on.
+    Holdout: DatasetVersionRef
+    /// The candidate's holdout metrics, and its diagnostics under
+    /// `diagnostic.<name>`.
+    Candidate: Map<string, float>
+    /// The incumbent's, in the same names.
+    Incumbent: Map<string, float>
+    /// Every row's movement, per predicted column, in holdout order.
+    Movements: PredictionMovement list
+    /// The movement summarised under `stability.*` names a tolerance can
+    /// read (`ShadowComparison.MaxShift` and its siblings).
+    Stability: Map<string, float>
+    ComparedBy: string
+    ComparedAt: DateTimeOffset
+}
+
+/// A request to compare `CandidateKeyHash` with `IncumbentKeyHash` on `Holdout`.
+type ShadowComparisonRequest = {
+    ScopeId: string
+    CandidateKeyHash: string
+    IncumbentKeyHash: string
+    Holdout: DatasetVersionRef
+    ComparedBy: string
+}
+
+[<RequireQualifiedAccess>]
+module ShadowComparison =
+
+    /// The largest absolute movement of any row's prediction.
+    [<Literal>]
+    let MaxShift = "stability.maxShift"
+
+    /// The mean absolute movement over every row.
+    [<Literal>]
+    let MeanShift = "stability.meanShift"
+
+    /// The largest movement relative to the incumbent's prediction, over the
+    /// rows whose incumbent prediction is not zero.
+    [<Literal>]
+    let MaxRelativeShift = "stability.maxRelativeShift"
+
+    /// The prefix a fit-reported diagnostic carries in `Candidate` and
+    /// `Incumbent`.
+    [<Literal>]
+    let DiagnosticPrefix = "diagnostic."
+
+    /// Lowercase SHA-256 hex over the comparison's coordinates.
+    let id (scopeId: string) (candidate: string) (incumbent: string) (holdout: DatasetVersionRef) : string =
+        Sha256.hexOfUtf8 (
+            sprintf
+                "shadow|scope=%s|candidate=%s|incumbent=%s|holdout=%s"
+                scopeId
+                candidate
+                incumbent
+                (DatasetVersionRef.key holdout)
+        )
+
+    /// What a promotion tolerance reads as the candidate's observed values:
+    /// its metrics and diagnostics, and the stability report.
+    let observed (comparison: ShadowComparison) : Map<string, float> =
+        Map.fold (fun acc key value -> Map.add key value acc) comparison.Candidate comparison.Stability
+
+    /// A cell's value as a float, where it holds a number.
+    let numberOf (value: DatasetValue) : float option =
+        match value with
+        | DatasetValue.Float f -> Some f
+        | DatasetValue.Int i -> Some(float i)
+        | DatasetValue.Decimal digits ->
+            match
+                Double.TryParse(digits, Globalization.NumberStyles.Float, Globalization.CultureInfo.InvariantCulture)
+            with
+            | true, f -> Some f
+            | _ -> None
+        | _ -> None
+
+    /// The stability report from two prediction frames over one holdout.
+    /// `Error` when the frames do not line up row for row, or name no
+    /// predicted column in common.
+    let movement
+        (holdout: DatasetSchema)
+        (incumbent: DatasetSchema * DatasetRow list)
+        (candidate: DatasetSchema * DatasetRow list)
+        : Result<PredictionMovement list * Map<string, float>, string> =
+        let incumbentSchema, incumbentRows = incumbent
+        let candidateSchema, candidateRows = candidate
+
+        let held = holdout.Columns |> List.map (fun c -> c.Name) |> Set.ofList
+
+        let added (schema: DatasetSchema) =
+            schema.Columns
+            |> List.indexed
+            |> List.filter (fun (_, c) -> not (held.Contains c.Name))
+            |> List.map (fun (i, c) -> c.Name, i)
+            |> Map.ofList
+
+        let incumbentColumns = added incumbentSchema
+        let candidateColumns = added candidateSchema
+
+        let shared =
+            candidateColumns
+            |> Map.toList
+            |> List.choose (fun (name, ci) -> Map.tryFind name incumbentColumns |> Option.map (fun ii -> name, ii, ci))
+
+        if List.length incumbentRows <> List.length candidateRows then
+            Error(
+                sprintf
+                    "the incumbent scored %d rows and the candidate %d"
+                    (List.length incumbentRows)
+                    (List.length candidateRows)
+            )
+        elif List.isEmpty shared then
+            Error "the two prediction frames add no column in common"
+        else
+            let movements =
+                List.zip incumbentRows candidateRows
+                |> List.indexed
+                |> List.collect (fun (row, (i, c)) ->
+                    shared
+                    |> List.choose (fun (name, ii, ci) ->
+                        match numberOf (List.item ii i.Cells), numberOf (List.item ci c.Cells) with
+                        | Some before, Some after ->
+                            Some {
+                                Row = row
+                                Column = name
+                                Incumbent = before
+                                Candidate = after
+                                Shift = abs (after - before)
+                            }
+                        | _ -> None))
+
+            match movements with
+            | [] -> Error "no row carries a numeric prediction in both frames"
+            | _ ->
+                let relative =
+                    movements
+                    |> List.filter (fun m -> m.Incumbent <> 0.0)
+                    |> List.map (fun m -> m.Shift / abs m.Incumbent)
+
+                let stability =
+                    Map.ofList [
+                        MaxShift, movements |> List.map _.Shift |> List.max
+                        MeanShift, movements |> List.averageBy _.Shift
+                        if not (List.isEmpty relative) then
+                            MaxRelativeShift, List.max relative
+                    ]
+
+                Ok(movements, stability)
+
+/// Run, store and read shadow comparisons over a composed evaluation runner.
+[<RequireQualifiedAccess>]
+module ShadowComparisons =
+
+    [<Literal>]
+    let DataType = "toolup.modelshadowcomparison"
+
+    [<Literal>]
+    let CandidateKey = "shadow.candidate"
+
+    let private store (dataObjects: IDataObjectStore) =
+        SidecarStore<ShadowComparison>(dataObjects, SidecarStore.json DataType Versioned [ CandidateKey ])
+
+    let private prefixed (diagnostics: Map<string, float>) =
+        diagnostics
+        |> Map.toList
+        |> List.map (fun (name, value) -> ShadowComparison.DiagnosticPrefix + name, value)
+
+    let private judged (run: EvaluationRun) (artifact: ModelArtifact) : Map<string, float> =
+        Map.ofList (Map.toList run.Metrics @ prefixed artifact.Diagnostics)
+
+    /// Evaluate both artifacts on the holdout through `runner`, read the two
+    /// prediction frames it stored, and store the comparison. Every failure
+    /// is the runner's typed error; nothing is stored unless both evaluations
+    /// and the movement were read.
+    let compare
+        (runner: IModelEvaluationRunner)
+        (registry: IModelRegistry)
+        (datasets: IDatasetStore)
+        (dataObjects: IDataObjectStore)
+        (now: unit -> DateTimeOffset)
+        (request: ShadowComparisonRequest)
+        : Async<Result<ShadowComparison, EvaluationError>> =
+        let evaluate (key: string) =
+            runner.Evaluate {
+                ScopeId = request.ScopeId
+                ArtifactKeyHash = key
+                Holdout = request.Holdout
+                Plan = None
+                EvaluatedBy = request.ComparedBy
+            }
+
+        let artifact (key: string) = async {
+            match! registry.Get(request.ScopeId, key) with
+            | Ok artifact -> return Ok artifact
+            | Error ModelRegistryError.NotFound -> return Error EvaluationError.ArtifactNotFound
+            | Error e -> return Error(EvaluationError.RegistryFailure(ModelRegistryError.describe e))
+        }
+
+        async {
+            match! evaluate request.CandidateKeyHash with
+            | Error e -> return Error e
+            | Ok candidateRun ->
+                match! evaluate request.IncumbentKeyHash with
+                | Error e -> return Error e
+                | Ok incumbentRun ->
+                    let! candidate = artifact request.CandidateKeyHash
+                    let! incumbent = artifact request.IncumbentKeyHash
+                    let! holdout = ModelEvaluationStorage.readFrame datasets request.Holdout
+                    let! candidateFrame = ModelEvaluationStorage.readFrame datasets candidateRun.Predictions
+                    let! incumbentFrame = ModelEvaluationStorage.readFrame datasets incumbentRun.Predictions
+
+                    match candidate, incumbent, holdout, candidateFrame, incumbentFrame with
+                    | Ok candidate, Ok incumbent, Ok(holdoutSchema, _), Ok candidateFrame, Ok incumbentFrame ->
+                        match ShadowComparison.movement holdoutSchema incumbentFrame candidateFrame with
+                        | Error reason -> return Error(EvaluationError.InputUnavailable reason)
+                        | Ok(movements, stability) ->
+                            let comparison = {
+                                ComparisonId =
+                                    ShadowComparison.id
+                                        request.ScopeId
+                                        request.CandidateKeyHash
+                                        request.IncumbentKeyHash
+                                        request.Holdout
+                                ScopeId = request.ScopeId
+                                CandidateKeyHash = request.CandidateKeyHash
+                                IncumbentKeyHash = request.IncumbentKeyHash
+                                Holdout = request.Holdout
+                                Candidate = judged candidateRun candidate
+                                Incumbent = judged incumbentRun incumbent
+                                Movements = movements
+                                Stability = stability
+                                ComparedBy = request.ComparedBy
+                                ComparedAt = now ()
+                            }
+
+                            match!
+                                (store dataObjects)
+                                    .Save(
+                                        request.ScopeId,
+                                        comparison.ComparisonId,
+                                        SidecarStore.encode comparison,
+                                        request.ComparedBy,
+                                        Map [ CandidateKey, request.CandidateKeyHash ]
+                                    )
+                            with
+                            | Ok _ -> return Ok comparison
+                            | Error e -> return Error(EvaluationError.StorageFailure(sprintf "%A" e))
+                    | Error e, _, _, _, _
+                    | _, Error e, _, _, _
+                    | _, _, Error e, _, _
+                    | _, _, _, Error e, _
+                    | _, _, _, _, Error e -> return Error e
+        }
+
+    /// The most recent stored comparison of `candidateKeyHash`, against
+    /// whichever incumbent it was compared with.
+    let latestFor
+        (dataObjects: IDataObjectStore)
+        (scopeId: string)
+        (candidateKeyHash: string)
+        : Async<ShadowComparison option> =
+        async {
+            let! comparisons = (store dataObjects).QueryBy(scopeId, CandidateKey, candidateKeyHash)
+
+            return
+                comparisons
+                |> List.filter (fun c -> c.CandidateKeyHash = candidateKeyHash)
+                |> List.sortByDescending _.ComparedAt
+                |> List.tryHead
+        }
+
+/// Typed failure of a gated promotion. A refused promotion is
 /// data, never an exception — and never a silent fallback to the ungated
 /// transition.
 [<RequireQualifiedAccess>]
@@ -595,7 +902,7 @@ type PromotionError =
     | GateRefused of PromotionVerdict
     /// Reading an entrant's registry record failed.
     | RegistryReadFailed of reason: string
-    /// The Phase 453 transition itself was refused (role gate, illegal
+    /// The registry transition itself was refused (role gate, illegal
     /// edge) or failed — the human gate is intact underneath this policy.
     | TransitionFailed of ModelRegistryError
     /// Reading the stored comparison failed.
@@ -611,11 +918,11 @@ module PromotionError =
         | PromotionError.TransitionFailed e -> sprintf "artifact transition failed: %s" (ModelRegistryError.describe e)
         | PromotionError.StorageFailure r -> sprintf "promotion storage failure: %s" r
 
-/// The opt-in champion/challenger promotion gate (task 456.C): a challenger
+/// The opt-in champion/challenger promotion gate: a challenger
 /// may transition to `Approved` only with a stored comparison verdict
 /// beating the current champion on the declared metric by the policy margin.
 /// **The gate narrows; it never promotes** — the transition it permits is
-/// still the human-initiated, Owner/Admin-gated Phase 453
+/// still the human-initiated, Owner/Admin-gated registry
 /// `TransitionStatus`, and the gate is a separate service a governed
 /// deployment composes explicitly (GP 13: deployments without it are
 /// unchanged, and nothing anywhere calls it automatically).
@@ -653,7 +960,7 @@ type ChampionChallengerGate
     /// Attempt the gated promotion of `challengerKeyHash` to `Approved`
     /// under the stored comparison `comparisonId`. The gate checks the
     /// stored verdict (pure float comparison + policy margin, plan D10);
-    /// only a permitted verdict reaches the Phase 453 transition — which
+    /// only a permitted verdict reaches the registry transition — which
     /// still enforces the Owner/Admin role itself, so a policy pass never
     /// bypasses the human gate. A refusal is typed and audited as a denied
     /// transition (GP 6).
@@ -684,7 +991,7 @@ type ChampionChallengerGate
                         | Error e -> return Error(PromotionError.TransitionFailed e)
                     else
                         // The refusal is itself audit-worthy — a denied
-                        // promotion, in the Phase 453 denied-transition
+                        // promotion, in the registry's denied-transition
                         // shape (no new audit vocabulary needed).
                         do!
                             audit.Record(
@@ -705,7 +1012,7 @@ type ChampionChallengerGate
 
 module ChampionChallengerGate =
     /// Construct the opt-in promotion gate. Deployments that never construct
-    /// it keep ungated (but still role-gated) Phase 453 transitions (GP 13).
+    /// it keep ungated (but still role-gated) registry transitions (GP 13).
     let create
         (registry: IModelRegistry)
         (runner: IModelEvaluationRunner)
@@ -768,7 +1075,7 @@ type ReevaluationSweepRequest = {
 }
 
 /// The job bound to `_platform.modeleval.revintage` — the standing
-/// re-evaluation sweep (task 456.D). For each standing registration in the
+/// re-evaluation sweep. For each standing registration in the
 /// scope: resolve the holdout dataset's latest vintage and, if the artifact
 /// has not yet been evaluated against it, run the evaluation — so the
 /// out-of-time track record accumulates per artifact with no bespoke code.

@@ -1485,8 +1485,18 @@ module FactsCompose =
     /// with the scheduler at startup and declared protected, and, where a table
     /// writer is composed, the decoration that enqueues it when a table carrying
     /// a binding's metric commits. With no writer the job runs on whatever
-    /// cadence the deployment schedules it.
-    let private applyFactSliceVintages (bindings: FactSliceVintageBinding list) (app: ServerApp) =
+    /// cadence the deployment schedules it. Every version the job mints is
+    /// handed to the refresh of each model line watching its dataset.
+    let private applyFactSliceVintages
+        (refresh: ModelLineRefreshDeclaration option)
+        (bindings: FactSliceVintageBinding list)
+        (app: ServerApp)
+        =
+        let minted =
+            match refresh with
+            | Some declared -> ModelLineRefreshJob.onMinted declared.Policies
+            | None -> fun _ _ _ _ _ -> async.Return()
+
         app
         |> contribute (fun services ->
             services
@@ -1498,7 +1508,7 @@ module FactsCompose =
                 (BackgroundUnit.create
                     "fact-slice-vintage-handler-registration"
                     OnceAtStart
-                    (FactSliceVintageJob.hostedService bindings))
+                    (FactSliceVintageJob.hostedService bindings minted))
             |> ignore
 
             match ServiceComposition.captureDescriptor<IFactTableWriter> services with
@@ -1513,6 +1523,23 @@ module FactsCompose =
                             (sp.GetRequiredService<ILogger>())
                             (captured.Resolve sp))
                 ))
+
+    /// Model lines refreshed by declared rules: the refresh job, registered
+    /// with the scheduler at startup and declared protected. The slice job
+    /// enqueues it (`applyFactSliceVintages`).
+    let private applyModelLineRefresh (declared: ModelLineRefreshDeclaration) (app: ServerApp) =
+        app
+        |> contribute (fun services ->
+            services
+            |> JobApiHandler.declareProtected ModelLineRefreshJob.HandlerName
+            |> ignore
+
+            Hosting.register
+                services
+                (BackgroundUnit.create
+                    "model-line-refresh-handler-registration"
+                    OnceAtStart
+                    (ModelLineRefreshJob.hostedService declared)))
 
     /// The answer planner's explicit question compiler. It outranks a
     /// registered `IAIProvider` and the AI tier's `IAIProviderFactory`; the
@@ -1971,7 +1998,8 @@ module FactsCompose =
                 |> (if options.FactSliceVintages.IsEmpty then
                         id
                     else
-                        applyFactSliceVintages options.FactSliceVintages)
+                        applyFactSliceVintages options.ModelLineRefresh options.FactSliceVintages)
+                |> applyIf options.ModelLineRefresh applyModelLineRefresh
                 |> applyIf options.PipelineProfile applyPipelineProfile
                 |> declareTools options.SpecTools
                 |> applyIf options.Methods applyMethods

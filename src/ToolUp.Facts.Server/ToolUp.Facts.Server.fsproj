@@ -183,6 +183,11 @@
         <!-- A Compute fit as a governed model artifact: the in-process fit,
              score and evaluation provider over the pinned kernel. -->
         <Compile Include="Server\ComputeFitModelProvider.fs" />
+        <!-- A model line refreshed by declared rules: the quality battery over
+             a fact-slice vintage, the refit, the shadow comparison and the
+             promotion onto the line. After the vintages, before the options
+             record, which declares the policies. -->
+        <Compile Include="Server\ModelLineRefresh.fs" />
         <!-- The spec-tool door: decode, validate, the gated slice read, the
              cap and the assertion door, written once for every "spec in,
              Facts out" tool. Before the compose module, which registers one. -->
