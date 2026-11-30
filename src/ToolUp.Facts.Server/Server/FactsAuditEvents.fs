@@ -3,7 +3,7 @@
 
 /// The facts companion's audit events: a fact import accepted or refused,
 /// and a grounding certificate issued. Registered from
-/// `FactsCompose.withFactStore`; Core never names them.
+/// `FactsCompose.withOptions`; Core never names them.
 module ToolUp.Facts.FactsAuditEvents
 
 open Fuaran.Facts

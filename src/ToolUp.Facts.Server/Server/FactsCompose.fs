@@ -126,7 +126,7 @@ module BlobFactStoreScale =
 
 /// Which `IFactStore` implementation the composition registered — a DI
 /// marker the composed store sets to the blob default and
-/// `withFactStoreImplementation` replaces, so the scale guard can tell the
+/// `FactsComposeOptions.StoreImplementation` replaces, so the scale guard can tell the
 /// blob store from a replacement even when a decorator wraps it.
 type internal FactStoreBackend = { Backend: string }
 
@@ -419,7 +419,7 @@ module FactsCompose =
             )
             // The fact store's index check on /dev/inspect. It samples the
             // blob store this composition built when that is the composed
-            // `IFactStore`; a replacement (`withFactStoreImplementation`)
+            // `IFactStore`; a replacement (`StoreImplementation`)
             // is not this inspector's, and it samples nothing.
             .AddSingleton<DevDiagnosticsHandler.IIndexConsistencyInspector>(
                 Func<IServiceProvider, DevDiagnosticsHandler.IIndexConsistencyInspector>(fun sp ->
@@ -477,7 +477,7 @@ module FactsCompose =
             // byte-identical to the pre-562 composition (GP 11 / GP 13).
             // Phase 592 — purpose binding arms the same way, off an
             // optional `DisclosurePurposeConfig` registration (the
-            // `withDisclosurePurposes` compose below); unregistered ⇒ the
+            // `DisclosurePurposes` compose below); unregistered ⇒ the
             // facet is absent.
             .AddSingleton<IFactDisclosureGate>(
                 Func<IServiceProvider, IFactDisclosureGate>(fun sp ->
@@ -490,7 +490,7 @@ module FactsCompose =
 
                     // Phase 675 — declassification budgets arm the same
                     // way, off an optional `DeclassificationBudgetConfig`
-                    // registration (the `withDeclassificationBudgets`
+                    // registration (the `DeclassificationBudgets`
                     // compose below); unregistered ⇒ the facet is absent
                     // and the gate is byte-for-byte the pre-675 one.
                     let budgets = tryService<DeclassificationBudgetConfig> sp
@@ -500,7 +500,7 @@ module FactsCompose =
 
                     // The per-check read fan-out: an optional
                     // `DisclosureFanOut` registration (the
-                    // `withDisclosureFanOut` compose below) replaces the
+                    // `DisclosureFanOut` compose below) replaces the
                     // gate's default bound.
                     match tryService<DisclosureFanOut> sp, gate with
                     | Some bound, (:? FactDisclosureGate as concrete) -> concrete.WithFanOut bound
@@ -563,7 +563,7 @@ module FactsCompose =
                     //
                     // Phase 986 — the compiler is chosen in this order: a
                     // deployment's explicit choice
-                    // (`withQuestionCompiler`, which is also how one opts
+                    // (`QuestionCompiler`, which is also how one opts
                     // out); a registered `IAIProvider` (the pre-986 route,
                     // unchanged); else the AI tier's `IAIProviderFactory`,
                     // resolved per plan under the planning principal — the

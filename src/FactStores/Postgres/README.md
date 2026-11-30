@@ -24,16 +24,16 @@ scope and refuses above 300,000, naming this package.
 ```fsharp skip=fragment
 ServerApp.empty
 |> ServerApp.withStorage blob
-|> FactsCompose.withFactStore
+|> FactsCompose.withOptions FactsComposeOptions.defaults
 |> PostgresFactStoreCompose.withPostgresFactStore connectionString PostgresFactStoreOptions.defaults
 |> ServerApp.run
 ```
 
 `withPostgresFactStore` replaces the composed `IFactStore` through
-`FactsCompose.withFactStoreImplementation`, so every registration the fact
+`FactsComposeOptions.StoreImplementation`, so every registration the fact
 tier builds over the store — the evidence source, the disclosure gate, the
 resolver, the provenance graph, reactive recomputation, the fact tools —
-follows it. Place it straight after `withFactStore`. The store is built on
+follows it. Place it after the root's `FactsCompose.withOptions`. The store is built on
 first use with the composed `IEventStore`, the metric registry when one is
 registered, and `DateTime.UtcNow` as the transaction-time clock.
 
@@ -305,7 +305,7 @@ listener bound:
 ```fsharp skip=fragment
 ServerApp.empty
 |> ServerApp.withStorage blob
-|> FactsCompose.withFactStore
+|> FactsCompose.withOptions FactsComposeOptions.defaults
 |> PostgresFactStoreCompose.withPostgresFactStore connectionString PostgresFactStoreOptions.defaults
 |> FactStoreMigrationCompose.withFactsMigrateTask
 ```
@@ -355,7 +355,7 @@ runs the same check without writing anything.
    report: a failed scope lists each difference by fact id. Run `verify` again
    immediately before the switch if any time has passed.
 4. **Switch the composition.** Add `PostgresFactStoreCompose.withPostgresFactStore`
-   straight after `FactsCompose.withFactStore`, deploy, and restart writers.
+   after the root's `FactsCompose.withOptions`, deploy, and restart writers.
 5. **Roll back** by removing that line and redeploying. The migration never
    writes to or deletes from the blob store, so the blob store is exactly as
    it was when writers stopped. Facts asserted after the switch are in the

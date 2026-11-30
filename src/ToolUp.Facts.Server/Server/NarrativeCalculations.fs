@@ -1086,7 +1086,7 @@ module NarrativeCalculations =
     /// The narrative tools the calculations give a grounded run: the
     /// `calculate` tool, or none when nothing is declared. Pass them beside
     /// `NarrativeGrounding.factTools`, and compose the same value with
-    /// `FactsCompose.withNarrativeCalculations` so the gate can re-derive
+    /// `FactsComposeOptions.NarrativeCalculations` so the gate can re-derive
     /// what the tool computes.
     let tools
         (calculations: NarrativeCalculations)

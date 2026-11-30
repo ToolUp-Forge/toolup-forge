@@ -23,7 +23,7 @@ browser history (§P3.1, §P2.23): the optional `browserHistory` member, whose o
 `ClientConfig.Shell.BrowserHistory = FeatureMode.Enabled`. It is additive too: a composition without the member encodes byte for byte
 as before, and an evaluator that reduces one with it writes the setting into the client entry it generates. 7.3 lets a
 grounded narrative be triggered by a fact moving beyond a tolerance (§P3.4, §P4.24): the optional `triggers` member,
-which reduces to `FactsCompose.withToleranceTriggers`. It is additive as well: a composition without the member encodes
+which reduces to `FactsComposeOptions.ToleranceTriggers`. It is additive as well: a composition without the member encodes
 byte for byte as before. What it asks of a composition, and of an evaluator that reduces one:
 [`docs/migrations/1255-tolerance-trigger.md`](../migrations/1255-tolerance-trigger.md). 7.4 lets a subscription principal
 name its user from a deployment setting (§P3.13, §P4.82, §P4.83): the `userIdSetting` member, the alternative to `userId`,

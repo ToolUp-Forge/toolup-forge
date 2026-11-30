@@ -285,7 +285,7 @@ type ToleranceReading =
     /// The subjects beyond the tolerance, none when nothing is.
     | Compared of ToleranceMove list
 
-/// The firing rule of `FactsCompose.withToleranceTriggers`, and the decoration.
+/// The firing rule of `FactsComposeOptions.ToleranceTriggers`, and the decoration.
 [<RequireQualifiedAccess>]
 module ToleranceTrigger =
 

@@ -15,7 +15,8 @@ module ToolUp.Platform.Tests.InProcess.RagFactTierTests
 //
 // What this pack pins:
 //
-//   1. `RagOptions.withFacts FactsCompose.withFactTier` composes the tier
+//   1. `RagOptions.withFacts` over `FactsComposeOptions.EnableStore` and
+//      `FactTableWriter` composes the tier
 //      on EITHER side of `withConfig`, and a tier composed by hand on the
 //      deployment still works.
 //   2. End to end, with no test-only `IAIProvider`: a fact written through

@@ -27,7 +27,7 @@ module ToolUp.Platform.Tests.InProcess.DelegateFactTests
 //   6. **Whole-store walks.** Coherence checking asks the table for
 //      per-parent totals (and a quoted sample raises no false partial load);
 //      the coverage narrative reads the last run's reach and mints nothing.
-//   7. **Composition.** No delegate is the same app; `withDelegateFacts`
+//   7. **Composition.** No delegate is the same app; `DelegateFacts`
 //      decorates the store and the writer in DI, end to end.
 //  10. **The orphan sweep (Phase 977).** Over a store refusing the
 //      post-terminal deletes, an ended run's staged rows and provenance

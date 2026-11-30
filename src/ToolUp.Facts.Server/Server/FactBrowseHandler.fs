@@ -1587,8 +1587,8 @@ module FactBrowseHandler =
     /// committed run publishes one notification.
     ///
     /// Requires the fact store (`ServerConfig.Stores.FactStore = FeatureMode.Enabled`,
-    /// composed with `FactsCompose.withFactStore`). Call it AFTER
-    /// `FactsCompose.withFactTableWriter`, so the writer it decorates is
+    /// composed with `FactsCompose.withOptions`). Call it AFTER the
+    /// `FactsComposeOptions.FactTableWriter` composition, so the writer it decorates is
     /// registered; without a writer the surface still mounts and every
     /// table reads as never refreshed. Under `FeatureMode.Disabled` the app is
     /// returned unchanged — a composition without this call is

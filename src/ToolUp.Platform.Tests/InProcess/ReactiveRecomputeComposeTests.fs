@@ -31,7 +31,7 @@ open ToolUp.Platform.Tests.KernelFixtures
 // its own Outcome recorded that the compose hookup was never wired, so
 // nothing in a composed deployment ever ran it. Direct construction is
 // exactly what could not catch that, so **every test in this file drives
-// the fact tier through `FactsCompose.withFactStore` and resolves its
+// the fact tier through `FactsCompose.withOptions` and resolves its
 // collaborators out of the built container** — never by `new`-ing the
 // handler, the decorator, or the resolver.
 //
@@ -227,7 +227,7 @@ type private ServingRequest() =
             with get () = this.Context
             and set value = this.Context <- value
 
-/// The compose root under test: `FactsCompose.withFactStore` over a
+/// The compose root under test: `FactsCompose.withOptions` over a
 /// substrate-seeded collection, exactly as `ServerApp.run` applies it —
 /// then the container is built and its hosted services started, which is
 /// what a booting deployment does.

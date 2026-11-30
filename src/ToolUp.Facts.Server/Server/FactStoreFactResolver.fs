@@ -86,7 +86,7 @@ open ToolUp.Platform.Infra
 
 /// The default `IFactResolver` over the composed fact store. Construct via
 /// `FactStoreFactResolver.create`; registered in DI by
-/// `FactsCompose.withFactStore` alongside the store + disclosure gate, so
+/// `FactsCompose.withOptions` alongside the store + disclosure gate, so
 /// the fact tier is one compose knob, never three.
 type FactStoreFactResolver
     (

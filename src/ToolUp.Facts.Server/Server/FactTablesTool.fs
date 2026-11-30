@@ -110,7 +110,7 @@ type FactTableLevelView = {
 }
 
 /// What a deployment declares of the table listing, handed to
-/// `FactsCompose.withFactTablesOptions`; undeclared means
+/// `FactsComposeOptions.FactTables`; undeclared means
 /// `FactTablesOptions.defaults`.
 type FactTablesOptions = {
     /// The most distinct members a level may hold and still be listed by
@@ -215,7 +215,7 @@ type FactTableView =
 
 /// The `list_fact_tables` AI tool: the projection of the declared fact tables
 /// over the browse reads, its definition and its executor. Declared by
-/// `FactsCompose.withFactStore` beside the other fact tools.
+/// `FactsCompose.withOptions` beside the other fact tools.
 [<RequireQualifiedAccess>]
 module FactTablesTool =
 
@@ -778,7 +778,7 @@ module FactTablesTool =
     /// The `HttpContext` executor under `options`: the fact tool shell's scope
     /// and caller, over the fact browse's dependencies for this request. The
     /// options are a value handed in at composition
-    /// (`FactsCompose.withFactTablesOptions`); nothing here reads the container
+    /// (`FactsComposeOptions.FactTables`); nothing here reads the container
     /// for them.
     let executeFor (options: FactTablesOptions) (ctx: HttpContext) (argsJson: string) : Async<string> =
         FactTool.define

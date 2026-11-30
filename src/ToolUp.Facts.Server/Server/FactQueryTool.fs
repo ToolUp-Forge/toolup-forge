@@ -43,7 +43,7 @@ open ToolUp.Platform.Jobs.SmokeTests
 // so another tenant's facts are unreachable, and disclosure never
 // widens scope.
 //
-// **Registration (GP 13).** `FactsCompose.withFactStore` declares the
+// **Registration (GP 13).** `FactsCompose.withOptions` declares the
 // tool on `ServerApp.AITools` when `FeatureMode.Enabled`; the declaration
 // reaches the AI tool registry only when the AI companion composes
 // (`composeAI` reads the accumulated `AITools`). A deployment without
@@ -52,7 +52,7 @@ open ToolUp.Platform.Jobs.SmokeTests
 
 /// The `query_facts` AI tool: definition + executor over the composed
 /// `IFactStore` / `IFactDisclosureGate`. Declared by
-/// `FactsCompose.withFactStore`; consumers normally never call this
+/// `FactsCompose.withOptions`; consumers normally never call this
 /// module directly.
 module FactQueryTool =
 

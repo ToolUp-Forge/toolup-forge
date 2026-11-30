@@ -597,7 +597,7 @@ module PageRequestResolvers =
         }
 
     /// Register the cache, the registration and the demand that arms the
-    /// fact-table change signal. `FactsCompose.withFactStore` composes the
+    /// fact-table change signal. `FactsCompose.withOptions` composes the
     /// signal; without it the cache never invalidates, so this is called only
     /// under a composed fact store.
     let register (services: IServiceCollection) : IServiceCollection =
