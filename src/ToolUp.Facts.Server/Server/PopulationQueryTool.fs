@@ -94,14 +94,14 @@ open ToolUp.Platform.Jobs
 // read's typed marker in its cell, never its value. No fact for that
 // subject and period is reported absent, never zero.
 //
-// **Registration (GP 13).** `FactsCompose.withFactStore` declares this
+// **Registration (GP 13).** `FactsCompose.withOptions` declares this
 // tool on `ServerApp.AITools` beside `query_facts`; the declaration
 // reaches the AI tool registry only when the AI companion composes. No
 // fact store ⇒ never declared; no AI ⇒ never registered.
 
 /// The `query_metric_population` AI tool: definition + executor over the
 /// composed `IFactStore.QueryPopulation` / `IFactDisclosureGate`.
-/// Declared by `FactsCompose.withFactStore`; consumers normally never
+/// Declared by `FactsCompose.withOptions`; consumers normally never
 /// call this module directly.
 module PopulationQueryTool =
 

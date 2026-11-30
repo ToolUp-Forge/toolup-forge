@@ -36,7 +36,7 @@ open ToolUp.Platform.Testing
 // (the metric's `StalenessPolicy` via `Freshness.derive`) + the canonical
 // `DisplayFormat` rendering, the supersession pointer on stale heads,
 // store-boundary scope filtering (GP 4), the one-knob DI registration
-// (`FactsCompose.withFactStore` registers store + gate + resolver
+// (`FactsCompose.withOptions` registers store + gate + resolver
 // together), and the composed Stage-1 loop: a store-asserted fact answers
 // a fact-clause retrieval as the top source with disclosure filtering
 // armed, while a `FeatureMode.Disabled` deployment retrieves byte-identically.
@@ -271,7 +271,7 @@ let resolverTests =
 // ── One-knob DI registration (558.B) ──────────────────────────────
 
 /// Build the fact-tier DI exactly the way a composed deployment does:
-/// `FactsCompose.withFactStore` under the given knob, its service config
+/// `FactsCompose.withOptions` under the given knob, its service config
 /// run over a substrate-seeded collection. Returns the built provider.
 let private builtProviderUnder (knob: FeatureMode) : ServiceProvider =
     let app =
@@ -472,7 +472,7 @@ let composedLoopTests =
 
                 let ctx = AccessContexts.forSubject (AuthenticatedUser "u")
 
-                // The FeatureMode.Disabled composition: withFactStore is a no-op, so
+                // The FeatureMode.Disabled composition: withOptions is a no-op, so
                 // the pickup resolves nothing and the ctor args are omitted.
                 let composed = pipelineOver vectorStore (builtProviderUnder FeatureMode.Disabled)
 

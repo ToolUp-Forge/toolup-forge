@@ -76,7 +76,7 @@ the record, its store (`TeamPolicyStore`) and everything below belong to the pla
 composes facts without the assistant therefore honours each team's choice, and its owners can set it.
 
 - The deployment sets the default and the allowed levels:
-  `FactsCompose.withTeamOutputVisibility defaultLevel allowed`.
+  `FactsComposeOptions.TeamOutputVisibility` (`TeamOutputVisibilityDeclaration.create defaultLevel allowed`).
 - Only the team `Owner` changes the level, and only within the allowed set. Only a platform admin can
   select `PlatformAdmins`, or change away from it.
 - A narrower level applies at once, because every fact is re-checked at every door on every read.
@@ -89,15 +89,17 @@ composes facts without the assistant therefore honours each team's choice, and i
 ```fsharp skip=fragment
 ServerApp.empty
 |> ServerApp.withStorage blob
-|> FactsCompose.withFactStore
-|> FactsCompose.withTeamOutputVisibility TeamVisible [ TeamVisible; TeamAdmins ]
+|> FactsCompose.withOptions {
+    FactsComposeOptions.defaults with
+        TeamOutputVisibility = Some(TeamOutputVisibilityDeclaration.create TeamVisible [ TeamVisible; TeamAdmins ])
+}
 |> ServerApp.run
 ```
 
 A team that has never chosen a level stores nothing new, so its record is byte-identical to one written
 before Phase 896. The record keeps its original blob name, `team-policies/ai-conversation-visibility.json`,
 so records written before Phase 936 read back unchanged. The gate reads each team's level through
-`ITeamOutputVisibilitySource`. `withTeamOutputVisibility` registers the platform's source over the record
+`ITeamOutputVisibilitySource`. `FactsComposeOptions.TeamOutputVisibility` registers the platform's source over the record
 unless the deployment registered its own. With no source at all, every team is at the deployment default.
 
 The declaration is projected onto the composition manifest as the knobs `TeamOutputVisibility.Default`

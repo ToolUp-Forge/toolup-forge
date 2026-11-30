@@ -2104,7 +2104,7 @@ module ServerApp =
     /// Bind declared fact tables to a store: the physical half
     /// of a module's logical table declaration. A companion that supplies
     /// an `IFactTableWriter` calls this for the tables it serves (the facts
-    /// companion's `withFactTableWriter` binds every declared table). The
+    /// companion's `FactsComposeOptions.FactTableWriter` binds every declared table). The
     /// compose-time preflight refuses to start a composition with a
     /// `Required` table no binding covers, naming the table. **Adds**:
     /// bindings accumulate; for one table an explicit `BindFactTable` wins over a

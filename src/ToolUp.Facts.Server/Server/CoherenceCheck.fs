@@ -40,7 +40,7 @@ open ToolUp.Platform.Compose
 // flags a real inconsistency.
 //
 // **Zero-weight when unused (GP 11 / GP 13).** The check is opt-in
-// (`FactsCompose.withCoherenceChecks`); a metric that declares no `RollUp`
+// (`FactsComposeOptions.CoherenceChecks`); a metric that declares no `RollUp`
 // (or `NonAdditive`) is never checked; a registry-less deployment produces
 // no findings. A deployment that does not opt in composes and runs
 // byte-for-byte identically.
@@ -712,7 +712,7 @@ module CoherenceCheck =
 /// `IJobHandler` that runs one coherence sweep for the scope in its
 /// `JobContext`, under the scope the runner re-minted for the job
 /// (`JobContext.Scope`). Scheduled on an opt-in cadence via `IJobScheduler`
-/// (`FactsCompose.withCoherenceChecks`) and fireable on demand
+/// (`FactsComposeOptions.CoherenceChecks`) and fireable on demand
 /// (`IJobScheduler.TriggerOnce`). A job registered under a shard that
 /// carries no re-minted scope is refused by name — a sweep never reads a
 /// shard nobody resolved. Stateless between invocations (GP 12 rule 4):

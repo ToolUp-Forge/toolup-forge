@@ -22,7 +22,7 @@ module ToolUp.Platform.Tests.InProcess.SpecToolTests
 //      a metric another operation produces is refused.
 //   4. **The cap and the budget bind.** A result over the cell cap is
 //      refused; the answer is held to the definition's result budget.
-//   5. **Registration.** `FactsCompose.withSpecTool` declares the tool beside
+//   5. **Registration.** `FactsComposeOptions.SpecTools` declares the tool beside
 //      the fact tools and refuses a second tool of the same name.
 
 open System

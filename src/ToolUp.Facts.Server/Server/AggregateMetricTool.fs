@@ -44,7 +44,7 @@ open ToolUp.Platform.Infra.Metrics
 
 /// The `aggregate_metric` AI tool: definition + executor over the composed
 /// `IFactStore.QueryPopulation`, `IFactDisclosureGate` and metric registry.
-/// Declared by `FactsCompose.withFactStore`; consumers normally never call
+/// Declared by `FactsCompose.withOptions`; consumers normally never call
 /// this module directly.
 module AggregateMetricTool =
 

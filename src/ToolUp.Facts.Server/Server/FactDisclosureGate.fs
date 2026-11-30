@@ -176,7 +176,7 @@ module FactViewerContext =
                     live <- null)
 
     /// The middleware body: establish the request's viewer for everything
-    /// the request runs. Registered by `FactsCompose.withTeamOutputVisibility`
+    /// the request runs. Registered by `FactsComposeOptions.TeamOutputVisibility`
     /// ahead of scope resolution, which is why the viewer is read lazily.
     let middleware (ctx: HttpContext) (next: Func<Task>) : Task = task {
         let cell = ViewerCell ctx
@@ -206,7 +206,7 @@ type DisclosureViewerSources = {
 }
 
 /// The gate's viewer-aware facet (Phase 896), armed by
-/// `FactsCompose.withTeamOutputVisibility`.
+/// `FactsComposeOptions.TeamOutputVisibility`.
 type ViewerAwareDisclosure = {
     /// The viewer-aware resolver. `None` uses the shipped rule over the
     /// gate's own resolver:
@@ -308,7 +308,7 @@ module ViewerAwareDisclosure =
 /// check over N facts used to start N reads together, so one large batch
 /// fanned out without limit against the store; the gate now holds at most
 /// `MaxConcurrentReads` in flight. Composed with
-/// `FactsCompose.withDisclosureFanOut`; absent, the gate runs at
+/// `FactsComposeOptions.DisclosureFanOut`; absent, the gate runs at
 /// `DisclosureFanOut.DefaultMaxConcurrentReads`.
 type DisclosureFanOut = {
     /// The bound, at least 1.
@@ -349,7 +349,7 @@ module DisclosureFanOut =
 /// judged. Under a taint configuration the scope's disclosure-taint index is
 /// read as the id form reads it.
 ///
-/// Composed by `FactsCompose.withFactStore` as the held form of the composed
+/// Composed by `FactsCompose.withOptions` as the held form of the composed
 /// `IFactDisclosureGate` (`FactDisclosureGate.held`); deliberately not a
 /// member of `IFactDisclosureGate`, which sits below the `Fact` type.
 type IHeldFactDisclosureGate =
@@ -631,7 +631,7 @@ module DisclosureStages =
 
 /// The default `IFactDisclosureGate` over the composed fact store.
 /// Construct via `FactDisclosureGate.create`; registered in DI by
-/// `FactsCompose.withFactStore` alongside the store itself, so the fact
+/// `FactsCompose.withOptions` alongside the store itself, so the fact
 /// tier can never be composed without its egress gate.
 type FactDisclosureGate
     private
@@ -981,13 +981,13 @@ type FactDisclosureGate
     /// This gate with the Phase 896 viewer-aware facet armed: every other
     /// facet (resolver, taint, purpose, budgets, fan-out) is kept as it is,
     /// and a `Restricted` fact is decided for the viewer. Composed by
-    /// `FactsCompose.withTeamOutputVisibility`.
+    /// `FactsComposeOptions.TeamOutputVisibility`.
     member _.WithViewerAwareness(facet: ViewerAwareDisclosure) : IFactDisclosureGate =
         FactDisclosureGate(store, events, resolvePolicy, taint, purpose, budgets, Some facet, fanOut, walkInert)
         :> IFactDisclosureGate
 
     /// This gate with its per-check read fan-out bounded by `bound`; every
-    /// facet is kept as it is. Composed by `FactsCompose.withDisclosureFanOut`.
+    /// facet is kept as it is. Composed by `FactsComposeOptions.DisclosureFanOut`.
     member _.WithFanOut(bound: DisclosureFanOut) : IFactDisclosureGate =
         FactDisclosureGate(store, events, resolvePolicy, taint, purpose, budgets, viewerAware, bound, walkInert)
         :> IFactDisclosureGate

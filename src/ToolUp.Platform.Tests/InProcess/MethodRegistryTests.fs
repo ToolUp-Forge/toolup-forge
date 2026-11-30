@@ -12,7 +12,7 @@ module ToolUp.Platform.Tests.InProcess.MethodRegistryTests
 //   1. **The profile is the tool list.** A registered card is a callable tool
 //      and an entry in the fragment; an unregistered one is neither. A card
 //      built in code, with an evaluator its component supplies, registers
-//      like any other, and `FactsCompose.withMethods` declares its tools.
+//      like any other, and `FactsComposeOptions.Methods` declares its tools.
 //   2. **Registration refuses by name**, every refusal together, and
 //      registers nothing.
 //   3. **A call is refused by the card's name with its remedy**: a missing,

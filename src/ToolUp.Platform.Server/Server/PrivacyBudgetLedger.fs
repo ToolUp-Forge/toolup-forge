@@ -130,7 +130,7 @@ open ToolUp.Remoting.Json.SystemTextJson
 //
 // Nothing here is reachable unless a composition declares a meter —
 // `PeerOptions.withPrivacyBudget` at the federation tier,
-// `FactsCompose.withDeclassificationBudgets` at the grounding tier.
+// `FactsComposeOptions.DeclassificationBudgets` at the grounding tier.
 // `NoPrivacyBudgetLedger` exists for the composition that wants the seam
 // present and the accounting off; a composition that declares no meter
 // allocates nothing and takes no branch on the dispatch path.

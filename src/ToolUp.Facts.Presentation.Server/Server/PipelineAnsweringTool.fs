@@ -199,7 +199,7 @@ module PipelineAnsweringTool =
         rerunWithUnder None deps scope principal requestJson
 
     /// The pipeline profile the deployment registered
-    /// (`FactsCompose.withPipelineProfile`), if any.
+    /// (`FactsComposeOptions.PipelineProfile`), if any.
     let private profileOf (ctx: HttpContext) : RegisteredPipelineProfile option =
         match ctx.RequestServices with
         | null -> None

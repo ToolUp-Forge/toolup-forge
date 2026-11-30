@@ -143,8 +143,8 @@ open ToolUp.Platform.Compose
 //
 // ── Cost when unused (GP 13) ──
 //
-// Nothing here is reachable unless a composition calls
-// `FactsCompose.withDeclassificationBudgets`. No config registered ⇒ the
+// Nothing here is reachable unless a composition sets
+// `FactsComposeOptions.DeclassificationBudgets`. No config registered ⇒ the
 // gate holds `None`, takes one option match on a path that already
 // matched an option, reads no ledger and allocates nothing — the
 // disclosure verdict, the event count and every audit payload are

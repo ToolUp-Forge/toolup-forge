@@ -30,7 +30,7 @@ open ToolUp.Platform.Compose
 // scope-resolved `IFactStore.Query`, every returned fact passing the
 // Phase 525 disclosure gate at the `FactToolResult` surface. Covered
 // here: the declaration shape (`_facts` reserved source / Both /
-// ServerResident), the one-knob `FactsCompose.withFactStore`
+// ServerResident), the one `FactsCompose.withOptions`
 // registration riding `ServerApp.AITools` (+ the composeAI-shaped
 // registry pickup), allow / deny / unknown-id result + marker shapes,
 // the deny audit row, scope isolation (a cross-scope fact id is denied
@@ -84,7 +84,7 @@ let private registryWith (staleness: StalenessPolicy) (displayFormat: string) : 
     ] []
 
 /// The composed fact tier the way a deployment builds it —
-/// `FactsCompose.withFactStore` under the knob, its service config run
+/// `FactsCompose.withOptions` under the knob, its service config run
 /// over a substrate-seeded collection. Returns (composed app, provider).
 let private composedUnder (knob: FeatureMode) (registry: IMetricRegistry option) : ServerApp * ServiceProvider =
     let app =

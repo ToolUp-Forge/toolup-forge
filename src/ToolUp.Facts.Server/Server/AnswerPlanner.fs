@@ -127,7 +127,7 @@ type AnswerPlanRecordedEvent = {
 }
 
 /// The grounded answer planner surface (Phase 560). Registered in DI by
-/// `FactsCompose.withFactStore` whenever the fact store is composed —
+/// `FactsCompose.withOptions` whenever the fact store is composed —
 /// one compose knob, never several (GP 13).
 type IAnswerPlanner =
     /// Compile `question` into candidate triples (560.B) and resolve each
@@ -148,7 +148,7 @@ type IAnswerPlanner =
 
 /// The default `IAnswerPlanner` over the composed fact tier. Construct
 /// via `AnswerPlanner.create` / `createWithClock`; registered in DI by
-/// `FactsCompose.withFactStore`.
+/// `FactsCompose.withOptions`.
 ///
 /// Phase 986 — the compiler may be chosen per plan (`compilerFor`, from the
 /// plan's resolved storage scope and principal) rather than fixed at

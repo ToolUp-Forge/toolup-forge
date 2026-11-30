@@ -43,7 +43,9 @@ type ModelSpecRef = {
     /// Opaque provider payload — forge stores + hashes it, never inspects.
     Payload: string
     /// Lowercase SHA-256 hex of `Payload` (UTF-8). Part of the composite
-    /// identity; two specs with identical bytes share a hash.
+    /// identity; two specs with identical bytes share a hash. A prefixed
+    /// content address (`sha256:` and 64 lowercase hex) is also a valid
+    /// value, carried in that form, as a pipeline's `Pipeline.hash` is.
     SpecHash: string
     /// The identifier of the minting rule that produced
     /// `SpecHash`, where the submitter named one. **Stored verbatim and

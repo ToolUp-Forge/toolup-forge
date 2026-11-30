@@ -68,7 +68,7 @@ open ToolUp.Platform.Compose
 //      not this write-side fold, is the authoritative one.
 //
 // **Off by default (GP 13), behind a double gate.** A deployment opts in
-// with `FactsCompose.withCoverageNarratives`; without it nothing is
+// with `FactsComposeOptions.CoverageNarratives`; without it nothing is
 // decorated and the composition is byte-for-byte unchanged. Having opted
 // in, the trigger is still inert unless an `INarrativeIngestor` is
 // composed — i.e. unless the deployment has a knowledge base to commit
@@ -78,7 +78,7 @@ open ToolUp.Platform.Compose
 
 /// The coverage-narrative generator, its material-change predicate, and
 /// the `IFactStore` decorator that drives them. Composed by
-/// `FactsCompose.withCoverageNarratives`; consumers normally never call
+/// `FactsComposeOptions.CoverageNarratives`; consumers normally never call
 /// this module directly.
 module CoverageNarrative =
 
@@ -851,7 +851,7 @@ module CoverageNarrative =
 
         /// Commit in exactly the declared scopes, by the scope id each
         /// resolves to. The ordinary opt-in: a deployment names the tenants
-        /// whose coverage it wants summarised, the way `withCoherenceChecks`
+        /// whose coverage it wants summarised, the way `FactsComposeOptions.CoherenceChecks`
         /// names the principals whose scopes it sweeps.
         let forScopes (principal: string) (scopeIds: string list) : CoverageNarrativeOptions =
             let declared = Set.ofList scopeIds

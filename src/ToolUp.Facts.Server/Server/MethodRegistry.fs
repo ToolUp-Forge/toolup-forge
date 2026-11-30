@@ -16,7 +16,7 @@ open ToolUp.Platform
 // prompt fragment and `describe_method` (`MethodProfile`). A card built in
 // code by another component registers exactly as a card read from a package
 // does, under the same refusals. Compose the profile with
-// `FactsCompose.withMethods`.
+// `FactsComposeOptions.Methods`.
 //
 // Registration refuses, each by name and all together, and registers
 // nothing when it refuses:

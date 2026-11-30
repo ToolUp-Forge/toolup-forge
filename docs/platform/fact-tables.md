@@ -69,8 +69,10 @@ ServerApp.empty
         }
 }
 |> ServerApp.addModules [ salesModule ]
-|> FactsCompose.withFactStore
-|> FactsCompose.withFactTableWriter   // binds every table to the default writer
+|> FactsCompose.withOptions {
+    FactsComposeOptions.defaults with
+        FactTableWriter = true   // binds every table to the default writer
+}
 ```
 
 A composition that declares a table, or binds one by name, gets a structural preflight
@@ -84,7 +86,7 @@ A composition that declares a table, or binds one by name, gets a structural pre
 | `fact-table-unknown-subject-level` | error | the hierarchy is not registered, or the level is not one of its levels |
 | `fact-table-unbound-required` | error | a `Required` table is bound to no store; the app refuses to start, naming the table |
 | `fact-table-metric-two-homes` | warning | two tables carry one metric at one level, or a table carries a metric the composition also recomputes fact by fact (`Eager` / `OnQuery` recompute policy) |
-| `fact-table-binding-undeclared` | error | a by-name binding (`ServerApp.bindFactTables`, or `FactsCompose.withDelegateFacts`) names a table no module declares |
+| `fact-table-binding-undeclared` | error | a by-name binding (`ServerApp.bindFactTables`, or `FactsComposeOptions.DelegateFacts`) names a table no module declares |
 
 These rules are a separate family from `CompositionValidator.rules` and are exported as their own
 `ruleManifest`. That keeps the published composition rule manifest, and every composition that
@@ -276,12 +278,14 @@ ServerApp.empty
         }
 }
 |> ServerApp.addModules [ salesModule ]
-|> FactsCompose.withFactStore
-|> FactsCompose.withFactTableWriter          // every other table, as facts
-|> FactsCompose.withDelegateFacts [ "sku-sales" ]
+|> FactsCompose.withOptions {
+    FactsComposeOptions.defaults with
+        FactTableWriter = true          // every other table, as facts
+        DelegateFacts = [ "sku-sales" ]
+}
 ```
 
-`withDelegateFacts` binds each named table to the `delegate-table` destination and decorates the
+`DelegateFacts` binds each named table to the `delegate-table` destination and decorates the
 composed `IFactStore` and `IFactTableWriter`. The module still writes through `IFactTableWriter`
 exactly as above. The fact tools, the answer planner, the disclosure gate and the coverage
 narrative resolve the same `IFactStore` they always did. A composition that names no table is
@@ -451,7 +455,7 @@ pipeline reads is judged by the fact gate exactly as before, and withholding pro
 (`evaluate_pipeline`'s rule): a view over a table the gate withholds answers withheld cells, not values. A pipeline
 must pass both the model check and the gate, and neither admits what the other refuses.
 
-**What the assistant reads.** `FactsCompose.withDatasetModels resolver registry` registers the registry and
+**What the assistant reads.** `FactsComposeOptions.DatasetModels` (`DatasetModelsDeclaration.create resolver registry`) registers the registry and
 `describe_dataset_model`, which answers from each caller's projection of each model (`ModelProjection`): a
 classification is granted at the tool-result door as the deployment's policy resolver grants it, so a table whose every
 metric would be withheld there is not named. The tool serves the outline, the tables with their own descriptions, the
