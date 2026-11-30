@@ -410,24 +410,13 @@ module ForecastDeclaration =
     let private rational = CalculationDeclaration.rational
     let internal int' (n: int64) : Q = BigInteger n, BigInteger.One
 
-    let internal add ((a, b): Q) ((c, d): Q) : Q = a * d + c * b, b * d
-    let internal sub ((a, b): Q) ((c, d): Q) : Q = a * d - c * b, b * d
+    let internal add (x: Q) (y: Q) : Q = CalculationDeclaration.add x y
+    let internal sub (x: Q) (y: Q) : Q = CalculationDeclaration.sub x y
     let internal mul ((a, b): Q) ((c, d): Q) : Q = a * c, b * d
     let internal absQ ((a, b): Q) : Q = BigInteger.Abs a, b
 
     /// `x / y`, with a positive denominator; `None` when `y` is zero.
-    let internal divide ((a, b): Q) ((c, d): Q) : Q option =
-        if c.IsZero then
-            None
-        else
-            let n, m = a * d, b * c
-
-            Some(
-                if m.Sign < 0 then
-                    BigInteger.Negate n, BigInteger.Negate m
-                else
-                    n, m
-            )
+    let internal divide (x: Q) (y: Q) : Q option = CalculationDeclaration.divide x y
 
     let internal sum (qs: Q list) : Q = qs |> List.fold add (int' 0L)
 
