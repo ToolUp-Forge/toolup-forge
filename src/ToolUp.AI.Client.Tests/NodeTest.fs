@@ -62,6 +62,10 @@ type TestItem =
     /// hops later). Assertion failures route through the node:test
     /// done-callback as test failures, not uncaught exceptions.
     | DeferredCase of name: string * delayMs: int * setup: (unit -> (unit -> unit))
+    /// Case that ends when its body calls back: `None` passes, `Some ex`
+    /// fails with `ex`. For a case that waits on a condition rather than
+    /// a fixed delay; the body bounds its own wait.
+    | WhenDoneCase of name: string * body: ((exn option -> unit) -> unit)
     | List of name: string * items: TestItem list
 
 let testCase (name: string) (body: unit -> unit) : TestItem = Case(name, body)
@@ -72,6 +76,10 @@ let testCase (name: string) (body: unit -> unit) : TestItem = Case(name, body)
 /// later.
 let testCaseDeferred (name: string) (delayMs: int) (setup: unit -> (unit -> unit)) : TestItem =
     DeferredCase(name, delayMs, setup)
+
+/// A case that ends when `body` calls its callback: with `None` to pass,
+/// with `Some ex` to fail. `body` owns the bound on how long it waits.
+let testCaseWhenDone (name: string) (body: (exn option -> unit) -> unit) : TestItem = WhenDoneCase(name, body)
 
 let testList (name: string) (items: TestItem list) : TestItem = List(name, items)
 
@@ -93,6 +101,17 @@ let rec private runItem (item: TestItem) : unit =
                             done'.Invoke(box ex))
                     delayMs
                 |> ignore))
+    | WhenDoneCase(name, body) ->
+        nodeTestDoneFn
+            name
+            (System.Action<obj, System.Action<obj>>(fun _t done' ->
+                try
+                    body (fun outcome ->
+                        match outcome with
+                        | None -> done'.Invoke(null)
+                        | Some ex -> done'.Invoke(box ex))
+                with ex ->
+                    done'.Invoke(box ex)))
     | List(name, items) ->
         nodeDescribeFn name (fun () ->
             for i in items do

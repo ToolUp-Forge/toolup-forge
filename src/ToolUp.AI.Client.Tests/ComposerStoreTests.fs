@@ -26,6 +26,7 @@ open ToolUp.AI.Client
 open ToolUp.AI.Client.Tests.NodeTest
 open ToolUp.AI.Client.Tests.StepDriver
 open ToolUp.AI.Client.Tests.RenderScope
+open ToolUp.AI.Client.Tests.MountedTree
 
 [<Import("renderToString", from = "react-dom/server")>]
 let private renderToString (element: ReactElement) : string = jsNative
@@ -561,9 +562,11 @@ type private FactLinkRun = {
 let private buttonWithText (host: obj) (text: string) : obj = jsNative
 
 /// Mount the sources footer for one fact source with the browse module
-/// composed or not, expand it, click the fact link when there is one, and
-/// report what reached the two buses.
-let private mountFactLink (composed: bool) (report: FactLinkRun -> unit) : unit =
+/// composed or not, wait for its toggle and expand it, wait for the expanded
+/// source card (the link, when there is one, renders with it), click the
+/// fact link when there is one, and report what reached the two buses. A
+/// tree that does not reach a state by the deadline reports the error.
+let private mountFactLink (composed: bool) (report: Result<FactLinkRun, string> -> unit) : unit =
     let document = installDom "fact-link"
     let host = document?getElementById "fact-link"
     let before = RegisteredModules.snapshot ()
@@ -588,72 +591,62 @@ let private mountFactLink (composed: bool) (report: FactLinkRun -> unit) : unit 
     root?render (ConversationPanel.MessageSources [ factSource ] "UK elasticity is -1.4")
     |> ignore
 
-    let finish linkShown =
+    let finish outcome =
         stopNavigation ()
         stopEvents ()
         RegisteredModules.publish before
         root?unmount () |> ignore
+        report outcome
 
-        report {
-            LinkShown = linkShown
-            Navigated = List.ofSeq navigated
-            Published = List.ofSeq published
-        }
+    let run linkShown = {
+        LinkShown = linkShown
+        Navigated = List.ofSeq navigated
+        Published = List.ofSeq published
+    }
 
-    JS.setTimeout
-        (fun () ->
-            let toggle = buttonWithText host "Sources ("
+    waitFor host (Says "Sources (") (fun toggled ->
+        match toggled with
+        | Error reason -> finish (Error reason)
+        | Ok() ->
+            (buttonWithText host "Sources (")?click () |> ignore
 
-            if not (isNull toggle) then
-                toggle?click () |> ignore
-
-            JS.setTimeout
-                (fun () ->
+            // The expanded card is the positive state that proves the
+            // render settled, so the link's absence is read after it.
+            waitFor host (Shows "[data-cite-idx]") (fun expanded ->
+                match expanded with
+                | Error reason -> finish (Error reason)
+                | Ok() ->
                     let link = buttonWithText host "Open fact row"
 
                     if isNull link then
-                        finish false
+                        finish (Ok(run false))
                     else
                         link?click () |> ignore
-                        finish true)
-                50
-            |> ignore)
-        50
-    |> ignore
+                        finish (Ok(run true))))
 
 let private factLinkTests =
     testList "931.C - the conversation panel's fact link, mounted" [
 
-        testCaseDeferred "with the fact browse module composed, the link opens the fact's row" 400
-        <| fun () ->
-            let mutable result: FactLinkRun option = None
-            mountFactLink true (fun r -> result <- Some r)
+        testMounted "with the fact browse module composed, the link opens the fact's row" (mountFactLink true)
+        <| fun r ->
+            Expect.isTrue r.LinkShown "the expanded fact source offers the link"
 
-            fun () ->
-                let r = result.Value
-                Expect.isTrue r.LinkShown "the expanded fact source offers the link"
+            Expect.equal
+                r.Published
+                [ VectorKnowledgeTypes.FactBrowseLinks.OpenFactTopic, "fact-931" ]
+                "a click publishes the cited fact on the event bus"
 
-                Expect.equal
-                    r.Published
-                    [ VectorKnowledgeTypes.FactBrowseLinks.OpenFactTopic, "fact-931" ]
-                    "a click publishes the cited fact on the event bus"
+            Expect.equal
+                r.Navigated
+                [
+                    VectorKnowledgeTypes.FactBrowseLinks.sidebarId VectorKnowledgeTypes.FactBrowseLinks.RowsRoute
+                ]
+                "and asks the shell to open the browse module's rows page"
 
-                Expect.equal
-                    r.Navigated
-                    [
-                        VectorKnowledgeTypes.FactBrowseLinks.sidebarId VectorKnowledgeTypes.FactBrowseLinks.RowsRoute
-                    ]
-                    "and asks the shell to open the browse module's rows page"
-
-        testCaseDeferred "without the module, the expanded fact source offers no link" 400
-        <| fun () ->
-            let mutable result: FactLinkRun option = None
-            mountFactLink false (fun r -> result <- Some r)
-
-            fun () ->
-                let r = result.Value
-                Expect.isFalse r.LinkShown "no link to a page the deployment does not have"
-                Expect.equal (r.Navigated, r.Published) ([], []) "and nothing reaches either bus"
+        testMounted "without the module, the expanded fact source offers no link" (mountFactLink false)
+        <| fun r ->
+            Expect.isFalse r.LinkShown "no link to a page the deployment does not have"
+            Expect.equal (r.Navigated, r.Published) ([], []) "and nothing reaches either bus"
     ]
 
 /// Every Phase 931 case.

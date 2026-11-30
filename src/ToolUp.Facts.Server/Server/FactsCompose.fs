@@ -900,8 +900,8 @@ module FactsCompose =
     /// default `IFactRecomputer`, the recompute job handler and the
     /// data-arrival hook that drives fact invalidation when a data-object
     /// version lands. Reactive recomputation stays dormant until a metric
-    /// declares an `Eager` or `OnQuery` recompute policy. Composed once: an app
-    /// that already composes it is returned unchanged.
+    /// declares an `Eager` or `OnQuery` recompute policy. Composed once: an
+    /// app that already composes it is returned unchanged.
     let private composeStore (app: ServerApp) : ServerApp =
         if storeComposed app then
             app

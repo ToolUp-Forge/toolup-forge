@@ -389,4 +389,89 @@ let tests =
                 (Some geographyDescription.Description)
                 "the declaration and its description need not share a module"
         }
+
+        // ─── Definition ids admit upper case ──────────────────────────
+        //
+        // A definition id is case-sensitive and never folded (Fact wire
+        // specification revision 1.3): a host's camelCase metric and subject
+        // ids build the registry, and two ids that differ only in case are
+        // two definitions.
+
+        test "a registry over camelCase metric and subject ids builds" {
+            let r =
+                MetricRegistry.build [ reg "trade" (metric "minOrderValue" None) ] [
+                    sreg "trade" (subject "salesRegion" [ "region"; "storeType" ])
+                ]
+
+            Expect.equal
+                (r.TryGetMetric "minOrderValue" |> Option.map _.Id)
+                (Some "minOrderValue")
+                "the metric, as declared"
+
+            Expect.equal
+                (r.TryGetSubject "salesRegion" |> Option.map _.Id)
+                (Some "salesRegion")
+                "the subject, as declared"
+
+            Expect.isNone (r.TryGetMetric "minordervalue") "a lookup is never case-folded"
+        }
+
+        test "two metric ids that differ only in case are two metrics, not a duplicate" {
+            match
+                MetricRegistry.tryBuild [
+                    reg "trade" (metric "minOrderValue" None)
+                    reg "pricing" (metric "minordervalue" None)
+                ] []
+            with
+            | Ok r ->
+                Expect.equal
+                    (r.Metrics |> List.map _.Id |> List.sort)
+                    [ "minOrderValue"; "minordervalue" ]
+                    "both registered"
+            | Error message -> failtestf "refused: %s" message
+        }
+
+        test "a fact over camelCase ids writes, and its id is the pinned digest" {
+            let utc (y, mo, d, h) =
+                DateTime(y, mo, d, h, 0, 0, DateTimeKind.Utc)
+
+            let fact: Fact = {
+                FactId = ""
+                Subject = {
+                    Hierarchy = "salesRegion"
+                    Path = [ "north"; "storeA" ]
+                }
+                Metric = MetricRef "minOrderValue"
+                Value = ToolUp.Platform.Tests.KernelFixtures.scalar 12.50m
+                Period =
+                    ToolUp.Platform.Tests.KernelFixtures.period
+                        (utc (2026, 4, 1, 0))
+                        (utc (2026, 7, 1, 0))
+                        (Some "Q2-2026")
+                AsOf = ToolUp.Platform.Tests.KernelFixtures.instant (utc (2026, 7, 2, 6))
+                Method =
+                    Computed("rollup", "2", "sha256:ffaf48da5032d34dffdd6cbd98f6190bfb534d309c233e434cfbf0c0b4314d51")
+                Evidence = {
+                    ResultRef = None
+                    InputHashes = [
+                        "sha256:1a682bcc89e6417f401d90a50051940f24f2d52cd06efd117ec522a9bbf0adaa"
+                        "sha256:24784b6201704fe16bf715429e781c2c6b0b8dfe138f68d3bd976eec0e72ad0c"
+                        "run:2026-07-02"
+                    ]
+                    TriggerRef = None
+                }
+                Confidence = None
+                Supersedes = None
+                Disclosure = Disclosure.Surfaceable
+            }
+
+            // The specification's own vector for this fact
+            // (identity/computed-camel-case-ids) carries this id.
+            let id = Fact.computeFor fact
+            Expect.equal id "21f2a17abe91b743aa9aa5f415df201517344c52bdfbbe0f233e7680b56d58ea" "the pinned Fact id"
+
+            match FactWire.writeFact { fact with FactId = id } with
+            | Ok _ -> ()
+            | Error refusal -> failtestf "the kernel refuses to write it: %s" (Refusal.describe refusal)
+        }
     ]

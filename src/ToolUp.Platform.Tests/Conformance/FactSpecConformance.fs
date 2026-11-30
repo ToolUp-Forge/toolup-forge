@@ -38,10 +38,10 @@ open ToolUp.Platform.Tests.Support
 /// moving the pin is a deliberate re-certification.
 [<RequireQualifiedAccess>]
 module Pin =
-    let commit = "9d2347f4c2dbab831781f8c0f47fb9cd1a9fc75e"
+    let commit = "1d29ce13e18f0b54a5de5a67bbe8badcc60fd976"
 
     let manifestDigest =
-        "928abaf19a32ae2d1f0987fc8af4137c3dabbaaa0cf9e3ccfc35236d99569616"
+        "1ae6a085e314fa3128ab1dca321fc06c86c5fd80fbfee6d515c5d1c1268220ad"
 
     let specification = "fact-wire"
     let wireVersion = 1
