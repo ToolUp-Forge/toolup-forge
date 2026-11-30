@@ -294,12 +294,12 @@ module CalculationDeclaration =
         let signed = if bits[3] < 0 then BigInteger.Negate mantissa else mantissa
         signed, BigInteger.Pow(BigInteger 10, scale)
 
-    let private add (a: BigInteger, b: BigInteger) (c: BigInteger, d: BigInteger) = a * d + c * b, b * d
+    let internal add (a: BigInteger, b: BigInteger) (c: BigInteger, d: BigInteger) = a * d + c * b, b * d
 
-    let private sub (a: BigInteger, b: BigInteger) (c: BigInteger, d: BigInteger) = a * d - c * b, b * d
+    let internal sub (a: BigInteger, b: BigInteger) (c: BigInteger, d: BigInteger) = a * d - c * b, b * d
 
     /// `x / y`, or `None` when `y` is zero.
-    let private divide (a: BigInteger, b: BigInteger) (c: BigInteger, d: BigInteger) =
+    let internal divide (a: BigInteger, b: BigInteger) (c: BigInteger, d: BigInteger) =
         if c.IsZero then
             None
         else
