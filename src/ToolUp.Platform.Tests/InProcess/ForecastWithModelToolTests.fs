@@ -1,0 +1,661 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) Andrew J. Willshire / ToolUp Analytics Ltd (UK)
+
+module ToolUp.Platform.Tests.InProcess.ForecastWithModelToolTests
+
+open System
+open System.Text.Json
+open Expecto
+open Fuaran.Compute
+open ToolUp.Remoting.Json.SystemTextJson
+open ToolUp.Platform
+open ToolUp.Platform.Grounding
+open ToolUp.Platform.Narrative
+open ToolUp.Platform.Secrets
+open ToolUp.Platform.VectorKnowledgeTypes
+open ToolUp.ArtefactSigning
+open Fuaran.Facts
+open ToolUp.Facts
+open ToolUp.Platform.Tests
+open ToolUp.Platform.Tests.Contracts.InMemoryBlobStorage
+open ToolUp.Platform.Infra
+open ToolUp.Platform.Infra.DataObjectStore
+open ToolUp.Platform.Jobs
+open ToolUp.Platform.Audit
+open ToolUp.Platform.Compose
+open ToolUp.Platform.Testing
+
+// ─── Forecasts from an approved, Compute-native model ───────────────────
+//
+// A model of demand against planned spend, fitted by the Compute fit
+// provider on a hand-built vintage, approved and promoted onto the line
+// `demand`. The planned spend for the periods ahead is held as facts, which
+// are the model's input. Everything runs on one test clock, so a promotion,
+// the inputs and the gate can happen in order.
+
+let private lineName = "demand"
+let private t0 = DateTime(2026, 2, 1, 0, 0, 0, DateTimeKind.Utc)
+
+let private acme: SubjectRef = {
+    Hierarchy = "brand"
+    Path = [ "acme" ]
+}
+
+let private entry: ModelForecastLine = {
+    Line = lineName
+    Metric = "units"
+    Period = ForecastPeriod.Month
+    MaximumHorizon = 3
+    Inputs = [ "spend" ]
+    Label = "Forecast"
+    Rounding = {
+        Places = 1
+        Mode = CalculationRoundingMode.HalfEven
+    }
+    Format = CalculationFormat.Number
+}
+
+type private World = {
+    Store: IFactStore
+    Disclosure: IFactDisclosureGate
+    Issuer: IGroundingCertificateIssuer
+    Scope: ResolvedScope
+    Clock: DateTime ref
+    Registry: IModelRegistry
+    Lines: IModelLineStore
+    Artifacts: IDataObjectStore
+    Datasets: IDatasetStore
+    Fits: ModelFitProviderRegistry
+    Audit: TestAuditLog
+}
+
+let private world () : World =
+    let clock = ref t0
+    let events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
+
+    let store =
+        BlobFactStore(InMemoryBlobStorage(), events, None, (fun () -> clock.Value)) :> IFactStore
+
+    let lineage = LineageStore.EventStoreLineageStore(events) :> ILineageStore
+
+    let graph =
+        ProvenanceGraph.createWithFacts lineage (FactStoreEvidenceSource.create store)
+
+    let disclosure = FactDisclosureGate.create store events
+    let secrets = Fakes.TestSecretStore() :> ISecretStore
+
+    let signer =
+        DefaultArtefactSigner.createSystem secrets (NoOpAuditLog() :> IAuditLog) "grounding-model-fcst" Ed25519
+
+    let dataObjects = DataObjectStore(InMemoryBlobStorage()) :> IDataObjectStore
+    let datasets = BlobDatasetStore.create dataObjects
+    let audit = TestAuditLog()
+    let provider = ComputeFitModelProvider(datasets, dataObjects)
+
+    {
+        Store = store
+        Disclosure = disclosure
+        Issuer = GroundingCertificate.createIssuer graph store disclosure events (Some signer)
+        Scope = TestScope.resolved ("team-" + Guid.NewGuid().ToString "N")
+        Clock = clock
+        Registry = BlobModelRegistry.create dataObjects audit
+        Lines = InMemoryModelLineStore() :> IModelLineStore
+        Artifacts = dataObjects
+        Datasets = datasets
+        Fits = ModelFitProviderRegistry [ provider :> IModelFitProvider ]
+        Audit = audit
+    }
+
+let private now (w: World) () = DateTimeOffset(w.Clock.Value)
+
+let private deps (w: World) : ModelForecastDeps = {
+    Registry = w.Registry
+    Lines = w.Lines
+    Artifacts = w.Artifacts
+    Audit = w.Audit
+    Budget = None
+    Now = now w
+}
+
+let private lineDeps (w: World) : ModelLineDeps = {
+    Registry = w.Registry
+    Lines = w.Lines
+    Audit = w.Audit
+    Now = now w
+}
+
+let private bound (w: World) (allow: ModelForecastLine list) : BoundModelForecasts = { Allow = allow; Deps = deps w }
+
+let private ok =
+    function
+    | Ok v -> v
+    | Error e -> failtestf "expected Ok; got %A" e
+
+let private column name dtype role : DatasetColumn = {
+    Name = name
+    DType = dtype
+    Nullable = false
+    Role = role
+}
+
+let private schema: DatasetSchema = {
+    Columns = [
+        column "subject" DatasetDType.Categorical DatasetColumnRole.PanelUnit
+        column "period_from" DatasetDType.Timestamp DatasetColumnRole.PanelPeriod
+        column "period_to" DatasetDType.Timestamp DatasetColumnRole.Plain
+        column "spend" DatasetDType.Decimal DatasetColumnRole.Plain
+        column "units" DatasetDType.Float DatasetColumnRole.Target
+    ]
+}
+
+let private month (m: int) =
+    DateTimeOffset(2025, 1, 1, 0, 0, 0, TimeSpan.Zero).AddMonths(m - 1)
+
+/// `units = 5 + 3·spend`, with a residual alternating in sign.
+let private rows (slope: float) : DatasetRow list = [
+    for m in 1..8 ->
+        {
+            Cells = [
+                DatasetValue.Categorical "north"
+                DatasetValue.Timestamp(month m)
+                DatasetValue.Timestamp(month (m + 1))
+                DatasetValue.Decimal(DatasetDecimal.tryParse (string m) |> Option.get)
+                DatasetValue.Float(5.0 + slope * float m + (if m % 2 = 0 then 0.5 else -0.5))
+            ]
+        }
+]
+
+let private pipeline: Transform list = [ Fit(FitSpec.ols "units" [ "spend", Col "spend" ]) ]
+
+/// An artifact fitted on a vintage of `rows slope`, registered and approved;
+/// `provider` re-keys it as another provider's.
+let private approvedArtifact (w: World) (slope: float) (provider: string option) = async {
+    match! w.Datasets.Create(w.Scope.ScopeId, "demand-slice", schema, rows slope, "u1", Map.empty, Versioned) with
+    | Error e -> return failtestf "vintage failed: %s" (DatasetError.describe e)
+    | Ok version ->
+        let vintage: DatasetVersionRef = {
+            ScopeId = version.ScopeId
+            DatasetId = version.DatasetId
+            Version = version.Version
+        }
+
+        let request =
+            ok (ComputeFitModelProvider.request vintage pipeline [] SubmitterClass.Human)
+
+        let! outcome = ModelFitEnvelope.runFit w.Fits w.Audit request
+        let outcome = ok outcome
+
+        let outcome =
+            match provider with
+            | None -> outcome
+            | Some id ->
+                let k = outcome.CompositeKey
+
+                {
+                    outcome with
+                        CompositeKey = FitCompositeKey.compute k.SpecHash k.DatasetVersion k.Seed id "1.0"
+                }
+
+        let! artifact = w.Registry.Register(w.Scope.ScopeId, outcome, "owner-1", Map.empty, "")
+        let artifact = ok artifact
+
+        let! approved =
+            w.Registry.TransitionStatus(
+                w.Scope.ScopeId,
+                artifact.CompositeKey.Hash,
+                ModelArtifactStatus.Approved,
+                Owner,
+                UserId "owner-1"
+            )
+
+        return ok approved
+}
+
+let private promote (w: World) (line: string) (artifact: ModelArtifact) = async {
+    let! promoted =
+        ModelLines.promote (lineDeps w) w.Scope.ScopeId ModelTransitionAuthority.full {
+            Line = line
+            ArtifactKey = artifact.CompositeKey.Hash
+            Author = ModelTransitionAuthor.LocalUser(UserId "owner-1", Owner)
+            Reason = None
+        }
+
+    ok promoted |> ignore
+}
+
+let private monthPeriod (label: string) : TemporalExtent =
+    let index =
+        ForecastPeriodIndex.tryParse ForecastPeriod.Month label
+        |> Option.defaultWith (fun () -> failtestf "'%s' is not a month" label)
+
+    KernelFixtures.period
+        (ForecastPeriodIndex.start ForecastPeriod.Month index)
+        (ForecastPeriodIndex.start ForecastPeriod.Month (index + 1L))
+        (Some label)
+
+/// The planned spend for `label`.
+let private spend (w: World) (label: string) (value: decimal) (disclosure: Disclosure) : Fact =
+    let draft: FactDraft = {
+        Subject = acme
+        Metric = MetricRef "spend"
+        Value = KernelFixtures.scalar value
+        Period = monthPeriod label
+        Method = HumanAsserted "planner"
+        Evidence = {
+            ResultRef = None
+            InputHashes = []
+            TriggerRef = None
+        }
+        Confidence = None
+        Disclosure = disclosure
+    }
+
+    match w.Store.Assert(w.Scope, draft) |> Async.RunSynchronously with
+    | Ok fact -> fact
+    | Error e -> failtestf "assert failed: %s" (FactStoreError.describe e)
+
+let private series: ForecastSeries = { Metric = "units"; Subject = acme }
+
+/// A line `demand` naming an approved artifact, promoted at t0, and the
+/// planned spend for 2026-03 and 2026-04 asserted a day later.
+let private seeded () =
+    let w = world ()
+    let artifact = approvedArtifact w 3.0 None |> Async.RunSynchronously
+    promote w lineName artifact |> Async.RunSynchronously
+    w.Clock.Value <- t0.AddDays 1.0
+    let inputs = [ spend w "2026-03" 10m Surfaceable; spend w "2026-04" 12m Surfaceable ]
+    w, artifact, inputs
+
+let private compute (w: World) (allow: ModelForecastLine list) (line: string) (horizon: int) =
+    ModelForecasts.compute (bound w allow) w.Store w.Disclosure w.Scope "analyst" line series "2026-02" horizon
+    |> Async.RunSynchronously
+
+let private refusalOf result =
+    match result with
+    | Error refusal -> refusal
+    | Ok(record: ModelForecastRecord) -> failtestf "must be refused, got %s" record.Record.Reference
+
+let private rederive (w: World) (allow: ModelForecastLine list) (surface: FactEgressSurface) (reference: string) =
+    ModelForecasts.rederive
+        (bound w allow)
+        w.Store
+        w.Disclosure
+        w.Scope
+        "reader"
+        surface
+        (reference.Substring(DeclaredForecast.ReferenceKind.Length + 1))
+    |> Async.RunSynchronously
+
+let private gateOver (w: World) (allow: ModelForecastLine list) =
+    FactNarrativeGroundingGate(
+        w.Store,
+        w.Disclosure,
+        None,
+        [],
+        w.Issuer,
+        NarrativeGrounding.defaultPolicy,
+        NarrativeCalculations.empty,
+        NarrativeForecasts.empty,
+        Some(bound w allow)
+    )
+    :> INarrativeGroundingGate
+
+let private stating (value: string) (reference: string) : NarrativeDocument = {
+    Title = "Demand outlook"
+    Subtitle = None
+    Sections = [
+        {
+            Id = "summary"
+            Heading = "Next month"
+            Subheading = None
+            Elements = [
+                NarrativeElement.Paragraph [
+                    InlineSpan.Text "Demand is expected to rise: "
+                    InlineSpan.Metric("forecast", value, Some reference)
+                    InlineSpan.Text "."
+                ]
+            ]
+        }
+    ]
+    Provenance = None
+    Lang = None
+    CanonicalUrl = None
+}
+
+let private checkAt (w: World) (gate: INarrativeGroundingGate) (surface: FactEgressSurface) document =
+    gate.Check(w.Scope, "reader", surface, document) |> Async.RunSynchronously
+
+let private reasonsOf (verdict: NarrativeGroundingVerdict) : GroundingOffenceReason list =
+    match verdict with
+    | Ungrounded offences -> offences |> List.map _.Reason
+    | other -> failtestf "must be ungrounded, got %A" other
+
+let toolTests =
+    testList "the forecast_with_model tool" [
+
+        testCase "an empty allowlist offers no tool: default deny"
+        <| fun () ->
+            let declared: ModelForecastsDeclaration = {
+                Allow = []
+                Deps = fun _ -> failtest "an empty allowlist builds no substrate"
+            }
+
+            Expect.isEmpty (ModelForecasts.tools declared) "no tool is offered"
+
+            Expect.equal
+                (ModelForecasts.tools { declared with Allow = [ entry ] }
+                 |> List.map (fst >> _.Name))
+                [ ModelForecasts.ToolName ]
+                "an allowed line offers the tool"
+
+        testCase "the tool is read-and-compute, and the plain forecast tool is too"
+        <| fun () ->
+            let classes =
+                ToolEffectDeclaration.classes (ModelForecasts.definition [ entry ]).Effects
+
+            Expect.equal
+                classes
+                (set [ ToolEffectClass.ReadFacts; ToolEffectClass.ComputeFacts ])
+                "forecast_with_model reads facts and computes"
+
+        testCase "an approved, allowlisted Compute-native artifact forecasts from its inputs"
+        <| fun () ->
+            let w, artifact, inputs = seeded ()
+            let record = compute w [ entry ] lineName 2 |> ok
+
+            Expect.equal record.Line lineName "the line it took"
+            Expect.equal record.Artifact artifact.CompositeKey "the artifact the line names"
+            Expect.equal record.Record.Inputs (inputs |> List.map _.FactId) "its inputs, in period order"
+            Expect.equal record.Record.AsOf (inputs |> List.map _.AsOf |> List.max) "the latest input's as-of"
+
+            Expect.stringStarts
+                record.Record.Reference
+                (sprintf "fcst:%s@1/units~brand~acme/2026-02..2026-02/2/" lineName)
+                "a line's reference names the line and its promotion"
+
+            let points = record.Record.Points |> List.map (fun p -> p.Period, p.Display)
+            Expect.equal (points |> List.map fst) [ "2026-03"; "2026-04" ] "one point per period ahead"
+            Expect.floatClose { absolute = 1.0; relative = 0.0 } (float (snd points[0])) 35.0 "about 5 + 3 × 10"
+            Expect.floatClose { absolute = 1.0; relative = 0.0 } (float (snd points[1])) 41.0 "about 5 + 3 × 12"
+
+            Expect.stringContains record.Record.Points[0].Rendering "Forecast for 2026-03:" "its label and period"
+            Expect.stringContains record.Record.Points[0].Rendering "fit sigma" "its uncertainty"
+            Expect.isNone record.Record.Points[0].Interval "a model-backed forecast states no interval"
+
+        testCase "each refusal fires by name"
+        <| fun () ->
+            let w, _, _ = seeded ()
+
+            Expect.equal
+                (compute w [ entry ] "other" 1 |> refusalOf)
+                (ModelForecastRefusal.NotAllowlisted("other", [ lineName ]))
+                "a line the allowlist does not name"
+
+            Expect.equal
+                (compute w [ entry ] lineName 4 |> refusalOf)
+                (ModelForecastRefusal.HorizonOverCap(lineName, 4, 3))
+                "a horizon over the line's cap"
+
+            Expect.equal
+                (compute w [ entry ] lineName 3 |> refusalOf)
+                (ModelForecastRefusal.InputMissing("spend", "2026-05"))
+                "an input with no fact for a period ahead"
+
+            let unpromoted = { entry with Line = "empty" }
+
+            Expect.equal
+                (compute w [ unpromoted ] "empty" 1 |> refusalOf)
+                (ModelForecastRefusal.LineRefused(ModelLineRefusal.UnknownLine "empty"))
+                "a line nothing was ever promoted onto"
+
+            Expect.stringContains
+                (ModelForecastRefusal.describe (ModelForecastRefusal.NotAllowlisted("other", [ lineName ])))
+                "model line 'other' is not allowlisted"
+                "the wording names the line"
+
+        testCase "an input the caller may not see is refused, naming the fact and never its value"
+        <| fun () ->
+            let w = world ()
+            let artifact = approvedArtifact w 3.0 None |> Async.RunSynchronously
+            promote w lineName artifact |> Async.RunSynchronously
+            let hidden = spend w "2026-03" 10m Internal
+
+            match compute w [ entry ] lineName 1 |> refusalOf with
+            | ModelForecastRefusal.InputWithheld("spend", id, _) as refusal ->
+                Expect.equal id hidden.FactId "the withheld fact"
+
+                Expect.isFalse
+                    ((ModelForecastRefusal.describe refusal).Contains "10")
+                    "the wording never states the value"
+            | other -> failtestf "must be withheld, got %A" other
+
+        testCase "a vacant line, and a line whose artifact was retired outside it, are refused by name"
+        <| fun () ->
+            let w, artifact, _ = seeded ()
+
+            w.Registry.TransitionStatus(
+                w.Scope.ScopeId,
+                artifact.CompositeKey.Hash,
+                ModelArtifactStatus.Retired,
+                Owner,
+                UserId "owner-1"
+            )
+            |> Async.RunSynchronously
+            |> ok
+            |> ignore
+
+            Expect.equal
+                (compute w [ entry ] lineName 1 |> refusalOf)
+                (ModelForecastRefusal.VacantLine(
+                    lineName,
+                    ModelLineVacancy.RetiredOutsideLine artifact.CompositeKey.Hash
+                ))
+                "retired outside the line"
+
+            let w, artifact, _ = seeded ()
+
+            ModelLines.retire (lineDeps w) w.Scope.ScopeId ModelTransitionAuthority.full {
+                Line = lineName
+                Author = ModelTransitionAuthor.LocalUser(UserId "owner-1", Owner)
+                Reason = None
+            }
+            |> Async.RunSynchronously
+            |> ok
+            |> ignore
+
+            match compute w [ entry ] lineName 1 |> refusalOf with
+            | ModelForecastRefusal.VacantLine(line, ModelLineVacancy.Vacated key) as refusal ->
+                Expect.equal (line, key) (lineName, artifact.CompositeKey.Hash) "vacated through the line"
+                Expect.stringContains (ModelForecastRefusal.describe refusal) "is vacant" "said so"
+            | other -> failtestf "must be vacant, got %A" other
+
+        testCase "an external provider's artifact is refused even when approved and allowlisted"
+        <| fun () ->
+            let w, _, _ = seeded ()
+
+            let external =
+                approvedArtifact w 3.0 (Some "vendor.kernel") |> Async.RunSynchronously
+
+            Expect.equal external.Status ModelArtifactStatus.Approved "approved"
+            promote w "vendor" external |> Async.RunSynchronously
+            let allowed = { entry with Line = "vendor" }
+
+            Expect.equal
+                (compute w [ allowed ] "vendor" 1 |> refusalOf)
+                (ModelForecastRefusal.ExternalProvider(external.CompositeKey.Hash, "vendor.kernel"))
+                "only a Compute-native artifact forecasts"
+    ]
+
+let gateTests =
+    testList "the gate re-scores a model-backed forecast" [
+
+        testCase "the gate's re-score equals the tool's bytes, and a stated point is admitted"
+        <| fun () ->
+            let w, _, _ = seeded ()
+            let tool = compute w [ entry ] lineName 2 |> ok
+
+            match rederive w [ entry ] FactToolResult tool.Record.Reference with
+            | ModelForecastHolds again ->
+                Expect.equal again.Record.Address tool.Record.Address "the same content address"
+                Expect.equal again.Record.Points tool.Record.Points "the same points, byte for byte"
+                Expect.equal again.Artifact tool.Artifact "the same artifact"
+            | other -> failtestf "must hold, got %A" other
+
+            let gate = gateOver w [ entry ]
+            let point = tool.Record.Points[0]
+
+            match checkAt w gate FactToolResult (stating point.Rendering tool.Record.Reference) with
+            | Grounded _ -> ()
+            | other -> failtestf "must be grounded, got %A" other
+
+        testCase "a misquoted value is refused"
+        <| fun () ->
+            let w, _, _ = seeded ()
+            let tool = compute w [ entry ] lineName 1 |> ok
+            let gate = gateOver w [ entry ]
+
+            match
+                checkAt
+                    w
+                    gate
+                    FactToolResult
+                    (stating "Forecast for 2026-03: 99.0 (fit sigma 0.5)" tool.Record.Reference)
+                |> reasonsOf
+            with
+            | [ MisstatedValue(reference, _, _) ] -> Expect.equal reference tool.Record.Reference "the reference"
+            | other -> failtestf "must be misstated, got %A" other
+
+        testCase "a published report refuses a model-backed forecast: it states no interval"
+        <| fun () ->
+            let w, _, _ = seeded ()
+            let tool = compute w [ entry ] lineName 1 |> ok
+            let gate = gateOver w [ entry ]
+
+            Expect.equal
+                (checkAt w gate FactNarrativePublication (stating tool.Record.Points[0].Rendering tool.Record.Reference)
+                 |> reasonsOf)
+                [ IncompleteForecast(tool.Record.Reference, [ "interval" ]) ]
+                "chat and internal only"
+
+        testCase "a retired artifact, and a line taken off the allowlist, are refused"
+        <| fun () ->
+            let w, artifact, _ = seeded ()
+            let tool = compute w [ entry ] lineName 1 |> ok
+
+            Expect.equal
+                (rederive w [] FactToolResult tool.Record.Reference)
+                (ModelForecastRefused(ModelForecastRefusal.NotAllowlisted(lineName, [])))
+                "the allowlist moved"
+
+            w.Registry.TransitionStatus(
+                w.Scope.ScopeId,
+                artifact.CompositeKey.Hash,
+                ModelArtifactStatus.Retired,
+                Owner,
+                UserId "owner-1"
+            )
+            |> Async.RunSynchronously
+            |> ok
+            |> ignore
+
+            match rederive w [ entry ] FactToolResult tool.Record.Reference with
+            | ModelForecastRefused(ModelForecastRefusal.VacantLine(_, ModelLineVacancy.RetiredOutsideLine key)) ->
+                Expect.equal key artifact.CompositeKey.Hash "the retired artifact"
+            | other -> failtestf "must be refused, got %A" other
+
+            let gate = gateOver w [ entry ]
+
+            match checkAt w gate FactToolResult (stating tool.Record.Points[0].Rendering tool.Record.Reference) with
+            | Grounded _ -> failtest "a retired model's forecast is never admitted"
+            | _ -> ()
+
+        testCase "a forecast from an artifact the line has since moved off is superseded, naming the line's current one"
+        <| fun () ->
+            let w, _, _ = seeded ()
+            let tool = compute w [ entry ] lineName 1 |> ok
+            w.Clock.Value <- t0.AddDays 2.0
+            let next = approvedArtifact w 4.0 None |> Async.RunSynchronously
+            promote w lineName next |> Async.RunSynchronously
+            let now = compute w [ entry ] lineName 1 |> ok
+
+            Expect.equal now.Artifact next.CompositeKey "the line names the next artifact"
+
+            Expect.equal
+                (rederive w [ entry ] FactToolResult tool.Record.Reference)
+                (ModelForecastMoved(Some now.Record.Reference))
+                "valid as known at its as-of, superseded now"
+
+        testCase "the certificate names the line, the artifact's composite key and the as-of"
+        <| fun () ->
+            let w, artifact, inputs = seeded ()
+            let tool = compute w [ entry ] lineName 1 |> ok
+            let gate = gateOver w [ entry ]
+            let document = stating tool.Record.Points[0].Rendering tool.Record.Reference
+
+            let citations =
+                match checkAt w gate FactToolResult document with
+                | Grounded citations -> citations
+                | other -> failtestf "must pass first, got %A" other
+
+            let instructed = gate :?> IInstructedNarrativeGroundingGate
+
+            match
+                instructed.CertifyWith(
+                    w.Scope,
+                    "reader",
+                    FactToolResult,
+                    "narrative-model-fcst",
+                    document,
+                    GroundingCheckOptions.none,
+                    citations
+                )
+                |> Async.RunSynchronously
+            with
+            | Error reason -> failtestf "the certificate must issue: %s" reason
+            | Ok issued ->
+                Expect.contains issued.CitedFactIds inputs[0].FactId "the chain reaches the input"
+
+                let sealedCert =
+                    JsonSerializer.Deserialize<GroundingCertificate>(issued.CertificateJson, PlatformJson.options)
+
+                let admission =
+                    match sealedCert.Body.Admissions with
+                    | Some [ admission ] -> admission
+                    | other -> failtestf "one admission must be sealed, got %A" other
+
+                Expect.equal admission.Kind DeclaredForecast.AdmissionKind "Kind=forecast"
+
+                let attribute name =
+                    CertificateAdmission.attribute name admission |> Option.defaultValue []
+
+                let k = artifact.CompositeKey
+
+                Expect.equal (attribute CertificateAdmission.LineAttribute) [ lineName ] "the line"
+
+                Expect.equal
+                    (attribute CertificateAdmission.ArtifactAttribute)
+                    [
+                        k.Hash
+                        k.SpecHash
+                        k.DatasetVersion
+                        string k.Seed
+                        k.ProviderId
+                        k.ProviderVersion
+                    ]
+                    "the artifact's composite key"
+
+                Expect.equal
+                    (attribute CertificateAdmission.AsOfAttribute)
+                    [ Instant.toWire tool.Record.AsOf ]
+                    "the as-of"
+
+                Expect.equal (attribute CertificateAdmission.MethodAttribute) [ "modelLine" ] "its method"
+                Expect.equal (attribute CertificateAdmission.InputsAttribute) [ inputs[0].FactId ] "its inputs"
+
+                Expect.equal
+                    (attribute CertificateAdmission.FitSigmaAttribute)
+                    [ ForecastDeclaration.fixedText tool.Record.Declaration tool.Record.Error ]
+                    "its fit sigma"
+    ]
+
+let tests = testList "Forecast with model" [ toolTests; gateTests ]

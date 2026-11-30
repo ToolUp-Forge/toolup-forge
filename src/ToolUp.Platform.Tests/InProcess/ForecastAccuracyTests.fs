@@ -236,7 +236,11 @@ let optInTests =
             let tool = forecastTool app
 
             Expect.isFalse (tool.Parameters |> List.exists (fun p -> p.Name = ForecastFacts.AssertArgument)) "no assert"
-            Expect.equal tool.Effects ToolEffectDeclaration.readFacts "a read only"
+
+            Expect.equal
+                tool.Effects
+                (ToolEffectDeclaration.declare [ ReadFacts; ComputeFacts ])
+                "a read and a computation only"
 
             let f = fixture ()
             history f |> ignore
@@ -269,8 +273,8 @@ let optInTests =
 
             Expect.equal
                 tool.Effects
-                (ToolEffectDeclaration.declare [ ReadFacts; WriteState FactEvents.SourceModule ])
-                "the write is declared"
+                (ToolEffectDeclaration.declare [ ReadFacts; ComputeFacts; WriteState FactEvents.SourceModule ])
+                "the write is declared beside the read and the computation"
         }
 
         test "on without forecasts is refused, naming the field" {

@@ -166,6 +166,15 @@
              a fcst reference through. After the calculations (it reuses their
              rounding and formats), before the gate. -->
         <Compile Include="Server\NarrativeForecasts.fs" />
+        <!-- A Compute fit as a governed model artifact: the in-process fit,
+             score and evaluation provider over the pinned kernel. Before the
+             model-backed forecasts, which score through it. -->
+        <Compile Include="Server\ComputeFitModelProvider.fs" />
+        <!-- forecast_with_model: a forecast from an allowlisted model line's
+             approved Compute-native artifact, and the re-score the gate
+             resolves a model-backed fcst reference through. After the
+             forecasts (it states its forecast as one), before the gate. -->
+        <Compile Include="Server\ForecastWithModelTool.fs" />
         <!-- The narrative grounding gate: every number in a model-written
              narrative must be a current, disclosable Fact reference stating
              its value. After the certificate files (it certifies a published
@@ -180,9 +189,6 @@
              check the profile reads; then the assistant's tool over it. -->
         <Compile Include="Server\DatasetModelRegistry.fs" />
         <Compile Include="Server\DatasetModelTools.fs" />
-        <!-- A Compute fit as a governed model artifact: the in-process fit,
-             score and evaluation provider over the pinned kernel. -->
-        <Compile Include="Server\ComputeFitModelProvider.fs" />
         <!-- A model line refreshed by declared rules: the quality battery over
              a fact-slice vintage, the refit, the shadow comparison and the
              promotion onto the line. After the vintages, before the options

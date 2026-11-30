@@ -675,20 +675,24 @@ module FactsCompose =
             // narrative) when it is not. Declared reference kinds are every
             // `ICitableReferenceKind` the deployment registered, and a
             // `calc:` reference is derived again, and a `fcst:` reference fitted
-            // again, against the calculations and forecasts the options
-            // registered (none, no kind).
+            // or scored again, against the calculations, forecasts and model
+            // lines the options registered (none, no kind).
             .AddSingleton<INarrativeGroundingGate>(
                 Func<IServiceProvider, INarrativeGroundingGate>(fun sp ->
-                    FactNarrativeGroundingGate.createWithDeclarations
-                        (tryService<NarrativeCalculations> sp
-                         |> Option.defaultValue NarrativeCalculations.empty)
-                        (tryService<NarrativeForecasts> sp
-                         |> Option.defaultValue NarrativeForecasts.empty)
-                        (sp.GetRequiredService<IFactStore>())
-                        (sp.GetRequiredService<IFactDisclosureGate>())
-                        (tryService<Grounding.IMetricRegistry> sp)
-                        (sp.GetServices<ICitableReferenceKind>() |> List.ofSeq)
-                        (sp.GetRequiredService<IGroundingCertificateIssuer>()))
+                    FactNarrativeGroundingGate(
+                        sp.GetRequiredService<IFactStore>(),
+                        sp.GetRequiredService<IFactDisclosureGate>(),
+                        tryService<Grounding.IMetricRegistry> sp,
+                        sp.GetServices<ICitableReferenceKind>() |> List.ofSeq,
+                        sp.GetRequiredService<IGroundingCertificateIssuer>(),
+                        NarrativeGrounding.defaultPolicy,
+                        tryService<NarrativeCalculations> sp
+                        |> Option.defaultValue NarrativeCalculations.empty,
+                        tryService<NarrativeForecasts> sp
+                        |> Option.defaultValue NarrativeForecasts.empty,
+                        tryService<ModelForecastsDeclaration> sp |> Option.map (ModelForecasts.bind sp)
+                    )
+                    :> INarrativeGroundingGate)
             )
 
     // ─── Phase 623 — activate reactive recomputation ──────────────────
@@ -1018,6 +1022,21 @@ module FactsCompose =
                 "NarrativeForecasts"
                 "narrative forecasts are already registered; declare them all in one NarrativeForecasts value"
                 forecasts
+
+    /// The model lines the assistant may forecast with: the
+    /// `forecast_with_model` tool beside the fact tools, and the grounding gate
+    /// scoring every model-backed `fcst:` reference again. An empty allowlist
+    /// changes nothing.
+    let private applyModelForecasts (declared: ModelForecastsDeclaration) (app: ServerApp) =
+        if declared.Allow.IsEmpty then
+            app
+        else
+            app
+            |> declareTools (ModelForecasts.tools declared)
+            |> registerOnce
+                "ModelForecasts"
+                "model forecasts are already registered; allow every line in one ModelForecasts value"
+                declared
 
     /// The registered methods: one tool per card and `describe_method`, and the
     /// profile whose fragment (`MethodProfile.Fragment`) the system prompt serves.
@@ -2000,6 +2019,7 @@ module FactsCompose =
                     else
                         applyFactSliceVintages options.ModelLineRefresh options.FactSliceVintages)
                 |> applyIf options.ModelLineRefresh applyModelLineRefresh
+                |> applyIf options.ModelForecasts applyModelForecasts
                 |> applyIf options.PipelineProfile applyPipelineProfile
                 |> declareTools options.SpecTools
                 |> applyIf options.Methods applyMethods

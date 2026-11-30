@@ -101,6 +101,10 @@ type ForecastMethod =
     /// The trend and the declared event flags, fitted by `Fit`. Needs
     /// calendar features and at least one event.
     | LinearTrendWithEvents
+    /// The artifact a model line names, scored with `Predict` over its stored
+    /// coefficients by `forecast_with_model`. Never declared: a deployment
+    /// allowlists the line on `FactsComposeOptions.ModelForecasts`.
+    | ModelLine
 
 module ForecastMethod =
     /// The method's wire name.
@@ -109,11 +113,13 @@ module ForecastMethod =
         | ForecastMethod.LinearTrend -> "linearTrend"
         | ForecastMethod.LinearTrendSeasonal -> "linearTrendSeasonal"
         | ForecastMethod.LinearTrendWithEvents -> "linearTrendWithEvents"
+        | ForecastMethod.ModelLine -> "modelLine"
 
     /// Is the method fitted by `Fit` over the calendar features?
     let isFitted (method: ForecastMethod) : bool =
         match method with
-        | ForecastMethod.LinearTrend -> false
+        | ForecastMethod.LinearTrend
+        | ForecastMethod.ModelLine -> false
         | ForecastMethod.LinearTrendSeasonal
         | ForecastMethod.LinearTrendWithEvents -> true
 
@@ -625,7 +631,9 @@ module ForecastDeclaration =
         | ForecastErrorMeasure.Mae -> "MAE"
         | ForecastErrorMeasure.Mape -> "MAPE"
 
-    /// `backtest <measure> <error>`, as every point states it.
+    /// `backtest <measure> <error>`, as every point states it; a model line's
+    /// forecast, which has no backtest, states its fit's residual standard
+    /// error instead: `fit sigma <error>`.
     let accuracy (declaration: ForecastDeclaration) (error: decimal) : string =
         let shown =
             match declaration.ErrorMeasure with
@@ -634,7 +642,9 @@ module ForecastDeclaration =
             | ForecastErrorMeasure.Mape ->
                 CalculationDeclaration.renderIn declaration.Rounding.Places CalculationFormat.Percent error
 
-        sprintf "backtest %s %s" (measureName declaration) shown
+        match declaration.Method with
+        | ForecastMethod.ModelLine -> sprintf "fit sigma %s" shown
+        | _ -> sprintf "backtest %s %s" (measureName declaration) shown
 
     /// An interval's coverage as a rendering states it: `80%`.
     let levelText (level: decimal) : string =
@@ -676,8 +686,11 @@ module ForecastDeclaration =
                 None
         | _ -> None
 
-    /// The content address: lowercase-hex SHA-256 over the canonical tuple.
-    let address
+    /// The content address over the canonical tuple and `extra`, lines a model
+    /// line's forecast adds (the artifact it was scored with); none for a
+    /// declared forecast, whose address is unchanged by them.
+    let internal addressWith
+        (extra: string list)
         (declaration: ForecastDeclaration)
         (series: ForecastSeries)
         (range: string)
@@ -711,15 +724,28 @@ module ForecastDeclaration =
                              fixedText declaration lower + ".." + fixedText declaration upper)
                          |> String.concat ",")
                 | _ -> ()
+                yield! extra
             ]
 
         SHA256.HashData(Encoding.UTF8.GetBytes canonical)
         |> Convert.ToHexString
         |> _.ToLowerInvariant()
 
-    /// The record of `result`, computed over `inputs` (period index, Fact id,
-    /// in period order) as known at `asOf`.
-    let record
+    /// The content address: lowercase-hex SHA-256 over the canonical tuple.
+    let address
+        (declaration: ForecastDeclaration)
+        (series: ForecastSeries)
+        (range: string)
+        (horizon: int)
+        (asOf: Instant)
+        (inputs: string list)
+        (result: ForecastResult)
+        : string =
+        addressWith [] declaration series range horizon asOf inputs result
+
+    /// The record of `result` under the address `addressWith extra` names.
+    let internal recordWith
+        (extra: string list)
         (declaration: ForecastDeclaration)
         (series: ForecastSeries)
         (first: int64)
@@ -777,7 +803,7 @@ module ForecastDeclaration =
         then
             Error(ResultOutOfRange declaration.Name)
         else
-            let address = address declaration series range horizon asOf inputs result
+            let address = addressWith extra declaration series range horizon asOf inputs result
 
             Ok {
                 Declaration = declaration
@@ -804,6 +830,21 @@ module ForecastDeclaration =
                         asOf.Ticks
                         address
             }
+
+    /// The record of `result`, computed over `inputs` (period index, Fact id,
+    /// in period order) as known at `asOf`.
+    let record
+        (declaration: ForecastDeclaration)
+        (series: ForecastSeries)
+        (first: int64)
+        (last: int64)
+        (horizon: int)
+        (asOf: Instant)
+        (inputs: string list)
+        (history: (int64 * decimal) list)
+        (result: ForecastResult)
+        : Result<ForecastRecord, ForecastRefusal> =
+        recordWith [] declaration series first last horizon asOf inputs history result
 
     /// A reference's parts — declaration name, version, series, range,
     /// horizon, as-of ticks, address — from the id after `fcst:`. `None`
@@ -1544,6 +1585,13 @@ module NarrativeForecasts =
             if declaration.Version < 1 then
                 yield sprintf "forecast '%s' has version %d; a version is 1 or more" name declaration.Version
 
+            if declaration.Method = ForecastMethod.ModelLine then
+                yield
+                    sprintf
+                        "forecast '%s' cannot be declared %s; allowlist a model line on FactsComposeOptions.ModelForecasts"
+                        name
+                        methodName
+
             if
                 List.isEmpty declaration.Metrics
                 || declaration.Metrics |> List.exists String.IsNullOrWhiteSpace
@@ -1906,6 +1954,9 @@ module NarrativeForecasts =
         (declaration: ForecastDeclaration)
         : int64 -> (int64 * decimal) list -> int64 list -> Result<ForecastResult, ForecastRefusal> =
         match declaration.Method, forecasts.Calendar with
+        // `declare` refuses a model line: `forecast_with_model` scores it.
+        | ForecastMethod.ModelLine, _ ->
+            fun _ _ _ -> Error(EvaluationFailed(declaration.Name, "a model line is scored by forecast_with_model"))
         | ForecastMethod.LinearTrend, _ when gate -> fun _ -> ForecastDeclaration.evaluate declaration
         | ForecastMethod.LinearTrend, _ -> fun _ -> ForecastCompute.evaluate declaration
         | _, Some calendar -> ForecastFit.evaluate calendar declaration
@@ -2131,7 +2182,7 @@ module NarrativeForecasts =
         Surface = Both
         IsLiveInterface = false
         ResultBudget = DefaultResultBudget
-        Effects = ToolEffectDeclaration.readFacts
+        Effects = ToolEffectDeclaration.declare [ ReadFacts; ComputeFacts ]
     }
 
     /// The arguments the `forecast` tool takes.

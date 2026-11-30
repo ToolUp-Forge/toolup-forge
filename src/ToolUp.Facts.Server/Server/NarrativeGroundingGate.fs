@@ -1225,7 +1225,8 @@ type FactNarrativeGroundingGate
         issuer: IGroundingCertificateIssuer,
         policy: GroundingPolicy,
         calculations: NarrativeCalculations,
-        forecasts: NarrativeForecasts
+        forecasts: NarrativeForecasts,
+        models: BoundModelForecasts option
     ) =
 
     let kindsByName = kinds |> List.map (fun k -> k.Kind, k) |> Map.ofList
@@ -1235,10 +1236,22 @@ type FactNarrativeGroundingGate
         not (NarrativeCalculations.isEmpty calculations)
         && fst (NarrativeGrounding.referenceKind reference) = AuthorisedCalculation.ReferenceKind
 
-    /// Is `reference` a declared forecast this gate fits itself?
+    /// The model lines the gate scores again, when any are allowed.
+    let offered = models |> Option.filter (fun m -> not (List.isEmpty m.Allow))
+
+    /// Is `reference` a forecast this gate fits or scores itself?
     let isForecast (reference: string) =
-        not (NarrativeForecasts.isEmpty forecasts)
+        (not (NarrativeForecasts.isEmpty forecasts) || offered.IsSome)
         && fst (NarrativeGrounding.referenceKind reference) = DeclaredForecast.ReferenceKind
+
+    /// Is the forecast `reference` a model line's rather than a declared
+    /// forecast's? Any name no declaration holds is read as a line, so a
+    /// line taken off the allowlist is refused as such.
+    let isModelForecast (reference: string) =
+        offered.IsSome
+        && match ForecastDeclaration.parseReference (snd (NarrativeGrounding.referenceKind reference)) with
+           | Some(name, _, _, _, _, _, _, _) -> (NarrativeForecasts.tryFind name forecasts).IsNone
+           | None -> false
 
     let currentOf (fact: Fact) : GroundingResolution =
         let metric = registry |> Option.bind (fun r -> r.TryGetMetric fact.Metric.Value)
@@ -1340,6 +1353,29 @@ type FactNarrativeGroundingGate
         | ForecastRefused _ -> return reference, GroundingUnresolved, None
     }
 
+    /// A model-backed `fcst:` reference, scored again from its line and its
+    /// inputs at `surface`, and its record when it holds.
+    let resolveModelForecast
+        (scope: ResolvedScope)
+        (principal: string)
+        (surface: FactEgressSurface)
+        (reference: string)
+        =
+        async {
+            match offered with
+            | None -> return reference, GroundingUnresolved, None
+            | Some models ->
+                let _, id = NarrativeGrounding.referenceKind reference
+                let! check = ModelForecasts.rederive models store disclosure scope principal surface id
+
+                match check with
+                | ModelForecastHolds record ->
+                    return reference, GroundingForecast(NarrativeForecasts.statement surface record.Record), Some record
+                | ModelForecastMoved successor -> return reference, GroundingSuperseded successor, None
+                | ModelForecastWithheld policyRef -> return reference, GroundingWithheld policyRef, None
+                | ModelForecastRefused _ -> return reference, GroundingUnresolved, None
+        }
+
     /// How every reference `document` cites resolves in `scope` for
     /// `principal` at `surface`, the subject of each current Fact, and the
     /// record of each authorised calculation and declared forecast that holds.
@@ -1358,6 +1394,7 @@ type FactNarrativeGroundingGate
 
             let calculated, declared = declared |> List.partition isCalculation
             let forecast, declared = declared |> List.partition isForecast
+            let modelled, forecast = forecast |> List.partition isModelForecast
 
             let! facts, subjects = resolveFacts scope principal surface factIds
 
@@ -1376,6 +1413,11 @@ type FactNarrativeGroundingGate
                 |> List.map (resolveForecast scope principal surface)
                 |> Async.Sequential
 
+            let! scored =
+                modelled
+                |> List.map (resolveModelForecast scope principal surface)
+                |> Async.Sequential
+
             let resolutions =
                 Map.fold
                     (fun acc k v -> Map.add k v acc)
@@ -1384,6 +1426,7 @@ type FactNarrativeGroundingGate
                             others
                             derived |> Array.map (fun (r, g, _) -> r, g)
                             fitted |> Array.map (fun (r, g, _) -> r, g)
+                            scored |> Array.map (fun (r, g, _) -> r, g)
                         ]
                     ))
                     facts
@@ -1398,10 +1441,15 @@ type FactNarrativeGroundingGate
                 |> Array.choose (fun (r, _, record) -> record |> Option.map (fun record -> r, record))
                 |> Map.ofArray
 
+            let modelRecords =
+                scored
+                |> Array.choose (fun (r, _, record) -> record |> Option.map (fun record -> r, record))
+                |> Map.ofArray
+
             let resolve reference =
                 resolutions.TryFind reference |> Option.defaultValue GroundingUnresolved
 
-            return resolve, subjects.TryFind, records, forecastRecords
+            return resolve, subjects.TryFind, records, forecastRecords, modelRecords
         }
 
     let checkWith
@@ -1412,7 +1460,7 @@ type FactNarrativeGroundingGate
         (options: GroundingCheckOptions)
         =
         async {
-            let! resolve, subjectOf, _, _ = resolving scope principal surface document
+            let! resolve, subjectOf, _, _, _ = resolving scope principal surface document
             return NarrativeGrounding.checkWith policy resolve subjectOf options document
         }
 
@@ -1438,7 +1486,8 @@ type FactNarrativeGroundingGate
     /// data from the narrative at the root.
     static member CertificateDepth = 8
 
-    /// The gate with no authorised calculation and no declared forecast.
+    /// The gate with no authorised calculation, no declared forecast and no
+    /// model line.
     new(store, disclosure, registry, kinds, issuer, policy) =
         FactNarrativeGroundingGate(
             store,
@@ -1448,10 +1497,11 @@ type FactNarrativeGroundingGate
             issuer,
             policy,
             NarrativeCalculations.empty,
-            NarrativeForecasts.empty
+            NarrativeForecasts.empty,
+            None
         )
 
-    /// The gate with no declared forecast.
+    /// The gate with no declared forecast and no model line.
     new(store, disclosure, registry, kinds, issuer, policy, calculations) =
         FactNarrativeGroundingGate(
             store,
@@ -1461,8 +1511,13 @@ type FactNarrativeGroundingGate
             issuer,
             policy,
             calculations,
-            NarrativeForecasts.empty
+            NarrativeForecasts.empty,
+            None
         )
+
+    /// The gate with no model line.
+    new(store, disclosure, registry, kinds, issuer, policy, calculations, forecasts) =
+        FactNarrativeGroundingGate(store, disclosure, registry, kinds, issuer, policy, calculations, forecasts, None)
 
     interface IInstructedNarrativeGroundingGate with
         member _.CheckWith(scope, principal, surface, document, options) =
@@ -1474,7 +1529,7 @@ type FactNarrativeGroundingGate
         // caller's record of the verdict, and a disagreement is refused
         // rather than sealed either way.
         member _.CertifyWith(scope, principal, surface, narrativeId, document, options, citations) = async {
-            let! resolve, subjectOf, records, forecastRecords = resolving scope principal surface document
+            let! resolve, subjectOf, records, forecastRecords, modelRecords = resolving scope principal surface document
 
             match NarrativeGrounding.admissionsWith policy resolve subjectOf options document with
             | Error offences ->
@@ -1488,7 +1543,8 @@ type FactNarrativeGroundingGate
             | Ok admissions ->
                 // A calculation the gate derived is sealed with its operator,
                 // inputs, rounding, format and result; a forecast it fitted,
-                // with its method, inputs, as-of, horizon, points and backtest.
+                // with its method, inputs, as-of, horizon, points and backtest;
+                // a model-backed one, with its line, artifact and as-of.
                 let admissions =
                     admissions
                     |> List.map (fun admission ->
@@ -1497,6 +1553,10 @@ type FactNarrativeGroundingGate
                             NarrativeCalculations.admission admission.Location record
                         | _, Some record when admission.Kind = DeclaredForecast.ReferenceKind ->
                             NarrativeForecasts.admission admission.Location record
+                        | _ when admission.Kind = DeclaredForecast.ReferenceKind ->
+                            match modelRecords.TryFind admission.Reference with
+                            | Some record -> ModelForecasts.admission admission.Location record
+                            | None -> admission
                         | _ -> admission)
 
                 let found = admissions |> List.map _.Reference |> set

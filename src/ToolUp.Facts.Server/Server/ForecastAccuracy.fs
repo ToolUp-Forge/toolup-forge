@@ -248,7 +248,7 @@ module ForecastFacts =
                             Default = None
                         }
                     ]
-                Effects = ToolEffectDeclaration.declare [ ReadFacts; WriteState FactEvents.SourceModule ]
+                Effects = ToolEffectDeclaration.declare [ ReadFacts; ComputeFacts; WriteState FactEvents.SourceModule ]
         }
 
     let private accepted = NarrativeForecasts.arguments.Add AssertArgument

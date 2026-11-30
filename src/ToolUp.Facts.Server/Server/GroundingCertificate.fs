@@ -172,6 +172,21 @@ module CertificateAdmission =
     [<Literal>]
     let BacktestAttribute = "backtest"
 
+    /// The model line a model-backed forecast was scored through.
+    [<Literal>]
+    let LineAttribute = "line"
+
+    /// The artifact a model-backed forecast was scored with, by its composite
+    /// key: its hash, then the spec hash, the training vintage, the seed, the
+    /// provider and the provider's version.
+    [<Literal>]
+    let ArtifactAttribute = "artifact"
+
+    /// A model-backed forecast's stated uncertainty: its fit's residual
+    /// standard error, at the declared places.
+    [<Literal>]
+    let FitSigmaAttribute = "fitSigma"
+
     let private ofDeclared
         (kind: string)
         (location: string)

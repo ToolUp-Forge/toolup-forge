@@ -721,6 +721,7 @@ let private registeredTests =
         FactSliceVintageTests.tests
         ComputeFitModelProviderTests.tests
         ModelLineRefreshTests.tests
+        ForecastWithModelToolTests.tests
         LanguageProfileTests.tests
         IdentitySeamCensusTests.tests
         JobApiHandlerNamespaceTests.tests

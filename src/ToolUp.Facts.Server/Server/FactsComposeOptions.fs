@@ -222,6 +222,12 @@ type FactsComposeOptions = {
     /// `FactSliceVintages` binding in the same record materialises. `None`
     /// refreshes nothing.
     ModelLineRefresh: ModelLineRefreshDeclaration option
+    /// The model lines the assistant may forecast with: the
+    /// `forecast_with_model` tool beside the fact tools, and every model-backed
+    /// `fcst:` reference scored again at the grounding gate. Only an approved
+    /// Compute-native artifact forecasts. `None`, or an empty allowlist,
+    /// offers no tool (default deny).
+    ModelForecasts: ModelForecastsDeclaration option
     /// The pipeline profile `evaluate_pipeline` reads every pipeline against.
     PipelineProfile: RegisteredPipelineProfile option
     /// "Spec in, Facts out" tools (`FactsComposeOptions.specTool`), declared
@@ -269,6 +275,7 @@ module FactsComposeOptions =
         FactSliceVintages = []
         ForecastFacts = false
         ModelLineRefresh = None
+        ModelForecasts = None
         PipelineProfile = None
         SpecTools = []
         Methods = None
@@ -287,6 +294,9 @@ module FactsComposeOptions =
         match options.NarrativeForecasts with
         | Some forecasts when not (NarrativeForecasts.isEmpty forecasts) ->
             "NarrativeForecasts", DeclaredForecast.ToolName
+        | _ -> ()
+        match options.ModelForecasts with
+        | Some declared when not declared.Allow.IsEmpty -> "ModelForecasts", ModelForecasts.ToolName
         | _ -> ()
         for definition, _ in options.SpecTools do
             "SpecTools", definition.Name
@@ -373,6 +383,27 @@ module FactsComposeOptions =
                 | [] -> ()
             | None -> ()
 
+            match options.ModelForecasts with
+            | Some declared ->
+                match ModelForecasts.malformed declared.Allow with
+                | problem :: _ -> CompositionRefusal.InvalidDeclaration(field "ModelForecasts", problem)
+                | [] ->
+                    // A `fcst:` reference names a declaration or a line by the
+                    // same segment, so no line may share a declaration's name.
+                    let declaredNames =
+                        options.NarrativeForecasts
+                        |> Option.map (fun f -> f.Declarations |> List.map _.Name |> set)
+                        |> Option.defaultValue Set.empty
+
+                    match declared.Allow |> List.tryFind (fun e -> declaredNames.Contains e.Line) with
+                    | Some entry ->
+                        CompositionRefusal.InvalidDeclaration(
+                            field "ModelForecasts",
+                            sprintf "model line '%s' shares its name with a declared forecast" entry.Line
+                        )
+                    | None -> ()
+            | None -> ()
+
             for owner, name in duplicateTools do
                 CompositionRefusal.InvalidDeclaration(field owner, sprintf "a tool named '%s' is already declared" name)
         ]
@@ -380,7 +411,7 @@ module FactsComposeOptions =
     /// The refusals of `options` taken as a whole, composed onto an app that
     /// composes no table writer and declares no tool: a delivery or tolerance
     /// trigger with no table writer, forecast facts with no forecasts, a
-    /// malformed trigger, visibility declaration or refresh policy, and a tool
-    /// declared twice.
+    /// malformed trigger, visibility declaration, refresh policy or model-line
+    /// allowlist, and a tool declared twice.
     /// Empty when the options compose.
     let refusals (options: FactsComposeOptions) : CompositionRefusal list = refusalsOver false Set.empty options
