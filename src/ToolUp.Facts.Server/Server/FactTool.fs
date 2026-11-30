@@ -186,15 +186,12 @@ module FactTool =
         | Some id -> id
         | _ -> "anonymous"
 
-    /// The registered `HttpContext` executor for the fact tool `name`.
-    /// Resolves the fact store, the disclosure gate and the optional metric
-    /// registry from DI — registered by the same `FactsCompose.withOptions`
-    /// knob that declares the tool, so a composed deployment always finds
-    /// them — and hands them to `query` with the request's scope and caller.
-    /// Without a store or a gate the answer is the tool's named refusal.
-    let define
+    /// The executor over the request's services: `query` is handed the
+    /// context and the one service `extra` reads from the same container.
+    let private defineOver
         (name: string)
-        (query: FactToolContext -> string -> Async<string>)
+        (extra: IServiceProvider -> 'Extra)
+        (query: FactToolContext -> 'Extra -> string -> Async<string>)
         : HttpContext -> string -> Async<string> =
         fun ctx argsJson ->
             let services = ctx.RequestServices
@@ -212,6 +209,7 @@ module FactTool =
                         Scope = StorageScopeResolver.ScopeResolution.forRequest ctx
                         UserId = UserId(userIdOf ctx)
                     }
+                    (extra services)
                     argsJson
             | _ -> async {
                 return
@@ -219,3 +217,24 @@ module FactTool =
                         error = $"The fact store is not composed in this deployment — `{name}` is unavailable."
                     |}
               }
+
+    /// The registered `HttpContext` executor for the fact tool `name`.
+    /// Resolves the fact store, the disclosure gate and the optional metric
+    /// registry from DI — registered by the same `FactsCompose.withOptions`
+    /// knob that declares the tool, so a composed deployment always finds
+    /// them — and hands them to `query` with the request's scope and caller.
+    /// Without a store or a gate the answer is the tool's named refusal.
+    let define
+        (name: string)
+        (query: FactToolContext -> string -> Async<string>)
+        : HttpContext -> string -> Async<string> =
+        fun ctx argsJson -> defineOver name ignore (fun c () args -> query c args) ctx argsJson
+
+    /// `define` for a tool that also reads one service the same knob
+    /// registered, handed to `query` as a value (`None` where it is not
+    /// registered).
+    let defineWithService<'Service>
+        (name: string)
+        (query: FactToolContext -> 'Service option -> string -> Async<string>)
+        : HttpContext -> string -> Async<string> =
+        fun ctx argsJson -> defineOver name ServiceComposition.tryService<'Service> query ctx argsJson

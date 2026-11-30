@@ -658,4 +658,59 @@ let gateTests =
                     "its fit sigma"
     ]
 
-let tests = testList "Forecast with model" [ toolTests; gateTests ]
+let composeTests =
+    testList "the allowlist on FactsComposeOptions" [
+
+        testCase "no allowlist, or an empty one, declares no tool: default deny"
+        <| fun () ->
+            let declared (allow: ModelForecastLine list) : ModelForecastsDeclaration = {
+                Allow = allow
+                Deps = fun _ -> failtest "the substrate is built only when the gate or the tool is resolved"
+            }
+
+            let toolsOf (models: ModelForecastsDeclaration option) =
+                ServerApp.empty
+                |> FactsCompose.withOptions {
+                    FactsComposeOptions.defaults with
+                        EnableStore = true
+                        ModelForecasts = models
+                }
+                |> _.AITools
+                |> List.map (fst >> _.Name)
+
+            Expect.isFalse (toolsOf None |> List.contains ModelForecasts.ToolName) "absent: no tool"
+            Expect.isFalse (toolsOf (Some(declared [])) |> List.contains ModelForecasts.ToolName) "empty: no tool"
+
+            Expect.isTrue
+                (toolsOf (Some(declared [ entry ])) |> List.contains ModelForecasts.ToolName)
+                "an allowed line: the tool"
+
+        testCase "a malformed allowlist is refused, naming the field"
+        <| fun () ->
+            let refusalsOf (allow: ModelForecastLine list) =
+                FactsComposeOptions.refusals {
+                    FactsComposeOptions.defaults with
+                        ModelForecasts =
+                            Some {
+                                Allow = allow
+                                Deps = fun _ -> failtest "not built"
+                            }
+                }
+
+            for allow in
+                [
+                    [ entry; entry ]
+                    [ { entry with Line = "a:b" } ]
+                    [ { entry with Inputs = [ "subject" ] } ]
+                ] do
+                Expect.exists
+                    (refusalsOf allow)
+                    (function
+                    | CompositionRefusal.InvalidDeclaration("FactsComposeOptions.ModelForecasts", _) -> true
+                    | _ -> false)
+                    "named by its field"
+
+            Expect.isEmpty (refusalsOf [ entry ]) "a well-formed allowlist composes"
+    ]
+
+let tests = testList "Forecast with model" [ toolTests; gateTests; composeTests ]

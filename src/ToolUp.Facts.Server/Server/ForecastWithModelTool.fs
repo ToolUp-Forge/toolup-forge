@@ -1005,7 +1005,8 @@ module ModelForecasts =
         }
 
     /// The `forecast_with_model` tool, or none when the allowlist is empty
-    /// (default deny). Its substrate is built from the request's container.
+    /// (default deny). It reads the allowlist with its substrate as the
+    /// `BoundModelForecasts` the same knob registers.
     let tools
         (declared: ModelForecastsDeclaration)
         : (AIToolDefinition * (HttpContext -> string -> Async<string>)) list =
@@ -1014,11 +1015,13 @@ module ModelForecasts =
         else
             [
                 definition declared.Allow,
-                fun ctx argsJson ->
-                    FactTool.define
-                        ToolName
-                        (fun c args ->
-                            executeWith (bind ctx.RequestServices declared) c.Store c.Gate c.Scope c.UserId.Value args)
-                        ctx
-                        argsJson
+                FactTool.defineWithService<BoundModelForecasts> ToolName (fun c models args ->
+                    match models with
+                    | Some models -> executeWith models c.Store c.Gate c.Scope c.UserId.Value args
+                    | None -> async {
+                        return
+                            FactTool.serialize {|
+                                error = $"No model line is composed in this deployment — `{ToolName}` is unavailable."
+                            |}
+                      })
             ]

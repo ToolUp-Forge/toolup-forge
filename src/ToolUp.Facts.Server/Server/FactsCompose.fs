@@ -690,7 +690,7 @@ module FactsCompose =
                         |> Option.defaultValue NarrativeCalculations.empty,
                         tryService<NarrativeForecasts> sp
                         |> Option.defaultValue NarrativeForecasts.empty,
-                        tryService<ModelForecastsDeclaration> sp |> Option.map (ModelForecasts.bind sp)
+                        tryService<BoundModelForecasts> sp
                     )
                     :> INarrativeGroundingGate)
             )
@@ -1025,7 +1025,8 @@ module FactsCompose =
 
     /// The model lines the assistant may forecast with: the
     /// `forecast_with_model` tool beside the fact tools, and the grounding gate
-    /// scoring every model-backed `fcst:` reference again. An empty allowlist
+    /// scoring every model-backed `fcst:` reference again, both over the one
+    /// `BoundModelForecasts` its substrate is built into. An empty allowlist
     /// changes nothing.
     let private applyModelForecasts (declared: ModelForecastsDeclaration) (app: ServerApp) =
         if declared.Allow.IsEmpty then
@@ -1037,6 +1038,10 @@ module FactsCompose =
                 "ModelForecasts"
                 "model forecasts are already registered; allow every line in one ModelForecasts value"
                 declared
+            |> contribute (fun services ->
+                services.AddSingleton<BoundModelForecasts>(
+                    Func<IServiceProvider, BoundModelForecasts>(fun sp -> ModelForecasts.bind sp declared)
+                ))
 
     /// The registered methods: one tool per card and `describe_method`, and the
     /// profile whose fragment (`MethodProfile.Fragment`) the system prompt serves.
