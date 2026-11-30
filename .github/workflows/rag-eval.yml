@@ -73,6 +73,12 @@ jobs:
         with:
           global-json-file: global.json
 
+      # The local feed at ../../local-nuget-feed is named by nuget.config for
+      # dev-machine iteration; the runner has no such folder. An empty dir
+      # lets NuGet enumerate it (0 packages) and proceed, as in checks.yml.
+      - name: Create empty local-feed dir (CI workaround)
+        run: mkdir -p ../../local-nuget-feed
+
       # `--baseline` is project-relative: `dotnet run --project` runs with
       # cwd = src/ToolUp.RAG.Evaluation/ (see the NOTE in the header).
       - name: Run RAG eval harness (5% Recall@5 / nDCG@10 regression gate)
@@ -101,6 +107,12 @@ jobs:
         uses: actions/setup-dotnet@v5
         with:
           global-json-file: global.json
+
+      # The local feed at ../../local-nuget-feed is named by nuget.config for
+      # dev-machine iteration; the runner has no such folder. An empty dir
+      # lets NuGet enumerate it (0 packages) and proceed, as in checks.yml.
+      - name: Create empty local-feed dir (CI workaround)
+        run: mkdir -p ../../local-nuget-feed
 
       # Workspace-relative path on both sides: actions/cache resolves it
       # against the workspace, and the env var reaches the .NET process as
