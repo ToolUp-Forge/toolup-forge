@@ -413,15 +413,38 @@ let private browseEntry: RegisteredModules.ModuleEntry = {
     PageRoutes = []
 }
 
+/// How often a mounted case looks at the tree, and how long it waits for
+/// the tree to reach the state it is about before it fails.
+[<Literal>]
+let private PollMs = 10
+
+[<Literal>]
+let private MountDeadlineMs = 20000
+
+/// When the tree has reached the state a mounted case is about.
+type private Ready =
+    /// The selector matches an element: the element a click goes to, or
+    /// the element the case reads.
+    | Shows of selector: string
+    /// The host's text contains the phrase.
+    | Says of phrase: string
+
+let private isReady (host: obj) (ready: Ready) =
+    match ready with
+    | Shows selector -> not (isNull (query host selector))
+    | Says phrase -> (textOf host).Contains phrase
+
 /// Mount the element `element` builds (after the module list is published,
 /// since the furniture reads it as the element is built) with the fact
-/// browse module composed or not, click the
-/// element `clickSelector` names (if any) once it has rendered, and report.
+/// browse module composed or not, wait until the tree is `ready`, click the
+/// element `clickSelector` names (if any), and report. A tree that is not
+/// ready by the deadline reports the error, with the text it did render.
 let private mount
     (composed: bool)
     (element: unit -> ReactElement)
+    (ready: Ready)
     (clickSelector: string option)
-    (report: MountRun -> unit)
+    (report: Result<MountRun, string> -> unit)
     =
     let document = installDom "mounted-1130"
     let host = document?getElementById "mounted-1130"
@@ -437,30 +460,47 @@ let private mount
     let root = createRoot host
     root?render (element ()) |> ignore
 
-    JS.setTimeout
-        (fun () ->
-            match clickSelector with
-            | Some selector ->
-                let target = query host selector
+    let finish outcome =
+        stopNavigation ()
+        stopEvents ()
+        RegisteredModules.publish before
+        root?unmount () |> ignore
+        report outcome
 
-                if not (isNull target) then
-                    target?click () |> ignore
+    let rec poll waited =
+        if isReady host ready then
+            match clickSelector with
+            | Some selector -> (query host selector)?click () |> ignore
             | None -> ()
 
-            let run = {
-                Text = textOf host
-                Svg = not (isNull (query host "svg"))
-                Navigated = List.ofSeq navigated
-                Published = List.ofSeq published
-            }
+            finish (
+                Ok {
+                    Text = textOf host
+                    Svg = not (isNull (query host "svg"))
+                    Navigated = List.ofSeq navigated
+                    Published = List.ofSeq published
+                }
+            )
+        elif waited >= MountDeadlineMs then
+            finish (Error(sprintf "the tree was not ready (%A) after %d ms; it read: %s" ready waited (textOf host)))
+        else
+            JS.setTimeout (fun () -> poll (waited + PollMs)) PollMs |> ignore
 
-            stopNavigation ()
-            stopEvents ()
-            RegisteredModules.publish before
-            root?unmount () |> ignore
-            report run)
-        80
-    |> ignore
+    poll 0
+
+/// A mounted case: `run` mounts and hands its report to the callback; the
+/// case ends when the report arrives, and `check` asserts on it.
+let private testMounted (name: string) (run: (Result<MountRun, string> -> unit) -> unit) (check: MountRun -> unit) =
+    testCaseWhenDone name (fun finished ->
+        run (fun outcome ->
+            match outcome with
+            | Error reason -> finished (Some(exn reason))
+            | Ok r ->
+                try
+                    check r
+                    finished None
+                with ex ->
+                    finished (Some ex)))
 
 let private drawnTrend () =
     resolveNow (fakeResolver [ revenue ]) trendStored
@@ -468,82 +508,81 @@ let private drawnTrend () =
 let private mountedTests =
     testList "mounted" [
 
-        testCaseDeferred "the registered resolver draws the block the component mounts" 300
-        <| fun () ->
-            let mutable result = None
-            AIClientConfig.registerBlockSeriesResolver (fakeResolver [ revenue ])
-            mount false (fun () -> BlockRender.Block trendStored) None (fun r -> result <- Some r)
+        testMounted
+            "the registered resolver draws the block the component mounts"
+            (fun report ->
+                AIClientConfig.registerBlockSeriesResolver (fakeResolver [ revenue ])
 
-            fun () ->
-                BlockRender.setResolver None
-                let r = result.Value
+                mount false (fun () -> BlockRender.Block trendStored) (Shows "svg") None (fun outcome ->
+                    BlockRender.setResolver None
+                    report outcome))
+            (fun r ->
                 Expect.isTrue r.Svg "the re-read chart is drawn"
-                Expect.isFalse (r.Text.Contains "Reading the facts") "the read has answered"
+                Expect.isFalse (r.Text.Contains "Reading the facts") "the read has answered")
 
-        testCaseDeferred "with no resolver registered the component renders the no-reader placeholder" 300
-        <| fun () ->
-            let mutable result = None
-            BlockRender.setResolver None
-            mount false (fun () -> BlockRender.Block trendStored) None (fun r -> result <- Some r)
+        testMounted
+            "with no resolver registered the component renders the no-reader placeholder"
+            (fun report ->
+                BlockRender.setResolver None
 
-            fun () ->
-                let r = result.Value
+                mount false (fun () -> BlockRender.Block trendStored) (Says "no fact reader is composed") None report)
+            (fun r ->
                 Expect.isTrue (r.Text.Contains "no fact reader is composed") "the placeholder"
-                Expect.isFalse r.Svg "nothing drawn"
+                Expect.isFalse r.Svg "nothing drawn")
 
-        testCaseDeferred "a citation opens its fact through the fact browse opener" 300
-        <| fun () ->
-            let mutable result = None
+        testMounted
+            "a citation opens its fact through the fact browse opener"
+            (fun report ->
+                let citation = sprintf "button[data-fact=\"%s\"]" (id "north" 1)
 
-            mount
-                true
-                (fun () -> BlockRender.view trendStored (drawnTrend ()))
-                (Some(sprintf "button[data-fact=\"%s\"]" (id "north" 1)))
-                (fun r -> result <- Some r)
-
-            fun () ->
-                let r = result.Value
+                mount
+                    true
+                    (fun () -> BlockRender.view trendStored (drawnTrend ()))
+                    (Shows citation)
+                    (Some citation)
+                    report)
+            (fun r ->
                 Expect.equal r.Published [ FactBrowseLinks.OpenFactTopic, id "north" 1 ] "the fact, on the event bus"
 
                 Expect.equal
                     r.Navigated
                     [ FactBrowseLinks.sidebarId FactBrowseLinks.RowsRoute ]
-                    "and the shell opens the rows page"
+                    "and the shell opens the rows page")
 
-        testCaseDeferred "the table link opens the block's fact table" 300
-        <| fun () ->
-            let mutable result = None
+        testMounted
+            "the table link opens the block's fact table"
+            (fun report ->
+                let tableLink = "button[data-block-table]"
 
-            mount
-                true
-                (fun () -> BlockRender.view trendStored (drawnTrend ()))
-                (Some "button[data-block-table]")
-                (fun r -> result <- Some r)
-
-            fun () ->
-                let r = result.Value
+                mount
+                    true
+                    (fun () -> BlockRender.view trendStored (drawnTrend ()))
+                    (Shows tableLink)
+                    (Some tableLink)
+                    report)
+            (fun r ->
                 Expect.equal r.Published [ FactBrowseLinks.OpenTableTopic, "trade.site" ] "the table, on the event bus"
 
                 Expect.equal
                     r.Navigated
                     [ FactBrowseLinks.sidebarId FactBrowseLinks.TableRoute ]
-                    "and the shell opens the table page"
+                    "and the shell opens the table page")
 
-        testCaseDeferred "without the fact browse module the citations are markers, not links" 300
-        <| fun () ->
-            let mutable result = None
+        testMounted
+            "without the fact browse module the citations are markers, not links"
+            (fun report ->
+                let marker = sprintf "[data-fact=\"%s\"]" (id "north" 1)
 
-            mount
-                false
-                (fun () -> BlockRender.view trendStored (drawnTrend ()))
-                (Some(sprintf "[data-fact=\"%s\"]" (id "north" 1)))
-                (fun r -> result <- Some r)
-
-            fun () ->
-                let r = result.Value
+                mount
+                    false
+                    (fun () -> BlockRender.view trendStored (drawnTrend ()))
+                    (Shows marker)
+                    (Some marker)
+                    report)
+            (fun r ->
                 Expect.isTrue (r.Text.Contains "Facts: [1]") "the strip still cites"
                 Expect.isFalse (r.Text.Contains "Open the table") "no table link"
-                Expect.equal r.Published [] "and a click on a marker publishes nothing"
+                Expect.equal r.Published [] "and a click on a marker publishes nothing")
     ]
 
 // ─── In the panel ────────────────────────────────────────────────────
