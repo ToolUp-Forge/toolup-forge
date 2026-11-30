@@ -17,6 +17,7 @@ open ToolUp.Facts.Presentation
 open ToolUp.AI.Client
 open ToolUp.AI.Client.Tests.NodeTest
 open ToolUp.AI.Client.Tests.RenderScope
+open ToolUp.AI.Client.Tests.MountedTree
 
 // ─── Baseline files ──────────────────────────────────────────────────
 
@@ -394,12 +395,6 @@ let private refusalTests =
 [<Import("createRoot", from = "react-dom/client")>]
 let private createRoot (container: obj) : obj = jsNative
 
-[<Emit("$0.querySelector($1)")>]
-let private query (host: obj) (selector: string) : obj = jsNative
-
-[<Emit("$0.textContent")>]
-let private textOf (el: obj) : string = jsNative
-
 type private MountRun = {
     Text: string
     Svg: bool
@@ -412,27 +407,6 @@ let private browseEntry: RegisteredModules.ModuleEntry = {
     ModuleName = "Facts"
     PageRoutes = []
 }
-
-/// How often a mounted case looks at the tree, and how long it waits for
-/// the tree to reach the state it is about before it fails.
-[<Literal>]
-let private PollMs = 10
-
-[<Literal>]
-let private MountDeadlineMs = 20000
-
-/// When the tree has reached the state a mounted case is about.
-type private Ready =
-    /// The selector matches an element: the element a click goes to, or
-    /// the element the case reads.
-    | Shows of selector: string
-    /// The host's text contains the phrase.
-    | Says of phrase: string
-
-let private isReady (host: obj) (ready: Ready) =
-    match ready with
-    | Shows selector -> not (isNull (query host selector))
-    | Says phrase -> (textOf host).Contains phrase
 
 /// Mount the element `element` builds (after the module list is published,
 /// since the furniture reads it as the element is built) with the fact
@@ -467,8 +441,10 @@ let private mount
         root?unmount () |> ignore
         report outcome
 
-    let rec poll waited =
-        if isReady host ready then
+    waitFor host ready (fun settled ->
+        match settled with
+        | Error reason -> finish (Error reason)
+        | Ok() ->
             match clickSelector with
             | Some selector -> (query host selector)?click () |> ignore
             | None -> ()
@@ -480,27 +456,7 @@ let private mount
                     Navigated = List.ofSeq navigated
                     Published = List.ofSeq published
                 }
-            )
-        elif waited >= MountDeadlineMs then
-            finish (Error(sprintf "the tree was not ready (%A) after %d ms; it read: %s" ready waited (textOf host)))
-        else
-            JS.setTimeout (fun () -> poll (waited + PollMs)) PollMs |> ignore
-
-    poll 0
-
-/// A mounted case: `run` mounts and hands its report to the callback; the
-/// case ends when the report arrives, and `check` asserts on it.
-let private testMounted (name: string) (run: (Result<MountRun, string> -> unit) -> unit) (check: MountRun -> unit) =
-    testCaseWhenDone name (fun finished ->
-        run (fun outcome ->
-            match outcome with
-            | Error reason -> finished (Some(exn reason))
-            | Ok r ->
-                try
-                    check r
-                    finished None
-                with ex ->
-                    finished (Some ex)))
+            ))
 
 let private drawnTrend () =
     resolveNow (fakeResolver [ revenue ]) trendStored
