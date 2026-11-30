@@ -41,6 +41,10 @@ param(
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot/..
 
+# `pwsh -File` binds `-Name A,B` as the one string "A,B"; split it, so both
+# invocation forms name the same assemblies.
+$Name = @($Name | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+
 $registry = Get-Content projections.json -Raw | ConvertFrom-Json
 
 if ($List -or -not $Stem) {
