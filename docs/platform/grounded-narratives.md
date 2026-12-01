@@ -548,7 +548,9 @@ Each `[[label|value|reference]]` becomes a `Metric` span. The run appends the pr
 provenance, and checks the document at the run's surface (`FactNarrativePublication` by default).
 Then:
 
-- **Grounded** — published through `NarrativePublisher.publishForScope` (tagged `grounded`), indexed
+- **Grounded** — published through `NarrativePublisher.publishForScope` (tagged `grounded` and with the run's own
+  tag, `GroundedNarrativeTags.run`, plus the addressed tag when the run has an
+  [address](#addresses-a-narrative-for-each-day)), indexed
   into the knowledge base through `INarrativeIngestor` when one is composed, and certified: the
   gate issues a grounding certificate rooted at the narrative (a `NarrativeDocument` node) with a
   `CitesFact` edge to every cited Fact, and every number admitted without a Fact sealed beside the
@@ -566,6 +568,54 @@ Every outcome writes one audit row, source `_narratives` (a repaired run also wr
 below): `GroundedNarrativePublished`,
 `GroundedNarrativeRefused` (naming each offence) or `GroundedNarrativeFailed` (whose outcome field
 also tells `unfunded` and `over-budget` apart).
+
+### Addresses: a narrative for each day
+
+A run can publish each narrative under an address the deployment computes, so a page can serve "the report for the day
+in this URL" rather than only the latest one:
+
+```fsharp skip=fragment
+let dailyReport =
+    tradingSummary
+    |> GroundedNarrativeDefinition.withAddress (fun context -> async {
+        // The day the data is for, read when the run starts: a briefing published on Tuesday
+        // for Monday's trading is addressed by Monday.
+        let! day = latestTradingDay context
+        return Ok(day.ToString("yyyy-MM-dd")) })
+```
+
+The run computes the address under its projection context when it **starts**, before the model drafts anything, so a
+run that the next delivery overtakes still publishes under the day it started for. The narrative carries
+`GroundedNarrativeTags.addressed key address` beside the run's own tag. An address the function cannot compute, or a
+blank one, fails the run (`GroundedNarrativeFailed`, "the run's address failed") and nothing is published. A definition
+with no address publishes as before, with the run's own tag beside `grounded`.
+
+A declared page reads it by a route capture: `ServedNarrative.Capture` names the capture whose value is the address.
+
+```fsharp skip=fragment
+{
+    Id = "daily-report"
+    Route = "reports/{date}"
+    Title = "Daily report"
+    Layout = LayoutName "report"
+    Audience = PageAudience.Publication { Readers = [ "board" ]; PublishingScope = "team-board" }
+    Captures = [ "date", DeclaredPages.Capture.date ]
+    Body = fun _ -> Html ""
+    Narrative = Some {
+        Run = "daily-trading-summary"
+        Capture = Some "date"
+        Body = fun _ document -> Narrative document
+        PublishingPrincipal = Some "svc-publisher"
+    }
+}
+```
+
+The read goes through the same publication read and audience gate as a page serving the latest narrative. A day with
+nothing published answers as a missing page does, to a reader the audience admits; a reader it refuses is refused as on
+any page, so the answer never says whether anything was published for that day. Compose refuses a `Capture` the route
+does not have. The page's `Id` reaches its layout as frontmatter (`DeclaredPages.idOf`), so a layout knows which page
+it frames without matching the route. In the composition profile these are `groundedNarrative.address` and
+`pageCapture` (§P3.4, §P4.23) and a `pageRef`'s `id` (§P3.3).
 
 ### The grounding certificate
 

@@ -1810,6 +1810,131 @@ let narrativeKnowledgeFindings (p: Profile) (read: string -> JsonElement) : stri
         "no accepted vector carries a narrative reading no knowledge beside one that reads it, so §P3.4 went untested"
 ]
 
+// ── 3h. a narrative's address ────────────────────────────────────────
+
+/// The names of a route's `{name}` captures, in order.
+let private routeCaptures (route: string) : string list =
+    route.Split '/'
+    |> Array.choose (fun segment ->
+        if segment.Length > 2 && segment.StartsWith "{" && segment.EndsWith "}" then
+            Some(segment.Substring(1, segment.Length - 2))
+        else
+            None)
+    |> List.ofArray
+
+/// §P4.23, as (fault, narrative or page id). The fault names which way the narrative fails the rule: a captured page
+/// selected by no capture, a capture its page's route lacks, a capture beside no page, or a page two narratives name.
+let private narrativePageFaults (doc: JsonElement) : (string * string) list = [
+    let routes =
+        nodesOfKind "pageRef" doc
+        |> List.choose (fun p -> Option.map2 (fun id route -> id, route) (str "id" p) (str "route" p))
+        |> Map.ofList
+
+    let narratives = nodesOfKind "groundedNarrative" doc
+
+    for n in narratives do
+        let id = str "id" n |> Option.defaultValue "?"
+
+        match str "page" n, str "pageCapture" n with
+        | None, Some _ -> "capture-without-page", id
+        | Some page, capture ->
+            match routes.TryFind page, capture with
+            | Some route, None when not (routeCaptures route).IsEmpty -> "captured-route", id
+            | Some route, Some name when not (List.contains name (routeCaptures route)) -> "capture-undeclared", id
+            | _ -> ()
+        | None, None -> ()
+
+    for page, count in narratives |> List.choose (str "page") |> List.countBy (fun page -> page) do
+        if count > 1 then
+            "page-twice", page
+]
+
+/// §P4.24's clause for `address` and `pageCapture`, as (fault, narrative id).
+let private addressShapeFaults (doc: JsonElement) : (string * string) list = [
+    for n in nodesOfKind "groundedNarrative" doc do
+        let id = str "id" n |> Option.defaultValue "?"
+
+        match prop "address" n with
+        | Some _ when
+            not (
+                str "address" n
+                |> Option.exists (fun address ->
+                    Regex.IsMatch(address, @"\A[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)+\z"))
+            )
+            ->
+            "address", id
+        | _ -> ()
+
+        match prop "pageCapture" n with
+        | Some _ when (prop "address" n).IsNone -> "capture-without-address", id
+        | Some _ when str "pageCapture" n |> Option.forall ((=) "") -> "capture-blank", id
+        | _ -> ()
+]
+
+/// §P4.23 and §P4.24's address clause, executed over every vector. A `narrative-page-invalid` vector must fail §P4.23
+/// and not the clause, a `narrative-malformed` vector must not fail §P4.23, every other vector passes both, a
+/// `narrative-page-invalid` vector must select by a capture its page cannot carry and a `narrative-malformed` vector
+/// fail the clause, and the accepted vectors must carry a narrative selecting its page's narrative by a capture and one
+/// published under an address with no page, so a vector accepted or refused for the wrong reason goes red.
+let narrativeAddressFindings (p: Profile) (read: string -> JsonElement) : string list = [
+    let mutable captured = false
+    let mutable unpaged = false
+    let mutable captureRefused = false
+    let mutable shapeRefused = false
+
+    for e in vectorEntries p do
+        let id = str "id" e |> Option.defaultValue "?"
+        let doc = read (str "file" e |> Option.defaultValue "")
+        let page = narrativePageFaults doc
+        let shape = addressShapeFaults doc
+
+        match str "reject" e with
+        | Some "narrative-page-invalid" ->
+            if page.IsEmpty then
+                sprintf "%s: refused as narrative-page-invalid, and it meets that rule" id
+
+            if not shape.IsEmpty then
+                sprintf "%s: refused as narrative-page-invalid, and it also fails narrative-malformed: %A" id shape
+
+            if
+                page
+                |> List.exists (fun (fault, _) -> fault = "capture-undeclared" || fault = "capture-without-page")
+            then
+                captureRefused <- true
+        | Some "narrative-malformed" ->
+            if not shape.IsEmpty then
+                shapeRefused <- true
+
+            if not page.IsEmpty then
+                sprintf "%s: refused as narrative-malformed, and it also fails narrative-page-invalid: %A" id page
+        | _ ->
+            if not page.IsEmpty then
+                sprintf "%s: narrative-page-invalid refuses it, and the vector does not say so: %A" id page
+
+            if not shape.IsEmpty then
+                sprintf "%s: narrative-malformed refuses it, and the vector does not say so: %A" id shape
+
+            if str "kind" e = Some "round-trip" || str "kind" e = Some "accept" then
+                for n in nodesOfKind "groundedNarrative" doc do
+                    if (prop "pageCapture" n).IsSome then
+                        captured <- true
+
+                    if (prop "address" n).IsSome && (prop "page" n).IsNone then
+                        unpaged <- true
+
+    if not captureRefused then
+        "no narrative-page-invalid vector selects by a capture its page cannot carry, so §P4.23's 7.13 clause went untested"
+
+    if not shapeRefused then
+        "no narrative-malformed vector fails §P4.24's address clause, so it went untested"
+
+    if not captured then
+        "no accepted narrative selects its page's narrative by a capture, so §P3.4's pageCapture went untested"
+
+    if not unpaged then
+        "no accepted narrative is published under an address beside no page, so §P3.4's address went untested"
+]
+
 let private readVector (p: Profile) (file: string) =
     readJson (Path.Combine(p.Dir, "fixtures", file))
 
@@ -2221,6 +2346,24 @@ let surfaceFindings (p: Profile) (surface: Surface) : string list = [
         yield! resolveTarget "groundedNarrative.knowledgeReads" target
     | None -> "groundedNarrative.knowledgeReads: the surface binding names no builder"
 
+    // A narrative's address and the capture that selects it, and a page's id: each reduces to a member that resolves.
+    for path in [ "groundedNarrative.address"; "groundedNarrative.pageCapture"; "pageRef.id" ] do
+        let node, name =
+            match path.Split '.' with
+            | [| node; name |] -> node, name
+            | _ -> path, path
+
+        match prop node b |> Option.bind (prop name) with
+        | Some target ->
+            if (str "reducesTo" target |> Option.defaultValue "").Trim() = "" then
+                sprintf "%s: the binding states nothing it reduces to" path
+
+            if (str "member" target).IsNone then
+                sprintf "%s: the binding names no member" path
+
+            yield! resolveTarget path target
+        | None -> sprintf "%s: the surface binding names nothing it reduces to" path
+
     // Browser history and the Administration area: each token reduces to a case of the client's field, and every
     // case is a token or the absent member.
     for name in [ "browserHistory"; "adminArea" ] do
@@ -2363,6 +2506,11 @@ let tests =
             expectNone (narrativeKnowledgeFindings p (readVector p))
         }
 
+        test "a narrative's page is selected by a capture it has, beside an address in the grammar" {
+            let p = load ()
+            expectNone (narrativeAddressFindings p (readVector p))
+        }
+
         test "§P8's facet declaration is certified against the core's facet-family vectors" {
             expectNone (facetFindings (load ()))
         }
@@ -2472,12 +2620,55 @@ let tests =
                     else
                         JsonDocument.Parse(source).RootElement)
 
+            // One vector's composition, edited as text, through the address rules.
+            let addressWith (vector: string) (edits: (string * string) list) =
+                narrativeAddressFindings p (fun file ->
+                    let source = (readVector p file).GetRawText()
+
+                    if file.EndsWith("/" + vector + ".json") then
+                        edits
+                        |> List.fold
+                            (fun (text: string) (from, into) ->
+                                Expect.stringContains text from (sprintf "the plant must land in %s" vector)
+                                text.Replace(from, into))
+                            source
+                        |> fun text -> JsonDocument.Parse(text).RootElement
+                    else
+                        JsonDocument.Parse(source).RootElement)
+
             let knowledgeVector = "grounded-narrative-knowledge"
 
             let dailyInsights =
                 "{\"kind\":\"groundedNarrative\",\"displayName\":\"Daily insights\""
 
             let planted = [
+                // an address vector refused, or accepted, for the wrong reason.
+                "the accepted narrative selecting by a capture its page lacks",
+                addressWith "grounded-narrative-addressed" [ "\"pageCapture\":\"date\"", "\"pageCapture\":\"day\"" ]
+                "the accepted captured page with its selecting capture dropped",
+                addressWith "grounded-narrative-addressed" [ ",\"pageCapture\":\"date\"", "" ]
+                "an accepted address outside the grammar",
+                addressWith "grounded-narrative-addressed" [ "\"Trade.Narratives.weekOf\"", "\"weekOf\"" ]
+                "the capture-undeclared vector naming its page's capture",
+                addressWith "reject-narrative-page-capture-undeclared" [
+                    "\"pageCapture\":\"day\"", "\"pageCapture\":\"date\""
+                ]
+                "the malformed address vector made whole",
+                addressWith "reject-narrative-address-malformed" [
+                    "\"weekOf\"", "\"Trade.Narratives.weekOf\""
+                    "\"page\":\"reports\",\"pageCapture\":\"date\"",
+                    "\"page\":\"reports\",\"address\":\"Trade.Narratives.reportDay\",\"pageCapture\":\"date\""
+                ]
+                "a narrative's address bound to no builder",
+                surfaceFindings (withBinding (fun t -> t.Replace("\"withAddress\"", "\"plantedAddress\""))) surface
+                "a narrative's page capture bound to no member",
+                surfaceFindings
+                    (withBinding (fun t -> t.Replace("\"member\": \"Capture\"", "\"member\": \"PlantedCapture\"")))
+                    surface
+                "a page's id bound to no member",
+                surfaceFindings
+                    (withBinding (fun t -> t.Replace("\"member\": \"Id\"", "\"member\": \"PlantedId\"")))
+                    surface
                 // a knowledge vector refused, or accepted, for the wrong reason.
                 "the accepted narrative reading an undeclared collection",
                 knowledgeWith knowledgeVector [ "[\"policies\",\"market-notes\"]", "[\"policies\",\"pricing\"]" ]

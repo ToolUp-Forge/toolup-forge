@@ -1,6 +1,6 @@
 # forge composition profile — `server-app-host`
 
-**Profile version 7.12.** forge's evaluator profile of the **App-composition wire specification, format version 1**
+**Profile version 7.13.** forge's evaluator profile of the **App-composition wire specification, format version 1**
 (<https://github.com/Fuaran-Build/fuaran-app-composition-specification>, cited throughout as *core*). Sections §P1–§P8 are **normative** within this profile. §P0 and Appendix P-A
 are not.
 
@@ -47,7 +47,7 @@ Each shape this profile fills in is the core's, cited by its section: the root (
 | | |
 |---|---|
 | Profile identifier | `server-app-host` |
-| Profile version | 7.12 |
+| Profile version | 7.13 |
 | Profile kind | vocabulary (core §8.6) |
 | Core | App-composition wire specification, format version 1 — <https://github.com/Fuaran-Build/fuaran-app-composition-specification> |
 | Core version | 1 |
@@ -497,6 +497,18 @@ with its refusal class: a host refuses a start when the setting a `storedPage` n
 (§P4.100, `stored-page-key-unsupplied`), naming the page and the setting and never a value. It is a start-time rule, as
 §P4.83 is: no composition's verdict changes, so every 7.11 composition encodes byte for byte as before and is valid at
 7.12 with the same verdict, and a deployment that supplies every key it was already required to starts as before.
+
+**7.12 → 7.13 lets a narrative serve a family of pages, one per address, and says what a page's id is for,
+additively.** Until 7.13 a narrative's `page` had a literal route and served the run's LATEST narrative (§P4.23), so a
+page for "the report for the day in this address" could not be declared: an application read the narrative store from
+the page's own body and inferred the day from what the report cited. 7.13 adds two OPTIONAL members to §P3.4: `address`
+names the function in the application's own code that computes the address each run's narrative is published under,
+when the run starts; and `pageCapture` names the capture of the `page`'s route whose value selects the narrative
+published under that address. §P4.23 now admits a captured route exactly when `pageCapture` names one of its captures,
+and §P4.24 states the members' grammar, under the classes they already had. §P3.3 now says a host makes a page's `id`
+known to the layout that frames it, so a layout need not match routes to know which page it frames. Every 7.12
+composition carries neither member, so it encodes byte for byte as before and is valid at 7.13 with the same verdict,
+and a host runs its narratives and serves its pages as before.
 
 ## §P2. Token vocabularies
 
@@ -1187,6 +1199,10 @@ segment, and an empty `captures` object is a malformed node — "no typed captur
 absent member. `content` is the page's declared content (7.1), inlined into its document or served beside it as
 §P3.18 obliges, after the content of the layout that frames it.
 
+**A page's `id` is known to its layout (7.13).** The host gives the layout that frames a page the page's `id`, beside
+the path it was served at, so a layout that renders a page's declared content addresses the page by its identity and
+never by matching its route again. On forge it is `DeclaredPage.Id`, read off the framed page with `DeclaredPages.idOf`.
+
 **What serving a page obliges.** Two things, both stated here because an evaluator that left them to
 its own route matching would serve pages the composition never declared:
 
@@ -1230,6 +1246,8 @@ reader from an application user:
 | `surface` | profile token (§P2.9) | REQUIRED |
 | `onCommit` | array of string | REQUIRED; may be empty |
 | `page` | string | OPTIONAL |
+| `address` | string | OPTIONAL (7.13); absent when the narrative is published under no address |
+| `pageCapture` | string | OPTIONAL (7.13); carried only beside `page` and `address` |
 | `cadence` | string | OPTIONAL; carried exactly when `runsAs` is (6.3, §P4.24) |
 | `runsAs` | string | OPTIONAL; carried exactly when `cadence` is (6.3, §P4.24) |
 | `triggers` | array of trigger objects | OPTIONAL (7.3); absent when no tolerance enqueues the run, never empty |
@@ -1285,7 +1303,21 @@ surface may disclose. The node's `id` is the run's stable key. Its one admissibl
   scope the commit was made in. A commit made off any resolved scope enqueues nothing: a run over an
   unresolved scope could cite nothing a reader cares about. Empty means no commit enqueues it.
 - `page`, when present, is the `id` of a `pageRef` that serves the run's latest published narrative to
-  the readers that page's audience admits, in each reader's own scope.
+  the readers that page's audience admits, in each reader's own scope; with `pageCapture` (7.13), the narrative
+  published under the address the request names instead.
+- `address`, when present (7.13), names the function in the application's own code that computes the address each run's
+  narrative is published under, in §P3.20's grammar for `seed`: a fully-qualified name the profile carries and does not
+  resolve, so a name the application does not define fails the application's build. The host calls it when the run
+  starts, under the run's scope and principal and before the model drafts anything, so a run that a later delivery
+  overtakes keeps the address it started with; an address the function cannot compute, or a blank one, fails the run
+  and publishes nothing. The address is the application's because which day a report is for is a decision about its
+  data that no vocabulary can carry: a Monday briefing is addressed by its Monday, whatever day it is published.
+- `pageCapture`, when present (7.13), is the name of a `{name}` capture of the `page`'s route (§P4.23). A request for
+  that page serves the narrative the run published under the address equal to the capture's value: a value no run
+  published under is served as a path no declared page serves is (§P3.3) to a reader the page's audience admits, and a
+  reader the audience refuses is refused exactly as on a page at a literal route, so the answer never says whether
+  something was published there. On forge it is `ServedNarrative.Capture`, read through the same publication read and
+  audience gate as the latest narrative.
 - `cadence`, when present, is a five-field cron expression (§P4.62) on each tick of which the host runs the
   narrative, as the `subscriptionPrincipal` named by `runsAs` (6.3): the run reads and publishes in the scope
   the host's resolver maps that principal to, exactly as a pull or a watch runs as one (§P3.8). A schedule has
@@ -2151,10 +2183,15 @@ nobody.
 
 ### §P4.23 A narrative serves one page at a literal route — `narrative-page-invalid`
 
-The `pageRef` a `groundedNarrative` names as its `page` has a route with no `{name}` capture, and no two
-`groundedNarrative`s name the same `page`. The page serves the run's LATEST narrative: a captured route
-names a family of pages that no single narrative chooses between, and two runs serving one page would
-give it two latest narratives.
+The `pageRef` a `groundedNarrative` names as its `page` has a route with no `{name}` capture, unless the narrative
+carries `pageCapture` (7.13); and no two `groundedNarrative`s name the same `page`. The page serves the run's LATEST
+narrative: a captured route names a family of pages that no single narrative chooses between, and two runs serving one
+page would give it two latest narratives.
+
+A narrative carrying `pageCapture` names a `page` whose route has a `{name}` capture of that name (7.13): the capture
+chooses between the narratives the run published, one per address, so the family of pages has one narrative for each.
+A `pageCapture` beside no `page`, or naming a capture its page's route does not have, selects by a value no request
+could ever carry.
 
 ### §P4.24 A narrative is well-formed — `narrative-malformed`
 
@@ -2175,6 +2212,10 @@ and a re-wording of nothing, are malformed before any template is read.
 
 A narrative carrying `knowledgeReads` (7.11) names at least one collection, and no collection twice: a read of nothing
 is the absent member spelled a second way, and a collection named twice is one read twice.
+
+A narrative carrying `address` (7.13) names it in §P3.20's grammar for `seed`, and one carrying `pageCapture` carries
+`address` beside it and is not empty: a page selecting by an address no run publishes under would answer every request
+as missing.
 
 ### §P4.25 A funding composes over model inference — `ai-funding-tier-absent`
 

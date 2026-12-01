@@ -1,6 +1,6 @@
 {
   "profile": "server-app-host",
-  "profileVersion": "7.12",
+  "profileVersion": "7.13",
   "note": "forge's binding of the profile's registered tokens to its own composable surface. Not part of the wire format and not normative for any other evaluator: a token is a wire spelling, and this file says which forge type, field or builder each one reduces to. It also names the parts of forge's reflected surface the profile deliberately does not register, each with its reason, so a forge release that grows its surface fails the surface check until the profile either registers the addition or says here why it does not.",
   "bases": {
     "serverApp": { "assembly": "ToolUp.Platform.Server", "type": "ToolUp.Platform.Compose.ServerApp" },
@@ -140,6 +140,26 @@
       "assembly": "ToolUp.KnowledgeBase.Server",
       "type": "ToolUp.KnowledgeBase.Server.AICompose",
       "member": "withKnowledgeReads"
+    },
+    "address": {
+      "reducesTo": "The address function withAddress sets on the run's GroundedNarrativeDefinition: the reduction passes the application's named function, which the run calls under its projection context when it starts, and the narrative is published under GroundedNarrativeTags.addressed. A narrative's address is not a ServerConfig setting, so the member is bound here and not under settings.",
+      "assembly": "ToolUp.Platform.Server",
+      "type": "ToolUp.Platform.Compose.GroundedNarrativeDefinitionModule",
+      "member": "withAddress"
+    },
+    "pageCapture": {
+      "reducesTo": "The Capture of the ServedNarrative the reduction declares on the narrative's page: the declared page reads the narrative published under the address equal to that capture's value, through the publication read, and answers as a missing page to an admitted reader when there is none.",
+      "assembly": "ToolUp.PublicRendering",
+      "type": "ToolUp.PublicRendering.ServedNarrative",
+      "member": "Capture"
+    }
+  },
+  "pageRef": {
+    "id": {
+      "reducesTo": "The Id of the DeclaredPage the reduction declares for the node, carried to the layout that frames the page as frontmatter, read with DeclaredPages.idOf (profile section P3.3).",
+      "assembly": "ToolUp.PublicRendering",
+      "type": "ToolUp.PublicRendering.DeclaredPage",
+      "member": "Id"
     }
   },
   "clientShell": {

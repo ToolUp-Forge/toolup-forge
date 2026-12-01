@@ -2,7 +2,7 @@
   "specification": "app-composition-wire",
   "coreVersion": 1,
   "profile": "server-app-host",
-  "profileVersion": "7.12",
+  "profileVersion": "7.13",
   "note": "The machine-readable rendering of composition-profile.md sections P2, P3 and P8. Normative; the composition-profile surface check in this repository compares the two renderings and fails when they disagree. Counts appear nowhere: this file is the enumeration.",
   "tokens": {
     "appRoot.base": {
@@ -267,6 +267,8 @@
         { "name": "surface", "type": "token", "presence": "required" },
         { "name": "onCommit", "type": "array of string", "presence": "required; may be empty" },
         { "name": "page", "type": "string", "presence": "optional" },
+        { "name": "address", "type": "string", "presence": "optional; absent when the narrative is published under no address" },
+        { "name": "pageCapture", "type": "string", "presence": "optional; carried only beside page and address" },
         { "name": "cadence", "type": "string", "presence": "optional" },
         { "name": "runsAs", "type": "string", "presence": "optional" },
         { "name": "triggers", "type": "array of trigger objects", "presence": "optional; absent when no tolerance enqueues the run, never empty" },
