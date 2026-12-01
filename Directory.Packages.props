@@ -14,9 +14,11 @@
     <FuaranComputeVersion>0.50.1</FuaranComputeVersion>
     <!-- The Fuaran-DB repository's pin, for Fuaran.DB (the dataset model and
          its pipeline check; ToolUp.Facts.Server only). Public: a release on
-         nuget.org built on the pins above (0.5.0 floors Fuaran.Core at 0.45.0
-         and Fuaran.Compute at 0.46.0, so the restore graph carries one Core
-         version). The core package only: no provider, session or dialect. -->
+         nuget.org. 0.5.0 is built on Fuaran.Core 0.45.0 and Fuaran.Compute
+         0.46.0, behind the pins above; every reference it makes binds beside
+         them (VerifyFuaranReferences), and the Core packages only it depends
+         on resolve at its 0.45.0 floor until a release built on the Core pin.
+         The core package only: no provider, session or dialect. -->
     <FuaranDbVersion>0.5.0</FuaranDbVersion>
     <!-- The fuaran-facts repository's pin, for Fuaran.Facts: the Fact kernel,
          its identity rule, codec, laws, definitions and rendering standard,
@@ -164,8 +166,8 @@
          One version property per producing repository, because the Core
          and Compute repositories are versioned independently;
          `Fuaran.Core.Unit` / `.Wire` arrive transitively at the Core pin.
-         The Core pin is 0.45.0 — the Core floor of the DataFrame and
-         Fuaran.UI releases pinned here — and deliberately an
+         The Core pin is the Core floor of the DataFrame and Fuaran.UI
+         releases pinned here, and deliberately an
          exact released number: a workspace local feed may
          hold a same-numbered build of a Core release with different bytes,
          and NuGet takes an exact version from whichever source answers

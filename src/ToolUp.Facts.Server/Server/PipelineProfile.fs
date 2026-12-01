@@ -271,6 +271,14 @@ module PipelineProfile =
             | Ok km -> [ Convert(Col "distance", km) ]
             | Error _ -> []
         Interpolate(Col "revenue", [ 0.0, 0.0; 1000.0, 1.0 ], InterpKind.Linear, InterpOutside.Clamp)
+        InterpolateParam(Col "revenue", "curve", InterpKind.Linear, InterpOutside.Clamp)
+        InterpolateBound(
+            Col "revenue",
+            "curve",
+            [ Float 0.0; Float 0.0; Float 1000.0; Float 1.0 ],
+            InterpKind.Linear,
+            InterpOutside.Clamp
+        )
         Call("after_tax", [ Col "revenue" ])
         Arg "x"
         Param "threshold"

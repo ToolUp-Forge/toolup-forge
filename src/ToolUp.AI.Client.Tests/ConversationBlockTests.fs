@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) Andrew J. Willshire / ToolUp Analytics Ltd (UK)
 
-/// Phase 1130 — the conversation panel draws a block part.
+/// The conversation panel draws a block part.
 module ToolUp.AI.Client.Tests.ConversationBlockTests
 
 open System
