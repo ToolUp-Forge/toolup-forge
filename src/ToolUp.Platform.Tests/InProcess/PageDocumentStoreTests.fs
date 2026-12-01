@@ -16,6 +16,7 @@ module ToolUp.Platform.Tests.InProcess.PageDocumentStoreTests
 //     `pages` round trip.
 
 open System
+open System.IO
 open System.Text
 open Expecto
 open Fuaran.Core
@@ -33,6 +34,7 @@ open ToolUp.Platform.Scope
 open ToolUp.Platform.Jobs.SmokeTests
 open ToolUp.Platform.Audit
 open ToolUp.Platform.Compose
+open Microsoft.Extensions.DependencyInjection
 
 // ── Trees ──────────────────────────────────────────────────────────────
 
@@ -1105,7 +1107,7 @@ let private documentTests =
 
 /// A request for `path` by `caller` in `scope`, over `store`.
 let private getContext (store: IPageDocumentStore) (scope: ResolvedScope) (caller: AccessContext) (path: string) =
-    let services = Microsoft.Extensions.DependencyInjection.ServiceCollection()
+    let services = ServiceCollection()
 
     Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions.AddSingleton<IPageDocumentStore>(
         services,
@@ -1246,6 +1248,376 @@ let private routeTests =
         }
     ]
 
+// ── The start-time seed ────────────────────────────────────────────────
+
+/// A logger that keeps what it was told, by level.
+let private capturing () =
+    let lines = ResizeArray<string * string>()
+
+    let logger =
+        { new ILogger with
+            member _.Debug m = lines.Add(("debug", m))
+            member _.Info m = lines.Add(("info", m))
+            member _.Warn m = lines.Add(("warn", m))
+            member _.Error(m, _) = lines.Add(("error", m))
+        }
+
+    lines, logger
+
+/// Compose the page store and the seed step over `pages`.
+let private seedingApp (pages: (PageRef * (unit -> PageSeed)) list) =
+    ServerApp.empty
+    |> PageDocumentStoreCompose.withPageDocumentStore PageStoreOptions.defaults
+    |> PageDocumentStoreCompose.withPageSeeds pages
+
+/// One start of `app` over the rig's stores, as a host runs it: the
+/// contributions' registrations over the rig's object store, permission
+/// store and audit log, then every hosted service started. A fresh
+/// container each time, so a second call is a second start of the same
+/// deployment.
+let private start (rig: Rig) (logger: ILogger) (app: ServerApp) : IServiceProvider =
+    let services = ServiceCollection() :> IServiceCollection
+
+    services
+        .AddSingleton<IDataObjectStore>(rig.Objects)
+        .AddSingleton<IPermissionStore>(rig.Permissions)
+        .AddSingleton<IAuditLog>(rig.Audit)
+        .AddSingleton<ILogger>(logger)
+    |> ignore
+
+    for contribution in app.Contributions do
+        match contribution.Kind with
+        | Service register -> register services |> ignore
+        | Hosted hosted -> Hosting.register services hosted |> ignore
+        | _ -> ()
+
+    let provider = services.BuildServiceProvider() :> IServiceProvider
+
+    for hosted in provider.GetServices<Microsoft.Extensions.Hosting.IHostedService>() do
+        hosted.StartAsync(Threading.CancellationToken.None).GetAwaiter().GetResult()
+
+    provider
+
+let private reportOf (provider: IServiceProvider) =
+    provider.GetRequiredService<PageSeedReport>().Results
+
+let private storedPlatform (rig: Rig) =
+    rig.Store.ReadLayer(teamScope "t1", member' "alice" "t1", page, PageLayer.Platform)
+    |> run
+    |> expectOk "read the platform layer"
+    |> Option.defaultWith (fun () -> failtest "the platform layer holds nothing")
+
+let private allPlatformRows (rig: Rig) =
+    rig.Audit.GetAuditTrail(AuditScope.shard platformTrail, None, None) |> run
+
+let private changedTree = box "root" [ heading "title" "A new default" ]
+
+let private refusedAtComposition (label: string) (compose: unit -> ServerApp) : CompositionRefusal =
+    try
+        compose () |> ignore
+        failtestf "%s: composed" label
+    with CompositionRefused refusal ->
+        refusal
+
+let private seedTests =
+    testList "the start-time seed" [
+
+        test "a first start seeds the declared page as the system actor, and the store serves it" {
+            let rig = rig PageStoreOptions.defaults
+            let _, logger = capturing ()
+
+            let provider = start rig logger (seedingApp [ page, (fun () -> seedOf seedTree) ])
+
+            match reportOf provider with
+            | [ {
+                    PageSeedResult.Page = p
+                    Outcome = SeedOutcome.Seeded(1, hash)
+                    OfferedSeedHash = offered
+                } ] ->
+                Expect.equal p page "the declared page"
+                Expect.equal hash (PageLayers.digest (bytesOf seedTree)) "its canonical seed"
+                Expect.equal offered hash "the offered hash is the written one"
+            | other -> failtestf "expected one Seeded result, got %A" other
+
+            let folded =
+                rig.Store.ReadFolded(teamScope "t1", member' "alice" "t1", page)
+                |> run
+                |> expectOk "a reader's fold"
+
+            Expect.equal (bytesOf folded.Tree) (bytesOf seedTree) "served from the store, with no request-path seed"
+
+            match trail rig platformTrail "PageReseeded" with
+            | [ PageReseeded p ] ->
+                Expect.equal p.ActorId "system:page-seed-at-start" "the audit row names the system actor"
+                Expect.equal p.PreviousSeedHash None "a first seed"
+            | other -> failtestf "expected one PageReseeded row, got %A" other
+        }
+
+        test "a second start with the same seed writes nothing and records no audit row" {
+            let rig = rig PageStoreOptions.defaults
+            let app = seedingApp [ page, (fun () -> seedOf seedTree) ]
+            start rig silentLogger app |> ignore
+
+            let version = (storedPlatform rig).Version
+            let rows = allPlatformRows rig |> List.length
+            let lines, logger = capturing ()
+            let second = start rig logger app
+
+            match reportOf second with
+            | [ {
+                    PageSeedResult.Outcome = SeedOutcome.AlreadySeeded _
+                } ] -> ()
+            | other -> failtestf "expected AlreadySeeded, got %A" other
+
+            Expect.equal (storedPlatform rig).Version version "no write"
+            Expect.equal (allPlatformRows rig |> List.length) rows "no audit row"
+            Expect.isEmpty (trail rig platformTrail "PageWriteRefused") "and no refusal"
+
+            Expect.equal (lines |> Seq.filter (fun (level, _) -> level = "info") |> Seq.length) 1 "logged once, at info"
+        }
+
+        test "a start with a different seed reports the page diverged and leaves the stored seed" {
+            let rig = rig PageStoreOptions.defaults
+
+            start rig silentLogger (seedingApp [ page, (fun () -> seedOf seedTree) ])
+            |> ignore
+
+            let stored = storedPlatform rig
+            let lines, logger = capturing ()
+
+            let provider =
+                start rig logger (seedingApp [ page, (fun () -> seedOf changedTree) ])
+
+            let offered = PageLayers.digest (bytesOf changedTree)
+
+            match reportOf provider with
+            | [ {
+                    PageSeedResult.Outcome = SeedOutcome.Diverged storedHash
+                    OfferedSeedHash = o
+                } ] ->
+                Expect.equal (Some storedHash) stored.SeedHash "the stored seed's hash"
+                Expect.equal o offered "and the offered one's"
+            | other -> failtestf "expected Diverged, got %A" other
+
+            Expect.equal (storedPlatform rig).SeedHash stored.SeedHash "the stored seed stands"
+            Expect.equal (storedPlatform rig).Version stored.Version "nothing written"
+
+            match lines |> Seq.filter (fun (level, _) -> level = "warn") |> List.ofSeq with
+            | [ _, warning ] ->
+                Expect.stringContains warning "trade/daily" "the warning names the page"
+                Expect.stringContains warning (Option.get stored.SeedHash) "the stored hash"
+                Expect.stringContains warning offered "and the offered one"
+            | other -> failtestf "expected one warning, got %A" other
+        }
+
+        test "a detached page is left, and the start goes on" {
+            let rig = seeded PageStoreOptions.defaults
+
+            rig.Store.Detach(teamScope "t1", admin "t1", page)
+            |> run
+            |> expectOk "detach"
+            |> ignore
+
+            let stored = storedPlatform rig
+            let lines, logger = capturing ()
+
+            let provider =
+                start rig logger (seedingApp [ page, (fun () -> seedOf changedTree) ])
+
+            match reportOf provider with
+            | [ {
+                    PageSeedResult.Outcome = SeedOutcome.Detached _
+                } ] -> ()
+            | other -> failtestf "expected Detached, got %A" other
+
+            Expect.equal (storedPlatform rig).SeedHash stored.SeedHash "the stored document stands"
+            Expect.isTrue (storedPlatform rig).Detached "still detached"
+
+            Expect.equal (lines |> Seq.filter (fun (level, _) -> level = "warn") |> Seq.length) 1 "logged as a warning"
+        }
+
+        test "a store refusal fails the start, naming the page" {
+            let rig = rig PageStoreOptions.defaults
+
+            let undecodable = {
+                PageSeed.Document = Encoding.UTF8.GetBytes "not a tree"
+                Sidecar = None
+            }
+
+            try
+                start rig silentLogger (seedingApp [ page, (fun () -> undecodable) ]) |> ignore
+                failtest "the start went on"
+            with PageSeedRefused(p, error) as ex ->
+                Expect.equal p page "the page"
+                Expect.equal (PageStoreError.code error) "document-undecodable" "and the store's reason"
+                Expect.stringContains ex.Message "trade/daily" "named in the message"
+        }
+
+        test "a stale write is offered once more, and reads what the other replica stored" {
+            let attempts = ref 0
+
+            let racing =
+                { new IPageDocumentStore with
+                    member _.Seed(_, _, _, _) = async {
+                        attempts.Value <- attempts.Value + 1
+
+                        return
+                            if attempts.Value = 1 then
+                                Error(PageStoreError.StaleWrite(0, 1))
+                            else
+                                Ok(SeedOutcome.AlreadySeeded "h")
+                    }
+
+                    member _.AppendOps(_, _, _, _, _, _) = failwith "unused"
+                    member _.ReadLayer(_, _, _, _) = failwith "unused"
+                    member _.ReadFolded(_, _, _) = failwith "unused"
+                    member _.ResetLayer(_, _, _, _) = failwith "unused"
+                    member _.Reseed(_, _, _, _) = failwith "unused"
+                    member _.Detach(_, _, _) = failwith "unused"
+                }
+
+            let report = PageSeedReport()
+
+            PageSeedAtStart.run racing silentLogger report [ page, (fun () -> seedOf seedTree) ]
+            |> run
+
+            Expect.equal attempts.Value 2 "offered twice"
+
+            match report.Results with
+            | [ {
+                    PageSeedResult.Outcome = SeedOutcome.AlreadySeeded _
+                } ] -> ()
+            | other -> failtestf "expected AlreadySeeded, got %A" other
+        }
+
+        test "the step is refused at composition without the store, twice, or with a page named twice" {
+            match
+                refusedAtComposition "no store" (fun () ->
+                    ServerApp.empty
+                    |> PageDocumentStoreCompose.withPageSeeds [ page, (fun () -> seedOf seedTree) ])
+            with
+            | CompositionRefusal.MissingDependency(builder, service, _) ->
+                Expect.equal builder "PageDocumentStoreCompose.withPageSeeds" "the step"
+                Expect.equal service "IPageDocumentStore" "and the store it needs"
+            | other -> failtestf "expected MissingDependency, got %A" other
+
+            match
+                refusedAtComposition "a page named twice" (fun () ->
+                    seedingApp [ page, (fun () -> seedOf seedTree); page, (fun () -> seedOf changedTree) ])
+            with
+            | CompositionRefusal.InvalidDeclaration(_, reason) ->
+                Expect.stringContains reason "trade/daily" "names the page"
+            | other -> failtestf "expected InvalidDeclaration, got %A" other
+
+            match
+                refusedAtComposition "composed twice" (fun () ->
+                    seedingApp [ page, (fun () -> seedOf seedTree) ]
+                    |> PageDocumentStoreCompose.withPageSeeds [
+                        { page with Page = "weekly" }, (fun () -> seedOf seedTree)
+                    ])
+            with
+            | CompositionRefusal.InvalidDeclaration(_, reason) -> Expect.stringContains reason "composed twice" "named"
+            | other -> failtestf "expected InvalidDeclaration, got %A" other
+        }
+
+        test "the system actor seeds and nothing wider; a look-alike context is an ordinary caller" {
+            let rig = rig PageStoreOptions.defaults
+            let seeder = PageSeedActor.context
+            let scope = PageSeedActor.scope ()
+
+            let refusedFor (act: string) (result: Result<'T, PageStoreError>) =
+                match result with
+                | Error(PageStoreError.GrantMissing(PageGrant.SavePlatform, PageLayer.Platform)) -> ()
+                | other -> failtestf "%s: expected GrantMissing SavePlatform, got %A" act other
+
+            rig.Store.Seed(scope, seeder, page, seedOf seedTree)
+            |> run
+            |> expectOk "the seeder seeds"
+            |> ignore
+
+            rig.Store.Reseed(scope, seeder, page, seedOf changedTree)
+            |> run
+            |> refusedFor "reseed"
+
+            rig.Store.Detach(scope, seeder, page) |> run |> refusedFor "detach"
+
+            rig.Store.AppendOps(scope, seeder, page, PageLayer.Platform, [ retitle "a" "x" ], None)
+            |> run
+            |> refusedFor "save"
+
+            rig.Store.ResetLayer(scope, seeder, page, PageLayer.Platform)
+            |> run
+            |> refusedFor "reset"
+
+            let lookAlike = AccessContext.system PageSeedActor.Name
+            Expect.equal lookAlike seeder "equal in value"
+
+            rig.Store.Seed(scope, lookAlike, { page with Page = "weekly" }, seedOf seedTree)
+            |> run
+            |> refusedFor "a look-alike's seed"
+
+            Expect.equal (storedPlatform rig).SeedHash (Some(PageLayers.digest (bytesOf seedTree))) "the seed stands"
+
+            Expect.equal (trail rig platformTrail "PageWriteRefused" |> List.length) 5 "every refusal is audited"
+        }
+
+        test "a platform grant naming the seeder's id widens the seeder by nothing" {
+            let rig =
+                seeded {
+                    PageStoreOptions.defaults with
+                        PlatformGrantTeam = Some "ops"
+                }
+
+            rig.Permissions.SetTeamPermissions(
+                (TeamId "ops"),
+                {
+                    TeamPermissions.empty with
+                        Pages = Map.ofList [ PageSeedActor.context.UserId, [ PageGrant.SavePlatform ] ]
+                }
+            )
+            |> run
+            |> ignore
+
+            let scope = PageSeedActor.scope ()
+
+            match rig.Store.Reseed(scope, PageSeedActor.context, page, seedOf changedTree) |> run with
+            | Error(PageStoreError.GrantMissing(PageGrant.SavePlatform, PageLayer.Platform)) -> ()
+            | other -> failtestf "the seeder re-seeded on a document's grant: %A" other
+
+            match rig.Store.Detach(scope, PageSeedActor.context, page) |> run with
+            | Error(PageStoreError.GrantMissing(PageGrant.SavePlatform, PageLayer.Platform)) -> ()
+            | other -> failtestf "the seeder detached on a document's grant: %A" other
+        }
+
+        test "the platform-shard mint has one caller: the start-time seeder" {
+            let src =
+                Path.Combine(ToolUp.Platform.Tests.Contracts.ArchitectureFitness.repoRoot (), "src")
+
+            let mint = "ResolvedScope." + "platformShard"
+            let pruned = set [ "bin"; "obj"; "node_modules"; "output"; ".fable" ]
+
+            let rec sources (dir: string) : string seq = seq {
+                yield! Directory.EnumerateFiles(dir, "*.fs")
+
+                for sub in Directory.EnumerateDirectories dir do
+                    if not (pruned.Contains(Path.GetFileName sub)) then
+                        yield! sources sub
+            }
+
+            let callers =
+                sources src
+                |> Seq.filter (fun path -> (File.ReadAllText path).Contains mint)
+                |> Seq.map (fun path -> Path.GetRelativePath(src, path).Replace('\\', '/'))
+                |> Seq.sort
+                |> List.ofSeq
+
+            Expect.equal
+                callers
+                [ "ToolUp.Platform.Server/Server/PageDocumentStore.fs" ]
+                "a second caller is a second place the platform shard is minted"
+        }
+    ]
+
 [<Tests>]
 let tests =
-    testList "Page store and layer fold" [ foldTests; inverseTests; storeTests; documentTests; routeTests ]
+    testList "Page store and layer fold" [ foldTests; inverseTests; storeTests; documentTests; routeTests; seedTests ]

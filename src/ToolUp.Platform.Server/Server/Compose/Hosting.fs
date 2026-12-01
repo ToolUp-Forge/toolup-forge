@@ -240,6 +240,18 @@ module Hosting =
             member _.StopAsync(_ct) = Threading.Tasks.Task.CompletedTask
         }
 
+    /// `atStart` for work the start must wait for: `StartAsync` awaits
+    /// `start` under the host's start token, so the host does not report
+    /// started until it has finished, and an exception it raises fails the
+    /// start. The stop does nothing.
+    let atStartAsync (start: unit -> Async<unit>) : IHostedService =
+        { new IHostedService with
+            member _.StartAsync(ct) =
+                Async.StartImmediateAsTask(start (), ct) :> Threading.Tasks.Task
+
+            member _.StopAsync(_ct) = Threading.Tasks.Task.CompletedTask
+        }
+
     /// The unit that hands `declarations` to the scheduler at start
     /// (`DeferredScheduledJobDeclaration.hostedService`). `OnceAtStart`: it
     /// runs no work of its own — the scheduler's own unit decides where the

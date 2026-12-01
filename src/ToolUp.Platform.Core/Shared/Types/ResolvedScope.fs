@@ -13,7 +13,7 @@ namespace ToolUp.Platform
 //
 // `ResolvedScope` is the value the fact tier keys on. Its
 // representation is PRIVATE: nothing outside this file can construct a
-// `Resolved` case, and the one minting function is `internal` — reachable
+// `Resolved` case, and every minting function is `internal` — reachable
 // from `ToolUp.Platform.Server` (where the scope-resolution middleware runs)
 // and from nowhere a caller could hand a string of its own choosing. A
 // store or gate member that takes a `ResolvedScope` therefore cannot be
@@ -145,8 +145,10 @@ type ResolvedScope =
 
 /// Constructors and accessors for `ResolvedScope`. The only constructor a
 /// consumer can reach is `anonymous`; `ofStorageScope` is internal and is
-/// called by the scope-resolution middleware alone, and `ofCarried`
-/// is internal and is called by the job scheduler alone.
+/// called by the scope-resolution middleware alone, `ofCarried`
+/// is internal and is called by the job scheduler alone, and
+/// `platformShard` is internal and is called by the page store's start-time
+/// seed alone.
 [<RequireQualifiedAccess>]
 module ResolvedScope =
 
@@ -164,8 +166,8 @@ module ResolvedScope =
     /// platform's own server tier.
     let internal ofStorageScope (scope: StorageScope) : ResolvedScope = Resolved scope
 
-    /// Re-mint a scope the platform CARRIED rather than resolved (Phase
-    /// 818) — the job scheduler's run-time mint. A job scheduled through
+    /// Re-mint a scope the platform CARRIED rather than resolved — the
+    /// job scheduler's run-time mint. A job scheduled through
     /// `IJobScheduler.Schedule(scope: ResolvedScope, …)` persists the
     /// resolver's `StorageScope` with its definition; when the job runs,
     /// the scheduler hands the same scope back on `JobContext.Scope`
@@ -176,6 +178,16 @@ module ResolvedScope =
     /// Internal for the same reason as `ofStorageScope`: `InternalsVisibleTo`
     /// reaches the platform's server tier and nothing a caller controls.
     let internal ofCarried (scope: StorageScope) : ResolvedScope = Resolved scope
+
+    /// Mint the platform shard's scope for an act the deployment performs
+    /// as itself, outside any request and any carried job: the page store
+    /// offering each declared page's compiled default at start. It takes no
+    /// argument, so it can name no scope but the platform's, and it is a
+    /// mint of its own rather than a third use of `ofStorageScope` so that
+    /// its provenance stays separately auditable. Internal for the same
+    /// reason as the other two.
+    let internal platformShard () : ResolvedScope =
+        Resolved(StorageScope.ofKey true ScopeKey.platform)
 
     /// The shard key — see `ResolvedScope.ScopeId`.
     let scopeId (scope: ResolvedScope) : string = scope.ScopeId

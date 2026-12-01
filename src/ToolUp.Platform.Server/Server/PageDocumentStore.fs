@@ -449,6 +449,60 @@ module PageAuthority =
                 else
                     refused ()
 
+/// A seed's document as the store keeps it: decoded as a Fuaran-UI wire tree
+/// and re-encoded canonically.
+[<RequireQualifiedAccess>]
+module internal PageSeeds =
+
+    /// The canonical wire JSON of `seed`'s document, or why it is not a tree.
+    let canonical (seed: PageSeed) : Result<string, PageStoreError> =
+        try
+            Encoding.UTF8.GetString seed.Document
+            |> PageLayers.decodeDocument
+            |> Result.map PageLayers.encodeDocument
+            |> Result.mapError PageStoreError.DocumentUndecodable
+        with ex ->
+            Error(PageStoreError.DocumentUndecodable ex.Message)
+
+// ─── The start-time seeder ──────────────────────────────────────────────
+//
+// A deployment that declares its pages (`PageDocumentStoreCompose.
+// withPageSeeds`) has each page's compiled default written into the store
+// when the host starts. That write is the deployment's own act: the
+// operator composed it and shipped its seeds, exactly as they deploy the
+// code. No request and no person is behind it, so it runs as a system
+// actor under the platform shard, both minted here. A consumer can mint
+// neither: the scope's mint is internal to the platform, and the actor is
+// recognised by reference, never by value.
+//
+// The actor holds what offering a seed needs and nothing wider. `Seed`
+// writes only a page that has no seed; it never replaces a stored one.
+// Replacing a stored seed (`Reseed`), detaching a page and saving or
+// resetting any layer stay the acts of a person holding the platform
+// grant, so the store refuses the seeder every one of them.
+
+/// The actor the start-time seed writes as, and the scope it writes under.
+[<RequireQualifiedAccess>]
+module internal PageSeedActor =
+
+    /// The actor's name: its audit rows and the stored objects it writes
+    /// name `system:page-seed-at-start`.
+    [<Literal>]
+    let Name = "page-seed-at-start"
+
+    /// The seeder. The store admits this instance, and no other, to `Seed`
+    /// without a platform grant: a context built from the same name by
+    /// `AccessContext.system` is equal in value and is still an ordinary
+    /// caller, holding no role and no grant.
+    let context: AccessContext = AccessContext.system Name
+
+    /// Whether `caller` is the seeder itself.
+    let isSeeder (caller: AccessContext) : bool =
+        LanguagePrimitives.PhysicalEquality caller context
+
+    /// The platform shard's scope, the one scope the seeder writes under.
+    let scope () : ResolvedScope = ResolvedScope.platformShard ()
+
 // ─── The default implementation ─────────────────────────────────────────
 
 /// `IPageDocumentStore` over `IDataObjectStore` and `IPermissionStore`.
@@ -632,7 +686,9 @@ type BlobPageDocumentStore
     }
 
     /// Resolve the caller's authority over `layer` through the permission
-    /// store and the team roles, and apply the rule.
+    /// store and the team roles, and apply the rule. The start-time seeder
+    /// is refused before either is read: its one admitted act is `Seed`
+    /// (`seedAuthority`).
     let authorise (key: PageLayerKey) (caller: AccessContext) : Async<Result<unit, PageStoreError>> =
         let teamOf () =
             match key.Layer, caller.TeamId with
@@ -655,14 +711,25 @@ type BlobPageDocumentStore
             | PageLayer.Team -> roleOf key.Principal caller.UserId
             | _ -> ok None
 
-        platformTeamGrants ()
-        |> bind (fun platformGrants ->
-            teamGrants ()
-            |> bind (fun grants ->
-                teamRole ()
-                |> bind (fun role -> async {
-                    return PageAuthority.permits options key.Layer caller.PlatformRole role grants platformGrants
-                })))
+        if PageSeedActor.isSeeder caller then
+            fail (PageStoreError.GrantMissing(PageAuthority.needed key.Layer, key.Layer))
+        else
+            platformTeamGrants ()
+            |> bind (fun platformGrants ->
+                teamGrants ()
+                |> bind (fun grants ->
+                    teamRole ()
+                    |> bind (fun role -> async {
+                        return PageAuthority.permits options key.Layer caller.PlatformRole role grants platformGrants
+                    })))
+
+    /// The authority `Seed` needs: the start-time seeder's, or the
+    /// platform grant `authorise` reads.
+    let seedAuthority (key: PageLayerKey) (caller: AccessContext) : Async<Result<unit, PageStoreError>> =
+        if PageSeedActor.isSeeder caller then
+            ok ()
+        else
+            authorise key caller
 
     /// The layers the caller's page folds: the platform layer (required),
     /// the team layer when the scope is a team's, the caller's own layer
@@ -813,16 +880,8 @@ type BlobPageDocumentStore
             })
         |> AuditRow.orRefuse
 
-    let decodeSeed (seed: PageSeed) : Result<string, PageStoreError> =
-        try
-            Encoding.UTF8.GetString seed.Document
-            |> PageLayers.decodeDocument
-            |> Result.map PageLayers.encodeDocument
-            |> Result.mapError PageStoreError.DocumentUndecodable
-        with ex ->
-            Error(PageStoreError.DocumentUndecodable ex.Message)
-
     let platformWrite
+        (admit: PageLayerKey -> AccessContext -> Async<Result<unit, PageStoreError>>)
         (scope: ResolvedScope)
         (caller: AccessContext)
         (page: PageRef)
@@ -834,7 +893,7 @@ type BlobPageDocumentStore
         with
         | Error e -> fail e
         | Ok(shard, key) ->
-            authorise key caller
+            admit key caller
             |> bind (fun () -> load shard key)
             |> bind (fun stored -> then' (shard, key, stored))
 
@@ -842,12 +901,12 @@ type BlobPageDocumentStore
 
         member _.Seed(scope, caller, page, seed) =
             audited scope caller page PageLayer.Platform "seed" []
-            <| match decodeSeed seed with
+            <| match PageSeeds.canonical seed with
                | Error e -> fail e
                | Ok canonical ->
                    let seedHash = PageLayers.digest canonical
 
-                   platformWrite scope caller page (fun (shard, key, stored) ->
+                   platformWrite seedAuthority scope caller page (fun (shard, key, stored) ->
                        match stored with
                        | Some s when s.Detached -> ok (SeedOutcome.Detached(defaultArg s.SeedHash ""))
                        | Some s when s.SeedHash = Some seedHash -> ok (SeedOutcome.AlreadySeeded seedHash)
@@ -1049,12 +1108,12 @@ type BlobPageDocumentStore
 
         member _.Reseed(scope, caller, page, seed) =
             audited scope caller page PageLayer.Platform "reseed" []
-            <| match decodeSeed seed with
+            <| match PageSeeds.canonical seed with
                | Error e -> fail e
                | Ok canonical ->
                    let seedHash = PageLayers.digest canonical
 
-                   platformWrite scope caller page (fun (shard, key, stored) ->
+                   platformWrite authorise scope caller page (fun (shard, key, stored) ->
                        match stored with
                        | None -> fail PageStoreError.NotSeeded
                        | Some current ->
@@ -1099,7 +1158,7 @@ type BlobPageDocumentStore
 
         member _.Detach(scope, caller, page) =
             audited scope caller page PageLayer.Platform "detach" []
-            <| platformWrite scope caller page (fun (shard, key, stored) ->
+            <| platformWrite authorise scope caller page (fun (shard, key, stored) ->
                 match stored with
                 | None -> fail PageStoreError.NotSeeded
                 | Some current when current.Detached ->
@@ -1289,6 +1348,122 @@ module PageDocumentRoute =
                             ctx
             })
 
+/// What the start-time seed did for one declared page.
+type PageSeedResult = {
+    Page: PageRef
+    /// SHA-256 of the offered seed's canonical document.
+    OfferedSeedHash: string
+    /// What offering the seed did. `Diverged` and `Detached` carry the
+    /// stored seed's hash, which stands.
+    Outcome: SeedOutcome
+}
+
+/// What the start-time seed did, page by page in declaration order.
+/// `PageDocumentStoreCompose.withPageSeeds` registers it, and the host's
+/// start fills it once, so an operator reads a diverged or detached page
+/// from the running deployment rather than from the start's log. Empty until
+/// the start has run.
+[<Sealed>]
+type PageSeedReport internal () =
+    let mutable results: PageSeedResult list = []
+
+    /// The pages offered so far, in declaration order.
+    member _.Results: PageSeedResult list = results
+
+    member internal _.Record(result: PageSeedResult) = results <- results @ [ result ]
+
+/// The store refused the start-time seed of `page`, so the host does not
+/// start.
+exception PageSeedRefused of page: PageRef * error: PageStoreError with
+    override this.Message =
+        sprintf
+            "the start-time seed of page '%s/%s' was refused: %s"
+            this.page.Module
+            this.page.Page
+            (PageStoreError.code this.error)
+
+/// The one-shot the start-time seed runs.
+[<RequireQualifiedAccess>]
+module internal PageSeedAtStart =
+
+    let private name (page: PageRef) = sprintf "%s/%s" page.Module page.Page
+
+    /// Offer `seed` as the seeder. A stale write means another replica
+    /// seeded the page between this offer's read and its write; offered
+    /// again, the seed reads what that replica stored.
+    let private offer (store: IPageDocumentStore) (page: PageRef) (seed: PageSeed) = async {
+        let attempt () =
+            store.Seed(PageSeedActor.scope (), PageSeedActor.context, page, seed)
+
+        match! attempt () with
+        | Error(PageStoreError.StaleWrite _) -> return! attempt ()
+        | result -> return result
+    }
+
+    /// Offer each declared page's seed once, in order: log what each offer
+    /// did, record it on `report`, and raise `PageSeedRefused` for the first
+    /// page the store refuses.
+    let run
+        (store: IPageDocumentStore)
+        (logger: ILogger)
+        (report: PageSeedReport)
+        (declared: (PageRef * (unit -> PageSeed)) list)
+        : Async<unit> =
+        async {
+            for page, seedOf in declared do
+                let seed =
+                    try
+                        seedOf ()
+                    with ex ->
+                        raise (
+                            InvalidOperationException(sprintf "the seed function of page '%s' threw" (name page), ex)
+                        )
+
+                match! offer store page seed with
+                | Error error -> raise (PageSeedRefused(page, error))
+                | Ok outcome ->
+                    let offered =
+                        PageSeeds.canonical seed
+                        |> Result.map PageLayers.digest
+                        |> Result.defaultValue ""
+
+                    match outcome with
+                    | SeedOutcome.Seeded(version, hash) ->
+                        logger.Info(
+                            sprintf
+                                "page store: seeded page '%s' at start (seed %s, version %d)"
+                                (name page)
+                                hash
+                                version
+                        )
+                    | SeedOutcome.AlreadySeeded hash ->
+                        logger.Info(sprintf "page store: page '%s' already holds its seed (%s)" (name page) hash)
+                    | SeedOutcome.Diverged stored ->
+                        logger.Warn(
+                            sprintf
+                                "page store: page '%s' has diverged: the stored seed %s differs from the offered seed %s. The stored seed stands until an operator re-seeds the page."
+                                (name page)
+                                stored
+                                offered
+                        )
+                    | SeedOutcome.Detached stored ->
+                        logger.Warn(
+                            sprintf
+                                "page store: page '%s' is detached: the stored seed %s stands and the offered seed %s is not adopted."
+                                (name page)
+                                stored
+                                offered
+                        )
+
+                    report.Record(
+                        {
+                            PageSeedResult.Page = page
+                            OfferedSeedHash = offered
+                            Outcome = outcome
+                        }
+                    )
+        }
+
 /// Composition for the page store.
 [<RequireQualifiedAccess>]
 module PageDocumentStoreCompose =
@@ -1340,3 +1515,75 @@ module PageDocumentStoreCompose =
                 }
 
         mounted |> ServerApp.addContribution (Contribution.service componentId register)
+
+    /// The hosted unit the start-time seed runs as.
+    let private seedsUnit = "page-seeds"
+
+    /// Offers each declared page's seed to the page store once, when the
+    /// host starts: `pages` pairs each page with the function returning its
+    /// compiled default. Every profile runs it (`OnceAtStart`), and a start
+    /// waits for it.
+    ///
+    /// **Who writes the seed.** Offering a page's compiled default is the
+    /// deployment's own act, like deploying its code, so no consumer supplies
+    /// the scope or the actor. The step writes as a system actor
+    /// (`system:page-seed-at-start`, named on each seed's audit row) under
+    /// the platform shard, and forge mints both itself. The platform layer
+    /// is the operator's, so the actor holds exactly what `Seed` needs and
+    /// nothing wider: the store refuses it `Reseed`, `Detach`, `AppendOps`
+    /// and `ResetLayer`, and `Seed` writes only a page that has no seed.
+    ///
+    /// **What a start does with each page.** `Seeded` and `AlreadySeeded`
+    /// are logged at info. `Diverged` (the stored seed differs from the one
+    /// offered) and `Detached` are logged as warnings naming the page and
+    /// both hashes; the stored seed stands, since adopting a new default is an
+    /// operator's recorded `Reseed`, and the start goes on. Every outcome
+    /// is recorded on the registered `PageSeedReport`. A store refusal
+    /// fails the start with `PageSeedRefused`, naming the page.
+    ///
+    /// Refused at composition (`CompositionRefused`): composed before
+    /// `withPageDocumentStore` (`MissingDependency`), a page declared twice
+    /// or the step composed twice (`InvalidDeclaration`; declare every page
+    /// in one call).
+    let withPageSeeds (pages: (PageRef * (unit -> PageSeed)) list) (app: ServerApp) : ServerApp =
+        let builder = "PageDocumentStoreCompose.withPageSeeds"
+
+        let refuseDeclaration reason =
+            ServiceComposition.refuse (CompositionRefusal.InvalidDeclaration(builder, reason))
+
+        if not (app.Contributions |> List.exists (fun c -> c.Owner = componentId)) then
+            ServiceComposition.refuse (
+                CompositionRefusal.MissingDependency(
+                    builder,
+                    "IPageDocumentStore",
+                    "compose PageDocumentStoreCompose.withPageDocumentStore before this step"
+                )
+            )
+
+        let composedBefore =
+            app.Contributions
+            |> List.exists (fun c ->
+                match c.Kind with
+                | Hosted hosted -> hosted.Id = BackgroundUnit.id seedsUnit
+                | _ -> false)
+
+        if composedBefore then
+            refuseDeclaration "the step is composed twice; declare every page in one call"
+
+        match pages |> List.countBy fst |> List.filter (fun (_, count) -> count > 1) with
+        | (page, _) :: _ -> refuseDeclaration (sprintf "page '%s/%s' is declared twice" page.Module page.Page)
+        | [] -> ()
+
+        let register (services: IServiceCollection) =
+            services.AddSingleton<PageSeedReport>(fun (_: IServiceProvider) -> PageSeedReport())
+
+        let seeds =
+            BackgroundUnit.create seedsUnit OnceAtStart (fun sp ->
+                let store = sp.GetRequiredService<IPageDocumentStore>()
+                let logger = sp.GetRequiredService<ILogger>()
+                let report = sp.GetRequiredService<PageSeedReport>()
+                Hosting.atStartAsync (fun () -> PageSeedAtStart.run store logger report pages))
+
+        app
+        |> ServerApp.addContribution (Contribution.service componentId register)
+        |> ServerApp.addContribution (Contribution.hosted componentId seeds)

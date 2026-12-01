@@ -3267,6 +3267,7 @@ ToolUp.Platform.Compose.Hosting.admit(Microsoft.Extensions.DependencyInjection.I
 ToolUp.Platform.Compose.Hosting.admits(ToolUp.Platform.ServerConfig, ToolUp.Platform.Compose.BackgroundUnit) : System.Boolean
 ToolUp.Platform.Compose.Hosting.admitsPlacement(ToolUp.Platform.ServerConfig, ToolUp.Platform.Compose.Placement, System.Boolean) : System.Boolean
 ToolUp.Platform.Compose.Hosting.atStart(Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, Microsoft.FSharp.Core.Unit]) : Microsoft.Extensions.Hosting.IHostedService
+ToolUp.Platform.Compose.Hosting.atStartAsync(Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.Unit]]) : Microsoft.Extensions.Hosting.IHostedService
 ToolUp.Platform.Compose.Hosting.deferredJobs(System.String, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Jobs.DeferredScheduledJobDeclaration]) : ToolUp.Platform.Compose.BackgroundUnit
 ToolUp.Platform.Compose.Hosting.describe(ToolUp.Platform.ServerConfig, System.Collections.Generic.IEnumerable`1[ToolUp.Platform.Compose.BackgroundUnitRecord]) : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Compose.HostingRow]
 ToolUp.Platform.Compose.Hosting.records(Microsoft.Extensions.DependencyInjection.IServiceCollection) : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Compose.BackgroundUnitRecord]
@@ -4068,6 +4069,7 @@ ToolUp.Platform.Compose.PageDocumentRoute.status(ToolUp.Platform.Compose.PageSto
 ToolUp.Platform.Compose.PageDocumentStoreCompose (class)
 ToolUp.Platform.Compose.PageDocumentStoreCompose.componentId : ToolUp.Platform.ComponentId { get }
 ToolUp.Platform.Compose.PageDocumentStoreCompose.withPageDocumentStore(ToolUp.Platform.Compose.PageStoreOptions, ToolUp.Platform.Compose.ServerApp) : ToolUp.Platform.Compose.ServerApp
+ToolUp.Platform.Compose.PageDocumentStoreCompose.withPageSeeds(Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[ToolUp.Platform.Compose.PageRef, Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, ToolUp.Platform.Compose.PageSeed]]], ToolUp.Platform.Compose.ServerApp) : ToolUp.Platform.Compose.ServerApp
 ToolUp.Platform.Compose.PageLayer (class)
 ToolUp.Platform.Compose.PageLayer.Individual : ToolUp.Platform.Compose.PageLayer { get }
 ToolUp.Platform.Compose.PageLayer.IsIndividual : System.Boolean { get }
@@ -4116,6 +4118,19 @@ ToolUp.Platform.Compose.PageSeed (class)
 ToolUp.Platform.Compose.PageSeed..ctor(System.Byte[], Microsoft.FSharp.Core.FSharpOption`1[System.Byte[]])
 ToolUp.Platform.Compose.PageSeed.Document : System.Byte[] { get }
 ToolUp.Platform.Compose.PageSeed.Sidecar : Microsoft.FSharp.Core.FSharpOption`1[System.Byte[]] { get }
+ToolUp.Platform.Compose.PageSeedRefused (class)
+ToolUp.Platform.Compose.PageSeedRefused..ctor()
+ToolUp.Platform.Compose.PageSeedRefused..ctor(ToolUp.Platform.Compose.PageRef, ToolUp.Platform.Compose.PageStoreError)
+ToolUp.Platform.Compose.PageSeedRefused.Message : System.String { get }
+ToolUp.Platform.Compose.PageSeedRefused.error : ToolUp.Platform.Compose.PageStoreError { get }
+ToolUp.Platform.Compose.PageSeedRefused.page : ToolUp.Platform.Compose.PageRef { get }
+ToolUp.Platform.Compose.PageSeedReport (class)
+ToolUp.Platform.Compose.PageSeedReport.Results : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Compose.PageSeedResult] { get }
+ToolUp.Platform.Compose.PageSeedResult (class)
+ToolUp.Platform.Compose.PageSeedResult..ctor(ToolUp.Platform.Compose.PageRef, System.String, ToolUp.Platform.Compose.SeedOutcome)
+ToolUp.Platform.Compose.PageSeedResult.OfferedSeedHash : System.String { get }
+ToolUp.Platform.Compose.PageSeedResult.Outcome : ToolUp.Platform.Compose.SeedOutcome { get }
+ToolUp.Platform.Compose.PageSeedResult.Page : ToolUp.Platform.Compose.PageRef { get }
 ToolUp.Platform.Compose.PageStoreError (class)
 ToolUp.Platform.Compose.PageStoreError.IsDocumentUndecodable : System.Boolean { get }
 ToolUp.Platform.Compose.PageStoreError.IsGrantMissing : System.Boolean { get }

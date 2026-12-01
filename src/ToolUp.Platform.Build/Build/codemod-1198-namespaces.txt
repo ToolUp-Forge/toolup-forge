@@ -1732,6 +1732,12 @@ type ToolUp.Platform PageLayers ToolUp.Platform.Compose
 type ToolUp.Platform PageRef ToolUp.Platform.Compose
 type ToolUp.Platform PageSaveReceipt ToolUp.Platform.Compose
 type ToolUp.Platform PageSeed ToolUp.Platform.Compose
+type ToolUp.Platform PageSeedActor ToolUp.Platform.Compose
+type ToolUp.Platform PageSeedAtStart ToolUp.Platform.Compose
+type ToolUp.Platform PageSeedRefused ToolUp.Platform.Compose
+type ToolUp.Platform PageSeedReport ToolUp.Platform.Compose
+type ToolUp.Platform PageSeedResult ToolUp.Platform.Compose
+type ToolUp.Platform PageSeeds ToolUp.Platform.Compose
 type ToolUp.Platform PageStoreError ToolUp.Platform.Compose
 type ToolUp.Platform PageStoreOptions ToolUp.Platform.Compose
 type ToolUp.Platform PayloadFormat ToolUp.Platform.Infra
