@@ -684,6 +684,13 @@ module ModelLineRefresh =
             | Ok(_, rows) -> return Ok(version, rows)
     }
 
+    /// The version `r` names, without its rows; any failure reads as absent.
+    let private tryVersion (datasets: IDatasetStore) (r: DatasetVersionRef) = async {
+        match! datasets.GetVersion(r.ScopeId, r.DatasetId, r.Version) with
+        | Ok version -> return Some version
+        | Error _ -> return None
+    }
+
     let private refOf (version: DatasetVersion) : DatasetVersionRef = {
         ScopeId = version.ScopeId
         DatasetId = version.DatasetId
@@ -755,9 +762,9 @@ module ModelLineRefresh =
                         match trainedOn with
                         | None -> return None
                         | Some r ->
-                            match! deps.Datasets.GetVersion(r.ScopeId, r.DatasetId, r.Version) with
-                            | Error _ -> return None
-                            | Ok version ->
+                            match! tryVersion deps.Datasets r with
+                            | None -> return None
+                            | Some version ->
                                 let source =
                                     Map.tryFind SourceKey version.Metadata
                                     |> Option.bind DatasetVersionRef.tryParseKey
@@ -765,10 +772,7 @@ module ModelLineRefresh =
                                 let! vintage = async {
                                     match source with
                                     | None -> return Some version
-                                    | Some s ->
-                                        match! deps.Datasets.GetVersion(s.ScopeId, s.DatasetId, s.Version) with
-                                        | Ok v -> return Some v
-                                        | Error _ -> return None
+                                    | Some s -> return! tryVersion deps.Datasets s
                                 }
 
                                 return
