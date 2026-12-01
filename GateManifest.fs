@@ -934,6 +934,8 @@ let notRead: (string * string) list = [
     "named by the template gates (CI-only rows) and by AffectedLaneTests' fixture literals; no leg VerifyAll runs opens a template's own"
     "templates/*/nuget.config",
     "named by the template gates (CI-only rows) and by fixture literals in AffectedLaneTests and PublishedSmokeTests; no leg VerifyAll runs opens a template's own"
+    "templates/*/.gitattributes",
+    "file-name literal: dotnetDefault here names the root .gitattributes, a default input; a template's own pins its declared files' line endings in the scaffold, which no leg VerifyAll runs opens"
     "templates/*/run.ps1",
     "file-name literal: dotnetDefault here names the root run.ps1, a default input; a template's own is its scaffold's entry point, which no leg VerifyAll runs opens"
     "templates/*/compose.yml", "named by tools/ToolUp.PortGuard, which is outside the solution and which no leg runs"
