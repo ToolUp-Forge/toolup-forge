@@ -58,18 +58,22 @@ let private resolveScope (ctx: HttpContext) : StorageScope =
             Persist = true
         }
 
-let private resolveStorage (ctx: HttpContext) : IBlobStorage option =
-    match ctx.RequestServices.GetService(typeof<IBlobStorage>) with
-    | :? IBlobStorage as s -> Some s
+/// A service from the request's container. The tools run per request with
+/// only the request, so this is where they read what the deployment composed.
+let private requestService<'T> (ctx: HttpContext) : 'T option =
+    match ctx.RequestServices.GetService(typeof<'T>) with
+    | :? 'T as service -> Some service
     | _ -> None
+
+let private resolveStorage (ctx: HttpContext) : IBlobStorage option = requestService<IBlobStorage> ctx
 
 /// Whether the caller may read its own scope's documents: always when the
 /// deployment declares no knowledge collection, otherwise when an upload
 /// collection's audience admits it. A request carrying no access context is
 /// judged as an unresolved one.
 let private ownDocumentsReadable (ctx: HttpContext) : bool =
-    match ctx.RequestServices.GetService(typeof<KnowledgeCollections.KnowledgeCollectionSet>) with
-    | :? KnowledgeCollections.KnowledgeCollectionSet as set ->
+    match requestService<KnowledgeCollections.KnowledgeCollectionSet> ctx with
+    | Some set ->
         AccessContext.ofItems ctx.Items
         |> Option.defaultWith (fun () -> AccessContext.unresolved "KnowledgeBase.AICompose")
         |> KnowledgeCollections.KnowledgeCollection.admitsUploads set.Collections

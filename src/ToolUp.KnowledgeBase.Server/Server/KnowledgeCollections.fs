@@ -462,30 +462,22 @@ module KnowledgeCollection =
                       | KnowledgeCollectionSource.Uploads _ -> true
                       | KnowledgeCollectionSource.Files _ -> false))
 
-/// Ingests the declared files at start. A refusal fails the start.
-type internal KnowledgeCollectionIngestion(services: IServiceProvider) =
+/// Ingests the declared files at start, into the scope `deps` names. A
+/// refusal fails the start.
+type internal KnowledgeCollectionIngestion(set: KnowledgeCollectionSet, deps: Lazy<KnowledgeApiDeps>) =
     interface IHostedService with
         member _.StartAsync cancellationToken =
-            match services.GetService<KnowledgeCollectionSet>() |> box with
-            | :? KnowledgeCollectionSet as set when not set.Files.IsEmpty ->
-                let deps = {
-                    KnowledgeApiDeps.resolveFrom
-                        services
-                        ResolvedScope.anonymous
-                        (Some KnowledgeCollection.deploymentScope)
-                        KnowledgeCollection.IngestingPrincipal with
-                        PublishInventory = fun () -> async.Return()
-                }
-
+            if set.Files.IsEmpty then
+                Task.CompletedTask
+            else
                 Async.StartAsTask(
                     async {
-                        let! _ = KnowledgeCollection.ingest deps set.Files
+                        let! _ = KnowledgeCollection.ingest deps.Value set.Files
                         return ()
                     },
                     cancellationToken = cancellationToken
                 )
                 :> Task
-            | _ -> Task.CompletedTask
 
         member _.StopAsync _ = Task.CompletedTask
 
@@ -507,7 +499,18 @@ let internal register (set: KnowledgeCollectionSet) (s: IServiceCollection) : IS
         |> ignore
 
         s.AddSingleton<IHostedService>(fun (sp: IServiceProvider) ->
-            new KnowledgeCollectionIngestion(sp) :> IHostedService)
+            let deps =
+                lazy
+                    {
+                        KnowledgeApiDeps.resolveFrom
+                            sp
+                            ResolvedScope.anonymous
+                            (Some KnowledgeCollection.deploymentScope)
+                            KnowledgeCollection.IngestingPrincipal with
+                            PublishInventory = fun () -> async.Return()
+                    }
+
+            new KnowledgeCollectionIngestion(sp.GetRequiredService<KnowledgeCollectionSet>(), deps) :> IHostedService)
         |> ignore
 
     s
