@@ -2246,18 +2246,74 @@ let main args =
                 Trace.traceError (sprintf "VerifyFuaranCoResolution: %d refusal(s), named above." refused.Length)
                 1
 
+    // The second rule: every restore graph of every solution project holds each
+    // substrate family at one version, read from the `obj/project.assets.json`
+    // the solution build's restore wrote (verify.ps1 builds before any leg). A
+    // project with no assets file is a refusal, never a skip: the rule cannot
+    // decide a graph it cannot read.
+    let runVerifyOneSubstrateVersion (root: string) : int =
+        let projects =
+            Gate.solutionProjects (File.ReadAllText(Path.Combine(root, "ToolUp.Forge.sln")))
+
+        let findings = [
+            for project in projects do
+                let name = Path.GetFileNameWithoutExtension project
+
+                let assets =
+                    Path.Combine(root, Path.GetDirectoryName project, "obj", "project.assets.json")
+
+                if not (File.Exists assets) then
+                    Error(sprintf "%s: %s does not exist; restore the solution first" name assets)
+                else
+                    match FuaranCoResolution.graphsOfAssets (File.ReadAllText assets) with
+                    | Error e -> Error(sprintf "%s: %s" assets e)
+                    | Ok graphs ->
+                        for framework, graph in graphs do
+                            let label =
+                                if graphs.Length > 1 then
+                                    sprintf "%s (%s)" name framework
+                                else
+                                    name
+
+                            for mixed in FuaranCoResolution.mixedFamilies label graph do
+                                Ok mixed
+        ]
+
+        match findings with
+        | [] ->
+            Trace.tracefn
+                "VerifyFuaranCoResolution: OK — every restore graph of the %d solution projects holds one version of each of %s."
+                projects.Length
+                (String.concat " and " FuaranCoResolution.substrateFamilies)
+
+            0
+        | found ->
+            for f in found do
+                match f with
+                | Ok mixed -> Trace.traceError ("  REFUSED " + FuaranCoResolution.describeMixed mixed)
+                | Error e -> Trace.traceError ("  REFUSED " + e)
+
+            Trace.traceError (
+                sprintf "VerifyFuaranCoResolution: %d restore graph refusal(s), named above." found.Length
+            )
+
+            1
+
     Target.create "VerifyFuaranCoResolution" (fun _ ->
         let file name fallback =
             Flags.value name flags
             |> Option.map Path.GetFullPath
             |> Option.defaultValue fallback
 
-        match
+        let floors =
             runVerifyFuaranCoResolution
                 (file "--props" (Path.Combine(__SOURCE_DIRECTORY__, "Directory.Packages.props")))
                 (file "--snapshot" fuaranFloorsFile)
                 (file "--boundary" (Path.Combine(__SOURCE_DIRECTORY__, "docs", "platform", "open-core-boundary.md")))
-        with
+
+        let graphs = runVerifyOneSubstrateVersion __SOURCE_DIRECTORY__
+
+        match max floors graphs with
         | 0 -> ()
         | code -> failwithf "VerifyFuaranCoResolution: exited %d; the verdicts are printed above." code)
 

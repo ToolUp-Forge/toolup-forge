@@ -64,7 +64,9 @@ type ViewRefusal =
     /// The pipeline names a parameter the view does not declare, or the view
     /// declares one its pipeline never names.
     | ParameterMismatch of view: string * undeclared: string list * unused: string list
-    /// `Fuaran.DB`'s pipeline check refused the pipeline against the model.
+    /// `Fuaran.DB`'s pipeline check refused the pipeline against the model,
+    /// the module declares no model, or the pipeline carries a verb forge does
+    /// not yet offer (code `StepNotAdmitted`).
     | ModelCheck of view: string * code: string * reason: string
     /// The walk could not name the result's columns.
     | OpenResult of view: string * reason: string
@@ -137,9 +139,15 @@ module ViewRegistry =
         | Fuaran.DB.PipelineRefusal.Operand _ -> "Operand"
         | Fuaran.DB.PipelineRefusal.OperandMisused _ -> "OperandMisused"
         | Fuaran.DB.PipelineRefusal.UnresolvedJoinKey _ -> "UnresolvedJoinKey"
-        | Fuaran.DB.PipelineRefusal.StepNotAdmitted _ -> "StepNotAdmitted"
 
-    /// Check one view against the model it is declared over.
+    /// The code a view carrying a verb forge does not yet offer is refused
+    /// under (`PipelineProfile.notOffered`).
+    [<Literal>]
+    let private NotOfferedCode = "StepNotAdmitted"
+
+    /// Check one view against the model it is declared over. A verb forge does
+    /// not yet offer is refused by its wire spelling before the model check,
+    /// as `evaluate_pipeline` refuses it: the model check alone does not.
     let checkView (model: RegisteredDatasetModel) (view: FactViewDefinition) : Result<RegisteredView, ViewRefusal> =
         match PipelineTool.decode view.Pipeline with
         | Error refusal -> Error(ViewRefusal.Undecodable(view.Id, PipelineTool.refusalText refusal))
@@ -152,24 +160,30 @@ module ViewRegistry =
             if not undeclared.IsEmpty || not unused.IsEmpty then
                 Error(ViewRefusal.ParameterMismatch(view.Id, undeclared, unused))
             else
-                match PipelineCheck.check model.Model (Ref view.Table) pipeline with
-                | Error r -> Error(ViewRefusal.ModelCheck(view.Id, refusalCode r, PipelineCheck.describe r))
-                | Ok(SchemaKnowledge.AtLeast(_, reason)) -> Error(ViewRefusal.OpenResult(view.Id, reason))
-                | Ok(SchemaKnowledge.Closed columns) ->
-                    let walked = columns |> List.map _.Name
-                    let wanted = view.Columns |> List.map _.Name
+                match PipelineProfile.notOffered PipelineProfile.knownSteps pipeline with
+                | Some refusal ->
+                    Error(
+                        ViewRefusal.ModelCheck(view.Id, NotOfferedCode, ToolUp.Facts.PipelineRefusal.describe refusal)
+                    )
+                | None ->
+                    match PipelineCheck.check model.Model (Ref view.Table) pipeline with
+                    | Error r -> Error(ViewRefusal.ModelCheck(view.Id, refusalCode r, PipelineCheck.describe r))
+                    | Ok(SchemaKnowledge.AtLeast(_, reason)) -> Error(ViewRefusal.OpenResult(view.Id, reason))
+                    | Ok(SchemaKnowledge.Closed columns) ->
+                        let walked = columns |> List.map _.Name
+                        let wanted = view.Columns |> List.map _.Name
 
-                    if walked <> wanted then
-                        Error(ViewRefusal.ColumnsDisagree(view.Id, wanted, walked))
-                    else
-                        Ok {
-                            Module = model.Module
-                            Definition = view
-                            Pipeline = pipeline
-                            PipelineHash = IncrementalCodec.pipelineHash pipeline
-                            ModelHash = model.Hash
-                            Joins = joinedTables pipeline
-                        }
+                        if walked <> wanted then
+                            Error(ViewRefusal.ColumnsDisagree(view.Id, wanted, walked))
+                        else
+                            Ok {
+                                Module = model.Module
+                                Definition = view
+                                Pipeline = pipeline
+                                PipelineHash = IncrementalCodec.pipelineHash pipeline
+                                ModelHash = model.Hash
+                                Joins = joinedTables pipeline
+                            }
 
     /// Check every view the composition declares against its module's model
     /// (`DatasetModelRegistry.check` first). `Ok` holds every view; `Error`

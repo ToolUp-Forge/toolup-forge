@@ -412,22 +412,38 @@ let private tests2 =
             | other -> failtestf "expected the unrelated-join refusal, got %A" other
         }
 
-        test "a view carrying a kmeans step is refused by the model check, naming the step" {
-            let pipeline = [ KMeans(KMeansSpec.create [ "revenue", Col "revenue" ] 2 7L) ]
+        test "a view carrying a kmeans or a bootstrap step is refused, naming the step" {
+            let steps = [
+                "kmeans", KMeans(KMeansSpec.create [ "revenue", Col "revenue" ] 2 7L)
+                "bootstrap",
+                Bootstrap(
+                    BootstrapSpec.create
+                        [
+                            {
+                                Name = "total"
+                                Fn = Sum
+                                Of = "revenue"
+                            }
+                        ]
+                        50
+                        7L
+                )
+            ]
 
-            let c =
-                composition model described [
-                    {
-                        view "clusters" trade.Id pipeline with
-                            Parameters = []
-                            Columns = [ column "cluster" ]
-                    }
-                ]
+            for name, step in steps do
+                let c =
+                    composition model described [
+                        {
+                            view "resampled" trade.Id [ step ] with
+                                Parameters = []
+                                Columns = [ column "cluster" ]
+                        }
+                    ]
 
-            match viewRefusals c with
-            | [ ViewRefusal.ModelCheck("clusters", "StepNotAdmitted", reason) ] ->
-                Expect.stringContains reason "kmeans" "names the step by its wire spelling"
-            | other -> failtestf "expected the step-not-admitted refusal, got %A" other
+                match viewRefusals c with
+                | [ ViewRefusal.ModelCheck("resampled", "StepNotAdmitted", reason) ] ->
+                    Expect.stringContains reason (sprintf "'%s'" name) "names the step by its wire spelling"
+                | other -> failtestf "expected the step-not-admitted refusal for %s, got %A" name other
         }
 
         test "a view whose declared columns are not its result's is refused" {

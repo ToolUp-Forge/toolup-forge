@@ -34,6 +34,14 @@
 /// tier caught up, or the floor it was declared for moved), and a pinned Fuaran.UI
 /// newer than the snapshotted release (the snapshot is stale).
 ///
+/// **One substrate version per restore graph.** NuGet resolves one version per
+/// package id, never per family, so a graph can hold two packages of one
+/// substrate family at different versions when a dependency was built on an older
+/// release. Every restore graph of every solution project (read from its
+/// `project.assets.json`) holds each substrate family (`substrateFamilies`) at ONE
+/// version; a second is a refusal naming the project, the package and both
+/// versions.
+///
 /// Pure and BCL-only, compiled into the build driver and source-linked into
 /// `ToolUp.Platform.Build.Tests`, so the gate and its go-red proofs run one
 /// implementation. The snapshot is read from a committed file and refreshed by a
@@ -639,6 +647,100 @@ let leadsOfMarkdown (text: string) : Result<Lead list, string> =
                                     }
                                 ]))
                     (Ok [])
+
+// ─── One substrate version per restore graph ─────────────────────────────
+
+/// The families released as one lockstep line, whose packages a restore graph
+/// holds at ONE version. NuGet resolves one version per package id, never per
+/// family, so a graph can hold `Fuaran.Core.Column` 0.46.0 beside
+/// `Fuaran.Core.AiSurface` 0.44.1: a package built on the older Core running
+/// over the newer one, a combination neither release was tested as.
+let substrateFamilies = [ "Fuaran.Core"; "Fuaran.Compute" ]
+
+/// A substrate family one restore graph holds at more than one version.
+type MixedGraph = {
+    /// The project whose graph it is, as the caller names it.
+    Project: string
+    Family: string
+    /// The family's newest version in the graph.
+    Newest: string
+    /// The family's packages resolved at the newest version.
+    AtNewest: string list
+    /// Every package of the family resolved at an older version, with it.
+    Older: (string * string) list
+}
+
+/// The restore graphs a `project.assets.json` records, one per target
+/// framework (a runtime-specific target repeats its framework's graph and is
+/// skipped), each as the package ids and versions it resolved.
+let graphsOfAssets (json: string) : Result<(string * (string * string) list) list, string> =
+    try
+        use doc = JsonDocument.Parse json
+
+        match doc.RootElement.TryGetProperty "targets" with
+        | false, _ -> Error "the assets file has no `targets`"
+        | true, targets ->
+            Ok [
+                for target in targets.EnumerateObject() do
+                    if not (target.Name.Contains '/') then
+                        target.Name,
+                        [
+                            for entry in target.Value.EnumerateObject() do
+                                match entry.Value.TryGetProperty "type" with
+                                | true, kind when kind.GetString() = "package" ->
+                                    match entry.Name.Split('/', 2) with
+                                    | [| id; version |] -> id, version
+                                    | _ -> entry.Name, ""
+                                | _ -> ()
+                        ]
+            ]
+    with :? JsonException as e ->
+        Error(sprintf "the assets file is not JSON: %s" e.Message)
+
+/// The substrate families `graph` (a project's resolved package ids and
+/// versions) holds at more than one version.
+let mixedFamilies (project: string) (graph: (string * string) list) : MixedGraph list =
+    let newestFirst (a: string) (b: string) =
+        match SemVer.tryParse a, SemVer.tryParse b with
+        | Some x, Some y -> SemVer.compare y x
+        | _ -> String.CompareOrdinal(b, a)
+
+    substrateFamilies
+    |> List.choose (fun family ->
+        let members = graph |> List.filter (fun (id, _) -> familyOf id = Some family)
+
+        match members |> List.map snd |> List.distinct |> List.sortWith newestFirst with
+        | newest :: _ :: _ ->
+            Some {
+                Project = project
+                Family = family
+                Newest = newest
+                AtNewest = members |> List.filter (fun (_, v) -> v = newest) |> List.map fst |> List.sort
+                Older = members |> List.filter (fun (_, v) -> v <> newest) |> List.sort
+            }
+        | _ -> None)
+
+/// One line naming the project, each package resolved at an older version and
+/// the version the rest of its family resolves at.
+let describeMixed (m: MixedGraph) : string =
+    let older =
+        m.Older |> List.map (fun (id, v) -> sprintf "%s %s" id v) |> String.concat ", "
+
+    let atNewest =
+        match m.AtNewest with
+        | first :: second :: _ :: _ -> sprintf "%s, %s and %d more" first second (m.AtNewest.Length - 2)
+        | ids -> String.concat ", " ids
+
+    sprintf
+        "%s: its restore graph holds %s at more than one version: %s beside %s %s (%s). Raise whatever depends on the older version to a release built on %s %s."
+        m.Project
+        m.Family
+        older
+        m.Family
+        m.Newest
+        atNewest
+        m.Family
+        m.Newest
 
 // ─── The co-build probe's scaffold ───────────────────────────────────────
 

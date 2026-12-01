@@ -197,12 +197,14 @@ from a public repository, so a released ToolUp package that carries it restores 
   Its provider, session record and SQL dialects are not referenced: nothing here lowers a
   pipeline to a statement or opens a connection.
 - **One pin for the producing repository**, `FuaranDbVersion`, beside the Core, Compute and
-  UI pins. The pinned release (`Fuaran.DB` 0.5.0) is built on `Fuaran.Core` 0.45.0 and
-  `Fuaran.Compute` 0.46.0, behind the pins above (0.46.0 and 0.50.1). Every reference it makes
-  binds beside them (the reference scan below). The `Fuaran.Core` packages it depends on that no
-  pin here names (`AiSurface`, `Conformance`, `Idl`, `Observer`, `OpStream.Dag`, `Projection`,
-  `Query`) resolve at its 0.45.0 floor, beside the pinned packages at 0.46.0, until a
-  `Fuaran.DB` release built on `Fuaran.Core` 0.46.0 moves them.
+  UI pins. The pinned release (`Fuaran.DB` 0.6.0) is built on the pins above: every
+  `Fuaran.Core` package it depends on floors at 0.46.0, including those no pin here names
+  (`AiSurface`, `Conformance`, `Idl`, `Observer`, `OpStream.Dag`, `Projection`, `Query`), and
+  `Fuaran.Compute.DataFrame` at 0.50.1, so its graph holds one Core and one Compute version.
+- **A verb forge does not yet offer is refused by forge.** From 0.6.0 the pipeline check no
+  longer refuses a `kmeans` or `bootstrap` step by name; the model's own rules decide it. forge
+  still offers neither, so a view carrying one is refused at registration by its wire spelling
+  (code `StepNotAdmitted`), exactly as `evaluate_pipeline` refuses one.
 - **The fact gate stays the disclosure authority.** A dataset model decides the shape and
   cost of a read: which tables and columns exist, which joins are declared, how many rows,
   joins and grouping keys a pipeline may use. It never decides disclosure. A module's model
@@ -222,11 +224,9 @@ ToolUp client restores anonymously and compiles in a browser.
 
 - **One pin for the producing repository**, `FuaranMvuVersion`, beside the Core, Compute, UI
   and DB pins.
-- **The pin agrees with the Core pin.** `Fuaran.MVU` 0.1.1 floors `Fuaran.Core.Function` and
-  `Fuaran.Core.AiSurface` at 0.44.1 and `FSharp.Core` at 10.1.300, which the pins above
-  satisfy, so taking it moved no other pin. In a graph without `Fuaran.DB`,
-  `Fuaran.Core.AiSurface` resolves at its 0.44.1 floor beside the 0.46.0 Core packages, and
-  every reference `Fuaran.MVU` makes binds there.
+- **The pin agrees with the Core pin.** `Fuaran.MVU` 0.2.0 floors `Fuaran.Core.Function` and
+  `Fuaran.Core.AiSurface` at 0.46.0, the Core pin, and `FSharp.Core` at 10.1.300, so taking it
+  moved no other pin and every graph it is in holds one Core version.
 
 ## Resolving beside the published Fuaran-UI tier
 
@@ -256,6 +256,18 @@ family.
 | snapshot behind a pin | a `Fuaran.UI*` pin newer than the snapshotted release | **refused**: refresh the snapshot |
 
 A family the UI tier does not depend on is out of scope.
+
+**One substrate version per restore graph** (the same leg). NuGet resolves one version per
+package id, never per family, so one graph can hold `Fuaran.Core.Column` 0.46.0 beside
+`Fuaran.Core.AiSurface` 0.44.1 when a dependency was built on an older Core: a combination
+neither release was tested as. The leg reads the `obj/project.assets.json` of every project in
+`ToolUp.Forge.sln` (the gate builds the solution first, so each is the graph that build restored)
+and refuses any graph, per target framework, holding a `Fuaran.Core` or `Fuaran.Compute` package
+at a second version, naming the project, the older package and its version, and the version the
+rest of the family resolves at. The remedy is a release of whatever depends on the older version
+built on the pinned substrate, never a direct pin that lifts the older package by hand and hides
+which dependency lags. Other Fuaran families are out of this rule's scope: it holds the substrate
+every Fuaran release is built on, which is where a dependency built on an older release lands.
 
 **The snapshot.** `fuaran-ui-floors.json` at the repository root records the newest published
 Fuaran.UI release and every `Fuaran.*` floor its tier packages declare (`Fuaran.UI`,
@@ -326,7 +338,8 @@ runtime binds it. The rule refuses, naming it:
 - a reference to a Fuaran assembly the graph does not resolve at all.
 
 A package built on an older substrate is not refused for that alone: `Fuaran.Facts` 0.2.2, built
-on `Fuaran.Core` 0.40.3, binds every reference beside `Fuaran.Core` 0.46.0. Every Fuaran package of
+on `Fuaran.Core` 0.40.3, bound every reference beside `Fuaran.Core` 0.46.0 before the pin moved to
+0.3.0, built on 0.46.0. Every Fuaran package of
 the graph is scanned, not only those built on an older minor, because a scan costs milliseconds and
 a patch release can break a package as surely as a minor can.
 

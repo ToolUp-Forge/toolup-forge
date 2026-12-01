@@ -14,8 +14,16 @@ minors break.
 | `FuaranDbVersion` | `Fuaran.DB` | 0.2.0 | 0.5.0 |
 
 `FuaranFactsVersion` stays at `Fuaran.Facts` 0.2.1, which floors Core 0.40.3 and runs on 0.45.0. The set is the
-one `Fuaran.UI` 0.106.0 is built on, and `Fuaran.DB` 0.5.0 is built on the same Core and Compute, so the restore
-graph holds one Core and one Compute version. `Fuaran.MVU` 0.1.1 restores beside it.
+one `Fuaran.UI` 0.106.0 is built on, and `Fuaran.DB` 0.5.0 is built on the same Core and Compute. `Fuaran.MVU`
+0.1.1 restores beside it.
+
+**Correction (Phase 1461).** This note claimed that the restore graph held one Core version. It did not.
+`Fuaran.Facts` 0.2.1 floors `Fuaran.Core.Text` and `Fuaran.Core.Unit` at 0.40.3, and `Fuaran.MVU` 0.1.1 floors
+`Fuaran.Core.AiSurface` and `Fuaran.Core.Function` at 0.44.1. In a project graph where no other package lifts
+them, those packages resolved at those floors, beside the other Core packages at 0.45.0. Each reference bound
+(the reference scan), but nothing held a graph to one Core version until Phase 1461, which raised the three
+pins to releases built on Core 0.46.0 and made a second Core version a gate refusal
+([1461-one-core-per-restore-graph](1461-one-core-per-restore-graph.md)).
 
 ## What a consumer does
 
@@ -43,7 +51,8 @@ more groups than 0.3.0 did.
 - `dotnet build` of the consumer's solution, with warnings as errors, shows no incomplete match.
 - `dotnet run --project Build.fsproj -- VerifyFuaranCoResolution` passes: every floor is aligned with the
   published `Fuaran.UI` 0.106.0 (`fuaran-ui-floors.json`).
-- The consumer's restore graph lists one version of each `Fuaran.Core.*` package.
+- The consumer's restore graph lists each `Fuaran.Core.*` package at one version. It did not, at this phase's pins,
+  hold every Core package at the same version (see the correction above).
 
 ## Rollback
 

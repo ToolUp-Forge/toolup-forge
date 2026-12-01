@@ -124,9 +124,120 @@ let private leadTable (rows: string list) =
         "| not | a | lead |"
     ]
 
+/// A `project.assets.json` holding `targets`, each a target name and the
+/// packages it resolved, beside one project reference the rule must ignore.
+let private assetsJson (targets: (string * (string * string) list) list) =
+    let target (name, packages: (string * string) list) =
+        let entries =
+            [
+                for id, version in packages do
+                    sprintf "\"%s/%s\": { \"type\": \"package\" }" id version
+                "\"ToolUp.Platform.Core/1.0.0\": { \"type\": \"project\" }"
+            ]
+            |> String.concat ", "
+
+        sprintf "\"%s\": { %s }" name entries
+
+    sprintf "{ \"version\": 3, \"targets\": { %s } }" (targets |> List.map target |> String.concat ", ")
+
+/// The graph the 0.6.0 / 0.3.0 / 0.2.0 raise left: every Core and Compute
+/// package at one version.
+let private oneCore = [
+    "Fuaran.Core.Column", "0.46.0"
+    "Fuaran.Core.AiSurface", "0.46.0"
+    "Fuaran.Core.Tree", "0.46.0"
+    "Fuaran.Compute.DataFrame", "0.50.1"
+    "Fuaran.Compute.Regression", "0.50.1"
+    "Fuaran.MVU", "0.2.0"
+]
+
+/// The same graph with one Core package planted at an older version, as
+/// `Fuaran.MVU` 0.1.1 resolved `Fuaran.Core.AiSurface` before the raise.
+let private plantedCore =
+    oneCore
+    |> List.map (fun (id, v) -> if id = "Fuaran.Core.AiSurface" then id, "0.44.1" else id, v)
+
+let private graphOf (json: string) =
+    match graphsOfAssets json with
+    | Ok [ _, graph ] -> graph
+    | other -> failtestf "expected one graph, got %A" other
+
 [<Tests>]
 let tests =
     testList "FuaranCoResolution" [
+
+        testList "one substrate version per restore graph" [
+            testCase "a graph holding each family at one version passes" (fun () ->
+                Expect.isEmpty
+                    (mixedFamilies "ToolUp.Facts.Server" (graphOf (assetsJson [ "net10.0", oneCore ])))
+                    "one Core and one Compute version")
+
+            testCase
+                "a planted second Core version is refused, naming the project, the package and both versions"
+                (fun () ->
+                    match mixedFamilies "ToolUp.Platform.Client" (graphOf (assetsJson [ "net10.0", plantedCore ])) with
+                    | [ m ] ->
+                        Expect.equal (m.Family, m.Newest) ("Fuaran.Core", "0.46.0") "the family and its newest version"
+                        Expect.equal m.Older [ "Fuaran.Core.AiSurface", "0.44.1" ] "the older package and its version"
+                        let line = describeMixed m
+                        Expect.stringContains line "ToolUp.Platform.Client" "names the project"
+
+                        Expect.stringContains
+                            line
+                            "Fuaran.Core.AiSurface 0.44.1"
+                            "names the package at the older version"
+
+                        Expect.stringContains
+                            line
+                            "Fuaran.Core 0.46.0"
+                            "names the version the rest of Core resolves at"
+                    | other -> failtestf "expected one mixed family, got %A" other)
+
+            testCase "Compute is held to one version too" (fun () ->
+                let planted =
+                    oneCore
+                    |> List.map (fun (id, v) ->
+                        if id = "Fuaran.Compute.Regression" then
+                            id, "0.46.0"
+                        else
+                            id, v)
+
+                match mixedFamilies "p" planted with
+                | [ m ] ->
+                    Expect.equal m.Family "Fuaran.Compute" "the Compute family"
+                    Expect.equal m.Older [ "Fuaran.Compute.Regression", "0.46.0" ] "the older package"
+                | other -> failtestf "expected one mixed family, got %A" other)
+
+            testCase "the newest version is decided by SemVer, not by text" (fun () ->
+                match mixedFamilies "p" [ "Fuaran.Core.Column", "0.10.0"; "Fuaran.Core.Tree", "0.9.0" ] with
+                | [ m ] -> Expect.equal (m.Newest, m.Older) ("0.10.0", [ "Fuaran.Core.Tree", "0.9.0" ]) "0.10 is newer"
+                | other -> failtestf "expected one mixed family, got %A" other)
+
+            testCase "a family outside the substrate is out of scope" (fun () ->
+                Expect.isEmpty
+                    (mixedFamilies "p" [ "Fuaran.MVU", "0.2.0"; "Fuaran.MVU.Kernel", "0.1.1" ])
+                    "only the substrate families are held to one version")
+
+            testCase "each framework's graph is read on its own; runtime targets and projects are not" (fun () ->
+                let json =
+                    assetsJson [
+                        "net10.0", oneCore
+                        "net10.0/win-x64", plantedCore
+                        "netstandard2.0", plantedCore
+                    ]
+
+                match graphsOfAssets json with
+                | Ok [ "net10.0", a; "netstandard2.0", b ] ->
+                    Expect.equal a oneCore "the framework graph, packages only"
+                    Expect.equal b plantedCore "the second framework's graph"
+                    Expect.isEmpty (mixedFamilies "p (net10.0)" a) "net10.0 holds one Core"
+                    Expect.hasLength (mixedFamilies "p (netstandard2.0)" b) 1 "netstandard2.0 holds two"
+                | other -> failtestf "expected two framework graphs, got %A" other)
+
+            testCase "an assets file that is not JSON, or has no targets, is an error" (fun () ->
+                Expect.isError (graphsOfAssets "not json") "not JSON"
+                Expect.isError (graphsOfAssets "{ \"version\": 3 }") "no targets")
+        ]
 
         testList "the 0.35.0 state, pinned red" [
             testCase "Core 0.40.2 against a published tier built on Core 0.38.1 is refused, naming both" (fun () ->
