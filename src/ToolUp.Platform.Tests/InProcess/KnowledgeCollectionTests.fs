@@ -18,6 +18,7 @@ open ToolUp.KnowledgeBase.Server.KnowledgeCollections
 open SharedTypes
 open KnowledgeBase.ServerIndexStorage
 open ToolUp.Platform.Tests.Contracts.InMemoryBlobStorage
+open ToolUp.Platform.Testing
 
 // ─── Declared knowledge collections ──────────────────────────────────
 //
@@ -34,18 +35,10 @@ let private policyText =
 
 /// A directory standing for the application's base directory, holding one policy file.
 let private withPolicyFile (body: string -> string -> unit) =
-    let dir =
-        Path.Combine(Path.GetTempPath(), "toolup-collections-" + Guid.NewGuid().ToString("N"))
-
-    Directory.CreateDirectory(Path.Combine(dir, "knowledge")) |> ignore
-    let relative = "knowledge/trading.md"
+    use dir = TempDir.create "collections"
     let bytes = Encoding.UTF8.GetBytes policyText
-    File.WriteAllBytes(Path.Combine(dir, relative), bytes)
-
-    try
-        body dir (hashOf bytes)
-    finally
-        Directory.Delete(dir, true)
+    File.WriteAllBytes(Path.Combine(dir.Sub "knowledge", "trading.md"), bytes)
+    body dir.Path (hashOf bytes)
 
 let private policies (hash: string) : KnowledgeCollection = {
     Id = "policies"
