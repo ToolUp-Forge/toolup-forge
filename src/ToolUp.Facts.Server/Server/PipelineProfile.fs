@@ -673,7 +673,9 @@ module PipelineProfile =
         | Cast(_, a)
         | Rounded(a, _)
         | Convert(a, _)
-        | Interpolate(a, _, _, _) -> [ a ]
+        | Interpolate(a, _, _, _)
+        | InterpolateParam(a, _, _, _)
+        | InterpolateBound(a, _, _, _, _) -> [ a ]
         | Coalesce xs
         | ApplyFn(_, xs)
         | Call(_, xs) -> xs

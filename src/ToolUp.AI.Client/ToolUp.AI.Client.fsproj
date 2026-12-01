@@ -16,10 +16,13 @@
         <ProjectReference Include="..\ToolUp.Facts.Presentation\ToolUp.Facts.Presentation.fsproj" />
     </ItemGroup>
     <ItemGroup>
-        <!-- Phase 1130 — the published Apache-2.0 Fuaran-UI browser renderer a
-             block part is drawn through, at the Fuaran-UI repository pin in
-             Directory.Packages.props; restored from nuget.org. -->
+        <!-- The published Apache-2.0 Fuaran-UI browser renderer a block part
+             is drawn through, and its Feliz edge, which converts the drawn
+             element to the ReactElement the panel places, at the Fuaran-UI
+             repository pin in Directory.Packages.props; restored from
+             nuget.org. -->
         <PackageReference Include="Fuaran.UI.Renderer" />
+        <PackageReference Include="Fuaran.UI.Renderer.Feliz" />
     </ItemGroup>
     <!-- Phase 11.C.2 client-tier closure: pack source for Fable consumers
          under fable/. -->

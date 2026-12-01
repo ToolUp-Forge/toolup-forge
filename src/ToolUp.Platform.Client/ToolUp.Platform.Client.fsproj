@@ -565,6 +565,9 @@
     <PackageReference Include="Fable.SimpleHttp" />
     <PackageReference Include="Feliz" />
     <PackageReference Include="Fuaran.UI.Renderer" />
+    <!-- The renderer's Feliz edge: the tree lowering converts the renderer's
+         element to the ReactElement the view contract returns. -->
+    <PackageReference Include="Fuaran.UI.Renderer.Feliz" />
     <!-- The published runtime the shell mounts on, and its React adapter. -->
     <PackageReference Include="Fuaran.MVU" />
     <PackageReference Include="Fuaran.MVU.React" />

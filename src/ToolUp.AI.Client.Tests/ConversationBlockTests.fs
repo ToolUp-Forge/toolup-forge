@@ -711,6 +711,7 @@ let private themeTests =
                                 Fuaran.UI.Renderer.BindingResolver.empty
                                 ignore
                                 block.Node
+                            |> Fuaran.UI.Renderer.Feliz.Rendered.toReact
                         )
                     | Error defect -> failwithf "fixture: %s" (PresentationDefect.describe defect)
 

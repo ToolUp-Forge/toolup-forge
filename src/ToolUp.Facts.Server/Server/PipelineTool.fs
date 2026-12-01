@@ -323,7 +323,9 @@ module PipelineTool =
             (cases |> List.collect (fun (w, t) -> exprColumns w @ exprColumns t))
             @ exprColumns otherwise
         | InList(a, items) -> List.collect exprColumns (a :: items)
-        | Interpolate(a, _, _, _) -> exprColumns a
+        | Interpolate(a, _, _, _)
+        | InterpolateParam(a, _, _, _)
+        | InterpolateBound(a, _, _, _, _) -> exprColumns a
         // A parameter read reads no column. A call reaches here only as its
         // arguments: `walk` expands every call to its body (`FnDef.expand`)
         // before any lineage is read, so the body's own reads are attributed

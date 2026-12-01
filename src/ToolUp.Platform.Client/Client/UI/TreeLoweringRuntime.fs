@@ -16,6 +16,7 @@ open Fuaran.Core
 open Fuaran.UI
 open Fuaran.UI.Types
 open Fuaran.UI.Renderer
+open Fuaran.UI.Renderer.Feliz
 open ToolUp.Platform
 
 /// What `TreeLowering.lower` hands the chunk. `Node` and `Dispatch` are the
@@ -51,7 +52,8 @@ let private runtime =
 
          let isIsland moduleId = (fst islands) moduleId
 
-         let islandRenderer (componentId: string) (_: Map<string, JVal>) : ReactElement = (snd islands) componentId
+         let islandRenderer (componentId: string) (_: Map<string, JVal>) : RenderedElement =
+             (snd islands) componentId |> Rendered.ofReact
 
          { new Runtime.IFuaranRuntime with
              member _.Call(endpoint, onResult) = inner.Call(endpoint, onResult)
@@ -195,4 +197,4 @@ let Tree (props: TreeProps) : ReactElement =
     let kept = React.useRef None
     let context = keepContext kept.current props dispatch.current
     kept.current <- Some context
-    Render.render context.Context props.Node
+    Render.render context.Context props.Node |> Rendered.toReact

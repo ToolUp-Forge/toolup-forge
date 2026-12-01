@@ -197,8 +197,12 @@ from a public repository, so a released ToolUp package that carries it restores 
   Its provider, session record and SQL dialects are not referenced: nothing here lowers a
   pipeline to a statement or opens a connection.
 - **One pin for the producing repository**, `FuaranDbVersion`, beside the Core, Compute and
-  UI pins. The pinned release (`Fuaran.DB` 0.5.0) is built on the Core and Compute versions
-  pinned above (0.45.0 and 0.46.0), so the graph still resolves to one Core and one Compute version.
+  UI pins. The pinned release (`Fuaran.DB` 0.5.0) is built on `Fuaran.Core` 0.45.0 and
+  `Fuaran.Compute` 0.46.0, behind the pins above (0.46.0 and 0.50.1). Every reference it makes
+  binds beside them (the reference scan below). The `Fuaran.Core` packages it depends on that no
+  pin here names (`AiSurface`, `Conformance`, `Idl`, `Observer`, `OpStream.Dag`, `Projection`,
+  `Query`) resolve at its 0.45.0 floor, beside the pinned packages at 0.46.0, until a
+  `Fuaran.DB` release built on `Fuaran.Core` 0.46.0 moves them.
 - **The fact gate stays the disclosure authority.** A dataset model decides the shape and
   cost of a read: which tables and columns exist, which joins are declared, how many rows,
   joins and grouping keys a pipeline may use. It never decides disclosure. A module's model
@@ -220,8 +224,9 @@ ToolUp client restores anonymously and compiles in a browser.
   and DB pins.
 - **The pin agrees with the Core pin.** `Fuaran.MVU` 0.1.1 floors `Fuaran.Core.Function` and
   `Fuaran.Core.AiSurface` at 0.44.1 and `FSharp.Core` at 10.1.300, which the pins above
-  satisfy, so taking it moved no other pin. `Fuaran.Core.AiSurface` resolves at its 0.44.1
-  floor beside the 0.45.0 Core packages; its 0.45.0 release only adds to it.
+  satisfy, so taking it moved no other pin. In a graph without `Fuaran.DB`,
+  `Fuaran.Core.AiSurface` resolves at its 0.44.1 floor beside the 0.46.0 Core packages, and
+  every reference `Fuaran.MVU` makes binds there.
 
 ## Resolving beside the published Fuaran-UI tier
 
@@ -321,7 +326,7 @@ runtime binds it. The rule refuses, naming it:
 - a reference to a Fuaran assembly the graph does not resolve at all.
 
 A package built on an older substrate is not refused for that alone: `Fuaran.Facts` 0.2.2, built
-on `Fuaran.Core` 0.40.3, binds every reference beside `Fuaran.Core` 0.45.0. Every Fuaran package of
+on `Fuaran.Core` 0.40.3, binds every reference beside `Fuaran.Core` 0.46.0. Every Fuaran package of
 the graph is scanned, not only those built on an older minor, because a scan costs milliseconds and
 a patch release can break a package as surely as a minor can.
 

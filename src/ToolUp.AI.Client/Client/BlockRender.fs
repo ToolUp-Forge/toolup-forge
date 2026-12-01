@@ -343,6 +343,7 @@ let private node (block: PresentationBlock<unit>) =
         dataProp.custom "data-block-node" ""
         prop.children [
             Fuaran.UI.Renderer.Render.renderWithSources Fuaran.UI.Renderer.BindingResolver.empty ignore block.Node
+            |> Fuaran.UI.Renderer.Feliz.Rendered.toReact
         ]
     ]
 

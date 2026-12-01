@@ -7,11 +7,11 @@
          PackageVersion entries beside FSharp.Core). Both are public:
          released versions on nuget.org, never a local-feed build. -->
     <FuaranRestorePath>public</FuaranRestorePath>
-    <!-- cohort-lag(0.46.0): held at 0.45.0: the FuaranCoResolution probe refuses a Core floor above the one the published Fuaran.UI tier is built on (0.107.0 and 0.109.1 are on Core 0.45.0; see docs/platform/open-core-boundary.md); moves when a Fuaran.UI built on Core 0.46.0 is released, or with a declared lead row -->
-    <FuaranCoreVersion>0.45.0</FuaranCoreVersion>
-    <!-- Compute 0.47.0 is additive over 0.46.0 and built on the same Core
-         (0.45.0), so it meets every floor below without moving another pin. -->
-    <FuaranComputeVersion>0.47.0</FuaranComputeVersion>
+    <!-- Core 0.46.0 and Compute 0.50.1 are the floors every package of the
+         Fuaran.UI release pinned below declares, so the graph resolves one
+         Core and one Compute version. -->
+    <FuaranCoreVersion>0.46.0</FuaranCoreVersion>
+    <FuaranComputeVersion>0.50.1</FuaranComputeVersion>
     <!-- The Fuaran-DB repository's pin, for Fuaran.DB (the dataset model and
          its pipeline check; ToolUp.Facts.Server only). Public: a release on
          nuget.org built on the pins above (0.5.0 floors Fuaran.Core at 0.45.0
@@ -28,11 +28,11 @@
   <PropertyGroup>
     <!-- The Fuaran-UI repository's pin, for Fuaran.UI and Fuaran.UI.Charts
          (ToolUp.Facts.Presentation, and InterPlatform's fit-diagnostic
-         charts). Public: a release on nuget.org. 0.107.0 is the release built
-         against the Fuaran.Core and Fuaran.Compute pins above (Core 0.45.0,
-         Compute 0.47.0): every package of it floors Core at 0.45.0 and
-         Compute at 0.47.0, which the pins above meet. -->
-    <FuaranUIVersion>0.107.0</FuaranUIVersion>
+         charts). Public: a release on nuget.org. 0.112.0 is the release built
+         against the Fuaran.Core and Fuaran.Compute pins above (Core 0.46.0,
+         Compute 0.50.1): every package of it floors Core at 0.46.0 and
+         Compute at 0.50.1, which the pins above meet. -->
+    <FuaranUIVersion>0.112.0</FuaranUIVersion>
     <!-- The pin for Fuaran.MVU and its React adapter, Fuaran.MVU.React, one
          repository's packages released together: the model-update-view
          runtime the client shell mounts on (ToolUp.Platform.Client). Public:
@@ -207,6 +207,12 @@
          npm imports (react, react-dom, ag-grid, ag-charts) are the ones the
          client tier's consumers already install. -->
     <PackageVersion Include="Fuaran.UI.Renderer" Version="$(FuaranUIVersion)" />
+    <!-- The renderer's Feliz edge: the renderer returns its own opaque
+         RenderedElement, and `Rendered.toReact` turns one into the Feliz
+         ReactElement a forge view returns, at the lowering boundary
+         (ToolUp.Platform.Client and ToolUp.AI.Client). Identity at runtime.
+         Same repository, same pin; Fable-clean. -->
+    <PackageVersion Include="Fuaran.UI.Renderer.Feliz" Version="$(FuaranUIVersion)" />
     <!-- The published Apache-2.0 reference derivation of a tree's operable
          surface (`Operability.derive` / `resolve`). Test-only here: the
          client pack reads the fact browse's table select off its tree with
