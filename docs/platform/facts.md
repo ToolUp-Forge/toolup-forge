@@ -2133,6 +2133,24 @@ Both run under the surface requirement the composition declares for their paths,
 when it declares none. The envelopes, the refusal codes and how a host builds its stored view from them:
 [`docs/migrations/1201-stored-page-routes.md`](../migrations/1201-stored-page-routes.md).
 
+#### A declared page is seeded at start, by the deployment itself (Phase 1456)
+
+`PageDocumentStoreCompose.withPageSeeds` takes each page a deployment ships with the function returning its compiled
+default, and offers each seed to `IPageDocumentStore.Seed` once when the host starts, so the store serves the page
+from the first request with no seeding on the request path.
+
+The scope and the actor are forge's, never the consumer's. Offering a compiled default is the deployment's own act,
+like deploying its code: no request and no person is behind it, and the platform layer is the operator's. So the seed
+is written under the platform shard, through an internal mint that can name no scope but the platform's, by the system
+actor `system:page-seed-at-start`, which the store recognises by reference rather than by value. No public constructor
+of `ResolvedScope` is added, and a consumer can mint no scope it could not mint before. The actor holds exactly what
+`Seed` needs: `Seed` writes only a page with no seed, and the store refuses the actor `Reseed`, `Detach` and every
+save or reset, whatever a permission document grants its id. Re-seeding stays the operator's recorded act.
+
+A diverged or detached page is logged as a warning naming both hashes, is recorded on the registered
+`PageSeedReport`, and does not stop the start; a store refusal does, naming the page. The outcomes, the composition
+refusals and the start hook: [`docs/migrations/1456-stored-page-seed-at-start.md`](../migrations/1456-stored-page-seed-at-start.md).
+
 #### A disclosure configuration that cannot withhold is named at startup (Phase 1252)
 
 The render tools, the page requests and the narrative publication read all promise that a withheld point is never
