@@ -116,7 +116,7 @@ ToolUp.IngestionQueues.Redis 27/39
 ToolUp.JobSchedulers.Quartz 26/35
 ToolUp.KnowledgeBase.Client 58/396
 ToolUp.KnowledgeBase.Core 198/472
-ToolUp.KnowledgeBase.Server 271/442
+ToolUp.KnowledgeBase.Server 305/531
 ToolUp.Media.CloudTranscode 2/3
 ToolUp.Media.FFmpeg 4/5
 ToolUp.MediaLibrary 279/658
@@ -152,7 +152,7 @@ ToolUp.Platform.Transport 48/96
 ToolUp.Platform.UI 156/326
 ToolUp.PublicRendering 677/1159
 ToolUp.RAG.Core 80/130
-ToolUp.RAG.Server 346/617
+ToolUp.RAG.Server 349/621
 ToolUp.RAG.StaticCorpus.Build 23/40
 ToolUp.RAG.StaticCorpus.Core 5/19
 ToolUp.RAG.StaticCorpus.Server 7/9

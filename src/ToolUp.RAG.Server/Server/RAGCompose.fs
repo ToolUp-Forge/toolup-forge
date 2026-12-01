@@ -165,7 +165,7 @@ let resolveFramingWithTools
 
 /// The deployment's live-interface posture, derived from the
 /// same tool list and the same predicate the framing uses
-/// (`RAGPromptBuilder.ToolFraming.fromTools`, Phase 538: a tool declaring
+/// (`RAGPromptBuilder.ToolFraming.fromTools`: a tool declaring
 /// `IsLiveInterface`, or a `ClientResident` one — never a name match), so
 /// the report cannot disagree with what the prompt actually does. The
 /// framing-eligible stance is `Preferred`, the one `resolveFramingWithTools`
@@ -1001,7 +1001,7 @@ let composeRAG (options: RagOptions) (app: ServerApp) : ServerApp =
             }
             b
 
-    // Phase 6q follow-up C — /dev/rag-citation rolling-window stats. Master
+    // /dev/rag-citation rolling-window stats. Master
     // gate is `ServerConfig.EnableDevEndpoints`; the per-endpoint
     // `EnableCitationDevEndpoint` override can only suppress, never force-on.
     let citationEndpointEnabled =
@@ -1246,6 +1246,13 @@ let composeRAG (options: RagOptions) (app: ServerApp) : ServerApp =
                         budgets = options.RetrievalBudgets
                     )
                     :> IRetrievalPipeline
+
+            // A registered admission narrows what every reader of the
+            // composed pipeline receives; none composes it unchanged.
+            let pipeline =
+                match ServiceComposition.tryService<RetrievalAdmission.IRetrievalAdmission> sp with
+                | Some admission -> RetrievalAdmission.admitting admission pipeline
+                | None -> pipeline
 
             // The Data Manager observer is appended to the app's own
             // observers (e.g. KB's); each fires independently.
@@ -1682,7 +1689,7 @@ let composeRAG (options: RagOptions) (app: ServerApp) : ServerApp =
     // persistence checks see the deployment shape.
 
     let ragValidators: ConfigValidation.IConfigValidator list = [
-        // Phase 4b commit 3 — IDF-leak warning when LocalEmbeddingProvider is
+        // IDF-leak warning when LocalEmbeddingProvider is
         // active in Team / MultiTeam mode.
         // The warning is lifted when the composed provider is
         // SCOPE-KEYED: the premise it rests on (one IDF dictionary shared

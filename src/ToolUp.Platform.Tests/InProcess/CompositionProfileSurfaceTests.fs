@@ -33,8 +33,9 @@ open ToolUp.Platform.Compose
 //   3. the registered setting grammars against the vectors that must
 //      admit, or refuse, a setting value, and the content a vector
 //      declares against the files it carries under its contentRoot, and
-//      a principal's user, a subscription's digest and a stored page
-//      against the rules (and the environment) that refuse them;
+//      a principal's user, a subscription's digest, a stored page and a
+//      knowledge collection against the rules (and the environment) that
+//      refuse them;
 //   4. §P8's facet declaration against the core's facet-family vectors for
 //      this profile, pinned by digest in `spec/fixtures/core/`;
 //   5. base-token ownership: the registry's root bases are distinct, and a
@@ -246,7 +247,8 @@ let private tokenSections = [
     "§P2.3 `companionSelection.slot`", "companionSelection.slot"
     "§P2.4 `moduleRef.view`", "moduleRef.view"
     "§P2.6 `moduleRef.factTables` grain element", "moduleRef.factTables.grain"
-    "§P2.7 `pageRef.audience`", "pageRef.audience"
+    "§P2.7 `pageRef.audience` and `knowledgeCollection.audience`", "pageRef.audience"
+    "§P2.7 `pageRef.audience` and `knowledgeCollection.audience`", "knowledgeCollection.audience"
     "§P2.9 `groundedNarrative.surface`", "groundedNarrative.surface"
     "§P2.10 `aiFunding.policy`", "aiFunding.policy"
     "§P2.11 `pageRef.captures` value", "pageRef.captures"
@@ -265,6 +267,7 @@ let private tokenSections = [
     "§P2.22 `pageRef.content` and `layoutRef.content` `mode`", "layoutRef.content.mode"
     "§P2.23 `clientShell.browserHistory`", "clientShell.browserHistory"
     "§P2.26 `clientShell.adminArea`", "clientShell.adminArea"
+    "§P2.27 `knowledgeCollection.sources.kind`", "knowledgeCollection.sources.kind"
     "§P2.24 `datasetModel.measures.aggregate`", "datasetModel.measures.aggregate"
     "§P2.25 `datasetModel.views.parameters.type`", "datasetModel.views.parameters.type"
     "§P2.8.1 A column's `shape`", "moduleRef.factTables.definition.columns.shape"
@@ -1169,6 +1172,212 @@ let storedPageFindings (p: Profile) (read: string -> JsonElement) : string list 
         "no accepted vector stores a page, so §P3.20 went untested"
 ]
 
+// ── 3e. a knowledge collection ───────────────────────────────────────
+
+/// §P4.31's NAME: non-empty, with no white space, control character, `,` or `:`.
+let private isName (s: string) =
+    s <> ""
+    && not (
+        s
+        |> Seq.exists (fun c -> Char.IsWhiteSpace c || Char.IsControl c || c = ',' || c = ':')
+    )
+
+/// §P4.32's relative path: `/`-separated segments, none empty, `.` or `..`, and no `\`, `:` or control character.
+let private isRelativePath (s: string) =
+    s <> ""
+    && not (s |> Seq.exists (fun c -> c = '\\' || c = ':' || Char.IsControl c))
+    && s.Split('/')
+       |> Array.forall (fun segment -> segment <> "" && segment <> "." && segment <> "..")
+
+let private stringArray (name: string) (n: JsonElement) : string list option =
+    match prop name n with
+    | Some a when a.ValueKind = JsonValueKind.Array ->
+        Some [
+            for x in a.EnumerateArray() ->
+                if x.ValueKind = JsonValueKind.String then
+                    x.GetString()
+                else
+                    ""
+        ]
+    | _ -> None
+
+let private elements (name: string) (n: JsonElement) : JsonElement list =
+    match prop name n with
+    | Some a when a.ValueKind = JsonValueKind.Array -> List.ofSeq (a.EnumerateArray())
+    | _ -> []
+
+/// The audience members each §P2.7 token takes.
+let private audienceMembers = [
+    "public", []
+    "authenticated", []
+    "scope", [ "roles" ]
+    "client", [ "relationship" ]
+    "publication", [ "readers"; "publishingScope" ]
+]
+
+/// §P4.94, as (fault, collection id). An audience or source kind outside its vocabulary is
+/// `token-unregistered`, not this rule's, so its members are not judged here.
+let private collectionShapeFaults (doc: JsonElement) : (string * string) list = [
+    for n in nodesOfKind "knowledgeCollection" doc do
+        let id = str "id" n |> Option.defaultValue "?"
+
+        if not (Regex.IsMatch(id, @"\A[a-z0-9][a-z0-9-]{0,31}\z")) then
+            "id", id
+
+        for text in [ "displayName"; "description" ] do
+            if str text n |> Option.forall String.IsNullOrWhiteSpace then
+                text, id
+
+        if (elements "sources" n).IsEmpty then
+            "sources", id
+
+        for source in elements "sources" n do
+            match str "kind" source with
+            | Some "files" ->
+                if (prop "container" source).IsSome then
+                    "files-container", id
+
+                let files = elements "files" source
+
+                if files.IsEmpty then
+                    "files-empty", id
+
+                for file in files do
+                    if not (str "source" file |> Option.exists isRelativePath) then
+                        "file-path", id
+
+                    if
+                        not (
+                            str "contentHash" file
+                            |> Option.exists (fun hash -> Regex.IsMatch(hash, @"\Asha256:[0-9a-f]{64}\z"))
+                        )
+                    then
+                        "file-hash", id
+
+                let paths = files |> List.choose (str "source")
+
+                if List.length (List.distinct paths) < List.length paths then
+                    "file-twice", id
+            | Some "uploads" ->
+                if (prop "files" source).IsSome then
+                    "uploads-files", id
+
+                if not (str "container" source |> Option.exists isName) then
+                    "container", id
+            | _ -> ()
+
+        match
+            str "audience" n
+            |> Option.bind (fun a -> audienceMembers |> List.tryFind (fst >> (=) a))
+        with
+        | None -> ()
+        | Some(audience, takes) ->
+            for _, members in audienceMembers do
+                for m in members do
+                    if (prop m n).IsSome <> List.contains m takes then
+                        "audience-member", id
+
+            if
+                audience = "scope"
+                && not (stringArray "roles" n |> Option.exists (List.isEmpty >> not))
+            then
+                "roles", id
+
+            if audience = "client" && not (str "relationship" n |> Option.exists isName) then
+                "relationship", id
+
+            if audience = "publication" then
+                if not (str "publishingScope" n |> Option.exists isName) then
+                    "publishing-scope", id
+
+                match stringArray "readers" n with
+                | Some(_ :: _ as readers) when List.forall isName readers && List.distinct readers = readers -> ()
+                | _ -> "readers", id
+]
+
+/// §P4.93, as the id of each collection a composition without the knowledge-base layer carries.
+let private collectionLayerFaults (doc: JsonElement) : string list =
+    if stringArray "layers" doc |> Option.exists (List.contains "knowledgeBase") then
+        []
+    else
+        nodesOfKind "knowledgeCollection" doc
+        |> List.map (str "id" >> Option.defaultValue "?")
+
+/// §P4.95, as the id of the collection declaring each upload source after the first.
+let private collectionUploadFaults (doc: JsonElement) : string list =
+    match
+        nodesOfKind "knowledgeCollection" doc
+        |> List.collect (fun n ->
+            elements "sources" n
+            |> List.filter (fun source -> str "kind" source = Some "uploads")
+            |> List.map (fun _ -> str "id" n |> Option.defaultValue "?"))
+    with
+    | []
+    | [ _ ] -> []
+    | _ :: later -> later
+
+/// The three knowledge-collection rules, executed over every vector with `read` supplying each
+/// composition. A refused vector must fail its rule and only its rule, every other vector must pass
+/// all three, and an accepted vector must declare both a files and an upload collection, so a vector
+/// accepted or refused for the wrong reason goes red.
+let knowledgeCollectionFindings (p: Profile) (read: string -> JsonElement) : string list = [
+    let rules = [
+        "knowledge-collection-without-layer"
+        "knowledge-collection-malformed"
+        "knowledge-collection-upload-duplicate"
+    ]
+
+    let mutable carried = false
+    let refused = Collections.Generic.HashSet<string>()
+
+    for e in vectorEntries p do
+        let id = str "id" e |> Option.defaultValue "?"
+        let doc = read (str "file" e |> Option.defaultValue "")
+
+        let faults = [
+            "knowledge-collection-without-layer",
+            sprintf "%A" (collectionLayerFaults doc),
+            (collectionLayerFaults doc).IsEmpty
+            "knowledge-collection-malformed",
+            sprintf "%A" (collectionShapeFaults doc),
+            (collectionShapeFaults doc).IsEmpty
+            "knowledge-collection-upload-duplicate",
+            sprintf "%A" (collectionUploadFaults doc),
+            (collectionUploadFaults doc).IsEmpty
+        ]
+
+        match str "reject" e with
+        | Some rule when List.contains rule rules ->
+            refused.Add rule |> ignore
+
+            for r, detail, meets in faults do
+                if r = rule && meets then
+                    sprintf "%s: refused as %s, and it meets that rule" id rule
+                elif r <> rule && not meets then
+                    sprintf "%s: refused as %s, and it also fails %s: %s" id rule r detail
+        | _ ->
+            for r, detail, meets in faults do
+                if not meets then
+                    sprintf "%s: %s refuses it, and the vector does not say so: %s" id r detail
+
+            let accepted = str "kind" e = Some "round-trip" || str "kind" e = Some "accept"
+
+            let kinds =
+                nodesOfKind "knowledgeCollection" doc
+                |> List.collect (elements "sources")
+                |> List.choose (str "kind")
+
+            if accepted && List.contains "files" kinds && List.contains "uploads" kinds then
+                carried <- true
+
+    for rule in rules do
+        if not (refused.Contains rule) then
+            sprintf "no vector is refused as %s, so that rule went untested" rule
+
+    if not carried then
+        "no accepted vector declares both a files and an upload collection, so §P3.21 went untested"
+]
+
 let private readVector (p: Profile) (file: string) =
     readJson (Path.Combine(p.Dir, "fixtures", file))
 
@@ -1311,7 +1520,7 @@ let reflectedSurface () : Surface = {
     Slots = ComposableSurface.slots () |> List.map _.Interface
     Knobs = ComposableSurface.configKnobs () |> List.map (fun k -> k.Name, k.Values)
     ConfigFields =
-        // Phase 877 — through the concern records, under the flat names the
+        // Through the concern records, under the flat names the
         // profile's settings carry.
         let rec fields (record: Type) = [
             for f in FSharpType.GetRecordFields record do
@@ -1323,7 +1532,7 @@ let reflectedSurface () : Surface = {
 
         fields typeof<ServerConfig>
     // A client field by its path from `ClientConfig`: a concern record's
-    // fields are `Concern.Field` (Phase 1074 nests the configuration).
+    // fields are `Concern.Field` (the configuration is nested by concern).
     ClientFields =
         let rec fields (prefix: string) (record: Type) = [
             for f in FSharpType.GetRecordFields record do
@@ -1621,6 +1830,35 @@ let surfaceFindings (p: Profile) (surface: Surface) : string list = [
             for step in steps.EnumerateArray() do
                 yield! resolveTarget (sprintf "storedPage %s step" key) step
         | _ -> sprintf "storedPage: the surface binding names no %s step" key
+
+    // A knowledge collection: every registered member is bound to a target that resolves, and so is
+    // every compose and retrieval step.
+    let collection = prop "knowledgeCollection" b
+    let collectionMembers = collection |> Option.bind (prop "members") |> members
+
+    yield!
+        both
+            "knowledgeCollection members"
+            ("the registry",
+             p.Registry
+             |> prop "nodeKinds"
+             |> Option.bind (prop "knowledgeCollection")
+             |> Option.bind (prop "members")
+             |> memberNames)
+            ("the surface binding", collectionMembers |> List.map fst)
+
+    for name, target in collectionMembers do
+        if (str "reducesTo" target |> Option.defaultValue "").Trim() = "" then
+            sprintf "knowledgeCollection.%s: the binding states nothing it reduces to" name
+
+        yield! resolveTarget ("knowledgeCollection." + name) target
+
+    for key in [ "compose"; "retrieval" ] do
+        match collection |> Option.bind (prop key) with
+        | Some steps when steps.ValueKind = JsonValueKind.Array && steps.GetArrayLength() > 0 ->
+            for step in steps.EnumerateArray() do
+                yield! resolveTarget (sprintf "knowledgeCollection %s step" key) step
+        | _ -> sprintf "knowledgeCollection: the surface binding names no %s step" key
 ]
 
 // ── the suite ─────────────────────────────────────────────────────────
@@ -1658,6 +1896,11 @@ let tests =
         test "a stored page is well formed and stands over a fact tier" {
             let p = load ()
             expectNone (storedPageFindings p (readVector p))
+        }
+
+        test "a knowledge collection stands over the knowledge base, is well formed and declares one upload container" {
+            let p = load ()
+            expectNone (knowledgeCollectionFindings p (readVector p))
         }
 
         test "§P8's facet declaration is certified against the core's facet-family vectors" {
@@ -1731,7 +1974,62 @@ let tests =
                     else
                         JsonDocument.Parse(source).RootElement)
 
+            // One vector's composition, edited as text, through the knowledge-collection rules.
+            let collectionWith (vector: string) (from: string) (into: string) =
+                knowledgeCollectionFindings p (fun file ->
+                    let source = (readVector p file).GetRawText()
+
+                    if file.EndsWith("/" + vector + ".json") then
+                        Expect.stringContains source from (sprintf "the plant must land in %s" vector)
+                        JsonDocument.Parse(source.Replace(from, into)).RootElement
+                    else
+                        JsonDocument.Parse(source).RootElement)
+
             let planted = [
+                // a knowledge-collection vector refused, or accepted, for the wrong reason.
+                "the accepted knowledge collections without the knowledge-base layer",
+                collectionWith "knowledge-collection" "\"layers\":[\"rag\",\"knowledgeBase\"]" "\"layers\":[\"rag\"]"
+                "the without-layer vector given the knowledge-base layer",
+                collectionWith
+                    "reject-knowledge-collection-without-layer"
+                    "\"layers\":[\"rag\"]"
+                    "\"layers\":[\"rag\",\"knowledgeBase\"]"
+                "a collection id in upper case",
+                collectionWith "knowledge-collection" "\"id\":\"policies\"" "\"id\":\"Policies\""
+                "a scope audience with no roles",
+                collectionWith "knowledge-collection" ",\"roles\":[\"analyst\",\"risk\"]" ""
+                "a declared file named twice",
+                collectionWith "knowledge-collection" "knowledge/policies/risk.md" "knowledge/policies/trading.md"
+                "a second upload container in the accepted vector",
+                collectionWith
+                    "knowledge-collection"
+                    "[{\"kind\":\"uploads\",\"container\":\"team-documents\"}]"
+                    "[{\"kind\":\"uploads\",\"container\":\"team-documents\"},{\"kind\":\"uploads\",\"container\":\"more\"}]"
+                "the upload-duplicate vector with one upload container",
+                collectionWith
+                    "reject-knowledge-collection-upload-duplicate"
+                    "[{\"kind\":\"uploads\",\"container\":\"board-papers\"}]"
+                    "[{\"kind\":\"files\",\"files\":[{\"source\":\"board/agenda.md\",\"contentHash\":\"sha256:0000000000000000000000000000000000000000000000000000000000000000\"}]}]"
+                // the kind in the document and not the registry.
+                "a knowledge collection the registry does not carry",
+                documentFindings {
+                    p with
+                        Document =
+                            p.Document.Replace("### §P3.21 `knowledgeCollection`", "### §P3.21 `plantedCollection`")
+                }
+                // a knowledge collection's member or step reduces to nothing forge has.
+                "a knowledge collection's display name bound to no member",
+                surfaceFindings
+                    (withBinding (fun t -> t.Replace("\"member\": \"DisplayName\"", "\"member\": \"PlantedName\"")))
+                    surface
+                "a knowledge collection's compose step that is not there",
+                surfaceFindings
+                    (withBinding (fun t -> t.Replace("\"withCollections\"", "\"withPlantedCollections\"")))
+                    surface
+                "a registered knowledge-collection member the binding does not bind",
+                surfaceFindings
+                    (withBinding (fun t -> t.Replace("\"publishingScope\": {", "\"plantedScope\": {")))
+                    surface
                 // a stored-page vector refused, or accepted, for the wrong reason.
                 "the accepted stored page without a fact tier",
                 storedPageWith "stored-page" "\"EnabledFactStore\"" "\"NoFactStore\""

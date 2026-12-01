@@ -159,9 +159,75 @@ Gate any of these to internal audiences by combining with
 [`audience:` gating](gated-ssr.md) — the same `AccessContext` that scopes
 retrieval also gates page visibility.
 
+## Declared knowledge collections
+
+A deployment can say what its knowledge base answers from. A **knowledge
+collection** is a named body of documents and the audience that may retrieve
+from it, declared on the composition root with
+`ToolUp.KnowledgeBase.Server.AICompose.withCollections`, and in a composition
+as the profile's `knowledgeCollection` node (`spec/composition-profile.md`
+§P3.21). A collection's sources are either **declared files**, each named by
+its path beside the application and the SHA-256 of its bytes, or the **upload
+container**: the documents the deployment's users add to their own knowledge
+base under the existing ingestion and upload policy.
+
+```fsharp skip=fragment
+let policies: KnowledgeCollection = {
+    Id = "policies"
+    DisplayName = "Trading policies"
+    Description = "The firm's trading and risk policies, as the board approved them."
+    Sources = [
+        KnowledgeCollectionSource.Files [
+            { Source = "knowledge/trading.md"; ContentHash = "sha256:…" }
+        ]
+    ]
+    Audience = KnowledgeCollectionAudience.Scope [ "analyst"; "risk" ]
+}
+
+let teamDocuments: KnowledgeCollection = {
+    Id = "team-documents"
+    DisplayName = "Team documents"
+    Description = "What the team has uploaded."
+    Sources = [ KnowledgeCollectionSource.Uploads "team-documents" ]
+    Audience = KnowledgeCollectionAudience.Authenticated
+}
+
+ServerApp.empty
+|> ToolUp.KnowledgeBase.Server.AICompose.register
+|> ToolUp.KnowledgeBase.Server.AICompose.withCollections [ policies; teamDocuments ]
+|> RAGCompose.withRAG ragOptions
+```
+
+What it does:
+
+- **At composition**, every declared file is read and hashed. A malformed
+  declaration, or a file that is absent or whose bytes do not hash to its
+  declaration, raises `KnowledgeCollectionRefusedException` naming the
+  collection, the path and both hashes, so the application does not start.
+- **At start**, each file is ingested through the knowledge base's own upload
+  path into the deployment-wide container (`_deployment`), tagged
+  `collection-<id>`. Ingestion is idempotent on the content hash: a restart
+  finds the bytes already there and ingests nothing twice.
+- **At retrieval**, the RAG tier wraps its composed pipeline with the
+  collections' `IRetrievalAdmission`. A declared file's chunks reach a caller
+  its collection's audience admits; the users' own documents reach a caller an
+  upload collection admits; anything else in the deployment-wide container
+  reaches nobody. Facts keep their disclosure policies, and the platform
+  knowledge base, which its operator switches on at run time, is outside the
+  composition and unchanged. The knowledge base's own assistant tools
+  (`list_kb_documents`, `get_kb_document`) honour the upload collection the
+  same way, and so do the pages above, which read the same pipeline.
+
+The audience is a published page's vocabulary: `Public`, `Authenticated`,
+`Scope` roles, `Client` relationship and `Publication` readers, each judged of
+the retrieving caller as it is of a page's reader. A deployment that declares
+no collection retrieves exactly as before. Adoption notes:
+[`docs/migrations/1377-knowledge-collections.md`](../migrations/1377-knowledge-collections.md).
+
 ## See also
 
 - [dynamic-ssr.md](dynamic-ssr.md) — the `IContentSource` request-time seam.
 - [gated-ssr.md](gated-ssr.md) — audience gating for internal knowledge portals.
 - [cms-authoring.md](cms-authoring.md) — the draft → review → publish lifecycle AI drafts route through.
 - [`docs/migrations/91-knowledge-surfaces.md`](../migrations/91-knowledge-surfaces.md) — the adoption / migration guide.
+- [`docs/migrations/1377-knowledge-collections.md`](../migrations/1377-knowledge-collections.md) — declaring knowledge collections.

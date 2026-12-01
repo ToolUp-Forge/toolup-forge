@@ -1,6 +1,6 @@
 {
   "profile": "server-app-host",
-  "profileVersion": "7.8",
+  "profileVersion": "7.9",
   "note": "forge's binding of the profile's registered tokens to its own composable surface. Not part of the wire format and not normative for any other evaluator: a token is a wire spelling, and this file says which forge type, field or builder each one reduces to. It also names the parts of forge's reflected surface the profile deliberately does not register, each with its reason, so a forge release that grows its surface fails the surface check until the profile either registers the addition or says here why it does not.",
   "bases": {
     "serverApp": { "assembly": "ToolUp.Platform.Server", "type": "ToolUp.Platform.Compose.ServerApp" },
@@ -172,6 +172,66 @@
     "routes": [
       { "assembly": "ToolUp.Platform.Server", "type": "ToolUp.Platform.Compose.PageDocumentRoute", "member": "handler" },
       { "assembly": "ToolUp.Facts.Presentation.Server", "type": "ToolUp.Facts.Presentation.PageRequestRoute", "member": "handler" }
+    ]
+  },
+  "knowledgeCollection": {
+    "note": "What each member of the node kind of profile section P3.21 reduces to in forge, the compose step the kind reduces to, and the retrieval seam its audiences are applied through. None is a ServerConfig field, so each is bound here and not under settings. The node's id is KnowledgeCollection.Id, and a source object's kind, files and container are the cases of KnowledgeCollectionSource that sources holds.",
+    "members": {
+      "displayName": {
+        "reducesTo": "The collection's DisplayName, what a reader is shown it as.",
+        "assembly": "ToolUp.KnowledgeBase.Server",
+        "type": "ToolUp.KnowledgeBase.Server.KnowledgeCollections.KnowledgeCollection",
+        "member": "DisplayName"
+      },
+      "description": {
+        "reducesTo": "The collection's Description, what the model is told it is for.",
+        "assembly": "ToolUp.KnowledgeBase.Server",
+        "type": "ToolUp.KnowledgeBase.Server.KnowledgeCollections.KnowledgeCollection",
+        "member": "Description"
+      },
+      "sources": {
+        "reducesTo": "The collection's Sources: a files source is KnowledgeCollectionSource.Files, each file a KnowledgeCollectionFile verified at composition and ingested once at start under the tag collection-<id>; an uploads source is KnowledgeCollectionSource.Uploads, the users' own documents.",
+        "assembly": "ToolUp.KnowledgeBase.Server",
+        "type": "ToolUp.KnowledgeBase.Server.KnowledgeCollections.KnowledgeCollection",
+        "member": "Sources"
+      },
+      "audience": {
+        "reducesTo": "The collection's Audience, a KnowledgeCollectionAudience case per section P2.7 token, judged of the retrieving caller's AccessContext by KnowledgeCollection.admits.",
+        "assembly": "ToolUp.KnowledgeBase.Server",
+        "type": "ToolUp.KnowledgeBase.Server.KnowledgeCollections.KnowledgeCollection",
+        "member": "Audience"
+      },
+      "roles": {
+        "reducesTo": "The roles of the Scope audience case.",
+        "assembly": "ToolUp.KnowledgeBase.Server",
+        "type": "ToolUp.KnowledgeBase.Server.KnowledgeCollections.KnowledgeCollectionAudience",
+        "member": "NewScope"
+      },
+      "relationship": {
+        "reducesTo": "The relationship of the Client audience case.",
+        "assembly": "ToolUp.KnowledgeBase.Server",
+        "type": "ToolUp.KnowledgeBase.Server.KnowledgeCollections.KnowledgeCollectionAudience",
+        "member": "NewClient"
+      },
+      "readers": {
+        "reducesTo": "The readers of the Publication audience case.",
+        "assembly": "ToolUp.KnowledgeBase.Server",
+        "type": "ToolUp.KnowledgeBase.Server.KnowledgeCollections.KnowledgeCollectionAudience",
+        "member": "NewPublication"
+      },
+      "publishingScope": {
+        "reducesTo": "The publishing scope of the Publication audience case.",
+        "assembly": "ToolUp.KnowledgeBase.Server",
+        "type": "ToolUp.KnowledgeBase.Server.KnowledgeCollections.KnowledgeCollectionAudience",
+        "member": "NewPublication"
+      }
+    },
+    "compose": [
+      { "assembly": "ToolUp.KnowledgeBase.Server", "type": "ToolUp.KnowledgeBase.Server.AICompose", "member": "withCollections" }
+    ],
+    "retrieval": [
+      { "assembly": "ToolUp.RAG.Server", "type": "ToolUp.RAG.RetrievalAdmission.IRetrievalAdmission", "member": "Admit" },
+      { "assembly": "ToolUp.RAG.Server", "type": "ToolUp.RAG.RetrievalAdmission", "member": "admitting" }
     ]
   },
   "unregisteredSettings": {

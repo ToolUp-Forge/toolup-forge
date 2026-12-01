@@ -3,7 +3,7 @@
   "formatVersion": 1,
   "profile": "server-app-host",
   "profileKind": "vocabulary",
-  "profileVersion": "7.8",
+  "profileVersion": "7.9",
   "registry": "../registry.json",
   "conformanceFamilies": [
     "document",
@@ -2385,6 +2385,64 @@
       "reject": "stored-page-malformed",
       "detect": "profile",
       "description": "A stored page whose pageId is overview, one segment where the page store keys a page by two (section P4.92). Every other member is the stored-page round-trip vector's, and the fact tier is composed, so the vector exhibits this class and no other."
+    },
+    {
+      "id": "profile-server-app-host/knowledge-collection",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "round-trip",
+      "file": "profile-server-app-host/knowledge-collection.json",
+      "sha256": "9406a254b449de1f39bd40f247f43d0a3ca70fe941fcbe73b7cc37eec51f9a06",
+      "description": "Two knowledge collections over the knowledge-base layer (7.9, section P3.21): the files collection policies, two policy documents each pinned by the SHA-256 of its bytes and retrievable by the analyst and risk roles, and the upload collection team-documents, the container the deployment's users add to, retrievable by any identified caller. The layers carry knowledgeBase, so section P4.93 is met; every member is in its grammar, so section P4.94 is; one source is an upload container, so section P4.95 is. Synthetic: the hashes pin no real file and no application's composition is copied. An emitter that writes the members or a source's members out of order, drops the empty children, or writes a source as anything but an object fails it."
+    },
+    {
+      "id": "profile-server-app-host/reject-knowledge-collection-without-layer",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-knowledge-collection-without-layer.json",
+      "sha256": "a00e4688f03cc068d1d9b2ddc74676e688720faf8391a8c88a669dceb77dca82",
+      "reject": "knowledge-collection-without-layer",
+      "detect": "profile",
+      "description": "The knowledge-collection round-trip vector's two collections in a composition whose layers carry rag and not knowledgeBase (section P4.93). Every member of each collection is in its grammar and one source is an upload container; what is wrong is that no knowledge base is composed to answer from them."
+    },
+    {
+      "id": "profile-server-app-host/reject-knowledge-collection-malformed",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-knowledge-collection-malformed.json",
+      "sha256": "bca6ac389995f9a5ba901b7bd74c85c3445145439725558d5d3e80fa5b4aa333",
+      "reject": "knowledge-collection-malformed",
+      "detect": "profile",
+      "description": "The knowledge-collection round-trip vector with the trading policy's contentHash written in upper-case hexadecimal (section P4.94): a hash a host comparing raw digests would never match. Every other member is the round-trip vector's, the knowledge-base layer is composed and one source is an upload container, so the vector exhibits this class and no other."
+    },
+    {
+      "id": "profile-server-app-host/reject-knowledge-collection-upload-duplicate",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-knowledge-collection-upload-duplicate.json",
+      "sha256": "29b8d8948c8b302cb6aa31b005cdd5abbb51b8ef75d4fc3c3ef68b83e8c7c492",
+      "reject": "knowledge-collection-upload-duplicate",
+      "detect": "profile",
+      "description": "The knowledge-collection round-trip vector with a third collection, board-papers, whose source is a second upload container (section P4.95). Each collection is well formed on its own and the knowledge-base layer is composed; what is wrong is that a host's one upload path is declared twice."
+    },
+    {
+      "id": "profile-server-app-host/reject-knowledge-collection-audience-unregistered",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-knowledge-collection-audience-unregistered.json",
+      "sha256": "0990134edd942846b16c74ac49b96e7044606ee890d9aa50e7fe701a32295eaf",
+      "reject": "token-unregistered",
+      "detect": "profile",
+      "description": "The knowledge-collection round-trip vector with the upload collection's audience everyone, outside section P2.7's closed vocabulary, which section P3.21 gives a collection's audience."
     }
   ]
 }

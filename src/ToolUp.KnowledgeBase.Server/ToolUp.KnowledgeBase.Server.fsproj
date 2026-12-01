@@ -92,6 +92,7 @@
         <Compile Include="Server\PlatformAdmin.fs" />
         <Compile Include="Server\Server.fs" />
         <Compile Include="Server\KnowledgeBaseLifecycle.fs" />
+        <Compile Include="Server\KnowledgeCollections.fs" />
         <Compile Include="Server\AICompose.fs" />
     </ItemGroup>
     <ItemGroup>

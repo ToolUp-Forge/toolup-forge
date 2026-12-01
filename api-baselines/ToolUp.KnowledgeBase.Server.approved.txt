@@ -441,7 +441,96 @@ KnowledgeBase.ServerUploadPolicy.withObjectStoreRetention(System.Boolean, ToolUp
 KnowledgeBase.ServerUploadPolicy.withUploadPolicy(SharedTypes+KnowledgeUploadPolicy, ToolUp.Platform.Compose.ServerApp) : ToolUp.Platform.Compose.ServerApp
 ToolUp.KnowledgeBase.Server.AICompose (class)
 ToolUp.KnowledgeBase.Server.AICompose.register(ToolUp.Platform.Compose.ServerApp) : ToolUp.Platform.Compose.ServerApp
+ToolUp.KnowledgeBase.Server.AICompose.withCollections(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollection], ToolUp.Platform.Compose.ServerApp) : ToolUp.Platform.Compose.ServerApp
 ToolUp.KnowledgeBase.Server.KnowledgeBaseLifecycle (class)
 ToolUp.KnowledgeBase.Server.KnowledgeBaseLifecycle.create(System.IServiceProvider) : ToolUp.Platform.Compose.ITenantLifecycle
 ToolUp.KnowledgeBase.Server.KnowledgeBaseLifecycle+KnowledgeBaseLifecycle (class)
 ToolUp.KnowledgeBase.Server.KnowledgeBaseLifecycle+KnowledgeBaseLifecycle..ctor(System.IServiceProvider)
+ToolUp.KnowledgeBase.Server.KnowledgeCollections (class)
+ToolUp.KnowledgeBase.Server.KnowledgeCollections+CollectionIngestOutcome (class)
+ToolUp.KnowledgeBase.Server.KnowledgeCollections+CollectionIngestOutcome.IsAlreadyIngested : System.Boolean { get }
+ToolUp.KnowledgeBase.Server.KnowledgeCollections+CollectionIngestOutcome.IsIngested : System.Boolean { get }
+ToolUp.KnowledgeBase.Server.KnowledgeCollections+CollectionIngestOutcome.IsTagged : System.Boolean { get }
+ToolUp.KnowledgeBase.Server.KnowledgeCollections+CollectionIngestOutcome.Tag : System.Int32 { get }
+ToolUp.KnowledgeBase.Server.KnowledgeCollections+CollectionIngestOutcome+AlreadyIngested (class)
+ToolUp.KnowledgeBase.Server.KnowledgeCollections+CollectionIngestOutcome+AlreadyIngested.collectionId : System.String { get }
+ToolUp.KnowledgeBase.Server.KnowledgeCollections+CollectionIngestOutcome+AlreadyIngested.documentId : System.String { get }
+ToolUp.KnowledgeBase.Server.KnowledgeCollections+CollectionIngestOutcome+AlreadyIngested.source : System.String { get }
+ToolUp.KnowledgeBase.Server.KnowledgeCollections+CollectionIngestOutcome+Ingested (class)
+ToolUp.KnowledgeBase.Server.KnowledgeCollections+CollectionIngestOutcome+Ingested.collectionId : System.String { get }
+ToolUp.KnowledgeBase.Server.KnowledgeCollections+CollectionIngestOutcome+Ingested.documentId : System.String { get }
+ToolUp.KnowledgeBase.Server.KnowledgeCollections+CollectionIngestOutcome+Ingested.source : System.String { get }
+ToolUp.KnowledgeBase.Server.KnowledgeCollections+CollectionIngestOutcome+Tagged (class)
+ToolUp.KnowledgeBase.Server.KnowledgeCollections+CollectionIngestOutcome+Tagged.collectionId : System.String { get }
+ToolUp.KnowledgeBase.Server.KnowledgeCollections+CollectionIngestOutcome+Tagged.documentId : System.String { get }
+ToolUp.KnowledgeBase.Server.KnowledgeCollections+CollectionIngestOutcome+Tagged.source : System.String { get }
+ToolUp.KnowledgeBase.Server.KnowledgeCollections+CollectionIngestOutcome+Tags (class)
+ToolUp.KnowledgeBase.Server.KnowledgeCollections+CollectionIngestOutcome+Tags.AlreadyIngested : System.Int32 (literal)
+ToolUp.KnowledgeBase.Server.KnowledgeCollections+CollectionIngestOutcome+Tags.Ingested : System.Int32 (literal)
+ToolUp.KnowledgeBase.Server.KnowledgeCollections+CollectionIngestOutcome+Tags.Tagged : System.Int32 (literal)
+ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollection (class)
+ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollection..ctor(System.String, System.String, System.String, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollectionSource], ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollectionAudience)
+ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollection.Audience : ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollectionAudience { get }
+ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollection.Description : System.String { get }
+ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollection.DisplayName : System.String { get }
+ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollection.Id : System.String { get }
+ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollection.Sources : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollectionSource] { get }
+ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollectionAudience (class)
+ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollectionAudience.Authenticated : ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollectionAudience { get }
+ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollectionAudience.IsAuthenticated : System.Boolean { get }
+ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollectionAudience.IsClient : System.Boolean { get }
+ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollectionAudience.IsPublic : System.Boolean { get }
+ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollectionAudience.IsPublication : System.Boolean { get }
+ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollectionAudience.IsScope : System.Boolean { get }
+ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollectionAudience.Public : ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollectionAudience { get }
+ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollectionAudience.Tag : System.Int32 { get }
+ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollectionAudience+Client (class)
+ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollectionAudience+Client.relationship : System.String { get }
+ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollectionAudience+Publication (class)
+ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollectionAudience+Publication.publishingScope : System.String { get }
+ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollectionAudience+Publication.readers : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
+ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollectionAudience+Scope (class)
+ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollectionAudience+Scope.roles : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
+ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollectionAudience+Tags (class)
+ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollectionAudience+Tags.Authenticated : System.Int32 (literal)
+ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollectionAudience+Tags.Client : System.Int32 (literal)
+ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollectionAudience+Tags.Public : System.Int32 (literal)
+ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollectionAudience+Tags.Publication : System.Int32 (literal)
+ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollectionAudience+Tags.Scope : System.Int32 (literal)
+ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollectionFile (class)
+ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollectionFile..ctor(System.String, System.String)
+ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollectionFile.ContentHash : System.String { get }
+ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollectionFile.Source : System.String { get }
+ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollectionModule (class)
+ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollectionModule.IngestingPrincipal : System.String (literal)
+ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollectionModule.admission(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollection]) : ToolUp.RAG.RetrievalAdmission+IRetrievalAdmission
+ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollectionModule.admits(ToolUp.Platform.AccessContext, ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollectionAudience) : System.Boolean
+ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollectionModule.admitsUploads(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollection], ToolUp.Platform.AccessContext) : System.Boolean
+ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollectionModule.deploymentScope : ToolUp.Platform.StorageScope { get }
+ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollectionModule.ingest(KnowledgeBase.ServerApiDeps+KnowledgeApiDeps, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.KnowledgeBase.Server.KnowledgeCollections+VerifiedCollectionFile]) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.KnowledgeBase.Server.KnowledgeCollections+CollectionIngestOutcome]]
+ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollectionModule.problems(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollection]) : Microsoft.FSharp.Collections.FSharpList`1[System.String]
+ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollectionModule.tagOf(System.String) : System.String
+ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollectionModule.verify(System.String, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollection]) : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.KnowledgeBase.Server.KnowledgeCollections+VerifiedCollectionFile]
+ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollectionRefusedException (class)
+ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollectionRefusedException..ctor(Microsoft.FSharp.Collections.FSharpList`1[System.String])
+ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollectionRefusedException.Refusals : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
+ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollectionSet (class)
+ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollectionSet..ctor(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollection], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.KnowledgeBase.Server.KnowledgeCollections+VerifiedCollectionFile])
+ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollectionSet.Collections : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollection] { get }
+ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollectionSet.Files : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.KnowledgeBase.Server.KnowledgeCollections+VerifiedCollectionFile] { get }
+ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollectionSource (class)
+ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollectionSource.IsFiles : System.Boolean { get }
+ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollectionSource.IsUploads : System.Boolean { get }
+ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollectionSource.Tag : System.Int32 { get }
+ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollectionSource+Files (class)
+ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollectionSource+Files.files : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollectionFile] { get }
+ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollectionSource+Tags (class)
+ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollectionSource+Tags.Files : System.Int32 (literal)
+ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollectionSource+Tags.Uploads : System.Int32 (literal)
+ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollectionSource+Uploads (class)
+ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollectionSource+Uploads.container : System.String { get }
+ToolUp.KnowledgeBase.Server.KnowledgeCollections+VerifiedCollectionFile (class)
+ToolUp.KnowledgeBase.Server.KnowledgeCollections+VerifiedCollectionFile..ctor(System.String, ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollectionFile, System.String)
+ToolUp.KnowledgeBase.Server.KnowledgeCollections+VerifiedCollectionFile.CollectionId : System.String { get }
+ToolUp.KnowledgeBase.Server.KnowledgeCollections+VerifiedCollectionFile.File : ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollectionFile { get }
+ToolUp.KnowledgeBase.Server.KnowledgeCollections+VerifiedCollectionFile.Path : System.String { get }

@@ -63,6 +63,18 @@ let private resolveStorage (ctx: HttpContext) : IBlobStorage option =
     | :? IBlobStorage as s -> Some s
     | _ -> None
 
+/// Whether the caller may read its own scope's documents: always when the
+/// deployment declares no knowledge collection, otherwise when an upload
+/// collection's audience admits it. A request carrying no access context is
+/// judged as an unresolved one.
+let private ownDocumentsReadable (ctx: HttpContext) : bool =
+    match ctx.RequestServices.GetService(typeof<KnowledgeCollections.KnowledgeCollectionSet>) with
+    | :? KnowledgeCollections.KnowledgeCollectionSet as set ->
+        AccessContext.ofItems ctx.Items
+        |> Option.defaultWith (fun () -> AccessContext.unresolved "KnowledgeBase.AICompose")
+        |> KnowledgeCollections.KnowledgeCollection.admitsUploads set.Collections
+    | _ -> true
+
 // ─── list_kb_documents ───────────────────────────────────────────
 
 let private listDefinition: AIToolDefinition = {
@@ -89,7 +101,12 @@ let private executeList (ctx: HttpContext) (_argsJson: string) : Async<string> =
             |}
     | Some storage ->
         let scope = resolveScope ctx
-        let! docs = loadListing indexLogger storage scope.Container
+
+        let! docs =
+            if ownDocumentsReadable ctx then
+                loadListing indexLogger storage scope.Container
+            else
+                async.Return []
 
         let summaries =
             docs
@@ -158,7 +175,12 @@ let private executeGet (ctx: HttpContext) (argsJson: string) : Async<string> = a
                 |}
         | Some storage ->
             let scope = resolveScope ctx
-            let! docs = loadListing indexLogger storage scope.Container
+
+            let! docs =
+                if ownDocumentsReadable ctx then
+                    loadListing indexLogger storage scope.Container
+                else
+                    async.Return []
 
             match docs |> List.tryFind (fun d -> d.Id = id) with
             | None ->
@@ -352,4 +374,31 @@ let register (app: ServerApp) : ServerApp =
     |> ServerApp.addContribution (Contribution.service (ComponentId.forCompanionSlot "ToolUp.KnowledgeBase") register)
     |> ServerApp.withAuditEvents (
         AuditEventFamily.registration KnowledgeBase.ServerKnowledgeAuditEvents.KnowledgeAuditEvent.family
+    )
+
+/// **Sets** the knowledge collections the deployment's knowledge base answers
+/// from; a later call replaces them. Each declared file is read beside the
+/// application now, and a malformed declaration, or a file that is absent or
+/// does not hash to its declaration, raises
+/// `KnowledgeCollectionRefusedException` naming the collection, the path and
+/// both hashes, so the application does not start. At start each file is
+/// ingested once into the deployment-wide knowledge container under the
+/// collection's tag, and the composed retrieval answers a caller only from
+/// the collections its audience admits (`KnowledgeCollection.admission`). An
+/// empty list composes nothing, and retrieval is as it was:
+///
+///     ServerApp.empty
+///     |> ToolUp.KnowledgeBase.Server.AICompose.register
+///     |> ToolUp.KnowledgeBase.Server.AICompose.withCollections collections
+///     |> RAGCompose.withRAG ragOptions
+let withCollections (collections: KnowledgeCollections.KnowledgeCollection list) (app: ServerApp) : ServerApp =
+    let files =
+        KnowledgeCollections.KnowledgeCollection.verify AppContext.BaseDirectory collections
+
+    app
+    |> ServerApp.addServiceConfig (
+        KnowledgeCollections.register {
+            Collections = collections
+            Files = files
+        }
     )

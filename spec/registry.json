@@ -2,7 +2,7 @@
   "specification": "app-composition-wire",
   "coreVersion": 1,
   "profile": "server-app-host",
-  "profileVersion": "7.8",
+  "profileVersion": "7.9",
   "note": "The machine-readable rendering of composition-profile.md sections P2, P3 and P8. Normative; the composition-profile surface check in this repository compares the two renderings and fails when they disagree. Counts appear nowhere: this file is the enumeration.",
   "tokens": {
     "appRoot.base": {
@@ -111,6 +111,14 @@
       "closure": "closed",
       "tokens": ["public", "authenticated", "scope", "client", "publication"],
       "gated": ["authenticated", "scope", "client", "publication"]
+    },
+    "knowledgeCollection.audience": {
+      "closure": "closed",
+      "tokens": ["public", "authenticated", "scope", "client", "publication"]
+    },
+    "knowledgeCollection.sources.kind": {
+      "closure": "closed",
+      "tokens": ["files", "uploads"]
     },
     "groundedNarrative.surface": {
       "closure": "closed",
@@ -384,6 +392,19 @@
         { "name": "signingKeySetting", "type": "string", "presence": "required" }
       ],
       "leaf": true
+    },
+    "knowledgeCollection": {
+      "members": [
+        { "name": "displayName", "type": "string", "presence": "required" },
+        { "name": "description", "type": "string", "presence": "required" },
+        { "name": "sources", "type": "array of source objects", "presence": "required; non-empty" },
+        { "name": "audience", "type": "token", "presence": "required" },
+        { "name": "roles", "type": "array of string", "presence": "required when audience is scope; absent otherwise" },
+        { "name": "relationship", "type": "string", "presence": "required when audience is client; absent otherwise" },
+        { "name": "readers", "type": "array of string", "presence": "required when audience is publication; absent otherwise" },
+        { "name": "publishingScope", "type": "string", "presence": "required when audience is publication; absent otherwise" }
+      ],
+      "leaf": true
     }
   },
   "containment": {
@@ -407,6 +428,7 @@
       "uiControl",
       "datasetModel",
       "storedPage",
+      "knowledgeCollection",
       "extensionRef"
     ],
     "serverConfig": ["companionSelection", "connectorRef", "configKnob"],
@@ -536,6 +558,9 @@
     "digest-malformed",
     "digest-section-undeclared",
     "stored-page-without-tier",
-    "stored-page-malformed"
+    "stored-page-malformed",
+    "knowledge-collection-without-layer",
+    "knowledge-collection-malformed",
+    "knowledge-collection-upload-duplicate"
   ]
 }

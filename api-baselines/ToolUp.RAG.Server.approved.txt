@@ -404,6 +404,10 @@ ToolUp.RAG.ReembeddingService+ReembeddingQueue..ctor()
 ToolUp.RAG.ReembeddingService+ReembeddingQueue.Enqueue(ToolUp.Platform.VectorKnowledgeTypes+VectorScope) : System.Boolean
 ToolUp.RAG.ReembeddingService+ReembeddingQueue.MarkScanComplete(ToolUp.Platform.VectorKnowledgeTypes+VectorScope) : System.Void
 ToolUp.RAG.ReembeddingService+ReembeddingQueue.Reader : System.Threading.Channels.ChannelReader`1[ToolUp.Platform.VectorKnowledgeTypes+VectorScope] { get }
+ToolUp.RAG.RetrievalAdmission (class)
+ToolUp.RAG.RetrievalAdmission.admitting(ToolUp.RAG.RetrievalAdmission+IRetrievalAdmission, ToolUp.Platform.Infra.IRetrievalPipeline+IRetrievalPipeline) : ToolUp.Platform.Infra.IRetrievalPipeline+IRetrievalPipeline
+ToolUp.RAG.RetrievalAdmission+IRetrievalAdmission (interface)
+ToolUp.RAG.RetrievalAdmission+IRetrievalAdmission.Admit(ToolUp.Platform.AccessContext, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.VectorKnowledgeTypes+VectorMatch]) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.VectorKnowledgeTypes+VectorMatch]]
 ToolUp.RAG.RetrievalPipeline (class)
 ToolUp.RAG.RetrievalPipeline.KnowledgeQueryRejectedEventType : System.String (literal)
 ToolUp.RAG.RetrievalPipeline+BoostKind (class)

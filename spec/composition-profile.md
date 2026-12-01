@@ -1,6 +1,6 @@
 # forge composition profile — `server-app-host`
 
-**Profile version 7.8.** forge's evaluator profile of the **App-composition wire specification, format version 1**
+**Profile version 7.9.** forge's evaluator profile of the **App-composition wire specification, format version 1**
 (<https://github.com/Fuaran-Build/fuaran-app-composition-specification>, cited throughout as *core*). Sections §P1–§P8 are **normative** within this profile. §P0 and Appendix P-A
 are not.
 
@@ -47,7 +47,7 @@ Each shape this profile fills in is the core's, cited by its section: the root (
 | | |
 |---|---|
 | Profile identifier | `server-app-host` |
-| Profile version | 7.8 |
+| Profile version | 7.9 |
 | Profile kind | vocabulary (core §8.6) |
 | Core | App-composition wire specification, format version 1 — <https://github.com/Fuaran-Build/fuaran-app-composition-specification> |
 | Core version | 1 |
@@ -454,6 +454,17 @@ class: a stored page stands only over a fact tier (§P4.91, `stored-page-without
 seed and sign (§P4.92, `stored-page-malformed`). Every 7.7 composition carries no `storedPage`, so it encodes byte for
 byte as before and is valid at 7.8 with the same verdict.
 
+**7.8 → 7.9 lets a composition declare its knowledge collections, additively.** Until 7.9 a composition carrying the
+`knowledgeBase` layer (§P2.2) could not say what its knowledge base answers from: the layer named a capability with no
+stated content, and retrieval ranged over whatever anyone had added. 7.9 adds the node kind `knowledgeCollection`
+(§P3.21): a named body of documents, each source either files the composition pins by their content hashes or the
+container the deployment's users upload to, and the audience that may retrieve from it, in §P2.7's vocabulary, which
+gains the slot `knowledgeCollection.audience`. §P2.27 registers the kinds of source. Three rules are added, each with
+its refusal class: a collection stands only over the knowledge-base layer (§P4.93, `knowledge-collection-without-layer`),
+it is one a host can verify and scope (§P4.94, `knowledge-collection-malformed`), and the upload container is declared
+once (§P4.95, `knowledge-collection-upload-duplicate`). Every 7.8 composition carries no `knowledgeCollection`, so it
+encodes byte for byte as before and is valid at 7.9 with the same verdict, and a host retrieves for it exactly as before.
+
 ## §P2. Token vocabularies
 
 ### §P2.1 `appRoot.base` — **closed**
@@ -665,7 +676,7 @@ A token outside this set is `token-unregistered`. The calendar each grain is cou
 subject hierarchy's, which the composition does not carry; the grain says only which period a row
 describes.
 
-### §P2.7 `pageRef.audience` — **closed**
+### §P2.7 `pageRef.audience` and `knowledgeCollection.audience` — **closed**
 
 | Token | Who may read the page | Argument member |
 |---|---|---|
@@ -682,6 +693,9 @@ is stated here rather than left to each evaluator's enumeration surfaces.
 
 `scope` names at least one role. An empty role set would be `authenticated` spelled a second way, and
 a writer has one spelling for one meaning.
+
+The same vocabulary says who may retrieve from a knowledge collection (7.9, §P3.21), each token read of the caller
+whose turn retrieves as it is read here of a page's reader, with the same argument members.
 
 `publication` (2.4) is for readers who must never be the application's users: a client's board, an
 external group, the readers of one team's reports. Both of its members are NAMES, never identifiers. A
@@ -1022,6 +1036,17 @@ How the bundled client's sidebar presents its administration modules (7.6, §P3.
 
 A token outside this set is `token-unregistered`. No token means "inline": a client whose administration modules appear
 as groups among the product's own is a shell without the member.
+
+### §P2.27 `knowledgeCollection.sources.kind` — **closed**
+
+Where a knowledge collection's documents come from (7.9, §P3.21).
+
+| Token | The source | Argument member |
+|---|---|---|
+| `files` | Files the composition declares by path and content hash, which a host verifies before it serves and ingests once. | `files` |
+| `uploads` | The container the deployment's users add documents to, under the host's ingestion and upload policy. | `container` |
+
+A token outside this set is `token-unregistered`.
 
 ## §P3. Profile-only node kinds
 
@@ -1821,6 +1846,60 @@ fact-table change signal their cache is invalidated by (`FactTableChangeSignal.d
 however many stored pages the composition declares. The resolvers answer a page's requests from the fact tier, which
 is why a stored page stands only where one is composed (§P4.91).
 
+### §P3.21 `knowledgeCollection`
+
+| Member | Type | Presence |
+|---|---|---|
+| `displayName` | string | REQUIRED (7.9) |
+| `description` | string | REQUIRED (7.9) |
+| `sources` | array of source objects | REQUIRED (7.9); non-empty |
+| `audience` | profile token (§P2.7) | REQUIRED (7.9) |
+| `roles` | array of string | REQUIRED when `audience` is `scope`; absent otherwise |
+| `relationship` | string | REQUIRED when `audience` is `client`; absent otherwise |
+| `readers` | array of string | REQUIRED when `audience` is `publication`; absent otherwise |
+| `publishingScope` | string | REQUIRED when `audience` is `publication`; absent otherwise |
+
+A source object is `{ "kind": profile token (§P2.27), "files": array of file objects, "container": string }`, in that
+order: `kind` REQUIRED, `files` REQUIRED when `kind` is `files` and absent otherwise, `container` REQUIRED when `kind` is
+`uploads` and absent otherwise. A file object is `{ "source": string, "contentHash": string }`, both REQUIRED, in that
+order: a reference dataset's spelling (§P3.6).
+
+**A knowledge collection** (7.9): a named body of documents the composition's knowledge base answers from, and who may
+retrieve from it. The node's `id` is the collection's identity, and a host scopes retrieval by it. A child of `appRoot`
+and a leaf; a composition may declare any number, over the `knowledgeBase` layer (§P4.93).
+
+- `id` is 1 to 32 lower-case ASCII letters, digits and `-`, beginning with a letter or a digit (§P4.94): a name that is
+  its own normal form wherever a host keeps it, so two collections can never be told apart by case alone.
+- `displayName` is what a reader is shown the collection as, and `description` what the model is told it is for. Each
+  carries a character other than white space.
+- A `files` source names its files. Each file's `source` is a relative path under the application's root, in §P4.32's
+  grammar, and its `contentHash` is `sha256:` followed by the 64 lower-case hexadecimal digits of the SHA-256 of the
+  file's **raw bytes**, as §P3.6 states it for a dataset. Before it serves anything, a host reads every declared file
+  and refuses to start when one is absent or its bytes do not hash to its `contentHash`, naming the collection, the path
+  and both hashes. It ingests each file once, under the collection: a start that finds a file's bytes already ingested
+  under the collection ingests nothing, so a restart ingests nothing twice. Replacing a file is a change to the
+  composition, the file and the hash that pins it, exactly as for a dataset.
+- An `uploads` source's `container` NAMES the container the deployment's users add documents to, under the host's
+  existing ingestion and upload policy: a NAME as §P4.31 defines one. A host's upload path writes each caller's documents
+  to one place, so a composition declares that container once (§P4.95).
+- `audience` says who may retrieve from the collection, read of the caller whose turn retrieves as §P2.7 reads it of a
+  page's reader. A member the audience token does not take makes the node say two things, as on a page (§P3.3), and is
+  refused (§P4.94).
+
+**What retrieval obliges.** A composition that declares no `knowledgeCollection` retrieves as a 7.8 one does. One that
+declares at least one answers from the knowledge base's documents only through its collections: a declared file reaches
+a caller its collection's audience admits, the users' own documents reach a caller an `uploads` collection's audience
+admits, and a document no declared collection holds reaches nobody. A fact is not a document: what a turn may read of
+one is its disclosure policy's to say (§P3.9), and no collection widens or narrows it. Content a host keeps outside any
+composition, such as a corpus its operator curates and switches on at run time, is not the composition's to scope.
+
+**What it reduces to.** On forge the collections reduce to `AICompose.withCollections` (`ToolUp.KnowledgeBase.Server`).
+It verifies every declared file when the application is composed and refuses the start on a mismatch; at start it
+ingests each file through the knowledge base's own upload path into the deployment-wide knowledge container, tagged
+`collection-<id>` (`KnowledgeDocument.Tags`), idempotent on the content hash; and it registers the retrieval admission
+(`IRetrievalAdmission`) the RAG tier wraps its composed pipeline with, which the knowledge base's own assistant tools
+also honour.
+
 ## §P4. Composition rules
 
 Each rule names the class it is refused under. All are profile classes (core §9.2) and none is
@@ -1830,7 +1909,7 @@ numbered into the core set.
 
 | Parent | Admissible children |
 |---|---|
-| `appRoot` (root) | `serverConfig`, `dataType`, `moduleRef`, `clientShell`, `portAllocation`, `layoutRef`, `pageRef`, `groundedNarrative`, `referenceData`, `dataDelivery`, `reportTemplate`, `reportProducer`, `subscriptionPrincipal`, `standingSubscription`, `factBrowse`, `theme`, `uiControl`, `datasetModel`, `storedPage`, `extensionRef` |
+| `appRoot` (root) | `serverConfig`, `dataType`, `moduleRef`, `clientShell`, `portAllocation`, `layoutRef`, `pageRef`, `groundedNarrative`, `referenceData`, `dataDelivery`, `reportTemplate`, `reportProducer`, `subscriptionPrincipal`, `standingSubscription`, `factBrowse`, `theme`, `uiControl`, `datasetModel`, `storedPage`, `knowledgeCollection`, `extensionRef` |
 | `serverConfig` | `companionSelection`, `connectorRef`, `configKnob` |
 | `companionSelection` whose `slot` is `aiProvider` | `aiFunding` |
 | `companionSelection` whose `slot` is `vectorStore` or `embeddingProvider` | `entityReads` |
@@ -2548,6 +2627,34 @@ store cannot key is a page no host can store, a seed that is not a name is a fun
 setting no environment can hold is a key no deployment could supply; two stored pages naming one page would offer it two
 seeds, and whichever start ran second would find the first one's stored. Refused once per stored page.
 
+### §P4.93 A knowledge collection needs the knowledge-base layer — `knowledge-collection-without-layer`
+
+A `knowledgeCollection` is admissible only in a composition whose `layers` carry `knowledgeBase` (§P2.2) (7.9). A
+collection is what the knowledge base answers from: with no knowledge base composed, its documents are ingested by
+nothing and retrieved by nothing, and the composition would vouch for content no host serves. Refused once per
+collection.
+
+### §P4.94 A knowledge collection is one a host can verify and scope — `knowledge-collection-malformed`
+
+A `knowledgeCollection`'s `id` is 1 to 32 lower-case ASCII letters, digits and `-`, beginning with a letter or a digit,
+and its `displayName` and `description` each carry a character other than white space (7.9). Its `sources` is
+non-empty. A `files` source carries `files` and no `container`; `files` is non-empty, each file's `source` is a relative
+path in §P4.32's grammar and its `contentHash` is `sha256:` followed by exactly 64 lower-case hexadecimal digits, and no
+path is named twice in one collection. An `uploads` source carries `container` and no `files`, and `container` is a NAME
+(§P4.31). The collection carries exactly the audience members its `audience` takes, as a page does (§P3.3): a non-empty
+`roles` beside `scope`, a NAME `relationship` beside `client`, and beside `publication` a non-empty `readers` naming each
+reader once and a `publishingScope`, each a NAME (§P4.31). A file a host cannot find or hash is a start no host can
+make, a path named twice is one document ingested twice under one collection, and an audience saying two things is one
+no host can apply. A source `kind` outside §P2.27, or an `audience` outside §P2.7, is `token-unregistered`; two nodes
+sharing an `id` are core §3.2's `node-id-duplicate`. Refused once per collection.
+
+### §P4.95 The upload container is declared once — `knowledge-collection-upload-duplicate`
+
+Of all the `knowledgeCollection` sources a composition carries, at most one is an `uploads` source (7.9). A host's
+upload path writes each caller's documents to one place, so a second `uploads` source, whether it names another
+container or the same one again, is a collection no upload could be told to reach, or one upload in two collections
+under two audiences. Refused once for each `uploads` source after the first.
+
 ## §P5. Extension
 
 This profile registers no extension declaration of its own. The core registry (core §7.4) applies
@@ -2566,11 +2673,12 @@ the profile by name. It carries every `core` obligation (core §2.1) and additio
 - refuses, on a **registered** key of §P2.5, a value its grammar does not admit;
 - reads and writes `clientShell`, `layoutRef`, `pageRef`, `groundedNarrative`, `aiFunding`,
   `referenceData`, `dataDelivery`, `entityReads`, `reportTemplate`, `reportProducer`,
-  `subscriptionPrincipal`, `standingSubscription`, `factBrowse`, `theme`, `uiControl`, `datasetModel` and
-  `storedPage` (§P3), and the `content` member of `layoutRef` and `pageRef` (§P3.18);
-- enforces §P4.1–§P4.3, §P4.5, §P4.7–§P4.55 and §P4.57–§P4.92, builds each project the root declares as §P4.56 obliges,
+  `subscriptionPrincipal`, `standingSubscription`, `factBrowse`, `theme`, `uiControl`, `datasetModel`,
+  `storedPage` and `knowledgeCollection` (§P3), and the `content` member of `layoutRef` and `pageRef` (§P3.18);
+- enforces §P4.1–§P4.3, §P4.5, §P4.7–§P4.55 and §P4.57–§P4.95, builds each project the root declares as §P4.56 obliges,
   serves a page as §P3.3 obliges, a fact browse as §P3.15 obliges and a client shell's home entries and browser history as §P3.1 obliges,
   seeds and serves a stored page and declares its signing-key setting as §P3.20 obliges,
+  verifies, ingests and scopes retrieval to each knowledge collection as §P3.21 obliges,
   applies a declared theme as §P3.16 obliges, inlines and serves declared content as §P3.18 obliges, enforces a
   declared allowlist as §P3.17 obliges, verifies every reference dataset as §P3.6 obliges and every binary template
   body as §P3.11 obliges before it serves, honours each unit's AI exposure and classified fields as §P3.7 obliges, and

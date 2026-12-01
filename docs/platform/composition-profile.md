@@ -9,7 +9,7 @@ layers, companion slots and settings forge composes, registered as found on forg
 
 ## Which profile version this release satisfies
 
-**This release of forge satisfies `server-app-host` 7.8**, the version in `spec/composition-profile.md`, its
+**This release of forge satisfies `server-app-host` 7.9**, the version in `spec/composition-profile.md`, its
 registry and its fixture manifest. The profile is versioned with the surface it describes, so the version a forge
 release satisfies is the one in that release's own `spec/` folder. Pin a profile version, not a forge commit; a
 profile version moves only when its vocabulary does (§P1 of the profile).
@@ -61,6 +61,14 @@ start-up as a platform administrator, and its `signingKeySetting` names the sett
 forge holds nothing for that key, since the store keeps the signed read-set as an opaque sidecar it never reads. It is
 additive: a composition without the node encodes byte for byte as before, and no `ToolUp.*` package surface moves.
 
+7.9 lets a composition declare its knowledge collections (§P3.21, §P4.93–§P4.95): the `knowledgeCollection` node, which
+reduces to `AICompose.withCollections` in `ToolUp.KnowledgeBase.Server`. A collection's declared files are verified
+against their content hashes when the application is composed and ingested once at start, under the tag
+`collection-<id>`; its upload source is the users' own documents; and its audience, in §P2.7's vocabulary, is applied to
+every retrieval through the `IRetrievalAdmission` the RAG tier wraps its composed pipeline with. It is additive: a
+composition without the node encodes byte for byte as before and retrieves as before. What it asks of a deployment:
+[`docs/migrations/1377-knowledge-collections.md`](../migrations/1377-knowledge-collections.md).
+
 ## How the check works
 
 `CompositionProfileSurfaceTests`, in the Platform test pack that `verify.ps1` runs, is the profile's §P7 gate. It is a
@@ -75,6 +83,7 @@ set of checks, each a pure function that returns the disagreements it finds:
 | Principals | A vector §P4.82 would refuse that does not say so, a `principal-user-malformed` vector whose principals each name one user, a `principal-setting-unresolved` vector whose environment gives work every user it reads (or that states none, or is not detected at the `runtime` layer), an accepted vector whose principal names a setting with no environment supplying it, or a way of failing either rule that no vector refuses. Forge executes these two rules over the vectors, as it does the setting grammars and declared content; the other §P4 rules are an evaluator's to run. |
 | Digests | A vector §P4.89 or §P4.90 would refuse that does not say so, a `digest-malformed` or `digest-section-undeclared` vector whose digest meets its rule, either rule with no vector refused under it, or no accepted vector carrying a digest. Forge executes both rules over the vectors, as it does the principal rules. |
 | Stored pages | A vector §P4.91 or §P4.92 would refuse that does not say so, a `stored-page-without-tier` or `stored-page-malformed` vector that meets its rule or also fails the other, either rule with no vector refused under it, or no accepted vector storing a page. Forge executes both rules over the vectors, as it does the digest rules. |
+| Knowledge collections | A vector §P4.93, §P4.94 or §P4.95 would refuse that does not say so, a vector refused under one of those classes that meets its rule or also fails another of the three, any of the three with no vector refused under it, or no accepted vector declaring both a files collection and an upload collection. Forge executes the three rules over the vectors, as it does the stored-page rules. |
 | Facet declaration | A §P8 value no pinned specification vector for this profile demonstrates, or a pinned vector demonstrating a value §P8 does not honour (core §11.3), or a declaration missing an axis or a note (core §11.4). The vectors are the specification's own facet-family vectors, copied to `spec/fixtures/core/` and held to the digests the specification's manifest records at the pinned commit. Whether each vector's content exhibits what it claims is checked by the specification's own suite, where the vectors live. |
 | Root bases | A duplicated `appRoot.base` token, or a pinned `vocabulary-unresolved` vector whose root names a base this profile registers (it would then resolve, and falsify nothing). The specification checks base ownership only where a vocabulary registry is published, which is here. |
 | Composable surface | See below. |
@@ -113,6 +122,11 @@ resolve.
 **A stored page.** Every member the registry gives `storedPage` is bound: `pageId` to `PageDocumentRoute.path` and `seed`
 to `IPageDocumentStore.Seed`, each of which must resolve, and `signingKeySetting` to no forge member, with the reason
 stated. The three compose steps and the two routes the kind reduces to must resolve too.
+
+**A knowledge collection.** Every member the registry gives `knowledgeCollection` is bound to a member of
+`KnowledgeCollection` or a case of `KnowledgeCollectionAudience`, each of which must resolve, and so must the compose step
+(`AICompose.withCollections`) and the retrieval seam its audiences are applied through (`IRetrievalAdmission.Admit`,
+`RetrievalAdmission.admitting`).
 
 So a forge change that adds a companion slot, a composition-mode setting or a mode value fails the check until the
 same change either registers it in the profile (a profile version event, §P7) or says in the binding why the profile

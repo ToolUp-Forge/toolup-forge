@@ -420,6 +420,7 @@ let private registeredTests =
         KbObjectRetentionTests.tests
         KbDocumentTagsTests.tests
         KbBulkImportTests.tests
+        KnowledgeCollectionTests.tests
         BrandingTests.tests
         FelizLayoutAdapterTests.tests
         AssetStoreTests.tests
