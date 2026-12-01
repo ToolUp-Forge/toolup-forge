@@ -1,6 +1,6 @@
 {
   "profile": "server-app-host",
-  "profileVersion": "7.11",
+  "profileVersion": "7.12",
   "note": "forge's binding of the profile's registered tokens to its own composable surface. Not part of the wire format and not normative for any other evaluator: a token is a wire spelling, and this file says which forge type, field or builder each one reduces to. It also names the parts of forge's reflected surface the profile deliberately does not register, each with its reason, so a forge release that grows its surface fails the surface check until the profile either registers the addition or says here why it does not.",
   "bases": {
     "serverApp": { "assembly": "ToolUp.Platform.Server", "type": "ToolUp.Platform.Compose.ServerApp" },
@@ -172,7 +172,7 @@
         "member": "Seed"
       },
       "signingKeySetting": {
-        "reducesTo": "A required entry of the deployment's environment contract, read by the application's own code that signs the read-set it saves as each layer's sidecar.",
+        "reducesTo": "A required entry of the deployment's environment contract, read by the application's own code that signs the read-set it saves as each layer's sidecar. A start with it unset or blank is refused as stored-page-key-unsupplied (profile section P4.100), by the application's root, through a check it runs once at start; no forge member performs that check.",
         "unbound": "The page store keeps the sidecar as opaque bytes, never reads it and never re-signs it, so no forge type, field or builder holds the key."
       }
     },

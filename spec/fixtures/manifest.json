@@ -3,7 +3,7 @@
   "formatVersion": 1,
   "profile": "server-app-host",
   "profileKind": "vocabulary",
-  "profileVersion": "7.11",
+  "profileVersion": "7.12",
   "registry": "../registry.json",
   "conformanceFamilies": [
     "document",
@@ -2360,6 +2360,9 @@
       "kind": "round-trip",
       "file": "profile-server-app-host/stored-page.json",
       "sha256": "2959a30d20a076196660e9c069208666d154a7805a89e343f93bd20251db68a3",
+      "environment": {
+        "PAGE_SIGNING_KEY": "synthetic-page-signing-key"
+      },
       "description": "One stored page over a fact tier (7.8, section P3.20): the page trade/overview, seeded from the application's function Trade.Pages.overviewSeed, its read-set signed with the key the setting PAGE_SIGNING_KEY holds. The FactStore setting composes the fact tier, so section P4.91 is met, and every member is in its grammar, so section P4.92 is. Synthetic: no application's composition is copied. An emitter that writes the members out of order, drops the node's empty children or writes the page id as an object fails it."
     },
     {
@@ -2385,6 +2388,21 @@
       "reject": "stored-page-malformed",
       "detect": "profile",
       "description": "A stored page whose pageId is overview, one segment where the page store keys a page by two (section P4.92). Every other member is the stored-page round-trip vector's, and the fact tier is composed, so the vector exhibits this class and no other."
+    },
+    {
+      "id": "profile-server-app-host/reject-stored-page-key-unsupplied",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-stored-page-key-unsupplied.json",
+      "sha256": "a60ddeefb35c341bcb4d452bb6db2e5e1819075eb97541c57f25bd29c7cb3f9f",
+      "reject": "stored-page-key-unsupplied",
+      "detect": "runtime",
+      "environment": {
+        "PAGE_SIGNING_KEY": "    "
+      },
+      "description": "Two stored pages over a fact tier (7.12, section P4.100): trade/overview signs with PAGE_SIGNING_KEY, which the environment supplies holding only spaces, and trade/margins with MARGINS_SIGNING_KEY, which it does not supply. The composition is well formed and meets sections P4.91 and P4.92; only the start refuses it, once per page, by this class, the page id and the setting, never the value. Surrounding whitespace is not part of a value, so the blank key is no key, as the absent one is."
     },
     {
       "id": "profile-server-app-host/knowledge-collection",

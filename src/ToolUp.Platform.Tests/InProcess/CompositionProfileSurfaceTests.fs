@@ -1309,20 +1309,55 @@ let private storedPageTierFaults (doc: JsonElement) : string list =
     else
         nodesOfKind "storedPage" doc |> List.map (str "id" >> Option.defaultValue "?")
 
-/// The two stored-page rules, executed over every vector with `read` supplying each composition. A
-/// refused vector must fail its rule and only its rule, every other vector must pass both, and an
-/// accepted vector must carry a stored page, so a vector accepted or refused for the wrong reason goes red.
+/// §P4.100, as (fault, stored page id): what a start under `environment` refuses.
+let private storedPageStartFaults (doc: JsonElement) (environment: Map<string, string>) : (string * string) list = [
+    for n in nodesOfKind "storedPage" doc do
+        let id = str "id" n |> Option.defaultValue "?"
+
+        match str "signingKeySetting" n |> Option.map environment.TryFind with
+        | Some None -> "unsupplied", id
+        | Some(Some value) when String.IsNullOrWhiteSpace value -> "blank", id
+        | _ -> ()
+]
+
+/// The three stored-page rules, executed over every vector with `read` supplying each composition and
+/// its manifest entry the environment a start reads. A refused vector must fail its rule and only its
+/// rule, every other vector must pass all three, an accepted vector must carry a stored page and the
+/// environment that starts it, and the registry must list each class, so a vector accepted or refused
+/// for the wrong reason goes red.
 let storedPageFindings (p: Profile) (read: string -> JsonElement) : string list = [
     let mutable carried = 0
     let refused = Collections.Generic.HashSet<string>()
+    let startFaults = Collections.Generic.HashSet<string>()
 
     for e in vectorEntries p do
         let id = str "id" e |> Option.defaultValue "?"
         let doc = read (str "file" e |> Option.defaultValue "")
         let shape = storedPageShapeFaults doc
         let tier = storedPageTierFaults doc
+        let start = vectorEnvironment e |> Option.map (storedPageStartFaults doc)
 
         match str "reject" e with
+        | Some "stored-page-key-unsupplied" ->
+            refused.Add "stored-page-key-unsupplied" |> ignore
+
+            if not (shape.IsEmpty && tier.IsEmpty) then
+                sprintf
+                    "%s: the start is what refuses it, and the composition already fails §P4.91 or §P4.92: %A"
+                    id
+                    (tier, shape)
+
+            if str "detect" e <> Some "runtime" then
+                sprintf "%s: §P4.100 is answered by a start, so it is detected at the runtime layer" id
+
+            match start with
+            | None -> sprintf "%s: refused by a start and states no environment to start under" id
+            | Some faults ->
+                for fault, _ in faults do
+                    startFaults.Add fault |> ignore
+
+                if faults.IsEmpty then
+                    sprintf "%s: refused as stored-page-key-unsupplied, and every stored page's key is supplied" id
         | Some "stored-page-malformed" ->
             refused.Add "stored-page-malformed" |> ignore
 
@@ -1347,13 +1382,36 @@ let storedPageFindings (p: Profile) (read: string -> JsonElement) : string list 
                 sprintf "%s: §P4.91 refuses it, and the vector does not say so: %A" id tier
 
             let accepted = str "kind" e = Some "round-trip" || str "kind" e = Some "accept"
+            let stores = not (nodesOfKind "storedPage" doc).IsEmpty
 
-            if accepted && not (nodesOfKind "storedPage" doc).IsEmpty then
+            match start with
+            | Some faults when not faults.IsEmpty ->
+                sprintf "%s: §P4.100 refuses its start, and the vector does not say so: %A" id faults
+            | None when accepted && stores -> sprintf "%s: it stores a page and states no environment to start under" id
+            | _ -> ()
+
+            if accepted && stores then
                 carried <- carried + 1
 
-    for rule in [ "stored-page-malformed"; "stored-page-without-tier" ] do
+    let registered = strings (prop "refusalClasses" p.Registry)
+
+    for rule in
+        [
+            "stored-page-malformed"
+            "stored-page-without-tier"
+            "stored-page-key-unsupplied"
+        ] do
         if not (refused.Contains rule) then
             sprintf "no vector is refused as %s, so that rule went untested" rule
+
+        if not (List.contains rule registered) then
+            sprintf "the registry does not list %s, which the document refuses a stored page under" rule
+
+    for fault in [ "unsupplied"; "blank" ] do
+        if not (startFaults.Contains fault) then
+            sprintf
+                "no stored-page-key-unsupplied vector refuses a key left %s, so that half of §P4.100 went untested"
+                fault
 
     if carried = 0 then
         "no accepted vector stores a page, so §P3.20 went untested"
@@ -2290,7 +2348,7 @@ let tests =
             expectNone (digestFindings p (readVector p))
         }
 
-        test "a stored page is well formed and stands over a fact tier" {
+        test "a stored page is well formed, stands over a fact tier and starts only with its signing key supplied" {
             let p = load ()
             expectNone (storedPageFindings p (readVector p))
         }
@@ -2340,14 +2398,14 @@ let tests =
                     else
                         JsonDocument.Parse(source).RootElement)
 
-            // One vector's environment, edited as the manifest's text.
-            let environmentWith (from: string) (into: string) =
+            // One vector's environment, edited as the manifest's text, through the rules a start answers.
+            let environmentWith check (from: string) (into: string) =
                 let manifest =
                     File.ReadAllText(Path.Combine(p.Dir, "fixtures", "manifest.json")).Replace("\r\n", "\n")
 
                 Expect.stringContains manifest from "the plant must land in the manifest"
 
-                principalFindings
+                check
                     {
                         p with
                             Manifest = JsonDocument.Parse(manifest.Replace(from, into)).RootElement
@@ -2553,6 +2611,43 @@ let tests =
                     "stored-page"
                     "{\"kind\":\"storedPage\","
                     "{\"kind\":\"storedPage\",\"pageId\":\"trade/overview\",\"seed\":\"Trade.Pages.otherSeed\",\"signingKeySetting\":\"PAGE_SIGNING_KEY\",\"id\":\"twin\",\"children\":[]},{\"kind\":\"storedPage\","
+                // a start refused, or accepted, for the wrong reason: a key supplied, blank or absent.
+                "the unsupplied-key vector's keys both supplied",
+                environmentWith
+                    storedPageFindings
+                    "\"PAGE_SIGNING_KEY\": \"    \""
+                    "\"PAGE_SIGNING_KEY\": \"k1\", \"MARGINS_SIGNING_KEY\": \"k2\""
+                "the unsupplied-key vector's blank key given a value",
+                environmentWith storedPageFindings "\"PAGE_SIGNING_KEY\": \"    \"" "\"PAGE_SIGNING_KEY\": \"k1\""
+                "the unsupplied-key vector's absent setting renamed to the blank one",
+                storedPageWith "reject-stored-page-key-unsupplied" "\"MARGINS_SIGNING_KEY\"" "\"PAGE_SIGNING_KEY\""
+                "the unsupplied-key vector detected at the profile layer",
+                environmentWith
+                    storedPageFindings
+                    "\"reject\": \"stored-page-key-unsupplied\",\n      \"detect\": \"runtime\""
+                    "\"reject\": \"stored-page-key-unsupplied\",\n      \"detect\": \"profile\""
+                "the unsupplied-key vector also refused by its composition",
+                storedPageWith "reject-stored-page-key-unsupplied" "\"EnabledFactStore\"" "\"NoFactStore\""
+                "the accepted stored page's key unsupplied",
+                environmentWith
+                    storedPageFindings
+                    "\"PAGE_SIGNING_KEY\": \"synthetic-page-signing-key\""
+                    "\"OTHER_SIGNING_KEY\": \"synthetic-page-signing-key\""
+                "the accepted stored page with no environment",
+                environmentWith
+                    storedPageFindings
+                    "\"environment\": {\n        \"PAGE_SIGNING_KEY\": \"synthetic-page-signing-key\"\n      },\n"
+                    ""
+                "the start-time class dropped from the registry",
+                storedPageFindings
+                    {
+                        p with
+                            Registry =
+                                JsonDocument
+                                    .Parse(p.Registry.GetRawText().Replace("\"stored-page-key-unsupplied\",", ""))
+                                    .RootElement
+                    }
+                    (readVector p)
                 // the kind in the document and not the registry.
                 "a stored page the registry does not carry",
                 documentFindings {
@@ -2605,16 +2700,28 @@ let tests =
                 principalWith "principal-user-forms" "\"runsAs\":\"digester\"" "\"runsAs\":\"standby\""
                 // a refused start whose deployment now supplies a user.
                 "a supplied setting in the unsupplied vector",
-                environmentWith "\"environment\": {}," "\"environment\": { \"BRIEFING_USER_ID\": \"user-briefing\" },"
+                environmentWith
+                    principalFindings
+                    "\"environment\": {},"
+                    "\"environment\": { \"BRIEFING_USER_ID\": \"user-briefing\" },"
                 "a real value in the blank vector",
-                environmentWith "\"BRIEFING_USER_ID\": \"   \"" "\"BRIEFING_USER_ID\": \"user-briefing\""
+                environmentWith
+                    principalFindings
+                    "\"BRIEFING_USER_ID\": \"   \""
+                    "\"BRIEFING_USER_ID\": \"user-briefing\""
                 "the setting the delivery vector's work reads supplied",
-                environmentWith "\"OTHER_USER_ID\": \"user-other\"" "\"LOADER_USER_ID\": \"user-loader\""
+                environmentWith
+                    principalFindings
+                    "\"OTHER_USER_ID\": \"user-other\""
+                    "\"LOADER_USER_ID\": \"user-loader\""
                 // an accepted start whose deployment no longer supplies a user.
                 "an accepted vector's setting unsupplied",
-                environmentWith "\"BRIEFING_USER_ID\": \"user-briefing\"" "\"OTHER_USER_ID\": \"user-briefing\""
+                environmentWith
+                    principalFindings
+                    "\"BRIEFING_USER_ID\": \"user-briefing\""
+                    "\"OTHER_USER_ID\": \"user-briefing\""
                 "an accepted vector's setting blank",
-                environmentWith "\"LOADER_USER_ID\": \"user-loader\"" "\"LOADER_USER_ID\": \"  \""
+                environmentWith principalFindings "\"LOADER_USER_ID\": \"user-loader\"" "\"LOADER_USER_ID\": \"  \""
                 // forge grows a companion slot nobody registered or declined.
                 "a new reflected slot",
                 surfaceFindings p {

@@ -2,7 +2,7 @@
   "specification": "app-composition-wire",
   "coreVersion": 1,
   "profile": "server-app-host",
-  "profileVersion": "7.11",
+  "profileVersion": "7.12",
   "note": "The machine-readable rendering of composition-profile.md sections P2, P3 and P8. Normative; the composition-profile surface check in this repository compares the two renderings and fails when they disagree. Counts appear nowhere: this file is the enumeration.",
   "tokens": {
     "appRoot.base": {
@@ -561,6 +561,7 @@
     "digest-section-undeclared",
     "stored-page-without-tier",
     "stored-page-malformed",
+    "stored-page-key-unsupplied",
     "knowledge-collection-without-layer",
     "knowledge-collection-malformed",
     "knowledge-collection-upload-duplicate",

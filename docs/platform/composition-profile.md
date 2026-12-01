@@ -9,7 +9,7 @@ layers, companion slots and settings forge composes, registered as found on forg
 
 ## Which profile version this release satisfies
 
-**This release of forge satisfies `server-app-host` 7.11**, the version in `spec/composition-profile.md`, its
+**This release of forge satisfies `server-app-host` 7.12**, the version in `spec/composition-profile.md`, its
 registry and its fixture manifest. The profile is versioned with the surface it describes, so the version a forge
 release satisfies is the one in that release's own `spec/` folder. Pin a profile version, not a forge commit; a
 profile version moves only when its vocabulary does (§P1 of the profile).
@@ -86,6 +86,12 @@ citation is one is refused (`KnowledgeGroundsNoFigure`). A composition without t
 before, and its narratives run as before. What it asks of a composition:
 [`docs/migrations/1379-knowledge-citations.md`](../migrations/1379-knowledge-citations.md).
 
+7.12 rules on a stored page whose signing key the deployment does not supply (§P4.100): a host refuses a start when the
+setting a `storedPage` names has no value or a blank one, under `stored-page-key-unsupplied`, naming the page id and the
+setting and never the value. It is a start-time rule, as §P4.83 is, so its vector states the environment it starts
+under, and the stored-page round-trip vector now states the one that supplies its key. No composition's verdict changes
+and no `ToolUp.*` package surface moves: the check is the application root's, run once at start (`Hosting.atStart`).
+
 ## How the check works
 
 `CompositionProfileSurfaceTests`, in the Platform test pack that `verify.ps1` runs, is the profile's §P7 gate. It is a
@@ -99,7 +105,7 @@ set of checks, each a pure function that returns the disagreements it finds:
 | Declared content | A vector that declares content and names no `contentRoot`, a declared file under its `contentRoot` that is absent or does not hash to its `contentHash`, or a `content-hash-mismatch` vector whose files all match (so §P4.81 would test nothing). |
 | Principals | A vector §P4.82 would refuse that does not say so, a `principal-user-malformed` vector whose principals each name one user, a `principal-setting-unresolved` vector whose environment gives work every user it reads (or that states none, or is not detected at the `runtime` layer), an accepted vector whose principal names a setting with no environment supplying it, or a way of failing either rule that no vector refuses. Forge executes these two rules over the vectors, as it does the setting grammars and declared content; the other §P4 rules are an evaluator's to run. |
 | Digests | A vector §P4.89 or §P4.90 would refuse that does not say so, a `digest-malformed` or `digest-section-undeclared` vector whose digest meets its rule, either rule with no vector refused under it, or no accepted vector carrying a digest. Forge executes both rules over the vectors, as it does the principal rules. |
-| Stored pages | A vector §P4.91 or §P4.92 would refuse that does not say so, a `stored-page-without-tier` or `stored-page-malformed` vector that meets its rule or also fails the other, either rule with no vector refused under it, or no accepted vector storing a page. Forge executes both rules over the vectors, as it does the digest rules. |
+| Stored pages | A vector §P4.91, §P4.92 or §P4.100 would refuse that does not say so, a `stored-page-without-tier` or `stored-page-malformed` vector that meets its rule or also fails the other, a `stored-page-key-unsupplied` vector whose environment supplies every key (or that states none, is not detected at the `runtime` layer, or whose composition already fails §P4.91 or §P4.92), any of the three with no vector refused under it or not listed by the registry, an unsupplied or a blank key no vector refuses, or no accepted vector storing a page with the environment that starts it. Forge executes the three rules over the vectors, as it does the digest rules. |
 | Knowledge collections | A vector §P4.93, §P4.94 or §P4.95 would refuse that does not say so, a vector refused under one of those classes that meets its rule or also fails another of the three, any of the three with no vector refused under it, or no accepted vector declaring both a files collection and an upload collection. Forge executes the three rules over the vectors, as it does the stored-page rules. |
 | Narrative templates | A vector §P4.96 or §P4.97 would refuse that does not say so, a vector refused under one of those classes that meets its rule or also fails the other or §P4.24's template clauses, either rule with no vector refused under it, no `narrative-malformed` vector failing those clauses, a vector whose narrative names a template and whose manifest entry states no `templates`, or no accepted vector carrying both a narrative wholly its template's and one re-wording its template. Forge executes the two rules and §P4.24's template clauses over the vectors, as it does the knowledge-collection rules, and reads a digest's narrative sections through its template (§P4.90). |
 | Narrative knowledge | A vector §P4.98 or §P4.99 would refuse that does not say so, a vector refused under one of those classes that meets its rule or also fails the other or §P4.24's `knowledgeReads` clause, either rule with no vector refused under it, no `narrative-malformed` vector failing that clause, or no accepted vectors carrying a narrative reading an `authenticated` collection inside the deployment, one reading a `public` collection at a surface that leaves it, and one reading none. Forge executes both rules and the clause over the vectors, as it does the template rules, reading a narrative's readers from its surface, its page's audience and any digest that emails it. |
