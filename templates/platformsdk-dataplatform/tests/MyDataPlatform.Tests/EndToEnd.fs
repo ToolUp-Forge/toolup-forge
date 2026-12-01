@@ -20,6 +20,7 @@ open ToolUp.Platform.Infra
 open ToolUp.Platform.Config
 open ToolUp.Platform.Scope
 open ToolUp.Platform.Compose
+open ToolUp.KnowledgeBase.Server
 
 // ─── The whole application, end to end, on a loopback port ────────
 //
@@ -228,6 +229,29 @@ let tests =
                 Expect.equal reader HttpStatusCode.OK "a reader with access is served the report"
                 Expect.stringContains readerBody "Headline by site" "the report's sections are rendered"
                 Expect.stringContains readerBody "uk-web" "with the model's grounded paragraph")
+
+        testCase "the glossary is a declared file the application ships, pinned by its bytes"
+        <| fun () ->
+            let bytes =
+                File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, Knowledge.GlossaryFile))
+
+            Expect.equal
+                ("sha256:"
+                 + Convert.ToHexString(Security.Cryptography.SHA256.HashData bytes).ToLowerInvariant())
+                Knowledge.GlossaryHash
+                "the shipped glossary's raw bytes are the ones its declaration pins"
+
+            Expect.equal
+                Knowledge.glossary.Sources
+                [
+                    KnowledgeCollections.KnowledgeCollectionSource.Files [
+                        {
+                            Source = Knowledge.GlossaryFile
+                            ContentHash = Knowledge.GlossaryHash
+                        }
+                    ]
+                ]
+                "the collection's one source is that file, so it can be cited"
 
         testCase "a malformed delivery is rejected whole, naming every problem"
         <| fun () ->

@@ -30,7 +30,7 @@ let dailyReport: GroundedNarrativeDefinition =
         DailyTrade.Server.ModuleName
         "report-narrator"
         "Daily trading report"
-        "Write the day's trading report from the trading facts: what happened by site, what drove it, and what deserves a closer look. Quote every figure as the fact it is."
+        "Write the day's trading report from the trading facts: what happened by site, what drove it, and what deserves a closer look. Quote every figure as the fact it is. Where the glossary explains a term or an event that may account for a movement, you may read it and cite it as context; it never supplies a figure."
         [
             {
                 Id = "headline"

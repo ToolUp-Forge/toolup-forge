@@ -9,16 +9,18 @@
     <Compile Include="ReferenceData.fs" />
     <Compile Include="LocalRun.fs" />
     <Compile Include="Companions.fs" />
+    <Compile Include="Knowledge.fs" />
     <Compile Include="Narratives.fs" />
     <Compile Include="PublishedPages.fs" />
     <Compile Include="Composition.fs" />
     <Compile Include="Program.fs" />
   </ItemGroup>
   <ItemGroup>
-    <!-- Reference data and the published-page content root travel with the
+    <!-- Reference data, the declared knowledge files and the published-page content root travel with the
          binary, so the server (and the end-to-end test) read them from
          AppContext.BaseDirectory. -->
     <Content Include="reference\**" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="knowledge\**" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="content\**" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>

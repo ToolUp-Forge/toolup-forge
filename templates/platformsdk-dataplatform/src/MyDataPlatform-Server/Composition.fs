@@ -62,6 +62,7 @@ let build (deps: Dependencies) : ServerApp =
         |> ServerApp.withSecretStore deps.Secrets
         |> ServerApp.withAuth deps.Auth
         |> ToolUp.KnowledgeBase.Server.AICompose.register
+        |> Knowledge.compose
         |> ServerApp.addModules [
             DailyTrade.Server.serverModule ReferenceData.fiscalWeek [ Narratives.DailyReport ]
             // The knowledge base's AI tools name this module id as their source.
@@ -80,6 +81,7 @@ let build (deps: Dependencies) : ServerApp =
             )
         )
         |> Narratives.compose
+        |> ToolUp.KnowledgeBase.Server.AICompose.withKnowledgeReads Narratives.DailyReport [ Knowledge.GlossaryId ]
         |> PublishedPages.captureServices
 
     let app =

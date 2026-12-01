@@ -14,6 +14,7 @@ first run works.
 | The fact tier | `RagOptions.withFacts` over `FactsCompose.withOptions` with `FactsComposeOptions.EnableStore` and `FactTableWriter`: the fact store and the fact-table writer in one call | [facts](../platform/facts.md), [fact-publication](../platform/fact-publication.md) |
 | The data module | `DailyTrade`: an `IDataSource` over uploaded deliveries, a reader that validates the whole delivery or rejects it, and two declared fact tables with their metrics and subjects; it fills the client shell's data-manager slot | [modules](../platform/modules.md) |
 | The daily report | a `GroundedNarrativeDefinition` composed with `GroundedNarratives.compose` over `NarrativeGrounding.factTools`, run under the scope of the request that delivered the data | [grounded-narratives](../platform/grounded-narratives.md) |
+| The knowledge collection | one declared collection, `glossary`, over a synthetic file the app ships (`knowledge/trading-glossary.md`), pinned by the hash of its raw bytes with `AICompose.withCollections`; the daily report may read it with `AICompose.withKnowledgeReads` | [knowledge-portal](../platform/knowledge-portal.md) |
 | The report pages | `insights/latest` and `insights/{date}`, declared in front of PublicRendering's content API with `PageAudience.ScopeGated [ "report-reader" ]`, rendering the stored `NarrativeDocument` | [gated-ssr](../platform/gated-ssr.md) |
 | Identity | generic OIDC (`TOOLUP_AUTH_MODE=oidc`) with interactive sign-in for the pages; forge's dev-only header identity for a local run | [gated-ssr](../platform/gated-ssr.md#readers-governed-by-the-identity-providers-groups) |
 
@@ -64,6 +65,31 @@ deployment. Set `TOOLUP_INITIAL_PLATFORM_ADMIN` to the user id you will sign in 
 4. Read the report on the server port at `/insights/latest`. A browser page request carries no header
    identity, so with the dev identity read it with the header instead:
    `Invoke-WebRequest http://localhost:5010/insights/latest -Headers @{ 'X-User-Id' = 'analyst' }`.
+
+## What the knowledge base answers from
+
+The scaffold declares one knowledge collection, `glossary`, in `src/<AppName>-Server/Knowledge.fs`: a
+files source over `knowledge/trading-glossary.md`, shipped beside the app and pinned by
+`sha256:` and the hash of the file's raw bytes. The server refuses to start on a file that is absent
+or is not the one the hash names, and the template's `.gitattributes` keeps the file's line endings
+(so its hash) the same on every checkout. Declaring the collection is what scopes retrieval: the
+knowledge base answers from the collections the composition names, and only a declared file can be
+cited.
+
+The daily report reads the collection through `AICompose.withKnowledgeReads`, so the model may
+retrieve a definition or an explaining event ("the spring promotion launched on Tuesday") and cite
+the passage it read. That is context only. A figure in the report still has to be a reference to a
+fact, and a citation of knowledge never grounds one: the narrative's gate refuses a report whose
+number rests on a passage.
+
+The report's prompt and section plan are written in `Narratives.fs`, in the application. Forge has no
+runtime call that instantiates a narrative from a template a module publishes (a composition
+document can name one, and the profile checks it), so the scaffold keeps the definition in code.
+
+Real documents enter by upload, never by commit. Replace the synthetic glossary with your own
+definitions and update `Knowledge.GlossaryHash` in the same commit; but policies, contracts and any
+document a person owns are added through the knowledge base's upload path, which holds them under the
+uploader's own scope. Nothing of that kind belongs in the repository.
 
 ## Point it at a real source
 

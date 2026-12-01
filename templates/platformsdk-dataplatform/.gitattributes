@@ -1,0 +1,2 @@
+# Declared knowledge files are hashed over their raw bytes (sha256:<hex>), so they keep LF endings on every checkout.
+src/*-Server/knowledge/** text eol=lf
