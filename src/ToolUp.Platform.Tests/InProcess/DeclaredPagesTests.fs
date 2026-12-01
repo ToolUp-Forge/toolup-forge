@@ -21,6 +21,7 @@ let private bodyOf (text: string) (captures: Map<string, string>) =
     Html(text + (captures |> Map.toList |> List.map snd |> String.concat ","))
 
 let private page (route: string) (audience: PageAudience) : DeclaredPage = {
+    Id = route
     Route = route
     Title = route
     Layout = LayoutName "report"
@@ -192,6 +193,7 @@ let tests =
                     Narrative =
                         Some {
                             Run = "daily"
+                            Capture = None
                             Body = fun _ document -> Narrative document
                             PublishingPrincipal = None
                         }
@@ -201,8 +203,9 @@ let tests =
 
             let reading =
                 DeclaredPages.over
-                    (fun narrative _ _ _ ->
+                    (fun narrative address _ _ _ ->
                         Expect.equal narrative.Run "daily" "the page's run"
+                        Expect.isNone address "a literal page asks for the latest"
                         async.Return(Some document))
                     [ served ]
                     (inner [])
@@ -228,6 +231,7 @@ let tests =
                     Narrative =
                         Some {
                             Run = "daily"
+                            Capture = None
                             Body = fun _ document -> Narrative document
                             PublishingPrincipal = None
                         }
@@ -285,6 +289,7 @@ let tests =
 
             let served = {
                 Run = "daily"
+                Capture = None
                 Body = fun _ document -> Narrative document
                 PublishingPrincipal = None
             }
@@ -297,11 +302,11 @@ let tests =
                     Admission = AccessContext.admissionFor reader PrincipalAdmission.PublicationReader
             }
 
-            let! document = read served publication "reports/latest" admitted
+            let! document = read served None publication "reports/latest" admitted
             Expect.equal (document |> Option.map _.Title) (Some "Board") "the publishing scope's narrative"
 
             let refused = AccessContexts.forSubject (TeamMember("u2", "team-2"))
-            let! none = read served publication "reports/latest" refused
+            let! none = read served None publication "reports/latest" refused
             Expect.isNone none "a principal the audience does not admit reads nothing"
 
             let gated =
@@ -310,7 +315,7 @@ let tests =
                     PublishingScope = "team-9"
                 }
 
-            let! elsewhere = read served gated "reports/latest" admitted
+            let! elsewhere = read served None gated "reports/latest" admitted
             Expect.isNone elsewhere "another publishing scope has published nothing"
         }
 
@@ -393,11 +398,16 @@ let tests =
                     Captures = [ "dat", DeclaredPages.Capture.date ]
             }
 
+            let again = {
+                page "a" PageAudience.Public with
+                    Id = "a-again"
+            }
+
             let refusals =
-                DeclaredPages.shapeRefusals [ page "a" PageAudience.Public; page "a" PageAudience.Public; typo ]
+                DeclaredPages.shapeRefusals [ page "a" PageAudience.Public; again; typo ]
 
             Expect.equal refusals.Length 2 "both"
-            Expect.stringContains refusals[0] "'a'" "the repeat"
+            Expect.stringContains refusals[0] "route 'a'" "the repeat"
             Expect.stringContains refusals[1] "'dat'" "the capture"
 
             use root = TempDir.create "declared"
@@ -410,4 +420,179 @@ let tests =
                          >> PublicRenderingCompose.withDeclaredPages [ typo ])
                     |> ignore)
                 "compose refuses it"
+
+        testCase "a blank or repeated id, and a narrative selected by a capture the route lacks, are refused"
+        <| fun _ ->
+            let blank = {
+                page "b" PageAudience.Public with
+                    Id = " "
+            }
+
+            let twin = {
+                page "c" PageAudience.Public with
+                    Id = "a"
+            }
+
+            let typo = {
+                page "reports/{date}" PageAudience.Public with
+                    Narrative =
+                        Some {
+                            Run = "daily"
+                            Capture = Some "day"
+                            Body = fun _ document -> Narrative document
+                            PublishingPrincipal = None
+                        }
+            }
+
+            let refusals =
+                DeclaredPages.shapeRefusals [ page "a" PageAudience.Public; blank; twin; typo ]
+
+            Expect.equal refusals.Length 3 "all three"
+            Expect.stringContains refusals[0] "route 'b' has a blank id" "the blank id"
+            Expect.stringContains refusals[1] "id 'a'" "the repeated id"
+            Expect.stringContains refusals[2] "'day' to select its narrative by" "the narrative's capture"
+
+        testCase "a layout reads the id of the declared page it frames, not its route"
+        <| fun _ ->
+            let dated = {
+                page "insights/{date}" PageAudience.Public with
+                    Id = "daily-insights"
+            }
+
+            let api = over [ dated ]
+
+            match run (api.GetPage "insights/2026-11-30") with
+            | Some served -> Expect.equal (DeclaredPages.idOf served) (Some "daily-insights") "the declared id"
+            | None -> failtest "the page answers"
+
+            match run (api.GetPage "about") with
+            | Some file -> Expect.isNone (DeclaredPages.idOf file) "a page no declaration served has none"
+            | None -> failtest "the file page answers"
+
+        testCaseAsync "a page reads the narrative its capture addresses, whatever was published after it"
+        <| async {
+            let store = InMemoryNarrativeStore() :> INarrativeStore
+
+            let tags day =
+                GroundedNarrativeTags.published "daily" [] (Some day)
+
+            let! _ = store.PublishTagged("team-1", "m", None, Narrative.create "Monday", tags "2026-11-30")
+            // The next delivery's run publishes after it, and is the latest.
+            let! _ = store.PublishTagged("team-1", "m", None, Narrative.create "Tuesday", tags "2026-12-01")
+
+            let dated = {
+                page "reports/{date}" PageAudience.Public with
+                    Captures = [ "date", DeclaredPages.Capture.date ]
+                    Narrative =
+                        Some {
+                            Run = "daily"
+                            Capture = Some "date"
+                            Body = fun _ document -> Narrative document
+                            PublishingPrincipal = None
+                        }
+            }
+
+            use root = TempDir.create "declared"
+
+            let app =
+                composed
+                    root
+                    (PublicRenderingOptions.withLayout (LayoutName "report") anyLayout
+                     >> PublicRenderingCompose.withDeclaredPages [ dated ])
+
+            let services = ServiceCollection()
+
+            services.AddSingleton<ILogger>(ConsoleLogger.ConsoleLogger() :> ILogger)
+            |> ignore
+
+            (ServerApp.serviceConfig app).Value services |> ignore
+            services.AddSingleton<INarrativeStore>(store) |> ignore
+            use provider = services.BuildServiceProvider()
+            let api = provider.GetRequiredService<IPublicContentApi>()
+            let member' = AccessContexts.forSubject (TeamMember("u1", "team-1"))
+
+            for day, title in [ "2026-11-30", "Monday"; "2026-12-01", "Tuesday" ] do
+                match! api.GetPageInContext("reports/" + day, member') with
+                | Some { Body = Narrative document } -> Expect.equal document.Title title ("the narrative for " + day)
+                | other -> failtestf "%s: %A" day other
+
+            let! missing = api.GetPageInContext("reports/2026-12-02", member')
+            Expect.isNone missing "a day nothing was published for answers as a missing page does"
+        }
+
+        testCaseAsync "a reader outside a publication's audience is refused at an address as at a fixed tag"
+        <| async {
+            let store = InMemoryNarrativeStore() :> INarrativeStore
+
+            let! _ =
+                store.PublishTagged(
+                    "team-1",
+                    "m",
+                    None,
+                    Narrative.create "Board",
+                    GroundedNarrativeTags.published "daily" [] (Some "2026-11-30")
+                )
+
+            let services = ServiceCollection()
+            services.AddSingleton<INarrativeStore>(store) |> ignore
+            use provider = services.BuildServiceProvider()
+
+            let read =
+                DeclaredPages.narrativeReadIn
+                    ServerConfig.defaults
+                    (ConsoleLogger.ConsoleLogger() :> ILogger)
+                    None
+                    (Some(store :> INarrativeStore))
+                    provider
+
+            let servedBy capture = {
+                Run = "daily"
+                Capture = capture
+                Body = fun _ document -> Narrative document
+                PublishingPrincipal = None
+            }
+
+            let pages = [
+                {
+                    page "board/latest" publication with
+                        Narrative = Some(servedBy None)
+                }
+                {
+                    page "board/{date}" publication with
+                        Narrative = Some(servedBy (Some "date"))
+                }
+            ]
+
+            let api = DeclaredPages.over read pages (inner [])
+            let reader = Subject.PublicationReader "rhea"
+
+            let admitted = {
+                AccessContexts.forSubject reader with
+                    TokenRoles = AccessContext.tokenRolesFor reader [ "readers" ]
+                    Admission = AccessContext.admissionFor reader PrincipalAdmission.PublicationReader
+            }
+
+            for slug in [ "board/latest"; "board/2026-11-30" ] do
+                match! api.GetPageInContext(slug, admitted) with
+                | Some { Body = Narrative document } -> Expect.equal document.Title "Board" (slug + " serves a reader")
+                | other -> failtestf "%s: %A" slug other
+
+            let refused = AccessContexts.forSubject (TeamMember("u2", "team-2"))
+
+            // Each answers the page itself, which the handler's audience gate refuses: the refused
+            // reader cannot tell a day with a narrative from a day without one.
+            for slug in [ "board/latest"; "board/2026-11-30"; "board/2026-12-02" ] do
+                match! api.GetPageInContext(slug, refused) with
+                | Some found ->
+                    Expect.equal found.Audience publication (slug + " carries the publication's audience")
+
+                    Expect.notEqual
+                        (AudienceGate.evaluate refused found.Audience)
+                        AudienceDecision.Allow
+                        (slug + " is refused")
+                | None -> failtestf "%s answered as missing to a refused reader" slug
+
+            let! missing = api.GetPageInContext("board/2026-12-02", admitted)
+            Expect.isNone missing "an admitted reader finds a day with nothing published missing"
+        }
     ]

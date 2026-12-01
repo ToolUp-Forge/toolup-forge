@@ -23,10 +23,18 @@ open ToolUp.Platform.Scope
 // page: an `IContentSource` would synthesise it `Public` and enumerate it.
 
 /// The grounded narrative a declared page serves: the latest one its run
-/// published, with the page's own body over it.
+/// published, or the one it published under the address a route capture
+/// names, with the page's own body over it.
 type ServedNarrative = {
-    /// The grounded-narrative run key whose latest narrative the page reads.
+    /// The grounded-narrative run key whose narrative the page reads.
     Run: string
+    /// The route capture whose value is the address the narrative was
+    /// published under (`GroundedNarrativeDefinition.withAddress`): the page
+    /// at `reports/2026-11-30` serves the narrative published for that day,
+    /// whatever was published after it, and a day with none answers as a
+    /// missing page does. `None` serves the run's latest narrative, and the
+    /// page answers its own body while there is none.
+    Capture: string option
     /// The page's body over the route's captures and that narrative.
     Body: Map<string, string> -> NarrativeDocument -> ContentBody
     /// For a `Publication` page: the user id of a declared principal of the
@@ -37,6 +45,10 @@ type ServedNarrative = {
 
 /// One page an application declares.
 type DeclaredPage = {
+    /// The page's identity: the id the composition declares it under. A
+    /// layout reads it off the page it frames (`DeclaredPages.idOf`), so it
+    /// need not match the route to know which page it frames.
+    Id: string
     /// A route shape (`RouteShape`): `insights/latest`, `insights/{date}`.
     Route: string
     Title: string
@@ -54,9 +66,10 @@ type DeclaredPage = {
 }
 
 /// How a declared page reads its narrative for one reader: the page's served
-/// narrative, audience and slug, and the reader.
+/// narrative, the address its capture selects (`None` for the latest), the
+/// page's audience and slug, and the reader.
 type DeclaredNarrativeRead =
-    ServedNarrative -> PageAudience -> string -> AccessContext -> Async<NarrativeDocument option>
+    ServedNarrative -> string option -> PageAudience -> string -> AccessContext -> Async<NarrativeDocument option>
 
 [<RequireQualifiedAccess>]
 module DeclaredPages =
@@ -110,27 +123,58 @@ module DeclaredPages =
     let private isCaptured (page: DeclaredPage) =
         page.Route.Contains("{", StringComparison.Ordinal)
 
+    let private hasCapture (page: DeclaredPage) (name: string) =
+        page.Route.Contains("{" + name + "}", StringComparison.Ordinal)
+
+    /// The frontmatter key a declared page's id rides on, on the page a
+    /// layout is handed.
+    [<Literal>]
+    let IdKey = "declared:id"
+
+    /// The id of the declared page `page` was served from; `None` for a page
+    /// no declaration served.
+    let idOf (page: PublicPage) : string option = page.Frontmatter.TryFind IdKey
+
     /// What is wrong with the declarations themselves, apart from their
-    /// layouts: a route declared twice, and a predicate on a capture its route
-    /// does not have, which would never run and leave the segment unchecked.
+    /// layouts: a blank id, an id or a route declared twice, a predicate on a
+    /// capture its route does not have, which would never run and leave the
+    /// segment unchecked, and a narrative selected by a capture the route
+    /// does not have, which no request could ever name.
     let shapeRefusals (pages: DeclaredPage list) : string list =
-        let repeated =
+        let twice (what: string) (key: DeclaredPage -> string) =
             pages
-            |> List.countBy _.Route
+            |> List.countBy key
             |> List.filter (fun (_, count) -> count > 1)
-            |> List.map (fun (route, _) -> sprintf "route '%s' is declared more than once" route)
+            |> List.map (fun (value, _) -> sprintf "%s '%s' is declared more than once" what value)
+
+        let blank =
+            pages
+            |> List.filter (fun page -> String.IsNullOrWhiteSpace page.Id)
+            |> List.map (fun page -> sprintf "route '%s' has a blank id" page.Route)
 
         let unknownCaptures =
             pages
             |> List.collect (fun page ->
                 page.Captures
                 |> List.choose (fun (name, _) ->
-                    if page.Route.Contains("{" + name + "}", StringComparison.Ordinal) then
+                    if hasCapture page name then
                         None
                     else
                         Some(sprintf "route '%s' has no capture '%s' to check" page.Route name)))
 
-        repeated @ unknownCaptures
+        let unknownNarrativeCaptures =
+            pages
+            |> List.choose (fun page ->
+                match page.Narrative |> Option.bind _.Capture with
+                | Some name when not (hasCapture page name) ->
+                    Some(sprintf "route '%s' has no capture '%s' to select its narrative by" page.Route name)
+                | _ -> None)
+
+        blank
+        @ twice "id" _.Id
+        @ twice "route" _.Route
+        @ unknownCaptures
+        @ unknownNarrativeCaptures
 
     /// Refuse declarations no request could serve: a layout nobody registered
     /// (`LayoutRefusedException`, the refusal the handler would otherwise answer
@@ -156,7 +200,7 @@ module DeclaredPages =
         Description = ""
         Body = page.Body captures
         Layout = page.Layout
-        Frontmatter = Map.empty
+        Frontmatter = Map.ofList [ IdKey, page.Id ]
         PublishedAt = None
         Collection = None
         Status = Published
@@ -205,13 +249,25 @@ module DeclaredPages =
                         match page.Narrative with
                         | None -> return Some plain
                         | Some served ->
-                            match! readNarrative served page.Audience slug ctx with
+                            let address = served.Capture |> Option.bind found.TryFind
+
+                            match! readNarrative served address page.Audience slug ctx with
                             | Some document ->
                                 return
                                     Some {
                                         plain with
                                             Body = served.Body found document
                                     }
+                            | None when
+                                served.Capture.IsSome
+                                && AudienceGate.evaluate ctx page.Audience = AudienceDecision.Allow
+                                ->
+                                // Nothing published at this address: the page is
+                                // missing. A reader the audience refuses is handed
+                                // the page, which the handler refuses as it refuses
+                                // any page, so the answer never says whether
+                                // something was published there.
+                                return None
                             | None -> return Some plain
                     | None -> return! inner.GetPageInContext(slug, ctx)
                 }
@@ -237,8 +293,12 @@ module DeclaredPages =
                 member _.GetCollection collectionId = inner.GetCollection collectionId
             }
 
-    /// The tag a grounded-narrative run's narratives carry.
-    let private runTag (run: string) = "grounded-run:" + run
+    /// The tag the narrative a page serves carries: the run's own, or the
+    /// addressed one when its capture selects an address.
+    let private servedTag (served: ServedNarrative) (address: string option) =
+        match address with
+        | Some value -> GroundedNarrativeTags.addressed served.Run value
+        | None -> GroundedNarrativeTags.run served.Run
 
     /// The scope a publication's disclosure re-check runs in: its declared
     /// principal, through the platform's resolver. A principal that does not
@@ -282,14 +342,14 @@ module DeclaredPages =
         (narratives: INarrativeStore option)
         (services: IServiceProvider)
         : DeclaredNarrativeRead =
-        fun served audience slug reader -> async {
+        fun served address audience slug reader -> async {
+            let tag = servedTag served address
+
             match audience with
             | PageAudience.Publication publication ->
                 let! publishing = publishingScope logger principals served publication
 
-                match!
-                    PublicationRead.latestNarrativeIn services publishing publication slug (runTag served.Run) reader
-                with
+                match! PublicationRead.latestNarrativeIn services publishing publication slug tag reader with
                 | PublicationNarrative.Served(_, document) -> return Some document
                 | _ -> return None
             | _ ->
@@ -299,7 +359,7 @@ module DeclaredPages =
                     Middleware.StorageScopeDerivation.tryFromSubject (Some logger) config reader.Subject
                 with
                 | AudienceDecision.Allow, Some store, Some scope ->
-                    match! store.ListByTag(scope.ScopeId, 1, Some(runTag served.Run)) with
+                    match! store.ListByTag(scope.ScopeId, 1, Some tag) with
                     | info :: _ ->
                         let! entry = store.Get(scope.ScopeId, info.Id)
                         return entry |> Option.map _.Document
@@ -309,4 +369,4 @@ module DeclaredPages =
 
     /// A read that serves nothing: where no request is in hand, as in a static
     /// export, a page answers its own body.
-    let noNarrative: DeclaredNarrativeRead = fun _ _ _ _ -> async.Return None
+    let noNarrative: DeclaredNarrativeRead = fun _ _ _ _ _ -> async.Return None

@@ -1001,6 +1001,77 @@ let runTests =
             | other -> failtestf "expected publication, got %s" (GroundedNarrativeOutcome.describe other)
         }
 
+        test "a run publishes under the address it computed when it started, whatever is delivered while it drafts" {
+            // The deployment's address is the day its data is for; a delivery
+            // landing while the model drafts moves that day on.
+            let day = ref "2026-11-30"
+
+            let addressed =
+                summaryRun
+                |> GroundedNarrativeDefinition.withAddress (fun _ -> async { return Ok day.Value })
+
+            let deployment =
+                deployShaped
+                    addressed
+                    []
+                    (GroundedNarrativeRunOptions.create NarrativeGrounding.factTools)
+                    (fun model -> ScriptedFactory(model) :> IAIProviderFactory)
+                    (fun id rendering ->
+                        day.Value <- "2026-12-01"
+                        answer $"Acme revenue was [[Revenue|{rendering}|{id}]] in September.")
+
+            assertOk deployment.Store deployment.TeamId (assertedDraft "revenue" 1250m Surfaceable)
+            |> ignore
+
+            let tagged (tag: string) =
+                deployment.Narratives.ListByTag(deployment.TeamId, 10, Some tag)
+                |> Async.RunSynchronously
+                |> List.map _.Id
+
+            match run deployment with
+            | GroundedNarrativePublished(first, _, _, _, _, _) ->
+                Expect.equal
+                    (published deployment).Head.Tags
+                    [
+                        "grounded"
+                        GroundedNarrativeTags.run summaryRun.Key
+                        GroundedNarrativeTags.addressed summaryRun.Key "2026-11-30"
+                    ]
+                    "the run's tag and the day it started for, not the day delivered while it drafted"
+
+                match run deployment with
+                | GroundedNarrativePublished(second, _, _, _, _, _) ->
+                    Expect.equal
+                        (tagged (GroundedNarrativeTags.addressed summaryRun.Key "2026-11-30"))
+                        [ first ]
+                        "the overtaken run still answers its own day"
+
+                    Expect.equal
+                        (tagged (GroundedNarrativeTags.addressed summaryRun.Key "2026-12-01"))
+                        [ second ]
+                        "and the next run answers the next"
+                | other -> failtestf "expected publication, got %s" (GroundedNarrativeOutcome.describe other)
+            | other -> failtestf "expected publication, got %s" (GroundedNarrativeOutcome.describe other)
+        }
+
+        test "a run whose address cannot be computed, or is blank, fails before the model is asked" {
+            for address, reason in [ Error "no delivery yet", "no delivery yet"; Ok "  ", "the address is blank" ] do
+                let deployment =
+                    deployShaped
+                        (summaryRun
+                         |> GroundedNarrativeDefinition.withAddress (fun _ -> async { return address }))
+                        []
+                        (GroundedNarrativeRunOptions.create NarrativeGrounding.factTools)
+                        (fun model -> ScriptedFactory(model) :> IAIProviderFactory)
+                        (fun _ _ -> failwith "the model must not be asked")
+
+                match run deployment with
+                | GroundedNarrativeFailed why ->
+                    Expect.stringContains why reason "naming why"
+                    Expect.isEmpty (published deployment) "and nothing was published"
+                | other -> failtestf "expected a failure, got %s" (GroundedNarrativeOutcome.describe other)
+        }
+
         refusedWith
             "a bare number in prose is refused before publication"
             (fun _ _ _ _ _ -> answer "Acme revenue was 1250 in September.")

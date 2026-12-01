@@ -1310,11 +1310,12 @@ type private GenerationShortfall =
     | GenerationOverBudget of string
 
 /// What a run's audit row counts of its conjectures and
-/// requested projections.
+/// requested projections, and the address the run computed when it started.
 type private RunMarks = {
     Conjectures: int
     Projections: int
     ProjectionRefusals: string list
+    Address: string option
 }
 
 /// What the gate is asked to admit for a run under `wording`: the numbers
@@ -1768,7 +1769,9 @@ type GroundedNarrativeRunner
         : Async<GroundedNarrativeOutcome> =
         async {
             let definition = wording.Definition
-            let tags = definition.Tags @ [ "grounded" ] |> List.distinct
+
+            let tags =
+                GroundedNarrativeTags.published definition.Key definition.Tags marks.Address
 
             match!
                 NarrativePublisher.publishForScope
@@ -2011,77 +2014,93 @@ type GroundedNarrativeRunner
                     | Ok provider ->
                         let tally = TokenTally provider
 
-                        match! withProjectionContext definition request.Scope scope definition.Project with
-                        | Error reason -> return! failed request (sprintf "the run's projections failed: %s" reason)
-                        | Ok projections ->
-                            match! generate definition request.Scope scope (tally :> IAIProvider) with
-                            | Error(GenerationFailed reason) -> return! failed request reason
-                            | Error(GenerationOverBudget reason) -> return! overBudget (Some wording) request reason
-                            | Ok(drafts, conversation) ->
-                                let provenance = {
-                                    ModuleId = definition.ModuleId
-                                    PageRoute = definition.PageRoute
-                                    GeneratedAt = options.Clock()
-                                    SettingsKey = sprintf "grounded-narrative:%s" definition.Key
-                                    SettingsDisplay = [ "run", definition.Key; "trigger", request.Trigger ]
-                                }
+                        // The address is fixed before anything is drafted, so a
+                        // delivery that lands while the model runs cannot move it.
+                        let! address = async {
+                            match definition.Address with
+                            | None -> return Ok None
+                            | Some compute ->
+                                match! withProjectionContext definition request.Scope scope compute with
+                                | Ok a when String.IsNullOrWhiteSpace a -> return Error "the address is blank"
+                                | Ok a -> return Ok(Some a)
+                                | Error reason -> return Error reason
+                        }
 
-                                let! requested, projectionRefusals =
-                                    if drafts |> List.forall (fun d -> List.isEmpty d.Projections) then
-                                        async.Return([], [])
-                                    else
-                                        withProjectionContext definition request.Scope scope (fun context ->
-                                            resolveRequested gate definition context drafts)
+                        match address with
+                        | Error reason -> return! failed request (sprintf "the run's address failed: %s" reason)
+                        | Ok address ->
+                            match! withProjectionContext definition request.Scope scope definition.Project with
+                            | Error reason -> return! failed request (sprintf "the run's projections failed: %s" reason)
+                            | Ok projections ->
+                                match! generate definition request.Scope scope (tally :> IAIProvider) with
+                                | Error(GenerationFailed reason) -> return! failed request reason
+                                | Error(GenerationOverBudget reason) -> return! overBudget (Some wording) request reason
+                                | Ok(drafts, conversation) ->
+                                    let provenance = {
+                                        ModuleId = definition.ModuleId
+                                        PageRoute = definition.PageRoute
+                                        GeneratedAt = options.Clock()
+                                        SettingsKey = sprintf "grounded-narrative:%s" definition.Key
+                                        SettingsDisplay = [ "run", definition.Key; "trigger", request.Trigger ]
+                                    }
 
-                                let marks = {
-                                    Conjectures =
-                                        drafts
-                                        |> List.sumBy (fun d ->
-                                            d.Prose
-                                            |> List.filter (function
-                                                | ProseConjecture _ -> true
-                                                | ProseParagraph _ -> false)
-                                            |> List.length)
-                                    Projections = requested |> List.length
-                                    ProjectionRefusals = projectionRefusals
-                                }
+                                    let! requested, projectionRefusals =
+                                        if drafts |> List.forall (fun d -> List.isEmpty d.Projections) then
+                                            async.Return([], [])
+                                        else
+                                            withProjectionContext definition request.Scope scope (fun context ->
+                                                resolveRequested gate definition context drafts)
 
-                                match assemble definition drafts projections requested provenance with
-                                | Error reason -> return! failed request reason
-                                | Ok document ->
-                                    let draftCheck =
-                                        GroundingCheck.run
-                                            gate
-                                            request.Scope
-                                            definition.Principal
-                                            definition.Surface
-                                            (checkOptions wording false)
+                                    let marks = {
+                                        Conjectures =
+                                            drafts
+                                            |> List.sumBy (fun d ->
+                                                d.Prose
+                                                |> List.filter (function
+                                                    | ProseConjecture _ -> true
+                                                    | ProseParagraph _ -> false)
+                                                |> List.length)
+                                        Projections = requested |> List.length
+                                        ProjectionRefusals = projectionRefusals
+                                        Address = address
+                                    }
 
-                                    match! draftCheck document with
-                                    | Grounded citations ->
-                                        return!
-                                            publish
-                                                request
-                                                wording
+                                    match assemble definition drafts projections requested provenance with
+                                    | Error reason -> return! failed request reason
+                                    | Ok document ->
+                                        let draftCheck =
+                                            GroundingCheck.run
                                                 gate
-                                                scope
-                                                document
-                                                marks
-                                                citations
-                                                (GroundedRepairSummary.complete 0)
-                                    | Ungrounded offences ->
-                                        let! best, verdict, rounds, stop =
-                                            repair
-                                                request
-                                                draftCheck
-                                                definition
-                                                scope
-                                                tally
-                                                document
-                                                offences
-                                                conversation
+                                                request.Scope
+                                                definition.Principal
+                                                definition.Surface
+                                                (checkOptions wording false)
 
-                                        return! settle request wording gate scope marks best verdict rounds stop
+                                        match! draftCheck document with
+                                        | Grounded citations ->
+                                            return!
+                                                publish
+                                                    request
+                                                    wording
+                                                    gate
+                                                    scope
+                                                    document
+                                                    marks
+                                                    citations
+                                                    (GroundedRepairSummary.complete 0)
+                                        | Ungrounded offences ->
+                                            let! best, verdict, rounds, stop =
+                                                repair
+                                                    request
+                                                    draftCheck
+                                                    definition
+                                                    scope
+                                                    tally
+                                                    document
+                                                    offences
+                                                    conversation
+
+                                            return! settle request wording gate scope marks best verdict rounds stop
     }
 
     /// A run that gives every narrative exactly the composition's tools.
