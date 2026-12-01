@@ -442,10 +442,49 @@ KnowledgeBase.ServerUploadPolicy.withUploadPolicy(SharedTypes+KnowledgeUploadPol
 ToolUp.KnowledgeBase.Server.AICompose (class)
 ToolUp.KnowledgeBase.Server.AICompose.register(ToolUp.Platform.Compose.ServerApp) : ToolUp.Platform.Compose.ServerApp
 ToolUp.KnowledgeBase.Server.AICompose.withCollections(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollection], ToolUp.Platform.Compose.ServerApp) : ToolUp.Platform.Compose.ServerApp
+ToolUp.KnowledgeBase.Server.AICompose.withKnowledgeReads(System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String], ToolUp.Platform.Compose.ServerApp) : ToolUp.Platform.Compose.ServerApp
 ToolUp.KnowledgeBase.Server.KnowledgeBaseLifecycle (class)
 ToolUp.KnowledgeBase.Server.KnowledgeBaseLifecycle.create(System.IServiceProvider) : ToolUp.Platform.Compose.ITenantLifecycle
 ToolUp.KnowledgeBase.Server.KnowledgeBaseLifecycle+KnowledgeBaseLifecycle (class)
 ToolUp.KnowledgeBase.Server.KnowledgeBaseLifecycle+KnowledgeBaseLifecycle..ctor(System.IServiceProvider)
+ToolUp.KnowledgeBase.Server.KnowledgeCitableReference (class)
+ToolUp.KnowledgeBase.Server.KnowledgeCitableReference+KnowledgeCitableReferenceKind (class)
+ToolUp.KnowledgeBase.Server.KnowledgeCitableReference+KnowledgeCitableReferenceKind..ctor(ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollectionSet, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.BlobStorage+IBlobStorage])
+ToolUp.KnowledgeBase.Server.KnowledgeCitableReference+KnowledgeCitation (class)
+ToolUp.KnowledgeBase.Server.KnowledgeCitableReference+KnowledgeCitation.citable(ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollectionSet, System.String) : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollection]
+ToolUp.KnowledgeBase.Server.KnowledgeCitableReference+KnowledgeCitation.current(ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollectionSet, ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollection, SharedTypes+KnowledgeDocument) : System.Boolean
+ToolUp.KnowledgeBase.Server.KnowledgeCitableReference+KnowledgeCitation.documentsIn(ToolUp.Platform.BlobStorage+IBlobStorage) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpList`1[SharedTypes+KnowledgeDocument]]
+ToolUp.KnowledgeBase.Server.KnowledgeCitableReference+KnowledgeCitation.policyOf(System.String) : System.String
+ToolUp.KnowledgeBase.Server.KnowledgeCitableReference+KnowledgeCitation.readerOf(System.String) : ToolUp.Platform.AccessContext
+ToolUp.KnowledgeBase.Server.KnowledgeCitableReference+KnowledgeCitation.resolve(ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollectionSet, Microsoft.FSharp.Collections.FSharpList`1[SharedTypes+KnowledgeDocument], ToolUp.Platform.AccessContext, System.String) : ToolUp.Platform.Compose.CitableReferenceResolution
+ToolUp.KnowledgeBase.Server.KnowledgeCitableReference+KnowledgeReads (class)
+ToolUp.KnowledgeBase.Server.KnowledgeCitableReference+KnowledgeReads.admitsSurface(ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollectionAudience, ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface) : System.Boolean
+ToolUp.KnowledgeBase.Server.KnowledgeCitableReference+KnowledgeReads.problems(ToolUp.KnowledgeBase.Server.KnowledgeCitableReference+NarrativeKnowledgeReads, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollection], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Compose.GroundedNarrativeDefinition]) : Microsoft.FSharp.Collections.FSharpList`1[System.String]
+ToolUp.KnowledgeBase.Server.KnowledgeCitableReference+KnowledgeReadsDeps (class)
+ToolUp.KnowledgeBase.Server.KnowledgeCitableReference+KnowledgeReadsDeps..ctor(ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollectionSet, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.BlobStorage+IBlobStorage], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Infra.IRetrievalPipeline+IRetrievalPipeline])
+ToolUp.KnowledgeBase.Server.KnowledgeCitableReference+KnowledgeReadsDeps.Pipeline : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Infra.IRetrievalPipeline+IRetrievalPipeline] { get }
+ToolUp.KnowledgeBase.Server.KnowledgeCitableReference+KnowledgeReadsDeps.Set : ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollectionSet { get }
+ToolUp.KnowledgeBase.Server.KnowledgeCitableReference+KnowledgeReadsDeps.Storage : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.BlobStorage+IBlobStorage] { get }
+ToolUp.KnowledgeBase.Server.KnowledgeCitableReference+KnowledgeReadsTool (class)
+ToolUp.KnowledgeBase.Server.KnowledgeCitableReference+KnowledgeReadsTool.MaxPassages : System.Int32 (literal)
+ToolUp.KnowledgeBase.Server.KnowledgeCitableReference+KnowledgeReadsTool.definition(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollection]) : ToolUp.Platform.AIToolDefinition
+ToolUp.KnowledgeBase.Server.KnowledgeCitableReference+KnowledgeReadsTool.execute(ToolUp.KnowledgeBase.Server.KnowledgeCitableReference+KnowledgeReadsDeps, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollection], Microsoft.AspNetCore.Http.HttpContext, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[System.String]
+ToolUp.KnowledgeBase.Server.KnowledgeCitableReference+KnowledgeReadsToolSource (class)
+ToolUp.KnowledgeBase.Server.KnowledgeCitableReference+KnowledgeReadsToolSource..ctor(ToolUp.KnowledgeBase.Server.KnowledgeCitableReference+NarrativeKnowledgeReads, ToolUp.KnowledgeBase.Server.KnowledgeCitableReference+KnowledgeReadsDeps)
+ToolUp.KnowledgeBase.Server.KnowledgeCitableReference+KnowledgeReference (class)
+ToolUp.KnowledgeBase.Server.KnowledgeCitableReference+KnowledgeReference..ctor(System.String, System.String, System.Int32, System.Int32)
+ToolUp.KnowledgeBase.Server.KnowledgeCitableReference+KnowledgeReference.CollectionId : System.String { get }
+ToolUp.KnowledgeBase.Server.KnowledgeCitableReference+KnowledgeReference.DocumentId : System.String { get }
+ToolUp.KnowledgeBase.Server.KnowledgeCitableReference+KnowledgeReference.Locator : System.Int32 { get }
+ToolUp.KnowledgeBase.Server.KnowledgeCitableReference+KnowledgeReference.Version : System.Int32 { get }
+ToolUp.KnowledgeBase.Server.KnowledgeCitableReference+KnowledgeReferenceModule (class)
+ToolUp.KnowledgeBase.Server.KnowledgeCitableReference+KnowledgeReferenceModule.cite(ToolUp.KnowledgeBase.Server.KnowledgeCitableReference+KnowledgeReference) : System.String
+ToolUp.KnowledgeBase.Server.KnowledgeCitableReference+KnowledgeReferenceModule.render(ToolUp.KnowledgeBase.Server.KnowledgeCitableReference+KnowledgeReference) : System.String
+ToolUp.KnowledgeBase.Server.KnowledgeCitableReference+KnowledgeReferenceModule.tryParse(System.String) : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.KnowledgeBase.Server.KnowledgeCitableReference+KnowledgeReference]
+ToolUp.KnowledgeBase.Server.KnowledgeCitableReference+KnowledgeReferenceModule.version(System.String, SharedTypes+KnowledgeDocument) : System.String
+ToolUp.KnowledgeBase.Server.KnowledgeCitableReference+NarrativeKnowledgeReads (class)
+ToolUp.KnowledgeBase.Server.KnowledgeCitableReference+NarrativeKnowledgeReads..ctor(Microsoft.FSharp.Collections.FSharpMap`2[System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String]])
+ToolUp.KnowledgeBase.Server.KnowledgeCitableReference+NarrativeKnowledgeReads.Reads : Microsoft.FSharp.Collections.FSharpMap`2[System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String]] { get }
 ToolUp.KnowledgeBase.Server.KnowledgeCollections (class)
 ToolUp.KnowledgeBase.Server.KnowledgeCollections+CollectionIngestOutcome (class)
 ToolUp.KnowledgeBase.Server.KnowledgeCollections+CollectionIngestOutcome.IsAlreadyIngested : System.Boolean { get }

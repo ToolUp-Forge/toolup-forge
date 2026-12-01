@@ -421,6 +421,7 @@ let private registeredTests =
         KbDocumentTagsTests.tests
         KbBulkImportTests.tests
         KnowledgeCollectionTests.tests
+        KnowledgeCitationTests.tests
         BrandingTests.tests
         FelizLayoutAdapterTests.tests
         AssetStoreTests.tests

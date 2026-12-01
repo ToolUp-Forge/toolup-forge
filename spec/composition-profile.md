@@ -1,6 +1,6 @@
 # forge composition profile — `server-app-host`
 
-**Profile version 7.10.** forge's evaluator profile of the **App-composition wire specification, format version 1**
+**Profile version 7.11.** forge's evaluator profile of the **App-composition wire specification, format version 1**
 (<https://github.com/Fuaran-Build/fuaran-app-composition-specification>, cited throughout as *core*). Sections §P1–§P8 are **normative** within this profile. §P0 and Appendix P-A
 are not.
 
@@ -47,7 +47,7 @@ Each shape this profile fills in is the core's, cited by its section: the root (
 | | |
 |---|---|
 | Profile identifier | `server-app-host` |
-| Profile version | 7.10 |
+| Profile version | 7.11 |
 | Profile kind | vocabulary (core §8.6) |
 | Core | App-composition wire specification, format version 1 — <https://github.com/Fuaran-Build/fuaran-app-composition-specification> |
 | Core version | 1 |
@@ -476,6 +476,18 @@ Two rules are added, each with its refusal class: a template is its own unit's (
 `narrative-template-unresolved`); §P4.21–§P4.24 are checked on the narrative the template expands to, and §P4.24 states
 the member's grammar. Every 7.9 composition carries no `template`, so it encodes byte for byte as before and is valid at
 7.10 with the same verdict.
+
+**7.10 → 7.11 lets a grounded narrative cite knowledge for context, additively.** Until 7.11 a narrative could say
+that a figure moved and never why, even where the reason was written down in a collection the composition declares
+(§P3.21). 7.11 adds the OPTIONAL member `knowledgeReads` to §P3.4: the ids of the collections the narrative reads. A host
+gives its run a way to read passages from those collections' declared files, and the narrative cites a passage it read
+as a `knowledge:` reference, checked at publication like any other reference: current while the composition declares
+the passage's bytes, and never a figure, so every number is still a reference to a fact. Two rules are added, each with
+its refusal class: each collection a narrative reads is a declared one with files (§P4.98,
+`narrative-knowledge-undeclared`), and its audience admits the readers the narrative reaches (§P4.99,
+`narrative-knowledge-forbidden`); §P4.24 states the member's grammar. Every 7.10 composition carries no
+`knowledgeReads`, so it encodes byte for byte as before and is valid at 7.11 with the same verdict, and a host runs its
+narratives exactly as before.
 
 ## §P2. Token vocabularies
 
@@ -1212,6 +1224,7 @@ reader from an application user:
 | `cadence` | string | OPTIONAL; carried exactly when `runsAs` is (6.3, §P4.24) |
 | `runsAs` | string | OPTIONAL; carried exactly when `cadence` is (6.3, §P4.24) |
 | `triggers` | array of trigger objects | OPTIONAL (7.3); absent when no tolerance enqueues the run, never empty |
+| `knowledgeReads` | array of string | OPTIONAL (7.11); absent when the narrative reads no knowledge, never empty |
 
 A section object is `{ "id": string, "heading": string, "guidance": string }`, all three REQUIRED, in
 that order.
@@ -1300,8 +1313,27 @@ surface may disclose. The node's `id` is the run's stable key. Its one admissibl
   present `"false"` — one of the two spellings §4.5 of the core admits for a boolean-valued member — as the same
   absence, so it re-encodes without the member. Any other spelling, a JSON literal among them, is refused as
   `boolean-spelling-invalid` (core §4.5).
+- `knowledgeReads`, when present, names the knowledge collections the narrative reads (7.11): each entry the `id` of a
+  declared `knowledgeCollection` with a `files` source (§P4.98) whose audience admits the readers the narrative reaches
+  (§P4.99). A host gives the run a way to read passages from those collections' declared files, and from nothing else,
+  and the narrative may cite a passage it read to say why a figure moved, as a reference of the kind `knowledge`:
+  `knowledge:<collection id>/<document id>@<version>#<locator>`, the passage at `locator` in that version of the document.
+  The publication check resolves such a reference as it resolves any declared reference: **current** while the
+  composition declares the bytes of that version of the document, **superseded** when the document moved to a later
+  version or the composition now declares other bytes for its file, naming the version that replaced it, **withheld**
+  when the collection's audience does not admit the identity the narrative publishes as, and **unresolved** otherwise.
+  A passage gives context and is never a figure: a number whose only citation is a `knowledge` reference is refused,
+  and so is a chart drawing its values from one, however the reference resolves. Every number is still a reference
+  to a current fact the surface may disclose. Only a collection's declared files are read, because a citation is sealed
+  with the narrative and must name bytes the composition pins; the users' own documents an `uploads` source holds are
+  not cited. Absent, the run is given no way to read knowledge and its narrative cites none, exactly as before 7.11.
 
-None of `dependsOnMetrics`, `onCommit` and `triggers` narrows what the run READS. The model reads every fact its
+  On forge the member reduces to `AICompose.withKnowledgeReads` (`ToolUp.KnowledgeBase.Server`), which gives the run
+  the tool `read_knowledge` over those collections; the `knowledge` reference kind is registered with the collections
+  (§P3.21).
+
+None of `dependsOnMetrics`, `onCommit` and `triggers` narrows what the run READS of the facts, and `knowledgeReads`
+names knowledge, never facts. The model reads every fact its
 scope holds through the host's fact-reading tools, under each fact's disclosure stance; a member that
 claimed a narrower read would claim a restriction this profile cannot oblige a host to enforce.
 
@@ -2131,6 +2163,9 @@ sections a narrative without one must carry itself. The composition's own `templ
 or a digit; and its `sections`, when given, holds at least one section and no section `id` twice: a reference no unit could publish under,
 and a re-wording of nothing, are malformed before any template is read.
 
+A narrative carrying `knowledgeReads` (7.11) names at least one collection, and no collection twice: a read of nothing
+is the absent member spelled a second way, and a collection named twice is one read twice.
+
 ### §P4.25 A funding composes over model inference — `ai-funding-tier-absent`
 
 An `aiFunding` is admissible only in a composition whose `layers` carry `ai` or `rag`. Who pays for model
@@ -2714,6 +2749,30 @@ change the structure the template fixes: either way there is no narrative to exp
 composition, before the host runs anything, and is made again whenever the application composes another version of the
 unit. A reference §P4.96 refuses is not also refused here. Refused once per narrative.
 
+### §P4.98 A narrative reads only declared knowledge it can cite — `narrative-knowledge-undeclared`
+
+Each entry of a `groundedNarrative`'s `knowledgeReads` is the `id` of a `knowledgeCollection` the composition declares
+with at least one `files` source (7.11). A read of a collection that is not there reads nothing, and a collection that
+holds only the users' own documents (§P3.21) holds nothing a narrative cites: a citation is sealed with the narrative
+and names bytes the composition pins. A `knowledgeReads` outside §P4.24's grammar is `narrative-malformed`, and its
+entries are not also refused here. Refused once per entry.
+
+### §P4.99 A narrative reads only knowledge its readers may see — `narrative-knowledge-forbidden`
+
+The audience of each collection a `groundedNarrative` reads, among the entries §P4.98 admits, admits every reader the
+narrative reaches (7.11), read as §P2.7 reads it of a page's reader:
+
+- `public` admits any narrative;
+- `authenticated` admits a narrative whose `surface` keeps it among the deployment's identified users — `retrieval`,
+  `toolResult`, `narrativePublication`, `browse` or `teamPublication` (§P2.9) — that serves no `page` whose audience is
+  `public` or `publication`, and that no `standingSubscription` with a `digest` carries out of the deployment by email,
+  as the narrative of the `reportProducer` its `producer` or a `further` entry names (§P3.14);
+- `scope`, `client` and `publication` admit no narrative: a narrative is published to the readers of the scope it runs
+  in, not only to the roles, the relationship or the readers such a collection is confined to.
+
+A passage a narrative cites reaches whoever reads the narrative, so a collection read by a narrative whose readers its
+audience does not admit would disclose what the collection withholds from them. Refused once per entry.
+
 ## §P5. Extension
 
 This profile registers no extension declaration of its own. The core registry (core §7.4) applies
@@ -2734,10 +2793,11 @@ the profile by name. It carries every `core` obligation (core §2.1) and additio
   `referenceData`, `dataDelivery`, `entityReads`, `reportTemplate`, `reportProducer`,
   `subscriptionPrincipal`, `standingSubscription`, `factBrowse`, `theme`, `uiControl`, `datasetModel`,
   `storedPage` and `knowledgeCollection` (§P3), and the `content` member of `layoutRef` and `pageRef` (§P3.18);
-- enforces §P4.1–§P4.3, §P4.5, §P4.7–§P4.55 and §P4.57–§P4.97, builds each project the root declares as §P4.56 obliges,
+- enforces §P4.1–§P4.3, §P4.5, §P4.7–§P4.55 and §P4.57–§P4.99, builds each project the root declares as §P4.56 obliges,
   serves a page as §P3.3 obliges, a fact browse as §P3.15 obliges and a client shell's home entries and browser history as §P3.1 obliges,
   seeds and serves a stored page and declares its signing-key setting as §P3.20 obliges,
-  verifies, ingests and scopes retrieval to each knowledge collection as §P3.21 obliges,
+  verifies, ingests and scopes retrieval to each knowledge collection as §P3.21 obliges, gives a narrative the
+  knowledge it reads and resolves a `knowledge` reference as §P3.4 obliges,
   applies a declared theme as §P3.16 obliges, inlines and serves declared content as §P3.18 obliges, enforces a
   declared allowlist as §P3.17 obliges, verifies every reference dataset as §P3.6 obliges and every binary template
   body as §P3.11 obliges before it serves, honours each unit's AI exposure and classified fields as §P3.7 obliges, and

@@ -1560,6 +1560,198 @@ let knowledgeCollectionFindings (p: Profile) (read: string -> JsonElement) : str
         "no accepted vector declares both a files and an upload collection, so §P3.21 went untested"
 ]
 
+// ── 3g. a narrative's knowledge ──────────────────────────────────────
+
+/// §P4.24's grammar for `knowledgeReads`, as (fault, narrative id): present, it is an array of
+/// non-empty strings, at least one, none twice.
+let private knowledgeReadsShapeFaults (doc: JsonElement) : (string * string) list = [
+    for n in nodesOfKind "groundedNarrative" doc do
+        let id = str "id" n |> Option.defaultValue "?"
+
+        match prop "knowledgeReads" n with
+        | None -> ()
+        | Some _ ->
+            match stringArray "knowledgeReads" n with
+            | None -> "not-array", id
+            | Some [] -> "empty", id
+            | Some reads ->
+                if reads |> List.exists ((=) "") then
+                    "blank", id
+
+                if List.distinct reads <> reads then
+                    "twice", id
+]
+
+/// The reads §P4.98 and §P4.99 judge: each narrative whose `knowledgeReads` is in §P4.24's grammar,
+/// with its entries.
+let private knowledgeReads (doc: JsonElement) : (JsonElement * string list) list =
+    let malformed = knowledgeReadsShapeFaults doc |> List.map snd |> Set.ofList
+
+    nodesOfKind "groundedNarrative" doc
+    |> List.choose (fun n ->
+        match str "id" n, stringArray "knowledgeReads" n with
+        | Some id, Some reads when not (malformed.Contains id) -> Some(n, reads)
+        | _ -> None)
+
+/// The declared collections with a `files` source, by id.
+let private citableCollections (doc: JsonElement) : Map<string, JsonElement> =
+    nodesOfKind "knowledgeCollection" doc
+    |> List.filter (fun c -> elements "sources" c |> List.exists (fun s -> str "kind" s = Some "files"))
+    |> List.choose (fun c -> str "id" c |> Option.map (fun id -> id, c))
+    |> Map.ofList
+
+/// §P4.98, as (narrative id, entry): each read that names no declared collection with files.
+let private knowledgeUndeclaredFaults (doc: JsonElement) : (string * string) list = [
+    let citable = citableCollections doc
+
+    for n, reads in knowledgeReads doc do
+        for entry in reads do
+            if not (citable.ContainsKey entry) then
+                str "id" n |> Option.defaultValue "?", entry
+]
+
+/// §P4.99, as (narrative id, entry): each read §P4.98 admits whose collection's audience does not
+/// admit every reader the narrative reaches.
+let private knowledgeForbiddenFaults (doc: JsonElement) : (string * string) list = [
+    let citable = citableCollections doc
+
+    let pageAudience =
+        nodesOfKind "pageRef" doc
+        |> List.choose (fun p -> Option.map2 (fun id a -> id, a) (str "id" p) (str "audience" p))
+        |> Map.ofList
+
+    let narrativeOf =
+        nodesOfKind "reportProducer" doc
+        |> List.choose (fun r -> Option.map2 (fun id n -> id, n) (str "id" r) (str "narrative" r))
+        |> Map.ofList
+
+    // The narratives a subscription's digest carries out by email: its producer's and each further one's.
+    let emailed =
+        nodesOfKind "standingSubscription" doc
+        |> List.filter (prop "digest" >> Option.isSome)
+        |> List.collect (fun s -> [
+            yield! str "producer" s |> Option.toList
+
+            for f in prop "digest" s |> Option.map (elements "further") |> Option.defaultValue [] do
+                yield! str "producer" f |> Option.toList
+        ])
+        |> List.choose narrativeOf.TryFind
+        |> Set.ofList
+
+    let inside =
+        set [
+            "retrieval"
+            "toolResult"
+            "narrativePublication"
+            "browse"
+            "teamPublication"
+        ]
+
+    for n, reads in knowledgeReads doc do
+        let id = str "id" n |> Option.defaultValue "?"
+
+        let identifiedOnly =
+            str "surface" n |> Option.exists inside.Contains
+            && (str "page" n
+                |> Option.bind pageAudience.TryFind
+                |> Option.forall (fun a -> a <> "public" && a <> "publication"))
+            && not (emailed.Contains id)
+
+        for entry in reads do
+            match citable.TryFind entry |> Option.bind (str "audience") with
+            | None
+            | Some "public" -> ()
+            | Some "authenticated" when identifiedOnly -> ()
+            | Some _ -> id, entry
+]
+
+/// The two knowledge rules and §P4.24's `knowledgeReads` clause, executed over every vector. A vector
+/// refused under a knowledge rule must fail that rule and only it, a `narrative-malformed` vector fails
+/// neither knowledge rule, every other vector passes all three, and the accepted vectors must carry a
+/// narrative reading an `authenticated` collection inside the deployment, one reading a `public`
+/// collection at a surface that leaves it, and one reading none beside one that reads, so a vector
+/// accepted or refused for the wrong reason goes red.
+let narrativeKnowledgeFindings (p: Profile) (read: string -> JsonElement) : string list = [
+    let rules = [ "narrative-knowledge-undeclared"; "narrative-knowledge-forbidden" ]
+    let mutable inside = false
+    let mutable outside = false
+    let mutable none = false
+    let refused = Collections.Generic.HashSet<string>()
+
+    for e in vectorEntries p do
+        let id = str "id" e |> Option.defaultValue "?"
+        let doc = read (str "file" e |> Option.defaultValue "")
+        let undeclared = knowledgeUndeclaredFaults doc
+        let forbidden = knowledgeForbiddenFaults doc
+        let shape = knowledgeReadsShapeFaults doc
+
+        let faults = [
+            "narrative-knowledge-undeclared", sprintf "%A" undeclared, undeclared.IsEmpty
+            "narrative-knowledge-forbidden", sprintf "%A" forbidden, forbidden.IsEmpty
+            "narrative-malformed", sprintf "%A" shape, shape.IsEmpty
+        ]
+
+        match str "reject" e with
+        | Some rule when List.contains rule rules ->
+            refused.Add rule |> ignore
+
+            for r, detail, meets in faults do
+                if r = rule && meets then
+                    sprintf "%s: refused as %s, and it meets that rule" id rule
+                elif r <> rule && not meets then
+                    sprintf "%s: refused as %s, and it also fails %s: %s" id rule r detail
+        | Some "narrative-malformed" ->
+            if not shape.IsEmpty then
+                refused.Add "narrative-malformed" |> ignore
+
+            for r, detail, meets in faults do
+                if r <> "narrative-malformed" && not meets then
+                    sprintf "%s: refused as narrative-malformed, and it also fails %s: %s" id r detail
+        | _ ->
+            for r, detail, meets in faults do
+                if not meets then
+                    sprintf "%s: %s refuses it, and the vector does not say so: %s" id r detail
+
+            if str "kind" e = Some "round-trip" || str "kind" e = Some "accept" then
+                let citable = citableCollections doc
+
+                let audiences (reads: string list) =
+                    reads |> List.choose (citable.TryFind >> Option.bind (str "audience"))
+
+                for n, reads in knowledgeReads doc do
+                    if List.contains "authenticated" (audiences reads) then
+                        inside <- true
+
+                    if
+                        List.contains "public" (audiences reads)
+                        && str "surface" n |> Option.exists (fun s -> s = "export" || s = "email")
+                    then
+                        outside <- true
+
+                if
+                    not (knowledgeReads doc).IsEmpty
+                    && nodesOfKind "groundedNarrative" doc
+                       |> List.exists (prop "knowledgeReads" >> Option.isNone)
+                then
+                    none <- true
+
+    for rule in rules do
+        if not (refused.Contains rule) then
+            sprintf "no vector is refused as %s, so that rule went untested" rule
+
+    if not (refused.Contains "narrative-malformed") then
+        "no narrative-malformed vector fails §P4.24's knowledgeReads clause, so it went untested"
+
+    if not inside then
+        "no accepted narrative reads an authenticated collection inside the deployment, so §P4.99 went untested"
+
+    if not outside then
+        "no accepted narrative reads a public collection at a surface that leaves the deployment, so §P4.99 went untested"
+
+    if not none then
+        "no accepted vector carries a narrative reading no knowledge beside one that reads it, so §P3.4 went untested"
+]
+
 let private readVector (p: Profile) (file: string) =
     readJson (Path.Combine(p.Dir, "fixtures", file))
 
@@ -1962,6 +2154,15 @@ let surfaceFindings (p: Profile) (surface: Surface) : string list = [
         yield! resolveTarget "groundedNarrative.template" target
     | None -> "groundedNarrative.template: the surface binding names no builder"
 
+    // A narrative's knowledge reads: they reduce to a builder that resolves.
+    match prop "groundedNarrative" b |> Option.bind (prop "knowledgeReads") with
+    | Some target ->
+        if (str "reducesTo" target |> Option.defaultValue "").Trim() = "" then
+            "groundedNarrative.knowledgeReads: the binding states nothing it reduces to"
+
+        yield! resolveTarget "groundedNarrative.knowledgeReads" target
+    | None -> "groundedNarrative.knowledgeReads: the surface binding names no builder"
+
     // Browser history and the Administration area: each token reduces to a case of the client's field, and every
     // case is a token or the absent member.
     for name in [ "browserHistory"; "adminArea" ] do
@@ -2099,6 +2300,11 @@ let tests =
             expectNone (knowledgeCollectionFindings p (readVector p))
         }
 
+        test "a narrative reads only declared knowledge with files that its readers may see" {
+            let p = load ()
+            expectNone (narrativeKnowledgeFindings p (readVector p))
+        }
+
         test "§P8's facet declaration is certified against the core's facet-family vectors" {
             expectNone (facetFindings (load ()))
         }
@@ -2192,7 +2398,71 @@ let tests =
                     else
                         JsonDocument.Parse(source).RootElement)
 
+            // One vector's composition, edited as text in several places, through the knowledge rules.
+            let knowledgeWith (vector: string) (edits: (string * string) list) =
+                narrativeKnowledgeFindings p (fun file ->
+                    let source = (readVector p file).GetRawText()
+
+                    if file.EndsWith("/" + vector + ".json") then
+                        edits
+                        |> List.fold
+                            (fun (text: string) (from, into) ->
+                                Expect.stringContains text from (sprintf "the plant must land in %s" vector)
+                                text.Replace(from, into))
+                            source
+                        |> fun text -> JsonDocument.Parse(text).RootElement
+                    else
+                        JsonDocument.Parse(source).RootElement)
+
+            let knowledgeVector = "grounded-narrative-knowledge"
+
+            let dailyInsights =
+                "{\"kind\":\"groundedNarrative\",\"displayName\":\"Daily insights\""
+
             let planted = [
+                // a knowledge vector refused, or accepted, for the wrong reason.
+                "the accepted narrative reading an undeclared collection",
+                knowledgeWith knowledgeVector [ "[\"policies\",\"market-notes\"]", "[\"policies\",\"pricing\"]" ]
+                "the accepted narrative reading the upload collection",
+                knowledgeWith knowledgeVector [ "[\"policies\",\"market-notes\"]", "[\"team-documents\"]" ]
+                "the undeclared vector reading only declared files",
+                knowledgeWith "reject-narrative-knowledge-undeclared" [
+                    "[\"policies\",\"pricing\",\"team-documents\"]", "[\"policies\"]"
+                ]
+                "an exported narrative reading an authenticated collection",
+                knowledgeWith knowledgeVector [
+                    "\"knowledgeReads\":[\"market-notes\"]", "\"knowledgeReads\":[\"policies\"]"
+                ]
+                "a narrative reading a role-scoped collection",
+                knowledgeWith knowledgeVector [
+                    "\"audience\":\"authenticated\",\"id\":\"policies\"",
+                    "\"audience\":\"scope\",\"roles\":[\"analyst\"],\"id\":\"policies\""
+                ]
+                "an authenticated collection read by a narrative serving a public page",
+                knowledgeWith knowledgeVector [
+                    dailyInsights,
+                    "{\"kind\":\"pageRef\",\"route\":\"news\",\"audience\":\"public\",\"view\":\"custom\",\"id\":\"news\",\"children\":[]},"
+                    + dailyInsights
+                    "\"onCommit\":[\"trade.site\"],\"knowledgeReads\":[\"policies\",\"market-notes\"]",
+                    "\"onCommit\":[\"trade.site\"],\"page\":\"news\",\"knowledgeReads\":[\"policies\",\"market-notes\"]"
+                ]
+                "an authenticated collection read by a narrative a digest emails",
+                knowledgeWith knowledgeVector [
+                    dailyInsights,
+                    "{\"kind\":\"reportProducer\",\"displayName\":\"Brief\",\"narrative\":\"daily-insights\",\"id\":\"brief\",\"children\":[]},{\"kind\":\"standingSubscription\",\"producer\":\"brief\",\"digest\":{\"sections\":[\"summary\"],\"maxCharacters\":\"2000\"},\"id\":\"daily-brief\",\"children\":[]},"
+                    + dailyInsights
+                ]
+                "the forbidden vector kept inside the deployment",
+                knowledgeWith "reject-narrative-knowledge-forbidden" [
+                    "\"surface\":\"email\"", "\"surface\":\"narrativePublication\""
+                ]
+                "the malformed knowledge reads made whole",
+                knowledgeWith "reject-narrative-knowledge-malformed" [
+                    "\"knowledgeReads\":[]", "\"knowledgeReads\":[\"policies\"]"
+                    "[\"policies\",\"policies\"]", "[\"policies\"]"
+                ]
+                "a narrative's knowledge reads bound to no builder",
+                surfaceFindings (withBinding (fun t -> t.Replace("\"withKnowledgeReads\"", "\"plantedReads\""))) surface
                 // a template vector refused, or accepted, for the wrong reason.
                 "the accepted narrative naming another unit's template",
                 templateWith

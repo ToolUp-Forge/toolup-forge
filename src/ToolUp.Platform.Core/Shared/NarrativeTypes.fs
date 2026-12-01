@@ -19,7 +19,7 @@ type Severity =
 /// both consumers format labelled numeric values (`r = 0.42`, `γ = 1.04`)
 /// frequently enough that renderers benefit from styling them distinctly.
 ///
-/// `Metric` additionally carries an optional `factRef` (Phase 521) — the
+/// `Metric` additionally carries an optional `factRef` — the
 /// content-addressed id of the fact this number is quoted from, so every
 /// number in a narrative can be a live pointer into the fact base rather
 /// than a copied value. `None` is the fact-free default: a metric span
@@ -31,7 +31,7 @@ type Severity =
 /// this file takes no dependency on the fact companion's types.
 ///
 /// `Link` and `Image` extend the original analytics-shaped set with the
-/// two inline primitives marketing-shape pages need (Phase 80). `Link`
+/// two inline primitives marketing-shape pages need. `Link`
 /// carries its visible spans separately from its `href` so a link can
 /// contain emphasised / coded / metric runs. `Image` carries mandatory
 /// `alt` (accessibility + plaintext / RSS fallback) and an optional
@@ -60,10 +60,10 @@ type TableAlignment =
     | Right
     | Center
 
-// ─── Phase 87 — media + layout block specs ───────────────────────────
+// ─── Media + layout block specs ──────────────────────────────────────
 //
 // The records below back the rich-content `NarrativeElement` cases
-// (`Video`, `Audio`, `ImageGallery`, `Embed`, `Card`) added in Phase 87.
+// (`Video`, `Audio`, `ImageGallery`, `Embed`, `Card`).
 // They sit above `NarrativeElement` because the DU references them; the
 // one record that must reference `NarrativeElement` back (`CardSpec`,
 // whose body is itself a list of elements) is defined in the `and`
@@ -71,7 +71,7 @@ type TableAlignment =
 //
 // Every record is an immutable value (GP 5), carries accessibility
 // metadata (alt text / captions / track labels) first-class — mirroring
-// the `IAssetStore` alt-text discipline (Phase 39) — and holds no
+// the `IAssetStore` alt-text discipline — and holds no
 // server-only or framework type, so the whole set Fable-compiles into
 // the client bundle.
 
@@ -171,8 +171,8 @@ type EmbedSpec = {
 ///
 /// `Heading` carries a level (3 or 4 — the document's own title is the
 /// implicit H1 and the section's `Heading` field is H2, so sub-section
-/// headings inside a section start at H3) and inline spans. Added in
-/// Phase 80 to give Narrative a path to long-form / marketing-shape
+/// headings inside a section start at H3) and inline spans. It gives
+/// Narrative a path to long-form / marketing-shape
 /// pages whose bodies want nested headings without breaking out of the
 /// section model. Renderers clamp out-of-range levels to 3..6 so an
 /// author who passes 5/6 keeps semantic HTML and an author who passes
@@ -198,9 +198,9 @@ type NarrativeElement =
     /// quote can themselves use `Link` / `Emphasis` / `Metric` etc.
     | Blockquote of citation: string option * spans: InlineSpan list
     | Divider
-    // ─── Phase 87 — media + layout blocks (additive; GP 11) ──────────
+    // ─── Media + layout blocks (additive; GP 11) ──────────────────────
     // Every case below is appended, never an edit to an existing case,
-    // so a renderer that predates Phase 87 leaves an older narrative
+    // so a renderer that predates them leaves an older narrative
     // byte-for-byte unchanged. The blocks lift Narrative from
     // "analytical prose" to "CMS page body".
     /// Block-level video player. See `VideoSpec`. Renders `<figure>` +
@@ -342,7 +342,7 @@ module NarrativeRetentionPolicy =
     /// per-scope blob list grows linearly under this policy.
     let unbounded: NarrativeRetentionPolicy = { MaxPerScope = None; MaxAge = None }
 
-// ─── Phase 985 — grounded narratives: the verdict vocabulary ─────────
+// ─── Grounded narratives: the verdict vocabulary ─────────────────────
 //
 // A model-written narrative is published only when every number in it is
 // a reference to a Fact (or to a declared citable reference). The check
@@ -376,6 +376,10 @@ type GroundingOffenceReason =
     /// `missing` names each absent part, in that order. A forecast stated
     /// with the wrong value is `MisstatedValue`.
     | IncompleteForecast of reference: string * missing: string list
+    /// A figure whose only citation is a `knowledge:` reference. A passage
+    /// a narrative cites gives context and grounds no number: a figure is
+    /// still a Fact's, or an admission's.
+    | KnowledgeGroundsNoFigure of reference: string
 
 /// One refused claim: where it is, the text that made the claim, and why.
 type GroundingOffence = {
@@ -421,6 +425,8 @@ module GroundingOffenceReason =
             sprintf "reference '%s' names kind '%s', which is not a registered citable reference kind" reference kind
         | IncompleteForecast(reference, missing) ->
             sprintf "forecast '%s' is stated without its %s" reference (String.concat " and " missing)
+        | KnowledgeGroundsNoFigure reference ->
+            sprintf "reference '%s' cites knowledge, which gives context and grounds no figure" reference
 
 module GroundingOffence =
     /// One line per offence: `location: reason — "text"`.
@@ -457,6 +463,14 @@ module NarrativeCitation =
     /// repair loop's late stage. Written `structural-count:<location>`.
     [<Literal>]
     let StructuralCountKind = "structural-count"
+
+    /// The `ReferenceKind` of a passage from a declared knowledge collection,
+    /// cited for context. Written
+    /// `knowledge:<collection id>/<document id>@<version>#<locator>`. It
+    /// grounds no figure: the gate refuses a number whose only citation is
+    /// one.
+    [<Literal>]
+    let KnowledgeKind = "knowledge"
 
     /// The citation of a number the wording in force asked for.
     let instruction (wordingVersion: int) (sectionId: string) : NarrativeCitation = {

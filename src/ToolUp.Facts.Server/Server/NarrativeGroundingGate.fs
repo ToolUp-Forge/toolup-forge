@@ -1059,8 +1059,25 @@ module NarrativeGrounding =
                     else
                         None
 
+        // A passage cited for context names a document, never a figure: a
+        // number whose only citation is a `knowledge:` reference is refused
+        // as such, whatever the reference resolves to, and so is a chart that
+        // draws its values from one. Stating a current passage's own
+        // rendering (its document's name) is citing it, not stating a figure.
+        let groundsNoFigure (reference: string) (stated: string option) =
+            fst (referenceKind reference) = NarrativeCitation.KnowledgeKind
+            && match stated with
+               | None -> true
+               | Some s ->
+                   statesNumber policy s
+                   && match resolve reference with
+                      | GroundingCurrent(renderings, value, asFraction) ->
+                          not (statesValue s renderings value asFraction)
+                      | _ -> true
+
         let judgeReference (loc: string) (claim: string) (reference: string) (stated: string option) =
             match resolve reference with
+            | _ when groundsNoFigure reference stated -> [ offence loc claim (KnowledgeGroundsNoFigure reference) ]
             | GroundingUnresolved -> [ offence loc claim (UnresolvedReference reference) ]
             | GroundingUnregisteredKind kind -> [ offence loc claim (UnregisteredReferenceKind(kind, reference)) ]
             | GroundingWithheld policyRef -> [ offence loc claim (UndisclosableReference(reference, policyRef)) ]
@@ -1074,12 +1091,14 @@ module NarrativeGrounding =
                 | _ -> []
 
         // An authorised calculation or a declared forecast the document cites
-        // is an admission too: the certificate seals it where it is cited.
+        // is an admission too, and so is a passage cited for context: the
+        // certificate seals each where it is cited, beside the Facts.
         let calculation (loc: string) (reference: string) : (string * NarrativeCitation) list =
             match referenceKind reference with
             | kind, _ when
                 kind = AuthorisedCalculation.ReferenceKind
                 || kind = DeclaredForecast.ReferenceKind
+                || kind = NarrativeCitation.KnowledgeKind
                   ->
                   [
                       loc,
@@ -1564,6 +1583,7 @@ type FactNarrativeGroundingGate
                 let declared (kind: string) =
                     kind = AuthorisedCalculation.ReferenceKind
                     || kind = DeclaredForecast.ReferenceKind
+                    || kind = NarrativeCitation.KnowledgeKind
 
                 let recorded =
                     NarrativeCitation.admissions citations

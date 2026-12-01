@@ -452,6 +452,52 @@ services.AddSingleton<ICitableReferenceKind>(calendar)
 The fact tier's gate picks up every registered kind. Give the model a tool to look the references
 up by adding it to the run's tools.
 
+## Knowledge cited for context
+
+A narrative can say *why* a figure moved when the reason is written down: "orders fell at the north
+site after the trading policy capped desk exposure". The passage it read is cited as a `knowledge`
+reference, and the figure is still a Fact's. Declare the collections the knowledge base answers from
+(`AICompose.withCollections`, [knowledge-portal.md](knowledge-portal.md#declared-knowledge-collections)),
+then say which of them each narrative reads:
+
+```fsharp skip=fragment
+ServerApp.empty
+|> ToolUp.KnowledgeBase.Server.AICompose.withCollections [ policies ]
+|> GroundedNarratives.compose (GroundedNarrativeRunOptions.create NarrativeGrounding.factTools) [ dailyReport ]
+|> ToolUp.KnowledgeBase.Server.AICompose.withKnowledgeReads dailyReport.Key [ "policies" ]
+```
+
+- **The run.** A narrative that reads knowledge is given one more tool, `read_knowledge`, which searches
+  the declared files of those collections alone and returns passages, each with the reference to cite
+  it by and the citation to state: `[[the trading policy|trading.md|knowledge:policies/<document>@1#4]]`.
+  Its instruction gains one line saying a passage explains and is never a figure. The tool comes from an
+  `IGroundedNarrativeToolSource` the run reads when it is composed, so a narrative that reads no
+  knowledge is given exactly the composition's tools and instruction, as before.
+- **The reference.** `knowledge:<collection id>/<document id>@<version>#<locator>`: the passage at
+  `locator` (its chunk) in that version of the document. `AICompose.withCollections` registers the kind
+  (`KnowledgeCitableReferenceKind`) when a collection is declared, and the gate resolves it like any
+  declared reference: **current** while the composition declares that version's bytes, stated as the
+  document's file name; **superseded** when the document moved to a later version, or the composition now
+  pins other bytes for the file, naming the version that replaced it; **withheld** when the collection's
+  audience does not admit the principal the narrative runs as; **unresolved** otherwise. Only a
+  collection's declared files are cited: a citation names bytes the composition pins, so it can be
+  found again. The users' own uploads are not cited.
+- **A passage grounds no figure.** A number whose only citation is a `knowledge` reference is refused
+  as `KnowledgeGroundsNoFigure`, however the reference resolves, and so is a chart whose `factRefs`
+  name one. Stating the passage's citation (its file name) is citing it, not stating a figure.
+- **The certificate.** Each cited passage is sealed as an admission of kind `knowledge`, with its
+  reference and where it is cited, beside the Facts the narrative cites.
+- **The start.** It is refused, naming the narrative and the collection, when a narrative reads a
+  collection the composition does not declare, one that declares no files, or one whose audience does
+  not admit the surface the narrative is published at (`KnowledgeReads.problems`): a `Public` collection
+  admits every surface, an `Authenticated` one each surface that keeps the narrative among the
+  deployment's identified users, and a collection confined to roles, a relationship or a publication's
+  readers admits none.
+
+The gate resolves a citation against the deployment's collections, not against the narrative's
+reads; the reads decide what the model is offered. Migration:
+[`docs/migrations/1379-knowledge-citations.md`](../migrations/1379-knowledge-citations.md).
+
 ## The run
 
 A deployment registers runs; neither trigger names a report.
@@ -531,7 +577,7 @@ array: every number the narrative states without a Fact, in document order. Each
 
 | Field | Holds |
 |---|---|
-| `Kind` | `instruction` or `structural-count` |
+| `Kind` | `instruction`, `structural-count`, or the kind of a reference sealed where it is cited (`calc`, `forecast`, `knowledge`) |
 | `Reference` | the reference as the gate cited it (`instruction:2#summary`, `structural-count:<location>`) |
 | `Location` | where the number sits (`section 'summary' › element 1 › span 1`) |
 | `Attributes` | the kind's own details, ordered by name: an instruction echo's `section` and `wordingVersion` |
@@ -1251,6 +1297,11 @@ drives a chat turn whose `query_facts` call reads the requesting team's Fact and
 covers authorised calculations: the declaration refusals, the two evaluations held equal over a
 generated corpus, the tool and the gate over a real store with each refusal, the run's instruction,
 and the sealed calculation admission and its tamper check.
+[`KnowledgeCitationTests.fs`](../../src/ToolUp.Platform.Tests/InProcess/KnowledgeCitationTests.fs)
+covers knowledge cited for context: the current, superseded, withheld and unresolved resolutions and
+the kind `withCollections` registers, a figure citing only knowledge refused with its own reason, the
+sealed knowledge admission, the tool and its rule given only to a narrative that reads knowledge, and
+each refusal of the start.
 [`NarrativeOffenceHistoryTests.fs`](../../src/ToolUp.Platform.Tests/InProcess/NarrativeOffenceHistoryTests.fs)
 covers the learning loop. It table-tests the classifier against every gate reason and its audit-trail
 line, and the recurrence rule. It also runs the composed loop: a proposal appears on the third

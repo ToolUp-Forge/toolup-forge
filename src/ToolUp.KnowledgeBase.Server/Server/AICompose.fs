@@ -388,8 +388,11 @@ let register (app: ServerApp) : ServerApp =
 /// both hashes, so the application does not start. At start each file is
 /// ingested once into the deployment-wide knowledge container under the
 /// collection's tag, and the composed retrieval answers a caller only from
-/// the collections its audience admits (`KnowledgeCollection.admission`). An
-/// empty list composes nothing, and retrieval is as it was:
+/// the collections its audience admits (`KnowledgeCollection.admission`). A
+/// grounded narrative's gate resolves a `knowledge:` citation of a declared
+/// file through the citable reference kind registered beside them
+/// (`KnowledgeCitableReferenceKind`). An empty list composes nothing, and
+/// retrieval is as it was:
 ///
 ///     ServerApp.empty
 ///     |> ToolUp.KnowledgeBase.Server.AICompose.register
@@ -399,10 +402,36 @@ let withCollections (collections: KnowledgeCollections.KnowledgeCollection list)
     let files =
         KnowledgeCollections.KnowledgeCollection.verify AppContext.BaseDirectory collections
 
+    let register (s: IServiceCollection) =
+        let s =
+            KnowledgeCollections.register
+                {
+                    Collections = collections
+                    Files = files
+                }
+                s
+
+        if List.isEmpty collections then
+            s
+        else
+            KnowledgeCitableReference.registerKind s
+
+    app |> ServerApp.addServiceConfig register
+
+/// **Sets** the knowledge collections the grounded narrative registered as
+/// `narrativeKey` reads; a later call for the same narrative replaces them, and
+/// an empty list reads none. Its run is given one tool, `read_knowledge`, that
+/// retrieves passages from the declared files of those collections alone, each
+/// with the `knowledge:` reference the narrative cites it by; a narrative that
+/// reads none is given no such tool and runs exactly as before. The start is
+/// refused when a narrative reads a collection the composition does not declare,
+/// one that declares no files, or one whose audience does not admit the surface
+/// the narrative is published at (`KnowledgeReads.problems`):
+///
+///     ServerApp.empty
+///     |> ToolUp.KnowledgeBase.Server.AICompose.withCollections collections
+///     |> GroundedNarratives.compose options [ dailyReport ]
+///     |> ToolUp.KnowledgeBase.Server.AICompose.withKnowledgeReads dailyReport.Key [ "policies" ]
+let withKnowledgeReads (narrativeKey: string) (collectionIds: string list) (app: ServerApp) : ServerApp =
     app
-    |> ServerApp.addServiceConfig (
-        KnowledgeCollections.register {
-            Collections = collections
-            Files = files
-        }
-    )
+    |> ServerApp.addServiceConfig (KnowledgeCitableReference.registerReads narrativeKey collectionIds)

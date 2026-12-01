@@ -427,6 +427,7 @@
         <Compile Include="InProcess\KbDocumentTagsTests.fs" />
         <Compile Include="InProcess\KbBulkImportTests.fs" />
         <Compile Include="InProcess\KnowledgeCollectionTests.fs" />
+        <Compile Include="InProcess\KnowledgeCitationTests.fs" />
         <Compile Include="InProcess\BrandingTests.fs" />
         <Compile Include="InProcess\FelizLayoutAdapterTests.fs" />
         <Compile Include="InProcess\AssetStoreTests.fs" />

@@ -108,6 +108,9 @@ let private classifierTests =
                 IncompleteForecast("fcst:trend", [ "label"; "period" ]),
                 "forecast = 412",
                 NarrativeOffenceClass.MisstatedValue
+                KnowledgeGroundsNoFigure "knowledge:policies/doc@1#0",
+                "desk limit = 250,000",
+                NarrativeOffenceClass.UnreferencedNumber
             ]
 
             for reason, claim, expected in table do
@@ -128,6 +131,7 @@ let private classifierTests =
                 UndisclosableReference("f-cost", "internal-only")
                 MisstatedValue("f-rev", "1,200", "1,250")
                 IncompleteForecast("fcst:trend", [ "interval" ])
+                KnowledgeGroundsNoFigure "knowledge:policies/doc@1#0"
             ]
 
             for reason in reasons do

@@ -2,7 +2,7 @@
   "specification": "app-composition-wire",
   "coreVersion": 1,
   "profile": "server-app-host",
-  "profileVersion": "7.10",
+  "profileVersion": "7.11",
   "note": "The machine-readable rendering of composition-profile.md sections P2, P3 and P8. Normative; the composition-profile surface check in this repository compares the two renderings and fails when they disagree. Counts appear nowhere: this file is the enumeration.",
   "tokens": {
     "appRoot.base": {
@@ -269,7 +269,8 @@
         { "name": "page", "type": "string", "presence": "optional" },
         { "name": "cadence", "type": "string", "presence": "optional" },
         { "name": "runsAs", "type": "string", "presence": "optional" },
-        { "name": "triggers", "type": "array of trigger objects", "presence": "optional; absent when no tolerance enqueues the run, never empty" }
+        { "name": "triggers", "type": "array of trigger objects", "presence": "optional; absent when no tolerance enqueues the run, never empty" },
+        { "name": "knowledgeReads", "type": "array of string", "presence": "optional; absent when the narrative reads no knowledge, never empty" }
       ],
       "leaf": false
     },
@@ -564,6 +565,8 @@
     "knowledge-collection-malformed",
     "knowledge-collection-upload-duplicate",
     "narrative-template-foreign-module",
-    "narrative-template-unresolved"
+    "narrative-template-unresolved",
+    "narrative-knowledge-undeclared",
+    "narrative-knowledge-forbidden"
   ]
 }

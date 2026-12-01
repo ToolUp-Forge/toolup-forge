@@ -3,7 +3,7 @@
   "formatVersion": 1,
   "profile": "server-app-host",
   "profileKind": "vocabulary",
-  "profileVersion": "7.10",
+  "profileVersion": "7.11",
   "registry": "../registry.json",
   "conformanceFamilies": [
     "document",
@@ -2720,6 +2720,52 @@
         }
       },
       "description": "The template round-trip vector with weekly-review carrying an empty sections beside its template (section P4.24): a re-wording of nothing. Beside a template, sections is absent when nothing is re-worded, never empty."
+    },
+    {
+      "id": "profile-server-app-host/grounded-narrative-knowledge",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "round-trip",
+      "file": "profile-server-app-host/grounded-narrative-knowledge.json",
+      "sha256": "392854b9c38386f16dc55cf8e5f65dc34066bff4eda47cb6feaf115d8a28e66f",
+      "description": "Three grounded narratives over declared knowledge collections (7.11, section P3.4): daily-insights reads the authenticated files collection policies and the public files collection market-notes, and is published at narrativePublication, inside the deployment; market-brief reads only market-notes and is exported, which a public collection admits; weekly-review reads no knowledge and carries no knowledgeReads. Each read names a declared collection with files (section P4.98) whose audience admits the narrative's readers (section P4.99), and every list is in section P4.24's grammar. The upload collection team-documents is declared and read by no narrative. Synthetic: the hashes pin no real file and no application's composition is copied. An emitter that writes knowledgeReads anywhere but last among the members, or writes an absent read as [], fails it."
+    },
+    {
+      "id": "profile-server-app-host/reject-narrative-knowledge-undeclared",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-narrative-knowledge-undeclared.json",
+      "sha256": "e03bcc1b3a5b671315fb118340e42cbc65500e429e008b3aafc0ed252fcdd1e8",
+      "reject": "narrative-knowledge-undeclared",
+      "detect": "profile",
+      "description": "A narrative reading the declared files collection policies, the collection pricing, which the composition does not declare, and the upload collection team-documents, which holds only the users' own documents (section P4.98): two refusals, one per entry, and policies is admitted."
+    },
+    {
+      "id": "profile-server-app-host/reject-narrative-knowledge-forbidden",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-narrative-knowledge-forbidden.json",
+      "sha256": "10c271527cd830e06120cb0b9507989412400af03368890bc35f664a7b143025",
+      "reject": "narrative-knowledge-forbidden",
+      "detect": "profile",
+      "description": "A narrative checked at the email surface reading the public collection market-notes, which admits it, and the authenticated collection policies, whose audience does not admit a narrative that leaves the deployment (section P4.99): one refusal."
+    },
+    {
+      "id": "profile-server-app-host/reject-narrative-knowledge-malformed",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-narrative-knowledge-malformed.json",
+      "sha256": "1595ae820f35ff09deb70795a3a0653e3e8cc50047d3ad4e5b6cf7abe7a4ac84",
+      "reject": "narrative-malformed",
+      "detect": "profile",
+      "description": "Two narratives outside section P4.24's grammar for knowledgeReads: daily-insights reads nothing, the absent member spelled a second way, and weekly-review names policies twice."
     }
   ]
 }

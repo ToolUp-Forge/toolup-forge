@@ -14,7 +14,7 @@ ToolUp.AI.McpHost 142/245
 ToolUp.AI.SampleClientTool.Client 1/2
 ToolUp.AI.SampleClientTool.Core 4/12
 ToolUp.AI.SampleClientTool.Server 3/4
-ToolUp.AI.Server 1143/1902
+ToolUp.AI.Server 1148/1907
 ToolUp.AI.UiAwareness.Client 6/8
 ToolUp.AI.UiAwareness.Core 6/7
 ToolUp.AI.UiAwareness.Server 6/9
@@ -116,7 +116,7 @@ ToolUp.IngestionQueues.Redis 27/39
 ToolUp.JobSchedulers.Quartz 26/35
 ToolUp.KnowledgeBase.Client 58/396
 ToolUp.KnowledgeBase.Core 198/472
-ToolUp.KnowledgeBase.Server 305/531
+ToolUp.KnowledgeBase.Server 326/570
 ToolUp.Media.CloudTranscode 2/3
 ToolUp.Media.FFmpeg 4/5
 ToolUp.MediaLibrary 279/658
@@ -139,7 +139,7 @@ ToolUp.OpenXml.Spreadsheet 45/141
 ToolUp.OpenXml.SvgRasterizer.Skia 3/3
 ToolUp.Platform.Build 596/1076
 ToolUp.Platform.Client 2217/5555
-ToolUp.Platform.Core 8340/17304
+ToolUp.Platform.Core 8342/17309
 ToolUp.Platform.Server 3118/5591
 ToolUp.Platform.Server.Audit 384/705
 ToolUp.Platform.Server.Config 396/662

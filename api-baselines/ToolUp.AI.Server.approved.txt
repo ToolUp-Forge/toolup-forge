@@ -1387,11 +1387,13 @@ ToolUp.AI.FastPathTriageResolver+VerdictShapeModule.all : Microsoft.FSharp.Colle
 ToolUp.AI.FastPathTriageResolver+VerdictShapeModule.ofToken(System.String) : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.AI.FastPathTriageResolver+VerdictShape]
 ToolUp.AI.GroundedNarrativeRun (class)
 ToolUp.AI.GroundedNarrativeRun.ConjectureLabel : System.String (literal)
+ToolUp.AI.GroundedNarrativeRun.KnowledgeToolName : System.String (literal)
 ToolUp.AI.GroundedNarrativeRun.MaxRequestedProjections : System.Int32 (literal)
 ToolUp.AI.GroundedNarrativeRun.assemble(ToolUp.Platform.Compose.GroundedNarrativeDefinition, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.AI.GroundedNarrativeRun+GroundedSectionDraft], Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[System.String, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Narrative.NarrativeElement]]], Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[System.String, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Narrative.NarrativeElement]]], ToolUp.Platform.Narrative.NarrativeProvenance) : Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Platform.Narrative.NarrativeDocument, System.String]
 ToolUp.AI.GroundedNarrativeRun.calculationRule(System.String) : System.String
 ToolUp.AI.GroundedNarrativeRun.conjectureCallout(System.String) : ToolUp.Platform.Narrative.NarrativeElement
 ToolUp.AI.GroundedNarrativeRun.forecastRule(System.String) : System.String
+ToolUp.AI.GroundedNarrativeRun.knowledgeRule(System.String) : System.String
 ToolUp.AI.GroundedNarrativeRun.parseOutput(System.String) : Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.AI.GroundedNarrativeRun+GroundedSectionDraft], System.String]
 ToolUp.AI.GroundedNarrativeRun.parseParagraph(System.String) : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Narrative.InlineSpan]
 ToolUp.AI.GroundedNarrativeRun.rules : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
@@ -1408,6 +1410,7 @@ ToolUp.AI.GroundedNarrativeRun+GroundedNarrativeRunOptionsModule.defaultCallBudg
 ToolUp.AI.GroundedNarrativeRun+GroundedNarrativeRunOptionsModule.withCallBudget(ToolUp.AI.AIAgentEngine+AgentCallBudget, ToolUp.AI.GroundedNarrativeRun+GroundedNarrativeRunOptions) : ToolUp.AI.GroundedNarrativeRun+GroundedNarrativeRunOptions
 ToolUp.AI.GroundedNarrativeRun+GroundedNarrativeRunner (class)
 ToolUp.AI.GroundedNarrativeRun+GroundedNarrativeRunner..ctor(System.IServiceProvider, ToolUp.Platform.Compose.GroundedNarrativeRegistry, ToolUp.AI.GroundedNarrativeRun+GroundedNarrativeRunOptions)
+ToolUp.AI.GroundedNarrativeRun+GroundedNarrativeRunner..ctor(System.IServiceProvider, ToolUp.Platform.Compose.GroundedNarrativeRegistry, ToolUp.AI.GroundedNarrativeRun+GroundedNarrativeRunOptions, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.AI.GroundedNarrativeRun+IGroundedNarrativeToolSource])
 ToolUp.AI.GroundedNarrativeRun+GroundedNarrativeRunner.Run(ToolUp.Platform.Compose.GroundedNarrativeRequest) : Microsoft.FSharp.Control.FSharpAsync`1[ToolUp.Platform.Compose.GroundedNarrativeOutcome]
 ToolUp.AI.GroundedNarrativeRun+GroundedNarratives (class)
 ToolUp.AI.GroundedNarrativeRun+GroundedNarratives.compose(ToolUp.AI.GroundedNarrativeRun+GroundedNarrativeRunOptions, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Compose.GroundedNarrativeDefinition], ToolUp.Platform.Compose.ServerApp) : ToolUp.Platform.Compose.ServerApp
@@ -1508,6 +1511,8 @@ ToolUp.AI.GroundedNarrativeRun+GroundedSectionDraft..ctor(System.String, Microso
 ToolUp.AI.GroundedNarrativeRun+GroundedSectionDraft.Id : System.String { get }
 ToolUp.AI.GroundedNarrativeRun+GroundedSectionDraft.Projections : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Compose.GroundedProjectionRequest] { get }
 ToolUp.AI.GroundedNarrativeRun+GroundedSectionDraft.Prose : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.AI.GroundedNarrativeRun+GroundedProse] { get }
+ToolUp.AI.GroundedNarrativeRun+IGroundedNarrativeToolSource (interface)
+ToolUp.AI.GroundedNarrativeRun+IGroundedNarrativeToolSource.ToolsFor(ToolUp.Platform.Compose.GroundedNarrativeDefinition) : Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[ToolUp.Platform.AIToolDefinition, Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.AspNetCore.Http.HttpContext, Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Control.FSharpAsync`1[System.String]]]]]
 ToolUp.AI.ICitationCounters (interface)
 ToolUp.AI.ICitationCounters.Record(System.String, System.String, ToolUp.AI.CitationNormalisation) : System.Void
 ToolUp.AI.ICitationCounters.Snapshot() : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.AI.CitationCounterRow]

@@ -100,7 +100,8 @@ module NarrativeOffenceClassifier =
     let classify (offence: GroundingOffence) : NarrativeOffenceClass =
         match offence.Reason with
         | UnreferencedNumber -> ofUnreferencedClaim offence.Claim
-        | MetricWithoutReference -> NarrativeOffenceClass.UnreferencedNumber
+        | MetricWithoutReference
+        | KnowledgeGroundsNoFigure _ -> NarrativeOffenceClass.UnreferencedNumber
         | UnresolvedReference _
         | UnregisteredReferenceKind _ -> NarrativeOffenceClass.MisattributedReference
         | SupersededReference _ -> NarrativeOffenceClass.Superseded
@@ -120,6 +121,8 @@ module NarrativeOffenceClassifier =
         @"reference '.*?' is not disclosable here under policy .*?", Some NarrativeOffenceClass.Withheld
         @"reference '.*?' is stated as '.*?' but its value is '.*?'", Some NarrativeOffenceClass.MisstatedValue
         @"forecast '.*?' is stated without its .*?", Some NarrativeOffenceClass.MisstatedValue
+        @"reference '.*?' cites knowledge, which gives context and grounds no figure",
+        Some NarrativeOffenceClass.UnreferencedNumber
     ]
 
     let private described =

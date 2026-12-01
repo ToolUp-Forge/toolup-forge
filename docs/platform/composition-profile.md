@@ -9,7 +9,7 @@ layers, companion slots and settings forge composes, registered as found on forg
 
 ## Which profile version this release satisfies
 
-**This release of forge satisfies `server-app-host` 7.10**, the version in `spec/composition-profile.md`, its
+**This release of forge satisfies `server-app-host` 7.11**, the version in `spec/composition-profile.md`, its
 registry and its fixture manifest. The profile is versioned with the surface it describes, so the version a forge
 release satisfies is the one in that release's own `spec/` folder. Pin a profile version, not a forge commit; a
 profile version moves only when its vocabulary does (§P1 of the profile).
@@ -77,6 +77,15 @@ else is the deployment's. The reduction expands the template into the same `Grou
 today, so no `ToolUp.*` package surface moves, and a composition naming no template encodes byte for byte as before.
 What it asks of a composition: [`docs/migrations/1378-narrative-template.md`](../migrations/1378-narrative-template.md).
 
+7.11 lets a grounded narrative cite knowledge for context (§P3.4, §P4.98, §P4.99): the optional `knowledgeReads`
+member, the ids of the collections the narrative reads, each a declared collection with files whose audience admits the
+narrative's readers. It reduces to `AICompose.withKnowledgeReads` in `ToolUp.KnowledgeBase.Server`, which gives the run
+the `read_knowledge` tool over those collections' declared files; a passage the narrative cites is a `knowledge:`
+reference the grounding gate resolves through the kind `AICompose.withCollections` registers, and a figure whose only
+citation is one is refused (`KnowledgeGroundsNoFigure`). A composition without the member encodes byte for byte as
+before, and its narratives run as before. What it asks of a composition:
+[`docs/migrations/1379-knowledge-citations.md`](../migrations/1379-knowledge-citations.md).
+
 ## How the check works
 
 `CompositionProfileSurfaceTests`, in the Platform test pack that `verify.ps1` runs, is the profile's §P7 gate. It is a
@@ -93,6 +102,7 @@ set of checks, each a pure function that returns the disagreements it finds:
 | Stored pages | A vector §P4.91 or §P4.92 would refuse that does not say so, a `stored-page-without-tier` or `stored-page-malformed` vector that meets its rule or also fails the other, either rule with no vector refused under it, or no accepted vector storing a page. Forge executes both rules over the vectors, as it does the digest rules. |
 | Knowledge collections | A vector §P4.93, §P4.94 or §P4.95 would refuse that does not say so, a vector refused under one of those classes that meets its rule or also fails another of the three, any of the three with no vector refused under it, or no accepted vector declaring both a files collection and an upload collection. Forge executes the three rules over the vectors, as it does the stored-page rules. |
 | Narrative templates | A vector §P4.96 or §P4.97 would refuse that does not say so, a vector refused under one of those classes that meets its rule or also fails the other or §P4.24's template clauses, either rule with no vector refused under it, no `narrative-malformed` vector failing those clauses, a vector whose narrative names a template and whose manifest entry states no `templates`, or no accepted vector carrying both a narrative wholly its template's and one re-wording its template. Forge executes the two rules and §P4.24's template clauses over the vectors, as it does the knowledge-collection rules, and reads a digest's narrative sections through its template (§P4.90). |
+| Narrative knowledge | A vector §P4.98 or §P4.99 would refuse that does not say so, a vector refused under one of those classes that meets its rule or also fails the other or §P4.24's `knowledgeReads` clause, either rule with no vector refused under it, no `narrative-malformed` vector failing that clause, or no accepted vectors carrying a narrative reading an `authenticated` collection inside the deployment, one reading a `public` collection at a surface that leaves it, and one reading none. Forge executes both rules and the clause over the vectors, as it does the template rules, reading a narrative's readers from its surface, its page's audience and any digest that emails it. |
 | Facet declaration | A §P8 value no pinned specification vector for this profile demonstrates, or a pinned vector demonstrating a value §P8 does not honour (core §11.3), or a declaration missing an axis or a note (core §11.4). The vectors are the specification's own facet-family vectors, copied to `spec/fixtures/core/` and held to the digests the specification's manifest records at the pinned commit. Whether each vector's content exhibits what it claims is checked by the specification's own suite, where the vectors live. |
 | Root bases | A duplicated `appRoot.base` token, or a pinned `vocabulary-unresolved` vector whose root names a base this profile registers (it would then resolve, and falsify nothing). The specification checks base ownership only where a vocabulary registry is published, which is here. |
 | Composable surface | See below. |
@@ -130,6 +140,9 @@ resolve.
 
 **A narrative's template.** `groundedNarrative.template` is bound to the builder its re-wordings reduce to,
 `GroundedNarrativeDefinition.reword`, which must resolve.
+
+**A narrative's knowledge.** `groundedNarrative.knowledgeReads` is bound to the builder it reduces to,
+`AICompose.withKnowledgeReads`, which must resolve.
 
 **A stored page.** Every member the registry gives `storedPage` is bound: `pageId` to `PageDocumentRoute.path` and `seed`
 to `IPageDocumentStore.Seed`, each of which must resolve, and `signingKeySetting` to no forge member, with the reason

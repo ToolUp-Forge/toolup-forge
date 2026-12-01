@@ -17,7 +17,7 @@ module ToolUp.AI.GroundedNarrativeRun
 // the definition's repair policy says so or nothing survives. The outcome is
 // one audit row, beside one row per repair round.
 //
-// **Placement (985.A).** No package references the AI, fact and reporting
+// **Placement.** No package references the AI, fact and reporting
 // server tiers together, and none should: the gate lives beside the fact
 // tier (`FactNarrativeGroundingGate`), this run beside the agent loop, the
 // two triggers beside the report producer registry and the reactive
@@ -51,7 +51,7 @@ module ToolUp.AI.GroundedNarrativeRun
 // refuses; a token that does not parse stays text, which — carrying its
 // digits — the gate refuses too. The model never writes the title, the
 // section headings, a table or a chart: it may REQUEST a table, and may mark
-// a hypothesis as conjecture (Phase 1136, below).
+// a hypothesis as conjecture (below).
 
 open System
 open System.Text
@@ -152,7 +152,7 @@ let parseParagraph (text: string) : InlineSpan list =
 
     List.ofSeq spans
 
-// **Conjecture (Phase 1136).** A hypothesis may be written only if it is
+// **Conjecture.** A hypothesis may be written only if it is
 // marked as one: a paragraph `{"conjecture":"..."}` in place of a string, or
 // a span `{{...}}` inside one. Either renders as a labelled callout after the
 // prose it sits in. Its text is kept as plain text — a citation token inside
@@ -160,7 +160,7 @@ let parseParagraph (text: string) : InlineSpan list =
 // as an unreferenced number and the narrative is refused: a number is a fact
 // or it is not written.
 //
-// **Requested projections (Phase 1136).** A section may carry
+// **Requested projections.** A section may carry
 // `"projections":[{...}]`, each a request object naming its `kind`. The run
 // builds each through the builder the definition registered for that kind,
 // under the run's projection context, and checks it through the grounding
@@ -358,7 +358,7 @@ let private answerShape =
 
 let rules: string list = citationRules @ [ proseOnlyRule; ""; answerShape ]
 
-/// Phase 1136 — the rules a definition's run ends with. A definition that
+/// The rules a definition's run ends with. A definition that
 /// registers no request builder and allows no conjecture gets `rules`,
 /// byte for byte. Registered builders replace the prose-only line with the
 /// projection request form, naming the registered kinds; an allowed
@@ -403,6 +403,21 @@ let forecastRule (toolName: string) : string =
         "To state a forecast, call %s with a declared forecast, the series and the horizon, and cite one point as [[forecast|rendering|fcst:...]], with the rendering exactly as it was returned: its label, its period, its value and its backtest error. Never forecast, extrapolate or project a figure yourself: a forecast no tool returned, or one stated without its label, period and accuracy, is refused."
         toolName
 
+/// The narrative tool the model reads a narrative's declared knowledge with:
+/// passages from the collections the narrative reads, each with the
+/// `knowledge:` reference it is cited by. A source that gives a narrative
+/// knowledge names its tool this.
+[<Literal>]
+let KnowledgeToolName = "read_knowledge"
+
+/// The instruction a run given the knowledge tool adds: a passage explains,
+/// and never states a figure. A run without the tool gets no such line, so
+/// its instruction is unchanged.
+let knowledgeRule (toolName: string) : string =
+    sprintf
+        "To say why a figure moved when the reason is written down, call %s with what you are looking for, and cite the passage it returns as [[label|citation|knowledge:...]], with the citation exactly as it was returned. A passage gives context and never a figure: a figure cited to knowledge is refused, and every figure is still cited to its fact."
+        toolName
+
 /// The instruction the model works from: the definition's wording (the
 /// declared one, or an administrator's in its place), then `rulesFor` it.
 let systemPrompt (definition: GroundedNarrativeDefinition) (toolNames: string list) : string =
@@ -436,6 +451,9 @@ let systemPrompt (definition: GroundedNarrativeDefinition) (toolNames: string li
 
     if List.contains DeclaredForecast.ToolName toolNames then
         line (forecastRule DeclaredForecast.ToolName)
+
+    if List.contains KnowledgeToolName toolNames then
+        line (knowledgeRule KnowledgeToolName)
 
     line ""
 
@@ -881,6 +899,7 @@ module GroundedRepair =
         | MisstatedValue _ -> "a figure that does not match its recorded value"
         | UnregisteredReferenceKind _ -> "a figure citing an unknown kind of reference"
         | IncompleteForecast _ -> "a forecast not stated with its label, period and accuracy"
+        | KnowledgeGroundsNoFigure _ -> "a figure that cites a document rather than a recorded fact"
 
     /// The note a report published with withheld claims carries: each
     /// withheld claim's place (the section by its heading, the kind of unit
@@ -1020,11 +1039,11 @@ type internal GroundedNarrativeAuditRow = {
     /// (unreadable, or it no longer fits the declaration), so the run fell
     /// back to the declared wording.
     PromptFallback: string option
-    /// Phase 1136 — how many conjectures the narrative carried.
+    /// How many conjectures the narrative carried.
     Conjectures: int
-    /// Phase 1136 — how many requested projections were drawn.
+    /// How many requested projections were drawn.
     Projections: int
-    /// Phase 1136 — each requested projection refused, naming the request
+    /// Each requested projection refused, naming the request
     /// and why. A row written before 1136 reads as none.
     ProjectionRefusals: string list
     /// The repair rounds the run took; a row written before the repair loop
@@ -1290,7 +1309,7 @@ type private GenerationShortfall =
     | GenerationFailed of string
     | GenerationOverBudget of string
 
-/// Phase 1136 — what a run's audit row counts of its conjectures and
+/// What a run's audit row counts of its conjectures and
 /// requested projections.
 type private RunMarks = {
     Conjectures: int
@@ -1306,8 +1325,29 @@ let private checkOptions (wording: ResolvedWording) (lateStage: bool) : Groundin
     LateStage = lateStage
 }
 
+/// Tools a run gives the model for one narrative, beside the tools its
+/// composition passed in: what only that narrative may read. A source gives
+/// nothing to a narrative it has nothing for, and the run then works from
+/// exactly the composition's tools and instruction. The run reads every
+/// source registered in DI when it is composed.
+type IGroundedNarrativeToolSource =
+    /// The tools `definition`'s run adds, each with its executor.
+    abstract ToolsFor:
+        definition: GroundedNarrativeDefinition -> (AIToolDefinition * (HttpContext -> string -> Async<string>)) list
+
 type GroundedNarrativeRunner
-    (services: IServiceProvider, registry: GroundedNarrativeRegistry, options: GroundedNarrativeRunOptions) =
+    (
+        services: IServiceProvider,
+        registry: GroundedNarrativeRegistry,
+        options: GroundedNarrativeRunOptions,
+        sources: IGroundedNarrativeToolSource list
+    ) =
+
+    /// The tools `definition`'s run gives the model: the composition's, then
+    /// each source's for that narrative.
+    let toolsFor (definition: GroundedNarrativeDefinition) =
+        options.Tools
+        @ (sources |> List.collect (fun source -> source.ToolsFor definition))
 
     let write (scopeId: string) (eventType: string) (payload: string) : Async<unit> = async {
         match tryService<IEventStore> services with
@@ -1441,7 +1481,7 @@ type GroundedNarrativeRunner
 
         ctx :> HttpContext, diScope
 
-    /// Phase 1136 — run `project` under the run's projection context: the
+    /// Run `project` under the run's projection context: the
     /// same request context the model's fact tools read through, over its
     /// own DI scope, disposed when `project` is done.
     let withProjectionContext
@@ -1465,7 +1505,7 @@ type GroundedNarrativeRunner
                 diScope.Dispose()
         }
 
-    /// Phase 1136 — build each requested projection through the builder
+    /// Build each requested projection through the builder
     /// registered for its kind, and check what it built through the gate on
     /// its own. The drawn ones by section, and one refusal per request that
     /// was not drawn, naming the request and why — an offence by its
@@ -1561,9 +1601,10 @@ type GroundedNarrativeRunner
         (messages: AIProviderMessage list)
         : Async<Result<string * AIProviderMessage list, GenerationShortfall>> =
         async {
+            let given = toolsFor definition
             let tools = AIToolRegistry()
-            tools.RegisterAll(options.Tools |> List.map (fun (def, exec) -> createTool def exec))
-            let toolNames = options.Tools |> List.map (fun (def, _) -> def.Name)
+            tools.RegisterAll(given |> List.map (fun (def, exec) -> createTool def exec))
+            let toolNames = given |> List.map (fun (def, _) -> def.Name)
 
             let ctx, diScope = contextFor resolved scope definition.Principal
 
@@ -2043,6 +2084,9 @@ type GroundedNarrativeRunner
                                         return! settle request wording gate scope marks best verdict rounds stop
     }
 
+    /// A run that gives every narrative exactly the composition's tools.
+    new(services, registry, options) = GroundedNarrativeRunner(services, registry, options, [])
+
     interface IGroundedNarrativeRun with
         member this.Run request = this.Run request
 
@@ -2059,10 +2103,12 @@ module GroundedNarratives =
         GroundedNarrativeRunner(services, registry, options) :> IGroundedNarrativeRun
 
     /// Compose grounded narratives onto an app: register the runs and the
-    /// run. The data-arrival trigger arms itself where the fact tier is
-    /// composed; the scheduled-report trigger is a report producer the
-    /// deployment registers (`GroundedNarrativeProducer.create`). A
-    /// duplicate run key fails the composition, naming both claimants.
+    /// run, which gives each narrative the tools of every
+    /// `IGroundedNarrativeToolSource` registered beside it. The data-arrival
+    /// trigger arms itself where the fact tier is composed; the
+    /// scheduled-report trigger is a report producer the deployment
+    /// registers (`GroundedNarrativeProducer.create`). A duplicate run key
+    /// fails the composition, naming both claimants.
     let compose
         (options: GroundedNarrativeRunOptions)
         (definitions: GroundedNarrativeDefinition list)
@@ -2079,7 +2125,14 @@ module GroundedNarratives =
             s.AddSingleton<GroundedNarrativeRegistry>(registry) |> ignore
 
             s.AddSingleton<IGroundedNarrativeRun>(
-                Func<IServiceProvider, IGroundedNarrativeRun>(fun sp -> create sp registry options)
+                Func<IServiceProvider, IGroundedNarrativeRun>(fun sp ->
+                    GroundedNarrativeRunner(
+                        sp,
+                        registry,
+                        options,
+                        sp.GetServices<IGroundedNarrativeToolSource>() |> List.ofSeq
+                    )
+                    :> IGroundedNarrativeRun)
             )
 
         app |> ServerApp.addServiceConfig register
