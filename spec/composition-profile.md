@@ -1,6 +1,6 @@
 # forge composition profile — `server-app-host`
 
-**Profile version 7.13.** forge's evaluator profile of the **App-composition wire specification, format version 1**
+**Profile version 7.14.** forge's evaluator profile of the **App-composition wire specification, format version 1**
 (<https://github.com/Fuaran-Build/fuaran-app-composition-specification>, cited throughout as *core*). Sections §P1–§P8 are **normative** within this profile. §P0 and Appendix P-A
 are not.
 
@@ -47,7 +47,7 @@ Each shape this profile fills in is the core's, cited by its section: the root (
 | | |
 |---|---|
 | Profile identifier | `server-app-host` |
-| Profile version | 7.13 |
+| Profile version | 7.14 |
 | Profile kind | vocabulary (core §8.6) |
 | Core | App-composition wire specification, format version 1 — <https://github.com/Fuaran-Build/fuaran-app-composition-specification> |
 | Core version | 1 |
@@ -509,6 +509,16 @@ and §P4.24 states the members' grammar, under the classes they already had. §P
 known to the layout that frames it, so a layout need not match routes to know which page it frames. Every 7.12
 composition carries neither member, so it encodes byte for byte as before and is valid at 7.13 with the same verdict,
 and a host runs its narratives and serves its pages as before.
+
+**7.13 → 7.14 states what a host does with a stored page's seed at start, additively.** Since 7.8 a `storedPage`'s
+`seed` has named the function producing the page's compiled default, and §P3.20 said a host offers it at start without
+naming the step an evaluator reduces that to, so an evaluator modelling the kind could not say which part of the host
+it relied on. 7.14 states the reduction (§P3.20): the host composes one seed-at-start step for every stored page the
+composition declares, which offers each page's seed once when the host starts, as the host's own system actor, and the
+start waits for it. It states the three behaviours an evaluator may rely on: a page with no stored seed is seeded once;
+a start never re-seeds a page; and a stored seed that differs from the one offered is reported and kept. No member, rule
+or refusal class is added, so every 7.13 composition encodes byte for byte as before and is valid at 7.14 with the same
+verdict.
 
 ## §P2. Token vocabularies
 
@@ -1932,11 +1942,9 @@ in the composition. A child of `appRoot` and a leaf; a composition may declare a
   each an ASCII letter or `_` followed by ASCII letters, digits and `_`. The profile carries the name and does not
   resolve it: the reduction calls it from the root it generates, so a name the application does not define fails the
   application's build. When the host starts it calls the function once and offers what it returns to the page store as
-  the platform layer's seed (on forge, `IPageDocumentStore.Seed`), as the operator's principal: one the platform layer
-  admits a save from (on forge, a platform administrator, `PageAuthority`). A start never replaces a stored seed. The
-  same seed is recorded as already seeded; a different one is reported as diverged and the stored seed stays; adopting
-  it is the operator's recorded act (on forge, `IPageDocumentStore.Reseed`). The seed is the author's because the page's
-  compiled default is the application's content, which no vocabulary can carry.
+  the platform layer's seed (on forge, `IPageDocumentStore.Seed`), as the host's own system actor, which no composition
+  and no consumer supplies (7.14; see "What a start does with a seed" below). The seed is the author's because the
+  page's compiled default is the application's content, which no vocabulary can carry.
 - `signingKeySetting` names the **setting** that holds the key the deployment signs the page's read-set with. It names
   a place, never a value, in §P4.26's grammar for `keyEnv`, as `userIdSetting` does (§P3.13): the reduction declares the
   setting as required in the deployment's environment contract, and the composition carries no key; a start whose
@@ -1948,9 +1956,28 @@ in the composition. A child of `appRoot` and a leaf; a composition may declare a
 **What it reduces to.** On forge a stored page composes the page store (`PageDocumentStoreCompose.withPageDocumentStore`,
 which mounts the page route), the page request resolvers (`PresentationCompose.withPageRequests`, which mounts the
 resolution route at `/api/_facts/page-requests`, `PageRequestRoute`), and with the resolvers the demand that arms the
-fact-table change signal their cache is invalidated by (`FactTableChangeSignal.demand`). Each step composes once,
-however many stored pages the composition declares. The resolvers answer a page's requests from the fact tier, which
-is why a stored page stands only where one is composed (§P4.91).
+fact-table change signal their cache is invalidated by (`FactTableChangeSignal.demand`), and, after the page store, the
+seed-at-start step (`PageDocumentStoreCompose.withPageSeeds`, 7.14), declaring every stored page with the function its
+`seed` names. Each step composes once, however many stored pages the composition declares. The resolvers answer a
+page's requests from the fact tier, which is why a stored page stands only where one is composed (§P4.91).
+
+**What a start does with a seed (7.14).** The seed-at-start step runs once each time the host starts, in every process
+of the deployment, and the start waits for it. It offers each declared page's seed once, in declaration order, as the
+host's system actor: on forge `system:page-seed-at-start` under the platform scope, both minted by forge itself, an
+actor the page store admits to `Seed` and refuses every other write. Offering a page's compiled default is the
+deployment's own act, like deploying its code, so no composition names a principal for it. An evaluator may rely on
+three behaviours, and on nothing more:
+
+- **Seeded once.** A page with no stored seed is seeded with the one offered (on forge, `Seeded`).
+- **Never re-seeded at start.** A start never replaces a stored seed: a page whose stored seed is the one offered is
+  recorded as already seeded and nothing is written (on forge, `AlreadySeeded`).
+- **A differing stored seed is reported and kept.** A page whose stored seed differs from the one offered is reported,
+  naming the page and both seeds' hashes, and the stored seed stands; the start goes on (on forge, `Diverged`, logged
+  as a warning; a page whose stored document is detached from its seed is reported the same way, as `Detached`).
+  Adopting the new seed is the operator's recorded act (on forge, `IPageDocumentStore.Reseed`), never a start's.
+
+Every outcome is recorded where an operator reads it from the running deployment (on forge, the `PageSeedReport` the
+step registers). A page store that refuses an offer fails the start, naming the page (on forge, `PageSeedRefused`).
 
 ### §P3.21 `knowledgeCollection`
 

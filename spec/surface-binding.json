@@ -1,6 +1,6 @@
 {
   "profile": "server-app-host",
-  "profileVersion": "7.13",
+  "profileVersion": "7.14",
   "note": "forge's binding of the profile's registered tokens to its own composable surface. Not part of the wire format and not normative for any other evaluator: a token is a wire spelling, and this file says which forge type, field or builder each one reduces to. It also names the parts of forge's reflected surface the profile deliberately does not register, each with its reason, so a forge release that grows its surface fails the surface check until the profile either registers the addition or says here why it does not.",
   "bases": {
     "serverApp": { "assembly": "ToolUp.Platform.Server", "type": "ToolUp.Platform.Compose.ServerApp" },
@@ -186,7 +186,7 @@
         "member": "path"
       },
       "seed": {
-        "reducesTo": "The PageSeed the named function returns, offered once at start-up to the page store's Seed as a principal the platform layer admits a save from. A stored seed is never replaced by it: Seed answers AlreadySeeded or Diverged, and Reseed is the operator's act.",
+        "reducesTo": "The PageSeed the named function returns, declared with the page on the seed-at-start compose step (PageDocumentStoreCompose.withPageSeeds) and offered once at each start to the page store's Seed as the system actor system:page-seed-at-start under the platform scope, which forge mints itself. A stored seed is never replaced by it: Seed answers AlreadySeeded or Diverged, the stored seed stands, and Reseed is the operator's act.",
         "assembly": "ToolUp.Platform.Server",
         "type": "ToolUp.Platform.Compose.IPageDocumentStore",
         "member": "Seed"
@@ -199,7 +199,14 @@
     "compose": [
       { "assembly": "ToolUp.Platform.Server", "type": "ToolUp.Platform.Compose.PageDocumentStoreCompose", "member": "withPageDocumentStore" },
       { "assembly": "ToolUp.Facts.Presentation.Server", "type": "ToolUp.Facts.Presentation.PresentationCompose", "member": "withPageRequests" },
-      { "assembly": "ToolUp.Facts.Server", "type": "ToolUp.Facts.FactTableChangeSignal", "member": "demand" }
+      { "assembly": "ToolUp.Facts.Server", "type": "ToolUp.Facts.FactTableChangeSignal", "member": "demand" },
+      {
+        "assembly": "ToolUp.Platform.Server",
+        "type": "ToolUp.Platform.Compose.PageDocumentStoreCompose",
+        "member": "withPageSeeds",
+        "since": "profile 7.14; first carried by the forge release after 0.44.0",
+        "reducesTo": "The seed-at-start step (profile section P3.20), composed after withPageDocumentStore with every stored page's PageRef and the function its seed names. It runs once at each start, in every process profile, and the start waits for it."
+      }
     ],
     "routes": [
       { "assembly": "ToolUp.Platform.Server", "type": "ToolUp.Platform.Compose.PageDocumentRoute", "member": "handler" },

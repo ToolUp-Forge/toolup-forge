@@ -2424,6 +2424,37 @@ let surfaceFindings (p: Profile) (surface: Surface) : string list = [
                 yield! resolveTarget (sprintf "storedPage %s step" key) step
         | _ -> sprintf "storedPage: the surface binding names no %s step" key
 
+    // Each compose step the binding names is the one §P3.20 states the kind reduces to, and a step that
+    // says which profile version brought it names one no later than the registry's.
+    let pageSection =
+        sectionOf p.Document "### §P3.20 `storedPage`" |> Option.defaultValue ""
+
+    let registryVersion =
+        str "profileVersion" p.Registry
+        |> Option.map System.Version.Parse
+        |> Option.defaultValue (System.Version())
+
+    match page |> Option.bind (prop "compose") with
+    | Some steps when steps.ValueKind = JsonValueKind.Array ->
+        for step in steps.EnumerateArray() do
+            let typeName = str "type" step |> Option.defaultValue "?"
+            let shortName = typeName.Substring(typeName.LastIndexOf '.' + 1)
+            let name = sprintf "%s.%s" shortName (str "member" step |> Option.defaultValue "?")
+
+            if not (pageSection.Contains(sprintf "`%s`" name, StringComparison.Ordinal)) then
+                sprintf "storedPage compose step %s: §P3.20 does not name it among what the kind reduces to" name
+
+            match str "since" step with
+            | None -> ()
+            | Some since ->
+                let m = Regex.Match(since, @"^profile (\d+\.\d+);")
+
+                if not m.Success then
+                    sprintf "storedPage compose step %s: since names no profile version: %s" name since
+                elif System.Version.Parse m.Groups[1].Value > registryVersion then
+                    sprintf "storedPage compose step %s: since names a profile version past the registry's" name
+    | _ -> ()
+
     // A knowledge collection: every registered member is bound to a target that resolves, and so is
     // every compose and retrieval step.
     let collection = prop "knowledgeCollection" b
@@ -2857,6 +2888,24 @@ let tests =
                 "a registered stored-page member the binding does not bind",
                 surfaceFindings
                     (withBinding (fun t -> t.Replace("\"signingKeySetting\": {", "\"plantedSetting\": {")))
+                    surface
+                // the seed-at-start step forge does not have, §P3.20 does not name, or a profile not yet out.
+                "a stored page's seed-at-start step that is not there",
+                surfaceFindings (withBinding (fun t -> t.Replace("\"withPageSeeds\"", "\"withPlantedSeeds\""))) surface
+                "a stored page's seed-at-start step §P3.20 does not name",
+                surfaceFindings
+                    {
+                        p with
+                            Document =
+                                p.Document.Replace(
+                                    "`PageDocumentStoreCompose.withPageSeeds`",
+                                    "`PageDocumentStoreCompose.plantedSeeds`"
+                                )
+                    }
+                    surface
+                "a stored page's seed-at-start step brought by a later profile",
+                surfaceFindings
+                    (withBinding (fun t -> t.Replace("\"since\": \"profile 7.14;", "\"since\": \"profile 7.99;")))
                     surface
                 // a digest vector refused, or accepted, for the wrong reason.
                 "an undeclared section in the accepted digest vector",

@@ -9,7 +9,7 @@ layers, companion slots and settings forge composes, registered as found on forg
 
 ## Which profile version this release satisfies
 
-**This release of forge satisfies `server-app-host` 7.13**, the version in `spec/composition-profile.md`, its
+**This release of forge satisfies `server-app-host` 7.14**, the version in `spec/composition-profile.md`, its
 registry and its fixture manifest. The profile is versioned with the surface it describes, so the version a forge
 release satisfies is the one in that release's own `spec/` folder. Pin a profile version, not a forge commit; a
 profile version moves only when its vocabulary does (§P1 of the profile).
@@ -57,7 +57,7 @@ store (`PageDocumentStoreCompose.withPageDocumentStore`), the page request resol
 (`PresentationCompose.withPageRequests`) and the demand that arms their cache's change signal
 (`FactTableChangeSignal.demand`), with the two routes those steps mount. Its `pageId` is the `PageRef` the store keys the
 page by, its `seed` names the application's function whose result is offered to `IPageDocumentStore.Seed` once at
-start-up as a platform administrator, and its `signingKeySetting` names the setting the deployment's own signing reads;
+start-up (since 7.14, by the system actor of the seed-at-start step), and its `signingKeySetting` names the setting the deployment's own signing reads;
 forge holds nothing for that key, since the store keeps the signed read-set as an opaque sidecar it never reads. It is
 additive: a composition without the node encodes byte for byte as before, and no `ToolUp.*` package surface moves.
 
@@ -100,6 +100,16 @@ under answers as a missing page to an admitted reader, and is refused as on any 
 A page's `id` reaches its layout (§P3.3), as `DeclaredPage.Id`, read with `DeclaredPages.idOf`. A composition carrying
 neither member reads as before. What it asks of a deployment:
 [`docs/migrations/1260-narrative-by-route-capture.md`](../migrations/1260-narrative-by-route-capture.md).
+
+7.14 states what a host does with a stored page's seed at start (§P3.20): a stored page also reduces to the
+seed-at-start step, `PageDocumentStoreCompose.withPageSeeds`, composed after `withPageDocumentStore` with every stored
+page and the function its `seed` names. When the host starts, the step offers each seed once to
+`IPageDocumentStore.Seed`, as the system actor `system:page-seed-at-start` under the platform scope, which forge mints
+itself and which no composition names; the start waits for it. A page with no stored seed is seeded once, a start never
+re-seeds one, and a stored seed differing from the one offered is reported (`Diverged`, a warning) and kept; each
+outcome is recorded on `PageSeedReport`, and a store refusal fails the start (`PageSeedRefused`). No member, rule or
+refusal class is added, so no composition's verdict changes. What it asks of a deployment:
+[`docs/migrations/1456-stored-page-seed-at-start.md`](../migrations/1456-stored-page-seed-at-start.md).
 
 ## How the check works
 

@@ -3,7 +3,7 @@
   "formatVersion": 1,
   "profile": "server-app-host",
   "profileKind": "vocabulary",
-  "profileVersion": "7.13",
+  "profileVersion": "7.14",
   "registry": "../registry.json",
   "conformanceFamilies": [
     "document",
@@ -2397,7 +2397,7 @@
       "environment": {
         "PAGE_SIGNING_KEY": "synthetic-page-signing-key"
       },
-      "description": "One stored page over a fact tier (7.8, section P3.20): the page trade/overview, seeded from the application's function Trade.Pages.overviewSeed, its read-set signed with the key the setting PAGE_SIGNING_KEY holds. The FactStore setting composes the fact tier, so section P4.91 is met, and every member is in its grammar, so section P4.92 is. Synthetic: no application's composition is copied. An emitter that writes the members out of order, drops the node's empty children or writes the page id as an object fails it."
+      "description": "One stored page over a fact tier (7.8, section P3.20): the page trade/overview, seeded from the application's function Trade.Pages.overviewSeed, its read-set signed with the key the setting PAGE_SIGNING_KEY holds; a host offers that seed once at each start, through its seed-at-start step (7.14). The FactStore setting composes the fact tier, so section P4.91 is met, and every member is in its grammar, so section P4.92 is. Synthetic: no application's composition is copied. An emitter that writes the members out of order, drops the node's empty children or writes the page id as an object fails it."
     },
     {
       "id": "profile-server-app-host/reject-stored-page-no-fact-store",

@@ -1,6 +1,6 @@
 # forge composition profile
 
-This folder publishes **forge's composition profile**, `server-app-host` 7.13: the vocabulary a composition carries when
+This folder publishes **forge's composition profile**, `server-app-host` 7.14: the vocabulary a composition carries when
 forge is the evaluator it reduces to. It is a profile of the
 [App-composition wire specification](https://github.com/Fuaran-Build/fuaran-app-composition-specification), format
 version 1, which registers it in its §8.5 and names this folder as its home. forge is the evaluator Fuaran app
@@ -40,6 +40,7 @@ composition declare its knowledge collections: what its knowledge base answers f
 grounded narrative read declared knowledge collections and cite a passage to say why a figure moved, never as a figure.
 7.12 has a host refuse a start that leaves a stored page's signing-key setting unset or blank.
 7.13 lets a grounded narrative serve one page per address, by a route capture, and gives a layout its page's id.
+7.14 states that a host offers each stored page's seed once at start, and keeps a stored seed that differs.
 
 ## Licence
 
