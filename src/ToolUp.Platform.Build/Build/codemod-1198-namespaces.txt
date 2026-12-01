@@ -1223,6 +1223,7 @@ type ToolUp.Platform GroundedNarrativeEvents ToolUp.Platform.Compose
 type ToolUp.Platform GroundedNarrativeOutcome ToolUp.Platform.Compose
 type ToolUp.Platform GroundedNarrativeRegistry ToolUp.Platform.Compose
 type ToolUp.Platform GroundedNarrativeRequest ToolUp.Platform.Compose
+type ToolUp.Platform GroundedNarrativeTags ToolUp.Platform.Compose
 type ToolUp.Platform GroundedProjectionContext ToolUp.Platform.Compose
 type ToolUp.Platform GroundedProjectionRequest ToolUp.Platform.Compose
 type ToolUp.Platform GroundedRepairPolicy ToolUp.Platform.Compose
