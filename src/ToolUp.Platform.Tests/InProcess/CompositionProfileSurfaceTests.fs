@@ -1309,20 +1309,55 @@ let private storedPageTierFaults (doc: JsonElement) : string list =
     else
         nodesOfKind "storedPage" doc |> List.map (str "id" >> Option.defaultValue "?")
 
-/// The two stored-page rules, executed over every vector with `read` supplying each composition. A
-/// refused vector must fail its rule and only its rule, every other vector must pass both, and an
-/// accepted vector must carry a stored page, so a vector accepted or refused for the wrong reason goes red.
+/// §P4.100, as (fault, stored page id): what a start under `environment` refuses.
+let private storedPageStartFaults (doc: JsonElement) (environment: Map<string, string>) : (string * string) list = [
+    for n in nodesOfKind "storedPage" doc do
+        let id = str "id" n |> Option.defaultValue "?"
+
+        match str "signingKeySetting" n |> Option.map environment.TryFind with
+        | Some None -> "unsupplied", id
+        | Some(Some value) when String.IsNullOrWhiteSpace value -> "blank", id
+        | _ -> ()
+]
+
+/// The three stored-page rules, executed over every vector with `read` supplying each composition and
+/// its manifest entry the environment a start reads. A refused vector must fail its rule and only its
+/// rule, every other vector must pass all three, an accepted vector must carry a stored page and the
+/// environment that starts it, and the registry must list each class, so a vector accepted or refused
+/// for the wrong reason goes red.
 let storedPageFindings (p: Profile) (read: string -> JsonElement) : string list = [
     let mutable carried = 0
     let refused = Collections.Generic.HashSet<string>()
+    let startFaults = Collections.Generic.HashSet<string>()
 
     for e in vectorEntries p do
         let id = str "id" e |> Option.defaultValue "?"
         let doc = read (str "file" e |> Option.defaultValue "")
         let shape = storedPageShapeFaults doc
         let tier = storedPageTierFaults doc
+        let start = vectorEnvironment e |> Option.map (storedPageStartFaults doc)
 
         match str "reject" e with
+        | Some "stored-page-key-unsupplied" ->
+            refused.Add "stored-page-key-unsupplied" |> ignore
+
+            if not (shape.IsEmpty && tier.IsEmpty) then
+                sprintf
+                    "%s: the start is what refuses it, and the composition already fails §P4.91 or §P4.92: %A"
+                    id
+                    (tier, shape)
+
+            if str "detect" e <> Some "runtime" then
+                sprintf "%s: §P4.100 is answered by a start, so it is detected at the runtime layer" id
+
+            match start with
+            | None -> sprintf "%s: refused by a start and states no environment to start under" id
+            | Some faults ->
+                for fault, _ in faults do
+                    startFaults.Add fault |> ignore
+
+                if faults.IsEmpty then
+                    sprintf "%s: refused as stored-page-key-unsupplied, and every stored page's key is supplied" id
         | Some "stored-page-malformed" ->
             refused.Add "stored-page-malformed" |> ignore
 
@@ -1347,13 +1382,36 @@ let storedPageFindings (p: Profile) (read: string -> JsonElement) : string list 
                 sprintf "%s: §P4.91 refuses it, and the vector does not say so: %A" id tier
 
             let accepted = str "kind" e = Some "round-trip" || str "kind" e = Some "accept"
+            let stores = not (nodesOfKind "storedPage" doc).IsEmpty
 
-            if accepted && not (nodesOfKind "storedPage" doc).IsEmpty then
+            match start with
+            | Some faults when not faults.IsEmpty ->
+                sprintf "%s: §P4.100 refuses its start, and the vector does not say so: %A" id faults
+            | None when accepted && stores -> sprintf "%s: it stores a page and states no environment to start under" id
+            | _ -> ()
+
+            if accepted && stores then
                 carried <- carried + 1
 
-    for rule in [ "stored-page-malformed"; "stored-page-without-tier" ] do
+    let registered = strings (prop "refusalClasses" p.Registry)
+
+    for rule in
+        [
+            "stored-page-malformed"
+            "stored-page-without-tier"
+            "stored-page-key-unsupplied"
+        ] do
         if not (refused.Contains rule) then
             sprintf "no vector is refused as %s, so that rule went untested" rule
+
+        if not (List.contains rule registered) then
+            sprintf "the registry does not list %s, which the document refuses a stored page under" rule
+
+    for fault in [ "unsupplied"; "blank" ] do
+        if not (startFaults.Contains fault) then
+            sprintf
+                "no stored-page-key-unsupplied vector refuses a key left %s, so that half of §P4.100 went untested"
+                fault
 
     if carried = 0 then
         "no accepted vector stores a page, so §P3.20 went untested"
@@ -1750,6 +1808,131 @@ let narrativeKnowledgeFindings (p: Profile) (read: string -> JsonElement) : stri
 
     if not none then
         "no accepted vector carries a narrative reading no knowledge beside one that reads it, so §P3.4 went untested"
+]
+
+// ── 3h. a narrative's address ────────────────────────────────────────
+
+/// The names of a route's `{name}` captures, in order.
+let private routeCaptures (route: string) : string list =
+    route.Split '/'
+    |> Array.choose (fun segment ->
+        if segment.Length > 2 && segment.StartsWith "{" && segment.EndsWith "}" then
+            Some(segment.Substring(1, segment.Length - 2))
+        else
+            None)
+    |> List.ofArray
+
+/// §P4.23, as (fault, narrative or page id). The fault names which way the narrative fails the rule: a captured page
+/// selected by no capture, a capture its page's route lacks, a capture beside no page, or a page two narratives name.
+let private narrativePageFaults (doc: JsonElement) : (string * string) list = [
+    let routes =
+        nodesOfKind "pageRef" doc
+        |> List.choose (fun p -> Option.map2 (fun id route -> id, route) (str "id" p) (str "route" p))
+        |> Map.ofList
+
+    let narratives = nodesOfKind "groundedNarrative" doc
+
+    for n in narratives do
+        let id = str "id" n |> Option.defaultValue "?"
+
+        match str "page" n, str "pageCapture" n with
+        | None, Some _ -> "capture-without-page", id
+        | Some page, capture ->
+            match routes.TryFind page, capture with
+            | Some route, None when not (routeCaptures route).IsEmpty -> "captured-route", id
+            | Some route, Some name when not (List.contains name (routeCaptures route)) -> "capture-undeclared", id
+            | _ -> ()
+        | None, None -> ()
+
+    for page, count in narratives |> List.choose (str "page") |> List.countBy (fun page -> page) do
+        if count > 1 then
+            "page-twice", page
+]
+
+/// §P4.24's clause for `address` and `pageCapture`, as (fault, narrative id).
+let private addressShapeFaults (doc: JsonElement) : (string * string) list = [
+    for n in nodesOfKind "groundedNarrative" doc do
+        let id = str "id" n |> Option.defaultValue "?"
+
+        match prop "address" n with
+        | Some _ when
+            not (
+                str "address" n
+                |> Option.exists (fun address ->
+                    Regex.IsMatch(address, @"\A[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)+\z"))
+            )
+            ->
+            "address", id
+        | _ -> ()
+
+        match prop "pageCapture" n with
+        | Some _ when (prop "address" n).IsNone -> "capture-without-address", id
+        | Some _ when str "pageCapture" n |> Option.forall ((=) "") -> "capture-blank", id
+        | _ -> ()
+]
+
+/// §P4.23 and §P4.24's address clause, executed over every vector. A `narrative-page-invalid` vector must fail §P4.23
+/// and not the clause, a `narrative-malformed` vector must not fail §P4.23, every other vector passes both, a
+/// `narrative-page-invalid` vector must select by a capture its page cannot carry and a `narrative-malformed` vector
+/// fail the clause, and the accepted vectors must carry a narrative selecting its page's narrative by a capture and one
+/// published under an address with no page, so a vector accepted or refused for the wrong reason goes red.
+let narrativeAddressFindings (p: Profile) (read: string -> JsonElement) : string list = [
+    let mutable captured = false
+    let mutable unpaged = false
+    let mutable captureRefused = false
+    let mutable shapeRefused = false
+
+    for e in vectorEntries p do
+        let id = str "id" e |> Option.defaultValue "?"
+        let doc = read (str "file" e |> Option.defaultValue "")
+        let page = narrativePageFaults doc
+        let shape = addressShapeFaults doc
+
+        match str "reject" e with
+        | Some "narrative-page-invalid" ->
+            if page.IsEmpty then
+                sprintf "%s: refused as narrative-page-invalid, and it meets that rule" id
+
+            if not shape.IsEmpty then
+                sprintf "%s: refused as narrative-page-invalid, and it also fails narrative-malformed: %A" id shape
+
+            if
+                page
+                |> List.exists (fun (fault, _) -> fault = "capture-undeclared" || fault = "capture-without-page")
+            then
+                captureRefused <- true
+        | Some "narrative-malformed" ->
+            if not shape.IsEmpty then
+                shapeRefused <- true
+
+            if not page.IsEmpty then
+                sprintf "%s: refused as narrative-malformed, and it also fails narrative-page-invalid: %A" id page
+        | _ ->
+            if not page.IsEmpty then
+                sprintf "%s: narrative-page-invalid refuses it, and the vector does not say so: %A" id page
+
+            if not shape.IsEmpty then
+                sprintf "%s: narrative-malformed refuses it, and the vector does not say so: %A" id shape
+
+            if str "kind" e = Some "round-trip" || str "kind" e = Some "accept" then
+                for n in nodesOfKind "groundedNarrative" doc do
+                    if (prop "pageCapture" n).IsSome then
+                        captured <- true
+
+                    if (prop "address" n).IsSome && (prop "page" n).IsNone then
+                        unpaged <- true
+
+    if not captureRefused then
+        "no narrative-page-invalid vector selects by a capture its page cannot carry, so §P4.23's 7.13 clause went untested"
+
+    if not shapeRefused then
+        "no narrative-malformed vector fails §P4.24's address clause, so it went untested"
+
+    if not captured then
+        "no accepted narrative selects its page's narrative by a capture, so §P3.4's pageCapture went untested"
+
+    if not unpaged then
+        "no accepted narrative is published under an address beside no page, so §P3.4's address went untested"
 ]
 
 let private readVector (p: Profile) (file: string) =
@@ -2163,6 +2346,24 @@ let surfaceFindings (p: Profile) (surface: Surface) : string list = [
         yield! resolveTarget "groundedNarrative.knowledgeReads" target
     | None -> "groundedNarrative.knowledgeReads: the surface binding names no builder"
 
+    // A narrative's address and the capture that selects it, and a page's id: each reduces to a member that resolves.
+    for path in [ "groundedNarrative.address"; "groundedNarrative.pageCapture"; "pageRef.id" ] do
+        let node, name =
+            match path.Split '.' with
+            | [| node; name |] -> node, name
+            | _ -> path, path
+
+        match prop node b |> Option.bind (prop name) with
+        | Some target ->
+            if (str "reducesTo" target |> Option.defaultValue "").Trim() = "" then
+                sprintf "%s: the binding states nothing it reduces to" path
+
+            if (str "member" target).IsNone then
+                sprintf "%s: the binding names no member" path
+
+            yield! resolveTarget path target
+        | None -> sprintf "%s: the surface binding names nothing it reduces to" path
+
     // Browser history and the Administration area: each token reduces to a case of the client's field, and every
     // case is a token or the absent member.
     for name in [ "browserHistory"; "adminArea" ] do
@@ -2290,7 +2491,7 @@ let tests =
             expectNone (digestFindings p (readVector p))
         }
 
-        test "a stored page is well formed and stands over a fact tier" {
+        test "a stored page is well formed, stands over a fact tier and starts only with its signing key supplied" {
             let p = load ()
             expectNone (storedPageFindings p (readVector p))
         }
@@ -2303,6 +2504,11 @@ let tests =
         test "a narrative reads only declared knowledge with files that its readers may see" {
             let p = load ()
             expectNone (narrativeKnowledgeFindings p (readVector p))
+        }
+
+        test "a narrative's page is selected by a capture it has, beside an address in the grammar" {
+            let p = load ()
+            expectNone (narrativeAddressFindings p (readVector p))
         }
 
         test "§P8's facet declaration is certified against the core's facet-family vectors" {
@@ -2340,14 +2546,14 @@ let tests =
                     else
                         JsonDocument.Parse(source).RootElement)
 
-            // One vector's environment, edited as the manifest's text.
-            let environmentWith (from: string) (into: string) =
+            // One vector's environment, edited as the manifest's text, through the rules a start answers.
+            let environmentWith check (from: string) (into: string) =
                 let manifest =
                     File.ReadAllText(Path.Combine(p.Dir, "fixtures", "manifest.json")).Replace("\r\n", "\n")
 
                 Expect.stringContains manifest from "the plant must land in the manifest"
 
-                principalFindings
+                check
                     {
                         p with
                             Manifest = JsonDocument.Parse(manifest.Replace(from, into)).RootElement
@@ -2414,12 +2620,55 @@ let tests =
                     else
                         JsonDocument.Parse(source).RootElement)
 
+            // One vector's composition, edited as text, through the address rules.
+            let addressWith (vector: string) (edits: (string * string) list) =
+                narrativeAddressFindings p (fun file ->
+                    let source = (readVector p file).GetRawText()
+
+                    if file.EndsWith("/" + vector + ".json") then
+                        edits
+                        |> List.fold
+                            (fun (text: string) (from, into) ->
+                                Expect.stringContains text from (sprintf "the plant must land in %s" vector)
+                                text.Replace(from, into))
+                            source
+                        |> fun text -> JsonDocument.Parse(text).RootElement
+                    else
+                        JsonDocument.Parse(source).RootElement)
+
             let knowledgeVector = "grounded-narrative-knowledge"
 
             let dailyInsights =
                 "{\"kind\":\"groundedNarrative\",\"displayName\":\"Daily insights\""
 
             let planted = [
+                // an address vector refused, or accepted, for the wrong reason.
+                "the accepted narrative selecting by a capture its page lacks",
+                addressWith "grounded-narrative-addressed" [ "\"pageCapture\":\"date\"", "\"pageCapture\":\"day\"" ]
+                "the accepted captured page with its selecting capture dropped",
+                addressWith "grounded-narrative-addressed" [ ",\"pageCapture\":\"date\"", "" ]
+                "an accepted address outside the grammar",
+                addressWith "grounded-narrative-addressed" [ "\"Trade.Narratives.weekOf\"", "\"weekOf\"" ]
+                "the capture-undeclared vector naming its page's capture",
+                addressWith "reject-narrative-page-capture-undeclared" [
+                    "\"pageCapture\":\"day\"", "\"pageCapture\":\"date\""
+                ]
+                "the malformed address vector made whole",
+                addressWith "reject-narrative-address-malformed" [
+                    "\"weekOf\"", "\"Trade.Narratives.weekOf\""
+                    "\"page\":\"reports\",\"pageCapture\":\"date\"",
+                    "\"page\":\"reports\",\"address\":\"Trade.Narratives.reportDay\",\"pageCapture\":\"date\""
+                ]
+                "a narrative's address bound to no builder",
+                surfaceFindings (withBinding (fun t -> t.Replace("\"withAddress\"", "\"plantedAddress\""))) surface
+                "a narrative's page capture bound to no member",
+                surfaceFindings
+                    (withBinding (fun t -> t.Replace("\"member\": \"Capture\"", "\"member\": \"PlantedCapture\"")))
+                    surface
+                "a page's id bound to no member",
+                surfaceFindings
+                    (withBinding (fun t -> t.Replace("\"member\": \"Id\"", "\"member\": \"PlantedId\"")))
+                    surface
                 // a knowledge vector refused, or accepted, for the wrong reason.
                 "the accepted narrative reading an undeclared collection",
                 knowledgeWith knowledgeVector [ "[\"policies\",\"market-notes\"]", "[\"policies\",\"pricing\"]" ]
@@ -2553,6 +2802,43 @@ let tests =
                     "stored-page"
                     "{\"kind\":\"storedPage\","
                     "{\"kind\":\"storedPage\",\"pageId\":\"trade/overview\",\"seed\":\"Trade.Pages.otherSeed\",\"signingKeySetting\":\"PAGE_SIGNING_KEY\",\"id\":\"twin\",\"children\":[]},{\"kind\":\"storedPage\","
+                // a start refused, or accepted, for the wrong reason: a key supplied, blank or absent.
+                "the unsupplied-key vector's keys both supplied",
+                environmentWith
+                    storedPageFindings
+                    "\"PAGE_SIGNING_KEY\": \"    \""
+                    "\"PAGE_SIGNING_KEY\": \"k1\", \"MARGINS_SIGNING_KEY\": \"k2\""
+                "the unsupplied-key vector's blank key given a value",
+                environmentWith storedPageFindings "\"PAGE_SIGNING_KEY\": \"    \"" "\"PAGE_SIGNING_KEY\": \"k1\""
+                "the unsupplied-key vector's absent setting renamed to the blank one",
+                storedPageWith "reject-stored-page-key-unsupplied" "\"MARGINS_SIGNING_KEY\"" "\"PAGE_SIGNING_KEY\""
+                "the unsupplied-key vector detected at the profile layer",
+                environmentWith
+                    storedPageFindings
+                    "\"reject\": \"stored-page-key-unsupplied\",\n      \"detect\": \"runtime\""
+                    "\"reject\": \"stored-page-key-unsupplied\",\n      \"detect\": \"profile\""
+                "the unsupplied-key vector also refused by its composition",
+                storedPageWith "reject-stored-page-key-unsupplied" "\"EnabledFactStore\"" "\"NoFactStore\""
+                "the accepted stored page's key unsupplied",
+                environmentWith
+                    storedPageFindings
+                    "\"PAGE_SIGNING_KEY\": \"synthetic-page-signing-key\""
+                    "\"OTHER_SIGNING_KEY\": \"synthetic-page-signing-key\""
+                "the accepted stored page with no environment",
+                environmentWith
+                    storedPageFindings
+                    "\"environment\": {\n        \"PAGE_SIGNING_KEY\": \"synthetic-page-signing-key\"\n      },\n"
+                    ""
+                "the start-time class dropped from the registry",
+                storedPageFindings
+                    {
+                        p with
+                            Registry =
+                                JsonDocument
+                                    .Parse(p.Registry.GetRawText().Replace("\"stored-page-key-unsupplied\",", ""))
+                                    .RootElement
+                    }
+                    (readVector p)
                 // the kind in the document and not the registry.
                 "a stored page the registry does not carry",
                 documentFindings {
@@ -2605,16 +2891,28 @@ let tests =
                 principalWith "principal-user-forms" "\"runsAs\":\"digester\"" "\"runsAs\":\"standby\""
                 // a refused start whose deployment now supplies a user.
                 "a supplied setting in the unsupplied vector",
-                environmentWith "\"environment\": {}," "\"environment\": { \"BRIEFING_USER_ID\": \"user-briefing\" },"
+                environmentWith
+                    principalFindings
+                    "\"environment\": {},"
+                    "\"environment\": { \"BRIEFING_USER_ID\": \"user-briefing\" },"
                 "a real value in the blank vector",
-                environmentWith "\"BRIEFING_USER_ID\": \"   \"" "\"BRIEFING_USER_ID\": \"user-briefing\""
+                environmentWith
+                    principalFindings
+                    "\"BRIEFING_USER_ID\": \"   \""
+                    "\"BRIEFING_USER_ID\": \"user-briefing\""
                 "the setting the delivery vector's work reads supplied",
-                environmentWith "\"OTHER_USER_ID\": \"user-other\"" "\"LOADER_USER_ID\": \"user-loader\""
+                environmentWith
+                    principalFindings
+                    "\"OTHER_USER_ID\": \"user-other\""
+                    "\"LOADER_USER_ID\": \"user-loader\""
                 // an accepted start whose deployment no longer supplies a user.
                 "an accepted vector's setting unsupplied",
-                environmentWith "\"BRIEFING_USER_ID\": \"user-briefing\"" "\"OTHER_USER_ID\": \"user-briefing\""
+                environmentWith
+                    principalFindings
+                    "\"BRIEFING_USER_ID\": \"user-briefing\""
+                    "\"OTHER_USER_ID\": \"user-briefing\""
                 "an accepted vector's setting blank",
-                environmentWith "\"LOADER_USER_ID\": \"user-loader\"" "\"LOADER_USER_ID\": \"  \""
+                environmentWith principalFindings "\"LOADER_USER_ID\": \"user-loader\"" "\"LOADER_USER_ID\": \"  \""
                 // forge grows a companion slot nobody registered or declined.
                 "a new reflected slot",
                 surfaceFindings p {

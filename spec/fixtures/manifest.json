@@ -3,7 +3,7 @@
   "formatVersion": 1,
   "profile": "server-app-host",
   "profileKind": "vocabulary",
-  "profileVersion": "7.11",
+  "profileVersion": "7.13",
   "registry": "../registry.json",
   "conformanceFamilies": [
     "document",
@@ -1494,6 +1494,40 @@
       "description": "A grounded narrative serving a page whose route captures a segment. The page is declared; a captured route names a family of pages no single latest narrative chooses between."
     },
     {
+      "id": "profile-server-app-host/grounded-narrative-addressed",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "round-trip",
+      "file": "profile-server-app-host/grounded-narrative-addressed.json",
+      "sha256": "54041e4828a0b0abc3f9ab9dda8e3cbee0afabbbacde5e79b65ef9c1fae22ed5",
+      "description": "Two grounded narratives published under addresses (7.13, sections P3.4 and P4.23): one serves the page at reports/{date}, its narrative for each day selected by the date capture, the address computed by the application's function Trade.Narratives.reportDay when each run starts; the other is published under the address Trade.Narratives.weekOf computes and serves no page. Synthetic: no application's composition is copied. An emitter that drops either member, writes them out of order or writes the address as an object fails it."
+    },
+    {
+      "id": "profile-server-app-host/reject-narrative-page-capture-undeclared",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-narrative-page-capture-undeclared.json",
+      "sha256": "108f998cde1d157855cca328030415f0b28cb52b7f091246afe5df0505d525be",
+      "reject": "narrative-page-invalid",
+      "detect": "profile",
+      "description": "A grounded narrative selecting its page's narrative by the capture day, where the page's route reports/{date} captures date (section P4.23, 7.13). The address is well formed; no request could ever carry a day capture."
+    },
+    {
+      "id": "profile-server-app-host/reject-narrative-address-malformed",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-narrative-address-malformed.json",
+      "sha256": "95df3ac7aaa5a0fecbe86f8e40314d7c5815d43732de9945710b0f0d65cdf6a3",
+      "reject": "narrative-malformed",
+      "detect": "profile",
+      "description": "Two grounded narratives breaking section P4.24's address clause (7.13): one selects its page's narrative by a capture its route has but carries no address to select it by; the other names its address function with one segment, outside section P3.20's grammar for seed. Every other member is well formed and the page rule (section P4.23) is met."
+    },
+    {
       "id": "profile-server-app-host/reject-narrative-malformed",
       "family": "profile-server-app-host",
       "profile": "server-app-host",
@@ -2360,6 +2394,9 @@
       "kind": "round-trip",
       "file": "profile-server-app-host/stored-page.json",
       "sha256": "2959a30d20a076196660e9c069208666d154a7805a89e343f93bd20251db68a3",
+      "environment": {
+        "PAGE_SIGNING_KEY": "synthetic-page-signing-key"
+      },
       "description": "One stored page over a fact tier (7.8, section P3.20): the page trade/overview, seeded from the application's function Trade.Pages.overviewSeed, its read-set signed with the key the setting PAGE_SIGNING_KEY holds. The FactStore setting composes the fact tier, so section P4.91 is met, and every member is in its grammar, so section P4.92 is. Synthetic: no application's composition is copied. An emitter that writes the members out of order, drops the node's empty children or writes the page id as an object fails it."
     },
     {
@@ -2385,6 +2422,21 @@
       "reject": "stored-page-malformed",
       "detect": "profile",
       "description": "A stored page whose pageId is overview, one segment where the page store keys a page by two (section P4.92). Every other member is the stored-page round-trip vector's, and the fact tier is composed, so the vector exhibits this class and no other."
+    },
+    {
+      "id": "profile-server-app-host/reject-stored-page-key-unsupplied",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-stored-page-key-unsupplied.json",
+      "sha256": "a60ddeefb35c341bcb4d452bb6db2e5e1819075eb97541c57f25bd29c7cb3f9f",
+      "reject": "stored-page-key-unsupplied",
+      "detect": "runtime",
+      "environment": {
+        "PAGE_SIGNING_KEY": "    "
+      },
+      "description": "Two stored pages over a fact tier (7.12, section P4.100): trade/overview signs with PAGE_SIGNING_KEY, which the environment supplies holding only spaces, and trade/margins with MARGINS_SIGNING_KEY, which it does not supply. The composition is well formed and meets sections P4.91 and P4.92; only the start refuses it, once per page, by this class, the page id and the setting, never the value. Surrounding whitespace is not part of a value, so the blank key is no key, as the absent one is."
     },
     {
       "id": "profile-server-app-host/knowledge-collection",

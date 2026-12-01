@@ -1,6 +1,6 @@
 # forge composition profile — `server-app-host`
 
-**Profile version 7.11.** forge's evaluator profile of the **App-composition wire specification, format version 1**
+**Profile version 7.13.** forge's evaluator profile of the **App-composition wire specification, format version 1**
 (<https://github.com/Fuaran-Build/fuaran-app-composition-specification>, cited throughout as *core*). Sections §P1–§P8 are **normative** within this profile. §P0 and Appendix P-A
 are not.
 
@@ -47,7 +47,7 @@ Each shape this profile fills in is the core's, cited by its section: the root (
 | | |
 |---|---|
 | Profile identifier | `server-app-host` |
-| Profile version | 7.11 |
+| Profile version | 7.13 |
 | Profile kind | vocabulary (core §8.6) |
 | Core | App-composition wire specification, format version 1 — <https://github.com/Fuaran-Build/fuaran-app-composition-specification> |
 | Core version | 1 |
@@ -488,6 +488,27 @@ its refusal class: each collection a narrative reads is a declared one with file
 `narrative-knowledge-forbidden`); §P4.24 states the member's grammar. Every 7.10 composition carries no
 `knowledgeReads`, so it encodes byte for byte as before and is valid at 7.11 with the same verdict, and a host runs its
 narratives exactly as before.
+
+**7.11 → 7.12 rules on a stored page whose signing key the deployment does not supply, additively.** Since 7.8 a
+stored page's `signingKeySetting` has named a setting the deployment's environment contract declares as required
+(§P3.20), and the profile said nothing about a start whose deployment left it unset, so one host could start and serve
+pages whose read-sets no key signs while another refused, under a class of its own. 7.12 adds one rule
+with its refusal class: a host refuses a start when the setting a `storedPage` names has no value, or a blank one
+(§P4.100, `stored-page-key-unsupplied`), naming the page and the setting and never a value. It is a start-time rule, as
+§P4.83 is: no composition's verdict changes, so every 7.11 composition encodes byte for byte as before and is valid at
+7.12 with the same verdict, and a deployment that supplies every key it was already required to starts as before.
+
+**7.12 → 7.13 lets a narrative serve a family of pages, one per address, and says what a page's id is for,
+additively.** Until 7.13 a narrative's `page` had a literal route and served the run's LATEST narrative (§P4.23), so a
+page for "the report for the day in this address" could not be declared: an application read the narrative store from
+the page's own body and inferred the day from what the report cited. 7.13 adds two OPTIONAL members to §P3.4: `address`
+names the function in the application's own code that computes the address each run's narrative is published under,
+when the run starts; and `pageCapture` names the capture of the `page`'s route whose value selects the narrative
+published under that address. §P4.23 now admits a captured route exactly when `pageCapture` names one of its captures,
+and §P4.24 states the members' grammar, under the classes they already had. §P3.3 now says a host makes a page's `id`
+known to the layout that frames it, so a layout need not match routes to know which page it frames. Every 7.12
+composition carries neither member, so it encodes byte for byte as before and is valid at 7.13 with the same verdict,
+and a host runs its narratives and serves its pages as before.
 
 ## §P2. Token vocabularies
 
@@ -1178,6 +1199,10 @@ segment, and an empty `captures` object is a malformed node — "no typed captur
 absent member. `content` is the page's declared content (7.1), inlined into its document or served beside it as
 §P3.18 obliges, after the content of the layout that frames it.
 
+**A page's `id` is known to its layout (7.13).** The host gives the layout that frames a page the page's `id`, beside
+the path it was served at, so a layout that renders a page's declared content addresses the page by its identity and
+never by matching its route again. On forge it is `DeclaredPage.Id`, read off the framed page with `DeclaredPages.idOf`.
+
 **What serving a page obliges.** Two things, both stated here because an evaluator that left them to
 its own route matching would serve pages the composition never declared:
 
@@ -1221,6 +1246,8 @@ reader from an application user:
 | `surface` | profile token (§P2.9) | REQUIRED |
 | `onCommit` | array of string | REQUIRED; may be empty |
 | `page` | string | OPTIONAL |
+| `address` | string | OPTIONAL (7.13); absent when the narrative is published under no address |
+| `pageCapture` | string | OPTIONAL (7.13); carried only beside `page` and `address` |
 | `cadence` | string | OPTIONAL; carried exactly when `runsAs` is (6.3, §P4.24) |
 | `runsAs` | string | OPTIONAL; carried exactly when `cadence` is (6.3, §P4.24) |
 | `triggers` | array of trigger objects | OPTIONAL (7.3); absent when no tolerance enqueues the run, never empty |
@@ -1276,7 +1303,21 @@ surface may disclose. The node's `id` is the run's stable key. Its one admissibl
   scope the commit was made in. A commit made off any resolved scope enqueues nothing: a run over an
   unresolved scope could cite nothing a reader cares about. Empty means no commit enqueues it.
 - `page`, when present, is the `id` of a `pageRef` that serves the run's latest published narrative to
-  the readers that page's audience admits, in each reader's own scope.
+  the readers that page's audience admits, in each reader's own scope; with `pageCapture` (7.13), the narrative
+  published under the address the request names instead.
+- `address`, when present (7.13), names the function in the application's own code that computes the address each run's
+  narrative is published under, in §P3.20's grammar for `seed`: a fully-qualified name the profile carries and does not
+  resolve, so a name the application does not define fails the application's build. The host calls it when the run
+  starts, under the run's scope and principal and before the model drafts anything, so a run that a later delivery
+  overtakes keeps the address it started with; an address the function cannot compute, or a blank one, fails the run
+  and publishes nothing. The address is the application's because which day a report is for is a decision about its
+  data that no vocabulary can carry: a Monday briefing is addressed by its Monday, whatever day it is published.
+- `pageCapture`, when present (7.13), is the name of a `{name}` capture of the `page`'s route (§P4.23). A request for
+  that page serves the narrative the run published under the address equal to the capture's value: a value no run
+  published under is served as a path no declared page serves is (§P3.3) to a reader the page's audience admits, and a
+  reader the audience refuses is refused exactly as on a page at a literal route, so the answer never says whether
+  something was published there. On forge it is `ServedNarrative.Capture`, read through the same publication read and
+  audience gate as the latest narrative.
 - `cadence`, when present, is a five-field cron expression (§P4.62) on each tick of which the host runs the
   narrative, as the `subscriptionPrincipal` named by `runsAs` (6.3): the run reads and publishes in the scope
   the host's resolver maps that principal to, exactly as a pull or a watch runs as one (§P3.8). A schedule has
@@ -1898,7 +1939,8 @@ in the composition. A child of `appRoot` and a leaf; a composition may declare a
   compiled default is the application's content, which no vocabulary can carry.
 - `signingKeySetting` names the **setting** that holds the key the deployment signs the page's read-set with. It names
   a place, never a value, in §P4.26's grammar for `keyEnv`, as `userIdSetting` does (§P3.13): the reduction declares the
-  setting as required in the deployment's environment contract, and the composition carries no key. forge holds no
+  setting as required in the deployment's environment contract, and the composition carries no key; a start whose
+  deployment leaves it without a value is refused (§P4.100). forge holds no
   member for it. Its page store keeps the signed read-set as the opaque sidecar saved with each layer, never reads it
   and never re-signs it, and serves it beside the reader's folded document, so a reader's host verifies the page
   against it.
@@ -2141,10 +2183,15 @@ nobody.
 
 ### §P4.23 A narrative serves one page at a literal route — `narrative-page-invalid`
 
-The `pageRef` a `groundedNarrative` names as its `page` has a route with no `{name}` capture, and no two
-`groundedNarrative`s name the same `page`. The page serves the run's LATEST narrative: a captured route
-names a family of pages that no single narrative chooses between, and two runs serving one page would
-give it two latest narratives.
+The `pageRef` a `groundedNarrative` names as its `page` has a route with no `{name}` capture, unless the narrative
+carries `pageCapture` (7.13); and no two `groundedNarrative`s name the same `page`. The page serves the run's LATEST
+narrative: a captured route names a family of pages that no single narrative chooses between, and two runs serving one
+page would give it two latest narratives.
+
+A narrative carrying `pageCapture` names a `page` whose route has a `{name}` capture of that name (7.13): the capture
+chooses between the narratives the run published, one per address, so the family of pages has one narrative for each.
+A `pageCapture` beside no `page`, or naming a capture its page's route does not have, selects by a value no request
+could ever carry.
 
 ### §P4.24 A narrative is well-formed — `narrative-malformed`
 
@@ -2165,6 +2212,10 @@ and a re-wording of nothing, are malformed before any template is read.
 
 A narrative carrying `knowledgeReads` (7.11) names at least one collection, and no collection twice: a read of nothing
 is the absent member spelled a second way, and a collection named twice is one read twice.
+
+A narrative carrying `address` (7.13) names it in §P3.20's grammar for `seed`, and one carrying `pageCapture` carries
+`address` beside it and is not empty: a page selecting by an address no run publishes under would answer every request
+as missing.
 
 ### §P4.25 A funding composes over model inference — `ai-funding-tier-absent`
 
@@ -2773,6 +2824,22 @@ narrative reaches (7.11), read as §P2.7 reads it of a page's reader:
 A passage a narrative cites reaches whoever reads the narrative, so a collection read by a narrative whose readers its
 audience does not admit would disclose what the collection withholds from them. Refused once per entry.
 
+### §P4.100 A stored page's signing key is supplied — `stored-page-key-unsupplied`
+
+When it starts, a host reads the `signingKeySetting` of each `storedPage`, and refuses to start when the setting has no
+value or when its value is blank (7.12). The refusal is the host's start failing, not a warning and not the page left
+unserved, and it says this class, the page's `pageId` and the setting's name. It never prints the value, nor any part
+of it. A page whose read-set no key signs is a page no reader's host can verify, and a key the deployment was required
+to supply (§P3.20) is one it did not.
+
+The rule is a start-time rule, and that is how it differs from the other two of the kind. §P4.91 and §P4.92 are
+answered by the composition alone: a page with no fact tier, or one no host can store, seed or sign, is refused before
+anything starts, in every deployment. This rule cannot be answered by the composition, because the composition names
+the setting and never carries the deployment that supplies it; the same composition starts in a deployment that
+supplies the key and is refused in one that does not. It is detected at the `runtime` layer (core §12.4), and a vector
+of it states the environment it starts under (§P6), as §P4.83's do. A stored page §P4.91 or §P4.92 refuses never
+reaches a start, so it is not also refused here. Refused once per stored page.
+
 ## §P5. Extension
 
 This profile registers no extension declaration of its own. The core registry (core §7.4) applies
@@ -2793,7 +2860,7 @@ the profile by name. It carries every `core` obligation (core §2.1) and additio
   `referenceData`, `dataDelivery`, `entityReads`, `reportTemplate`, `reportProducer`,
   `subscriptionPrincipal`, `standingSubscription`, `factBrowse`, `theme`, `uiControl`, `datasetModel`,
   `storedPage` and `knowledgeCollection` (§P3), and the `content` member of `layoutRef` and `pageRef` (§P3.18);
-- enforces §P4.1–§P4.3, §P4.5, §P4.7–§P4.55 and §P4.57–§P4.99, builds each project the root declares as §P4.56 obliges,
+- enforces §P4.1–§P4.3, §P4.5, §P4.7–§P4.55 and §P4.57–§P4.100, builds each project the root declares as §P4.56 obliges,
   serves a page as §P3.3 obliges, a fact browse as §P3.15 obliges and a client shell's home entries and browser history as §P3.1 obliges,
   seeds and serves a stored page and declares its signing-key setting as §P3.20 obliges,
   verifies, ingests and scopes retrieval to each knowledge collection as §P3.21 obliges, gives a narrative the
@@ -2810,11 +2877,12 @@ reads the declared files there when it runs the vector, as it reads them under a
 reduces. The round-trip vectors that declare content carry a `contentRoot` too, and each of their hashes is the hash
 of the file it names there, so the one vector whose bytes do not match is the reject.
 
-**A vector that states its environment.** §P4.83 is answered by a start, not by the composition, so its vector states
-the deployment it starts under: its manifest entry's `environment` is an object from setting name to value, and a setting
-it does not list has no value. A claim to this profile reads a principal's setting from there when it runs the vector.
-The round-trip vectors whose principals name a setting carry an `environment` too, and it supplies every setting work
-reads, so the ones that do not are the rejects. Each value in a vector is synthetic.
+**A vector that states its environment.** §P4.83 and §P4.100 are answered by a start, not by the composition, so their
+vectors state the deployment they start under: a manifest entry's `environment` is an object from setting name to
+value, and a setting it does not list has no value. A claim to this profile reads a principal's setting, and a stored
+page's signing-key setting, from there when it runs the vector. The round-trip vectors whose principals name a setting,
+and those that store a page, carry an `environment` too, and it supplies every setting a start reads, so the ones that
+do not are the rejects. Each value in a vector is synthetic.
 
 **A vector that names its units' templates.** §P4.97 is answered against the unit versions an application composes,
 not by the composition, so a vector whose narrative carries `template` states the templates those versions publish: its

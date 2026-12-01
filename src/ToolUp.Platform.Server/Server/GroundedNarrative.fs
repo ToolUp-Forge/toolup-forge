@@ -445,7 +445,8 @@ type GroundedNarrativeDefinition = {
     /// and carries no figure; whether or not this is set, a conjecture the
     /// model writes is rendered so, never as plain prose. Off by default.
     AllowsConjecture: bool
-    /// Tags the published narrative carries.
+    /// Tags the published narrative carries, beside the ones the run adds
+    /// itself (`GroundedNarrativeTags.published`).
     Tags: string list
     /// The egress surface the narrative is checked for.
     Surface: FactEgressSurface
@@ -453,7 +454,35 @@ type GroundedNarrativeDefinition = {
     /// repair stops (`GroundedRepairPolicy.defaults` unless set with
     /// `withRepairPolicy`).
     RepairPolicy: GroundedRepairPolicy
+    /// The address each run's narrative is published under, computed by the
+    /// deployment under the run's projection context when the run STARTS,
+    /// before the model drafts anything: a run that a later delivery
+    /// overtakes keeps the address it started with. The narrative carries
+    /// it as the tag `GroundedNarrativeTags.addressed`, which a declared
+    /// page reads by a route capture. `None` (the default) publishes under
+    /// no address; `Error`, or a blank address, fails the run before the
+    /// model is called (`withAddress`).
+    Address: (GroundedProjectionContext -> Async<Result<string, string>>) option
 }
+
+/// The tags a grounded run publishes its narrative under, and the
+/// spellings a reader selects it by: `grounded`, the run's own tag, and
+/// the addressed tag when the run computed an address.
+[<RequireQualifiedAccess>]
+module GroundedNarrativeTags =
+    /// The tag every narrative of run `key` carries.
+    let run (key: string) = "grounded-run:" + key
+
+    /// The tag the narrative of run `key` published under `address` carries.
+    let addressed (key: string) (address: string) = run key + "@" + address
+
+    /// What a run of `key` publishes under: the declared `tags`, then
+    /// `grounded`, the run's tag and, with an address, the addressed tag.
+    let published (key: string) (tags: string list) (address: string option) : string list =
+        tags
+        @ [ "grounded"; run key ]
+        @ (address |> Option.map (addressed key) |> Option.toList)
+        |> List.distinct
 
 module GroundedNarrativeDefinition =
     /// A definition with no projections, no metric dependencies, no tags,
@@ -483,6 +512,7 @@ module GroundedNarrativeDefinition =
             Tags = []
             Surface = FactNarrativePublication
             RepairPolicy = GroundedRepairPolicy.defaults
+            Address = None
         }
 
     /// Repair and publish under `policy` instead of
@@ -534,6 +564,18 @@ module GroundedNarrativeDefinition =
     }
 
     let withTags (tags: string list) (definition: GroundedNarrativeDefinition) = { definition with Tags = tags }
+
+    /// Publish each run's narrative under the address `address` computes
+    /// when the run starts (see `Address`): a briefing addressed by the day
+    /// it is for, whatever day it is published on. **Sets** the address.
+    let withAddress
+        (address: GroundedProjectionContext -> Async<Result<string, string>>)
+        (definition: GroundedNarrativeDefinition)
+        =
+        {
+            definition with
+                Address = Some address
+        }
 
     /// The definition with an administrator's wording in place
     /// of the declared wording: `prompt` replaces `Prompt`, and each
