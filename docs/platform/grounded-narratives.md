@@ -718,6 +718,58 @@ never as plain prose. The audit row counts the conjectures (`Conjectures`).
 A definition with no request builder and no conjecture gets the instruction it always had, byte for
 byte (`rulesFor`), and renders exactly as before.
 
+## Templates: a narrative a module publishes
+
+A module is usually written for the reports it feeds: a trading module knows what its daily brief
+asks the model and which sections the brief has. Until profile 7.10 a composition could only restate
+that prompt and section plan in every application that composed the module. Now a
+`groundedNarrative` in the [composition profile](composition-profile.md) can name a **template** the
+module publishes instead, as `<moduleId>/<templateId>` (§P3.4 of `spec/composition-profile.md`).
+
+**What is the module's.** A template holds a prompt and a section plan, each section an id, a heading
+and a guidance. It is published and versioned with the module, so a second deployment of the module
+gets its narratives by naming them, and a new version of the module brings its templates with it.
+The template's body is not in the composition: an evaluator resolves the reference against the
+version of the module the application composes, and refuses a template that version does not publish
+(`narrative-template-unresolved`, §P4.97). A narrative names only its own module's templates
+(`narrative-template-foreign-module`, §P4.96).
+
+**What stays the application's.** Everything a deployment decides: the display name, the title, the
+principal the run reads and publishes as, the metrics and tables that enqueue it, the tolerance
+triggers, the cadence and `runsAs`, the page that serves it, the surface it is checked at, its tags,
+whether it may conjecture, and the AI funding that pays for it.
+
+**A wording override.** The application may re-word a template, never restructure it. A `prompt`
+beside `template` replaces the template's prompt. A `sections` beside it lists the sections whose
+guidance the application re-words, each under the id and heading the template gives it; every section
+the template declares stays, in its order, and one the application does not list keeps the
+template's guidance. A section the template does not declare, or one under another heading, is an
+override the template does not admit and is refused as `narrative-template-unresolved`.
+
+**What forge runs.** The reduction expands the template into the `GroundedNarrativeDefinition` a
+hand-written narrative registers, and applies the override with `GroundedNarrativeDefinition.reword`,
+the same builder an administrator's approved wording goes through (below):
+
+```fsharp skip=fragment
+// The module version the application composes publishes `trade/daily-brief`:
+// its prompt and section plan become the definition's, and the composition's
+// re-wording is applied on top (Ok, or Error naming a section the template
+// does not declare). Nothing else about the run changes.
+let dailyBrief =
+    GroundedNarrativeDefinition.create
+        "daily-insights" "Daily insights" "trade" "narrator" "Daily insights"
+        template.Prompt
+        template.Sections
+    |> GroundedNarrativeDefinition.reword
+        "Summarise yesterday's orders by site for the board."
+        [ "summary", "Lead with the largest movement." ]
+```
+
+So the run, the gate, the repair loop and the grounding certificate are exactly as above, and every
+composition rule about a narrative (§P4.21–§P4.24) is checked on the expanded narrative: a template
+supplies the prompt and the sections a narrative without one carries itself. What a deployment moving
+a narrative to a template does: [`docs/migrations/1378-narrative-template.md`](../migrations/1378-narrative-template.md).
+
 ## The triggers
 
 Every trigger is live, and each runs the narrative under a scope the platform resolved — never one

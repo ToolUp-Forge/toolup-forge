@@ -1,6 +1,6 @@
 # forge composition profile
 
-This folder publishes **forge's composition profile**, `server-app-host` 7.9: the vocabulary a composition carries when
+This folder publishes **forge's composition profile**, `server-app-host` 7.10: the vocabulary a composition carries when
 forge is the evaluator it reduces to. It is a profile of the
 [App-composition wire specification](https://github.com/Fuaran-Build/fuaran-app-composition-specification), format
 version 1, which registers it in its §8.5 and names this folder as its home. forge is the evaluator Fuaran app
@@ -12,7 +12,7 @@ for forge.
 | [`composition-profile.md`](composition-profile.md) | The profile: token vocabularies (§P2), profile-only node kinds (§P3), composition rules (§P4), conformance (§P6), forward coupling (§P7) and the facet declaration (§P8). Normative. |
 | [`registry.json`](registry.json) | The same profile as data, for §P2, §P3 and §P8. Normative, and held to the document by the gate. |
 | [`fixtures/manifest.json`](fixtures/manifest.json) | The enumeration of the profile's vectors with their digests, the facet declaration, and the pin of the specification's own facet-family vectors for this profile. |
-| [`fixtures/profile-server-app-host/`](fixtures/profile-server-app-host) | The profile's vectors: its tokens, its profile-only kinds and its rules, each a whole composition. Synthetic: none is a captured application. A vector that declares content carries the files it declares under `declared-content/`, named by its manifest entry's `contentRoot` (§P6). |
+| [`fixtures/profile-server-app-host/`](fixtures/profile-server-app-host) | The profile's vectors: its tokens, its profile-only kinds and its rules, each a whole composition. Synthetic: none is a captured application. A vector that declares content carries the files it declares under `declared-content/`, named by its manifest entry's `contentRoot` (§P6), and one whose narrative names a template states the template bodies its units publish in the entry's `templates` (§P6). |
 | [`fixtures/core/`](fixtures/core) | Copies of the specification's vectors this profile is certified against, pinned by commit and digest. The specification remains their home. |
 | [`surface-binding.json`](surface-binding.json) | forge's binding of each registered token to the type, field or builder it reduces to, and the parts of forge's composable surface the profile deliberately does not register. Not part of the wire format. |
 
@@ -36,6 +36,7 @@ tables, and views over it. 7.6 lets a client shell declare the Administration ar
 subscription's email carry a digest of its narrative, every figure in it checked at the `email` surface. 7.8 lets a
 composition declare a stored page: a page the application seeds once, serves folded per reader and signs. 7.9 lets a
 composition declare its knowledge collections: what its knowledge base answers from, and who may retrieve from each.
+7.10 lets a grounded narrative name a template its unit publishes, re-wording it rather than restating it.
 
 ## Licence
 

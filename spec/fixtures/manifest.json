@@ -3,7 +3,7 @@
   "formatVersion": 1,
   "profile": "server-app-host",
   "profileKind": "vocabulary",
-  "profileVersion": "7.9",
+  "profileVersion": "7.10",
   "registry": "../registry.json",
   "conformanceFamilies": [
     "document",
@@ -2443,6 +2443,283 @@
       "reject": "token-unregistered",
       "detect": "profile",
       "description": "The knowledge-collection round-trip vector with the upload collection's audience everyone, outside section P2.7's closed vocabulary, which section P3.21 gives a collection's audience."
+    },
+    {
+      "id": "profile-server-app-host/grounded-narrative-template",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "round-trip",
+      "file": "profile-server-app-host/grounded-narrative-template.json",
+      "sha256": "ef0ae7070cdd3024e98302d4ea2f3e98a72ad5b6daa41655c80e923666812e76",
+      "templates": {
+        "trade/daily-brief": {
+          "prompt": "Summarise yesterday's orders by site.",
+          "sections": [
+            {
+              "id": "summary",
+              "heading": "Summary",
+              "guidance": "Orders by site, with the day's movement."
+            },
+            {
+              "id": "changes",
+              "heading": "Changes",
+              "guidance": "What changed against the previous day."
+            }
+          ]
+        },
+        "trade/weekly-review": {
+          "prompt": "Review the week.",
+          "sections": [
+            {
+              "id": "review",
+              "heading": "Review",
+              "guidance": ""
+            },
+            {
+              "id": "outlook",
+              "heading": "Outlook",
+              "guidance": "What the coming week holds for orders."
+            }
+          ]
+        }
+      },
+      "description": "Two grounded narratives instantiating templates their unit publishes (7.10, section P3.4): daily-insights names trade/daily-brief and carries no prompt and no sections, so both are the template's; weekly-review names trade/weekly-review, re-words its prompt and the guidance of its review section under the template's heading, and keeps the template's outlook section as the template words it. The manifest's templates are the bodies the composed unit version publishes (section P6); every other member is the deployment's. Each reference names the narrative's own unit (section P4.96) and resolves (section P4.97), and the expanded narratives meet sections P4.21-P4.24. An emitter that writes template anywhere but after moduleId, or writes an absent prompt or sections as an empty string or [], fails it."
+    },
+    {
+      "id": "profile-server-app-host/reject-narrative-template-foreign-module",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-narrative-template-foreign-module.json",
+      "sha256": "2bd55d20fc9bb65b072d980965685b4d65af72fc55d6f280f20c704d443fb9ae",
+      "reject": "narrative-template-foreign-module",
+      "detect": "profile",
+      "templates": {
+        "trade/daily-brief": {
+          "prompt": "Summarise yesterday's orders by site.",
+          "sections": [
+            {
+              "id": "summary",
+              "heading": "Summary",
+              "guidance": "Orders by site, with the day's movement."
+            },
+            {
+              "id": "changes",
+              "heading": "Changes",
+              "guidance": "What changed against the previous day."
+            }
+          ]
+        },
+        "trade/weekly-review": {
+          "prompt": "Review the week.",
+          "sections": [
+            {
+              "id": "review",
+              "heading": "Review",
+              "guidance": ""
+            },
+            {
+              "id": "outlook",
+              "heading": "Outlook",
+              "guidance": "What the coming week holds for orders."
+            }
+          ]
+        },
+        "finance/daily-brief": {
+          "prompt": "Summarise yesterday's orders by site.",
+          "sections": [
+            {
+              "id": "summary",
+              "heading": "Summary",
+              "guidance": "Orders by site, with the day's movement."
+            },
+            {
+              "id": "changes",
+              "heading": "Changes",
+              "guidance": "What changed against the previous day."
+            }
+          ]
+        }
+      },
+      "description": "The template round-trip vector with daily-insights, attributed to trade, naming finance/daily-brief, a template of a second declared unit (section P4.96). The manifest lists that template, so the reference would resolve; what is wrong is that the narrative names another unit's template under its own attribution."
+    },
+    {
+      "id": "profile-server-app-host/reject-narrative-template-unresolved",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-narrative-template-unresolved.json",
+      "sha256": "7b735150bc6eeb23e589dedf9b58273387b9a28911d40432d0e9925e86573d74",
+      "reject": "narrative-template-unresolved",
+      "detect": "profile",
+      "templates": {
+        "trade/daily-brief": {
+          "prompt": "Summarise yesterday's orders by site.",
+          "sections": [
+            {
+              "id": "summary",
+              "heading": "Summary",
+              "guidance": "Orders by site, with the day's movement."
+            },
+            {
+              "id": "changes",
+              "heading": "Changes",
+              "guidance": "What changed against the previous day."
+            }
+          ]
+        },
+        "trade/weekly-review": {
+          "prompt": "Review the week.",
+          "sections": [
+            {
+              "id": "review",
+              "heading": "Review",
+              "guidance": ""
+            },
+            {
+              "id": "outlook",
+              "heading": "Outlook",
+              "guidance": "What the coming week holds for orders."
+            }
+          ]
+        }
+      },
+      "description": "The template round-trip vector with daily-insights naming trade/monthly-brief, which the composed version of trade does not publish (section P4.97): the reference is well formed and names the narrative's own unit, and the manifest's templates list no template of that id."
+    },
+    {
+      "id": "profile-server-app-host/reject-narrative-template-section-undeclared",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-narrative-template-section-undeclared.json",
+      "sha256": "98d741eb29223ba8120f8d056e805a1799fb5c0f05da8235f97024c759f19b49",
+      "reject": "narrative-template-unresolved",
+      "detect": "profile",
+      "templates": {
+        "trade/daily-brief": {
+          "prompt": "Summarise yesterday's orders by site.",
+          "sections": [
+            {
+              "id": "summary",
+              "heading": "Summary",
+              "guidance": "Orders by site, with the day's movement."
+            },
+            {
+              "id": "changes",
+              "heading": "Changes",
+              "guidance": "What changed against the previous day."
+            }
+          ]
+        },
+        "trade/weekly-review": {
+          "prompt": "Review the week.",
+          "sections": [
+            {
+              "id": "review",
+              "heading": "Review",
+              "guidance": ""
+            },
+            {
+              "id": "outlook",
+              "heading": "Outlook",
+              "guidance": "What the coming week holds for orders."
+            }
+          ]
+        }
+      },
+      "description": "The template round-trip vector with weekly-review re-wording a section risks that trade/weekly-review does not declare (section P4.97). A re-wording moves wording, never structure, so a section the template does not declare is an override it does not admit."
+    },
+    {
+      "id": "profile-server-app-host/reject-narrative-template-heading-moved",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-narrative-template-heading-moved.json",
+      "sha256": "0cbdbdcfbbb154beade8e27efe6ba850214be8a09bf9cfbfcb38e5c8196ccd1b",
+      "reject": "narrative-template-unresolved",
+      "detect": "profile",
+      "templates": {
+        "trade/daily-brief": {
+          "prompt": "Summarise yesterday's orders by site.",
+          "sections": [
+            {
+              "id": "summary",
+              "heading": "Summary",
+              "guidance": "Orders by site, with the day's movement."
+            },
+            {
+              "id": "changes",
+              "heading": "Changes",
+              "guidance": "What changed against the previous day."
+            }
+          ]
+        },
+        "trade/weekly-review": {
+          "prompt": "Review the week.",
+          "sections": [
+            {
+              "id": "review",
+              "heading": "Review",
+              "guidance": ""
+            },
+            {
+              "id": "outlook",
+              "heading": "Outlook",
+              "guidance": "What the coming week holds for orders."
+            }
+          ]
+        }
+      },
+      "description": "The template round-trip vector with weekly-review re-wording its review section under the heading The week, where trade/weekly-review gives it Review (section P4.97). The heading is the template's structure, so a re-wording under another heading is an override it does not admit."
+    },
+    {
+      "id": "profile-server-app-host/reject-narrative-template-malformed",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-narrative-template-malformed.json",
+      "sha256": "2a095c520733bb601153cf719ce17adf9c56f13815e18fb5def07dfec38ad81d",
+      "reject": "narrative-malformed",
+      "detect": "profile",
+      "templates": {
+        "trade/daily-brief": {
+          "prompt": "Summarise yesterday's orders by site.",
+          "sections": [
+            {
+              "id": "summary",
+              "heading": "Summary",
+              "guidance": "Orders by site, with the day's movement."
+            },
+            {
+              "id": "changes",
+              "heading": "Changes",
+              "guidance": "What changed against the previous day."
+            }
+          ]
+        },
+        "trade/weekly-review": {
+          "prompt": "Review the week.",
+          "sections": [
+            {
+              "id": "review",
+              "heading": "Review",
+              "guidance": ""
+            },
+            {
+              "id": "outlook",
+              "heading": "Outlook",
+              "guidance": "What the coming week holds for orders."
+            }
+          ]
+        }
+      },
+      "description": "The template round-trip vector with weekly-review carrying an empty sections beside its template (section P4.24): a re-wording of nothing. Beside a template, sections is absent when nothing is re-worded, never empty."
     }
   ]
 }

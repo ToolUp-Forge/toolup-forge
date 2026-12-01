@@ -1,6 +1,6 @@
 # forge composition profile — `server-app-host`
 
-**Profile version 7.9.** forge's evaluator profile of the **App-composition wire specification, format version 1**
+**Profile version 7.10.** forge's evaluator profile of the **App-composition wire specification, format version 1**
 (<https://github.com/Fuaran-Build/fuaran-app-composition-specification>, cited throughout as *core*). Sections §P1–§P8 are **normative** within this profile. §P0 and Appendix P-A
 are not.
 
@@ -47,7 +47,7 @@ Each shape this profile fills in is the core's, cited by its section: the root (
 | | |
 |---|---|
 | Profile identifier | `server-app-host` |
-| Profile version | 7.9 |
+| Profile version | 7.10 |
 | Profile kind | vocabulary (core §8.6) |
 | Core | App-composition wire specification, format version 1 — <https://github.com/Fuaran-Build/fuaran-app-composition-specification> |
 | Core version | 1 |
@@ -464,6 +464,18 @@ its refusal class: a collection stands only over the knowledge-base layer (§P4.
 it is one a host can verify and scope (§P4.94, `knowledge-collection-malformed`), and the upload container is declared
 once (§P4.95, `knowledge-collection-upload-duplicate`). Every 7.8 composition carries no `knowledgeCollection`, so it
 encodes byte for byte as before and is valid at 7.9 with the same verdict, and a host retrieves for it exactly as before.
+
+**7.9 → 7.10 lets a grounded narrative instantiate a template its unit publishes, additively.** Until 7.10 a
+`groundedNarrative` carried its own `prompt` and section plan, so a unit could not ship the narratives it was written for:
+every application composing it restated them, and a second deployment of the unit restated them again. 7.10 adds the
+OPTIONAL member `template` to §P3.4: `<moduleId>/<templateId>`, naming a narrative template the narrative's own unit
+publishes at the version the application composes. When it is present, `prompt` and `sections` are OPTIONAL, and each
+one given re-words the template rather than replacing its structure; when it is absent, every rule reads as at 7.9.
+Two rules are added, each with its refusal class: a template is its own unit's (§P4.96,
+`narrative-template-foreign-module`), and it resolves, with every re-wording one it admits (§P4.97,
+`narrative-template-unresolved`); §P4.21–§P4.24 are checked on the narrative the template expands to, and §P4.24 states
+the member's grammar. Every 7.9 composition carries no `template`, so it encodes byte for byte as before and is valid at
+7.10 with the same verdict.
 
 ## §P2. Token vocabularies
 
@@ -1185,12 +1197,13 @@ reader from an application user:
 |---|---|---|
 | `displayName` | string | REQUIRED |
 | `moduleId` | string | REQUIRED |
+| `template` | string | OPTIONAL (7.10); absent when the narrative carries its own prompt and section plan |
 | `pageRoute` | string | OPTIONAL |
 | `principal` | string | REQUIRED |
 | `title` | string | REQUIRED |
-| `prompt` | string | REQUIRED |
+| `prompt` | string | REQUIRED without `template`; OPTIONAL beside it (7.10), a re-wording |
 | `dependsOnMetrics` | array of string | REQUIRED; may be empty |
-| `sections` | array of section objects | REQUIRED |
+| `sections` | array of section objects | REQUIRED without `template`; OPTIONAL beside it (7.10), re-wordings, never empty |
 | `allowsConjecture` | the format's boolean string, `"true"` or `"false"` | OPTIONAL (6.7); omitted when `"false"` |
 | `tags` | array of string | REQUIRED; may be empty |
 | `surface` | profile token (§P2.9) | REQUIRED |
@@ -1224,6 +1237,25 @@ surface may disclose. The node's `id` is the run's stable key. Its one admissibl
 - `moduleId` is the `id` of the `moduleRef` the narrative is attributed to, and `principal` the identity
   the run reads facts and publishes as. `pageRoute` is a route within that unit the stored narrative is
   attributed to; it is provenance and serves nothing.
+- `template`, when present, names a **narrative template** the unit publishes (7.10): `<moduleId>/<templateId>`, the
+  narrative's own `moduleId`, a `/`, and the template's id within that unit (§P4.24 states the grammar, §P4.96 the
+  unit). A template is the unit's, published with it and versioned with it: it holds a prompt and a section plan,
+  each section an `id`, a `heading` and a `guidance`, exactly as a narrative carries them. Its body is not in the
+  composition. An evaluator resolves the reference against the version of the unit the application composes, which it
+  holds beside the composition, and refuses a template that unit version does not publish (§P4.97). The template is
+  **expanded** into the narrative the host runs: its prompt and its section plan, re-worded by what the composition
+  gives, and every other member the composition's own. A re-wording is the one override a template admits, and it
+  moves wording, never structure:
+  - `prompt`, when given, is the prompt the run works from in place of the template's;
+  - `sections`, when given, lists the sections whose guidance the composition re-words, each in the template's
+    grammar for a section: its `id` is one the template declares, its `heading` that section's heading as the
+    template states it, and its `guidance` the text that replaces the template's. Every section the template
+    declares stays, in the template's order, and one the composition does not list keeps the template's guidance.
+
+  What stays the application's is everything a deployment decides: `displayName`, `principal`, `title`, the metrics
+  and tables that enqueue the run, `tags`, `surface`, `page`, `cadence` and `runsAs`, `triggers` and
+  `allowsConjecture`, and the narrative's children. Without `template`, `prompt` and `sections` are the narrative's own
+  and every rule reads as before 7.10.
 - `dependsOnMetrics` are the ids of the registered metrics the narrative is written from. A host
   re-runs the narrative when a fact of one of them changes under a resolved request scope. Empty means
   the run reacts to no fact change.
@@ -2092,6 +2124,13 @@ its `table` the `id` of a fact table some `moduleRef` declares, and its `metric`
 by a column whose `shape`, where the table declares a `definition`, is `scalar`. A question about a table that is not there, or a figure that cannot be compared,
 never fires, and a reader of the composition would believe it could.
 
+A narrative carrying `template` (7.10) is held to this rule, and to §P4.21–§P4.23, as the narrative the template expands
+to (§P3.4): its prompt and its sections are the expansion's, so a template supplies the non-empty prompt and the
+sections a narrative without one must carry itself. The composition's own `template` is two parts joined by exactly one
+`/`: a unit id, non-empty, and a template id of 1 to 64 ASCII letters, digits, `.`, `_` and `-`, beginning with a letter
+or a digit; and its `sections`, when given, holds at least one section and no section `id` twice: a reference no unit could publish under,
+and a re-wording of nothing, are malformed before any template is read.
+
 ### §P4.25 A funding composes over model inference — `ai-funding-tier-absent`
 
 An `aiFunding` is admissible only in a composition whose `layers` carry `ai` or `rag`. Who pays for model
@@ -2606,7 +2645,8 @@ characters admits no text, and a blank prefix is a subject nobody can read. Refu
 ### §P4.90 A digest names only what its narrative declares — `digest-section-undeclared`
 
 Each entry of a `standingSubscription`'s `digest` `sections` is the `id` of a section the `groundedNarrative` declares
-that the subscription's `producer` names as its `narrative` (7.7). A section the narrative does not declare is one no
+that the subscription's `producer` names as its `narrative` (7.7); a narrative carrying `template` declares its
+template's sections (7.10, §P3.4). A section the narrative does not declare is one no
 publication of it carries, so the digest would be silently empty there. Each undeclared section is one refusal. (A
 subscription whose `producer` names no `reportProducer`, or a producer whose `narrative` names no `groundedNarrative`,
 is §P4.46's, and is not also refused here.)
@@ -2655,6 +2695,25 @@ upload path writes each caller's documents to one place, so a second `uploads` s
 container or the same one again, is a collection no upload could be told to reach, or one upload in two collections
 under two audiences. Refused once for each `uploads` source after the first.
 
+### §P4.96 A narrative's template is its own unit's — `narrative-template-foreign-module`
+
+The unit id of a `groundedNarrative`'s `template` is the narrative's own `moduleId` (7.10). A template is the published
+narrative of the unit it belongs to, written against that unit's facts and released with it; one named from another
+unit would run under this unit's attribution a narrative its own unit never published, and would move with a version
+the narrative's unit does not pin. A narrative that wants another unit's template is attributed to that unit. A
+`template` outside §P4.24's grammar is `narrative-malformed` and is not also refused here. Refused once per narrative.
+
+### §P4.97 A narrative's template resolves — `narrative-template-unresolved`
+
+An evaluator resolves a `groundedNarrative`'s `template` against the version of the unit the application composes for
+the `moduleRef` its `moduleId` names, which it holds beside the composition (7.10). The reference resolves when that
+unit version publishes a template of that id, and every section the narrative re-words is one the template declares,
+under the heading the template gives it (§P3.4). A template the unit version does not publish is a narrative with no
+prompt and no plan, and a re-wording of a section the template does not declare, or under another heading, would
+change the structure the template fixes: either way there is no narrative to expand. The check is the evaluator's at
+composition, before the host runs anything, and is made again whenever the application composes another version of the
+unit. A reference §P4.96 refuses is not also refused here. Refused once per narrative.
+
 ## §P5. Extension
 
 This profile registers no extension declaration of its own. The core registry (core §7.4) applies
@@ -2675,7 +2734,7 @@ the profile by name. It carries every `core` obligation (core §2.1) and additio
   `referenceData`, `dataDelivery`, `entityReads`, `reportTemplate`, `reportProducer`,
   `subscriptionPrincipal`, `standingSubscription`, `factBrowse`, `theme`, `uiControl`, `datasetModel`,
   `storedPage` and `knowledgeCollection` (§P3), and the `content` member of `layoutRef` and `pageRef` (§P3.18);
-- enforces §P4.1–§P4.3, §P4.5, §P4.7–§P4.55 and §P4.57–§P4.95, builds each project the root declares as §P4.56 obliges,
+- enforces §P4.1–§P4.3, §P4.5, §P4.7–§P4.55 and §P4.57–§P4.97, builds each project the root declares as §P4.56 obliges,
   serves a page as §P3.3 obliges, a fact browse as §P3.15 obliges and a client shell's home entries and browser history as §P3.1 obliges,
   seeds and serves a stored page and declares its signing-key setting as §P3.20 obliges,
   verifies, ingests and scopes retrieval to each knowledge collection as §P3.21 obliges,
@@ -2696,6 +2755,15 @@ the deployment it starts under: its manifest entry's `environment` is an object 
 it does not list has no value. A claim to this profile reads a principal's setting from there when it runs the vector.
 The round-trip vectors whose principals name a setting carry an `environment` too, and it supplies every setting work
 reads, so the ones that do not are the rejects. Each value in a vector is synthetic.
+
+**A vector that names its units' templates.** §P4.97 is answered against the unit versions an application composes,
+not by the composition, so a vector whose narrative carries `template` states the templates those versions publish: its
+manifest entry's `templates` is an object from a template reference, `<moduleId>/<templateId>`, to that template's body,
+`{ "prompt", "sections" }`, each section `{ "id", "heading", "guidance" }` as a narrative's is. A reference it does not
+list is one no composed unit version publishes. A claim to this profile resolves each `template` there when it runs the
+vector, as it resolves it against the unit it composes when it reduces. The round-trip vectors whose narratives carry
+`template` carry `templates` too, so the ones that do not resolve are the rejects. Each template in a vector is
+synthetic.
 
 An implementation that reads compositions written for this profile but implements none of the above
 claims `core`, not this profile, and that claim is both honest and useful (core Appendix B.4).

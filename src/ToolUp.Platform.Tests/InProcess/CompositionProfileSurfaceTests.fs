@@ -33,9 +33,9 @@ open ToolUp.Platform.Compose
 //   3. the registered setting grammars against the vectors that must
 //      admit, or refuse, a setting value, and the content a vector
 //      declares against the files it carries under its contentRoot, and
-//      a principal's user, a subscription's digest, a stored page and a
-//      knowledge collection against the rules (and the environment) that
-//      refuse them;
+//      a principal's user, a narrative's template, a subscription's
+//      digest, a stored page and a knowledge collection against the rules
+//      (and the environment, and the templates) that refuse them;
 //   4. §P8's facet declaration against the core's facet-family vectors for
 //      this profile, pinned by digest in `spec/fixtures/core/`;
 //   5. base-token ownership: the registry's root bases are distinct, and a
@@ -935,7 +935,199 @@ let principalFindings (p: Profile) (read: string -> JsonElement) : string list =
         "no accepted vector names its user from a setting, so §P3.13's second form went untested"
 ]
 
-// ── 3c. a subscription's digest ──────────────────────────────────────
+// ── 3c. a narrative's template ───────────────────────────────────────
+
+let private elements (name: string) (n: JsonElement) : JsonElement list =
+    match prop name n with
+    | Some a when a.ValueKind = JsonValueKind.Array -> List.ofSeq (a.EnumerateArray())
+    | _ -> []
+
+/// §P6: the template bodies a vector's manifest entry states its composed units publish, by reference.
+let private vectorTemplates (entry: JsonElement) : Map<string, JsonElement> option =
+    prop "templates" entry |> Option.map (fun t -> members (Some t) |> Map.ofList)
+
+/// §P4.24's grammar for `template`, as (unit id, template id): two parts joined by exactly one `/`.
+let private templateParts (reference: string) : (string * string) option =
+    match reference.Split('/') with
+    | [| unit; template |] when unit <> "" && Regex.IsMatch(template, @"\A[A-Za-z0-9][A-Za-z0-9._-]{0,63}\z") ->
+        Some(unit, template)
+    | _ -> None
+
+/// A narrative's `template` when it is in §P4.24's grammar and names the narrative's own unit (§P4.96).
+let private ownTemplate (n: JsonElement) : string option =
+    match str "template" n, str "moduleId" n with
+    | Some reference, Some unit when templateParts reference |> Option.exists (fst >> (=) unit) -> Some reference
+    | _ -> None
+
+/// The sections a narrative's run carries (§P3.4): its own, or, beside a template, the template's,
+/// since a re-wording moves no section. Empty when the template has no body in `templates`.
+let private plannedSections (templates: Map<string, JsonElement>) (n: JsonElement) : JsonElement list =
+    match str "template" n with
+    | None -> elements "sections" n
+    | Some reference ->
+        templates.TryFind reference
+        |> Option.map (elements "sections")
+        |> Option.defaultValue []
+
+/// §P4.96, as the id of each narrative whose template, in §P4.24's grammar, names another unit.
+let private templateForeignFaults (doc: JsonElement) : string list = [
+    for n in nodesOfKind "groundedNarrative" doc do
+        match str "template" n |> Option.bind templateParts, str "moduleId" n with
+        | Some(unit, _), Some own when unit <> own -> str "id" n |> Option.defaultValue "?"
+        | _ -> ()
+]
+
+/// §P4.97, as (fault, narrative id): a template of the narrative's own unit that the composed unit
+/// version does not publish, or a re-wording of a section it does not declare or under another heading.
+let private templateResolveFaults (templates: Map<string, JsonElement>) (doc: JsonElement) : (string * string) list = [
+    for n in nodesOfKind "groundedNarrative" doc do
+        let id = str "id" n |> Option.defaultValue "?"
+
+        match ownTemplate n with
+        | None -> ()
+        | Some reference ->
+            match templates.TryFind reference with
+            | None -> "unpublished", id
+            | Some body ->
+                let headings =
+                    elements "sections" body
+                    |> List.choose (fun s -> Option.map2 (fun i h -> i, h) (str "id" s) (str "heading" s))
+                    |> Map.ofList
+
+                for s in elements "sections" n do
+                    match str "id" s |> Option.bind headings.TryFind with
+                    | None -> "section-undeclared", id
+                    | Some heading when str "heading" s <> Some heading -> "heading-moved", id
+                    | Some _ -> ()
+]
+
+/// §P4.24 on the plan a narrative runs, as (fault, narrative id): without a template, its own non-empty
+/// prompt and at least one section; beside one, a reference in the grammar, a `sections` that is
+/// absent or non-empty with no id twice, and an expansion with a non-empty prompt and at least one
+/// section, none unnamed and none twice. A template §P4.96 or §P4.97 refuses expands to nothing here.
+let private narrativePlanFaults (templates: Map<string, JsonElement>) (doc: JsonElement) : (string * string) list = [
+    let twice (sections: JsonElement list) =
+        let ids = sections |> List.map (str "id" >> Option.defaultValue "")
+        List.distinct ids <> ids
+
+    for n in nodesOfKind "groundedNarrative" doc do
+        let id = str "id" n |> Option.defaultValue "?"
+        let given = elements "sections" n
+
+        match str "template" n with
+        | None ->
+            if str "prompt" n |> Option.forall ((=) "") then
+                "prompt", id
+
+            if given.IsEmpty then
+                "sections", id
+        | Some reference ->
+            if (templateParts reference).IsNone then
+                "template", id
+
+            if (prop "sections" n).IsSome && given.IsEmpty then
+                "sections-empty", id
+
+            if twice given then
+                "section-twice", id
+
+            match ownTemplate n |> Option.bind templates.TryFind with
+            | None -> ()
+            | Some body ->
+                if str "prompt" n |> Option.orElse (str "prompt" body) |> Option.forall ((=) "") then
+                    "expanded-prompt", id
+
+                let plan = plannedSections templates n
+
+                if
+                    plan.IsEmpty
+                    || twice plan
+                    || plan |> List.exists (str "id" >> Option.forall ((=) ""))
+                then
+                    "expanded-sections", id
+]
+
+/// The two template rules and §P4.24's template clauses, executed over every vector with `read`
+/// supplying each composition and its manifest entry the template bodies. A vector refused under a
+/// template rule must fail that rule and only it, a `narrative-malformed` vector fails neither
+/// template rule, every other vector passes all three, and the accepted vectors must carry both a
+/// narrative wholly its template's and one re-wording its template, so a vector accepted or refused
+/// for the wrong reason goes red.
+let narrativeTemplateFindings (p: Profile) (read: string -> JsonElement) : string list = [
+    let rules = [ "narrative-template-foreign-module"; "narrative-template-unresolved" ]
+    let mutable whole = false
+    let mutable reworded = false
+    let refused = Collections.Generic.HashSet<string>()
+
+    for e in vectorEntries p do
+        let id = str "id" e |> Option.defaultValue "?"
+        let doc = read (str "file" e |> Option.defaultValue "")
+
+        let templated =
+            nodesOfKind "groundedNarrative" doc
+            |> List.filter (prop "template" >> Option.isSome)
+
+        if not templated.IsEmpty && (vectorTemplates e).IsNone then
+            sprintf "%s: a narrative names a template and the vector states no templates" id
+
+        let templates = vectorTemplates e |> Option.defaultValue Map.empty
+        let foreign = templateForeignFaults doc
+        let unresolved = templateResolveFaults templates doc
+        let plan = narrativePlanFaults templates doc
+
+        let faults = [
+            "narrative-template-foreign-module", sprintf "%A" foreign, foreign.IsEmpty
+            "narrative-template-unresolved", sprintf "%A" unresolved, unresolved.IsEmpty
+            "narrative-malformed", sprintf "%A" plan, plan.IsEmpty
+        ]
+
+        match str "reject" e with
+        | Some rule when List.contains rule rules ->
+            refused.Add rule |> ignore
+
+            for r, detail, meets in faults do
+                if r = rule && meets then
+                    sprintf "%s: refused as %s, and it meets that rule" id rule
+                elif r <> rule && not meets then
+                    sprintf "%s: refused as %s, and it also fails %s: %s" id rule r detail
+        | Some "narrative-malformed" ->
+            if not plan.IsEmpty then
+                refused.Add "narrative-malformed" |> ignore
+
+            for r, detail, meets in faults do
+                if r <> "narrative-malformed" && not meets then
+                    sprintf "%s: refused as narrative-malformed, and it also fails %s: %s" id r detail
+        | _ ->
+            for r, detail, meets in faults do
+                if not meets then
+                    sprintf "%s: %s refuses it, and the vector does not say so: %s" id r detail
+
+            if str "kind" e = Some "round-trip" || str "kind" e = Some "accept" then
+                for n in templated do
+                    let prompt = (prop "prompt" n).IsSome
+                    let sections = (prop "sections" n).IsSome
+
+                    if not prompt && not sections then
+                        whole <- true
+
+                    if prompt && sections then
+                        reworded <- true
+
+    for rule in rules do
+        if not (refused.Contains rule) then
+            sprintf "no vector is refused as %s, so that rule went untested" rule
+
+    if not (refused.Contains "narrative-malformed") then
+        "no narrative-malformed vector fails §P4.24's template clauses, so they went untested"
+
+    if not whole then
+        "no accepted vector carries a narrative wholly its template's, so §P3.4's expansion went untested"
+
+    if not reworded then
+        "no accepted vector re-words a template's prompt and a section, so §P3.4's re-wording went untested"
+]
+
+// ── 3d. a subscription's digest ──────────────────────────────────────
 
 /// §P4.89, as (fault, subscription id). The fault names which way the digest fails the rule.
 let private digestShapeFaults (doc: JsonElement) : (string * string) list = [
@@ -976,8 +1168,9 @@ let private digestShapeFaults (doc: JsonElement) : (string * string) list = [
 ]
 
 /// §P4.90, as (subscription id, section): each section a digest names that the narrative its producer
-/// names does not declare. A subscription whose producer or narrative is undeclared is §P4.46's.
-let private digestSectionFaults (doc: JsonElement) : (string * string) list =
+/// names does not declare: its own sections, or its template's (§P3.4). A subscription whose producer
+/// or narrative is undeclared is §P4.46's.
+let private digestSectionFaults (templates: Map<string, JsonElement>) (doc: JsonElement) : (string * string) list =
     let narrativeOf =
         nodesOfKind "reportProducer" doc
         |> List.choose (fun n -> Option.map2 (fun id narrative -> id, narrative) (str "id" n) (str "narrative" n))
@@ -987,15 +1180,7 @@ let private digestSectionFaults (doc: JsonElement) : (string * string) list =
         nodesOfKind "groundedNarrative" doc
         |> List.choose (fun n ->
             str "id" n
-            |> Option.map (fun id ->
-                id,
-                [
-                    match prop "sections" n with
-                    | Some sections when sections.ValueKind = JsonValueKind.Array ->
-                        for s in sections.EnumerateArray() do
-                            yield! str "id" s |> Option.toList
-                    | _ -> ()
-                ]))
+            |> Option.map (fun id -> id, plannedSections templates n |> List.choose (str "id")))
         |> Map.ofList
 
     [
@@ -1024,7 +1209,9 @@ let digestFindings (p: Profile) (read: string -> JsonElement) : string list = [
         let id = str "id" e |> Option.defaultValue "?"
         let doc = read (str "file" e |> Option.defaultValue "")
         let shape = digestShapeFaults doc
-        let sections = digestSectionFaults doc
+
+        let sections =
+            digestSectionFaults (vectorTemplates e |> Option.defaultValue Map.empty) doc
 
         match str "reject" e with
         | Some "digest-malformed" ->
@@ -1067,7 +1254,7 @@ let digestFindings (p: Profile) (read: string -> JsonElement) : string list = [
         "no accepted vector carries a digest, so §P3.14's digest went untested"
 ]
 
-// ── 3d. a stored page ────────────────────────────────────────────────
+// ── 3e. a stored page ────────────────────────────────────────────────
 
 /// One segment of a stored page's id: a key the page store accepts.
 let private pageSegment (segment: string) =
@@ -1172,7 +1359,7 @@ let storedPageFindings (p: Profile) (read: string -> JsonElement) : string list 
         "no accepted vector stores a page, so §P3.20 went untested"
 ]
 
-// ── 3e. a knowledge collection ───────────────────────────────────────
+// ── 3f. a knowledge collection ───────────────────────────────────────
 
 /// §P4.31's NAME: non-empty, with no white space, control character, `,` or `:`.
 let private isName (s: string) =
@@ -1200,11 +1387,6 @@ let private stringArray (name: string) (n: JsonElement) : string list option =
                     ""
         ]
     | _ -> None
-
-let private elements (name: string) (n: JsonElement) : JsonElement list =
-    match prop name n with
-    | Some a when a.ValueKind = JsonValueKind.Array -> List.ofSeq (a.EnumerateArray())
-    | _ -> []
 
 /// The audience members each §P2.7 token takes.
 let private audienceMembers = [
@@ -1771,6 +1953,15 @@ let surfaceFindings (p: Profile) (surface: Surface) : string list = [
     | Some target -> yield! resolveTarget "groundedNarrative.triggers" target
     | None -> "groundedNarrative.triggers: the surface binding names no builder"
 
+    // A narrative's template: its re-wordings reduce to a builder that resolves.
+    match prop "groundedNarrative" b |> Option.bind (prop "template") with
+    | Some target ->
+        if (str "reducesTo" target |> Option.defaultValue "").Trim() = "" then
+            "groundedNarrative.template: the binding states nothing it reduces to"
+
+        yield! resolveTarget "groundedNarrative.template" target
+    | None -> "groundedNarrative.template: the surface binding names no builder"
+
     // Browser history and the Administration area: each token reduces to a case of the client's field, and every
     // case is a token or the absent member.
     for name in [ "browserHistory"; "adminArea" ] do
@@ -1888,6 +2079,11 @@ let tests =
             expectNone (principalFindings p (readVector p))
         }
 
+        test "a narrative's template is its own unit's, resolves, and expands to a well-formed narrative" {
+            let p = load ()
+            expectNone (narrativeTemplateFindings p (readVector p))
+        }
+
         test "a digest is well formed and names only sections its narrative declares" {
             let p = load ()
             expectNone (digestFindings p (readVector p))
@@ -1985,7 +2181,46 @@ let tests =
                     else
                         JsonDocument.Parse(source).RootElement)
 
+            // One vector's composition, edited as text, through the template rules.
+            let templateWith (vector: string) (from: string) (into: string) =
+                narrativeTemplateFindings p (fun file ->
+                    let source = (readVector p file).GetRawText()
+
+                    if file.EndsWith("/" + vector + ".json") then
+                        Expect.stringContains source from (sprintf "the plant must land in %s" vector)
+                        JsonDocument.Parse(source.Replace(from, into)).RootElement
+                    else
+                        JsonDocument.Parse(source).RootElement)
+
             let planted = [
+                // a template vector refused, or accepted, for the wrong reason.
+                "the accepted narrative naming another unit's template",
+                templateWith
+                    "grounded-narrative-template"
+                    "\"template\":\"trade/daily-brief\""
+                    "\"template\":\"finance/daily-brief\""
+                "the foreign-module vector naming its own unit",
+                templateWith
+                    "reject-narrative-template-foreign-module"
+                    "\"finance/daily-brief\""
+                    "\"trade/daily-brief\""
+                "the accepted narrative naming a template its unit does not publish",
+                templateWith "grounded-narrative-template" "\"trade/daily-brief\"" "\"trade/monthly-brief\""
+                "the unresolved vector naming a published template",
+                templateWith "reject-narrative-template-unresolved" "\"trade/monthly-brief\"" "\"trade/daily-brief\""
+                "a re-wording under another heading in the accepted vector",
+                templateWith "grounded-narrative-template" "\"heading\":\"Review\"" "\"heading\":\"The week\""
+                "a template reference outside the grammar",
+                templateWith "grounded-narrative-template" "\"trade/daily-brief\"" "\"trade/daily brief\""
+                "a narrative with neither a template nor a plan of its own",
+                templateWith "grounded-narrative-template" "\"template\":\"trade/daily-brief\"," ""
+                "the empty re-wording made whole",
+                templateWith
+                    "reject-narrative-template-malformed"
+                    "\"sections\":[]"
+                    "\"sections\":[{\"id\":\"review\",\"heading\":\"Review\",\"guidance\":\"Lead.\"}]"
+                "a template's re-wording bound to no builder",
+                surfaceFindings (withBinding (fun t -> t.Replace("\"reword\"", "\"plantedReword\""))) surface
                 // a knowledge-collection vector refused, or accepted, for the wrong reason.
                 "the accepted knowledge collections without the knowledge-base layer",
                 collectionWith "knowledge-collection" "\"layers\":[\"rag\",\"knowledgeBase\"]" "\"layers\":[\"rag\"]"

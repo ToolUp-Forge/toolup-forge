@@ -2,7 +2,7 @@
   "specification": "app-composition-wire",
   "coreVersion": 1,
   "profile": "server-app-host",
-  "profileVersion": "7.9",
+  "profileVersion": "7.10",
   "note": "The machine-readable rendering of composition-profile.md sections P2, P3 and P8. Normative; the composition-profile surface check in this repository compares the two renderings and fails when they disagree. Counts appear nowhere: this file is the enumeration.",
   "tokens": {
     "appRoot.base": {
@@ -255,12 +255,13 @@
       "members": [
         { "name": "displayName", "type": "string", "presence": "required" },
         { "name": "moduleId", "type": "string", "presence": "required" },
+        { "name": "template", "type": "string", "presence": "optional; absent when the narrative carries its own prompt and section plan" },
         { "name": "pageRoute", "type": "string", "presence": "optional" },
         { "name": "principal", "type": "string", "presence": "required" },
         { "name": "title", "type": "string", "presence": "required" },
-        { "name": "prompt", "type": "string", "presence": "required" },
+        { "name": "prompt", "type": "string", "presence": "required without template; optional beside it, a re-wording" },
         { "name": "dependsOnMetrics", "type": "array of string", "presence": "required; may be empty" },
-        { "name": "sections", "type": "array of section objects", "presence": "required" },
+        { "name": "sections", "type": "array of section objects", "presence": "required without template; optional beside it, re-wordings, never empty" },
         { "name": "allowsConjecture", "type": "boolean string", "presence": "optional; omitted when false" },
         { "name": "tags", "type": "array of string", "presence": "required; may be empty" },
         { "name": "surface", "type": "token", "presence": "required" },
@@ -561,6 +562,8 @@
     "stored-page-malformed",
     "knowledge-collection-without-layer",
     "knowledge-collection-malformed",
-    "knowledge-collection-upload-duplicate"
+    "knowledge-collection-upload-duplicate",
+    "narrative-template-foreign-module",
+    "narrative-template-unresolved"
   ]
 }
