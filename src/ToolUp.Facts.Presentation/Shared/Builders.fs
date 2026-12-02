@@ -10,7 +10,7 @@ open Fuaran.UI.Types
 open ToolUp.Platform.AI
 open ToolUp.Facts
 
-// ─── The builders (Phase 1129) ──────────────────────────────────────
+// ─── The builders ───────────────────────────────────────────────────
 //
 // From a presentation request and the gated series that answered it to a
 // Fuaran-UI node and the provenance that produced it. Pure: a builder never
@@ -24,6 +24,12 @@ open ToolUp.Facts
 // the day on the axis, a breakdown and a comparison leave the subject out, and
 // a table leaves the cell out. Each one is named, with its reason, beside the
 // block. A series the read refused is a callout naming the refusal.
+//
+// **A period that follows the reader's delivery is drawn anchored.** A
+// builder draws days, so such a request is anchored on the delivery the reader
+// chose (`PresentationRequest.atDelivery`) before it reaches one: the axis
+// shows the resolved days, and the gap rule above is unchanged. One that is
+// not anchored is refused as a malformed request, never drawn on a guessed day.
 //
 // **Every built node is validated before it leaves the builder.** A node the
 // Fuaran-UI pre-emit validator refuses — a chart field its rows do not ground,
@@ -743,6 +749,15 @@ module Presentation =
         : Result<Panel, PresentationDefect> =
         match PresentationRequest.validate request with
         | Error e -> Error(PresentationDefect.Request e)
+        | Ok request when PresentationRequest.followsDelivery request ->
+            Error(
+                PresentationDefect.Request(
+                    PresentationRequestError.InvalidField(
+                        "period",
+                        "it follows the reader's delivery and is not anchored on one; anchor it on the delivery the reader chose (PresentationRequest.atDelivery) before drawing"
+                    )
+                )
+            )
         | Ok request ->
             match checkAnswers request answers with
             | Error reason -> Error(PresentationDefect.AnswersMismatch reason)

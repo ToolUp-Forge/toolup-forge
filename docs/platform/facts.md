@@ -892,6 +892,37 @@ refuses anything else naming `compareTo`.
   offering is what the model is told, not what the vocabulary accepts: a stored request
   naming any offset in bounds is drawn either way.
 
+#### A period that follows the reader's delivery
+
+A period is fixed or relative. `{"day":"2026-10-03","rangeDays":28}` (`Ending`) is the 28
+days ending on that day, and `{"from":…,"to":…}` (`Between`) is that range; both are
+fixed, so a page that stores one reads those days on every visit. `{"anchor":"delivery",
+"rangeDays":28}` (`EndingAtDelivery`) is the 28 days ending on the delivery the reader
+chose, so a page stored once follows its reader. The range is at least one day, and
+defaults to one.
+
+- **Anchored before it is read.** A relative period names no day of its own.
+  `PresentationRequest.atDelivery` (and `PageRequest.atDelivery`) makes it the fixed
+  `Ending` on the chosen delivery's UTC day, and leaves a fixed period as it is. Until then
+  `toQueries` asks for no read and the builders refuse it as malformed, so no block is
+  drawn at a guessed day. Anchored, it draws exactly what the fixed period ending there
+  draws: the resolved days on the axis, the gap rule unchanged, the resolved range in the
+  provenance's `Period`.
+- **The resolver takes the reader's delivery.** `PageRequestResolver.atDelivery day
+  resolver` anchors every entry point (`Resolve`, `ResolvePresentation`, `ByKind`). The
+  resolution route reads an optional `"delivery":"yyyy-MM-dd"` beside `requests` in the
+  posted set (`PageRequestSet.toJsonAt` writes it; a set with none is written as it always
+  was), so a client page and a server-rendered report that chose one delivery answer the
+  same bytes. A relative request with no delivery chosen is refused under its key with the
+  cause `no-delivery` (`PageRefusal.NoDelivery`). The session cache keys on the anchored
+  request, so a moved delivery misses.
+- **The tools take it too.** `render_chart` and `render_table` accept the form and draw it
+  at their `delivery` argument, refusing it by name without one. The layout tools carry it
+  through `layout_set_request` (and `layout_add_block`, `layout_set_default`) into the
+  stored request, and resolve it for their check and preview at their own `delivery`
+  argument. A pipeline request reads fixed instants, so `layout_set_request` and
+  `layout_set_default` refuse a relative period for one by name.
+
 ### A series over a registered view: a chart and an answer draw one number (Phase 1349)
 
 A module's views (Phase 1348, `ServerModule.declareViews`) reach the assistant as one tool

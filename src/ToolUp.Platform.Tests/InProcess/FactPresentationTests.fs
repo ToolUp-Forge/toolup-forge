@@ -3,7 +3,7 @@
 
 module ToolUp.Platform.Tests.InProcess.FactPresentationTests
 
-// ─── Phase 1129 — fact presentation builders ─────────────────────────
+// ─── Fact presentation builders ──────────────────────────────────────
 //
 // From a presentation request and a gated fact series to a Fuaran-UI node and
 // its provenance. The claims, each held to fixture facts under .NET:
@@ -21,6 +21,9 @@ module ToolUp.Platform.Tests.InProcess.FactPresentationTests
 //      validator probe is not vacuous: it refuses an ungrounded chart field.
 //   6. The provenance names the request, the read's fact ids and its
 //      withheld counts by policy, with the request kind as `Kind`.
+//   7. A period that follows the reader's delivery has one canonical text,
+//      reads nothing until it is anchored on a delivery, and anchored draws
+//      exactly what the fixed period ending on that delivery draws.
 
 open System
 open Expecto
@@ -708,6 +711,118 @@ let private offsetTests =
         }
     ]
 
+/// The three days ending on the reader's delivery, not yet anchored.
+let private following (kind: PresentationKind) : PresentationRequest = {
+    request kind [ "revenue" ] 3 with
+        Period = PresentationPeriod.EndingAtDelivery 3
+}
+
+let private relativeTests =
+    testList "a period that follows the reader's delivery" [
+        test "it has one canonical text, round-trips, and every fixed period's text is unchanged" {
+            let json = PresentationRequest.toJson (following PresentationKind.Trend)
+
+            Expect.equal
+                json
+                """{"kind":"trend","tableId":"trade.site","metrics":["revenue"],"period":{"anchor":"delivery","rangeDays":3}}"""
+                "the golden text"
+
+            Expect.equal (PresentationRequest.ofJson json) (Ok(following PresentationKind.Trend)) "round-trips"
+
+            Expect.equal
+                (PresentationRequest.toJson (request PresentationKind.Trend [ "revenue" ] 3))
+                """{"kind":"trend","tableId":"trade.site","metrics":["revenue"],"period":{"day":"2026-10-03","rangeDays":3}}"""
+                "a fixed Ending is written as it always was"
+
+            let withPeriod (period: string) =
+                "{\"kind\":\"trend\",\"tableId\":\"t\",\"metrics\":[\"a\"],\"period\":"
+                + period
+                + "}"
+                |> PresentationRequest.ofJson
+                |> Result.map _.Period
+
+            Expect.equal
+                (withPeriod """{"anchor":"delivery"}""")
+                (Ok(PresentationPeriod.EndingAtDelivery 1))
+                "the range defaults to one day"
+
+            Expect.equal
+                (withPeriod """{"day":"2026-10-03","rangeDays":28}""")
+                (Ok(PresentationPeriod.Ending(day 3, 28)))
+                "a stored Ending is fixed, as it says"
+
+            for bad, field in
+                [
+                    """{"anchor":"delivery","day":"2026-10-03"}""", "period"
+                    """{"anchor":"delivery","from":"2026-10-01","to":"2026-10-03"}""", "period"
+                    """{"anchor":"today","rangeDays":3}""", "period.anchor"
+                    """{"anchor":"delivery","rangeDays":"28"}""", "period.rangeDays"
+                ] do
+                match withPeriod bad with
+                | Error(PresentationRequestError.InvalidField(f, _)) when f = field -> ()
+                | other -> failtestf "%s should be refused naming '%s', got %A" bad field other
+
+            match withPeriod """{"anchor":"delivery","rangeDays":0}""" with
+            | Error(PresentationRequestError.InvalidField("period", reason)) ->
+                Expect.stringContains reason "at least 1" "a range of at least one day"
+            | other -> failtestf "a zero range is refused, got %A" other
+        }
+
+        test "anchoring makes it the fixed period ending on the delivery; a fixed period keeps its days" {
+            let delivery = DateTime(2026, 10, 3, 17, 30, 0, DateTimeKind.Utc)
+
+            Expect.equal
+                (PresentationRequest.atDelivery delivery (following PresentationKind.Trend))
+                (request PresentationKind.Trend [ "revenue" ] 3)
+                "the delivery's UTC day ends the range"
+
+            let fixedEnding = request PresentationKind.Trend [ "revenue" ] 2
+
+            let between = {
+                fixedEnding with
+                    Period = PresentationPeriod.Between(day 1, day 3)
+            }
+
+            Expect.equal (PresentationRequest.atDelivery delivery fixedEnding) fixedEnding "an Ending stays on its day"
+            Expect.equal (PresentationRequest.atDelivery delivery between) between "a range stays as it is"
+            Expect.isTrue (PresentationRequest.followsDelivery (following PresentationKind.Trend)) "it follows"
+            Expect.isFalse (PresentationRequest.followsDelivery fixedEnding) "a fixed one does not"
+        }
+
+        test "unanchored it reads nothing and is never drawn; anchored it draws the resolved days" {
+            let relative = following PresentationKind.Trend
+
+            Expect.isEmpty (PresentationRequest.toQueries 2000 relative) "no read at a guessed day"
+
+            Expect.isEmpty
+                (PresentationRequest.toQueries 2000 {
+                    following PresentationKind.Comparison with
+                        CompareTo = Some(PresentationCompareTo.DaysBefore 7)
+                })
+                "nor a comparison day"
+
+            Expect.equal (PresentationRequest.periodText relative) "P3D/delivery" "its canonical period"
+
+            match Presentation.build<unit> relative [ SeriesAnswer.Answered revenue ] with
+            | Error(PresentationDefect.Request(PresentationRequestError.InvalidField("period", reason))) ->
+                Expect.stringContains reason "delivery" "named as unanchored"
+            | other -> failtestf "an unanchored period is refused, got %A" other
+
+            let anchored = PresentationRequest.atDelivery (day 3) relative
+            let fixedOne = request PresentationKind.Trend [ "revenue" ] 3
+            let drawn = built anchored [ SeriesAnswer.Answered revenue ]
+            let expected = built fixedOne [ SeriesAnswer.Answered revenue ]
+
+            Expect.equal
+                (Fuaran.UI.Generated.encodeNode drawn.Node)
+                (Fuaran.UI.Generated.encodeNode expected.Node)
+                "the same node as the fixed request"
+
+            Expect.equal drawn.Notes expected.Notes "the same gap, named the same way"
+            Expect.equal drawn.Provenance.Period "2026-10-01/2026-10-04" "the resolved days are recorded"
+        }
+    ]
+
 [<Tests>]
 let tests =
     testList "Phase 1129 — fact presentation builders" [
@@ -716,4 +831,5 @@ let tests =
         validationTests
         provenanceTests
         offsetTests
+        relativeTests
     ]
