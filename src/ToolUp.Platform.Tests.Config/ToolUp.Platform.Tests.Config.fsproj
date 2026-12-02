@@ -49,6 +49,7 @@
         <Compile Include="..\ToolUp.Platform.Tests\InProcess\RateLimitModeValidatorTests.fs" Link="InProcess\RateLimitModeValidatorTests.fs" />
         <Compile Include="..\ToolUp.Platform.Tests\InProcess\RateLimitConfigValidatorTests.fs" Link="InProcess\RateLimitConfigValidatorTests.fs" />
         <Compile Include="..\ToolUp.Platform.Tests\InProcess\ConfigBoundsValidatorTests.fs" Link="InProcess\ConfigBoundsValidatorTests.fs" />
+        <Compile Include="..\ToolUp.Platform.Tests\InProcess\ConfigPlaceholderValidatorTests.fs" Link="InProcess\ConfigPlaceholderValidatorTests.fs" />
         <Compile Include="..\ToolUp.Platform.Tests\InProcess\LocalSecretFilePermissionsValidatorTests.fs" Link="InProcess\LocalSecretFilePermissionsValidatorTests.fs" />
         <Compile Include="..\ToolUp.Platform.Tests\InProcess\IdentitySanitiserTests.fs" Link="InProcess\IdentitySanitiserTests.fs" />
         <Compile Include="..\ToolUp.Platform.Tests\InProcess\I18nInfrastructureTests.fs" Link="InProcess\I18nInfrastructureTests.fs" />
