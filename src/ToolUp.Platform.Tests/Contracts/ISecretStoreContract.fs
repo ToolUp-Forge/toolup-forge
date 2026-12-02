@@ -3,7 +3,6 @@ module ToolUp.Platform.Tests.Contracts.ISecretStoreContract
 open System
 open Expecto
 open ToolUp.Platform.Secrets
-open ToolUp.Platform.Testing
 
 /// Contract test list for any writable `ISecretStore` implementation.
 /// Factory produces a fresh, empty store per test. Tests use GUID-
@@ -131,13 +130,11 @@ let tests (name: string) (factory: unit -> ISecretStore) =
     ]
 
 /// Contract for a file-backed store constructed over a single explicit file
-/// path. `factoryAt` receives that path and returns a store using it as its
+/// path. `freshPath` names a file in a directory the caller owns, one per
+/// call; `factoryAt` receives that path and returns a store using it as its
 /// override. Every write that answers Ok must be readable back, at the
 /// platform scope and at a per-scope identifier alike.
-let pathOverrideTests (name: string) (factoryAt: string -> ISecretStore) =
-    let freshPath () =
-        (TempDir.forRun "secret-override").File "secrets.json"
-
+let pathOverrideTests (name: string) (freshPath: unit -> string) (factoryAt: string -> ISecretStore) =
     testList $"{name} — ISecretStore path-override contract" [
         testCaseAsync "SetSecret then GetSecret at a non-platform scope under a path override"
         <| async {
