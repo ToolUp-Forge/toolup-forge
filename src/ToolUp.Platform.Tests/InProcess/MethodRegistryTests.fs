@@ -1187,16 +1187,19 @@ let private sampleView: RegisteredView = {
 }
 
 /// The hash a generated tool definition cites its card by.
-let private citedHash (card: Card) : string =
-    match ToolDefinition.generate card with
+let private hashCitedBy (what: string) (toolDefinition: Result<JVal, 'e>) : string =
+    match toolDefinition with
     | Ok(JObj members) ->
         match members |> List.tryFind (fun (k, _) -> k = "card") with
         | Some(_, JObj reference) ->
             match reference |> List.tryFind (fun (k, _) -> k = "hash") with
             | Some(_, JStr hash) -> hash
-            | other -> failtestf "the card reference carries no hash: %A" other
-        | other -> failtestf "the tool definition cites no card: %A" other
-    | other -> failtestf "the tool definition did not generate: %A" other
+            | other -> failtestf "%s: the card reference carries no hash: %A" what other
+        | other -> failtestf "%s cites no card: %A" what other
+    | other -> failtestf "%s did not read: %A" what other
+
+let private citedHash (card: Card) : string =
+    hashCitedBy "the tool definition" (ToolDefinition.generate card)
 
 let private specificationTests =
     testList "the card is the specification's" [
@@ -1262,15 +1265,7 @@ let private corpusText (dir: string) =
 /// The hash the corpus's own generated tool definition cites its card by:
 /// the citation a deployment copies, read without the package's hash.
 let private corpusHash (dir: string) : string =
-    match Wire.read (IO.File.ReadAllText(corpusPath dir "tool.json")) with
-    | Ok(JObj members) ->
-        match members |> List.tryFind (fun (k, _) -> k = "card") with
-        | Some(_, JObj reference) ->
-            match reference |> List.tryFind (fun (k, _) -> k = "hash") with
-            | Some(_, JStr hash) -> hash
-            | other -> failtestf "%s/tool.json cites no hash: %A" dir other
-        | other -> failtestf "%s/tool.json cites no card: %A" dir other
-    | other -> failtestf "%s/tool.json does not read: %A" dir other
+    hashCitedBy $"%s{dir}/tool.json" (Wire.read (IO.File.ReadAllText(corpusPath dir "tool.json")))
 
 /// Binds a card to an evaluator implementing its definition that evaluates
 /// nothing: what is pinned here is the intake, not the method.
