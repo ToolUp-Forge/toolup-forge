@@ -322,7 +322,8 @@
       "member": "timeZone"
     }
   },
-  "unregisteredSettings": {    "reason": "The setting key space is open (§P2.5): forge composes these modes and the profile gives none of them a meaning, so a composition may carry any of them and is never refused for it. Registering one is a profile change (§P7).",
+  "unregisteredSettings": {
+    "reason": "The setting key space is open (§P2.5): forge composes these modes and the profile gives none of them a meaning, so a composition may carry any of them and is never refused for it. Registering one is a profile change (§P7).",
     "keys": [
       "AdAnalytics", "AssetStore", "AuditFailurePolicy", "AuthCookieIssuance", "ColumnMapping", "ComputeBudget",
       "ConsentAudit", "ConsentStateStore", "DataMigrations", "Datasets", "DeployPlane", "DeploymentReadiness",
