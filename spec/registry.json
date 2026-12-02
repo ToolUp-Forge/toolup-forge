@@ -2,7 +2,7 @@
   "specification": "app-composition-wire",
   "coreVersion": 1,
   "profile": "server-app-host",
-  "profileVersion": "7.14",
+  "profileVersion": "7.15",
   "note": "The machine-readable rendering of composition-profile.md sections P2, P3 and P8. Normative; the composition-profile surface check in this repository compares the two renderings and fails when they disagree. Counts appear nowhere: this file is the enumeration.",
   "tokens": {
     "appRoot.base": {
@@ -214,6 +214,10 @@
     "datasetModel.views.parameters.type": {
       "closure": "closed",
       "tokens": ["string", "integer", "decimal", "boolean"]
+    },
+    "answerGate.mode": {
+      "closure": "closed",
+      "tokens": ["off", "annotate", "strict"]
     }
   },
   "nodeKinds": {
@@ -409,6 +413,12 @@
         { "name": "publishingScope", "type": "string", "presence": "required when audience is publication; absent otherwise" }
       ],
       "leaf": true
+    },
+    "answerGate": {
+      "members": [
+        { "name": "mode", "type": "profile token", "presence": "required" }
+      ],
+      "leaf": true
     }
   },
   "containment": {
@@ -433,6 +443,7 @@
       "datasetModel",
       "storedPage",
       "knowledgeCollection",
+      "answerGate",
       "extensionRef"
     ],
     "serverConfig": ["companionSelection", "connectorRef", "configKnob"],
@@ -451,7 +462,7 @@
     "servePrefix": "_declared",
     "inlineForms": { ".css": "style", ".js": "script" }
   },
-  "atMostOne": ["serverConfig", "clientShell", "portAllocation", "factBrowse", "theme", "uiControl"],
+  "atMostOne": ["serverConfig", "clientShell", "portAllocation", "factBrowse", "theme", "uiControl", "answerGate"],
   "clientBearingBases": ["serverApp"],
   "undeclaredSurfaceKind": "view",
   "facets": {
@@ -570,6 +581,8 @@
     "narrative-template-foreign-module",
     "narrative-template-unresolved",
     "narrative-knowledge-undeclared",
-    "narrative-knowledge-forbidden"
+    "narrative-knowledge-forbidden",
+    "answer-gate-without-ai",
+    "answer-gate-without-tier"
   ]
 }
