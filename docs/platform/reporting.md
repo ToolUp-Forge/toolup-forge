@@ -349,6 +349,28 @@ A zone the host does not know as an IANA zone is refused when the subscription i
 Changing the zone moves the subscription's job exactly as changing its cadence does: the old job is cancelled and
 one on the new schedule takes its place.
 
+**An audience instead of a list.** A subscription names its recipients (`RecipientUserIds`) or an **audience**
+(`Audience = Some { Role = "board"; OperationalRecipientUserIds = [ "u-ops" ] }`). It never names both, and never
+neither. The audience is the readers holding a role, read again at every send: the members of the directory groups
+mapped to the role, through the composed `IAudienceDirectory`, together with the role's reader grants in the
+subscription's scope. A reader removed from the group stops receiving the report on the next tick, and one added starts
+receiving it, with no edit to the subscription. `SubscriptionAudiences.ofGroupAliases` builds the reader from the
+sign-in's own `ClaimMapping.GroupAliases`, so the role a page admits and the groups a report goes to come from one map.
+The same value goes on `ReportSubscriptionJobDeps.Audiences` and `ReportSubscriptionApiDeps.Audiences`, and composition
+refuses two different ones.
+
+The send fails closed:
+
+- **A directory that cannot be read** sends nothing, and the run is retried. A list read earlier is never used in its
+  place.
+- **A role with no member with an address** sends nothing, and the run is skipped with a warning naming the audience.
+- **A role nothing can read** is refused at create, at update and at a standing subscription's start, as
+  `UnknownAudience`. This covers a blank role, no directory composed, and a role mapped to no group.
+
+The addresses the directory returns are lent to the address book for that send only and stored nowhere. The run row
+and its audit record carry the audience and the number reached. A failure notice goes to the operational recipients,
+never to the audience; with none, the failure is on the job and the audit trail only.
+
 **Nothing new, nothing sent.** A producer may report the **edition** of what it resolved
 (`ReportProducerRun.edition`): a value that is the same whenever the content is the same. The job records
 each delivered run's edition in the artefact's metadata, and a run whose edition is the one the
