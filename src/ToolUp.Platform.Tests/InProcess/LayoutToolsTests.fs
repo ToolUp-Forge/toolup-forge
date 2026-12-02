@@ -676,6 +676,40 @@ let private gateTests =
 
 let private editTests =
     testList "the other edits" [
+        test "layout_set_request carries a period that follows the reader's delivery into the saved request" {
+            let r = seeded ()
+
+            let unanchored =
+                call
+                    r
+                    "owner"
+                    LayoutTool.SetRequest
+                    (pageArgs """ "key":"revenue-30d","period":{"anchor":"delivery","rangeDays":2} """)
+
+            Expect.isEmpty unanchored.Parts "with no delivery chosen, the changed request cannot be checked"
+            Expect.stringContains unanchored.Text "no delivery was chosen" "and the refusal says why"
+
+            let answer =
+                call
+                    r
+                    "owner"
+                    LayoutTool.SetRequest
+                    (pageArgs
+                        """ "key":"revenue-30d","period":{"anchor":"delivery","rangeDays":2},"delivery":"2026-10-02" """)
+
+            expectProposed answer
+            let saved = save r "owner" (proposalOf answer) "team"
+            Expect.stringContains saved.Text "Saved proposal" saved.Text
+
+            let after = folded r "owner"
+            let key = chartOf after.Tree "revenue-chart" |> keyOf
+
+            match (requestsOf after).TryFind key with
+            | Some(PageRequest.Presentation(request, _)) ->
+                Expect.equal request.Period (PresentationPeriod.EndingAtDelivery 2) "it follows the reader, as stored"
+            | other -> failtestf "expected the changed request, got %A" other
+        }
+
         test "move, add a section, set the page's standing range and remove each propose and save" {
             let r = seeded ()
 

@@ -3,7 +3,7 @@
   "formatVersion": 1,
   "profile": "server-app-host",
   "profileKind": "vocabulary",
-  "profileVersion": "7.14",
+  "profileVersion": "7.15",
   "registry": "../registry.json",
   "conformanceFamilies": [
     "document",
@@ -2818,6 +2818,52 @@
       "reject": "narrative-malformed",
       "detect": "profile",
       "description": "Two narratives outside section P4.24's grammar for knowledgeReads: daily-insights reads nothing, the absent member spelled a second way, and weekly-review names policies twice."
+    },
+    {
+      "id": "profile-server-app-host/answer-gate",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "round-trip",
+      "file": "profile-server-app-host/answer-gate.json",
+      "sha256": "0ed9c87c8f72c3d57219386585daca5143b33483e0c0092f242d2338ef4ea244",
+      "description": "An answer gate in the strict mode (7.15, section P3.22) over the ai layer, which composes the assistant whose answers it checks, so section P4.101 is met, and over the fact tier the FactStore setting composes, so section P4.102 is. Synthetic: no application's composition is copied. An emitter that drops the node's empty children, writes the mode in another case or writes it as a boolean fails it."
+    },
+    {
+      "id": "profile-server-app-host/reject-answer-gate-unknown-mode",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-answer-gate-unknown-mode.json",
+      "sha256": "0e8d47ae3fa74fc05ec1338e4b716be9bbdc10fbd9ec8a2fa9b606a0e217ffe4",
+      "reject": "token-unregistered",
+      "detect": "profile",
+      "description": "The answer-gate round-trip vector with the mode enforce, outside section P2.28's closed vocabulary of off, annotate and strict. The ai layer and the fact tier are composed, so the vector exhibits this class and neither of section P4.101's and section P4.102's."
+    },
+    {
+      "id": "profile-server-app-host/reject-answer-gate-without-ai",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-answer-gate-without-ai.json",
+      "sha256": "54f111243351134453a316afde95bd2bbb80fe248361ea25461e45dd3f71f493",
+      "reject": "answer-gate-without-ai",
+      "detect": "profile",
+      "description": "A strict answer gate in a composition whose layers carry neither ai nor rag (section P4.101): there is no assistant whose answers it could check. The fact tier is composed and the mode is registered, so the vector exhibits this class and no other."
+    },
+    {
+      "id": "profile-server-app-host/reject-answer-gate-without-tier",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-answer-gate-without-tier.json",
+      "sha256": "e95e22145e8f36138414dddfe62f04c348384c29aceb79689fac77a6429b6b91",
+      "reject": "answer-gate-without-tier",
+      "detect": "profile",
+      "description": "An annotating answer gate over the ai layer in a composition whose FactStore setting composes no fact tier (section P4.102): no figure an answer states could be matched to a fact, so the mode would check nothing. The same gate in the off mode stands here."
     }
   ]
 }

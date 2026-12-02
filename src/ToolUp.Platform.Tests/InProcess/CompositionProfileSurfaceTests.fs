@@ -34,8 +34,9 @@ open ToolUp.Platform.Compose
 //      admit, or refuse, a setting value, and the content a vector
 //      declares against the files it carries under its contentRoot, and
 //      a principal's user, a narrative's template, a subscription's
-//      digest, a stored page and a knowledge collection against the rules
-//      (and the environment, and the templates) that refuse them;
+//      digest, a stored page, a knowledge collection and an answer gate
+//      against the rules (and the environment, and the templates) that
+//      refuse them;
 //   4. §P8's facet declaration against the core's facet-family vectors for
 //      this profile, pinned by digest in `spec/fixtures/core/`;
 //   5. base-token ownership: the registry's root bases are distinct, and a
@@ -270,6 +271,7 @@ let private tokenSections = [
     "§P2.27 `knowledgeCollection.sources.kind`", "knowledgeCollection.sources.kind"
     "§P2.24 `datasetModel.measures.aggregate`", "datasetModel.measures.aggregate"
     "§P2.25 `datasetModel.views.parameters.type`", "datasetModel.views.parameters.type"
+    "§P2.28 `answerGate.mode`", "answerGate.mode"
     "§P2.8.1 A column's `shape`", "moduleRef.factTables.definition.columns.shape"
     "§P2.8.2 A definition's `historyMode`", "moduleRef.factTables.definition.historyMode"
     "§P2.8.3 A disclosure's `class`", "moduleRef.factTables.definition.disclosure.class"
@@ -1298,13 +1300,14 @@ let private storedPageShapeFaults (doc: JsonElement) : (string * string) list = 
             "page-twice", pageId
 ]
 
+/// Whether the composition's `FactStore` setting composes the fact tier (§P2.5).
+let private factTierComposed (doc: JsonElement) : bool =
+    nodesOfKind "configKnob" doc
+    |> List.exists (fun k -> str "key" k = Some "FactStore" && str "value" k = Some "EnabledFactStore")
+
 /// §P4.91, as the id of each stored page a composition with no fact tier carries.
 let private storedPageTierFaults (doc: JsonElement) : string list =
-    let factTier =
-        nodesOfKind "configKnob" doc
-        |> List.exists (fun k -> str "key" k = Some "FactStore" && str "value" k = Some "EnabledFactStore")
-
-    if factTier then
+    if factTierComposed doc then
         []
     else
         nodesOfKind "storedPage" doc |> List.map (str "id" >> Option.defaultValue "?")
@@ -1935,6 +1938,105 @@ let narrativeAddressFindings (p: Profile) (read: string -> JsonElement) : string
         "no accepted narrative is published under an address beside no page, so §P3.4's address went untested"
 ]
 
+// ── 3i. an answer gate ───────────────────────────────────────────────
+
+/// Whether the composition's layers carry model inference: `ai`, or `rag`, which subsumes it (§P4.2).
+let private modelInferenceComposed (doc: JsonElement) : bool =
+    stringArray "layers" doc
+    |> Option.exists (List.exists (fun layer -> layer = "ai" || layer = "rag"))
+
+/// Whether a gate's mode is a registered one that verifies: every registered mode but `off` (§P2.28).
+let private verifies (modes: string list) (gate: JsonElement) =
+    str "mode" gate
+    |> Option.exists (fun mode -> mode <> "off" && List.contains mode modes)
+
+/// §P2.28, as the id of each answer gate whose mode is outside the registry's vocabulary. A gate with no
+/// mode, or one that is not a string, is the core's to refuse, so it is not judged here.
+let private answerGateModeFaults (modes: string list) (doc: JsonElement) : string list = [
+    for n in nodesOfKind "answerGate" doc do
+        match str "mode" n with
+        | Some mode when not (List.contains mode modes) -> str "id" n |> Option.defaultValue "?"
+        | _ -> ()
+]
+
+/// §P4.101, as the id of each answer gate a composition with no model-inference layer carries.
+let private answerGateAiFaults (doc: JsonElement) : string list =
+    if modelInferenceComposed doc then
+        []
+    else
+        nodesOfKind "answerGate" doc |> List.map (str "id" >> Option.defaultValue "?")
+
+/// §P4.102, as the id of each gate that verifies in a composition with no fact tier. A gate §P4.101
+/// refuses is not judged here.
+let private answerGateTierFaults (modes: string list) (doc: JsonElement) : string list =
+    if factTierComposed doc || not (modelInferenceComposed doc) then
+        []
+    else
+        nodesOfKind "answerGate" doc
+        |> List.filter (verifies modes)
+        |> List.map (str "id" >> Option.defaultValue "?")
+
+/// The answer gate's mode vocabulary and its two rules, executed over every vector with `read` supplying
+/// each composition. A vector refused under one of them must fail it and neither other, every other vector
+/// must pass all three, an accepted vector must carry a gate that verifies, and the registry must list each
+/// class, so a vector accepted or refused for the wrong reason goes red.
+let answerGateFindings (p: Profile) (read: string -> JsonElement) : string list = [
+    let modes = tokensOf p "answerGate.mode" |> Option.bind (prop "tokens") |> strings
+    let rules = [ "answer-gate-without-ai"; "answer-gate-without-tier" ]
+    let mutable verifying = 0
+    let refused = Collections.Generic.HashSet<string>()
+
+    if modes.IsEmpty then
+        "the registry declares no answerGate.mode vocabulary"
+
+    for e in vectorEntries p do
+        let id = str "id" e |> Option.defaultValue "?"
+        let doc = read (str "file" e |> Option.defaultValue "")
+        let gates = nodesOfKind "answerGate" doc
+
+        let failed =
+            [
+                "token-unregistered", answerGateModeFaults modes doc
+                "answer-gate-without-ai", answerGateAiFaults doc
+                "answer-gate-without-tier", answerGateTierFaults modes doc
+            ]
+            |> List.filter (snd >> List.isEmpty >> not)
+            |> List.map fst
+
+        match str "reject" e with
+        | Some rule when List.contains rule rules || rule = "token-unregistered" && not gates.IsEmpty ->
+            refused.Add rule |> ignore
+
+            if gates.IsEmpty then
+                sprintf "%s: refused as %s, and it carries no answer gate" id rule
+            elif not (List.contains rule failed) then
+                sprintf "%s: refused as %s, and its answer gate meets that rule" id rule
+
+            for other in failed |> List.filter ((<>) rule) do
+                sprintf "%s: refused as %s, and its answer gate also fails %s" id rule other
+        | _ ->
+            for rule in failed do
+                sprintf "%s: its answer gate is refused as %s, and the vector does not say so" id rule
+
+            let accepted = str "kind" e = Some "round-trip" || str "kind" e = Some "accept"
+
+            if accepted && gates |> List.exists (verifies modes) then
+                verifying <- verifying + 1
+
+    let registered = strings (prop "refusalClasses" p.Registry)
+
+    for rule in "token-unregistered" :: rules do
+        if not (refused.Contains rule) then
+            sprintf "no answer-gate vector is refused as %s, so that rule went untested" rule
+
+    for rule in rules do
+        if not (List.contains rule registered) then
+            sprintf "the registry does not list %s, which the document refuses an answer gate under" rule
+
+    if verifying = 0 then
+        "no accepted vector carries an answer gate that verifies, so §P3.22 went untested"
+]
+
 let private readVector (p: Profile) (file: string) =
     readJson (Path.Combine(p.Dir, "fixtures", file))
 
@@ -2116,13 +2218,16 @@ let private casesOf (field: string) (t: Type) : string list =
 
 let private clrName (t: Type) = t.FullName.Replace('+', '.')
 
+/// The type a binding names, or the module F# compiles beside it under the same name; the type itself
+/// wins, so a union with a companion module resolves to the union.
 let private resolveType (assembly: string) (typeName: string) : Result<Type, string> =
     try
-        let asm = Assembly.Load(AssemblyName assembly)
+        let types = Assembly.Load(AssemblyName assembly).GetTypes()
 
         match
-            asm.GetTypes()
-            |> Array.tryFind (fun t -> clrName t = typeName || clrName t = typeName + "Module")
+            types
+            |> Array.tryFind (fun t -> clrName t = typeName)
+            |> Option.orElse (types |> Array.tryFind (fun t -> clrName t = typeName + "Module"))
         with
         | Some t -> Ok t
         | None -> Error(sprintf "%s has no type %s" assembly typeName)
@@ -2161,6 +2266,41 @@ let private companionInterfaces =
          |> List.filter (fun t -> t.IsInterface && t.IsPublic || t.IsInterface && t.IsNestedPublic)
          |> List.map _.Name
          |> Set.ofList)
+
+/// Each compose step a node kind's binding names is one the kind's §P3 section (`### <section> `<kind>``)
+/// states it reduces to, and a step that says which profile version brought it names one no later than
+/// the registry's.
+let private composeStepFindings (p: Profile) (kind: string) (section: string) (steps: JsonElement option) = [
+    let text =
+        sectionOf p.Document (sprintf "### %s `%s`" section kind)
+        |> Option.defaultValue ""
+
+    let registryVersion =
+        str "profileVersion" p.Registry
+        |> Option.map System.Version.Parse
+        |> Option.defaultValue (System.Version())
+
+    match steps with
+    | Some steps when steps.ValueKind = JsonValueKind.Array ->
+        for step in steps.EnumerateArray() do
+            let typeName = str "type" step |> Option.defaultValue "?"
+            let shortName = typeName.Substring(typeName.LastIndexOf '.' + 1)
+            let name = sprintf "%s.%s" shortName (str "member" step |> Option.defaultValue "?")
+
+            if not (text.Contains(sprintf "`%s`" name, StringComparison.Ordinal)) then
+                sprintf "%s compose step %s: %s does not name it among what the kind reduces to" kind name section
+
+            match str "since" step with
+            | None -> ()
+            | Some since ->
+                let m = Regex.Match(since, @"^profile (\d+\.\d+);")
+
+                if not m.Success then
+                    sprintf "%s compose step %s: since names no profile version: %s" kind name since
+                elif System.Version.Parse m.Groups[1].Value > registryVersion then
+                    sprintf "%s compose step %s: since names a profile version past the registry's" kind name
+    | _ -> ()
+]
 
 let surfaceFindings (p: Profile) (surface: Surface) : string list = [
     let b = p.Binding
@@ -2424,36 +2564,7 @@ let surfaceFindings (p: Profile) (surface: Surface) : string list = [
                 yield! resolveTarget (sprintf "storedPage %s step" key) step
         | _ -> sprintf "storedPage: the surface binding names no %s step" key
 
-    // Each compose step the binding names is the one §P3.20 states the kind reduces to, and a step that
-    // says which profile version brought it names one no later than the registry's.
-    let pageSection =
-        sectionOf p.Document "### §P3.20 `storedPage`" |> Option.defaultValue ""
-
-    let registryVersion =
-        str "profileVersion" p.Registry
-        |> Option.map System.Version.Parse
-        |> Option.defaultValue (System.Version())
-
-    match page |> Option.bind (prop "compose") with
-    | Some steps when steps.ValueKind = JsonValueKind.Array ->
-        for step in steps.EnumerateArray() do
-            let typeName = str "type" step |> Option.defaultValue "?"
-            let shortName = typeName.Substring(typeName.LastIndexOf '.' + 1)
-            let name = sprintf "%s.%s" shortName (str "member" step |> Option.defaultValue "?")
-
-            if not (pageSection.Contains(sprintf "`%s`" name, StringComparison.Ordinal)) then
-                sprintf "storedPage compose step %s: §P3.20 does not name it among what the kind reduces to" name
-
-            match str "since" step with
-            | None -> ()
-            | Some since ->
-                let m = Regex.Match(since, @"^profile (\d+\.\d+);")
-
-                if not m.Success then
-                    sprintf "storedPage compose step %s: since names no profile version: %s" name since
-                elif System.Version.Parse m.Groups[1].Value > registryVersion then
-                    sprintf "storedPage compose step %s: since names a profile version past the registry's" name
-    | _ -> ()
+    yield! composeStepFindings p "storedPage" "§P3.20" (page |> Option.bind (prop "compose"))
 
     // A knowledge collection: every registered member is bound to a target that resolves, and so is
     // every compose and retrieval step.
@@ -2483,6 +2594,91 @@ let surfaceFindings (p: Profile) (surface: Surface) : string list = [
             for step in steps.EnumerateArray() do
                 yield! resolveTarget (sprintf "knowledgeCollection %s step" key) step
         | _ -> sprintf "knowledgeCollection: the surface binding names no %s step" key
+
+    // The answer gate: each mode token reduces to a case of the union the compose step takes, every case
+    // is a token or the case a composition with no gate means, which is off's, and the step resolves,
+    // is one §P3.22 names, and takes that union.
+    let gate = prop "answerGate" b
+
+    yield!
+        both
+            "answerGate members"
+            ("the registry",
+             p.Registry
+             |> prop "nodeKinds"
+             |> Option.bind (prop "answerGate")
+             |> Option.bind (prop "members")
+             |> memberNames)
+            ("the surface binding", gate |> Option.bind (prop "members") |> members |> List.map fst)
+
+    let gateSteps = gate |> Option.bind (prop "compose")
+
+    let gateStepList =
+        match gateSteps with
+        | Some steps when steps.ValueKind = JsonValueKind.Array -> List.ofSeq (steps.EnumerateArray())
+        | _ -> []
+
+    if gateStepList.IsEmpty then
+        "answerGate: the surface binding names no compose step"
+
+    for step in gateStepList do
+        yield! resolveTarget "answerGate compose step" step
+
+    yield! composeStepFindings p "answerGate" "§P3.22" gateSteps
+
+    match gate |> Option.bind (prop "members") |> Option.bind (prop "mode") with
+    | None -> "answerGate.mode: the surface binding binds nothing"
+    | Some mode ->
+        if (str "reducesTo" mode |> Option.defaultValue "").Trim() = "" then
+            "answerGate.mode: the binding states nothing it reduces to"
+
+        let boundTokens =
+            prop "tokens" mode |> members |> List.map (fun (k, v) -> k, v.GetString())
+
+        yield!
+            both
+                "answerGate.mode"
+                ("the registry", registryTokens "answerGate.mode")
+                ("the surface binding", boundTokens |> List.map fst)
+
+        let absent = str "absent" mode
+
+        if
+            absent.IsNone
+            || absent <> (boundTokens |> List.tryFind (fst >> (=) "off") |> Option.map snd)
+        then
+            sprintf "answerGate.mode: no gate means off, and the absent case %A is not the case off reduces to" absent
+
+        match
+            resolveType (str "assembly" mode |> Option.defaultValue "?") (str "type" mode |> Option.defaultValue "?")
+        with
+        | Error msg -> sprintf "answerGate.mode: %s" msg
+        | Ok t when not (FSharpType.IsUnion t) -> sprintf "answerGate.mode: %s is not a union" t.FullName
+        | Ok t ->
+            yield!
+                both
+                    "answerGate.mode values"
+                    (t.Name, FSharpType.GetUnionCases t |> Array.map _.Name |> List.ofArray)
+                    ("the profile (bound or the absent member)", (boundTokens |> List.map snd) @ Option.toList absent)
+
+            for step in gateStepList do
+                let takesMode =
+                    match
+                        resolveType
+                            (str "assembly" step |> Option.defaultValue "?")
+                            (str "type" step |> Option.defaultValue "?")
+                    with
+                    | Ok owner ->
+                        owner.GetMethods(BindingFlags.Public ||| BindingFlags.Static)
+                        |> Array.exists (fun m ->
+                            Some m.Name = str "member" step
+                            && (match m.GetParameters() with
+                                | [||] -> false
+                                | ps -> ps[0].ParameterType = t))
+                    | Error _ -> false
+
+                if not takesMode then
+                    sprintf "answerGate compose step %A: it is not a builder taking %s first" (str "member" step) t.Name
 ]
 
 // ── the suite ─────────────────────────────────────────────────────────
@@ -2540,6 +2736,11 @@ let tests =
         test "a narrative's page is selected by a capture it has, beside an address in the grammar" {
             let p = load ()
             expectNone (narrativeAddressFindings p (readVector p))
+        }
+
+        test "an answer gate names a registered mode, over model inference, and verifies only over a fact tier" {
+            let p = load ()
+            expectNone (answerGateFindings p (readVector p))
         }
 
         test "§P8's facet declaration is certified against the core's facet-family vectors" {
@@ -2667,12 +2868,90 @@ let tests =
                     else
                         JsonDocument.Parse(source).RootElement)
 
+            // One vector's composition, edited as text, through the answer-gate rules.
+            let gateWith (vector: string) (from: string) (into: string) =
+                answerGateFindings p (fun file ->
+                    let source = (readVector p file).GetRawText()
+
+                    if file.EndsWith("/" + vector + ".json") then
+                        Expect.stringContains source from (sprintf "the plant must land in %s" vector)
+                        JsonDocument.Parse(source.Replace(from, into)).RootElement
+                    else
+                        JsonDocument.Parse(source).RootElement)
+
             let knowledgeVector = "grounded-narrative-knowledge"
 
             let dailyInsights =
                 "{\"kind\":\"groundedNarrative\",\"displayName\":\"Daily insights\""
 
             let planted = [
+                // an answer-gate vector refused, or accepted, for the wrong reason.
+                "the accepted answer gate without model inference",
+                gateWith "answer-gate" "\"layers\":[\"ai\"]" "\"layers\":[]"
+                "the accepted answer gate without a fact tier",
+                gateWith "answer-gate" "\"EnabledFactStore\"" "\"NoFactStore\""
+                "an accepted answer gate in a mode the profile does not register",
+                gateWith "answer-gate" "\"mode\":\"strict\"" "\"mode\":\"Strict\""
+                "the accepted answer gate turned off, so no accepted gate verifies",
+                gateWith "answer-gate" "\"mode\":\"strict\"" "\"mode\":\"off\""
+                "the unknown-mode vector given a registered mode",
+                gateWith "reject-answer-gate-unknown-mode" "\"mode\":\"enforce\"" "\"mode\":\"annotate\""
+                "the without-ai vector given the rag layer",
+                gateWith "reject-answer-gate-without-ai" "\"layers\":[]" "\"layers\":[\"rag\"]"
+                "the without-tier vector's gate turned off",
+                gateWith "reject-answer-gate-without-tier" "\"mode\":\"annotate\"" "\"mode\":\"off\""
+                "the without-tier vector also without model inference",
+                gateWith "reject-answer-gate-without-tier" "\"layers\":[\"ai\"]" "\"layers\":[]"
+                "an answer-gate class dropped from the registry",
+                answerGateFindings
+                    {
+                        p with
+                            Registry =
+                                JsonDocument
+                                    .Parse(
+                                        p.Registry
+                                            .GetRawText()
+                                            .Replace("\"answer-gate-without-tier\"", "\"planted-class\"")
+                                    )
+                                    .RootElement
+                    }
+                    (readVector p)
+                // the kind in the document and not the registry.
+                "an answer gate the registry does not carry",
+                documentFindings {
+                    p with
+                        Document = p.Document.Replace("### §P3.22 `answerGate`", "### §P3.22 `plantedGate`")
+                }
+                // the gate's mode or step reduces to nothing forge has, or to the wrong thing.
+                "an answer-gate token bound to no case",
+                surfaceFindings (withBinding (fun t -> t.Replace("\"AnswerGateStrict\"", "\"PlantedStrict\""))) surface
+                "a registered answer-gate mode the binding does not bind",
+                surfaceFindings (withBinding (fun t -> t.Replace("\"annotate\": \"AnswerGateAnnotate\", ", ""))) surface
+                "no gate bound to a case other than off's",
+                surfaceFindings
+                    (withBinding (fun t ->
+                        t.Replace("\"absent\": \"AnswerGateOff\"", "\"absent\": \"AnswerGateAnnotate\"")))
+                    surface
+                "the answer gate's compose step that is not there",
+                surfaceFindings
+                    (withBinding (fun t -> t.Replace("\"withNumericFidelityGate\"", "\"withPlantedGate\"")))
+                    surface
+                "an answer-gate compose step that does not take the mode",
+                surfaceFindings
+                    (withBinding (fun t -> t.Replace("\"withNumericFidelityGate\"", "\"withAnswerProvenanceAnchors\"")))
+                    surface
+                "an answer-gate compose step §P3.22 does not name",
+                surfaceFindings
+                    {
+                        p with
+                            Document =
+                                p.Document.Replace("`AICompose.withNumericFidelityGate`", "`AICompose.plantedGate`")
+                    }
+                    surface
+                "an answer-gate compose step brought by a later profile",
+                surfaceFindings
+                    (withBinding (fun t -> t.Replace("\"since\": \"profile 7.15;", "\"since\": \"profile 7.99;")))
+                    surface
                 // an address vector refused, or accepted, for the wrong reason.
                 "the accepted narrative selecting by a capture its page lacks",
                 addressWith "grounded-narrative-addressed" [ "\"pageCapture\":\"date\"", "\"pageCapture\":\"day\"" ]

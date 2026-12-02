@@ -74,7 +74,8 @@ type AIStreamEvent =
         activeModule: string option *
         activePage: string option
     /// Per-message numeric-fidelity verdict; emitted only when the answer
-    /// gate ran in `Annotate` / `Strict` mode.
+    /// gate ran in `Annotate` / `Strict` mode. Each verified number names
+    /// the class that admitted it (`VerifiedNumber.AdmittedBy`).
     | AnswerVerified of conversationId: Guid * verification: AnswerVerification
 ```
 
@@ -378,6 +379,60 @@ module AICompose =
 ```
 
 Because the tier is composed at resolve, every `ServerApp` builder (`withConfig`, `withAuth`, `withStorage`, `addModules`, …) works on either side of `withAI`, and the pipeline ends in `ServerApp.run`. A second `withAI` replaces the first. A deployment composing RAG does not call `withAI`: `RAGCompose.withRAG` composes the AI tier itself from its `RagOptions.AI`.
+
+### The answer gate: the numbers it admits, by class
+
+`withNumericFidelityGate` composes the numeric-fidelity gate over every chat answer. `Off` (the default) returns the
+answer byte-for-byte and reads nothing. `Annotate` appends a footnote naming each figure that matched no Fact.
+`Strict` replaces every sentence carrying a number no class admitted with an inline flag and appends a count-only note.
+
+Each number in the answer is tried against a closed list of classes, in this order, and the first that admits it is
+recorded on its verdict (`VerifiedNumber.AdmittedBy`):
+
+| Class (`AdmissionClass`) | Label on the audit row | What admits the number |
+|---|---|---|
+| `NotAQuantity form` | `not-a-quantity:<form>` | It is part of a calendar date (`date`) or a time of day (`time`); a year a temporal word introduces with no noun after it (`year`, "in 2025"); part of a period label (`period`, "week 46", "Q3 2026"); an ordinal (`ordinal`, "2nd"); a list item's marker (`list-marker`); or a heading's or section's number (`section-number`). The same digits counting a noun ("2025 units") are a figure. |
+| `GroundedValue` | `grounded-value` | It is a Fact in scope's value at the precision the number states. |
+| `DerivedTotal` | `derived-total` | It is a total a fact tool computed from Facts all in scope, for a metric declared `Additive`, within the declared tolerance. |
+| `CitableReference reference` | `citable-reference` | It is the value of a reference a tool returned in the turn (written `<kind>:<id>`) that resolved current through the `ICitableReferenceKind` the deployment registered: the registry and the terms the narrative grounding gate uses. A `knowledge:` passage names a document, never a figure. |
+| `DeclaredComparison kind` | `comparison:<kind>` | It is a difference, a percentage change, a ratio or a share the gate re-derives from two Facts in scope with the same metric, or from a Fact and an additive total it is an input of. It must agree within half a unit in the number's last stated place (`NumericFidelity.comparisonTolerance`). A percentage is compared only with a percentage change or a share. |
+| `InstructionEcho` | `instruction-echo` | It is a whole number the user's message states, counting the same noun ("the top 3 categories" when asked for the top three categories). |
+| `StructuralCount` | `structural-count` | It is a whole number equal to the distinct subjects of the Facts the answer's grounded values matched, the items of a list or the rows of a table in the answer, or the rows of a table in the turn's tool results. |
+
+A number no class admits is `NumberUnmatched` when Facts were in scope and `NoFactsInScope` when none were.
+**`Strict` withholds both.** A quantity claim with no Facts to check it against is not verified, so the strict gate does
+not pass it; `Annotate` leaves such an answer as it was. A currency amount or a percentage is always a figure: the user
+having typed it does not admit it.
+
+The class is recorded in three places: on the verdict the stored message carries (`VerifiedNumber.AdmittedBy`), on the
+`AnswerVerified` stream event, and on the audit row's token (`AnswerVerificationTokenAudit.AdmittedBy`, the label
+above). The token row omits the field when no class admitted the number, so a row of that shape keeps its bytes.
+
+The gate reads the whole turn through `IAnswerTurnVerifier`, which `NumericFidelityVerifier` implements: the Facts in
+scope, the subject each is about, the references that resolved, the user's message and the rows of each table in the
+turn's tool results (`AnswerVerifier.AnswerTurn`). A verifier that implements only `IAnswerVerifier` is asked over the
+turn's Facts, as before.
+
+```fsharp skip=signature
+module AnswerVerifier =
+    val toolResultSubjects: string -> (string * string) list
+    val toolResultReferences: string -> string list
+    val toolResultCounts: string -> int list
+    val resolveReferences: ICitableReferenceKind list -> string -> string -> string list -> Async<ScopedReference list>
+    val runVerificationStageForTurn: AnswerGate option -> IMetricRegistry option -> AnswerTurn -> string -> … -> Async<string * AnswerVerification option>
+
+module NumericFidelity =
+    val verifyTurn: string -> AnswerTurn -> IMetricRegistry option -> string -> AnswerVerification
+    val comparisonTolerance: int -> decimal
+```
+
+**What the gate does not claim.** A number whose value equals a Fact in scope verifies whatever the sentence says it
+is: "North took £9,800" passes when £9,800 is South's figure. The gate checks values, not what the sentence attributes
+them to. A grounded narrative checks more: each figure there cites a reference that resolves to the value stated, so
+the attribution is part of what it verifies. A comparison is admitted when some pair of comparable Facts in scope
+bears it out, whichever pair the sentence names. A year a temporal word introduces is read as a time only when no
+noun follows it or a pronoun opens the clause after it ("in 2025, revenue grew", "in 2025 we grew"). "In 2025 revenue
+grew" is therefore read as a count and withheld under `Strict`, as is "in 2025 stores".
 
 ### `AIAssistantServerConfig`
 
