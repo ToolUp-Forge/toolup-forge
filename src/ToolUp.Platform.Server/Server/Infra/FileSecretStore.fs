@@ -45,7 +45,7 @@ type FileSecretStore(?baseDir: string, ?path: string) =
 
         map
 
-    /// Synchronous read. Phase 6k kept this ONLY for the write path
+    /// Synchronous read. Kept only for the write path
     /// (`SetSecret` / `DeleteSecret`), whose read-modify-write runs
     /// inside `lock cacheLock` — a monitor cannot be held across an
     /// await, so the load there stays synchronous by construction. It
@@ -61,7 +61,7 @@ type FileSecretStore(?baseDir: string, ?path: string) =
         else
             Map.empty
 
-    /// Phase 6k — the READ path's load. `File.ReadAllText` blocked a
+    /// The READ path's load. `File.ReadAllText` blocked a
     /// thread-pool thread for the whole duration of a stalled
     /// filesystem call (network share, AV scanner, slow disk): under
     /// load that is thread-pool starvation, and the AI chat path's
@@ -117,7 +117,7 @@ type FileSecretStore(?baseDir: string, ?path: string) =
 
 
     // The explicit path override: the ctor `path` argument, else
-    // `TOOLUP_SECRETS_PATH` through the Phase-696 `ConfigResolution` seam
+    // `TOOLUP_SECRETS_PATH` through the `ConfigResolution` seam
     // (the per-scope `TOOLUP_{SCOPE}_{KEY}` reads stay direct, being an
     // open-ended family the registry does not enumerate and a manifest
     // therefore cannot name). An empty value is no override.
@@ -142,7 +142,7 @@ type FileSecretStore(?baseDir: string, ?path: string) =
         | None when isPlatform -> Path.Combine(resolvedBaseDir (), "secrets.json")
         | None -> Path.Combine(resolvedBaseDir (), $"secrets-{scopeId}.json")
 
-    /// Phase 6k — the read path is async end to end. The resolution
+    /// The read path is async end to end. The resolution
     /// order, precedence and empty-map fallbacks below are exactly what
     /// the synchronous version did; only the file reads changed.
     let loadForScopeAsync (ct: CancellationToken) scopeId : Async<Map<string, string>> = async {
@@ -176,7 +176,7 @@ type FileSecretStore(?baseDir: string, ?path: string) =
                         secrets)
     }
 
-    // Phase 6l.J — local secret-file permissions. On Unix-like systems
+    // Local secret-file permissions. On Unix-like systems
     // (Linux, macOS), File.WriteAllText creates files with the parent
     // directory's umask (typically 022 = world-readable). Secrets must
     // not be world-readable. Tighten to user-only after every write.
@@ -276,7 +276,7 @@ type FileSecretStore(?baseDir: string, ?path: string) =
 
     interface ISecretStore with
         member _.GetSecret(scopeId, key) = async {
-            // Phase 6k — the ambient cancellation token of whatever async
+            // The ambient cancellation token of whatever async
             // workflow called us. Every timeout the chat path wraps around
             // a secret resolve now reaches `File.ReadAllTextAsync` itself,
             // so a stalled filesystem is cancelled rather than merely
@@ -358,16 +358,16 @@ type FileSecretStore(?baseDir: string, ?path: string) =
             return secrets |> Map.toList |> List.map fst
         }
 
-    // Phase 464 — this store memoises a scope's whole secret map on
+    // This store memoises a scope's whole secret map on
     // first read and, until now, evicted it only on its OWN
     // `SetSecret` / `DeleteSecret`. That is correct for one process and
     // wrong for several: a secret rotated on instance A stays cached on
     // instance B for the life of B's process — there is no TTL and no
     // periodic refresh, so the stale read never expires on its own.
     // Implementing `ISecretCacheInvalidation` lets a cross-instance
-    // rotation broadcast reach this cache (first caller: the Phase 464
+    // rotation broadcast reach this cache (first caller: the
     // webhook signing-secret rotation fanout).
-    /// Phase 457 — this store writes `secrets*.json` as flat JSON. Whatever
+    /// This store writes `secrets*.json` as flat JSON. Whatever
     /// protects those files is the medium's business (disk FDE, an encrypting
     /// volume, a KMS-managed bucket); the store itself does nothing to the
     /// values, and says so rather than leaving preflight to infer it.
