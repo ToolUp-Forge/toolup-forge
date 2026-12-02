@@ -313,7 +313,7 @@ module ViewRegistry =
 
     /// The definition a view's card binds to: its pipeline's canonical hash,
     /// as a content address.
-    let definitionHash (view: RegisteredView) : string = "sha256:" + view.PipelineHash
+    let private definitionHash (view: RegisteredView) : string = "sha256:" + view.PipelineHash
 
     /// The method card a view becomes: its id and version the card's
     /// identity, its pipeline the routine it binds to, its description the

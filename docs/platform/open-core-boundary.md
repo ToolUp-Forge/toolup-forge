@@ -228,6 +228,29 @@ ToolUp client restores anonymously and compiles in a browser.
   `Fuaran.Core.AiSurface` at 0.46.0, the Core pin, and `FSharp.Core` at 10.1.300, so taking it
   moved no other pin and every graph it is in holds one Core version.
 
+### The fifth instance: the method card
+
+`ToolUp.Facts.Core` references `Fuaran.MethodCards`, the .NET reference implementation of the
+method card specification (`Fuaran-Data/fuaran-method-cards`): the card's eight parts
+(`Card`), its codec (`CardCodec`), its rules (`Rules.check`) and its content hash
+(`CardHash`). The method registry reads every card as the package's type, so a card a
+deployment registers is a card any other implementation of the specification reads the same
+way, and the hash a generated tool definition cites is the specification's. It is published
+on nuget.org under Apache-2.0 from a public repository, so a released ToolUp package that
+carries it restores anonymously.
+
+- **One pin for the producing repository**, `FuaranMethodCardsVersion`, beside the Core,
+  Compute, UI, DB, Facts and MVU pins.
+- **The pin agrees with the Core and Facts pins.** `Fuaran.MethodCards` 0.1.0 floors
+  `Fuaran.Core.Wire` and `Fuaran.Core.ContentAddress` at 0.46.0, the Core pin, `Fuaran.Facts`
+  at 0.3.0, the Facts pin, and `FSharp.Core` at 10.1.300, so taking it moved no other pin and
+  every graph it is in holds one Core version.
+- **The specification decides a card's validity; forge decides what it serves.** Registration
+  runs the package's rules and refuses a card they refuse, by the path of each rule it breaks.
+  The refusals that remain forge's are about the tool list it composes: a repeated tool name,
+  a parameter named like a slice argument, a definition hash the binding does not implement,
+  and a condition the fact door already refuses with.
+
 ## Resolving beside the published Fuaran-UI tier
 
 **The hazard.** A consumer composing the ToolUp packages with Fuaran-UI pages resolves ONE

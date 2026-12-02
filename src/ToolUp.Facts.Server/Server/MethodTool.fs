@@ -139,7 +139,7 @@ module MethodTool =
     /// The argument a card's data contract is written under: one member per
     /// declared role, each naming a column or a list of columns.
     [<Literal>]
-    let RolesArgument = "roles"
+    let internal RolesArgument = "roles"
 
     /// A parameter's tool schema, from its type.
     let schemaOf (parameter: Parameter) : ToolSchemaNode =
@@ -161,7 +161,7 @@ module MethodTool =
 
     /// A parameter's admissible range, as the model reads it: its bounds.
     /// A closed set of strings is the schema's enum, not a range.
-    let rangeOf (parameter: Parameter) : string option =
+    let internal rangeOf (parameter: Parameter) : string option =
         match parameter.Type with
         | ParameterType.Integer(lo, hi) -> bounds (lo |> Option.map string) (hi |> Option.map string)
         | ParameterType.Number(lo, hi) -> bounds (lo |> Option.map invariant) (hi |> Option.map invariant)
@@ -169,7 +169,7 @@ module MethodTool =
         | ParameterType.String _ -> None
 
     /// A default as JSON text.
-    let defaultText (value: DefaultValue) : string =
+    let internal defaultText (value: DefaultValue) : string =
         match value with
         | DefaultValue.Integer i -> string i
         | DefaultValue.Number f -> invariant f
@@ -178,7 +178,7 @@ module MethodTool =
 
     /// The data contract's schema, when the card declares one: an object with
     /// one member per role, a list of column names where the role binds many.
-    let rolesSchemaOf (card: Card) : ToolSchemaNode option =
+    let private rolesSchemaOf (card: Card) : ToolSchemaNode option =
         match card.Signature.Roles with
         | [] -> None
         | roles ->
@@ -220,7 +220,7 @@ module MethodTool =
 
     /// The card's own declared parameters: one per argument, then `roles`
     /// where the card declares a data contract.
-    let parametersOf (card: Card) : ToolParameterSchema list = [
+    let private parametersOf (card: Card) : ToolParameterSchema list = [
         for p in card.Signature.Parameters do
             {
                 ToolSchema.parameter p.Name (parameterText p) p.Required (schemaOf p) with
@@ -425,7 +425,7 @@ module MethodTool =
 
     /// Every condition a card names: its preconditions, its evaluator's
     /// refusals and the judgement its choice requires.
-    let conditionsOf (card: Card) : Condition list =
+    let internal conditionsOf (card: Card) : Condition list =
         card.Applicability.Preconditions
         @ card.Signature.Refusals
         @ (match card.Applicability.Choice with
