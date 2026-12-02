@@ -16,7 +16,7 @@ open ToolUp.Platform
 // question an operator actually arrives with.
 //
 // No recipient identity leaves this panel — recipients appear as a
-// count, never as user ids. The panel is a diagnostics surface, not an
+// count, never as user ids; an audience appears as its reader role. The panel is a diagnostics surface, not an
 // export door, and a `/dev/inspect` page is not the place a scope's
 // membership should become readable.
 
@@ -79,8 +79,14 @@ type ReportSubscriptionsContributor
                         schedule = s.Schedule
                         format = sprintf "%A" s.Format
                         enabled = s.Enabled
-                        // A count, never the ids — see the header.
-                        recipients = List.length s.RecipientUserIds
+                        // A count, never the ids — see the header. A
+                        // subscription addressed to an audience names no
+                        // recipients, so it shows the audience's role instead.
+                        recipients =
+                            match s.Audience with
+                            | Some _ -> None
+                            | None -> Some(List.length s.RecipientUserIds)
+                        audience = s.Audience |> Option.map _.Role
                         lastRun = renderLastRun s.LastRun
                     |})
             |}

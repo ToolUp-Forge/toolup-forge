@@ -2281,6 +2281,37 @@ let tests =
                     created
                     "the stored-before record reads back unchanged, delivering to its recipients"
             }
+
+            test "the operator panel names an audience subscription's role, not a count of no recipients" {
+                let directory = EditableDirectory()
+                directory.SetGroup("g-board", [ "ann" ])
+                let world, _ = audienceWorld directory None
+                let api = world.Api scopeA
+                api.CreateSubscription(toBoard []) |> run |> expectOk |> ignore
+                api.CreateSubscription newSubscription |> run |> expectOk |> ignore
+
+                let contributor =
+                    ReportSubscriptionsContributor(world.Subscriptions, world.Producers, scopeA)
+                    :> IDevDiagnosticsContributor
+
+                let _, payload = contributor.Contribute() |> run
+
+                let rows =
+                    (Text.Json.JsonSerializer.SerializeToNode payload).["subscriptions"].AsArray()
+                    |> Seq.map (fun row -> row.ToJsonString())
+                    |> List.ofSeq
+
+                let audienceRow = rows |> List.find _.Contains("\"audience\":\"board\"")
+
+                Expect.stringContains audienceRow "\"recipients\":null" "an audience row carries no recipient count"
+
+                let namedRow = rows |> List.find _.Contains("\"audience\":null")
+
+                Expect.stringContains
+                    namedRow
+                    $"\"recipients\":{List.length newSubscription.RecipientUserIds}"
+                    "a named-recipient row still counts them"
+            }
         ]
     ]
 
