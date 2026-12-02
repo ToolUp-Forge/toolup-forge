@@ -47,6 +47,12 @@ type PresentationPeriod =
     /// The days from `from` (inclusive) to `until` (exclusive). A breakdown,
     /// a comparison and a table draw the last day of the range.
     | Between of from: DateTime * until: DateTime
+    /// The `rangeDays` days ending on the delivery the reader chose
+    /// (inclusive): a stored page's period that follows its reader. It names
+    /// no day until it is anchored on one (`PresentationRequest.atDelivery`),
+    /// which the page request resolver does with the caller's chosen
+    /// delivery before it reads; anchored, it is `Ending(delivery, rangeDays)`.
+    | EndingAtDelivery of rangeDays: int
 
 /// What a comparison draws its delivery against.
 [<RequireQualifiedAccess>]
@@ -222,23 +228,63 @@ module PresentationRequest =
         | "table" -> Some PresentationKind.Table
         | _ -> None
 
-    /// The half-open day range `[from, until)` the request reads.
+    /// The wire value of a period that follows the reader's delivery: its
+    /// `anchor` member, `{"anchor":"delivery","rangeDays":<days>}`.
+    [<Literal>]
+    let DeliveryAnchor = "delivery"
+
+    /// True when the request's period follows the reader's delivery and is
+    /// not yet anchored on one.
+    let followsDelivery (request: PresentationRequest) : bool =
+        match request.Period with
+        | PresentationPeriod.EndingAtDelivery _ -> true
+        | PresentationPeriod.Ending _
+        | PresentationPeriod.Between _ -> false
+
+    /// The request with a period that follows the reader's delivery anchored
+    /// on `delivery` (its UTC day): `Ending(delivery, rangeDays)`. A request
+    /// whose period names its own days is returned as it is, so a stored
+    /// `Ending` stays on its day.
+    let atDelivery (delivery: DateTime) (request: PresentationRequest) : PresentationRequest =
+        match request.Period with
+        | PresentationPeriod.EndingAtDelivery rangeDays -> {
+            request with
+                Period = PresentationPeriod.Ending(PresentationDay.ofDateTime delivery, rangeDays)
+          }
+        | PresentationPeriod.Ending _
+        | PresentationPeriod.Between _ -> request
+
+    /// The half-open day range `[from, until)` the request reads. A period
+    /// that follows the reader's delivery names no day until it is anchored
+    /// (`atDelivery`): its range is empty, at `DateTime.MinValue`, and it
+    /// reads nothing.
     let range (request: PresentationRequest) : DateTime * DateTime =
         match request.Period with
         | PresentationPeriod.Ending(day, rangeDays) ->
             let last = PresentationDay.ofDateTime day
             last.AddDays(float (1 - max 1 rangeDays)), last.AddDays 1.0
         | PresentationPeriod.Between(from, until) -> PresentationDay.ofDateTime from, PresentationDay.ofDateTime until
+        | PresentationPeriod.EndingAtDelivery _ -> DateTime.MinValue, DateTime.MinValue
 
     /// The one delivery a breakdown, a comparison or a table draws: the last
-    /// day of the range.
-    let delivery (request: PresentationRequest) : DateTime = (snd (range request)).AddDays -1.0
+    /// day of the range; `DateTime.MinValue` for a period not yet anchored.
+    let delivery (request: PresentationRequest) : DateTime =
+        if followsDelivery request then
+            DateTime.MinValue
+        else
+            (snd (range request)).AddDays -1.0
 
     /// The period in its canonical rendering: the half-open range as an
-    /// ISO 8601 interval, `yyyy-MM-dd/yyyy-MM-dd` (the end exclusive).
+    /// ISO 8601 interval, `yyyy-MM-dd/yyyy-MM-dd` (the end exclusive); for a
+    /// period not yet anchored, its duration ending on the reader's delivery,
+    /// `P<days>D/delivery`.
     let periodText (request: PresentationRequest) : string =
-        let from, until = range request
-        PresentationDay.iso from + "/" + PresentationDay.iso until
+        match request.Period with
+        | PresentationPeriod.EndingAtDelivery rangeDays -> sprintf "P%dD/%s" rangeDays DeliveryAnchor
+        | PresentationPeriod.Ending _
+        | PresentationPeriod.Between _ ->
+            let from, until = range request
+            PresentationDay.iso from + "/" + PresentationDay.iso until
 
     /// The block's title: the request's own, or one derived from the table and
     /// the metrics.
@@ -295,7 +341,8 @@ module PresentationRequest =
             invalid "annotations" "an annotation's label is blank"
         else
             match request.Period with
-            | PresentationPeriod.Ending(_, rangeDays) when rangeDays < 1 ->
+            | PresentationPeriod.Ending(_, rangeDays)
+            | PresentationPeriod.EndingAtDelivery rangeDays when rangeDays < 1 ->
                 invalid "period" (sprintf "rangeDays is %d; it must be at least 1" rangeDays)
             | PresentationPeriod.Between(from, until) when
                 PresentationDay.ofDateTime until <= PresentationDay.ofDateTime from
@@ -306,10 +353,11 @@ module PresentationRequest =
             | _ -> Ok request
 
     /// The day a comparison with a day offset draws against: the delivery
-    /// `days` before the drawn one. `None` for any other request.
+    /// `days` before the drawn one. `None` for any other request, and for one
+    /// whose period is not yet anchored on a delivery.
     let comparisonDay (request: PresentationRequest) : DateTime option =
         match request.Kind, request.CompareTo with
-        | PresentationKind.Comparison, Some(PresentationCompareTo.DaysBefore days) ->
+        | PresentationKind.Comparison, Some(PresentationCompareTo.DaysBefore days) when not (followsDelivery request) ->
             Some((delivery request).AddDays(float -days))
         | _ -> None
 
@@ -318,7 +366,9 @@ module PresentationRequest =
     /// request names them; then, for a comparison with a day offset, a
     /// second read of its one metric over the comparison day alone, so the
     /// comparison delivery is read under the same gate however far outside
-    /// the period it lies. The builders take the answers in this order.
+    /// the period it lies. The builders take the answers in this order. A
+    /// request whose period is not yet anchored on a delivery asks for no
+    /// read.
     let toQueries (maxPoints: int) (request: PresentationRequest) : FactSeriesQuery list =
         let from, until = range request
 
@@ -333,12 +383,15 @@ module PresentationRequest =
             View = None
         }
 
-        [
-            yield! request.Metrics |> List.map (fun metric -> query metric from until)
-            match comparisonDay request, request.Metrics with
-            | Some day, metric :: _ -> query metric day (day.AddDays 1.0)
-            | _ -> ()
-        ]
+        if followsDelivery request then
+            []
+        else
+            [
+                yield! request.Metrics |> List.map (fun metric -> query metric from until)
+                match comparisonDay request, request.Metrics with
+                | Some day, metric :: _ -> query metric day (day.AddDays 1.0)
+                | _ -> ()
+            ]
 
     // ── The JSON codec ────────────────────────────────────────────────
 
@@ -354,6 +407,8 @@ module PresentationRequest =
                     "from", jstr (PresentationDay.iso from)
                     "to", jstr (PresentationDay.iso until)
                 ]
+            | PresentationPeriod.EndingAtDelivery rangeDays ->
+                jobj [ "anchor", jstr DeliveryAnchor; "rangeDays", jint rangeDays ]
 
         jobj [
             "kind", jstr (kindName request.Kind)
@@ -436,26 +491,42 @@ module PresentationRequest =
         | Some p when (JsonValue.asObject p).IsNone ->
             Error(PresentationRequestError.InvalidField("period", "it is not an object"))
         | Some p ->
-            match field "day" p, field "from" p with
-            | Some _, Some _ -> Error(PresentationRequestError.InvalidField("period", "it names both 'day' and 'from'"))
-            | Some _, None ->
+            let rangeDays () =
+                match field "rangeDays" p with
+                | None -> Ok 1
+                | Some r ->
+                    match JsonValue.asInt r with
+                    | Some n -> Ok n
+                    | None ->
+                        Error(PresentationRequestError.InvalidField("period.rangeDays", "it is not a whole number"))
+
+            match field "anchor" p, field "day" p, field "from" p with
+            | Some _, Some _, _ ->
+                Error(PresentationRequestError.InvalidField("period", "it names both 'anchor' and 'day'"))
+            | Some _, None, Some _ ->
+                Error(PresentationRequestError.InvalidField("period", "it names both 'anchor' and 'from'"))
+            | Some a, None, None ->
+                match JsonValue.asString a with
+                | Some anchor when anchor = DeliveryAnchor ->
+                    rangeDays () |> Result.map PresentationPeriod.EndingAtDelivery
+                | _ ->
+                    Error(
+                        PresentationRequestError.InvalidField(
+                            "period.anchor",
+                            sprintf "it is not '%s', the one anchor a period may follow" DeliveryAnchor
+                        )
+                    )
+            | None, Some _, Some _ ->
+                Error(PresentationRequestError.InvalidField("period", "it names both 'day' and 'from'"))
+            | None, Some _, None ->
                 requiredDay "period" "day" p
-                |> Result.bind (fun d ->
-                    match field "rangeDays" p with
-                    | None -> Ok(PresentationPeriod.Ending(d, 1))
-                    | Some r ->
-                        match JsonValue.asInt r with
-                        | Some n -> Ok(PresentationPeriod.Ending(d, n))
-                        | None ->
-                            Error(
-                                PresentationRequestError.InvalidField("period.rangeDays", "it is not a whole number")
-                            ))
-            | None, Some _ ->
+                |> Result.bind (fun d -> rangeDays () |> Result.map (fun n -> PresentationPeriod.Ending(d, n)))
+            | None, None, Some _ ->
                 requiredDay "period" "from" p
                 |> Result.bind (fun from ->
                     requiredDay "period" "to" p
                     |> Result.map (fun until -> PresentationPeriod.Between(from, until)))
-            | None, None -> Error(PresentationRequestError.MissingField "period.day")
+            | None, None, None -> Error(PresentationRequestError.MissingField "period.day")
 
     let private compareTo (v: JsonValue) : Result<PresentationCompareTo option, PresentationRequestError> =
         optionalString "compareTo" v

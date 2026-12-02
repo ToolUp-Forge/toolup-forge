@@ -15,10 +15,10 @@ open ToolUp.Platform.Infra
 open ToolUp.Platform.Scope
 open ToolUp.Platform.Jobs.SmokeTests
 
-// ─── The render tools (Phase 1132) ──────────────────────────────────
+// ─── The render tools ───────────────────────────────────────────────
 //
 // `render_chart` and `render_table`: the model writes a presentation request
-// (Phase 1129) and the server answers with a block whose every number is a
+// and the server answers with a block whose every number is a
 // fact the disclosure gate admitted. The model writes the request, never a
 // row, so it cannot put a figure on the page.
 //
@@ -35,7 +35,7 @@ open ToolUp.Platform.Jobs.SmokeTests
 //      every other fact tool's result is judged, never at the browse door;
 //   4. draws the block with the presentation builders, which validate the
 //      node before it leaves;
-//   5. answers the record form (Phase 1131): a text summary the model reads,
+//   5. answers the record form: a text summary the model reads,
 //      and the block part the assistant message carries.
 //
 // **What the model reads.** Counts, the request's canonical period, the
@@ -92,16 +92,34 @@ module RenderTools =
           ]
         | RenderTool.Table -> [ PresentationKind.Table ]
 
+    /// The argument naming the delivery a period anchored on the reader's
+    /// delivery is drawn at. It is the tool's, not the request's: the request
+    /// keeps following its reader, and this drawing is at the delivery named.
+    [<Literal>]
+    let DeliveryArgument = "delivery"
+
     // ── Definitions ───────────────────────────────────────────────
 
-    let private periodSchema =
+    /// A presentation period's schema: a fixed day with its range, a fixed
+    /// range, or a range that follows the reader's delivery. The render
+    /// tools and the layout tools declare this one schema.
+    let internal periodSchema =
         ToolSchema.objectOf [
             ToolSchema.field
                 "day"
-                "The last day covered, yyyy-MM-dd. Give day (with rangeDays), or from and to."
+                "The last day covered, yyyy-MM-dd. Give day (with rangeDays), from and to, or anchor (with rangeDays)."
                 false
                 ToolSchema.text
-            ToolSchema.field "rangeDays" "The days ending on day, inclusive. Defaults to 1." false ToolSchema.integer
+            ToolSchema.field
+                "anchor"
+                "delivery: the period ends on the delivery the reader chooses, so a stored page follows its reader. Give it with rangeDays, instead of day."
+                false
+                (ToolSchema.enumOf [ PresentationRequest.DeliveryAnchor ])
+            ToolSchema.field
+                "rangeDays"
+                "The days ending on day (or on the reader's delivery), inclusive. Defaults to 1."
+                false
+                ToolSchema.integer
             ToolSchema.field "from" "The first day covered, yyyy-MM-dd (inclusive)." false ToolSchema.text
             ToolSchema.field "to" "The day after the last day covered, yyyy-MM-dd (exclusive)." false ToolSchema.text
         ]
@@ -170,6 +188,11 @@ module RenderTools =
             false
             ToolSchema.text
         ToolSchema.parameter "period" "The whole UTC days covered." true periodSchema
+        ToolSchema.parameter
+            DeliveryArgument
+            "With a period anchored on the delivery: the delivery to draw it at, yyyy-MM-dd. Ignored by a period that names its own days."
+            false
+            ToolSchema.text
         match tool with
         | RenderTool.Chart ->
             ToolSchema.parameter
@@ -358,9 +381,37 @@ module RenderTools =
                     (if refused = "" then "" else "." + refused)
             )
 
+    /// A request whose period follows the reader's delivery, anchored on the
+    /// tool's `delivery` argument; any other request as it is. A relative
+    /// period with no delivery named is refused by name: a drawing is at one
+    /// delivery, and nothing here guesses which.
+    let private anchored (argsJson: string) (request: PresentationRequest) : Result<PresentationRequest, string> =
+        if not (PresentationRequest.followsDelivery request) then
+            Ok request
+        else
+            let named =
+                ToolUp.AI.Wire.JsonHost.parse argsJson
+                |> Option.bind (ToolUp.Remoting.Json.JsonValue.tryMember DeliveryArgument)
+                |> Option.bind ToolUp.Remoting.Json.JsonValue.asString
+
+            match named with
+            | None ->
+                Error(
+                    sprintf
+                        "the period follows the reader's delivery, and no '%s' names the delivery to draw it at; give '%s' as yyyy-MM-dd, or give the period a 'day'"
+                        DeliveryArgument
+                        DeliveryArgument
+                )
+            | Some text ->
+                match PresentationDay.tryParse text with
+                | Some day -> Ok(PresentationRequest.atDelivery day request)
+                | None -> Error(sprintf "the '%s' '%s' is not a day written yyyy-MM-dd" DeliveryArgument text)
+
     /// The executor over explicit dependencies — the testable core `answer`
     /// adapts `HttpContext` onto. `deps` are the fact browse's; the read runs
     /// under `scope` for `principal`, with the gate asked at `FactToolResult`.
+    /// A period that follows the reader's delivery is drawn at the delivery
+    /// the `delivery` argument names.
     let answerWith
         (tool: RenderTool)
         (deps: FactBrowseHandler.FactBrowseDeps)
@@ -369,8 +420,11 @@ module RenderTools =
         (argsJson: string)
         : Async<ToolHelpers.ToolAnswer> =
         async {
-            match PresentationRequest.ofJson argsJson with
-            | Error e -> return refusal tool (PresentationRequestError.describe e)
+            match
+                PresentationRequest.ofJson argsJson
+                |> Result.mapError PresentationRequestError.describe
+            with
+            | Error e -> return refusal tool e
             | Ok request when not (List.contains request.Kind (kinds tool)) ->
                 let other =
                     match tool with
@@ -386,9 +440,9 @@ module RenderTools =
                             (PresentationRequest.kindName request.Kind)
                             other)
             | Ok request ->
-                match checkDeclared deps request with
+                match checkDeclared deps request |> Result.bind (fun () -> anchored argsJson request) with
                 | Error reason -> return refusal tool reason
-                | Ok() ->
+                | Ok request ->
                     let gated = {
                         deps with
                             Gate = FactBrowseHandler.atSurface FactToolResult deps.Gate
