@@ -80,6 +80,13 @@ let build (deps: Dependencies) : ServerApp =
                 }
             )
         )
+        // The assistant's figures are checked as the report's are: every number
+        // in a chat answer must be a Fact the turn read, a comparison re-derived
+        // from two of them, or a number that claims no quantity (a date, a list
+        // marker). In `Strict` a sentence holding any other number is withheld
+        // behind an inline flag. `AnswerGateAnnotate` keeps the sentence and
+        // footnotes the figure instead; `AnswerGateOff` turns the check off.
+        |> AICompose.withNumericFidelityGate AnswerVerifier.AnswerGateStrict
         |> Narratives.compose
         |> ToolUp.KnowledgeBase.Server.AICompose.withKnowledgeReads Narratives.DailyReport [ Knowledge.GlossaryId ]
         |> PublishedPages.captureServices

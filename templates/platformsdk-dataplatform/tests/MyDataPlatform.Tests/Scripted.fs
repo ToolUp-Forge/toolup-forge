@@ -11,8 +11,9 @@ open ToolUp.Platform.Infra
 // ─── A scripted model and a constant embedder ─────────────────────
 //
 // The end-to-end test runs the real composition with no network and no API
-// key. The model is the one part replaced: it reads one fact through the
-// fact tools, then writes the report citing it, as a model is asked to.
+// key. The model is the one part replaced: it reads facts through the fact
+// tools, then writes the report citing one, or answers a chat question from
+// them, as a model is asked to.
 
 /// The report the model writes once it has read a fact: the headline cites
 /// the fact by id; the other sections carry no figure at all.
@@ -34,8 +35,80 @@ let private answer (factId: string) (rendering: string) =
         ]
     |}
 
+/// The question the chat test asks whose answer the gate can check whole: a
+/// recorded figure, the dates the extract covers, and a difference it can
+/// re-derive from two Facts.
+[<Literal>]
+let GroundedQuestion = "How did uk-web's revenue move across the extract?"
+
+/// The question the chat test asks whose answer adds a figure no Fact holds.
+[<Literal>]
+let UngroundedQuestion = "What will uk-web take next week?"
+
+/// The figure the ungrounded answer invents: no Fact holds it.
+[<Literal>]
+let InventedFigure = "£95,000"
+
+/// The number a fact's canonical rendering states, read the way the gate
+/// reads it: the digits, with any currency sign and grouping dropped.
+let private valueOf (rendering: string) =
+    Decimal.Parse(
+        String(
+            rendering
+            |> Seq.filter (fun c -> Char.IsDigit c || c = '.' || c = '-')
+            |> Array.ofSeq
+        ),
+        Globalization.CultureInfo.InvariantCulture
+    )
+
+/// The chat answer to `question`, written from the facts `query_facts`
+/// returned, as a model is asked to: quoting each rendering exactly.
+let private chatAnswer (question: string) (facts: JsonElement list) =
+    let rendering (fact: JsonElement) =
+        fact.GetProperty("rendering").GetString()
+
+    match facts with
+    | first :: second :: _ when question.Contains GroundedQuestion ->
+        let a, b = rendering first, rendering second
+
+        let prefix =
+            String(a |> Seq.takeWhile (fun c -> not (Char.IsDigit c)) |> Array.ofSeq)
+
+        // Stated at the renderings' own precision: a difference of two whole
+        // amounts claims no pence.
+        let places =
+            match a.IndexOf '.' with
+            | -1 -> 0
+            | point -> a.Length - point - 1
+
+        let difference =
+            (abs (valueOf a - valueOf b)).ToString($"N{places}", Globalization.CultureInfo.InvariantCulture)
+
+        $"Between 2026-01-12 and 2026-01-13, uk-web's daily revenue was {a} on one day and {b} on the other: a difference of {prefix}{difference}."
+    | first :: _ when question.Contains UngroundedQuestion ->
+        $"uk-web's revenue on a recorded day was {rendering first}. Next week it will take {InventedFigure}."
+    | _ -> failwithf "the chat script has no answer to %s over %d facts" question facts.Length
+
+/// The facts a `query_facts` result carries.
+let private factsOf (content: string) =
+    match (JsonDocument.Parse content).RootElement.TryGetProperty "facts" with
+    | true, facts -> facts.EnumerateArray() |> List.ofSeq
+    | _ -> failwithf "query_facts returned no facts: %s" content
+
+/// The turn's question: the last message the user wrote, not a tool result.
+let private questionOf (messages: AIProviderMessage list) =
+    messages
+    |> List.filter (fun m -> m.Role = "user" && List.isEmpty m.ToolResults)
+    |> List.tryLast
+    |> Option.map _.Content
+    |> Option.defaultValue ""
+
+let private isChat (question: string) =
+    question.Contains GroundedQuestion || question.Contains UngroundedQuestion
+
 /// First turn: ask the fact tools for the uk-web site's revenue. Second
-/// turn: write the report citing the first fact returned.
+/// turn: for the daily report, write it citing the first fact returned; for
+/// a chat question, answer it from the facts returned.
 type ScriptedModel() =
     interface IAIProvider with
         member _.Capabilities = {
@@ -67,15 +140,19 @@ type ScriptedModel() =
                         Usage = None
                     }
             | Some result ->
-                let fact =
-                    match (JsonDocument.Parse result.Content).RootElement.TryGetProperty "facts" with
-                    | true, facts when facts.GetArrayLength() > 0 -> facts.EnumerateArray() |> Seq.head
-                    | _ -> failwithf "query_facts returned no fact: %s" result.Content
+                let facts = factsOf result.Content
+                let question = questionOf messages
+
+                let content =
+                    match facts with
+                    | _ when isChat question -> chatAnswer question facts
+                    | fact :: _ ->
+                        answer (fact.GetProperty("factId").GetString()) (fact.GetProperty("rendering").GetString())
+                    | [] -> failwithf "query_facts returned no fact: %s" result.Content
 
                 return
                     Ok {
-                        Content =
-                            answer (fact.GetProperty("factId").GetString()) (fact.GetProperty("rendering").GetString())
+                        Content = content
                         ToolCalls = []
                         StopReason = StopReason.EndTurn
                         Usage = None
