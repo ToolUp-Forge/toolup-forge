@@ -5,8 +5,12 @@
 # still be folded into this file in the same PR.
 ToolUp.AuthProviders.EntraDirectory (class)
 ToolUp.AuthProviders.EntraDirectory.create(ToolUp.AuthProviders.EntraDirectory+EntraDirectoryConfig) : ToolUp.Platform.IUserDirectory
+ToolUp.AuthProviders.EntraDirectory.createAudience(ToolUp.AuthProviders.EntraDirectory+EntraDirectoryConfig) : ToolUp.Platform.IAudienceDirectory
+ToolUp.AuthProviders.EntraDirectory.createAudienceWith(ToolUp.AuthProviders.EntraDirectory+EntraDirectoryConfig, System.Net.Http.HttpClient, Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, Microsoft.FSharp.Control.FSharpAsync`1[System.String]]) : ToolUp.Platform.IAudienceDirectory
 ToolUp.AuthProviders.EntraDirectory.fromEnv() : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.IUserDirectory]
 ToolUp.AuthProviders.EntraDirectory.fromManagedIdentity() : ToolUp.Platform.IUserDirectory
+ToolUp.AuthProviders.EntraDirectory+EntraDirectoryAudience (class)
+ToolUp.AuthProviders.EntraDirectory+EntraDirectoryAudience..ctor(ToolUp.AuthProviders.EntraDirectory+EntraDirectoryConfig, System.Net.Http.HttpClient, Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, Microsoft.FSharp.Control.FSharpAsync`1[System.String]])
 ToolUp.AuthProviders.EntraDirectory+EntraDirectoryConfig (class)
 ToolUp.AuthProviders.EntraDirectory+EntraDirectoryConfig..ctor(System.String, Microsoft.FSharp.Core.FSharpOption`1[System.String])
 ToolUp.AuthProviders.EntraDirectory+EntraDirectoryConfig.GraphEndpoint : System.String { get }

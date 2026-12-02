@@ -10,7 +10,7 @@ open Azure.Core
 open Azure.Identity
 open ToolUp.Platform
 
-// ─── 0.5.7 — Microsoft Graph IUserDirectory companion ───────────────
+// ─── Microsoft Graph IUserDirectory companion ───────────────────────
 //
 // Implements `IUserDirectory` against Microsoft Graph:
 //
@@ -22,6 +22,12 @@ open ToolUp.Platform
 //     Reverse batch lookup (id → display name + email) for the
 //     Platform-Management admin tables. Same `User.ReadBasic.All`
 //     permission as SearchUsers; up to 1000 ids per request.
+//
+//   * `IAudienceDirectory.GroupMembers` (`EntraDirectoryAudience`) →
+//     `GET /groups/{id}/transitiveMembers/microsoft.graph.user`, paged
+//     through `@odata.nextLink`. Requires `GroupMember.Read.All` beside
+//     `User.ReadBasic.All`. Reads who is in a group, nested groups
+//     included, at the moment a report is sent.
 //
 //   * `NotifyInvitation` → `POST /users/{senderOid}/sendMail`
 //     Requires `Mail.Send` application permission, scoped to the
@@ -110,9 +116,18 @@ module private GraphState =
 
     let getCredential () : TokenCredential = credential
 
+    /// A Graph token for `endpoint` (a normalised base URL), from the
+    /// process-wide credential.
+    let acquireToken (endpoint: string) : Async<string> = async {
+        let! ct = Async.CancellationToken
+        let request = TokenRequestContext [| sprintf "%s/.default" endpoint |]
+        let! token = credential.GetTokenAsync(request, ct).AsTask() |> Async.AwaitTask
+        return token.Token
+    }
+
 // ─── Internal: Graph response shape ──────────────────────────────────
 
-// 0.5.12 — STJ requires a PUBLIC parameterless constructor.
+// STJ requires a PUBLIC parameterless constructor.
 // `type private` on the record makes `[<CLIMutable>]`'s generated
 // ctor non-public, and `JsonSerializer.Deserialize` rejects it with
 // `Deserialization of types without a parameterless constructor ...
@@ -184,8 +199,6 @@ let private buildSendMailPayload (n: InvitationNotification) : string =
 type EntraDirectoryUserDirectory(config: EntraDirectoryConfig) =
     let normalisedEndpoint = config.GraphEndpoint.TrimEnd('/')
 
-    let scopes = [| sprintf "%s/.default" normalisedEndpoint |]
-
     let jsonOptions =
         let o = JsonSerializerOptions()
         o.PropertyNameCaseInsensitive <- true
@@ -195,16 +208,8 @@ type EntraDirectoryUserDirectory(config: EntraDirectoryConfig) =
     // double them up. Graph rejects unescaped quotes with a 400.
     let escapeODataLiteral (s: string) = s.Replace("'", "''")
 
-    let acquireGraphToken () = async {
-        let! ct = Async.CancellationToken
-        let request = TokenRequestContext scopes
-
-        let! token =
-            GraphState.getCredential().GetTokenAsync(request, ct).AsTask()
-            |> Async.AwaitTask
-
-        return token.Token
-    }
+    let acquireGraphToken () =
+        GraphState.acquireToken normalisedEndpoint
 
     let nonEmpty (s: string) =
         if String.IsNullOrWhiteSpace s then None else Some s
@@ -234,7 +239,7 @@ type EntraDirectoryUserDirectory(config: EntraDirectoryConfig) =
                             safeQuery
                             safeQuery
 
-                    // 0.5.11 — `$count=true` is REQUIRED on the Users
+                    // `$count=true` is REQUIRED on the Users
                     // collection when `$filter` combines multiple
                     // `startswith` clauses with `or`. Without it, Graph
                     // applies only the first clause and silently returns
@@ -475,6 +480,147 @@ type EntraDirectoryUserDirectory(config: EntraDirectoryConfig) =
                 | ex -> return Error(sprintf "notification unavailable: %s" ex.Message)
         }
 
+// ─── IAudienceDirectory implementation ───────────────────────────────
+
+/// One page of a Graph collection: the members on it and the link to the
+/// next page, if there is one.
+let private readMembersPage (json: string) : (string * string option) list * string option =
+    use document = JsonDocument.Parse json
+    let root = document.RootElement
+
+    let text (element: JsonElement) (name: string) =
+        match element.TryGetProperty name with
+        | true, value when value.ValueKind = JsonValueKind.String ->
+            let s = value.GetString()
+            if String.IsNullOrWhiteSpace s then None else Some(s.Trim())
+        | _ -> None
+
+    let members =
+        match root.TryGetProperty "value" with
+        | true, value when value.ValueKind = JsonValueKind.Array -> [
+            for item in value.EnumerateArray() do
+                // The cast segment returns users only; a page that still
+                // carries another directory object (a device, a service
+                // principal) is not a reader, whatever the cast said.
+                let isUser =
+                    match text item "@odata.type" with
+                    | Some kind -> kind.Equals("#microsoft.graph.user", StringComparison.OrdinalIgnoreCase)
+                    | None -> true
+
+                match isUser, text item "id" with
+                | true, Some id -> id, text item "mail"
+                | _ -> ()
+          ]
+        | _ -> []
+
+    members, text root "@odata.nextLink"
+
+/// Graph-backed `IAudienceDirectory`: the current users in a set of groups,
+/// nested groups included, each with the mailbox address Graph holds for it.
+///
+/// One request per group page (`transitiveMembers`, cast to users, 999 to a
+/// page), following `@odata.nextLink` to the end. A user in two of the groups
+/// is returned once. A user with no `mail` has no mailbox to send to and is
+/// left out — a user principal name is a sign-in name, not an address.
+/// Nothing is cached: every call reads the groups as they are now. Any page
+/// that fails fails the whole read, so a partial audience is never returned.
+///
+/// `http` and `token` are the transport and the bearer token; `create*`
+/// below supply the process-wide client and the managed identity's token.
+type EntraDirectoryAudience(config: EntraDirectoryConfig, http: HttpClient, token: unit -> Async<string>) =
+    let normalisedEndpoint = config.GraphEndpoint.TrimEnd('/')
+
+    /// A read that runs away (a link that never ends) is refused, not followed.
+    [<Literal>]
+    let MaxPages = 1000
+
+    let readGroup (bearer: string) (groupId: string) : Async<Result<(string * string option) list, string>> = async {
+        let! ct = Async.CancellationToken
+
+        let first =
+            sprintf
+                "%s/v1.0/groups/%s/transitiveMembers/microsoft.graph.user?$count=true&$top=999&$select=id,mail"
+                normalisedEndpoint
+                (Uri.EscapeDataString groupId)
+
+        let rec page (url: string) (pages: int) (found: (string * string option) list) = async {
+            if pages >= MaxPages then
+                return
+                    Error(sprintf "directory unavailable: group %s had more than %d pages of members" groupId MaxPages)
+            else
+                use request = new HttpRequestMessage(HttpMethod.Get, url)
+                request.Headers.Authorization <- AuthenticationHeaderValue("Bearer", bearer)
+                // The cast to users is an advanced query.
+                request.Headers.Add("ConsistencyLevel", "eventual")
+
+                let! response = http.SendAsync(request, ct) |> Async.AwaitTask
+                let! body = response.Content.ReadAsStringAsync ct |> Async.AwaitTask
+
+                if not response.IsSuccessStatusCode then
+                    return
+                        Error(
+                            sprintf
+                                "directory unavailable: group %s answered %d %s — %s"
+                                groupId
+                                (int response.StatusCode)
+                                (if isNull response.ReasonPhrase then
+                                     ""
+                                 else
+                                     response.ReasonPhrase)
+                                (if isNull body then
+                                     ""
+                                 else
+                                     body.Substring(0, min 200 body.Length))
+                        )
+                else
+                    let members, next = readMembersPage body
+
+                    match next with
+                    | Some link -> return! page link (pages + 1) (found @ members)
+                    | None -> return Ok(found @ members)
+        }
+
+        return! page first 0 []
+    }
+
+    interface IAudienceDirectory with
+        member _.GroupMembers(groupIds: string list) = async {
+            try
+                let groups =
+                    groupIds
+                    |> List.filter (String.IsNullOrWhiteSpace >> not)
+                    |> List.map _.Trim()
+                    |> List.distinct
+
+                if List.isEmpty groups then
+                    return Ok []
+                else
+                    let! bearer = token ()
+
+                    let rec readAll (remaining: string list) (found: (string * string option) list) = async {
+                        match remaining with
+                        | [] -> return Ok found
+                        | groupId :: rest ->
+                            match! readGroup bearer groupId with
+                            | Error reason -> return Error reason
+                            | Ok members -> return! readAll rest (found @ members)
+                    }
+
+                    match! readAll groups [] with
+                    | Error reason -> return Error reason
+                    | Ok members ->
+                        return
+                            Ok(
+                                members
+                                |> List.choose (fun (id, mail) ->
+                                    mail |> Option.map (fun email -> { UserId = id; Email = email }))
+                                |> List.distinctBy _.UserId
+                            )
+            with
+            | :? OperationCanceledException -> return Error "directory request cancelled"
+            | ex -> return Error(sprintf "directory unavailable: %s" ex.Message)
+        }
+
 // ─── Public entry points ─────────────────────────────────────────────
 
 /// Construct an `IUserDirectory` from an explicit
@@ -492,6 +638,20 @@ let create (config: EntraDirectoryConfig) : IUserDirectory =
 /// `create` with `{ EntraDirectoryConfig.defaults with SenderUserId = Some "<oid>" }`
 /// or `fromEnv` when invitation emails are wanted.
 let fromManagedIdentity () : IUserDirectory = create EntraDirectoryConfig.defaults
+
+/// The `IAudienceDirectory` over the same Graph endpoint and managed
+/// identity as `create`. Needs `GroupMember.Read.All` granted to the
+/// identity beside `User.ReadBasic.All`; see the README.
+let createAudience (config: EntraDirectoryConfig) : IAudienceDirectory =
+    let endpoint = config.GraphEndpoint.TrimEnd('/')
+
+    EntraDirectoryAudience(config, GraphState.getClient (), (fun () -> GraphState.acquireToken endpoint))
+    :> IAudienceDirectory
+
+/// The `IAudienceDirectory` over a transport and a token source the caller
+/// supplies — a proxy, a national cloud's client, or a stub in a test.
+let createAudienceWith (config: EntraDirectoryConfig) (http: HttpClient) (token: unit -> Async<string>) =
+    EntraDirectoryAudience(config, http, token) :> IAudienceDirectory
 
 /// Environment-driven factory. Reads:
 ///
@@ -541,10 +701,11 @@ let fromEnv () : IUserDirectory option =
             }
         )
 
-// ─── Phase 9c portability audit (six rules) ──────────────────────────
+// ─── Portability audit (the six rules) ──────────────────────────────
 //
-// 1. Identity by value — both `IUserDirectory.SearchUsers` and
-//    `NotifyInvitation` operate over plain records / strings.
+// 1. Identity by value — `IUserDirectory.SearchUsers`, `NotifyInvitation`
+//    and `IAudienceDirectory.GroupMembers` operate over plain records /
+//    strings.
 // 2. Async at every boundary — every method returns `Async<_>`; HTTP
 //    Tasks bridged via `Async.AwaitTask`.
 // 3. Retry as data — none expressed by this companion. The Graph

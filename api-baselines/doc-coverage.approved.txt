@@ -44,9 +44,9 @@ ToolUp.AuditSinks.GcsArchive 7/11
 ToolUp.AuditSinks.S3Archive 7/11
 ToolUp.AuditSinks.SplunkHec 8/12
 ToolUp.AuthProviders.ClerkUI 5/11
-ToolUp.AuthProviders.EntraDirectory 7/23
+ToolUp.AuthProviders.EntraDirectory 10/27
 ToolUp.AuthProviders.GitHub 38/74
-ToolUp.AuthProviders.GoogleDirectory 29/56
+ToolUp.AuthProviders.GoogleDirectory 32/59
 ToolUp.AuthProviders.GoogleIdentity.Client 57/123
 ToolUp.AuthProviders.LdapActiveDirectory 73/127
 ToolUp.AuthProviders.Oidc 79/102
