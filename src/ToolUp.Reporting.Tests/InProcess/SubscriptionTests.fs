@@ -116,6 +116,7 @@ let private newSubscription: NewReportSubscription = {
     Enabled = true
     Digest = None
     TimeZone = None
+    Audience = None
 }
 
 /// The subscription to `producerKey`, which takes no parameters.
@@ -157,25 +158,59 @@ type private SubscriptionDeleteRefusingBlobStorage(inner: BlobStorage.IBlobStora
 
         member _.Erase(c, prefix, policy, dryRun) = inner.Erase(c, prefix, policy, dryRun)
 
+/// Records every blob written through it, so a test can read what was
+/// persisted; every operation passes through to `inner`.
+type private UploadRecordingBlobStorage(inner: BlobStorage.IBlobStorage, written: ResizeArray<string * byte[]>) =
+    interface BlobStorage.IBlobStorage with
+        member _.CanComposeFrom = false
+
+        member _.ComposeFrom(_, _, _) =
+            BlobStorage.composeNotSupported "test double"
+
+        member _.Upload(c, n, content) =
+            lock written (fun () -> written.Add($"{c}/{n}", content))
+            inner.Upload(c, n, content)
+
+        member _.Download(c, n) = inner.Download(c, n)
+        member _.Delete(c, n) = inner.Delete(c, n)
+        member _.List(c, prefix) = inner.List(c, prefix)
+        member _.Exists(c, n) = inner.Exists(c, n)
+        member _.GetMetadata(c, n) = inner.GetMetadata(c, n)
+
+        member _.DownloadRange(c, n, offset, length) =
+            inner.DownloadRange(c, n, offset, length)
+
+        member _.Erase(c, prefix, policy, dryRun) = inner.Erase(c, prefix, policy, dryRun)
+
 /// One wired-up world. Every test builds its own, so nothing leaks
 /// between cases. `refuseSubscriptionDeletes` puts the store over a blob
 /// layer that refuses subscription deletes while it is set;
 /// `publicBaseUrl` is the deployment's public base URL; `disclosure` the
-/// gate and principal a run checks figures with.
+/// gate and principal a run checks figures with; `audiences` how an
+/// audience is read; `deliveredThrough` wraps the sink the job sends with.
 type private World
     (
         ?sink: RecordingSink,
         ?addresses: (string * string) list,
         ?refuseSubscriptionDeletes: bool ref,
         ?publicBaseUrl: string,
-        ?disclosure: VectorKnowledgeTypes.IFactDisclosureGate * string
+        ?disclosure: VectorKnowledgeTypes.IFactDisclosureGate * string,
+        ?audiences: SubscriptionAudiences,
+        ?addressBook: INotificationAddressBook,
+        ?deliveredThrough: INotificationSink -> INotificationSink,
+        ?written: ResizeArray<string * byte[]>
     ) =
     let blobs =
         let standard = ToolUp.Platform.Testing.Fakes.standardBlobStorage ()
 
-        match refuseSubscriptionDeletes with
-        | Some refusing -> SubscriptionDeleteRefusingBlobStorage(standard, refusing) :> BlobStorage.IBlobStorage
-        | None -> standard
+        let refusing =
+            match refuseSubscriptionDeletes with
+            | Some refusing -> SubscriptionDeleteRefusingBlobStorage(standard, refusing) :> BlobStorage.IBlobStorage
+            | None -> standard
+
+        match written with
+        | Some written -> UploadRecordingBlobStorage(refusing, written) :> BlobStorage.IBlobStorage
+        | None -> refusing
 
     let subscriptions = ReportSubscriptionStore.create blobs
 
@@ -190,7 +225,15 @@ type private World
     let sink = defaultArg sink (RecordingSink())
 
     let addressBook =
-        StubAddressBook(defaultArg addresses [ "alice", scopeA; "alice", scopeB; "bob", scopeA ])
+        addressBook
+        |> Option.defaultWith (fun () ->
+            StubAddressBook(defaultArg addresses [ "alice", scopeA; "alice", scopeB; "bob", scopeA ])
+            :> INotificationAddressBook)
+
+    let deliverySink =
+        match deliveredThrough with
+        | Some wrap -> wrap (sink :> INotificationSink)
+        | None -> sink :> INotificationSink
 
     do
         producers.Register revenueProducer |> ignore
@@ -213,12 +256,13 @@ type private World
         Renderers = renderers
         Artefacts = artefacts
         AddressBook = addressBook
-        Sink = sink
+        Sink = deliverySink
         Audit = audit.Callback
         Config = ReportApiConfig.defaults
         RetryPolicy = retryPolicy
         Disclosure = disclosure
         PublicBaseUrl = publicBaseUrl
+        Audiences = audiences
     }
 
     member _.ApiDeps: ReportSubscriptionApiHandler.ReportSubscriptionApiDeps = {
@@ -227,6 +271,7 @@ type private World
         Scheduler = scheduler
         RetryPolicy = retryPolicy
         Precision = JobPrecision.Minute
+        Audiences = audiences
     }
 
     member this.Handler = ReportSubscriptionJobHandler.create this.JobDeps
@@ -369,6 +414,125 @@ let private emailSubject (email: EmailEnvelope) =
 let private tickOnce (world: World) (created: ReportSubscription) =
     world.Handler.Execute(jobContext scopeA 1 (ReportSubscriptionJobHandler.encodePayload created.Id))
     |> run
+// ─── An audience, read from the directory at each send ───────────────
+
+/// A directory whose groups can be edited between sends. Each group holds
+/// users and other groups; a read expands them transitively, as the seam
+/// promises, and counts itself. `failing` makes every read an `Error`.
+type private EditableDirectory() =
+    let groups = Collections.Concurrent.ConcurrentDictionary<string, string list>()
+    let addresses = Collections.Concurrent.ConcurrentDictionary<string, string>()
+    let mutable reads = 0
+
+    member val Failing = false with get, set
+    member _.Reads = reads
+
+    /// Put `entries` (user ids, or `group:<id>` for a nested group) in `groupId`.
+    member _.SetGroup(groupId: string, entries: string list) = groups[groupId] <- entries
+
+    member _.SetAddress(userId: string, email: string) = addresses[userId] <- email
+
+    interface IAudienceDirectory with
+        member this.GroupMembers groupIds = async {
+            reads <- reads + 1
+
+            if this.Failing then
+                return Error "the directory answered 503"
+            else
+                let rec expand (seen: Set<string>) (groupId: string) : string list =
+                    if seen.Contains groupId then
+                        []
+                    else
+                        match groups.TryGetValue groupId with
+                        | true, entries ->
+                            entries
+                            |> List.collect (fun entry ->
+                                if entry.StartsWith "group:" then
+                                    expand (seen.Add groupId) (entry.Substring 6)
+                                else
+                                    [ entry ])
+                        | _ -> []
+
+                return
+                    Ok(
+                        groupIds
+                        |> List.collect (expand Set.empty)
+                        |> List.distinct
+                        |> List.choose (fun userId ->
+                            match addresses.TryGetValue userId with
+                            | true, email -> Some { UserId = userId; Email = email }
+                            | _ -> None)
+                    )
+        }
+
+/// A sink that resolves each recipient through `book` as a vendor sink does
+/// at send time, records the addresses it reached, and hands the envelope on.
+type private AddressReadingSink(book: INotificationAddressBook, inner: INotificationSink) =
+    let reached = ResizeArray<string list>()
+
+    /// The addresses each send reached, in send order.
+    member _.Reached = reached |> List.ofSeq
+
+    interface INotificationSink with
+        member _.Kind = inner.Kind
+        member _.Provider = "address-reading"
+
+        member _.Send(scopeId, envelope) = async {
+            match envelope.Notification with
+            | TransactionalEmail email ->
+                let! addresses =
+                    email.Recipients
+                    |> List.map (fun recipient -> book.ResolveEmail(recipient, scopeId))
+                    |> Async.Sequential
+
+                reached.Add(
+                    addresses
+                    |> Array.choose id
+                    |> Array.map _.Address
+                    |> Array.sort
+                    |> List.ofArray
+                )
+            | _ -> ()
+
+            return! inner.Send(scopeId, envelope)
+        }
+
+/// The board's readers: directory group `g-board` maps to role `board`.
+let private boardAudiences (directory: EditableDirectory) : SubscriptionAudiences =
+    SubscriptionAudiences.ofGroupAliases (Map [ "g-board", "board" ]) directory
+
+/// A world whose subscriptions may name the `board` audience, delivering
+/// through the shipped address book.
+let private audienceWorld (directory: EditableDirectory) (written: ResizeArray<string * byte[]> option) =
+    let book =
+        ToolUp.Platform.Jobs.NotificationAddressBook.NoOpNotificationAddressBook()
+
+    let reading = ref None
+
+    let world =
+        World(
+            audiences = boardAudiences directory,
+            addressBook = book,
+            deliveredThrough =
+                (fun inner ->
+                    let sink = AddressReadingSink(book, inner)
+                    reading.Value <- Some sink
+                    sink :> INotificationSink),
+            ?written = written
+        )
+
+    world, (fun () -> Option.get reading.Value)
+
+/// The revenue subscription, addressed to the `board` audience.
+let private toBoard (operational: string list) = {
+    newSubscription with
+        RecipientUserIds = []
+        Audience =
+            Some {
+                Role = "board"
+                OperationalRecipientUserIds = operational
+            }
+}
 
 [<Tests>]
 let tests =
@@ -1333,6 +1497,7 @@ let tests =
                     CreatedAt = DateTimeOffset.UtcNow
                     Digest = None
                     TimeZone = None
+                    Audience = None
                 }
 
                 let saved = world.Subscriptions.Save(scopeA, forged) |> run |> expectOk
@@ -1799,6 +1964,322 @@ let tests =
                     (version.Metadata |> Map.keys |> List.ofSeq |> List.sort)
                     [ "displayName"; "format"; "mimeType"; "producerKey"; "subscriptionId" ]
                     "and the artefact records exactly what it recorded"
+            }
+        ]
+        testList "a subscription can be addressed to an audience" [
+            test "the audience is read at each send: a member removed stops receiving, one added starts" {
+                let directory = EditableDirectory()
+                directory.SetGroup("g-board", [ "ann"; "ben" ])
+                directory.SetAddress("ann", "ann@board.example")
+                directory.SetAddress("ben", "ben@board.example")
+                directory.SetAddress("cat", "cat@board.example")
+                let world, reading = audienceWorld directory None
+
+                let created = (world.Api scopeA).CreateSubscription(toBoard []) |> run |> expectOk
+                Expect.equal (tickOnce world created) Success "the first send succeeds"
+
+                directory.SetGroup("g-board", [ "ann"; "cat" ])
+                Expect.equal (tickOnce world created) Success "the second send succeeds"
+
+                Expect.equal
+                    (reading ()).Reached
+                    [
+                        [ "ann@board.example"; "ben@board.example" ]
+                        [ "ann@board.example"; "cat@board.example" ]
+                    ]
+                    "each send reached the group as the directory had it then"
+
+                Expect.equal directory.Reads 2 "and the directory was read once per send, never cached"
+
+                Expect.isNone
+                    (ToolUp.Platform.Jobs.RunScopedAddresses.tryEmail (RecipientId.User(UserId "ann"), scopeA))
+                    "and the addresses were gone when the send returned"
+            }
+
+            test "a nested group's members are readers, and a reader reached twice is sent one email" {
+                let directory = EditableDirectory()
+                directory.SetGroup("g-board", [ "ann"; "group:g-chairs" ])
+                directory.SetGroup("g-chairs", [ "dan"; "ann" ])
+                directory.SetAddress("ann", "ann@board.example")
+                directory.SetAddress("dan", "dan@board.example")
+                let world, reading = audienceWorld directory None
+
+                let created = (world.Api scopeA).CreateSubscription(toBoard []) |> run |> expectOk
+                Expect.equal (tickOnce world created) Success "the send succeeds"
+
+                Expect.equal
+                    (reading ()).Reached
+                    [ [ "ann@board.example"; "dan@board.example" ] ]
+                    "the nested group's member is reached, and a member of both groups once"
+
+                let audit = world.Audit.Last |> Option.get
+                Expect.equal audit.Audience (Some "board") "the audit row names the audience"
+                Expect.equal audit.DeliveredTo 2 "and counts who it reached"
+            }
+
+            test "a directory that cannot be read sends nothing, retries, and tells only the operational recipients" {
+                let directory = EditableDirectory()
+                directory.SetGroup("g-board", [ "ann" ])
+                directory.SetAddress("ann", "ann@board.example")
+                directory.Failing <- true
+                let world, reading = audienceWorld directory None
+
+                let created =
+                    (world.Api scopeA).CreateSubscription(toBoard [ "ops" ]) |> run |> expectOk
+
+                let payload = ReportSubscriptionJobHandler.encodePayload created.Id
+
+                match world.Handler.Execute(jobContext scopeA 1 payload) |> run with
+                | TransientFailure reason ->
+                    Expect.stringContains reason "could not be read" "the failure names the directory"
+                | other -> failtestf "expected a retry, got %A" other
+
+                Expect.isEmpty world.Sink.Sent "nothing was sent: there is no fallback list"
+
+                Expect.isError
+                    (world.Artefacts.Get(scopeA, ReportSubscription.artefactObjectId created.Id)
+                     |> run)
+                    "and nothing was rendered or stored"
+
+                match world.Handler.Execute(jobContext scopeA retryPolicy.MaxAttempts payload) |> run with
+                | PermanentFailure _ -> ()
+                | other -> failtestf "expected the last attempt to fail for good, got %A" other
+
+                let told = world.Sink.Emails |> List.collect (fun (_, email) -> email.Recipients)
+
+                Expect.equal
+                    told
+                    [ RecipientId.User(UserId "ops") ]
+                    "the failure notice went to the operational recipient alone"
+
+                Expect.isFalse
+                    ((reading ()).Reached |> List.concat |> List.contains "ann@board.example")
+                    "and never reached the audience"
+
+                let audit = world.Audit.Last |> Option.get
+                Expect.isTrue audit.Terminal "the audit row records the terminal failure"
+                Expect.equal audit.Audience (Some "board") "against the audience"
+            }
+
+            test "with no operational recipients, a failure is on the job and the audit row only" {
+                let directory = EditableDirectory()
+                directory.Failing <- true
+                let world, _ = audienceWorld directory None
+
+                let created = (world.Api scopeA).CreateSubscription(toBoard []) |> run |> expectOk
+
+                let result =
+                    world.Handler.Execute(
+                        jobContext
+                            scopeA
+                            retryPolicy.MaxAttempts
+                            (ReportSubscriptionJobHandler.encodePayload created.Id)
+                    )
+                    |> run
+
+                Expect.isTrue (result.IsPermanentFailure) "the run failed for good"
+                Expect.isEmpty world.Sink.Sent "and nobody was emailed"
+                Expect.isTrue (world.Audit.Last |> Option.get).Terminal "the audit row is the record"
+            }
+
+            test "an empty audience sends nothing and says so" {
+                let directory = EditableDirectory()
+                directory.SetGroup("g-board", [])
+                let world, _ = audienceWorld directory None
+
+                let created =
+                    (world.Api scopeA).CreateSubscription(toBoard [ "ops" ]) |> run |> expectOk
+
+                match tickOnce world created with
+                | SuccessWithWarning warning ->
+                    Expect.stringContains warning "no members" "the warning names the empty audience"
+                | other -> failtestf "expected a warning, got %A" other
+
+                Expect.isEmpty world.Sink.Sent "nothing was sent"
+            }
+
+            test "an address book that lends nothing reaches nobody, and the run says so" {
+                let directory = EditableDirectory()
+                directory.SetGroup("g-board", [ "ann" ])
+                directory.SetAddress("ann", "ann@board.example")
+                // The stub knows only its own contacts, as a deployment's
+                // own book that does not read the lent addresses would.
+                let world = World(audiences = boardAudiences directory)
+
+                let created = (world.Api scopeA).CreateSubscription(toBoard []) |> run |> expectOk
+
+                Expect.isTrue (tickOnce world created).IsPermanentFailure "the run failed rather than sending elsewhere"
+                Expect.isEmpty world.Sink.Sent "and nothing was sent"
+            }
+
+            test "no member's address is persisted" {
+                let directory = EditableDirectory()
+                directory.SetGroup("g-board", [ "ann" ])
+                directory.SetAddress("ann", "ann@board.example")
+                let written = ResizeArray<string * byte[]>()
+                let world, _ = audienceWorld directory (Some written)
+
+                let created = (world.Api scopeA).CreateSubscription(toBoard []) |> run |> expectOk
+                Expect.equal (tickOnce world created) Success "the send succeeds"
+
+                Expect.isNonEmpty written "the run wrote its artefact and its outcome"
+
+                for name, bytes in written do
+                    Expect.isFalse
+                        ((Encoding.UTF8.GetString bytes).Contains "ann@board.example")
+                        $"blob {name} holds no member's address"
+
+                Expect.isFalse
+                    ((sprintf "%A" world.Audit.Entries).Contains "ann@board.example")
+                    "nor does the audit payload"
+
+                let after = world.Subscriptions.Get(scopeA, created.Id) |> run |> Option.get
+
+                match after.LastRun with
+                | RunSucceeded(_, _, _, reached) -> Expect.equal reached 1 "the run records the count it reached"
+                | other -> failtestf "expected RunSucceeded, got %A" other
+
+                Expect.equal (after.Audience |> Option.map _.Role) (Some "board") "beside the audience it was sent to"
+            }
+
+            test "exactly one of recipients and an audience, refused at create and at update" {
+                let directory = EditableDirectory()
+                directory.SetGroup("g-board", [ "ann" ])
+                let world, _ = audienceWorld directory None
+                let api = world.Api scopeA
+
+                let both = {
+                    toBoard [] with
+                        RecipientUserIds = [ "alice" ]
+                }
+
+                Expect.equal (api.CreateSubscription both |> run |> expectError) RecipientsAndAudience "both, at create"
+
+                let neither = {
+                    newSubscription with
+                        RecipientUserIds = []
+                }
+
+                Expect.equal (api.CreateSubscription neither |> run |> expectError) NoRecipients "neither, at create"
+
+                let created = api.CreateSubscription newSubscription |> run |> expectOk
+
+                Expect.equal
+                    (api.UpdateSubscription(created.Id, both) |> run |> expectError)
+                    RecipientsAndAudience
+                    "both, at update"
+
+                let toAudience = api.UpdateSubscription(created.Id, toBoard []) |> run |> expectOk
+                Expect.isEmpty toAudience.RecipientUserIds "a subscription moved to an audience names no recipients"
+
+                let unmapped = {
+                    toBoard [] with
+                        Audience =
+                            Some {
+                                Role = "auditors"
+                                OperationalRecipientUserIds = []
+                            }
+                }
+
+                match api.CreateSubscription unmapped |> run |> expectError with
+                | UnknownAudience("auditors", _) -> ()
+                | other -> failtestf "expected the unmapped role refused, got %A" other
+            }
+
+            test "an audience is refused where no audience directory is composed, naming the seam" {
+                let world = World()
+
+                match (world.Api scopeA).CreateSubscription(toBoard []) |> run |> expectError with
+                | UnknownAudience("board", reason) ->
+                    Expect.stringContains reason "IAudienceDirectory" "the refusal names the seam to compose"
+                | other -> failtestf "expected the audience refused, got %A" other
+            }
+
+            test "the job and the API are composed with one audience reading" {
+                let directory = EditableDirectory()
+                let world, _ = audienceWorld directory None
+
+                let named =
+                    try
+                        ReportingCompose.withReportSubscriptions [] world.JobDeps {
+                            world.ApiDeps with
+                                Audiences = None
+                        }
+                        |> ignore
+
+                        failtest "two audience readings must not compose"
+                    with ReportingCompose.ReportSubscriptionsNotComposable missing ->
+                        missing
+
+                Expect.stringContains (String.concat " " named) "SubscriptionAudiences" "the refusal names the seam"
+            }
+
+            test "a lent address answers in the scope it was lent for, during the send, and nowhere else" {
+                let book =
+                    ToolUp.Platform.Jobs.NotificationAddressBook.BlobBackedNotificationAddressBook(
+                        ToolUp.Platform.Testing.Fakes.standardBlobStorage (),
+                        None
+                    )
+                    :> INotificationAddressBook
+
+                let ann = RecipientId.User(UserId "ann")
+
+                let lent =
+                    Map [
+                        "ann",
+                        {
+                            Address = "ann@board.example"
+                            DisplayName = None
+                        }
+                    ]
+
+                let inScope, otherScope =
+                    ToolUp.Platform.Jobs.RunScopedAddresses.within
+                        scopeA
+                        lent
+                        (async {
+                            let! inScope = book.ResolveEmail(ann, scopeA)
+                            let! otherScope = book.ResolveEmail(ann, scopeB)
+                            return inScope, otherScope
+                        })
+                    |> run
+
+                Expect.equal
+                    (inScope |> Option.map _.Address)
+                    (Some "ann@board.example")
+                    "the blob-backed book reads the lent address"
+
+                Expect.isNone otherScope "but not in another scope"
+                Expect.isNone (book.ResolveEmail(ann, scopeA) |> run) "and not after the send"
+            }
+
+            test "a subscription stored before audiences existed reads back unchanged" {
+                let world = World()
+
+                let created =
+                    (world.Api scopeA).CreateSubscription newSubscription |> run |> expectOk
+
+                // The stored-before shape: the same record with no `Audience`
+                // member at all, as every subscription saved earlier is.
+                let blob = $"{ReportSubscription.StorePrefix}/{scopeA}/{created.Id}.json"
+
+                let stored =
+                    world.Blobs.Download(ScopeKey.PlatformContainer, blob) |> run |> expectOk
+
+                let node = Text.Json.Nodes.JsonNode.Parse(Encoding.UTF8.GetString stored).AsObject()
+                Expect.isTrue (node.Remove "Audience") "the current shape carries the member"
+
+                world.Blobs.Upload(ScopeKey.PlatformContainer, blob, Encoding.UTF8.GetBytes(node.ToJsonString()))
+                |> run
+                |> expectOk
+                |> ignore
+
+                let readBack = world.Subscriptions.Get(scopeA, created.Id) |> run |> Option.get
+
+                Expect.equal
+                    readBack
+                    created
+                    "the stored-before record reads back unchanged, delivering to its recipients"
             }
         ]
     ]

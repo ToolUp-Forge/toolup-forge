@@ -1379,6 +1379,9 @@ ToolUp.Platform.Jobs.RunJob`1..ctor(System.String, Microsoft.FSharp.Core.FSharpF
 ToolUp.Platform.Jobs.RunJob`1.Name : System.String { get }
 ToolUp.Platform.Jobs.RunJob`1.Parse : Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Core.FSharpResult`2[Req, System.String]] { get }
 ToolUp.Platform.Jobs.RunJob`1.Run : Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Platform.JobContext, Microsoft.FSharp.Core.FSharpFunc`2[Req, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.Unit, ToolUp.Platform.Jobs.RunFailure]]]] { get }
+ToolUp.Platform.Jobs.RunScopedAddresses (class)
+ToolUp.Platform.Jobs.RunScopedAddresses.tryEmail(ToolUp.Platform.RecipientId, System.String) : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.EmailAddress]
+ToolUp.Platform.Jobs.RunScopedAddresses.within`1(System.String, Microsoft.FSharp.Collections.FSharpMap`2[System.String, ToolUp.Platform.EmailAddress], Microsoft.FSharp.Control.FSharpAsync`1[T]) : Microsoft.FSharp.Control.FSharpAsync`1[T]
 ToolUp.Platform.Jobs.SSE (class)
 ToolUp.Platform.Jobs.SSE.dataFrame(System.String) : System.Byte[]
 ToolUp.Platform.Jobs.SSE.keepaliveBytes : System.Byte[] { get }

@@ -1,6 +1,6 @@
 # forge composition profile — `server-app-host`
 
-**Profile version 7.16.** forge's evaluator profile of the **App-composition wire specification, format version 1**
+**Profile version 7.17.** forge's evaluator profile of the **App-composition wire specification, format version 1**
 (<https://github.com/Fuaran-Build/fuaran-app-composition-specification>, cited throughout as *core*). Sections §P1–§P8 are **normative** within this profile. §P0 and Appendix P-A
 are not.
 
@@ -47,7 +47,7 @@ Each shape this profile fills in is the core's, cited by its section: the root (
 | | |
 |---|---|
 | Profile identifier | `server-app-host` |
-| Profile version | 7.16 |
+| Profile version | 7.17 |
 | Profile kind | vocabulary (core §8.6) |
 | Core | App-composition wire specification, format version 1 — <https://github.com/Fuaran-Build/fuaran-app-composition-specification> |
 | Core version | 1 |
@@ -544,6 +544,21 @@ the schedule beside it is read on that zone's wall clock, a local time a clock c
 narrative without a cadence `narrative-malformed` (§P4.24), under the classes they already had. Every 7.15 composition
 carries no `timeZone`, so it encodes byte for byte as before and is valid at 7.16 with the same verdict, and each of its
 schedules is still read in UTC.
+
+**7.16 → 7.17 lets a subscription be addressed to an audience, additively.** Until 7.17 a `standingSubscription`
+named its `recipients` as identities, so a report for a client's board was sent to whoever was on the board when the
+composition was written, and a member who left kept receiving it until someone edited the list. 7.17 adds two OPTIONAL
+members to §P3.14: `audience`, a reader role a `publication` page of the composition names in its `readers` (§P3.3), whose
+current members a host reads from its directory at every send and reaches, recording none of their addresses; and
+`operationalRecipients`, the identities told when such a subscription's run fails, so that a failure is never announced
+to the audience. §P4.48 now holds a subscription to exactly one of `recipients` and `audience`: carrying neither is
+`subscription-recipients-empty`, as an empty `recipients` always was, and carrying both is the new class
+`subscription-addressed-twice`. Two rules and their classes are added: the audience is one a publication names
+(§P4.104, `subscription-audience-undeclared`), and operational recipients stand only beside an audience, non-empty and
+each named once (§P4.105, `subscription-operational-recipients-unfit`). Every 7.16 composition carries neither member,
+so it encodes byte for byte as before and is valid at 7.17 with the same verdict; the one verdict that moves is a
+subscription with no `recipients` member at all, a malformed node at 7.16, which 7.17 refuses as
+`subscription-recipients-empty`.
 
 ## §P2. Token vocabularies
 
@@ -1684,7 +1699,9 @@ it may do with one setting.
 | `schedule` | string | REQUIRED |
 | `timeZone` | string | OPTIONAL (7.16); absent when the schedule is read in UTC |
 | `principal` | string | REQUIRED |
-| `recipients` | array of string | REQUIRED |
+| `recipients` | array of string | REQUIRED unless `audience` is present; absent beside `audience` (7.17) |
+| `audience` | string | OPTIONAL (7.17); absent when the subscription names its recipients |
+| `operationalRecipients` | array of string | OPTIONAL (7.17); carried only beside `audience`; non-empty when present |
 | `format` | profile token (§P2.18) | REQUIRED |
 | `digest` | digest object | OPTIONAL (7.7); absent when the email carries only where to read the report |
 
@@ -1699,9 +1716,23 @@ message to each of `recipients` — identities, resolved to an address by the ho
 when present (7.16), names the zone whose wall clock `schedule` is read on (§P4.49, §P4.103); a subscription without
 one is read in UTC, as before 7.16.
 
+`audience`, when present (7.17), addresses the subscription to the readers of a publication instead of to named
+identities: it is a reader role a `publication` page of the composition names in its `readers` (§P3.3, §P4.104), and on
+each tick the host reads that role's CURRENT members from its directory and delivers to each of them, so a reader who
+leaves the role stops receiving and one who joins starts, with no edit to the composition. A host reads the members at
+every send and keeps no list of them: a directory it cannot read sends nothing on that tick and the run fails, to be
+retried, rather than reaching a list it read before; a role with no member sends nothing and the run says so. The
+addresses it reads are used for that send only and are recorded nowhere; the run and its audit record carry the audience
+and the number of readers reached. `operationalRecipients` (7.17) names the identities told when such a run fails, so
+that a failure is never announced to the audience; a subscription naming none records its failure on the run and in the
+audit trail only. A subscription to named `recipients` is told its failures as before 7.17.
+
 A subscription binding no parameter omits `parameters`, and an empty `parameters` array is a malformed
-node. `recipients` is REQUIRED, so its absence and a non-string entry are malformed nodes; an empty
-array reads, and is refused by §P4.48 — "deliver to nobody" is a declaration error, not a spelling.
+node. A subscription carries exactly one of `recipients` and `audience` (§P4.48): one carrying both says two
+things, and one carrying neither delivers to nobody, so each is refused there rather than read as the other. A
+non-string entry of `recipients` or `operationalRecipients`, and an `audience` that is not a string, are malformed
+nodes; an empty `recipients` array reads, and is refused by §P4.48 — "deliver to nobody" is a declaration error, not a
+spelling.
 
 A digest object, in this order:
 
@@ -2495,10 +2526,15 @@ placeholder of that template is `required`: the producer supplies one value, so 
 second could never render under it. (A producer whose `template` names no `reportTemplate` is
 §P4.46's, and is not also refused here.)
 
-### §P4.48 A subscription names a recipient — `subscription-recipients-empty`
+### §P4.48 A subscription names a recipient — `subscription-recipients-empty`, `subscription-addressed-twice`
 
-A `standingSubscription`'s `recipients` holds at least one entry that is not blank. A subscription
-delivering to nobody is a declaration error, refused here rather than run on schedule to no effect.
+A `standingSubscription` carries exactly one of `recipients` and `audience` (7.17). Carrying `recipients`, it holds at
+least one entry that is not blank; a subscription carrying neither member, or an empty or wholly blank `recipients`, is
+refused as `subscription-recipients-empty`. A subscription delivering to nobody is a declaration error, refused here
+rather than run on schedule to no effect. A subscription carrying both is refused as `subscription-addressed-twice`: a
+host could only deliver to one of them, and a reader of the composition could not tell which. A subscription carrying
+`audience` alone meets this rule, and §P4.104 says which audiences it may name. Presence decides, as it does for a
+principal (§P4.82): a blank `audience` beside `recipients` is both. Refused once per subscription.
 
 ### §P4.49 A subscription's schedule is a cron expression in the registered grammar — `subscription-schedule-invalid`
 
@@ -2983,6 +3019,27 @@ composition names refuses it at startup under this class too, naming the node an
 host's time-zone data, read by `CronExpression.tryScheduleZone`. A zone added to the database after the copy a host carries
 is therefore one a newer host may run and an older one refuses, never one it runs in UTC.
 
+### §P4.104 A subscription's audience is a publication's readers — `subscription-audience-undeclared`
+
+A `standingSubscription`'s `audience` (7.17) is a NAME, as §P4.31 holds a reader to be, and it is one of the `readers`
+a `pageRef` of the same composition names whose `audience` is `publication` (§P3.3). A blank audience, and one no
+publication names, are refused. A subscription's audience is a reader role the composition already publishes to, so
+that what it sends by email reaches the readers the composition has already admitted to the publication, and no
+others: a role no page names is one a reader of the composition cannot check against anything it publishes. A
+subscription §P4.48 refuses for carrying both members is not also refused here.
+
+A host reads the audience's members from its directory at each send (§P3.14), and a host that has no directory to read
+them from refuses a composition declaring an audience at startup under this class too, naming the node, rather than
+start a subscription that would deliver to nobody on every tick.
+
+### §P4.105 Operational recipients stand beside an audience — `subscription-operational-recipients-unfit`
+
+A `standingSubscription`'s `operationalRecipients` (7.17) stands only beside `audience`, holds at least one entry, and
+each entry is not blank and appears once. Beside `recipients` the member would name a second list nobody reads, since a
+subscription to named recipients tells them its failures; an empty list is "no operational recipient" spelled a second
+way, and the absent member already says it. A subscription §P4.48 refuses for carrying both `recipients` and `audience`
+is not also refused here.
+
 ## §P5. Extension
 
 This profile registers no extension declaration of its own. The core registry (core §7.4) applies
@@ -3003,7 +3060,7 @@ the profile by name. It carries every `core` obligation (core §2.1) and additio
   `referenceData`, `dataDelivery`, `entityReads`, `reportTemplate`, `reportProducer`,
   `subscriptionPrincipal`, `standingSubscription`, `factBrowse`, `theme`, `uiControl`, `datasetModel`,
   `storedPage`, `knowledgeCollection` and `answerGate` (§P3), and the `content` member of `layoutRef` and `pageRef` (§P3.18);
-- enforces §P4.1–§P4.3, §P4.5, §P4.7–§P4.55 and §P4.57–§P4.103, builds each project the root declares as §P4.56 obliges,
+- enforces §P4.1–§P4.3, §P4.5, §P4.7–§P4.55 and §P4.57–§P4.105, builds each project the root declares as §P4.56 obliges,
   checks an assistant's answers in the mode a declared answer gate names as §P3.22 obliges,
   serves a page as §P3.3 obliges, a fact browse as §P3.15 obliges and a client shell's home entries and browser history as §P3.1 obliges,
   seeds and serves a stored page and declares its signing-key setting as §P3.20 obliges,

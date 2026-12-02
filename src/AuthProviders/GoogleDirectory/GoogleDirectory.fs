@@ -32,6 +32,13 @@ open ToolUp.AuthProviders.GoogleDirectoryAuth
 //     the caller joins by `UserId` and renders the raw id for anything
 //     missing.
 //
+//   * `IAudienceDirectory.GroupMembers` → `GET /admin/directory/v1/groups/
+//     {groupKey}/members?includeDerivedMembership=true`, paged through
+//     `nextPageToken`. Reads who is in a group, nested groups included,
+//     at the moment a report is sent. Needs the
+//     `admin.directory.group.member.readonly` scope delegated beside
+//     `admin.directory.user.readonly`.
+//
 //   * `NotifyInvitation` → `POST /gmail/v1/users/me/messages/send`
 //     (Gmail API), with the token impersonating `SenderUserId`, so the
 //     From: line is the configured invitations mailbox. Needs the
@@ -280,6 +287,46 @@ let private buildRawMessage (sender: string) (n: InvitationNotification) : strin
 let private buildSendPayload (sender: string) (n: InvitationNotification) : string =
     sprintf """{"raw":%s}""" (JsonSerializer.Serialize(buildRawMessage sender n))
 
+/// The delegated scope a group's members are read under.
+[<Literal>]
+let GroupMemberReadonlyScope =
+    "https://www.googleapis.com/auth/admin.directory.group.member.readonly"
+
+/// One page of a group's members: the active users on it, as (id, email),
+/// and the token for the next page, if there is one. A member that is a
+/// group (its own members arrive expanded, by `includeDerivedMembership`),
+/// a customer, or a suspended account is not a reader.
+let private readMembersPage (json: string) : (string * string) list * string option =
+    use document = JsonDocument.Parse json
+    let root = document.RootElement
+
+    let text (element: JsonElement) (name: string) =
+        match element.TryGetProperty name with
+        | true, value when value.ValueKind = JsonValueKind.String ->
+            let s = value.GetString()
+            if String.IsNullOrWhiteSpace s then None else Some(s.Trim())
+        | _ -> None
+
+    let members =
+        match root.TryGetProperty "members" with
+        | true, value when value.ValueKind = JsonValueKind.Array -> [
+            for item in value.EnumerateArray() do
+                let isUser =
+                    text item "type"
+                    |> Option.exists (fun kind -> kind.Equals("USER", StringComparison.OrdinalIgnoreCase))
+
+                let isActive =
+                    text item "status"
+                    |> Option.forall (fun status -> status.Equals("ACTIVE", StringComparison.OrdinalIgnoreCase))
+
+                match isUser && isActive, text item "id", text item "email" with
+                | true, Some id, Some email -> id, email
+                | _ -> ()
+          ]
+        | _ -> []
+
+    members, text root "nextPageToken"
+
 // ─── IUserDirectory implementation ───────────────────────────────────
 
 /// Google Workspace-backed `IUserDirectory`. One instance per
@@ -335,6 +382,9 @@ type GoogleDirectoryUserDirectory(config: GoogleDirectoryConfig, secrets: ISecre
 
     let directoryToken () =
         tokens.GetAsync(config.ImpersonatedAdmin, [ DirectoryReadonlyScope ])
+
+    let groupMembersToken () =
+        tokens.GetAsync(config.ImpersonatedAdmin, [ GroupMemberReadonlyScope ])
 
     /// Bounded prefix of a failure body. Google's error envelopes lead
     /// with the reason, so 200 characters is enough to name the cause
@@ -562,6 +612,78 @@ type GoogleDirectoryUserDirectory(config: GoogleDirectoryConfig, secrets: ISecre
                 | ex -> return Error(sprintf "notification unavailable: %s" ex.Message)
         }
 
+    // Each group's members as they are now, nested groups expanded, every
+    // page followed; one user in two groups once. Nothing is cached, and a
+    // page that fails fails the read: a partial audience is never returned.
+    interface IAudienceDirectory with
+        member _.GroupMembers(groupIds: string list) = async {
+            try
+                let groups = groupIds |> List.choose nonEmpty |> List.map _.Trim() |> List.distinct
+
+                if List.isEmpty groups then
+                    return Ok []
+                else
+                    match! groupMembersToken () with
+                    | Result.Error e -> return Error(sprintf "directory unavailable: %s" e)
+                    | Result.Ok token ->
+                        let! ct = Async.CancellationToken
+
+                        let rec page (groupId: string) (pageToken: string option) found = async {
+                            let url =
+                                sprintf
+                                    "%s/admin/directory/v1/groups/%s/members?includeDerivedMembership=true&maxResults=200%s"
+                                    directoryBase
+                                    (Uri.EscapeDataString groupId)
+                                    (match pageToken with
+                                     | Some next -> "&pageToken=" + Uri.EscapeDataString next
+                                     | None -> "")
+
+                            use request = new HttpRequestMessage(HttpMethod.Get, url)
+                            request.Headers.Authorization <- AuthenticationHeaderValue("Bearer", token)
+
+                            use! response = http.SendAsync(request, ct) |> Async.AwaitTask
+                            let! body = response.Content.ReadAsStringAsync ct |> Async.AwaitTask
+
+                            if not response.IsSuccessStatusCode then
+                                return
+                                    Result.Error(
+                                        describeFailure
+                                            (sprintf "directory unavailable: group %s" groupId)
+                                            response.StatusCode
+                                            body
+                                    )
+                            else
+                                let members, next = readMembersPage body
+
+                                match next with
+                                | Some next when Some next <> pageToken ->
+                                    return! page groupId (Some next) (found @ members)
+                                | _ -> return Result.Ok(found @ members)
+                        }
+
+                        let rec readAll (remaining: string list) found = async {
+                            match remaining with
+                            | [] -> return Result.Ok found
+                            | groupId :: rest ->
+                                match! page groupId None [] with
+                                | Result.Error e -> return Result.Error e
+                                | Result.Ok members -> return! readAll rest (found @ members)
+                        }
+
+                        match! readAll groups [] with
+                        | Result.Error e -> return Error e
+                        | Result.Ok members ->
+                            return
+                                Ok(
+                                    members
+                                    |> List.map (fun (id, email) -> { UserId = id; Email = email })
+                                    |> List.distinctBy _.UserId
+                                )
+            with
+            | :? OperationCanceledException -> return Error "directory request cancelled"
+            | ex -> return Error(sprintf "directory unavailable: %s" ex.Message)
+        }
+
 // ─── Public entry points ─────────────────────────────────────────────
 
 /// Construct an `IUserDirectory` over Google Workspace. The
@@ -582,11 +704,26 @@ let create (secrets: ISecretStore) (config: GoogleDirectoryConfig) : IUserDirect
 let createWithClient (http: HttpClient) (secrets: ISecretStore) (config: GoogleDirectoryConfig) : IUserDirectory =
     GoogleDirectoryUserDirectory(config, secrets, http) :> IUserDirectory
 
+/// The `IAudienceDirectory` over the same Workspace domain and credential as
+/// `create`: reads a group's members, nested groups included, at each call.
+/// The service account needs `admin.directory.group.member.readonly`
+/// delegated beside the user scope; see the README.
+let createAudience (secrets: ISecretStore) (config: GoogleDirectoryConfig) : IAudienceDirectory =
+    GoogleDirectoryUserDirectory(config, secrets, GoogleDirectoryState.getClient ()) :> IAudienceDirectory
+
+/// As `createAudience`, over a caller-supplied `HttpClient`.
+let createAudienceWithClient
+    (http: HttpClient)
+    (secrets: ISecretStore)
+    (config: GoogleDirectoryConfig)
+    : IAudienceDirectory =
+    GoogleDirectoryUserDirectory(config, secrets, http) :> IAudienceDirectory
+
 // ─── Portability audit (six rules) ───────────────────────────────────
 //
-// 1. Identity by value — every `IUserDirectory` member operates over
-//    plain records and strings; no live handle to Google's API, no
-//    token on the surface.
+// 1. Identity by value — every `IUserDirectory` and `IAudienceDirectory`
+//    member operates over plain records and strings; no live handle to
+//    Google's API, no token on the surface.
 // 2. Async at every boundary — every method returns `Async<_>`; HTTP
 //    Tasks bridged via `Async.AwaitTask`.
 // 3. Retry as data — none expressed by this companion. A deployment

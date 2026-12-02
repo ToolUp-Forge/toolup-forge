@@ -9,7 +9,7 @@ layers, companion slots and settings forge composes, registered as found on forg
 
 ## Which profile version this release satisfies
 
-**This release of forge satisfies `server-app-host` 7.16**, the version in `spec/composition-profile.md`, its
+**This release of forge satisfies `server-app-host` 7.17**, the version in `spec/composition-profile.md`, its
 registry and its fixture manifest. The profile is versioned with the surface it describes, so the version a forge
 release satisfies is the one in that release's own `spec/` folder. Pin a profile version, not a forge commit; a
 profile version moves only when its vocabulary does (§P1 of the profile).
@@ -133,6 +133,20 @@ narrative without a cadence `narrative-malformed`. The profile change is additiv
 its verdict and every job it registers. What it asks of a deployment:
 [`docs/migrations/1247-zoned-cron-schedules.md`](../migrations/1247-zoned-cron-schedules.md).
 
+7.17 lets a subscription be addressed to an audience (§P3.14, §P4.48, §P4.104, §P4.105): the OPTIONAL member `audience`,
+a reader role a `publication` page of the composition names in its `readers`, in place of `recipients`, and beside it the
+OPTIONAL `operationalRecipients`, the identities told when a run fails. The audience reduces to
+`StandingReportSubscription.Audience` (a `SubscriptionAudience` in `ToolUp.Reporting.Core`), whose role forge reads at
+each send through the composed `IAudienceDirectory` and the role's reader grants, delivering to each member with an
+address it lends the address book for that send and stores nowhere; the operational recipients reduce to its
+`OperationalRecipientUserIds`. A subscription carrying both `recipients` and `audience` is `subscription-addressed-twice`
+and one carrying neither `subscription-recipients-empty`; an audience no publication names is
+`subscription-audience-undeclared`, which forge also answers at startup for a role it maps to no directory group or a
+deployment composing no directory; operational recipients anywhere but beside an audience, or an empty list of them, are
+`subscription-operational-recipients-unfit`. A composition naming no audience keeps its verdict and every subscription
+it starts. What it asks of a deployment:
+[`docs/migrations/1249-subscription-audience.md`](../migrations/1249-subscription-audience.md).
+
 ## How the check works
 
 `CompositionProfileSurfaceTests`, in the Platform test pack that `verify.ps1` runs, is the profile's §P7 gate. It is a
@@ -198,7 +212,13 @@ resolve.
 to `IPageDocumentStore.Seed`, each of which must resolve, and `signingKeySetting` to no forge member, with the reason
 stated. The three compose steps and the two routes the kind reduces to must resolve too.
 
-**A schedule's zone.** `standingSubscription.timeZone` is bound to `StandingReportSubscription.TimeZone` and`n`dataDelivery.timeZone` to the `timeZone` of `DataSourceDelivery.ScheduledPull`, each of which must resolve. A narrative's`nzone is bound to nothing: forge realises no narrative cadence.
+**A schedule's zone.** `standingSubscription.timeZone` is bound to `StandingReportSubscription.TimeZone` and
+`dataDelivery.timeZone` to the `timeZone` of `DataSourceDelivery.ScheduledPull`, each of which must resolve. A narrative's
+zone is bound to nothing: forge realises no narrative cadence.
+
+**A subscription's audience.** `standingSubscription.audience` is bound to `StandingReportSubscription.Audience` and
+`standingSubscription.operationalRecipients` to `SubscriptionAudience.OperationalRecipientUserIds`, each of which must
+resolve.
 
 **The answer gate.** Each token of `answerGate.mode` is bound to a case of `AnswerGateMode`, and the binding names the
 case a composition with no gate means, which must be the case `off` is bound to. Every case of that union must be one of

@@ -79,6 +79,7 @@ let private registeredTests =
         HostThemeTokensTests.tests
         BrandKitLayoutTests.tests
         GoogleDirectoryTests.tests
+        EntraDirectoryAudienceTests.tests
         WithRequestHeadersPassthroughTests.tests
         ConsentProviderTests.tests
         ConsentGatedScriptTests.tests

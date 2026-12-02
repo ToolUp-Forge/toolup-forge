@@ -2,7 +2,7 @@
   "specification": "app-composition-wire",
   "coreVersion": 1,
   "profile": "server-app-host",
-  "profileVersion": "7.16",
+  "profileVersion": "7.17",
   "note": "The machine-readable rendering of composition-profile.md sections P2, P3 and P8. Normative; the composition-profile surface check in this repository compares the two renderings and fails when they disagree. Counts appear nowhere: this file is the enumeration.",
   "tokens": {
     "appRoot.base": {
@@ -354,7 +354,9 @@
         { "name": "schedule", "type": "string", "presence": "required" },
         { "name": "timeZone", "type": "string", "presence": "optional; absent when the schedule is read in UTC" },
         { "name": "principal", "type": "string", "presence": "required" },
-        { "name": "recipients", "type": "array of string", "presence": "required; may be empty" },
+        { "name": "recipients", "type": "array of string", "presence": "required unless audience is present; absent beside audience; may be empty" },
+        { "name": "audience", "type": "string", "presence": "optional; absent when the subscription names its recipients" },
+        { "name": "operationalRecipients", "type": "array of string", "presence": "optional; carried only beside audience; non-empty when present" },
         { "name": "format", "type": "profile token", "presence": "required" },
         { "name": "digest", "type": "digest object", "presence": "optional; absent when the email carries only where to read the report" }
       ],
@@ -587,6 +589,9 @@
     "narrative-knowledge-forbidden",
     "answer-gate-without-ai",
     "answer-gate-without-tier",
-    "schedule-zone-unknown"
+    "schedule-zone-unknown",
+    "subscription-addressed-twice",
+    "subscription-audience-undeclared",
+    "subscription-operational-recipients-unfit"
   ]
 }

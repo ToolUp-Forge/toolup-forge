@@ -65,6 +65,10 @@ type ReportSubscriptionApiDeps = {
     /// supports and what a cron-scheduled report needs; a deployment on
     /// a distributed scheduler may raise it.
     Precision: JobPrecision
+    /// How an audience is read — the SAME value the job handler is built
+    /// with, so a subscription is accepted only for an audience its runs can
+    /// read. `None`: a subscription naming an audience is refused.
+    Audiences: SubscriptionAudiences option
 }
 
 /// The scheduler job id for a subscription is derived, not stored: the
@@ -260,7 +264,17 @@ let private saveUnder
     (request: NewReportSubscription)
     : Async<Result<ReportSubscription, SubscriptionError>> =
     async {
-        match ReportSubscriptionStore.validate deps.Producers scopeId id createdBy createdAt lastRun request with
+        match
+            ReportSubscriptionStore.validate
+                deps.Producers
+                deps.Audiences
+                scopeId
+                id
+                createdBy
+                createdAt
+                lastRun
+                request
+        with
         | Error e -> return Error e
         | Ok subscription ->
             let! stored = deps.Subscriptions.Save(scopeId, subscription)

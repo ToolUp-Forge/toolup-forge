@@ -34,6 +34,7 @@
         <Compile Include="..\ToolUp.Platform.Tests\Contracts\ClientHostCapabilitiesContract.fs" Link="Contracts\ClientHostCapabilitiesContract.fs" />
         <Compile Include="..\ToolUp.Platform.Tests\Contracts\IConsentProviderContract.fs" Link="Contracts\IConsentProviderContract.fs" />
         <Compile Include="..\ToolUp.Platform.Tests\Contracts\IAdAnalyticsSinkContract.fs" Link="Contracts\IAdAnalyticsSinkContract.fs" />
+        <Compile Include="..\ToolUp.Platform.Tests\Contracts\IAudienceDirectoryContract.fs" Link="Contracts\IAudienceDirectoryContract.fs" />
         <Compile Include="..\ToolUp.Platform.Tests\Support\SubjectWildcardAnalyzer.fs" Link="Support\SubjectWildcardAnalyzer.fs" />
         <Compile Include="..\ToolUp.Remoting.Analyzers\Recognition.fs" Link="Support\RemotingAnalyzerRecognition.fs" />
         <Compile Include="..\ToolUp.Platform.Tests\Remoting\WireCorpus.fs" Link="Remoting\WireCorpus.fs" />
@@ -146,6 +147,7 @@
         <Compile Include="..\ToolUp.Platform.Tests\InProcess\OpenCoreVocabularyNeutralityTests.fs" Link="InProcess\OpenCoreVocabularyNeutralityTests.fs" />
         <Compile Include="..\ToolUp.Platform.Tests\Conformance\ModelExecutionSpecConformance.fs" Link="Conformance\ModelExecutionSpecConformance.fs" />
         <Compile Include="..\ToolUp.Platform.Tests\InProcess\GoogleDirectoryTests.fs" Link="InProcess\GoogleDirectoryTests.fs" />
+        <Compile Include="..\ToolUp.Platform.Tests\InProcess\EntraDirectoryAudienceTests.fs" Link="InProcess\EntraDirectoryAudienceTests.fs" />
         <Compile Include="..\ToolUp.Platform.Tests\InProcess\ModelInputProofOracleTests.fs" Link="InProcess\ModelInputProofOracleTests.fs" />
         <Compile Include="..\ToolUp.Platform.Tests\InProcess\FactPresentationTests.fs" Link="InProcess\FactPresentationTests.fs" />
         <Compile Include="..\ToolUp.Platform.Tests\InProcess\AppCompositionCorpus.fs" Link="InProcess\AppCompositionCorpus.fs" />
@@ -157,6 +159,7 @@
         <ProjectReference Include="..\ToolUp.AI.Core\ToolUp.AI.Core.fsproj" />
         <ProjectReference Include="..\ToolUp.AI.Wire\ToolUp.AI.Wire.fsproj" />
         <ProjectReference Include="..\AuthProviders\GoogleDirectory\GoogleDirectory.fsproj" />
+        <ProjectReference Include="..\AuthProviders\EntraDirectory\EntraDirectory.fsproj" />
         <ProjectReference Include="..\AuthProviders\OidcClient\OidcClient.fsproj" />
         <ProjectReference Include="..\ToolUp.AuthProviders.Oidc.Shared\ToolUp.AuthProviders.Oidc.Shared.fsproj" />
         <ProjectReference Include="..\ToolUp.BrandKit\ToolUp.BrandKit.fsproj" />

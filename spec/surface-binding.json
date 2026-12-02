@@ -1,6 +1,6 @@
 {
   "profile": "server-app-host",
-  "profileVersion": "7.16",
+  "profileVersion": "7.17",
   "note": "forge's binding of the profile's registered tokens to its own composable surface. Not part of the wire format and not normative for any other evaluator: a token is a wire spelling, and this file says which forge type, field or builder each one reduces to. It also names the parts of forge's reflected surface the profile deliberately does not register, each with its reason, so a forge release that grows its surface fails the surface check until the profile either registers the addition or says here why it does not.",
   "bases": {
     "serverApp": { "assembly": "ToolUp.Platform.Server", "type": "ToolUp.Platform.Compose.ServerApp" },
@@ -300,6 +300,18 @@
       "assembly": "ToolUp.Reporting.Core",
       "type": "ToolUp.Reporting.StandingReportSubscription",
       "member": "TimeZone"
+    },
+    "audience": {
+      "reducesTo": "The Role of the SubscriptionAudience the StandingReportSubscription's Audience carries, its RecipientUserIds left empty: at each send the run reads the role's current members, the directory groups SubscriptionAudiences maps the role to read through the composed IAudienceDirectory together with the role's in-platform reader grants in the subscription's scope, and delivers to each with an address it lends the address book for that send only. A role the deployment maps to no group, or a deployment composing no directory, refuses the start with UnknownAudience (profile section P4.104). A subscription's audience is not a ServerConfig setting, so the member is bound here and not under settings.",
+      "assembly": "ToolUp.Reporting.Core",
+      "type": "ToolUp.Reporting.StandingReportSubscription",
+      "member": "Audience"
+    },
+    "operationalRecipients": {
+      "reducesTo": "The OperationalRecipientUserIds of the subscription's SubscriptionAudience: the identities a run's terminal failure is sent to, through the address book as named recipients are, in place of the audience. Absent, it is the empty list and a failure is recorded on the run and in the audit trail only (profile section P4.105).",
+      "assembly": "ToolUp.Reporting.Core",
+      "type": "ToolUp.Reporting.SubscriptionAudience",
+      "member": "OperationalRecipientUserIds"
     }
   },
   "dataDelivery": {
