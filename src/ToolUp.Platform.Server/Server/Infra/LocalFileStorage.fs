@@ -35,13 +35,29 @@ type LocalFileStorage(baseDir: string) =
         let rootWithSep = rootedBase + string Path.DirectorySeparatorChar
         path.StartsWith(rootWithSep, StringComparison.Ordinal) || path = rootedBase
 
+    // A blob name may hold a `:` (a RAG scope key is `team:{id}`), which a
+    // Windows path segment cannot: there it is the drive or alternate-stream
+    // separator, so the write failed. On Windows a name is held on disk with
+    // `%` and `:` escaped (`%25`, `%3A`), and `List` reverses it; elsewhere
+    // the name is the path, unchanged.
+    let escapesNames = OperatingSystem.IsWindows()
+
+    let toDiskName (name: string) =
+        if escapesNames then
+            name.Replace("%", "%25").Replace(":", "%3A")
+        else
+            name
+
+    let ofDiskName (name: string) =
+        if escapesNames then Uri.UnescapeDataString name else name
+
     /// Resolve a blob's full on-disk path and verify it sits under
     /// `baseDir`. Returns `Result<string, string>` — `Error` carries
     /// a generic "invalid path" reason; the offending container/blob
     /// name MUST NOT be echoed back to the caller (could leak the
     /// attacker-controlled string into logs).
     let resolveBlobPath container blobName : Result<string, string> =
-        let combined = Path.Combine(rootedBase, container, blobName)
+        let combined = Path.Combine(rootedBase, toDiskName container, toDiskName blobName)
 
         try
             let resolved = Path.GetFullPath combined
@@ -57,7 +73,7 @@ type LocalFileStorage(baseDir: string) =
     /// verify it sits under `baseDir`. Used by `List` which needs the
     /// directory itself, not a child blob path.
     let resolveContainerDir container : Result<string, string> =
-        let combined = Path.Combine(rootedBase, container)
+        let combined = Path.Combine(rootedBase, toDiskName container)
 
         try
             let resolved = Path.GetFullPath combined
@@ -406,7 +422,7 @@ type LocalFileStorage(baseDir: string) =
                     // across local and cloud backends.
                     try
                         return
-                            Directory.GetFiles(dir, $"{prefix}*", SearchOption.AllDirectories)
+                            Directory.GetFiles(dir, $"{toDiskName prefix}*", SearchOption.AllDirectories)
                             // `GetRelativePath` returns the OS separator, so
                             // this yielded `memberships\alice.json` on Windows
                             // and `memberships/alice.json` on Linux. Blob names
@@ -426,7 +442,7 @@ type LocalFileStorage(baseDir: string) =
                             // `IsLastOwner` always false and letting the last
                             // Owner of a team be removed on Windows (Phase 617).
                             // Pinned by the `IBlobStorage` contract pack.
-                            |> Array.map (fun p -> Path.GetRelativePath(dir, p).Replace('\\', '/'))
+                            |> Array.map (fun p -> ofDiskName (Path.GetRelativePath(dir, p).Replace('\\', '/')))
                             |> Array.toList
                     with :? DirectoryNotFoundException ->
                         return []
