@@ -2412,6 +2412,14 @@ module PlatformDecoders =
             | 0 -> Some(Decode.payload (Decode.asString |> Decode.map Trigger.CronTrigger))
             | 1 -> Some(Decode.payload (Decode.asString |> Decode.map Trigger.OnEvent))
             | 2 -> Some(Decode.case0 Trigger.Manual)
+            | 3 ->
+                Some(
+                    Decode.fields
+                        2
+                        (Decode.succeed (fun expression timeZone -> Trigger.ZonedCronTrigger(expression, timeZone))
+                         |> Decode.apply (Decode.field "expression" 0 Decode.asString)
+                         |> Decode.apply (Decode.field "timeZone" 1 Decode.asString))
+                )
             | _ -> None)
 
     /// Generated decoder for `IdempotencyKey` — one combinator per field or case, read off the type's own shape.

@@ -14,19 +14,32 @@ module ToolUp.Platform.Jobs.SchedulerPolicy
 open System
 open ToolUp.Platform
 
-/// `NextRunAt` for a trigger, after `after`: the next cron occurrence, or
-/// `None` for an `OnEvent` / `Manual` job, which has no schedulable advance
-/// time. Computed with forge's own cron parser on every implementation,
-/// because `NextRunAt` is a field of the SHARED definition that an admin UI
-/// renders and `IJobStore.DueJobs` selects on.
+/// `NextRunAt` for a trigger, after `after`: the next cron occurrence, read
+/// in the trigger's zone when it names one, or `None` for an `OnEvent` /
+/// `Manual` job, which has no schedulable advance time. Computed with
+/// forge's own cron parser on every implementation, because `NextRunAt` is a
+/// field of the SHARED definition that an admin UI renders and
+/// `IJobStore.DueJobs` selects on.
 let computeNextRunAt (trigger: Trigger) (after: DateTime) : DateTime option =
-    match trigger with
-    | CronTrigger expression ->
-        match CronExpression.tryParse expression with
-        | Ok cron -> CronExpression.nextRunAfter cron after
+    match Trigger.tryCron trigger with
+    | Some(expression, timeZone) ->
+        match CronExpression.tryParseIn expression timeZone with
+        | Ok(cron, None) -> CronExpression.nextRunAfter cron after
+        | Ok(cron, Some zone) -> CronExpression.nextRunAfterIn zone cron after
         | Error _ -> None
-    | OnEvent _
-    | Manual -> None
+    | None -> None
+
+/// Is the minute `at` (UTC) one of a cron trigger's occurrences under
+/// `computeNextRunAt`'s rule? A backend that computes a zoned trigger's fire
+/// times itself asks this before it dispatches, so it fires at the
+/// occurrences this rule names and no others. Always `false` for an event or
+/// manual trigger.
+let firesAt (trigger: Trigger) (at: DateTime) : bool =
+    let minute =
+        DateTime(at.Year, at.Month, at.Day, at.Hour, at.Minute, 0, DateTimeKind.Utc)
+
+    computeNextRunAt trigger (minute.AddMinutes -1.0)
+    |> Option.exists (fun next -> DateTime.SpecifyKind(next, DateTimeKind.Utc) = minute)
 
 /// Is `job` still due for the tick at `tickAt`? The predicate
 /// `IJobStore.DueJobs` selects on (`NextRunAt <= now`), so a job this answers
@@ -38,20 +51,21 @@ let stillDueAt (tickAt: DateTime) (job: JobDefinition) : bool =
     | None -> false
 
 /// The `Schedule` validation chain, first failure wins: the cron expression
-/// parses, the handler is registered, the precision is supported.
+/// parses and any zone it names is a known IANA zone, the handler is
+/// registered, the precision is supported.
 ///
 /// `Second` is rejected by every implementation, and that is a statement
-/// about the TRIGGER VOCABULARY: `Trigger.CronTrigger` is five-field crontab,
+/// about the TRIGGER VOCABULARY: a cron trigger is five-field crontab,
 /// whose finest granularity is one minute, so there is no way to ask for a
 /// sub-minute schedule through this interface (portability rule 6).
 let validate (isRegistered: string -> bool) (registration: JobRegistration) : Result<unit, ScheduleError> =
     let cronCheck =
-        match registration.Trigger with
-        | CronTrigger expression ->
-            match CronExpression.tryParse expression with
+        match Trigger.tryCron registration.Trigger with
+        | Some(expression, timeZone) ->
+            match CronExpression.tryParseIn expression timeZone with
             | Ok _ -> Ok()
             | Error reason -> Error(InvalidCron(expression, reason))
-        | _ -> Ok()
+        | None -> Ok()
 
     match cronCheck with
     | Error e -> Error e

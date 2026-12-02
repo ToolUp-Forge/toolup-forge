@@ -11,6 +11,146 @@ open ToolUp.Platform.Jobs
 // exercise it directly without the contract-pack indirection that
 // the persistence interfaces use.
 
+// ─── Zoned expressions — the 2026 UK clock changes ───────────────
+//
+// Clocks in Europe/London go forward at 01:00 UTC on 29 March 2026 (01:00
+// GMT becomes 02:00 BST) and back at 01:00 UTC on 25 October 2026 (02:00
+// BST becomes 01:00 GMT). Every instant here is fixed, so nothing reads the
+// machine's clock or its zone.
+
+let private utc (y: int) (mo: int) (d: int) (h: int) (mi: int) =
+    DateTime(y, mo, d, h, mi, 0, DateTimeKind.Utc)
+
+let private london =
+    match CronExpression.tryScheduleZone "Europe/London" with
+    | Ok zone -> zone
+    | Error reason -> failwith reason
+
+let private parsed (expression: string) =
+    CronExpression.tryParse expression
+    |> Result.defaultWith (fun reason -> failwith reason)
+
+/// The first `count` fires of `expression` on `zone`'s wall clock after
+/// `from`, each found from the one before, as a scheduler advances.
+let private firesIn (zone: TimeZoneInfo) (expression: string) (from: DateTime) (count: int) =
+    let cron = parsed expression
+
+    List.unfold
+        (fun (after, left) ->
+            if left = 0 then
+                None
+            else
+                CronExpression.nextRunAfterIn zone cron after
+                |> Option.map (fun next -> next, (next, left - 1)))
+        (from, count)
+
+let private zonedTests =
+    testList "zoned expressions" [
+
+        test "0 7 * * * in Europe/London fires at 07:00 local on every day of 2026" {
+            let fires = firesIn london "0 7 * * *" (utc 2025 12 31 12 0) 365
+
+            Expect.equal (List.length fires) 365 "one fire a day"
+
+            fires
+            |> List.iteri (fun i fire ->
+                let local = TimeZoneInfo.ConvertTimeFromUtc(fire, london)
+                let day = DateTime(2026, 1, 1).AddDays(float i)
+                let date = day.ToString "yyyy-MM-dd"
+                Expect.equal (local.Date, local.Hour, local.Minute) (day, 7, 0) $"fire {i} is 07:00 on {date}"
+                Expect.equal fire.Kind DateTimeKind.Utc "a fire is a UTC instant")
+
+            let on (mo: int) (d: int) =
+                fires |> List.find (fun f -> f.Month = mo && f.Day = d)
+
+            Expect.equal (on 3 28) (utc 2026 3 28 7 0) "07:00 GMT the day before the clocks go forward"
+            Expect.equal (on 3 29) (utc 2026 3 29 6 0) "07:00 BST the day they do"
+            Expect.equal (on 10 24) (utc 2026 10 24 6 0) "07:00 BST the day before the clocks go back"
+            Expect.equal (on 10 25) (utc 2026 10 25 7 0) "07:00 GMT the day they do"
+        }
+
+        test "a local time the spring change skips fires once, when the change ends" {
+            Expect.equal
+                (firesIn london "30 1 * * *" (utc 2026 3 28 12 0) 2)
+                [ utc 2026 3 29 1 0; utc 2026 3 30 0 30 ]
+                "01:30 does not exist on 29 March; it fires at 02:00 BST, then 01:30 BST the next day"
+
+            Expect.equal
+                (firesIn london "*/30 1 * * *" (utc 2026 3 28 12 0) 3)
+                [ utc 2026 3 29 1 0; utc 2026 3 30 0 0; utc 2026 3 30 0 30 ]
+                "01:00 and 01:30 are both skipped on 29 March, and fire once between them"
+        }
+
+        test "a local time the autumn change repeats fires once, at its first occurrence" {
+            Expect.equal
+                (firesIn london "30 1 * * *" (utc 2026 10 24 12 0) 2)
+                [ utc 2026 10 25 0 30; utc 2026 10 26 1 30 ]
+                "01:30 BST on 25 October, not 01:30 GMT an hour later"
+
+            Expect.equal
+                (firesIn london "*/30 1 * * *" (utc 2026 10 24 12 0) 3)
+                [ utc 2026 10 25 0 0; utc 2026 10 25 0 30; utc 2026 10 26 1 0 ]
+                "the repeated 01:00 and 01:30 each fire once"
+        }
+
+        test "an instant during a repeated hour still finds the next local occurrence" {
+            // 01:15 GMT, the second 01:15 of 25 October: 01:30 BST has already
+            // fired, so the next is 01:30 the following day.
+            Expect.equal
+                (firesIn london "30 1 * * *" (utc 2026 10 25 1 15) 1)
+                [ utc 2026 10 26 1 30 ]
+                "the second 01:30 is not a fire"
+        }
+
+        test "a zoned fire is a whole minute, whatever the instant it is found from" {
+            let from = (utc 2026 6 1 5 17).AddTicks 123_456_789L
+
+            Expect.equal
+                (firesIn london "0 7 * * *" from 1)
+                [ utc 2026 6 1 6 0 ]
+                "07:00 BST exactly, with no seconds or ticks carried over"
+        }
+
+        test "an expression read in UTC is the zone-free expression" {
+            let utcZone =
+                match CronExpression.tryScheduleZone "UTC" with
+                | Ok zone -> zone
+                | Error reason -> failwith reason
+
+            let cron = parsed "*/30 1 * * *"
+
+            for from in [ utc 2026 3 28 12 0; utc 2026 10 24 12 0; utc 2026 6 1 1 10 ] do
+                Expect.equal
+                    (CronExpression.nextRunAfterIn utcZone cron from)
+                    (CronExpression.nextRunAfter cron from)
+                    $"from {from:O}"
+        }
+
+        test "tryParseIn reads the expression and an IANA zone as one schedule" {
+            match CronExpression.tryParseIn "0 7 * * *" None with
+            | Ok(_, None) -> ()
+            | other -> failtestf "no zone is UTC, got %A" other
+
+            for zone in [ "Europe/London"; "America/New_York"; "UTC"; "Etc/UTC" ] do
+                match CronExpression.tryParseIn "0 7 * * *" (Some zone) with
+                | Ok(_, Some _) -> ()
+                | other -> failtestf "%s is an IANA zone, got %A" zone other
+        }
+
+        test "tryParseIn refuses a zone that is not an IANA zone this host knows" {
+            for zone in [ "Mars/Olympus_Mons"; ""; "  "; "GMT Standard Time"; "europe/london/extra" ] do
+                match CronExpression.tryParseIn "0 7 * * *" (Some zone) with
+                | Error reason -> Expect.stringContains reason "unknown time zone" $"'{zone}' is refused by name"
+                | Ok _ -> failtestf "'%s' is not a schedule's zone" zone
+        }
+
+        test "tryParseIn refuses a malformed expression before it reads the zone" {
+            match CronExpression.tryParseIn "0 7 * *" (Some "Mars/Olympus_Mons") with
+            | Error reason -> Expect.stringContains reason "5 fields" "the expression's refusal comes first"
+            | Ok _ -> failtest "a four-field expression is refused"
+        }
+    ]
+
 let tests =
     testList "CronExpression" [
 
@@ -116,4 +256,6 @@ let tests =
             | None -> ()
             | Some t -> failtestf "Expected None for Feb 31, got %A" t
         }
+
+        zonedTests
     ]
