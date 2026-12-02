@@ -30,6 +30,11 @@ module ToolUp.Platform.Tests.InProcess.MethodRegistryTests
 //      names it by is the one its generated tool definition cites; the
 //      schema each tool publishes is the one the card's typed parameters
 //      give, unchanged for the assistant.
+//   9. **A card registers from its wire text**: the corpus cards register
+//      from a file, an embedded resource or a string through the package's
+//      codec, rules and hash, and take the same door as a card built in code;
+//      a tampered byte, a broken rule and an unreadable source are each
+//      refused by name, beside forge's registration refusals.
 
 open System
 open System.Text.Json
@@ -1182,16 +1187,19 @@ let private sampleView: RegisteredView = {
 }
 
 /// The hash a generated tool definition cites its card by.
-let private citedHash (card: Card) : string =
-    match ToolDefinition.generate card with
+let private hashCitedBy (what: string) (toolDefinition: Result<JVal, 'e>) : string =
+    match toolDefinition with
     | Ok(JObj members) ->
         match members |> List.tryFind (fun (k, _) -> k = "card") with
         | Some(_, JObj reference) ->
             match reference |> List.tryFind (fun (k, _) -> k = "hash") with
             | Some(_, JStr hash) -> hash
-            | other -> failtestf "the card reference carries no hash: %A" other
-        | other -> failtestf "the tool definition cites no card: %A" other
-    | other -> failtestf "the tool definition did not generate: %A" other
+            | other -> failtestf "%s: the card reference carries no hash: %A" what other
+        | other -> failtestf "%s cites no card: %A" what other
+    | other -> failtestf "%s did not read: %A" what other
+
+let private citedHash (card: Card) : string =
+    hashCitedBy "the tool definition" (ToolDefinition.generate card)
 
 let private specificationTests =
     testList "the card is the specification's" [
@@ -1242,6 +1250,249 @@ let private specificationTests =
         }
     ]
 
+// ─── 9. A card registers from its wire text ─────────────────────────
+
+let private corpusRoot =
+    IO.Path.Combine(AppContext.BaseDirectory, "fixtures", "method-cards")
+
+let private corpusCards = [ "kmeans"; "weighted-mean"; "linear-trend" ]
+
+let private corpusPath (dir: string) (name: string) = IO.Path.Combine(corpusRoot, dir, name)
+
+let private corpusText (dir: string) =
+    IO.File.ReadAllText(corpusPath dir "card.json")
+
+/// The hash the corpus's own generated tool definition cites its card by:
+/// the citation a deployment copies, read without the package's hash.
+let private corpusHash (dir: string) : string =
+    hashCitedBy $"%s{dir}/tool.json" (Wire.read (IO.File.ReadAllText(corpusPath dir "tool.json")))
+
+/// Binds a card to an evaluator implementing its definition that evaluates
+/// nothing: what is pinned here is the intake, not the method.
+let private stubBound (card: Card) : MethodBinding =
+    MethodTool.bind card {
+        DefinitionHash = card.Identity.DefinitionHash
+        Checks = Map.empty
+        Asserts = []
+        Evaluate = fun _ _ -> async { return Error "Undocumented" }
+    }
+
+let private cardText (source: MethodCardSource) (hash: string) : MethodCardText = {
+    Source = source
+    Hash = hash
+    Bind = stubBound
+}
+
+let private corpusFile (dir: string) : MethodCardText =
+    cardText (MethodCardSource.File(corpusPath dir "card.json")) (corpusHash dir)
+
+let private intakeRefusalsOf (bindings: MethodBinding list) (texts: MethodCardText list) : MethodIntakeRefusal list =
+    match MethodRegistry.registerWithTexts bindings texts with
+    | Ok _ -> failtest "expected the registration to be refused"
+    | Error refusals -> refusals
+
+let private fromTexts (bindings: MethodBinding list) (texts: MethodCardText list) : MethodProfile =
+    match MethodRegistry.registerWithTexts bindings texts with
+    | Ok profile -> profile
+    | Error refusals -> failtestf "registration refused: %A" (refusals |> List.map MethodIntakeRefusal.describe)
+
+/// An assembly holding the given manifest resources, as a producer's
+/// package would.
+type private ResourceAssembly(resources: Map<string, string>) =
+    inherit Reflection.Assembly()
+
+    override _.GetManifestResourceStream(name: string) : IO.Stream =
+        match resources.TryFind name with
+        | Some text -> new IO.MemoryStream(Text.Encoding.UTF8.GetBytes text) :> IO.Stream
+        | None -> null
+
+    override _.GetName(_: bool) =
+        Reflection.AssemblyName "Example.Clustering"
+
+/// One byte of the kmeans card's text changed, in its summary: still a
+/// well-formed card, so only its hash tells it apart.
+let private tampered () =
+    let text = corpusText "kmeans"
+    let at = text.IndexOf "Partitions"
+    Expect.isGreaterThan at 0 "the summary is where the fixture has it"
+    text.Substring(0, at) + "Partitiona" + text.Substring(at + "Partitions".Length)
+
+let private intakeTests =
+    testList "a card registers from its wire text" [
+        test "the three corpus cards register from their files and are tools and profile entries" {
+            let profile = fromTexts [] (corpusCards |> List.map corpusFile)
+
+            let cards = corpusCards |> List.map (fun dir -> CardCodec.read (corpusText dir))
+
+            let toolNames =
+                cards
+                |> List.map (fun r ->
+                    match r with
+                    | Ok card -> card.Signature.ToolName
+                    | Error faults -> failtestf "a corpus card does not read: %A" faults)
+
+            Expect.equal
+                (profile.Tools |> List.map _.Definition.Name)
+                (toolNames @ [ MethodProfile.DescribeName ])
+                "one tool per card, then describe_method"
+
+            let w = meanWorld ()
+
+            for dir, tool in List.zip corpusCards toolNames do
+                Expect.equal
+                    (profile.Methods |> List.map _.Card.Identity.Id |> List.contains dir)
+                    true
+                    $"{dir} is a registered method"
+
+                Expect.stringContains profile.Fragment tool $"{dir} has its entry in the fragment"
+
+                let page =
+                    answerText w profile MethodProfile.DescribeName $"""{{"method":"%s{dir}"}}"""
+
+                Expect.isFalse (page.Contains "refused the request") $"describe_method answers for {dir}: {page}"
+
+                let answer = answerText w profile tool (meanArgs "")
+
+                Expect.stringContains
+                    answer
+                    $"{tool} refused the request"
+                    $"{tool} is callable, and its card's validator answers a call naming no roles: {answer}"
+
+                Expect.stringContains answer $"method '%s{dir}'" $"{tool} answers under its card"
+        }
+
+        test "a card read from text takes the same door as the card built in code" {
+            for dir in corpusCards do
+                let card =
+                    match CardCodec.read (corpusText dir) with
+                    | Ok card -> card
+                    | Error faults -> failtestf "%s does not read: %A" dir faults
+
+                let inCode = registered [ stubBound card ]
+                let fromText = fromTexts [] [ corpusFile dir ]
+
+                Expect.equal fromText.Fragment inCode.Fragment $"{dir}: the same fragment"
+
+                Expect.equal
+                    (fromText.Methods
+                     |> List.map (fun m -> m.Card, m.ToolDefinition, m.PromptFragment))
+                    (inCode.Methods |> List.map (fun m -> m.Card, m.ToolDefinition, m.PromptFragment))
+                    $"{dir}: the same card, tool definition and prompt fragment"
+
+                Expect.equal
+                    (fromText.Tools |> List.map _.Definition)
+                    (inCode.Tools |> List.map _.Definition)
+                    $"{dir}: the same declarations"
+        }
+
+        test "a file, an embedded resource and a string are one card, whatever the text's layout" {
+            let hash = corpusHash "kmeans"
+            let pretty = corpusText "kmeans"
+
+            let canonical =
+                match CardCodec.read pretty with
+                | Ok card -> CardCodec.write card
+                | Error faults -> failtestf "kmeans does not read: %A" faults
+
+            let package =
+                ResourceAssembly(Map.ofList [ "Example.Clustering.cards.kmeans.json", canonical ])
+
+            let fragments =
+                [
+                    MethodCardSource.File(corpusPath "kmeans" "card.json")
+                    MethodCardSource.Resource(package, "Example.Clustering.cards.kmeans.json")
+                    MethodCardSource.Text pretty
+                    MethodCardSource.Text canonical
+                ]
+                |> List.map (fun source -> (fromTexts [] [ cardText source hash ]).Fragment)
+
+            Expect.equal (List.distinct fragments).Length 1 "every source registers the one card"
+        }
+
+        test "a source that cannot be read is refused by name, naming where it is" {
+            let package = ResourceAssembly Map.empty
+
+            let refusals =
+                intakeRefusalsOf [] [
+                    cardText
+                        (MethodCardSource.Resource(package, "Example.Clustering.cards.absent.json"))
+                        (corpusHash "kmeans")
+                    cardText (MethodCardSource.File(corpusPath "kmeans" "absent.json")) (corpusHash "kmeans")
+                ]
+
+            Expect.equal (refusals |> List.map MethodIntakeRefusal.name) [ "Unreadable"; "Unreadable" ] "both, together"
+
+            Expect.stringContains
+                (MethodIntakeRefusal.describe refusals.Head)
+                "Example.Clustering has no resource named 'Example.Clustering.cards.absent.json'"
+                "the resource by its name"
+        }
+
+        test "a tampered byte is refused by the hash it no longer has" {
+            let cited = corpusHash "kmeans"
+
+            let refusals =
+                intakeRefusalsOf [] [ cardText (MethodCardSource.Text(tampered ())) cited ]
+
+            match refusals with
+            | [ MethodIntakeRefusal.HashMismatch(_, c, hash) as refusal ] ->
+                Expect.equal c cited "the citation"
+                Expect.notEqual hash cited "the card the text now is"
+                Expect.equal (MethodIntakeRefusal.name refusal) "HashMismatch" "by name"
+            | other -> failtestf "expected one HashMismatch, got %A" other
+        }
+
+        test "a text breaking a rule is refused by the specification's name, and an unreadable one as Malformed" {
+            let text = corpusText "weighted-mean"
+
+            let broken =
+                text.Replace("\"toolName\": \"weighted_mean\"", "\"toolName\": \"Weighted-Mean\"")
+
+            Expect.notEqual broken text "the tool name is where the fixture has it"
+
+            let malformed = text.Replace("\"meaning\": {", "\"meanings\": {")
+            Expect.notEqual malformed text "the meaning is where the fixture has it"
+
+            let refusals =
+                intakeRefusalsOf [] [
+                    cardText (MethodCardSource.Text broken) (corpusHash "weighted-mean")
+                    cardText (MethodCardSource.Text malformed) (corpusHash "weighted-mean")
+                ]
+
+            let names = refusals |> List.map MethodIntakeRefusal.name |> List.distinct
+            Expect.equal names [ "CardInvalid"; "Malformed" ] "each by the specification's own name"
+
+            match refusals.Head with
+            | MethodIntakeRefusal.Specification(_, r) ->
+                Expect.stringContains r.At "toolName" "at the path of the rule it breaks"
+            | other -> failtestf "expected the rule's refusal first, got %A" other
+        }
+
+        test "intake refusals come back beside forge's registration refusals, and nothing registers" {
+            let refusals =
+                intakeRefusalsOf [ meanBinding (); meanBinding () ] [
+                    cardText (MethodCardSource.Text(tampered ())) (corpusHash "kmeans")
+                    corpusFile "weighted-mean"
+                    {
+                        corpusFile "linear-trend" with
+                            Bind =
+                                fun card ->
+                                    MethodTool.bind card {
+                                        DefinitionHash = "sha256:" + String.replicate 64 "0"
+                                        Checks = Map.empty
+                                        Asserts = []
+                                        Evaluate = fun _ _ -> async { return Error "Undocumented" }
+                                    }
+                    }
+                ]
+
+            Expect.equal
+                (refusals |> List.map MethodIntakeRefusal.name)
+                [ "HashMismatch"; "DuplicateId"; "DuplicateToolName"; "DefinitionHashUnbound" ]
+                "the text's, then the registration's, all together"
+        }
+    ]
+
 // ─── The refusal contract's samples ─────────────────────────────────
 
 /// One `MethodRefusal` per case, for the `ISpecRefusal` contract pack.
@@ -1272,4 +1523,5 @@ let tests =
         pipelineTests
         measurementTests
         specificationTests
+        intakeTests
     ]

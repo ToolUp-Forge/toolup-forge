@@ -2209,6 +2209,43 @@ pin.
 
 Migration note: [`docs/migrations/1463-method-card-generators.md`](../migrations/1463-method-card-generators.md).
 
+#### A card registers from its wire text
+
+A producer ships its cards as canonical wire JSON from its own package, with no dependency on forge. A deployment
+registers them by naming where they are, with `MethodRegistry.registerWithTexts bindings texts`: `bindings` are the
+cards built in code (exactly what `MethodRegistry.register` takes), and each `MethodCardText` is
+
+- **`Source`**: a `MethodCardSource`: `File path` (read as UTF-8), `Resource(assembly, name)` (a manifest resource of
+  the assembly, such as the producer package's), or `Text text`. A deployment names every source; nothing is
+  discovered, and nothing is fetched.
+- **`Hash`**: the card's content address, `sha256:<64 hex>`, as the deployment cites it. It is the hash every
+  artefact generated from the card carries (the tool definition's `card.hash`), so a deployment copies it from the
+  producer's published card, as it pins a package version. The specification cites a card by `(id, version, hash)`:
+  the version names the edition, the hash proves it.
+- **`Bind`**: the card, once read, bound to what runs it: `fun card -> MethodTool.bind card evaluator`, or
+  `MethodTool.ofSpecTool`.
+
+Each text is read, checked and hashed by the package in one step (`Fuaran.MethodCards.CardHash.ofText`: the strict
+codec, then `Rules.check`). Layout does not matter: the hash is over the canonical form, so a pretty-printed file and
+its canonical text are one card. A card read from text is a `Fuaran.MethodCards.Card` and from there takes the same
+door as one built in code: one tool, one profile entry, `describe_method`, the four generators, the assertion door.
+The profile composes through `FactsComposeOptions.Methods` as before.
+
+Every refusal comes back together, as a `MethodIntakeRefusal`, and nothing registers:
+
+| Refusal | Name (`MethodIntakeRefusal.name`) | When |
+|---|---|---|
+| `Unreadable` | `Unreadable` | the file or resource cannot be read |
+| `Specification` | the specification's own: `Malformed` or `CardInvalid` | the text is not a card, or the card breaks a rule, at the path the package names |
+| `HashMismatch` | `HashMismatch` | the card's hash is not the one it is cited by: a byte of what it says has changed |
+| `Registration` | the `MethodRegistrationRefusal` case | any refusal `register` gives, over the in-code cards and the cards read from text together |
+
+The three corpus cards register from their `card.json` files in `MethodRegistryTests`, become callable tools and
+profile entries identical to the same cards built in code, and a tampered byte, a broken rule, a malformed text and an
+unreadable source are each refused by name.
+
+Migration note: [`docs/migrations/1464-card-intake-from-wire.md`](../migrations/1464-card-intake-from-wire.md).
+
 #### The question compiler (Phase 986)
 
 The planner takes its compiler from the first of these that the

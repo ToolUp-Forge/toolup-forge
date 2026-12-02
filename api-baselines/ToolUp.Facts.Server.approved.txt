@@ -2409,6 +2409,30 @@ ToolUp.Facts.MethodCall.Arguments : Microsoft.FSharp.Collections.FSharpMap`2[Sys
 ToolUp.Facts.MethodCall.Method : Fuaran.MethodCards.Identity { get }
 ToolUp.Facts.MethodCall.ParameterHash : System.String { get }
 ToolUp.Facts.MethodCall.Slice : ToolUp.Facts.FactSliceQuery { get }
+ToolUp.Facts.MethodCardSource (class)
+ToolUp.Facts.MethodCardSource.IsFile : System.Boolean { get }
+ToolUp.Facts.MethodCardSource.IsResource : System.Boolean { get }
+ToolUp.Facts.MethodCardSource.IsText : System.Boolean { get }
+ToolUp.Facts.MethodCardSource.Tag : System.Int32 { get }
+ToolUp.Facts.MethodCardSource+File (class)
+ToolUp.Facts.MethodCardSource+File.path : System.String { get }
+ToolUp.Facts.MethodCardSource+Resource (class)
+ToolUp.Facts.MethodCardSource+Resource.assembly : System.Reflection.Assembly { get }
+ToolUp.Facts.MethodCardSource+Resource.name : System.String { get }
+ToolUp.Facts.MethodCardSource+Tags (class)
+ToolUp.Facts.MethodCardSource+Tags.File : System.Int32 (literal)
+ToolUp.Facts.MethodCardSource+Tags.Resource : System.Int32 (literal)
+ToolUp.Facts.MethodCardSource+Tags.Text : System.Int32 (literal)
+ToolUp.Facts.MethodCardSource+Text (class)
+ToolUp.Facts.MethodCardSource+Text.text : System.String { get }
+ToolUp.Facts.MethodCardSourceModule (class)
+ToolUp.Facts.MethodCardSourceModule.describe(ToolUp.Facts.MethodCardSource) : System.String
+ToolUp.Facts.MethodCardSourceModule.read(ToolUp.Facts.MethodCardSource) : Microsoft.FSharp.Core.FSharpResult`2[System.String, System.String]
+ToolUp.Facts.MethodCardText (class)
+ToolUp.Facts.MethodCardText..ctor(ToolUp.Facts.MethodCardSource, System.String, Microsoft.FSharp.Core.FSharpFunc`2[Fuaran.MethodCards.Card, ToolUp.Facts.MethodBinding])
+ToolUp.Facts.MethodCardText.Bind : Microsoft.FSharp.Core.FSharpFunc`2[Fuaran.MethodCards.Card, ToolUp.Facts.MethodBinding] { get }
+ToolUp.Facts.MethodCardText.Hash : System.String { get }
+ToolUp.Facts.MethodCardText.Source : ToolUp.Facts.MethodCardSource { get }
 ToolUp.Facts.MethodEvaluation (class)
 ToolUp.Facts.MethodEvaluation..ctor(ToolUp.Facts.SpecResult, System.String)
 ToolUp.Facts.MethodEvaluation.Result : ToolUp.Facts.SpecResult { get }
@@ -2419,6 +2443,32 @@ ToolUp.Facts.MethodEvaluator.Asserts : Microsoft.FSharp.Collections.FSharpList`1
 ToolUp.Facts.MethodEvaluator.Checks : Microsoft.FSharp.Collections.FSharpMap`2[System.String, Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Facts.MethodCall, System.Boolean]] { get }
 ToolUp.Facts.MethodEvaluator.DefinitionHash : System.String { get }
 ToolUp.Facts.MethodEvaluator.Evaluate : Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Facts.SpecRead, Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Facts.MethodCall, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.MethodEvaluation, System.String]]]] { get }
+ToolUp.Facts.MethodIntakeRefusal (class)
+ToolUp.Facts.MethodIntakeRefusal.IsHashMismatch : System.Boolean { get }
+ToolUp.Facts.MethodIntakeRefusal.IsRegistration : System.Boolean { get }
+ToolUp.Facts.MethodIntakeRefusal.IsSpecification : System.Boolean { get }
+ToolUp.Facts.MethodIntakeRefusal.IsUnreadable : System.Boolean { get }
+ToolUp.Facts.MethodIntakeRefusal.Tag : System.Int32 { get }
+ToolUp.Facts.MethodIntakeRefusal+HashMismatch (class)
+ToolUp.Facts.MethodIntakeRefusal+HashMismatch.cited : System.String { get }
+ToolUp.Facts.MethodIntakeRefusal+HashMismatch.hash : System.String { get }
+ToolUp.Facts.MethodIntakeRefusal+HashMismatch.source : ToolUp.Facts.MethodCardSource { get }
+ToolUp.Facts.MethodIntakeRefusal+Registration (class)
+ToolUp.Facts.MethodIntakeRefusal+Registration.Item : ToolUp.Facts.MethodRegistrationRefusal { get }
+ToolUp.Facts.MethodIntakeRefusal+Specification (class)
+ToolUp.Facts.MethodIntakeRefusal+Specification.refusal : Fuaran.MethodCards.Refusal { get }
+ToolUp.Facts.MethodIntakeRefusal+Specification.source : ToolUp.Facts.MethodCardSource { get }
+ToolUp.Facts.MethodIntakeRefusal+Tags (class)
+ToolUp.Facts.MethodIntakeRefusal+Tags.HashMismatch : System.Int32 (literal)
+ToolUp.Facts.MethodIntakeRefusal+Tags.Registration : System.Int32 (literal)
+ToolUp.Facts.MethodIntakeRefusal+Tags.Specification : System.Int32 (literal)
+ToolUp.Facts.MethodIntakeRefusal+Tags.Unreadable : System.Int32 (literal)
+ToolUp.Facts.MethodIntakeRefusal+Unreadable (class)
+ToolUp.Facts.MethodIntakeRefusal+Unreadable.reason : System.String { get }
+ToolUp.Facts.MethodIntakeRefusal+Unreadable.source : ToolUp.Facts.MethodCardSource { get }
+ToolUp.Facts.MethodIntakeRefusalModule (class)
+ToolUp.Facts.MethodIntakeRefusalModule.describe(ToolUp.Facts.MethodIntakeRefusal) : System.String
+ToolUp.Facts.MethodIntakeRefusalModule.name(ToolUp.Facts.MethodIntakeRefusal) : System.String
 ToolUp.Facts.MethodProfile (class)
 ToolUp.Facts.MethodProfile.Description : System.String { get }
 ToolUp.Facts.MethodProfile.Fragment : System.String { get }
@@ -2498,6 +2548,7 @@ ToolUp.Facts.MethodRegistrationRefusalModule (class)
 ToolUp.Facts.MethodRegistrationRefusalModule.describe(ToolUp.Facts.MethodRegistrationRefusal) : System.String
 ToolUp.Facts.MethodRegistry (class)
 ToolUp.Facts.MethodRegistry.register(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.MethodBinding]) : Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.MethodProfile, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.MethodRegistrationRefusal]]
+ToolUp.Facts.MethodRegistry.registerWithTexts(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.MethodBinding], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.MethodCardText]) : Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.MethodProfile, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.MethodIntakeRefusal]]
 ToolUp.Facts.MethodRegistry.reservedNames : Microsoft.FSharp.Collections.FSharpSet`1[System.String] { get }
 ToolUp.Facts.MethodTool (class)
 ToolUp.Facts.MethodTool.bind(Fuaran.MethodCards.Card, ToolUp.Facts.MethodEvaluator) : ToolUp.Facts.MethodBinding

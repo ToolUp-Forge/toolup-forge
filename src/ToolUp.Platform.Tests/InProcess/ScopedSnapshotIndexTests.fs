@@ -314,6 +314,29 @@ let private baseTests =
             Expect.equal (storage.CallsOf "Delete") 1 "deleted once"
         }
 
+        // A scope key carries a `:` (`team:{id}`, `user:{id}`), which a
+        // Windows path cannot hold; on the local file store every team and
+        // user snapshot failed to persist and the scope restarted empty.
+        testAsync "a team or user snapshot round-trips through the local file store" {
+            let dir = TempDir.forRun "ragsnapshot"
+            let storage = LocalFileStorage.LocalFileStorage(dir.Path) :> IBlobStorage
+
+            for scope in [ freshTeam (); User(Guid.NewGuid().ToString "N"); Platform ] do
+                let writer = plainIndex storage
+                do! writer.Mutate(scope, add "a" "1")
+                (writer :> IDisposable).Dispose()
+
+                use reader = plainIndex storage
+                let! cold = reader.ListScopes(fun _ -> true)
+                Expect.contains cold scope $"the persisted {VectorScope.key scope} scope is listed by its own key"
+                do! reader.EnsureLoaded scope
+
+                Expect.equal
+                    (reader.Read(scope, rowsOf))
+                    (Some [ "a", "1" ])
+                    $"the {VectorScope.key scope} snapshot is read back after a restart"
+        }
+
         testAsync "a stale materialisation is written back at the next flush" {
             let storage = ProbeStorage()
             let scope = freshTeam ()

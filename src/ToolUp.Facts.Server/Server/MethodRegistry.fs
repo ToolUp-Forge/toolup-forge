@@ -4,6 +4,8 @@
 namespace ToolUp.Facts
 
 open System
+open System.IO
+open System.Reflection
 open Microsoft.FSharp.Reflection
 open ToolUp.Platform
 open Fuaran.Core
@@ -16,8 +18,12 @@ open Fuaran.MethodCards
 // over an existing spec tool), and gets the method profile: one tool per card,
 // the prompt fragment and `describe_method` (`MethodProfile`). A card built in
 // code by another component registers exactly as a card read from a package
-// does, under the same refusals. Compose the profile with
-// `FactsComposeOptions.Methods`.
+// does, under the same refusals. A card a producer ships as canonical wire
+// text (a file, an embedded resource, a string) registers through
+// `MethodRegistry.registerWithTexts`: the package reads, checks and hashes it
+// (`Fuaran.MethodCards.CardHash.ofText`), the hash must be the one the
+// deployment cites it by, and it then takes the same door as a card built in
+// code. Compose the profile with `FactsComposeOptions.Methods`.
 //
 // Registration refuses, each by name and all together, and registers
 // nothing when it refuses:
@@ -106,6 +112,101 @@ module MethodRegistrationRefusal =
                 name
         | MethodRegistrationRefusal.CardInvalid(id, refusal) ->
             sprintf "method '%s' breaks the method card specification at %s: %s" id refusal.At refusal.Remedy
+
+/// Where a card's wire text is. A deployment names it; nothing is
+/// discovered, and nothing is fetched.
+[<RequireQualifiedAccess>]
+type MethodCardSource =
+    /// A file, read as UTF-8.
+    | File of path: string
+    /// A manifest resource of an assembly, such as the producer's package's.
+    | Resource of assembly: Assembly * name: string
+    /// The text itself.
+    | Text of text: string
+
+/// Reading a `MethodCardSource`.
+[<RequireQualifiedAccess>]
+module MethodCardSource =
+
+    /// Where the text is, for a refusal to name.
+    let describe (source: MethodCardSource) : string =
+        match source with
+        | MethodCardSource.File path -> sprintf "the file '%s'" path
+        | MethodCardSource.Resource(assembly, name) -> sprintf "the resource '%s' of %s" name (assembly.GetName().Name)
+        | MethodCardSource.Text _ -> "a card text"
+
+    /// The text, or why it cannot be read.
+    let read (source: MethodCardSource) : Result<string, string> =
+        match source with
+        | MethodCardSource.Text text -> Ok text
+        | MethodCardSource.File path ->
+            try
+                Ok(File.ReadAllText path)
+            with
+            | :? IOException
+            | :? UnauthorizedAccessException as e -> Error e.Message
+        | MethodCardSource.Resource(assembly, name) ->
+            match assembly.GetManifestResourceStream name with
+            | null -> Error(sprintf "%s has no resource named '%s'" (assembly.GetName().Name) name)
+            | stream ->
+                use reader = new StreamReader(stream)
+                Ok(reader.ReadToEnd())
+
+/// A card given by its wire text: where the text is, the hash the
+/// deployment cites it by (the card's content address, `sha256:<64 hex>`,
+/// which every artefact generated from it carries), and what runs it.
+type MethodCardText = {
+    /// Where the text is.
+    Source: MethodCardSource
+    /// The card's hash, as the deployment cites it.
+    Hash: string
+    /// The card, once read, bound to what runs it: `MethodTool.bind` over an
+    /// evaluator, or `MethodTool.ofSpecTool`.
+    Bind: Card -> MethodBinding
+}
+
+/// Why a registration from text was refused. Nothing was registered.
+[<RequireQualifiedAccess>]
+type MethodIntakeRefusal =
+    /// The source could not be read.
+    | Unreadable of source: MethodCardSource * reason: string
+    /// The text is not a well-formed card: the specification's refusal
+    /// (`Malformed` or `CardInvalid`), with the path it names.
+    | Specification of source: MethodCardSource * refusal: Refusal
+    /// The card's hash is not the one the deployment cites it by.
+    | HashMismatch of source: MethodCardSource * cited: string * hash: string
+    /// A refusal of the registration itself, as `MethodRegistry.register`
+    /// gives it.
+    | Registration of MethodRegistrationRefusal
+
+/// Reading a `MethodIntakeRefusal`.
+[<RequireQualifiedAccess>]
+module MethodIntakeRefusal =
+
+    /// The refusal's name: the specification's own for a card it refuses,
+    /// forge's otherwise.
+    let name (refusal: MethodIntakeRefusal) : string =
+        match refusal with
+        | MethodIntakeRefusal.Unreadable _ -> "Unreadable"
+        | MethodIntakeRefusal.Specification(_, r) -> r.Name
+        | MethodIntakeRefusal.HashMismatch _ -> "HashMismatch"
+        | MethodIntakeRefusal.Registration r ->
+            (FSharpValue.GetUnionFields(r, typeof<MethodRegistrationRefusal>) |> fst).Name
+
+    /// One sentence naming what to repair.
+    let describe (refusal: MethodIntakeRefusal) : string =
+        match refusal with
+        | MethodIntakeRefusal.Unreadable(source, reason) ->
+            sprintf "%s cannot be read: %s" (MethodCardSource.describe source) reason
+        | MethodIntakeRefusal.Specification(source, r) ->
+            sprintf "%s is refused as %s at %s: %s" (MethodCardSource.describe source) r.Name r.At r.Remedy
+        | MethodIntakeRefusal.HashMismatch(source, cited, hash) ->
+            sprintf
+                "%s is the card '%s', not the card '%s' it is cited by; cite the card you mean, or restore its text"
+                (MethodCardSource.describe source)
+                hash
+                cited
+        | MethodIntakeRefusal.Registration r -> MethodRegistrationRefusal.describe r
 
 /// Registering method cards.
 [<RequireQualifiedAccess>]
@@ -251,3 +352,54 @@ module MethodRegistry =
             |> MethodProfile.create
             |> Ok
         | refusals -> Error refusals
+
+    /// One card text, read, checked and hashed by the package, then bound.
+    let private intake (text: MethodCardText) : Result<MethodBinding, MethodIntakeRefusal list> =
+        match MethodCardSource.read text.Source with
+        | Error reason -> Error [ MethodIntakeRefusal.Unreadable(text.Source, reason) ]
+        | Ok wire ->
+            match CardHash.ofText wire with
+            | Error refusals ->
+                Error(
+                    refusals
+                    |> List.map (fun r -> MethodIntakeRefusal.Specification(text.Source, r))
+                )
+            | Ok(_, hash) when hash <> text.Hash ->
+                Error [ MethodIntakeRefusal.HashMismatch(text.Source, text.Hash, hash) ]
+            | Ok(card, _) -> Ok(text.Bind card)
+
+    /// Register `bindings` and the cards given by their wire text, each read
+    /// by the package's codec, checked under its rules and hashed
+    /// (`Fuaran.MethodCards.CardHash.ofText`), its hash the one it is cited
+    /// by, and then registered exactly as `register` registers a card built
+    /// in code. Every refusal comes back together, the specification's by
+    /// its own name beside forge's, and nothing is registered.
+    let registerWithTexts
+        (bindings: MethodBinding list)
+        (texts: MethodCardText list)
+        : Result<MethodProfile, MethodIntakeRefusal list> =
+        let read = texts |> List.map intake
+
+        let unread =
+            read
+            |> List.collect (fun r ->
+                match r with
+                | Error refusals -> refusals
+                | Ok _ -> [])
+
+        let fromText =
+            read
+            |> List.choose (fun r ->
+                match r with
+                | Ok binding -> Some binding
+                | Error _ -> None)
+
+        match unread, register (bindings @ fromText) with
+        | [], Ok profile -> Ok profile
+        | _, registration ->
+            let refused =
+                match registration with
+                | Error refusals -> refusals |> List.map MethodIntakeRefusal.Registration
+                | Ok _ -> []
+
+            Error(unread @ refused)
