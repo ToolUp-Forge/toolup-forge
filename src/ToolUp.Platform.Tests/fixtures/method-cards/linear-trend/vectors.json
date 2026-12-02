@@ -1,0 +1,298 @@
+{
+  "vectors": [
+    {
+      "name": "defaults",
+      "data": {
+        "rows": 250,
+        "columns": [
+          {
+            "name": "score",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "wave",
+            "level": "ordinal",
+            "missingPercent": 0
+          },
+          {
+            "name": "weight",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "region",
+            "level": "nominal",
+            "missingPercent": 0
+          }
+        ]
+      },
+      "call": {
+        "roles": {
+          "features": "score",
+          "wave": "wave"
+        }
+      },
+      "expect": []
+    },
+    {
+      "name": "weighted, a narrower interval",
+      "data": {
+        "rows": 250,
+        "columns": [
+          {
+            "name": "score",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "wave",
+            "level": "ordinal",
+            "missingPercent": 0
+          },
+          {
+            "name": "weight",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "region",
+            "level": "nominal",
+            "missingPercent": 0
+          }
+        ]
+      },
+      "call": {
+        "confidence": 0.9,
+        "fit": "weighted",
+        "roles": {
+          "features": "score",
+          "wave": "wave",
+          "weight": "weight"
+        }
+      },
+      "expect": []
+    },
+    {
+      "name": "a fit the card does not admit",
+      "data": {
+        "rows": 250,
+        "columns": [
+          {
+            "name": "score",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "wave",
+            "level": "ordinal",
+            "missingPercent": 0
+          },
+          {
+            "name": "weight",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "region",
+            "level": "nominal",
+            "missingPercent": 0
+          }
+        ]
+      },
+      "call": {
+        "fit": "robust",
+        "roles": {
+          "features": "score",
+          "wave": "wave"
+        }
+      },
+      "expect": [
+        "ArgumentNotAdmitted"
+      ]
+    },
+    {
+      "name": "confidence outside its range",
+      "data": {
+        "rows": 250,
+        "columns": [
+          {
+            "name": "score",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "wave",
+            "level": "ordinal",
+            "missingPercent": 0
+          },
+          {
+            "name": "weight",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "region",
+            "level": "nominal",
+            "missingPercent": 0
+          }
+        ]
+      },
+      "call": {
+        "confidence": 1.5,
+        "roles": {
+          "features": "score",
+          "wave": "wave"
+        }
+      },
+      "expect": [
+        "ArgumentOutOfRange"
+      ]
+    },
+    {
+      "name": "wave role missing",
+      "data": {
+        "rows": 250,
+        "columns": [
+          {
+            "name": "score",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "wave",
+            "level": "ordinal",
+            "missingPercent": 0
+          },
+          {
+            "name": "weight",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "region",
+            "level": "nominal",
+            "missingPercent": 0
+          }
+        ]
+      },
+      "call": {
+        "roles": {
+          "features": "score"
+        }
+      },
+      "expect": [
+        "MissingRole"
+      ]
+    },
+    {
+      "name": "a nominal column bound as the wave",
+      "data": {
+        "rows": 250,
+        "columns": [
+          {
+            "name": "score",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "wave",
+            "level": "ordinal",
+            "missingPercent": 0
+          },
+          {
+            "name": "weight",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "region",
+            "level": "nominal",
+            "missingPercent": 0
+          }
+        ]
+      },
+      "call": {
+        "roles": {
+          "features": "score",
+          "wave": "region"
+        }
+      },
+      "expect": [
+        "RoleLevelNotAdmitted"
+      ]
+    },
+    {
+      "name": "two observations",
+      "data": {
+        "rows": 2,
+        "columns": [
+          {
+            "name": "score",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "wave",
+            "level": "ordinal",
+            "missingPercent": 0
+          },
+          {
+            "name": "weight",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "region",
+            "level": "nominal",
+            "missingPercent": 0
+          }
+        ]
+      },
+      "call": {
+        "roles": {
+          "features": "score",
+          "wave": "wave"
+        }
+      },
+      "expect": [
+        "ThreeObservations"
+      ]
+    },
+    {
+      "name": "a call that is not an object",
+      "data": {
+        "rows": 250,
+        "columns": [
+          {
+            "name": "score",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "wave",
+            "level": "ordinal",
+            "missingPercent": 0
+          },
+          {
+            "name": "weight",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "region",
+            "level": "nominal",
+            "missingPercent": 0
+          }
+        ]
+      },
+      "call": [
+        "score",
+        "wave"
+      ],
+      "expect": [
+        "ArgumentMistyped"
+      ]
+    }
+  ]
+}

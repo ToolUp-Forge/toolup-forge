@@ -365,6 +365,7 @@
         <Compile Include="Contracts\ISpecRefusalContract.fs" />
         <Compile Include="InProcess\SpecToolTests.fs" />
         <Compile Include="InProcess\MethodRegistryTests.fs" />
+        <Compile Include="Conformance\MethodCardCorpusTests.fs" />
         <Compile Include="InProcess\PipelineProfileTests.fs" />
         <Compile Include="InProcess\DatasetModelRegistryTests.fs" />
         <Compile Include="InProcess\DisclosureEgressTests.fs" />
@@ -703,6 +704,14 @@
          reaches a packable assembly. -->
     <ItemGroup>
         <None Include="fixtures\sbom-schemas\*.json" CopyToOutputDirectory="PreserveNewest" />
+    </ItemGroup>
+    <!-- The method card corpus: the published specification's three cards,
+         each with its authored inputs and its four generated artefacts,
+         copied at the tag pin.json names with each file's SHA-256. The
+         conformance pack regenerates the artefacts through the registry and
+         holds the files to the pin. Test-tier only. -->
+    <ItemGroup>
+        <None Include="fixtures\method-cards\**\*.json" CopyToOutputDirectory="PreserveNewest" />
     </ItemGroup>
     <!-- The evidence-chain break-injection corpus. ONE home,
          at the repo-root tests/fixtures/ tree, linked into the runner's

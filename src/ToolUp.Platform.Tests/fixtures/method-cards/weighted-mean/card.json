@@ -1,0 +1,193 @@
+{
+  "family": "method-card/v1",
+  "identity": {
+    "id": "weighted-mean",
+    "version": "1.0.0",
+    "definitionHash": "sha256:8b7dbf0091eabc5aa5eee7d372d17b8588fa31b2d093996ec1b0cafc4f3d5936",
+    "binding": "kernel",
+    "package": "Example.Summaries",
+    "determinism": "Pinned",
+    "exactness": "Pinned"
+  },
+  "meaning": {
+    "summary": "Averages a measure over the rows, each row counting by its weight, overall or within each group.",
+    "answers": "What is the typical value of this measure, once every row counts as much as it should?",
+    "assumes": [
+      "the weights make the rows stand for the population they were drawn from",
+      "the measure is numeric and means the same in every row"
+    ]
+  },
+  "applicability": {
+    "preconditions": [
+      {
+        "name": "EnoughRows",
+        "statement": "the data has at least thirty rows",
+        "remedy": "widen the universe or pool waves before averaging",
+        "check": {
+          "kind": "minRows",
+          "rows": 30
+        }
+      },
+      {
+        "name": "WeightsComplete",
+        "statement": "every row has a weight",
+        "remedy": "weight the rows with no weight, or drop them and say so",
+        "check": {
+          "kind": "maxMissingPercent",
+          "role": "weight",
+          "percent": 0
+        }
+      }
+    ],
+    "doesNotApply": [
+      "the measure is a category rather than a quantity",
+      "the weights are not meant to make the rows representative"
+    ],
+    "alternatives": [
+      {
+        "method": "a weighted share",
+        "preferWhen": "the measure is a yes-or-no answer"
+      },
+      {
+        "method": "a weighted median",
+        "preferWhen": "the measure is heavily skewed"
+      }
+    ],
+    "choice": {
+      "kind": "Mechanical"
+    }
+  },
+  "signature": {
+    "toolName": "weighted_mean",
+    "parameters": [
+      {
+        "name": "minimumBase",
+        "meaning": "The weighted base below which a group's mean is reported but flagged.",
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 100000,
+        "required": false,
+        "default": 30
+      }
+    ],
+    "roles": [
+      {
+        "role": "features",
+        "meaning": "The measure to average.",
+        "required": true,
+        "many": false,
+        "levels": [
+          "numeric"
+        ]
+      },
+      {
+        "role": "weight",
+        "meaning": "The weight of each row.",
+        "required": true,
+        "many": false,
+        "levels": [
+          "numeric"
+        ]
+      },
+      {
+        "role": "group",
+        "meaning": "The groups to average within; the overall mean when absent.",
+        "required": false,
+        "many": false,
+        "levels": [
+          "nominal",
+          "ordinal"
+        ]
+      }
+    ],
+    "refusals": [
+      {
+        "name": "ZeroWeightTotal",
+        "statement": "the weights of a group sum to more than zero",
+        "remedy": "check the weights of the group named in the refusal"
+      }
+    ]
+  },
+  "outputs": {
+    "tables": [
+      {
+        "name": "means",
+        "meaning": "The weighted mean of the measure in each group.",
+        "columns": [
+          {
+            "name": "group",
+            "meaning": "The group, or 'all'."
+          },
+          {
+            "name": "mean",
+            "meaning": "The weighted mean."
+          },
+          {
+            "name": "base",
+            "meaning": "The weighted base: the sum of the weights."
+          },
+          {
+            "name": "flagged",
+            "meaning": "Whether the base is below the minimum base."
+          }
+        ]
+      }
+    ],
+    "diagnostics": [
+      {
+        "name": "efficiency",
+        "meaning": "The weighting efficiency: the effective base as a share of the unweighted base; from 0 to 1.",
+        "healthy": "At or above 0.7 the weights cost little precision; below it the effective base is much smaller than the row count.",
+        "bands": [
+          {
+            "atLeast": 0.7,
+            "reads": "the weights cost little precision",
+            "healthy": true
+          },
+          {
+            "atLeast": 0,
+            "reads": "heavy weights: the effective base is much smaller than the row count",
+            "healthy": false
+          }
+        ]
+      }
+    ],
+    "warnings": [
+      "a group's base is below the minimum base"
+    ]
+  },
+  "interpretation": {
+    "rules": [
+      "Report every mean with its base, and mark a flagged one as indicative.",
+      "When the efficiency is low, say the effective base is small before comparing groups."
+    ],
+    "say": [
+      "The weighted mean of the measure, by group, is in {means}, each with its base."
+    ],
+    "neverSay": [
+      "a difference between two groups as real without a test",
+      "a mean whose base is below the minimum base as if it were firm"
+    ]
+  },
+  "presentation": {
+    "blocks": [
+      "table of means with bases",
+      "bar chart of the means by group"
+    ],
+    "baseCard": "the rows averaged and the weight they were weighted by"
+  },
+  "examples": [
+    {
+      "title": "A measure averaged within three regions",
+      "call": {
+        "roles": {
+          "features": "score",
+          "weight": "weight",
+          "group": "region"
+        }
+      },
+      "result": "north 6.4 (base 41.2); south 5.9 (base 38.7); west 6.1 (base 22.0, flagged)",
+      "explanation": "The west's base is below thirty, so its mean is shown and marked as indicative."
+    }
+  ]
+}
