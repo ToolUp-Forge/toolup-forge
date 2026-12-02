@@ -4,7 +4,7 @@ open ToolUp.Platform
 
 open System
 
-// ─── 5-field cron expression (Phase 9b) ──────────────────────────
+// ─── 5-field cron expression ─────────────────────────────────────
 //
 // Standard 5-field cron: `Minute Hour DayOfMonth Month DayOfWeek`.
 //
@@ -14,8 +14,8 @@ open System
 //   * `n,m,p`     — comma-separated list of integers
 //   * `*/N`       — step (every Nth value, starting at the field minimum)
 //
-// Not supported (deferred — flagged in `Trigger.CronTrigger` doc
-// comment for module authors):
+// Not supported (flagged in `Trigger.CronTrigger` doc comment for
+// module authors):
 //   * Ranges `n-m`        — easy follow-up if asked for
 //   * Named months (`JAN`) — easy follow-up if asked for
 //   * Named days  (`MON`)  — easy follow-up if asked for
@@ -177,5 +177,108 @@ let nextRunAfter (expr: CronExpression) (after: DateTime) : DateTime option =
             result <- Some t
         else
             t <- t.AddMinutes 1.0
+
+    result
+
+// ─── Time zones ──────────────────────────────────────────────────
+//
+// A cron trigger may name the IANA time zone its expression is read in
+// (`Trigger.ZonedCronTrigger`). The zone rule lives here, once, for every
+// job kind and every scheduler backend: which ids are zones, and when a
+// zoned expression next fires.
+
+/// The time zone `timeZoneId` names on this host, IANA or Windows id
+/// alike; `None` when the id is unknown here. Both kinds of id resolve on
+/// .NET 10 wherever ICU is present.
+let tryFindZone (timeZoneId: string) : TimeZoneInfo option =
+    if String.IsNullOrWhiteSpace timeZoneId then
+        None
+    else
+        match TimeZoneInfo.TryFindSystemTimeZoneById timeZoneId with
+        | true, zone -> Some zone
+        | false, _ -> None
+
+/// The zone a schedule names: an IANA time-zone id (`Europe/London`,
+/// `America/New_York`, `UTC`) this host resolves. A Windows id is not a
+/// schedule's zone, because a schedule is declared once and read on every
+/// host. `Error` carries the refusal's reason, worded once for every door
+/// that refuses an unknown zone.
+let tryScheduleZone (timeZoneId: string) : Result<TimeZoneInfo, string> =
+    let unknown =
+        Error
+            $"unknown time zone '%s{timeZoneId}': a schedule's zone is an IANA time-zone id this host knows, such as 'Europe/London'"
+
+    match tryFindZone timeZoneId with
+    | Some zone when zone.HasIanaId -> Ok zone
+    | Some zone ->
+        // `UTC` is an IANA id that Windows also uses for its own UTC zone,
+        // which it reports without an IANA id, so ask the id itself.
+        match TimeZoneInfo.TryConvertIanaIdToWindowsId timeZoneId with
+        | true, _ -> Ok zone
+        | false, _ -> unknown
+    | None -> unknown
+
+/// Parse a cron expression and the zone it is read in, as one schedule:
+/// the expression's refusal first, then the zone's. `None` is UTC.
+let tryParseIn (expr: string) (timeZone: string option) : Result<CronExpression * TimeZoneInfo option, string> =
+    match tryParse expr with
+    | Error reason -> Error reason
+    | Ok cron ->
+        match timeZone with
+        | None -> Ok(cron, None)
+        | Some id -> tryScheduleZone id |> Result.map (fun zone -> cron, Some zone)
+
+/// The UTC instant a local wall-clock time names in `zone`, one instant per
+/// local time: a local time a clock change skips is read as the instant the
+/// change ends (01:30 on a day whose clocks jump from 01:00 to 02:00 is the
+/// instant the clocks read 02:00), and a local time that occurs twice is
+/// read at its first occurrence.
+let private instantOf (zone: TimeZoneInfo) (local: DateTime) : DateTime =
+    let local = DateTime.SpecifyKind(local, DateTimeKind.Unspecified)
+
+    if zone.IsInvalidTime local then
+        // Walk forward to the first local minute after the gap. A gap is
+        // bounded (a day at the very most), so the walk is too.
+        let mutable ended = local.AddMinutes 1.0
+
+        while zone.IsInvalidTime ended && ended < local.AddDays 2.0 do
+            ended <- ended.AddMinutes 1.0
+
+        TimeZoneInfo.ConvertTimeToUtc(ended, zone)
+    elif zone.IsAmbiguousTime local then
+        let earliest = zone.GetAmbiguousTimeOffsets local |> Array.max
+        DateTime.SpecifyKind(local - earliest, DateTimeKind.Utc)
+    else
+        TimeZoneInfo.ConvertTimeToUtc(local, zone)
+
+/// Find the first instant strictly after `after` (UTC) at which the
+/// expression fires on `zone`'s wall clock. The scan walks local minutes,
+/// so each local occurrence is considered once; an occurrence whose
+/// instant (`instantOf`) is not after `after` has already fired, which is
+/// how a local time that occurs twice fires once, and how the local times
+/// a gap skips, which all name the instant it ends, fire once between
+/// them. The result is UTC, in `after`'s `Kind`. `None` when nothing fires
+/// within a year.
+let nextRunAfterIn (zone: TimeZoneInfo) (expr: CronExpression) (after: DateTime) : DateTime option =
+    let afterUtc = DateTime.SpecifyKind(after, DateTimeKind.Utc)
+    let local = TimeZoneInfo.ConvertTimeFromUtc(afterUtc, zone)
+
+    // The next whole local minute: an occurrence is a minute, so nothing
+    // finer than one survives into the instant it names.
+    let start =
+        DateTime(local.Year, local.Month, local.Day, local.Hour, local.Minute, 0).AddMinutes 1.0
+
+    let limit = start.AddYears 1
+    let mutable t = start
+    let mutable result = None
+
+    while Option.isNone result && t < limit do
+        if isDue expr t then
+            let instant = instantOf zone t
+
+            if instant > afterUtc then
+                result <- Some(DateTime.SpecifyKind(instant, after.Kind))
+
+        t <- t.AddMinutes 1.0
 
     result

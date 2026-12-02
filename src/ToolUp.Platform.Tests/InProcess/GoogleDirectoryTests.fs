@@ -3,8 +3,6 @@
 
 module ToolUp.Platform.Tests.InProcess.GoogleDirectoryTests
 
-// Phase 747 — Google Workspace IUserDirectory companion.
-
 open System
 open System.Collections.Concurrent
 open System.Net
@@ -21,6 +19,7 @@ open ToolUp.Platform.Secrets
 open ToolUp.AuthProviders
 open ToolUp.AuthProviders.GoogleDirectory
 open ToolUp.AuthProviders.GoogleDirectoryAuth
+open ToolUp.Platform.Tests.Contracts
 
 // ─── Google Workspace directory companion tests ──────────────────────
 //
@@ -236,6 +235,79 @@ type private SelectiveScopeToken() =
             return r
     }
 
+let private memberNotFound =
+    HttpStatusCode.NotFound, """{"error":{"code":404,"message":"Not Found"}}"""
+
+/// Stub for the token endpoint and the group-members read: `serve` answers
+/// (group id, page token or "") with the status and body served. Records the
+/// query of every members request and the scope of every token assertion.
+type private StubGroupMembers(serve: string * string -> HttpStatusCode * string) =
+    inherit HttpMessageHandler()
+
+    let queries = ConcurrentQueue<string * string>()
+    let scopes = ConcurrentQueue<string>()
+
+    member _.Queries = queries |> Seq.toList
+    member _.Scopes = scopes |> Seq.toList
+
+    override _.SendAsync(request: HttpRequestMessage, ct: CancellationToken) : Task<HttpResponseMessage> = task {
+        let respond (status: HttpStatusCode) (payload: string) =
+            let r = new HttpResponseMessage(status)
+            r.Content <- new StringContent(payload, Encoding.UTF8, "application/json")
+            r
+
+        let path = request.RequestUri.AbsolutePath
+
+        if path.EndsWith "/token" then
+            let! body = request.Content.ReadAsStringAsync ct
+
+            let assertion =
+                body.Split '&'
+                |> Array.pick (fun kv ->
+                    if kv.StartsWith "assertion=" then
+                        Some(Uri.UnescapeDataString(kv.Substring 10))
+                    else
+                        None)
+
+            let payload = (assertion.Split '.')[1]
+
+            let claims =
+                JsonDocument.Parse(Encoding.UTF8.GetString(base64UrlDecode payload)).RootElement
+
+            scopes.Enqueue(claims.GetProperty("scope").GetString())
+            return respond HttpStatusCode.OK """{"access_token":"ya29.stub","expires_in":3599}"""
+        else
+            // `/admin/directory/v1/groups/{id}/members`
+            let segments = path.Split '/'
+            let groupId = Uri.UnescapeDataString segments[segments.Length - 2]
+            let query = Uri.UnescapeDataString request.RequestUri.Query
+            queries.Enqueue(groupId, query)
+
+            let pageToken =
+                query.TrimStart('?').Split '&'
+                |> Array.tryPick (fun kv ->
+                    if kv.StartsWith "pageToken=" then
+                        Some(kv.Substring 10)
+                    else
+                        None)
+                |> Option.defaultValue ""
+
+            let status, payload = serve (groupId, pageToken)
+            return respond status payload
+    }
+
+    /// Serves `pages`, (group id, page token) to status and body; an unrouted read answers 404.
+    new(pages: Map<string * string, HttpStatusCode * string>) =
+        StubGroupMembers(fun key -> Map.tryFind key pages |> Option.defaultValue memberNotFound)
+
+let private memberJson (id: string) (email: string) (kind: string) (status: string) =
+    sprintf
+        """{"id":%s,"email":%s,"type":%s,"status":%s}"""
+        (JsonSerializer.Serialize id)
+        (JsonSerializer.Serialize email)
+        (JsonSerializer.Serialize kind)
+        (JsonSerializer.Serialize status)
+
 let private testConfig = {
     GoogleDirectoryConfig.defaults with
         TokenEndpoint = "https://stub.googleapis.test/token"
@@ -269,6 +341,23 @@ let private notification = {
 }
 
 // ─── Tests ───────────────────────────────────────────────────────────
+
+/// The members read a directory state stands for: each group's users on one
+/// page, a group it does not hold 404, and every read 503 while it is
+/// unreadable.
+let private membersOf (state: unit -> IAudienceDirectoryContract.DirectoryState) (groupId: string, _pageToken: string) =
+    let current = state ()
+
+    if current.Unreadable then
+        HttpStatusCode.ServiceUnavailable, """{"error":{"code":503,"message":"Backend Error"}}"""
+    else
+        match Map.tryFind groupId current.Groups with
+        | Some users ->
+            let items =
+                users |> List.map (fun (id, email) -> memberJson id email "USER" "ACTIVE")
+
+            HttpStatusCode.OK, sprintf """{"members":[%s]}""" (String.Join(",", items))
+        | None -> memberNotFound
 
 let tests =
     testList "GoogleDirectory" [
@@ -797,4 +886,89 @@ let tests =
                     "and it is explicitly not a reason to refuse to boot"
             | other -> failtestf "expected Warning for an ungranted Gmail delegation, got %A" other
         }
+
+        // ── A group's members, for a subscription's audience ──────────
+
+        test "GroupMembers reads every page of every group, nested members included, active users once" {
+            let sa = FakeServiceAccount()
+
+            let handler =
+                new StubGroupMembers(
+                    Map [
+                        ("board@example.com", ""),
+                        (HttpStatusCode.OK,
+                         sprintf
+                             """{"members":[%s,%s,%s],"nextPageToken":"p2"}"""
+                             (memberJson "u1" "ann@example.com" "USER" "ACTIVE")
+                             (memberJson "g9" "chairs@example.com" "GROUP" "ACTIVE")
+                             (memberJson "u2" "ben@example.com" "USER" "SUSPENDED"))
+                        ("board@example.com", "p2"),
+                        (HttpStatusCode.OK,
+                         sprintf """{"members":[%s]}""" (memberJson "u3" "dan@example.com" "USER" "ACTIVE"))
+                        ("audit@example.com", ""),
+                        (HttpStatusCode.OK,
+                         sprintf
+                             """{"members":[%s,%s]}"""
+                             (memberJson "u1" "ann@example.com" "USER" "ACTIVE")
+                             (memberJson "c1" "" "CUSTOMER" "ACTIVE"))
+                    ]
+                )
+
+            let audience =
+                GoogleDirectory.createAudienceWithClient
+                    (new HttpClient(handler))
+                    (FakeSecretStore(Some sa.Json) :> ISecretStore)
+                    testConfig
+
+            match
+                audience.GroupMembers [ "board@example.com"; "audit@example.com" ]
+                |> Async.RunSynchronously
+            with
+            | Ok members ->
+                Expect.equal
+                    (members |> List.map (fun m -> m.UserId, m.Email))
+                    [ "u1", "ann@example.com"; "u3", "dan@example.com" ]
+                    "every page read; a group, a customer and a suspended account are not readers; one user once"
+            | Error e -> failtestf "expected the members, got %s" e
+
+            Expect.isTrue
+                (handler.Queries
+                 |> List.forall (fun (_, query) -> query.Contains "includeDerivedMembership=true"))
+                "every read expands nested groups"
+
+            Expect.equal handler.Scopes [ GroupMemberReadonlyScope ] "under the group-member scope alone"
+        }
+
+        test "GroupMembers fails the whole read when one page fails" {
+            let sa = FakeServiceAccount()
+
+            let handler =
+                new StubGroupMembers(
+                    Map [
+                        ("board@example.com", ""),
+                        (HttpStatusCode.OK,
+                         sprintf
+                             """{"members":[%s],"nextPageToken":"p2"}"""
+                             (memberJson "u1" "ann@example.com" "USER" "ACTIVE"))
+                        ("board@example.com", "p2"),
+                        (HttpStatusCode.ServiceUnavailable, """{"error":{"code":503,"message":"Backend Error"}}""")
+                    ]
+                )
+
+            let audience =
+                GoogleDirectory.createAudienceWithClient
+                    (new HttpClient(handler))
+                    (FakeSecretStore(Some sa.Json) :> ISecretStore)
+                    testConfig
+
+            match audience.GroupMembers [ "board@example.com" ] |> Async.RunSynchronously with
+            | Error reason -> Expect.stringContains reason "503" "the failure names the status"
+            | Ok members -> failtestf "a partial audience must not be returned, got %A" members
+        }
+
+        IAudienceDirectoryContract.tests "GoogleDirectory" (fun state ->
+            GoogleDirectory.createAudienceWithClient
+                (new HttpClient(new StubGroupMembers(membersOf state)))
+                (FakeSecretStore(Some(FakeServiceAccount().Json)) :> ISecretStore)
+                testConfig)
     ]

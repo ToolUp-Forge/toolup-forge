@@ -749,6 +749,7 @@ ToolUp.Platform.Infra.DataSourceDelivery.Upload : ToolUp.Platform.Infra.DataSour
 ToolUp.Platform.Infra.DataSourceDelivery+ScheduledPull (class)
 ToolUp.Platform.Infra.DataSourceDelivery+ScheduledPull.cadence : System.String { get }
 ToolUp.Platform.Infra.DataSourceDelivery+ScheduledPull.principal : System.String { get }
+ToolUp.Platform.Infra.DataSourceDelivery+ScheduledPull.timeZone : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
 ToolUp.Platform.Infra.DataSourceDelivery+Tags (class)
 ToolUp.Platform.Infra.DataSourceDelivery+Tags.ScheduledPull : System.Int32 (literal)
 ToolUp.Platform.Infra.DataSourceDelivery+Tags.Upload : System.Int32 (literal)
@@ -2533,6 +2534,7 @@ ToolUp.Platform.Infra.ModelLineModule.current(ToolUp.Platform.Infra.ModelLine) :
 ToolUp.Platform.Infra.ModelLineModule.entryAt(System.DateTimeOffset, ToolUp.Platform.Infra.ModelLine) : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Infra.ModelLineEntry]
 ToolUp.Platform.Infra.ModelLineModule.nameProblem(System.String) : Microsoft.FSharp.Core.FSharpOption`1[System.String]
 ToolUp.Platform.Infra.ModelLineModule.promotions(ToolUp.Platform.Infra.ModelLine) : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Infra.ModelLineEntry]
+ToolUp.Platform.Infra.ModelLineModule.promotionsOf(System.String, ToolUp.Platform.Infra.ModelLine) : Microsoft.FSharp.Collections.FSharpList`1[System.Int32]
 ToolUp.Platform.Infra.ModelLineModule.resolveAt(System.DateTimeOffset, ToolUp.Platform.Infra.ModelLine) : ToolUp.Platform.Infra.ModelLineResolution
 ToolUp.Platform.Infra.ModelLinePromotion (class)
 ToolUp.Platform.Infra.ModelLinePromotion..ctor(System.String, System.String, ToolUp.Platform.Infra.ModelTransitionAuthor, Microsoft.FSharp.Core.FSharpOption`1[System.String])

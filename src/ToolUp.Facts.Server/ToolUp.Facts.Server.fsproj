@@ -2,7 +2,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
     <PropertyGroup>
         <TargetFramework>net10.0</TargetFramework>
-        <Description>ToolUp.Facts Server — IFactStore (append-only, bitemporal, content-addressed fact base with derived supersession + AsOf reconstruction) + BlobFactStore default. Depends on ToolUp.Platform.Server + ToolUp.Facts.Core. Phase 520.</Description>
+        <Description>ToolUp.Facts Server — IFactStore (append-only, bitemporal, content-addressed fact base with derived supersession + AsOf reconstruction) + BlobFactStore default. Depends on ToolUp.Platform.Server + ToolUp.Facts.Core.</Description>
         <PackageTags>fsharp;sdk;server;facts;grounding;provenance</PackageTags>
     </PropertyGroup>
     <ItemGroup>
@@ -12,15 +12,15 @@
         <ProjectReference Include="..\ToolUp.Platform.Core\ToolUp.Platform.Core.fsproj" />
         <ProjectReference Include="..\ToolUp.Platform.Server\ToolUp.Platform.Server.fsproj" />
         <ProjectReference Include="..\ToolUp.Facts.Core\ToolUp.Facts.Core.fsproj" />
-        <!-- Phase 895 — the Fable-safe wire tier (IFactBrowseApi + views). -->
+        <!-- The Fable-safe wire tier (IFactBrowseApi + views). -->
         <ProjectReference Include="..\ToolUp.Facts.Shared\ToolUp.Facts.Shared.fsproj" />
-    <!-- Phase 791 — the answer planner's question compiler is a provider
+    <!-- The answer planner's question compiler is a provider
          entry, so it constructs a `ModelInput` like every other. AI.Core
          depends on Platform.Core alone, so the edge adds no cycle and no
          vendor dependency (GP 1). -->
     <ProjectReference Include="..\ToolUp.AI.Core\ToolUp.AI.Core.fsproj" />
-        <!-- Phase 565 — grounding certificates ride the Phase 40 artefact-
-             signing substrate (IArtefactSigner / IArtefactVerifier). The
+        <!-- Grounding certificates ride the artefact-signing substrate
+             (IArtefactSigner / IArtefactVerifier). The
              edge runs Facts.Server -> ArtefactSigning -> Platform.Server;
              ArtefactSigning has no Facts.* reference, so it is acyclic. -->
         <ProjectReference Include="..\ToolUp.ArtefactSigning\ArtefactSigning.fsproj" />
@@ -28,7 +28,7 @@
     <ItemGroup>
         <None Include="..\ToolUp.Facts\README.md" Pack="true" PackagePath="\" />
     </ItemGroup>
-    <!-- Phase 891 — the metric surface's fold, codec and snapshot cache are
+    <!-- The metric surface's fold, codec and snapshot cache are
          internal; the test pack asserts on them directly (row visits, the
          census sketch, cache eviction) rather than only through timings. -->
     <ItemGroup>
@@ -39,7 +39,7 @@
         <Compile Include="Server\IFactStore.fs" />
         <Compile Include="Server\FactStorageJson.fs" />
         <Compile Include="Server\DisplayFormatText.fs" />
-        <!-- Phase 702 — the metric surface: the derived, columnar
+        <!-- The metric surface: the derived, columnar
              current-heads read model the population query executes
              against above a size threshold. Compiled ahead of the store
              that maintains it; it depends only on the Core fact model and
@@ -49,39 +49,38 @@
         <Compile Include="Server\BlobFactStore.fs" />
         <Compile Include="Server\FactStoreEvidenceSource.fs" />
         <Compile Include="Server\DisclosureTaint.fs" />
-        <!-- Phase 675 — the cumulative half of declassification: a budget
-             declared per Phase 562 routine, reserved before the gate's
-             verdict and settled after, accounted per Phase 674
-             contributing party through the Phase 190 ledger seam (which
-             Phase 675 moved into ToolUp.Platform.Server so two tiers
-             share one accounting path rather than two). Compiled after
+        <!-- The cumulative half of declassification: a budget declared per
+             routine, reserved before the gate's verdict and settled after,
+             accounted per contributing party through the ledger seam in
+             ToolUp.Platform.Server, so two tiers share one accounting path
+             rather than two. Compiled after
              DisclosureTaint.fs (it charges that file's TaintCrossing) and
              before FactDisclosureGate.fs (which reserves through it). -->
         <Compile Include="Server\DeclassificationBudget.fs" />
         <Compile Include="Server\FactDisclosureGate.fs" />
-        <!-- Phase 623.B — the pure invalidation derivation moved AHEAD of
-             the resolver: the read path now derives freshness through
+        <!-- The pure invalidation derivation compiles AHEAD of the resolver:
+             the read path now derives freshness through
              `FactInvalidation.deriveFreshness` (upstream-aware) and its
              `OnQuery` arm recomputes inline via `IFactRecomputer`, both
              declared here. Nothing in `FactInvalidation.fs` depends on the
-             files it moved past, so the reorder is compile-order only. -->
+             files it precedes. -->
         <Compile Include="Server\FactInvalidation.fs" />
         <Compile Include="Server\FactStoreFactResolver.fs" />
         <Compile Include="Server\FactTool.fs" />
         <Compile Include="Server\FactQueryTool.fs" />
-        <!-- Phase 703 — the cross-subject counterpart to the tool above:
-             `query_metric_population` over Phase 701's QueryPopulation.
+        <!-- The cross-subject counterpart to the tool above:
+             `query_metric_population` over the store's QueryPopulation.
              Compiled beside it, and declared by the same compose knob. -->
         <Compile Include="Server\PopulationQueryTool.fs" />
         <Compile Include="Server\AggregateMetricTool.fs" />
-        <!-- Phase 705 — the discovery surface the two tools above assume
+        <!-- The discovery surface the two tools above assume
              someone else provided: `list_metric_coverage` reports what
              the registry declares and what the store holds under it, so a
              model reaches for a metric id it has read rather than one it
              guessed. Compiled after both, and declared by the same
              compose knob. -->
         <Compile Include="Server\CoverageTool.fs" />
-        <!-- Phase 707 — the standing, retrievable twin of the tool above.
+        <!-- The standing, retrievable twin of the tool above.
              `list_metric_coverage` answers a model that already thought to
              ask; this commits one knowledge chunk per populated metric so
              plain vector retrieval steers a model that did not. Compiled
@@ -90,7 +89,7 @@
              `withFactStore`. -->
         <Compile Include="Server\CoverageNarrative.fs" />
         <Compile Include="Server\AnswerPlanner.fs" />
-        <!-- Phase 708 — the feeder the Phase 522 push path never had:
+        <!-- The feeder of the fact push path:
              projects the planner's `UseFact` steps back into the generic
              `FactClause` the retrieval pipeline speaks, and retains the
              plan so the answer's provenance recording reuses it rather
@@ -104,7 +103,7 @@
              composition change: a deployment that never exports one pays
              nothing (GP 13). -->
         <Compile Include="Server\CertificateEnvelope.fs" />
-        <!-- Phase 683 — the consuming half of the imported-fact provenance
+        <!-- The consuming half of the imported-fact provenance
              case: verify a peer's certificate offline against key material
              held for THAT peer, re-derive the content-addressed id, refuse
              on mismatch, and assert under a stance no wider than the one
@@ -115,7 +114,7 @@
         <Compile Include="Server\RecomputeJobHandler.fs" />
         <Compile Include="Server\ReactiveDataChange.fs" />
         <Compile Include="Server\CoherenceCheck.fs" />
-        <!-- Phase 887 — the fact-table writer seam + its default over
+        <!-- The fact-table writer seam + its default over
              IFactStore. Before FactsCompose.fs, which composes it. -->
         <Compile Include="Server\IFactTableWriter.fs" />
         <!-- The fact-table change signal: a committed run and a reacted
@@ -129,13 +128,13 @@
              job, and the writer decoration that enqueues it. After the
              writer it decorates; before FactsCompose.fs, which composes it. -->
         <Compile Include="Server\FactSliceVintage.fs" />
-        <!-- Phase 889 — the delegate fact: a delegated table's writer, the
+        <!-- The delegate fact: a delegated table's writer, the
              IFactStore decorator its reads go through, and the refresh.
              After the writer (it reuses its row validation and blob I/O),
              before FactsCompose.fs, which composes it. -->
         <Compile Include="Server\DelegatedFactStore.fs" />
         <Compile Include="Server\FactsOperatorTasks.fs" />
-        <!-- Phase 897 — team-to-team publication: the grant service, the one
+        <!-- Team-to-team publication: the grant service, the one
              cross-scope write seam and the publication jobs. Compiled after
              the table writer it writes consolidation runs through and before
              the compose knob that registers it. -->
@@ -170,6 +169,11 @@
              score and evaluation provider over the pinned kernel. Before the
              model-backed forecasts, which score through it. -->
         <Compile Include="Server\ComputeFitModelProvider.fs" />
+        <!-- A model line's monitor, its assessments and clearances, and the
+             suspension they amount to. Before the model-backed forecasts,
+             which refuse a suspended line at a publishing surface and warn of
+             it in the conversation. -->
+        <Compile Include="Server\ModelLineMonitoring.fs" />
         <!-- forecast_with_model: a forecast from an allowlisted model line's
              approved Compute-native artifact, and the re-score the gate
              resolves a model-backed fcst reference through. After the
@@ -199,8 +203,10 @@
              Facts out" tool. Before the compose module, which registers one. -->
         <Compile Include="Server\SpecTool.fs" />
         <!-- Forecasts kept as facts through the spec-tool door's assertion,
-             and forecast accuracy as a query over them. After the door and
-             the forecasts, before the compose module, which declares the
+             and forecast accuracy as a query over them; a model line's
+             rolling accuracy, its assessment and the forecast evolution.
+             After the door, the forecasts and the refresh (whose freshness an
+             assessment reads), before the compose module, which declares the
              asserting tool. -->
         <Compile Include="Server\ForecastAccuracy.fs" />
         <!-- Method cards: one spec tool per registered card, the method
@@ -213,7 +219,7 @@
              the compose module, which takes it. -->
         <Compile Include="Server\FactsComposeOptions.fs" />
         <Compile Include="Server\FactsCompose.fs" />
-        <!-- Phase 1145 — evaluate_pipeline: a Fuaran.Compute pipeline the
+        <!-- evaluate_pipeline: a Fuaran.Compute pipeline the
              model writes, evaluated over the fact browse's gated view slice.
              After the browse handler, whose slice read it calls. -->
         <Compile Include="Server\PipelineTool.fs" />
@@ -226,7 +232,7 @@
              asserts from. -->
         <Compile Include="Server\PipelineAssertion.fs" />
     </ItemGroup>
-    <!-- Phase 1348 — the dataset model a module declares over its fact
+    <!-- The dataset model a module declares over its fact
          tables: Fuaran.DB (core package only), published Apache-2.0 on
          nuget.org. It decides shape and cost, never disclosure. -->
     <ItemGroup>

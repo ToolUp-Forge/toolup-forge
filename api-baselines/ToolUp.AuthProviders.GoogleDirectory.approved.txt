@@ -4,7 +4,10 @@
 # removal is breaking and must be reviewed; an addition is non-breaking but must
 # still be folded into this file in the same PR.
 ToolUp.AuthProviders.GoogleDirectory (class)
+ToolUp.AuthProviders.GoogleDirectory.GroupMemberReadonlyScope : System.String (literal)
 ToolUp.AuthProviders.GoogleDirectory.create(ToolUp.Platform.Secrets+ISecretStore, ToolUp.AuthProviders.GoogleDirectory+GoogleDirectoryConfig) : ToolUp.Platform.IUserDirectory
+ToolUp.AuthProviders.GoogleDirectory.createAudience(ToolUp.Platform.Secrets+ISecretStore, ToolUp.AuthProviders.GoogleDirectory+GoogleDirectoryConfig) : ToolUp.Platform.IAudienceDirectory
+ToolUp.AuthProviders.GoogleDirectory.createAudienceWithClient(System.Net.Http.HttpClient, ToolUp.Platform.Secrets+ISecretStore, ToolUp.AuthProviders.GoogleDirectory+GoogleDirectoryConfig) : ToolUp.Platform.IAudienceDirectory
 ToolUp.AuthProviders.GoogleDirectory.createWithClient(System.Net.Http.HttpClient, ToolUp.Platform.Secrets+ISecretStore, ToolUp.AuthProviders.GoogleDirectory+GoogleDirectoryConfig) : ToolUp.Platform.IUserDirectory
 ToolUp.AuthProviders.GoogleDirectory+GoogleDirectoryConfig (class)
 ToolUp.AuthProviders.GoogleDirectory+GoogleDirectoryConfig..ctor(System.String, System.String, System.String, System.String, System.String, Microsoft.FSharp.Core.FSharpOption`1[System.String], System.String, System.String)

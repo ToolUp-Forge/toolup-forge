@@ -60,12 +60,12 @@ ToolUp.DataSources.Common.DeclaredDelivery.SourceTag : System.String (literal)
 ToolUp.DataSources.Common.DeclaredDelivery.WatchJobHandlerName : System.String (literal)
 ToolUp.DataSources.Common.DeclaredDelivery.depsOf(ToolUp.DataSources.Common.DeclaredDeliveryServices, System.String) : Microsoft.FSharp.Core.FSharpResult`2[ToolUp.DataSources.Common.DeclaredDeliveryDeps, ToolUp.DataSources.Common.DeclaredDeliveryRefusal]
 ToolUp.DataSources.Common.DeclaredDelivery.execute(ToolUp.DataSources.Common.DeclaredDeliveryDeps, ToolUp.DataSources.Common.DeliveryPlan) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.DataSources.Common.DeclaredSeedReport, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.DataSources.Common.DeclaredDeliveryRefusal]]]
-ToolUp.DataSources.Common.DeclaredDelivery.idempotencyKey(System.String, System.String, System.String) : System.String
+ToolUp.DataSources.Common.DeclaredDelivery.idempotencyKey(System.String, System.String, System.String, Microsoft.FSharp.Core.FSharpOption`1[System.String]) : System.String
 ToolUp.DataSources.Common.DeclaredDelivery.observe(Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Jobs.DeclaredPrincipalResolver], ToolUp.DataSources.Common.DeclaredDeliveryDeps, ToolUp.Platform.Infra.DeclaredDataSources) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.DataSources.Common.DeliveryObservation, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.DataSources.Common.DeclaredDeliveryRefusal]]]
 ToolUp.DataSources.Common.DeclaredDelivery.plan(ToolUp.Platform.Infra.DeclaredDataSources, ToolUp.DataSources.Common.DeliveryObservation) : Microsoft.FSharp.Core.FSharpResult`2[ToolUp.DataSources.Common.DeliveryPlan, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.DataSources.Common.DeclaredDeliveryRefusal]]
 ToolUp.DataSources.Common.DeclaredDelivery.seed(Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Jobs.DeclaredPrincipalResolver], ToolUp.DataSources.Common.DeclaredDeliveryDeps, ToolUp.Platform.Infra.DeclaredDataSources) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.DataSources.Common.DeclaredSeedReport, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.DataSources.Common.DeclaredDeliveryRefusal]]]
 ToolUp.DataSources.Common.DeclaredDelivery.startupService(ToolUp.Platform.Infra.DeclaredDataSources, System.String, ToolUp.DataSources.Common.DeclaredDeliveryServices) : Microsoft.Extensions.Hosting.IHostedService
-ToolUp.DataSources.Common.DeclaredDelivery.tryParseIdempotencyKey(System.String) : Microsoft.FSharp.Core.FSharpOption`1[System.Tuple`3[System.String, System.String, System.String]]
+ToolUp.DataSources.Common.DeclaredDelivery.tryParseIdempotencyKey(System.String) : Microsoft.FSharp.Core.FSharpOption`1[System.Tuple`4[System.String, System.String, System.String, Microsoft.FSharp.Core.FSharpOption`1[System.String]]]
 ToolUp.DataSources.Common.DeclaredDelivery.watchHandler(ToolUp.DataSources.Common.DeclaredDeliveryDeps, ToolUp.Platform.ILogger) : ToolUp.Platform.Jobs.IJobHandler
 ToolUp.DataSources.Common.DeclaredDelivery.withDeclaredDataSources(ToolUp.Platform.ServerConfig, ToolUp.Platform.Infra.DeclaredDataSources, System.String, Microsoft.Extensions.DependencyInjection.IServiceCollection) : Microsoft.Extensions.DependencyInjection.IServiceCollection
 ToolUp.DataSources.Common.DeclaredDeliveryDeps (class)
@@ -83,6 +83,7 @@ ToolUp.DataSources.Common.DeclaredDeliveryRefusal.IsDuplicateSourceId : System.B
 ToolUp.DataSources.Common.DeclaredDeliveryRefusal.IsInvalidCadence : System.Boolean { get }
 ToolUp.DataSources.Common.DeclaredDeliveryRefusal.IsInvalidLocation : System.Boolean { get }
 ToolUp.DataSources.Common.DeclaredDeliveryRefusal.IsInvalidSourceId : System.Boolean { get }
+ToolUp.DataSources.Common.DeclaredDeliveryRefusal.IsInvalidTimeZone : System.Boolean { get }
 ToolUp.DataSources.Common.DeclaredDeliveryRefusal.IsLedgerUnavailable : System.Boolean { get }
 ToolUp.DataSources.Common.DeclaredDeliveryRefusal.IsLocationInConfig : System.Boolean { get }
 ToolUp.DataSources.Common.DeclaredDeliveryRefusal.IsLocationUnreadable : System.Boolean { get }
@@ -115,6 +116,10 @@ ToolUp.DataSources.Common.DeclaredDeliveryRefusal+InvalidLocation.sourceId : Sys
 ToolUp.DataSources.Common.DeclaredDeliveryRefusal+InvalidSourceId (class)
 ToolUp.DataSources.Common.DeclaredDeliveryRefusal+InvalidSourceId.reason : System.String { get }
 ToolUp.DataSources.Common.DeclaredDeliveryRefusal+InvalidSourceId.sourceId : System.String { get }
+ToolUp.DataSources.Common.DeclaredDeliveryRefusal+InvalidTimeZone (class)
+ToolUp.DataSources.Common.DeclaredDeliveryRefusal+InvalidTimeZone.reason : System.String { get }
+ToolUp.DataSources.Common.DeclaredDeliveryRefusal+InvalidTimeZone.sourceId : System.String { get }
+ToolUp.DataSources.Common.DeclaredDeliveryRefusal+InvalidTimeZone.timeZone : System.String { get }
 ToolUp.DataSources.Common.DeclaredDeliveryRefusal+LedgerUnavailable (class)
 ToolUp.DataSources.Common.DeclaredDeliveryRefusal+LedgerUnavailable.reason : System.String { get }
 ToolUp.DataSources.Common.DeclaredDeliveryRefusal+LocationInConfig (class)
@@ -149,6 +154,7 @@ ToolUp.DataSources.Common.DeclaredDeliveryRefusal+Tags.DuplicateSourceId : Syste
 ToolUp.DataSources.Common.DeclaredDeliveryRefusal+Tags.InvalidCadence : System.Int32 (literal)
 ToolUp.DataSources.Common.DeclaredDeliveryRefusal+Tags.InvalidLocation : System.Int32 (literal)
 ToolUp.DataSources.Common.DeclaredDeliveryRefusal+Tags.InvalidSourceId : System.Int32 (literal)
+ToolUp.DataSources.Common.DeclaredDeliveryRefusal+Tags.InvalidTimeZone : System.Int32 (literal)
 ToolUp.DataSources.Common.DeclaredDeliveryRefusal+Tags.LedgerUnavailable : System.Int32 (literal)
 ToolUp.DataSources.Common.DeclaredDeliveryRefusal+Tags.LocationInConfig : System.Int32 (literal)
 ToolUp.DataSources.Common.DeclaredDeliveryRefusal+Tags.LocationUnreadable : System.Int32 (literal)

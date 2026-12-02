@@ -346,6 +346,14 @@ Default `BlobBackedNotificationAddressBook` reads from `_platform/contacts/{scop
 
 Custom impls can integrate with external identity providers (Active Directory, Cognito user pools, etc.) — implement the interface, register via DI.
 
+**An address lent for one send.** A report subscription addressed to an audience reads its members' addresses
+from the directory at each send. It lends them to the address book for that send only, through
+`RunScopedAddresses.within scopeId addresses send`, and stores none of them. Both default implementations answer
+`ResolveEmail` for a `User` recipient from `RunScopedAddresses.tryEmail` first. A lent address answers only in the
+scope it was lent for, and only inside that send. A custom address book does the same: consult
+`RunScopedAddresses.tryEmail (recipient, scopeId)` before its own lookup. One that does not resolves no address for an
+audience member, and the run fails terminally, naming the gap. It never sends to a wrong address.
+
 ## Notification preferences
 
 Per-team `_platform.notification_prefs` blob stores per-kind kill switches:

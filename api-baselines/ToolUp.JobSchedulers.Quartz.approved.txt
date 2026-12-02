@@ -31,7 +31,7 @@ ToolUp.Platform.JobSchedulers.QuartzStore+QuartzJobStore.Reproject(System.String
 ToolUp.Platform.JobSchedulers.QuartzStore+QuartzJobStoreModule (class)
 ToolUp.Platform.JobSchedulers.QuartzStore+QuartzJobStoreModule.create(ToolUp.Platform.Jobs.IJobStore, Quartz.IScheduler, ToolUp.Platform.ILogger) : ToolUp.Platform.JobSchedulers.QuartzStore+QuartzJobStore
 ToolUp.Platform.JobSchedulers.QuartzStore+QuartzMapping (class)
-ToolUp.Platform.JobSchedulers.QuartzStore+QuartzMapping.cronSchedule(System.String) : Quartz.IScheduleBuilder
+ToolUp.Platform.JobSchedulers.QuartzStore+QuartzMapping.cronSchedule(System.String, Microsoft.FSharp.Core.FSharpOption`1[System.TimeZoneInfo]) : Quartz.IScheduleBuilder
 ToolUp.Platform.JobSchedulers.QuartzStore+QuartzMapping.group(System.String) : System.String
 ToolUp.Platform.JobSchedulers.QuartzStore+QuartzMapping.jobKey(System.String, System.Guid) : Quartz.JobKey
 ToolUp.Platform.JobSchedulers.QuartzStore+QuartzMapping.retryPolicy(ToolUp.Platform.JobRetryPolicy) : Microsoft.FSharp.Core.FSharpOption`1[Quartz.RetryPolicy]

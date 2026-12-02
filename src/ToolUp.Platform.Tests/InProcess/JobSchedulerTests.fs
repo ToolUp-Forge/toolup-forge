@@ -17,7 +17,7 @@ open ToolUp.Platform.Testing
 
 // ─── InProcessJobScheduler — IJobScheduler contract binding ──────
 //
-// Binds the `IJobScheduler` contract pack to the Phase 9b in-process
+// Binds the `IJobScheduler` contract pack to the in-process
 // scheduler over `BlobJobStore` rooted in a fresh temp directory per
 // factory call. Cross-test isolation is structural — each factory
 // call gets its own filesystem subtree, and two scope ids are GUID-
@@ -27,7 +27,7 @@ open ToolUp.Platform.Testing
 // methods (Schedule, Cancel, Disable, Enable, TriggerOnce, Get,
 // ListJobs). The BackgroundService dispatch loop is NOT started —
 // `BackgroundService.ExecuteAsync` is only invoked by ASP.NET Core
-// hosting, and this binding never calls `StartAsync`. All Phase 9c
+// hosting, and this binding never calls `StartAsync`. All the
 // portability rules are about the interface shape, not the dispatch
 // runtime.
 
@@ -62,7 +62,7 @@ let private buildScheduler (dir: TempDir) =
         : JobScheduler.SchedulerDeps)
         JobScheduler.SchedulerOptions.defaults
 
-// Phase 9b.A — telemetry interface tests. Drift detection itself lives
+// Telemetry interface tests. Drift detection itself lives
 // in the BackgroundService loop and uses `DateTime.UtcNow` directly,
 // so the missed-tick edge is exercised manually per the recipe in
 // `technical-guide/06-jobs-ingestion-and-diagnostics.md`. These tests
@@ -102,7 +102,7 @@ let private telemetryTests =
         }
     ]
 
-// ─── Phase 598 — event-trigger catch-up watermark ────────────────
+// ─── Event-trigger catch-up watermark ────────────────────────────
 //
 // Exercises `RunCatchUpScan` directly (the hosted-service loop only
 // wraps it in cadence) plus the `JobTriggerWatermark` cursor
@@ -503,7 +503,7 @@ let private catchUpTests =
         }
     ]
 
-// ─── Phase 319 — external hand-off + reconciliation ──────────────
+// ─── External hand-off + reconciliation ──────────────────────────
 //
 // `JobResult.HandedOff` and the reconciliation pass that owns the run
 // afterwards. The "restart" here is the same device the catch-up tests
@@ -566,9 +566,9 @@ type private FakeExternalDispatcher(backend: string) =
 
         member _.Cancel(_handle: ExternalHandle) = async { return () }
 
-/// A dispatcher that honours `ExternalWorkSpec.Idempotency` the way
-/// Phase 318 says a backend SHOULD — returning the existing handle
-/// rather than starting the work twice.
+/// A dispatcher that honours `ExternalWorkSpec.Idempotency` the way the
+/// dispatcher contract says a backend SHOULD — returning the existing
+/// handle rather than starting the work twice.
 type private DedupingExternalDispatcher() =
     let byKey =
         System.Collections.Concurrent.ConcurrentDictionary<string, ExternalHandle>()
@@ -602,7 +602,7 @@ type private DedupingExternalDispatcher() =
         member _.Cancel(_handle) = async { return () }
 
 /// A handler that submits to the dispatcher and hands off — the whole
-/// shape Phase 319 exists to make viable. Records the `Attempt` of every
+/// shape the external hand-off exists to make viable. Records the `Attempt` of every
 /// invocation, which is how the tests prove attempts are not
 /// double-counted.
 type private HandOffHandler(dispatcher: IExternalComputeDispatcher, idempotencyKey: string option) =
@@ -1245,7 +1245,7 @@ let private handoffTests =
             // The scheduler guard cannot cover every case: a handler
             // re-entered after its run row was lost, or a handler that
             // submits more than once itself, is only protected by the
-            // key. Phase 318 says a backend SHOULD return the existing
+            // key. The dispatcher contract says a backend SHOULD return the existing
             // handle for a repeated key — this pins that the contract is
             // the one the guard leans on.
             let dispatcher = DedupingExternalDispatcher()
@@ -1450,7 +1450,7 @@ let private handoffTests =
         }
     ]
 
-// ─── Phase 1064 — three scheduler defects, each pinned red first ─────
+// ─── Three scheduler defects, each pinned red first ──────────────
 
 /// A job store that fails `RecordRun` exactly once after `Arm`, and
 /// delegates everything else. Models the process death (or the storage
@@ -1660,7 +1660,7 @@ let private defect1064Tests =
         }
     ]
 
-/// Phase 9c.F — the rule-4 restart arm. One temp directory is the
+/// The rule-4 restart arm. One temp directory is the
 /// durable substrate; every `Open` builds a brand-new scheduler over a
 /// brand-new `BlobJobStore` over a brand-new `LocalFileStorage` rooted
 /// there, sharing no handler registry, no dispatch state and no run
@@ -1695,7 +1695,7 @@ let private restartBindingWith (bindRing: bool) =
                             : JobScheduler.SchedulerDeps)
                             JobScheduler.SchedulerOptions.defaults
 
-                    // Phase 935 — what compose does: bind a carrier over the
+                    // What compose does: bind a carrier over the
                     // key ring the root's storage persists, so a restart
                     // (a fresh carrier over the same ring) redeems.
                     if bindRing then
@@ -1720,7 +1720,7 @@ let private restartBinding () = restartBindingWith true
 let private restartContractTests =
     IJobSchedulerContract.restartTests "InProcessJobScheduler" restartBinding
 
-/// Phase 818 / 935 — the platform's own scheduler RE-MINTS a
+/// The platform's own scheduler RE-MINTS a
 /// resolver-minted scope for the job's handler, over the same restartable
 /// binding.
 let private carriedScopeContractTests =
@@ -2407,6 +2407,235 @@ let private lifecycleTests =
         }
     ]
 
+// ─── A zoned cron trigger, on the in-process scheduler ───────────────
+//
+// The dispatch loop advances a cron job by `JobLifecycle.transition` at the
+// instant it fires, so walking that function from fire to fire is the loop's
+// schedule, on a fixed clock. Europe/London's clocks change at 01:00 UTC on
+// 29 March and 25 October 2026.
+
+let private zonedRegistration (scope: string) (trigger: Trigger) : JobRegistration = {
+    ScopeId = scope
+    Handler = "zoned-handler"
+    Payload = "{}"
+    Trigger = trigger
+    Idempotency = None
+    RetryPolicy = JobRetryPolicy.defaults
+    ShardKey = None
+    Precision = Minute
+    CreatedBy = "alice"
+    Tags = Map.empty
+}
+
+let private londonZone =
+    match CronExpression.tryScheduleZone "Europe/London" with
+    | Ok zone -> zone
+    | Error reason -> failwith reason
+
+/// The loop's fires for `job` from `first`: each is the instant the one
+/// before advanced the definition to, for `count` fires.
+let private loopFires (job: JobDefinition) (first: DateTime) (count: int) : DateTime list =
+    List.unfold
+        (fun (job: JobDefinition, left) ->
+            match left, job.NextRunAt with
+            | 0, _
+            | _, None -> None
+            | _, Some fire ->
+                let run = {
+                    lifecycleRun 1 with
+                        JobId = job.JobId
+                        StartedAt = fire
+                }
+
+                let advanced =
+                    JobLifecycle.transition (JobLifecycle.Loop(5L, None)) (Some job) run fire JobLifecycle.Completed
+
+                Some(fire, (advanced.Definition |> Option.defaultValue { job with NextRunAt = None }, left - 1)))
+        ({ job with NextRunAt = Some first }, count)
+
+let private utcAt (y: int) (mo: int) (d: int) (h: int) (mi: int) =
+    DateTime(y, mo, d, h, mi, 0, DateTimeKind.Utc)
+
+let private zonedTests =
+    testList "InProcessJobScheduler — a zoned cron trigger" [
+
+        test "0 7 * * * in Europe/London fires at 07:00 local on every day of 2026" {
+            let job = {
+                lifecycleJob with
+                    Trigger = ZonedCronTrigger("0 7 * * *", "Europe/London")
+            }
+
+            let fires = loopFires job (utcAt 2026 1 1 7 0) 365
+
+            Expect.equal (List.length fires) 365 "one fire a day"
+
+            fires
+            |> List.iteri (fun i fire ->
+                let local =
+                    TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(fire, DateTimeKind.Utc), londonZone)
+
+                let day = DateTime(2026, 1, 1).AddDays(float i)
+                let date = day.ToString "yyyy-MM-dd"
+                Expect.equal (local.Date, local.Hour, local.Minute) (day, 7, 0) $"fire {i} is 07:00 on {date}")
+
+            Expect.contains fires (utcAt 2026 3 29 6 0) "07:00 BST on the day the clocks go forward"
+            Expect.contains fires (utcAt 2026 10 25 7 0) "07:00 GMT on the day they go back"
+        }
+
+        test "each local occurrence fires once across both changes" {
+            let job = {
+                lifecycleJob with
+                    Trigger = ZonedCronTrigger("*/30 1 * * *", "Europe/London")
+            }
+
+            Expect.equal
+                (loopFires job (utcAt 2026 3 28 1 0) 5)
+                [
+                    utcAt 2026 3 28 1 0
+                    utcAt 2026 3 28 1 30
+                    utcAt 2026 3 29 1 0
+                    utcAt 2026 3 30 0 0
+                    utcAt 2026 3 30 0 30
+                ]
+                "the skipped 01:00 and 01:30 of 29 March fire once, at 02:00 BST"
+
+            Expect.equal
+                (loopFires job (utcAt 2026 10 25 0 0) 3)
+                [ utcAt 2026 10 25 0 0; utcAt 2026 10 25 0 30; utcAt 2026 10 26 1 0 ]
+                "the repeated 01:00 and 01:30 of 25 October fire once each"
+        }
+
+        test "a job naming no zone stays UTC across the changes" {
+            Expect.equal
+                (loopFires lifecycleJob (utcAt 2026 3 29 0 0) 3)
+                [ utcAt 2026 3 29 0 0; utcAt 2026 3 29 1 0; utcAt 2026 3 29 2 0 ]
+                "0 * * * * keeps firing on the UTC hour"
+
+            Expect.equal
+                (Trigger.cron None "0 7 * * *")
+                (CronTrigger "0 7 * * *")
+                "no zone is the CronTrigger a job always had"
+
+            let registration = zonedRegistration "team-a" (Trigger.cron None "0 7 * * *")
+
+            Expect.equal
+                (SchedulerPolicy.definitionFor lifecycleJob.JobId registration lifecycleNow)
+                (SchedulerPolicy.definitionFor
+                    lifecycleJob.JobId
+                    {
+                        registration with
+                            Trigger = CronTrigger "0 7 * * *"
+                    }
+                    lifecycleNow)
+                "and registers as it did"
+        }
+
+        test "firesAt names the occurrences computeNextRunAt does, and only those" {
+            let trigger = ZonedCronTrigger("*/30 1 * * *", "Europe/London")
+
+            Expect.isTrue (SchedulerPolicy.firesAt trigger (utcAt 2026 10 25 0 30)) "the first 01:30"
+            Expect.isFalse (SchedulerPolicy.firesAt trigger (utcAt 2026 10 25 1 30)) "not the second"
+            Expect.isTrue (SchedulerPolicy.firesAt trigger (utcAt 2026 3 29 1 0)) "the end of the spring gap"
+            Expect.isFalse (SchedulerPolicy.firesAt (OnEvent "x") (utcAt 2026 3 29 1 0)) "never an event trigger"
+        }
+
+        testAsync "Schedule refuses an unknown zone as InvalidCron, naming the zone" {
+            let dir = TempDir.forRun "jobsched-zoned"
+            let scheduler = buildScheduler dir :> IJobScheduler
+
+            scheduler.RegisterHandler(
+                "zoned-handler",
+                { new IJobHandler with
+                    member _.Execute(_) = async { return JobResult.Success }
+                }
+            )
+
+            let scope = "team-zoned-" + Guid.NewGuid().ToString("N").Substring(0, 8)
+
+            for zone in [ "Mars/Olympus_Mons"; "GMT Standard Time" ] do
+                match! scheduler.Schedule(zonedRegistration scope (ZonedCronTrigger("0 7 * * *", zone))) with
+                | Error(InvalidCron(expression, reason)) ->
+                    Expect.equal expression "0 7 * * *" "the expression"
+                    Expect.stringContains reason zone "the reason names the zone"
+                | other -> failtestf "'%s' is refused at Schedule, got %A" zone other
+
+            let! jobs = scheduler.ListJobs scope
+            Expect.isEmpty jobs "nothing was persisted"
+        }
+
+        testAsync "a zoned job is persisted with its zone and its next 07:00 local" {
+            let dir = TempDir.forRun "jobsched-zoned"
+            let scheduler = buildScheduler dir :> IJobScheduler
+
+            scheduler.RegisterHandler(
+                "zoned-handler",
+                { new IJobHandler with
+                    member _.Execute(_) = async { return JobResult.Success }
+                }
+            )
+
+            let scope = "team-zoned-" + Guid.NewGuid().ToString("N").Substring(0, 8)
+            let trigger = Trigger.cron (Some "Europe/London") "0 7 * * *"
+
+            match! scheduler.Schedule(zonedRegistration scope trigger) with
+            | Ok(Scheduled jobId) ->
+                let! stored = scheduler.Get(scope, jobId)
+                let stored = stored |> Option.defaultWith (fun () -> failtest "the job is stored")
+                Expect.equal stored.Trigger trigger "the zone is kept"
+
+                let next =
+                    stored.NextRunAt
+                    |> Option.defaultWith (fun () -> failtest "a cron job has a next run")
+
+                let local =
+                    TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(next, DateTimeKind.Utc), londonZone)
+
+                Expect.equal (local.Hour, local.Minute) (7, 0) "07:00 on London's wall clock"
+            | other -> failtestf "Schedule: %A" other
+        }
+
+        testAsync "a definition stored before zones existed reads back unchanged, and a zoned one round-trips" {
+            let dir = TempDir.forRun "jobsched-zoned"
+            let storage = LocalFileStorage.LocalFileStorage(dir.Path) :> IBlobStorage
+
+            let store =
+                JobStore.create storage (InMemoryEventStore.InMemoryEventStore() :> IEventStore)
+
+            let jobId = Guid.Parse "44444444-4444-4444-4444-444444444444"
+
+            // The bytes a definition was stored as before a trigger could
+            // name a zone.
+            let storedBefore =
+                """{"JobId":"44444444-4444-4444-4444-444444444444","ScopeId":"team-stored","Handler":"h","Payload":"{}","Trigger":{"CronTrigger":"0 7 * * *"},"Idempotency":null,"RetryPolicy":{"MaxAttempts":3,"InitialBackoff":30000.0,"MaxBackoff":1800000.0,"DeadLetterDestination":null},"ShardKey":null,"Precision":"Minute","Status":"Active","CreatedAt":"2026-03-01T09:00:00.0000000Z","CreatedBy":"alice","NextRunAt":"2026-03-01T07:00:00.0000000Z","LastRunAt":null,"LastRunStatus":null,"LastRunError":null,"ConsecutiveFailures":0,"Tags":{},"LastRunWarning":null}"""
+
+            let! uploaded =
+                storage.Upload(
+                    ScopeKey.PlatformContainer,
+                    $"jobs/team-stored/definitions/{jobId:N}.json",
+                    Encoding.UTF8.GetBytes storedBefore
+                )
+
+            Expect.isOk uploaded "the fixture is written"
+
+            let! read = store.Get("team-stored", jobId)
+
+            let read =
+                read |> Option.defaultWith (fun () -> failtest "the stored definition reads")
+
+            Expect.equal read.Trigger (CronTrigger "0 7 * * *") "a stored cron trigger is still a UTC cron trigger"
+
+            let zoned = {
+                read with
+                    Trigger = ZonedCronTrigger("0 7 * * *", "Europe/London")
+            }
+
+            let! saved = store.Update zoned
+            Expect.isOk saved "the zoned definition is written"
+            let! back = store.Get("team-stored", jobId)
+            Expect.equal back (Some zoned) "and reads back with its zone"
+        }
+    ]
+
 // ─── the composed lock and the replica pin ───────────────────────────
 //
 // `compose` resolves the deployment's lock before it builds the scheduler
@@ -2532,7 +2761,7 @@ let tests =
             scheduler, "team-" + Guid.NewGuid().ToString("N").Substring(0, 8))
         restartContractTests
         carriedScopeContractTests
-        // Phase 935 — the carrier binding, over schedulers nothing has bound.
+        // The carrier binding, over schedulers nothing has bound.
         IScopeCarrierBindingContract.tests "InProcessJobScheduler" (fun () -> restartBindingWith false)
         telemetryTests
         catchUpTests
@@ -2540,5 +2769,6 @@ let tests =
         defect1064Tests
         pinTests
         lifecycleTests
+        zonedTests
         sharedLockTests
     ]

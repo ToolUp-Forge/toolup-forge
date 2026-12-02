@@ -9,7 +9,7 @@ layers, companion slots and settings forge composes, registered as found on forg
 
 ## Which profile version this release satisfies
 
-**This release of forge satisfies `server-app-host` 7.15**, the version in `spec/composition-profile.md`, its
+**This release of forge satisfies `server-app-host` 7.17**, the version in `spec/composition-profile.md`, its
 registry and its fixture manifest. The profile is versioned with the surface it describes, so the version a forge
 release satisfies is the one in that release's own `spec/` folder. Pin a profile version, not a forge commit; a
 profile version moves only when its vocabulary does (§P1 of the profile).
@@ -120,6 +120,33 @@ matches each figure against the facts a turn read and has nothing to match witho
 `token-unregistered`. It is additive: a composition without the node encodes byte for byte as before, its assistant
 answers as before, and no `ToolUp.*` package surface moves.
 
+7.16 lets a schedule name its time zone (§P3.4, §P3.8, §P3.14, §P4.49, §P4.103): the OPTIONAL member `timeZone` beside a
+`standingSubscription`'s `schedule`, a `scheduledPull`'s `cadence` and a `groundedNarrative`'s `cadence`, an IANA zone
+id such as `Europe/London`. The schedule is read on that zone's wall clock, a local time a clock change skips or repeats
+firing once; without the member it is read in UTC, as before. A subscription's zone reduces to
+`StandingReportSubscription.TimeZone` in `ToolUp.Reporting.Core` and a pull's to the `timeZone` of
+`DataSourceDelivery.ScheduledPull` in `ToolUp.Platform.Server.Infra`; each registers its job on a `ZonedCronTrigger`.
+forge realises no narrative cadence, so a narrative's zone is the profile's alone. A zone the database does not name is
+`schedule-zone-unknown`, for all three, and forge answers the question with `CronExpression.tryScheduleZone`, so a host
+whose time-zone data lacks the zone refuses it at startup too; a zone on a watch is `delivery-member-unfit` and on a
+narrative without a cadence `narrative-malformed`. The profile change is additive: a composition naming no zone keeps
+its verdict and every job it registers. What it asks of a deployment:
+[`docs/migrations/1247-zoned-cron-schedules.md`](../migrations/1247-zoned-cron-schedules.md).
+
+7.17 lets a subscription be addressed to an audience (§P3.14, §P4.48, §P4.104, §P4.105): the OPTIONAL member `audience`,
+a reader role a `publication` page of the composition names in its `readers`, in place of `recipients`, and beside it the
+OPTIONAL `operationalRecipients`, the identities told when a run fails. The audience reduces to
+`StandingReportSubscription.Audience` (a `SubscriptionAudience` in `ToolUp.Reporting.Core`), whose role forge reads at
+each send through the composed `IAudienceDirectory` and the role's reader grants, delivering to each member with an
+address it lends the address book for that send and stores nowhere; the operational recipients reduce to its
+`OperationalRecipientUserIds`. A subscription carrying both `recipients` and `audience` is `subscription-addressed-twice`
+and one carrying neither `subscription-recipients-empty`; an audience no publication names is
+`subscription-audience-undeclared`, which forge also answers at startup for a role it maps to no directory group or a
+deployment composing no directory; operational recipients anywhere but beside an audience, or an empty list of them, are
+`subscription-operational-recipients-unfit`. A composition naming no audience keeps its verdict and every subscription
+it starts. What it asks of a deployment:
+[`docs/migrations/1249-subscription-audience.md`](../migrations/1249-subscription-audience.md).
+
 ## How the check works
 
 `CompositionProfileSurfaceTests`, in the Platform test pack that `verify.ps1` runs, is the profile's §P7 gate. It is a
@@ -139,6 +166,7 @@ set of checks, each a pure function that returns the disagreements it finds:
 | Narrative knowledge | A vector §P4.98 or §P4.99 would refuse that does not say so, a vector refused under one of those classes that meets its rule or also fails the other or §P4.24's `knowledgeReads` clause, either rule with no vector refused under it, no `narrative-malformed` vector failing that clause, or no accepted vectors carrying a narrative reading an `authenticated` collection inside the deployment, one reading a `public` collection at a surface that leaves it, and one reading none. Forge executes both rules and the clause over the vectors, as it does the template rules, reading a narrative's readers from its surface, its page's audience and any digest that emails it. |
 | Narrative addresses | A vector §P4.23 or §P4.24's `address` clause would refuse that does not say so, a `narrative-page-invalid` vector that meets §P4.23 or also fails the clause, a `narrative-malformed` vector that fails §P4.23, no `narrative-page-invalid` vector selecting by a capture its page cannot carry, no `narrative-malformed` vector failing the clause, or no accepted vectors carrying a narrative that selects its page's narrative by a capture and one published under an address beside no page. Forge executes §P4.23 and the clause over the vectors, as it does the knowledge rules. |
 | Answer gates | A vector §P2.28, §P4.101 or §P4.102 would refuse that does not say so, a vector refused under one of those that meets it or also fails another of the three, an answer-gate vector refused as `token-unregistered` whose mode is registered, any of the three with no vector refused under it or either class not listed by the registry, or no accepted vector carrying a gate that verifies. Forge executes the mode vocabulary and both rules over the vectors, as it does the stored-page rules. |
+| Schedule zones | A vector §P4.103, or the zone clauses of §P4.24 and §P4.57, would refuse that does not say so, a `schedule-zone-unknown` vector naming only known zones or whose zone also stands beside no schedule, a vector refused under a zone clause whose zone also fails §P4.103, any of the three kinds with no accepted vector naming a known zone or no vector refused for an unknown one, either clause with no vector placing a zone where it fails, or the class not listed by the registry. Forge executes the rule with its own resolver, `CronExpression.tryScheduleZone`, so a vector's zone is judged as a forge host would judge it at startup. |
 | Facet declaration | A §P8 value no pinned specification vector for this profile demonstrates, or a pinned vector demonstrating a value §P8 does not honour (core §11.3), or a declaration missing an axis or a note (core §11.4). The vectors are the specification's own facet-family vectors, copied to `spec/fixtures/core/` and held to the digests the specification's manifest records at the pinned commit. Whether each vector's content exhibits what it claims is checked by the specification's own suite, where the vectors live. |
 | Root bases | A duplicated `appRoot.base` token, or a pinned `vocabulary-unresolved` vector whose root names a base this profile registers (it would then resolve, and falsify nothing). The specification checks base ownership only where a vocabulary registry is published, which is here. |
 | Composable surface | See below. |
@@ -183,6 +211,14 @@ resolve.
 **A stored page.** Every member the registry gives `storedPage` is bound: `pageId` to `PageDocumentRoute.path` and `seed`
 to `IPageDocumentStore.Seed`, each of which must resolve, and `signingKeySetting` to no forge member, with the reason
 stated. The three compose steps and the two routes the kind reduces to must resolve too.
+
+**A schedule's zone.** `standingSubscription.timeZone` is bound to `StandingReportSubscription.TimeZone` and
+`dataDelivery.timeZone` to the `timeZone` of `DataSourceDelivery.ScheduledPull`, each of which must resolve. A narrative's
+zone is bound to nothing: forge realises no narrative cadence.
+
+**A subscription's audience.** `standingSubscription.audience` is bound to `StandingReportSubscription.Audience` and
+`standingSubscription.operationalRecipients` to `SubscriptionAudience.OperationalRecipientUserIds`, each of which must
+resolve.
 
 **The answer gate.** Each token of `answerGate.mode` is bound to a case of `AnswerGateMode`, and the binding names the
 case a composition with no gate means, which must be the case `off` is bound to. Every case of that union must be one of

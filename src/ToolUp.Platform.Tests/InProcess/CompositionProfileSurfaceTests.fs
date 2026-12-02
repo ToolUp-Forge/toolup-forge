@@ -2037,6 +2037,217 @@ let answerGateFindings (p: Profile) (read: string -> JsonElement) : string list 
         "no accepted vector carries an answer gate that verifies, so §P3.22 went untested"
 ]
 
+// ── 3j. a schedule's time zone ───────────────────────────────────────
+
+/// The node kinds whose schedule may name a zone (§P4.103).
+let private zonedKinds = [ "standingSubscription"; "dataDelivery"; "groundedNarrative" ]
+
+/// Where a node's `timeZone` stands, as the class that refuses it standing there (§P4.24, §P4.57), or
+/// `None` where it stands beside a schedule: on a subscription, a pull, or a narrative with a cadence.
+let private zonePlacementFault (kind: string) (n: JsonElement) : string option =
+    match kind with
+    | "groundedNarrative" when (prop "cadence" n).IsNone -> Some "narrative-malformed"
+    | "dataDelivery" when str "mode" n <> Some "scheduledPull" -> Some "delivery-member-unfit"
+    | _ -> None
+
+/// Each node carrying a `timeZone`, as (kind, node, its zone when it is a string). A zone that is not a
+/// string is the core's to refuse, so it is not judged here.
+let private zonedNodes (doc: JsonElement) = [
+    for kind in zonedKinds do
+        for n in nodesOfKind kind doc do
+            if (prop "timeZone" n).IsSome then
+                kind, n, str "timeZone" n
+]
+
+/// §P4.103, as the kind of each node whose zone stands beside a schedule and is not one this host
+/// resolves as an IANA zone: the profile's rule, answered by forge's own resolver.
+let private zoneUnknownFaults (doc: JsonElement) : string list = [
+    for kind, n, zone in zonedNodes doc do
+        match zone with
+        | Some zone when (zonePlacementFault kind n).IsNone ->
+            if Result.isError (ToolUp.Platform.Jobs.CronExpression.tryScheduleZone zone) then
+                kind
+        | _ -> ()
+]
+
+/// §P4.24's and §P4.57's zone clauses, as the class refusing each zone that stands beside no schedule.
+let private zonePlacementFaults (doc: JsonElement) : string list = [
+    for kind, n, _ in zonedNodes doc do
+        yield! Option.toList (zonePlacementFault kind n)
+]
+
+/// §P4.103 and the zone clauses of §P4.24 and §P4.57, executed over every vector with `read` supplying each
+/// composition. A `schedule-zone-unknown` vector must fail that rule and no zone clause; a vector refused
+/// under a zone clause must fail it and not §P4.103; every other vector's zones pass all three. Every
+/// kind must carry a known zone in an accepted vector and an unknown one in a refused vector, each clause
+/// must be refused by a vector, and the registry must list the class, so a vector accepted or refused for
+/// the wrong reason goes red.
+let scheduleZoneFindings (p: Profile) (read: string -> JsonElement) : string list = [
+    let rule = "schedule-zone-unknown"
+    let clauses = [ "narrative-malformed"; "delivery-member-unfit" ]
+    let accepted = Collections.Generic.HashSet<string>()
+    let refusedKinds = Collections.Generic.HashSet<string>()
+    let refusedClauses = Collections.Generic.HashSet<string>()
+
+    for e in vectorEntries p do
+        let id = str "id" e |> Option.defaultValue "?"
+        let doc = read (str "file" e |> Option.defaultValue "")
+        let unknown = zoneUnknownFaults doc
+        let placed = zonePlacementFaults doc |> List.distinct
+
+        match str "reject" e with
+        | Some r when r = rule ->
+            if unknown.IsEmpty then
+                sprintf "%s: refused as %s, and every zone it names is known" id rule
+
+            for clause in placed do
+                sprintf "%s: refused as %s, and a zone of it also fails %s" id rule clause
+
+            for kind in unknown do
+                refusedKinds.Add kind |> ignore
+        | Some r when List.contains r clauses ->
+            if List.contains r placed then
+                refusedClauses.Add r |> ignore
+
+            if not unknown.IsEmpty then
+                sprintf "%s: refused as %s, and a zone of it also fails %s" id r rule
+
+            for clause in placed |> List.filter ((<>) r) do
+                sprintf "%s: refused as %s, and a zone of it also fails %s" id r clause
+        | _ ->
+            if not unknown.IsEmpty then
+                sprintf "%s: %s refuses a zone of it, and the vector does not say so" id rule
+
+            for clause in placed do
+                sprintf "%s: %s refuses a zone of it, and the vector does not say so" id clause
+
+            if str "kind" e = Some "round-trip" || str "kind" e = Some "accept" then
+                for kind, n, zone in zonedNodes doc do
+                    if zone.IsSome && (zonePlacementFault kind n).IsNone then
+                        accepted.Add kind |> ignore
+
+    for kind in zonedKinds do
+        if not (accepted.Contains kind) then
+            sprintf "no accepted vector carries a %s naming a zone, so §P4.103 went untested for it" kind
+
+        if not (refusedKinds.Contains kind) then
+            sprintf "no %s vector names a %s's unknown zone, so §P4.103 went untested for it" rule kind
+
+    for clause in clauses do
+        if not (refusedClauses.Contains clause) then
+            sprintf "no %s vector places a zone where it fails that rule, so its zone clause went untested" clause
+
+    if not (List.contains rule (strings (prop "refusalClasses" p.Registry))) then
+        sprintf "the registry does not list %s, which the document refuses a zone under" rule
+]
+
+// ── 3k. a subscription's audience ────────────────────────────────────
+
+/// The classes a subscription's addressing is refused under (§P4.48, §P4.104, §P4.105).
+let private addressingRules = [
+    "subscription-recipients-empty"
+    "subscription-addressed-twice"
+    "subscription-audience-undeclared"
+    "subscription-operational-recipients-unfit"
+]
+
+/// A reader a publication names, and an audience a subscription names: non-empty, and carrying no white
+/// space, no control character, no `,` and no `:` (§P4.31).
+let private readerName (name: string) =
+    name <> ""
+    && name
+       |> Seq.forall (fun c -> not (Char.IsWhiteSpace c || Char.IsControl c || c = ',' || c = ':'))
+
+/// §P4.48, §P4.104 and §P4.105, as the class refusing each subscription's addressing. Presence decides
+/// §P4.48, and a subscription it refuses for carrying both members is not also judged by the other two.
+let private addressingFaults (doc: JsonElement) : string list =
+    let readers =
+        nodesOfKind "pageRef" doc
+        |> List.filter (fun n -> str "audience" n = Some "publication")
+        |> List.collect (prop "readers" >> strings)
+        |> Set.ofList
+
+    [
+        for n in nodesOfKind "standingSubscription" doc do
+            let recipients = prop "recipients" n
+            let audience = prop "audience" n
+            let operational = prop "operationalRecipients" n
+
+            match recipients, audience with
+            | Some _, Some _ -> "subscription-addressed-twice"
+            | None, None -> "subscription-recipients-empty"
+            | Some _, None ->
+                if strings recipients |> List.forall String.IsNullOrWhiteSpace then
+                    "subscription-recipients-empty"
+            | None, Some _ ->
+                match str "audience" n with
+                | Some name when readerName name && readers.Contains name -> ()
+                | _ -> "subscription-audience-undeclared"
+
+            match recipients, audience, operational with
+            | Some _, Some _, _
+            | _, _, None -> ()
+            | _, audience, Some _ ->
+                let named = strings operational
+
+                if
+                    audience.IsNone
+                    || named.IsEmpty
+                    || named |> List.exists String.IsNullOrWhiteSpace
+                    || List.length (List.distinct named) <> List.length named
+                then
+                    "subscription-operational-recipients-unfit"
+    ]
+
+/// §P4.48, §P4.104 and §P4.105, executed over every vector with `read` supplying each composition. A vector
+/// refused under one of the four classes must fail that rule and no other; every other vector's subscriptions
+/// must pass all of them. Each class must be refused by a vector and listed by the registry, and an accepted
+/// vector must address a subscription to an audience with an operational recipient, so a vector accepted or
+/// refused for the wrong reason goes red.
+let audienceFindings (p: Profile) (read: string -> JsonElement) : string list = [
+    let refused = Collections.Generic.HashSet<string>()
+    let mutable addressed = 0
+
+    for e in vectorEntries p do
+        let id = str "id" e |> Option.defaultValue "?"
+        let doc = read (str "file" e |> Option.defaultValue "")
+        let failed = addressingFaults doc |> List.distinct
+
+        match str "reject" e with
+        | Some rule when List.contains rule addressingRules ->
+            refused.Add rule |> ignore
+
+            if not (List.contains rule failed) then
+                sprintf "%s: refused as %s, and its subscriptions meet that rule" id rule
+
+            for other in failed |> List.filter ((<>) rule) do
+                sprintf "%s: refused as %s, and a subscription of it also fails %s" id rule other
+        | _ ->
+            for rule in failed do
+                sprintf "%s: %s refuses a subscription of it, and the vector does not say so" id rule
+
+            let accepted = str "kind" e = Some "round-trip" || str "kind" e = Some "accept"
+
+            if
+                accepted
+                && nodesOfKind "standingSubscription" doc
+                   |> List.exists (fun n -> (prop "audience" n).IsSome && (prop "operationalRecipients" n).IsSome)
+            then
+                addressed <- addressed + 1
+
+    let registered = strings (prop "refusalClasses" p.Registry)
+
+    for rule in addressingRules do
+        if not (refused.Contains rule) then
+            sprintf "no vector is refused as %s, so that rule went untested" rule
+
+        if not (List.contains rule registered) then
+            sprintf "the registry does not list %s, which the document refuses a subscription's addressing under" rule
+
+    if addressed = 0 then
+        "no accepted vector addresses a subscription to an audience with an operational recipient, so §P3.14's audience went untested"
+]
+
 let private readVector (p: Profile) (file: string) =
     readJson (Path.Combine(p.Dir, "fixtures", file))
 
@@ -2486,8 +2697,18 @@ let surfaceFindings (p: Profile) (surface: Surface) : string list = [
         yield! resolveTarget "groundedNarrative.knowledgeReads" target
     | None -> "groundedNarrative.knowledgeReads: the surface binding names no builder"
 
-    // A narrative's address and the capture that selects it, and a page's id: each reduces to a member that resolves.
-    for path in [ "groundedNarrative.address"; "groundedNarrative.pageCapture"; "pageRef.id" ] do
+    // A narrative's address and the capture that selects it, a page's id, a subscription's and a pull's zone, and a
+    // subscription's audience and operational recipients: each reduces to a member that resolves.
+    for path in
+        [
+            "groundedNarrative.address"
+            "groundedNarrative.pageCapture"
+            "pageRef.id"
+            "standingSubscription.timeZone"
+            "dataDelivery.timeZone"
+            "standingSubscription.audience"
+            "standingSubscription.operationalRecipients"
+        ] do
         let node, name =
             match path.Split '.' with
             | [| node; name |] -> node, name
@@ -2743,6 +2964,17 @@ let tests =
             expectNone (answerGateFindings p (readVector p))
         }
 
+        test "a schedule's zone is one the time-zone database names, standing beside a schedule" {
+            let p = load ()
+            expectNone (scheduleZoneFindings p (readVector p))
+        }
+
+        test
+            "a subscription names its recipients or a publication's audience, and tells only an audience's failures apart" {
+            let p = load ()
+            expectNone (audienceFindings p (readVector p))
+        }
+
         test "§P8's facet declaration is certified against the core's facet-family vectors" {
             expectNone (facetFindings (load ()))
         }
@@ -2879,12 +3111,151 @@ let tests =
                     else
                         JsonDocument.Parse(source).RootElement)
 
+            // One vector's composition, edited as text, through the zone rules.
+            let zoneWith (vector: string) (from: string) (into: string) =
+                scheduleZoneFindings p (fun file ->
+                    let source = (readVector p file).GetRawText()
+
+                    if file.EndsWith("/" + vector + ".json") then
+                        Expect.stringContains source from (sprintf "the plant must land in %s" vector)
+                        JsonDocument.Parse(source.Replace(from, into)).RootElement
+                    else
+                        JsonDocument.Parse(source).RootElement)
+
+            // One vector's composition, edited as text, through the addressing rules.
+            let addresseeWith (vector: string) (from: string) (into: string) =
+                audienceFindings p (fun file ->
+                    let source = (readVector p file).GetRawText()
+
+                    if file.EndsWith("/" + vector + ".json") then
+                        Expect.stringContains source from (sprintf "the plant must land in %s" vector)
+                        JsonDocument.Parse(source.Replace(from, into)).RootElement
+                    else
+                        JsonDocument.Parse(source).RootElement)
+
             let knowledgeVector = "grounded-narrative-knowledge"
 
             let dailyInsights =
                 "{\"kind\":\"groundedNarrative\",\"displayName\":\"Daily insights\""
 
             let planted = [
+                // a zone vector refused, or accepted, for the wrong reason.
+                "an accepted subscription naming a zone the database does not",
+                zoneWith "zoned-subscription" "\"Europe/London\"" "\"Europe/Londres\""
+                "an accepted narrative naming its zone by a Windows display name",
+                zoneWith "zoned-narrative" "\"Europe/London\"" "\"GMT Standard Time\""
+                "the accepted pull's zone dropped, so no accepted pull names one",
+                zoneWith "zoned-delivery" ",\"timeZone\":\"America/New_York\"" ""
+                "the unknown-zone subscription vector given a known zone",
+                zoneWith "reject-schedule-zone-unknown-subscription" "\"Europe/Londres\"" "\"Europe/London\""
+                "the unknown-zone pull vector given a known zone",
+                zoneWith "reject-schedule-zone-unknown-delivery" "\"America/Gotham\"" "\"America/Chicago\""
+                "the unknown-zone narrative vector whose zone also stands beside no cadence",
+                zoneWith "reject-schedule-zone-unknown-narrative" "\"cadence\":\"0 7 * * 1\"," ""
+                "the zone-without-cadence vector's zone dropped",
+                zoneWith "reject-narrative-zone-without-cadence" ",\"timeZone\":\"Europe/London\"" ""
+                "the zone-unfit vector's watch turned into a pull",
+                zoneWith "reject-delivery-zone-unfit" "\"mode\":\"watched\"" "\"mode\":\"scheduledPull\""
+                "the zone class dropped from the registry",
+                scheduleZoneFindings
+                    {
+                        p with
+                            Registry =
+                                JsonDocument
+                                    .Parse(
+                                        p.Registry
+                                            .GetRawText()
+                                            .Replace("\"schedule-zone-unknown\"", "\"planted-class\"")
+                                    )
+                                    .RootElement
+                    }
+                    (readVector p)
+                // the zone member in the registry and not the document.
+                "a subscription's zone the document's table does not carry",
+                documentFindings {
+                    p with
+                        Document =
+                            p.Document.Replace(
+                                "| `timeZone` | string | OPTIONAL (7.16); absent when the schedule is read in UTC |\n",
+                                ""
+                            )
+                }
+                // a zone reduces to nothing forge has.
+                "a subscription's zone bound to no member",
+                surfaceFindings
+                    (withBinding (fun t -> t.Replace("\"member\": \"TimeZone\"", "\"member\": \"PlantedZone\"")))
+                    surface
+                "a pull's zone bound to no member",
+                surfaceFindings
+                    (withBinding (fun t -> t.Replace("\"member\": \"timeZone\"", "\"member\": \"plantedZone\"")))
+                    surface
+                // a subscription's addressing refused, or accepted, for the wrong reason.
+                "the accepted audience subscription addressed to a role no publication names",
+                addresseeWith "audience-subscription" "\"audience\":\"board\"" "\"audience\":\"directors\""
+                "the accepted audience subscription's operational recipient dropped, so none is declared",
+                addresseeWith "audience-subscription" ",\"operationalRecipients\":[\"u-ops\"]" ""
+                "an accepted subscription whose only recipient is blank",
+                addresseeWith "standing-subscription" "\"recipients\":[\"u-reader\"]" "\"recipients\":[\" \"]"
+                "the addressed-twice vector's recipients dropped",
+                addresseeWith "reject-subscription-addressed-twice" "\"recipients\":[\"u-reader\"]," ""
+                "the recipients-absent vector given an audience",
+                addresseeWith
+                    "reject-subscription-recipients-absent"
+                    "\"principal\":\"reporter\","
+                    "\"principal\":\"reporter\",\"audience\":\"board\","
+                "the undeclared-audience vector's role published",
+                addresseeWith
+                    "reject-subscription-audience-undeclared"
+                    "\"readers\":[\"board\"]"
+                    "\"readers\":[\"board\",\"directors\"]"
+                "the empty operational-recipients vector given one",
+                addresseeWith
+                    "reject-subscription-operational-recipients-unfit"
+                    "\"operationalRecipients\":[]"
+                    "\"operationalRecipients\":[\"u-ops\"]"
+                "the operational-recipients-beside-recipients vector whose recipients are also empty",
+                addresseeWith
+                    "reject-subscription-operational-recipients-unfit-recipients"
+                    "\"recipients\":[\"u-reader\"]"
+                    "\"recipients\":[]"
+                "an addressing class dropped from the registry",
+                audienceFindings
+                    {
+                        p with
+                            Registry =
+                                JsonDocument
+                                    .Parse(
+                                        p.Registry
+                                            .GetRawText()
+                                            .Replace("\"subscription-audience-undeclared\"", "\"planted-class\"")
+                                    )
+                                    .RootElement
+                    }
+                    (readVector p)
+                // the audience member in the registry and not the document.
+                "a subscription's audience the document's table does not carry",
+                documentFindings {
+                    p with
+                        Document =
+                            p.Document.Replace(
+                                "| `audience` | string | OPTIONAL (7.17); absent when the subscription names its recipients |\n",
+                                ""
+                            )
+                }
+                // the addressing reduces to nothing forge has.
+                "a subscription's audience bound to no member",
+                surfaceFindings
+                    (withBinding (fun t ->
+                        t.Replace(
+                            "\"ToolUp.Reporting.StandingReportSubscription\",\n      \"member\": \"Audience\"",
+                            "\"ToolUp.Reporting.StandingReportSubscription\",\n      \"member\": \"PlantedAudience\""
+                        )))
+                    surface
+                "a subscription's operational recipients bound to no member",
+                surfaceFindings
+                    (withBinding (fun t ->
+                        t.Replace("\"member\": \"OperationalRecipientUserIds\"", "\"member\": \"PlantedOperational\"")))
+                    surface
                 // an answer-gate vector refused, or accepted, for the wrong reason.
                 "the accepted answer gate without model inference",
                 gateWith "answer-gate" "\"layers\":[\"ai\"]" "\"layers\":[]"

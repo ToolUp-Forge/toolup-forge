@@ -10,6 +10,10 @@ so the SDK's team-invite UI can:
    when an invitation is issued (`NotifyInvitation`), so the operator
    doesn't have to message them out of band.
 
+It also implements `IAudienceDirectory` (`createAudience`): the current
+members of a set of Entra groups, nested groups included, read when a
+report subscription addressed to an audience is sent.
+
 ## When to use it
 
 Wire this companion when:
@@ -74,6 +78,23 @@ identity is the recommended path — no client secret to rotate.
 For local development: run `az login` once; the cached token is reused
 for the lifetime of the session.
 
+A report subscription addressed to an audience reads its members through
+`createAudience`, over the same endpoint and credential. The groups are the
+ones the deployment's sign-in maps to the audience's reader role
+(`ClaimMapping.GroupAliases`), so the role a page admits and the groups the
+report is sent to come from one map:
+
+```fsharp skip=fragment
+let audiences =
+    SubscriptionAudiences.ofGroupAliases
+        claimMapping.GroupAliases
+        (EntraDirectory.createAudience EntraDirectoryConfig.defaults)
+
+// The SAME value on both the job deps and the API deps.
+let jobDeps = { jobDeps with Audiences = Some audiences }
+let apiDeps = { apiDeps with Audiences = Some audiences }
+```
+
 National-cloud deployments override the endpoint:
 
 ```fsharp skip=fragment
@@ -85,6 +106,10 @@ EntraDirectory.create { GraphEndpoint = "https://graph.microsoft.us" }
 The calling identity needs:
 
 - `User.ReadBasic.All` — for directory search (always required).
+- `GroupMember.Read.All` — for `createAudience` (only when a report
+  subscription is addressed to an audience). Reads the members of a
+  group; with `User.ReadBasic.All` it returns each member's `id` and
+  `mail`, nothing more.
 - `Mail.Send` — for `NotifyInvitation` (only when invitation emails
   are wanted). Scope this to the dedicated invitations mailbox via
   an [application access policy](https://learn.microsoft.com/en-us/graph/auth-limit-mailbox-access)
@@ -104,6 +129,14 @@ New-AzADAppRoleAssignment `
     -ResourceId $graph.Id `
     -AppRoleId $readRole.Id
 
+# GroupMember.Read.All — audience reads for report subscriptions (optional)
+$membersRole = $graph.AppRole | ? { $_.Value -eq "GroupMember.Read.All" }
+New-AzADAppRoleAssignment `
+    -ObjectId $msi.Id `
+    -PrincipalId $msi.Id `
+    -ResourceId $graph.Id `
+    -AppRoleId $membersRole.Id
+
 # Mail.Send — invitation emails (optional)
 $mailRole = $graph.AppRole | ? { $_.Value -eq "Mail.Send" }
 New-AzADAppRoleAssignment `
@@ -113,7 +146,7 @@ New-AzADAppRoleAssignment `
     -AppRoleId $mailRole.Id
 ```
 
-The tenant admin must consent to both permissions. Once consented, the
+The tenant admin must consent to each permission. Once consented, the
 companion picks them up automatically — no app restart needed.
 
 Set `SenderUserId` to the Entra `oid` of the mailbox emails are sent
@@ -137,6 +170,14 @@ managed-identity name.
 
 The companion enforces a minimum prefix length of 2 characters
 server-side; shorter queries return `Ok []` without hitting Graph.
+
+`createAudience` returns `AudienceMember { UserId; Email }` for each user in
+the groups, read through `transitiveMembers` (nested groups included) and
+every `@odata.nextLink` page. Only users count — a device or a service
+principal in a group is not a reader — each user once, and only a user with a
+`mail` address: a user principal name is a sign-in name, not a mailbox.
+Nothing is cached; a page that fails fails the whole read, and the
+subscription sends nothing and retries.
 
 ## Environment-driven wiring
 
@@ -164,11 +205,14 @@ the Graph response body.
 
 ## Privacy posture
 
-The companion only ever calls `GET /users` with a `startsWith` filter
+The directory search only ever calls `GET /users` with a `startsWith` filter
 against the operator's query — it never enumerates the directory, never
 downloads bulk data, and never writes to Graph. The only directory
 data leaving Graph is the matched entries' `id` / `displayName` /
-`mail` / `userPrincipalName`.
+`mail` / `userPrincipalName`. The audience read lists the members of the
+groups mapped to a subscription's audience, `id` and `mail` only, at the
+moment the report is sent; the addresses are used for that send and not
+stored.
 
 Operator queries are not logged by the companion. Audit-trail
 configuration in the consuming SDK's `IAuditLog` applies to the

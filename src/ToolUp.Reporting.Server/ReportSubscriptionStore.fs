@@ -9,8 +9,9 @@ open ToolUp.Platform.BlobStorage
 open ToolUp.Platform.Infra
 open ToolUp.Platform.Jobs
 open ToolUp.Platform.Compose
+open ToolUp.Platform.Scope
 
-// ─── Phase 534.A — the subscription store ────────────────────────────
+// ─── The subscription store ──────────────────────────────────────────
 //
 // Storage layout, following the `_platform/{feature}/{scopeId}/...`
 // shape every other platform-owned store uses (`_platform/jobs/`,
@@ -57,11 +58,11 @@ type IReportSubscriptionStore =
     abstract Save: scopeId: string * subscription: ReportSubscription -> Async<Result<ReportSubscription, string>>
 
     /// Delete. Idempotent — deleting an unknown id is a no-op. Raises
-    /// when storage REFUSES the delete (Phase 971): the record is still
+    /// when storage REFUSES the delete: the record is still
     /// there, and no failure channel exists to say so.
     abstract Delete: scopeId: string * id: SubscriptionId -> Async<unit>
 
-/// Phase 1005 — where standing subscriptions were seeded: each row's
+/// Where standing subscriptions were seeded: each row's
 /// declaration key and the scope its principal resolved to then. Seeding
 /// reads it to retire a row whose declaration was removed — or whose
 /// principal now resolves elsewhere — because the scope such a row lives in
@@ -77,8 +78,50 @@ type IStandingSubscriptionLedger =
     /// Replace the seeded rows.
     abstract Write: seeded: Set<string * string> -> Async<Result<unit, string>>
 
-module ReportSubscriptionStore =
+/// How a subscription addressed to an audience finds its readers at each
+/// send. Composed once and handed to both the job handler and the management
+/// API, so the audience a subscription is accepted with is the audience its
+/// runs read. Absent, a subscription names its recipients, and one naming an
+/// audience is refused where it is created, updated or declared.
+type SubscriptionAudiences = {
+    /// Which directory groups make up each reader role: role -> group ids.
+    /// Derive it from the deployment's sign-in group aliases
+    /// (`AudienceGroups.ofGroupAliases`), so the role a page admits and the
+    /// groups a report is sent to are read from one map and cannot drift.
+    Groups: Map<string, string list>
+    /// Reads the current members of those groups, at each send.
+    Directory: IAudienceDirectory
+    /// In-platform reader grants for the role at the subscription's scope,
+    /// and the directory their holders' addresses are read from. A grant
+    /// holder may read the page, so a grant holder receives the report.
+    /// `None`: the audience is the directory groups alone.
+    Grants: (IPublicationReaderGrantStore * IUserDirectory) option
+}
 
+module SubscriptionAudiences =
+    /// An audience read from `directory`, its roles mapped from the
+    /// deployment's group aliases (group id -> role).
+    let ofGroupAliases (groupAliases: Map<string, string>) (directory: IAudienceDirectory) : SubscriptionAudiences = {
+        Groups = AudienceGroups.ofGroupAliases groupAliases
+        Directory = directory
+        Grants = None
+    }
+
+    /// The same audiences: the same role map read from the same directory,
+    /// with the same grants. Compared by reference for the seams.
+    let same (a: SubscriptionAudiences option) (b: SubscriptionAudiences option) : bool =
+        match a, b with
+        | None, None -> true
+        | Some a, Some b ->
+            a.Groups = b.Groups
+            && obj.ReferenceEquals(a.Directory, b.Directory)
+            && (match a.Grants, b.Grants with
+                | None, None -> true
+                | Some(ga, ua), Some(gb, ub) -> obj.ReferenceEquals(ga, gb) && obj.ReferenceEquals(ua, ub)
+                | _ -> false)
+        | _ -> false
+
+module ReportSubscriptionStore =
     [<Literal>]
     let private PlatformContainer = ScopeKey.PlatformContainer
 
@@ -122,26 +165,70 @@ module ReportSubscriptionStore =
             else
                 subscription.Parameters
 
+        // An audience stored without operational recipients, as a hand-edited
+        // or older-shaped blob may be, has none.
+        let audience =
+            subscription.Audience
+            |> Option.map (fun audience ->
+                if isNull (box audience.OperationalRecipientUserIds) then
+                    {
+                        audience with
+                            OperationalRecipientUserIds = []
+                    }
+                else
+                    audience)
+
         {
             subscription with
                 RecipientUserIds = recipients
                 Parameters = parameters
+                Audience = audience
         }
+
+    /// Refuse an audience this deployment cannot read: blank, no audience
+    /// directory composed, or a role no directory group is mapped to.
+    let private checkAudience
+        (audiences: SubscriptionAudiences option)
+        (audience: SubscriptionAudience)
+        : Result<unit, SubscriptionError> =
+        if String.IsNullOrWhiteSpace audience.Role then
+            Error(UnknownAudience("", "an audience names the reader role whose members receive the report"))
+        else
+            match audiences with
+            | None ->
+                Error(
+                    UnknownAudience(
+                        audience.Role,
+                        "this deployment composes no IAudienceDirectory, so it cannot read who is in an audience - compose one beside the subscriptions, or name recipients"
+                    )
+                )
+            | Some audiences ->
+                match AudienceGroups.groupsOf audience.Role audiences.Groups with
+                | Some _ -> Ok()
+                | None ->
+                    Error(
+                        UnknownAudience(
+                            audience.Role,
+                            "no directory group is mapped to this role, so no member of it can be read - map one in the deployment's group aliases"
+                        )
+                    )
 
     /// Validate a create/update request against the producer registry
     /// and the cron parser, and stamp the server-owned fields.
     ///
     /// This is the one place a string becomes a schedule, and it runs
     /// BEFORE anything is persisted: a subscription that would fail at
-    /// its first tick — an unparseable cron, a missing required
-    /// parameter, a format the producer does not serve, no recipients
-    /// at all, a digest naming a section the producer's narrative does not
-    /// declare — is refused while the caller is still present to be told
+    /// its first tick — an unparseable cron, a time zone the host does not
+    /// know, a missing required parameter, a format the producer does not
+    /// serve, neither recipients nor an audience (or both), an audience the
+    /// deployment cannot read, a digest naming a section the producer's
+    /// narrative does not declare — is refused while the caller is still present to be told
     /// why. Discovering any of those at 06:00 on a Monday, in a log, is
     /// the failure mode this exists to prevent. A standing subscription is
     /// validated here too, at startup.
     let validate
         (registry: ReportProducerRegistry)
+        (audiences: SubscriptionAudiences option)
         (scopeId: string)
         (id: SubscriptionId)
         (createdBy: string)
@@ -170,12 +257,46 @@ module ReportSubscriptionStore =
                 else
                     request.Parameters
 
-            if List.isEmpty recipients then
-                Error NoRecipients
-            else
-                match CronExpression.tryParse request.Schedule with
-                | Error reason -> Error(InvalidSchedule(request.Schedule, reason))
-                | Ok _ ->
+            // A blank zone is no zone, as a blank parameter is no value: a
+            // form posts "" for a field the user left alone.
+            let timeZone = request.TimeZone |> Option.filter (String.IsNullOrWhiteSpace >> not)
+
+            // An audience's role and its operational recipients, trimmed as
+            // recipients are: blank entries are no entries.
+            let audience =
+                request.Audience
+                |> Option.map (fun audience -> {
+                    Role = if isNull audience.Role then "" else audience.Role.Trim()
+                    OperationalRecipientUserIds =
+                        if isNull (box audience.OperationalRecipientUserIds) then
+                            []
+                        else
+                            audience.OperationalRecipientUserIds
+                            |> List.filter (String.IsNullOrWhiteSpace >> not)
+                            |> List.distinct
+                })
+
+            let addressed =
+                match recipients, audience with
+                | [], None -> Error NoRecipients
+                | _ :: _, Some _ -> Error RecipientsAndAudience
+                | [], Some audience -> checkAudience audiences audience
+                | _ :: _, None -> Ok()
+
+            match addressed with
+            | Error refusal -> Error refusal
+            | Ok() ->
+                let zoneRefusal =
+                    timeZone
+                    |> Option.bind (fun zone ->
+                        match CronExpression.tryScheduleZone zone with
+                        | Error reason -> Some(UnknownTimeZone(zone, reason))
+                        | Ok _ -> None)
+
+                match CronExpression.tryParse request.Schedule, zoneRefusal with
+                | Error reason, _ -> Error(InvalidSchedule(request.Schedule, reason))
+                | Ok _, Some refusal -> Error refusal
+                | Ok _, None ->
                     ReportSubscription.validateParameters producer.Descriptor.Parameters parameters
                     |> Result.bind (fun () ->
                         ReportSubscription.validateFormat producer.Descriptor.Formats request.Format)
@@ -198,6 +319,8 @@ module ReportSubscriptionStore =
                         CreatedBy = createdBy
                         CreatedAt = createdAt
                         Digest = request.Digest
+                        TimeZone = timeZone
+                        Audience = audience
                     })
 
     /// Blob-backed store. One JSON blob per subscription.
@@ -250,7 +373,7 @@ module ReportSubscriptionStore =
             member _.Delete(scopeId, id) = async {
                 // A missing blob answers Ok, so an Error is a refusal: the
                 // subscription is still stored and still listed. Raise
-                // rather than read it as deleted (Phase 971).
+                // rather than read it as deleted.
                 match! storage.Delete(PlatformContainer, subscriptionBlob scopeId id) with
                 | Ok() -> return ()
                 | Error storageError ->
