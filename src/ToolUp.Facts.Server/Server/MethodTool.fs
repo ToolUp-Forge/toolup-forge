@@ -24,14 +24,14 @@ open Fuaran.MethodCards
 //     (`ToolDefinition.generate`): its name, its description and each
 //     property of its input schema, spliced verbatim after the slice
 //     arguments every method takes;
-//   - the call is the package's validator's (`Validator.validate`) twice:
+//   - the call is the package's validator's (`Fuaran.MethodCards.Validator.validate`) twice:
 //     before any read against a profile that meets every condition the card
 //     checks, so the call's own faults come back together; and after the
 //     read against the profile of the gated slice, so the data conditions
 //     are refused by the card's names. Between the two, the evaluator's
 //     checks of the preconditions the card leaves to it;
 //   - the parameter hash is the content address of the resolved call
-//     (`Validator.paramHash`), and an asserted row's method is the result
+//     (`Fuaran.MethodCards.Validator.paramHash`), and an asserted row's method is the result
 //     envelope's Fact projection, `Computed(card id, card version,
 //     parameter hash)`;
 //   - the text the model reads carries the result envelope
@@ -58,7 +58,7 @@ type MethodCall = {
     /// those the call wrote and the defaults of those it omitted, and `roles`
     /// where the call binds the card's data contract.
     Arguments: Map<string, JsonElement>
-    /// The content address of the resolved call (`Validator.paramHash`): the
+    /// The content address of the resolved call (`Fuaran.MethodCards.Validator.paramHash`): the
     /// parameter hash a fact computed by the call names.
     ParameterHash: string
 }

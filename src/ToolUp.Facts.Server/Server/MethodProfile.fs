@@ -13,7 +13,7 @@ open Fuaran.MethodCards
 //
 // The registered methods as the assistant meets them: one prompt fragment,
 // rendered once at registration, with one entry per registered card (the
-// specification's prompt fragment, `PromptFragment.generate`, followed by the
+// specification's prompt fragment, `Fuaran.MethodCards.PromptFragment.generate`, followed by the
 // grammar its spec is read under where its tool has one), and one tool per
 // card beside `describe_method`, which answers a card's full text on demand:
 // its signature, outputs with their healthy ranges, and the worked examples
@@ -51,7 +51,7 @@ type RegisteredMethod = {
     /// tool is declared by.
     ToolDefinition: Fuaran.Core.JVal
     /// The card's prompt-fragment entry at the default budget
-    /// (`PromptFragment.generate`), which the profile's entry carries.
+    /// (`Fuaran.MethodCards.PromptFragment.generate`), which the profile's entry carries.
     PromptFragment: Fuaran.Core.JVal
     /// The tool registration built.
     Tool: MethodToolBuild
