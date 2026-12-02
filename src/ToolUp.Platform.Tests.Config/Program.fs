@@ -37,6 +37,7 @@ let private registeredTests =
             (testList "env-mutating config validators (Phase 653)" [
                 ConfigBoundsValidatorTests.intKeyTests
                 ConfigBoundsValidatorTests.retentionTests
+                ConfigPlaceholderValidatorTests.tests
             ])
         EncryptedBlobStorageTests.tests
         CrossReplicaKeyDestructionTests.tests

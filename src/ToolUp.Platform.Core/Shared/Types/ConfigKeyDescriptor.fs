@@ -822,6 +822,9 @@ module Names =
     let skipPreflight = "TOOLUP_SKIP_PREFLIGHT"
 
     [<Literal>]
+    let configPlaceholderMarkers = "TOOLUP_CONFIG_PLACEHOLDER_MARKERS"
+
+    [<Literal>]
     let healthStateTracking = "TOOLUP_HEALTH_STATE_TRACKING"
 
     [<Literal>]
@@ -2304,6 +2307,15 @@ let keys: ConfigKey list = [
         Seal = SealPosture.SealValue
     }
     {
+        EnvVar = Names.configPlaceholderMarkers
+        Description =
+            "Comma-separated value prefixes the startup preflight treats as a provisioning placeholder, added to the built-in set (pending-operator:, @Microsoft.KeyVault(, @Microsoft.AppConfiguration(). A registered key whose value begins with one refuses the boot, naming the key and never the value."
+        Kind = ConfigKeyKind.StringKey None
+        IsSecret = false
+        Category = "Deployment shape"
+        Seal = SealPosture.Unsealed "a preflight input: it changes what a boot refuses, not what is composed"
+    }
+    {
         EnvVar = Names.enableDevEndpoints
         Description = "Exposes the /dev/* inspection endpoints. Should stay off in production."
         Kind = ConfigKeyKind.BoolKey(Direction.Protective, Some false)
@@ -3521,6 +3533,7 @@ let manifestBindable: Set<string> =
         Names.columnMapping
         Names.computeBudget
         Names.configDriftDetection
+        Names.configPlaceholderMarkers
         Names.consentAudit
         Names.consentStateStore
         Names.conversationStore

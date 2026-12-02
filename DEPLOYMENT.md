@@ -231,6 +231,40 @@ acknowledgement only with a specific medium-level control in mind, and record
 which one in your deployment notes — the next operator reading the warning
 will need it.
 
+## Placeholders and unresolved references — refused at boot, by name
+
+A provisioning step that cannot fill a setting yet writes a **placeholder** for
+an operator to replace, and a host that cannot resolve a reference hands the
+process the reference text itself: App Service passes a Key Vault or App
+Configuration reference it failed to read through verbatim, as the literal
+`@Microsoft.KeyVault(...)` or `@Microsoft.AppConfiguration(...)`. Both are
+non-empty, so every presence check passes, and the failure surfaces later and
+elsewhere with nothing naming the setting. A check outside the process cannot
+catch it either: it can read the vault, never what the process received.
+
+The `config-placeholders` preflight validator **refuses startup** when a key the
+configuration registry knows resolves (environment, manifest or profile) to a
+value that **begins with** a marker, compared case-insensitively after trimming.
+The refusal names each such key, the layer it came from and the marker; it never
+shows the value. A value that merely contains a marker's word further in is an
+ordinary value and is not refused, and a variable the registry does not know is
+not inspected.
+
+The marker convention:
+
+| Marker | What it means |
+|---|---|
+| `pending-operator:` | A provisioning placeholder. Write it, with a note after the colon, into any setting a script provisions but an operator must fill. |
+| `@Microsoft.KeyVault(` | A Key Vault reference the host could not resolve. |
+| `@Microsoft.AppConfiguration(` | An App Configuration reference the host could not resolve. |
+
+A deployment whose own provisioning writes a different placeholder adds its
+prefixes with `TOOLUP_CONFIG_PLACEHOLDER_MARKERS` (comma-separated, for example
+`TODO:,changeme`). The additions extend the built-in set; they never replace it.
+When the refusal names a Key Vault reference after the vault already holds the
+secret, the host is still serving a cached resolution: fix or re-save the
+reference and restart the app so the host resolves it again.
+
 ## Boolean flags — which ones refuse a typo
 
 Every boolean environment key is read by one of two parsers, chosen by what
@@ -421,6 +455,7 @@ The 24 keys in the reference's Build & tooling section are not sealed: they are 
 
 | Key | Why it is not sealed |
 |---|---|
+| `TOOLUP_CONFIG_PLACEHOLDER_MARKERS` | a preflight input: it changes what a boot refuses, not what is composed |
 | `TOOLUP_LOG_FORMAT` | log shape, changed on a live deployment without changing what it composes |
 | `TOOLUP_LOG_LEVEL` | log verbosity, turned up and down on a live deployment without changing what it composes |
 | `TOOLUP_REPLICA_COUNT` | scaling changes it without changing what is composed |
