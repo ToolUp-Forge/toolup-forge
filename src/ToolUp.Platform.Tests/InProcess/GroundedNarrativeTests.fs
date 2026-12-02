@@ -4830,6 +4830,7 @@ let keyPositionTests =
                 PeriodFrom = day 3
                 PeriodTo = day 6
                 DisplayFormat = ""
+                RollUp = ""
                 Points = points
                 MaxPoints = 100
                 WithheldCount = 1

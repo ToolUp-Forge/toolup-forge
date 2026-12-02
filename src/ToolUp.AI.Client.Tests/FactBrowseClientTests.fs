@@ -955,6 +955,7 @@ let private fixtureSlice: FactSlice =
             {
                 Metric = "revenue"
                 DisplayFormat = ""
+                RollUp = ""
             }
         ]
         Table =

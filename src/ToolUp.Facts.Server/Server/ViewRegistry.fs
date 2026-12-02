@@ -552,7 +552,9 @@ module ViewRegistry =
     /// The series drawn from one view evaluation: one point per result row,
     /// ordered by subject path then period. The drawn column withheld marks
     /// every point withheld, with no value and no rendering; a null cell is a
-    /// point with no value. Pure.
+    /// point with no value. The series declares no roll-up: the drawn column
+    /// is the view's figure, which a pipeline may have averaged or divided,
+    /// so the table metric's declaration does not follow it. Pure.
     let seriesOf (request: FactSeriesQuery) (displayFormat: string) (result: ViewResult) : Result<FactSeries, string> =
         let cap = FactBrowseApi.clampSeriesPoints request.MaxPoints
 
@@ -629,6 +631,7 @@ module ViewRegistry =
                     PeriodFrom = request.PeriodFrom
                     PeriodTo = request.PeriodTo
                     DisplayFormat = displayFormat
+                    RollUp = FactRollUp.Undeclared
                     Points = points
                     MaxPoints = cap
                     WithheldCount = if withheld then rows else 0
