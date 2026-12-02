@@ -365,6 +365,11 @@ module PublicPageHandler =
         ctx.Response.Headers["X-Robots-Tag"] <- StringValues "noindex"
         ctx.Response.Headers["Cache-Control"] <- StringValues "no-store"
 
+        // A refused credential is recorded with its class, whether the 401 is
+        // answered as a sign-in redirect or as a bare 401.
+        if code = 401 && not (isNull ctx.RequestServices) then
+            ToolUp.Platform.Scope.SurfaceEnforcement.recordRefusedCredential ctx
+
         let signIn =
             match ctx.RequestServices with
             | null -> None

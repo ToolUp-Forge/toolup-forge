@@ -13,7 +13,7 @@ open ToolUp.Platform.Infra
 open ToolUp.Platform.Scope
 open ToolUp.Platform.Compose
 
-// ─── Phase 996 — publication reads ───────────────────────────────────
+// ─── Publication reads ───────────────────────────────────────────────
 //
 // A `Publication` page serves readers who are not app users the
 // PUBLISHING scope's content. Two things live here, both keyed off that
@@ -125,7 +125,11 @@ module PublicationAudit =
     /// `Publication` page, and any decision for a publication reader. An
     /// anonymous request carries no reader identity, so its `401` challenge
     /// is not recorded (it is the sign-in redirect, not a refusal of a
-    /// reader); every other app page decision is out of scope here.
+    /// reader); every other app page decision is out of scope here. An
+    /// anonymous request whose credential the identity provider refused is
+    /// recorded, with the refusal's class, by the page gate's 401
+    /// (`SurfaceEnforcement.recordRefusedCredential`), not here: it names no
+    /// reader either.
     let concerns (access: AccessContext) (audience: PageAudience) : bool =
         AccessContext.isAuthenticated access
         && (AccessContext.isPublicationReader access
@@ -310,7 +314,7 @@ module PublicationRead =
             | decision -> return PublicationNarrative.Refused decision
           }
 
-/// Phase 1107 — the reader roles a publishing scope's publications declare,
+/// The reader roles a publishing scope's publications declare,
 /// read off the pages the content API lists. The platform's publication
 /// reader admin refuses a grant naming any other role, so a grant can only
 /// ever name a role some page of that scope admits on.
@@ -332,7 +336,7 @@ module PublicationReaderRoles =
     /// `Publication` page is never publicly discoverable, so the gated set
     /// would declare no role. Only role names leave this function, and its
     /// one consumer is the Owner/Admin-gated `IPublicationReaderApi`
-    /// (allow-listed in the Phase 632 enumeration probe).
+    /// (allow-listed in the enumeration probe).
     let fromApi (api: IPublicContentApi) : IPublicationReaderRoleSource =
         { new IPublicationReaderRoleSource with
             member _.DeclaredRoles publishingScope = async {

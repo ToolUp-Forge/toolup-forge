@@ -4241,6 +4241,25 @@ ToolUp.Platform.CredentialOrigin.Tag : System.Int32 { get }
 ToolUp.Platform.CredentialOrigin+Tags (class)
 ToolUp.Platform.CredentialOrigin+Tags.OAuthConnected : System.Int32 (literal)
 ToolUp.Platform.CredentialOrigin+Tags.PastedKey : System.Int32 (literal)
+ToolUp.Platform.CredentialRefusal (class)
+ToolUp.Platform.CredentialRefusal.AlgorithmRefused : System.String (literal)
+ToolUp.Platform.CredentialRefusal.ClaimUnusable : System.String (literal)
+ToolUp.Platform.CredentialRefusal.Expired : System.String (literal)
+ToolUp.Platform.CredentialRefusal.ItemsKey : System.String (literal)
+ToolUp.Platform.CredentialRefusal.KeysUnavailable : System.String (literal)
+ToolUp.Platform.CredentialRefusal.Malformed : System.String (literal)
+ToolUp.Platform.CredentialRefusal.NoExpiry : System.String (literal)
+ToolUp.Platform.CredentialRefusal.NotAdmitted : System.String (literal)
+ToolUp.Platform.CredentialRefusal.NotYetValid : System.String (literal)
+ToolUp.Platform.CredentialRefusal.SignatureInvalid : System.String (literal)
+ToolUp.Platform.CredentialRefusal.TooOld : System.String (literal)
+ToolUp.Platform.CredentialRefusal.UnknownKey : System.String (literal)
+ToolUp.Platform.CredentialRefusal.WrongAudience : System.String (literal)
+ToolUp.Platform.CredentialRefusal.WrongIssuer : System.String (literal)
+ToolUp.Platform.CredentialRefusal.all : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
+ToolUp.Platform.CredentialRefusal.describe(System.String) : System.String
+ToolUp.Platform.CredentialRefusal.ofItems(System.Collections.Generic.IDictionary`2[System.Object, System.Object]) : Microsoft.FSharp.Core.FSharpOption`1[System.String]
+ToolUp.Platform.CredentialRefusal.stamp(System.Collections.Generic.IDictionary`2[System.Object, System.Object], System.String) : System.Void
 ToolUp.Platform.CredentialStatus (class)
 ToolUp.Platform.CredentialStatus.IsConnected : System.Boolean { get }
 ToolUp.Platform.CredentialStatus.IsNeedsAuthorization : System.Boolean { get }

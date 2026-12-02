@@ -498,7 +498,7 @@ type AuditEvent =
     /// `IAuthAuditHook.RecordDenial` across every HTTP-surface denial class
     /// (surface / role / share-token / SSE-identity / module-permission /
     /// KB-destructive). One queryable trail keyed by route/requirement/scope
-    /// (GP 6); coalesced under a per-`(route, subject)` flood guard.
+    /// (GP 6); coalesced under a per-`(route, subject, verdict)` flood guard.
     | AuthorizationDenied of AuthorizationDeniedPayload
     /// Phase 272 — a hosted-tree action was authorized (or denied) through the
     /// Phase 113 action authorizer and dispatched. GP 6 — every state-changing

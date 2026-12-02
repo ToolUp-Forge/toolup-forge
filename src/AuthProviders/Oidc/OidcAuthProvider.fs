@@ -17,7 +17,7 @@ open ToolUp.Platform.Config.Auth
 open ToolUp.Platform.Scope
 open ToolUp.Platform.Compose
 
-// ─── Phase 341 — opt-in token-validation hardening knobs ─────────────
+// ─── Opt-in token-validation hardening knobs ─────────────────────────
 //
 // A small OIDC-provider-owned options record carrying the RFC-8725-
 // adjacent hardening switches that are NOT expressible as a claim-
@@ -46,7 +46,7 @@ type OidcHardening = {
     /// availability-first stale-fallback. High-security deployments that
     /// prefer revocation-safety over availability opt in.
     FailClosedOnStaleJwks: bool
-    /// Phase 463 — JWKS cache lifetime, and therefore the ordinary
+    /// JWKS cache lifetime, and therefore the ordinary
     /// upper bound on this provider's key-revocation window. `None`
     /// (default) keeps the shipped `defaultJwksTtl` of 10 minutes.
     /// `Some ts` shortens (or lengthens) it; `Some TimeSpan.Zero`
@@ -60,7 +60,7 @@ type OidcHardening = {
     /// NOT bound per-token revocation (this provider does not do
     /// introspection).
     JwksCacheTtl: TimeSpan option
-    /// Phase 463 — OIDC discovery (`jwks_uri`) cache lifetime. `None`
+    /// OIDC discovery (`jwks_uri`) cache lifetime. `None`
     /// (default) keeps the shipped `defaultDiscoveryTtl` of 24 hours,
     /// which is safe because providers rarely rotate the endpoint;
     /// `Some TimeSpan.Zero` re-runs metadata discovery per validation.
@@ -69,7 +69,7 @@ type OidcHardening = {
     /// deployments that want the endpoint re-read on a schedule rather
     /// than on failure.
     DiscoveryCacheTtl: TimeSpan option
-    /// Phase 463 — publish a JWKS fetch failure to sibling instances so
+    /// Publish a JWKS fetch failure to sibling instances so
     /// they evict their own cached key set for the same URL, collapsing
     /// the fleet-wide revocation window from "each silo's TTL,
     /// independently" to one channel round-trip. `None` (default)
@@ -95,7 +95,7 @@ module OidcHardening =
         JwksEvictionSignal = None
     }
 
-    /// Phase 463 — project the cache-facing knobs into the policy the
+    /// Project the cache-facing knobs into the policy the
     /// JWKS module reads. `OidcHardening.defaults` maps to
     /// `JwksCachePolicy.defaults` exactly.
     let toCachePolicy (hardening: OidcHardening) : JwksCachePolicy = {
@@ -105,7 +105,7 @@ module OidcHardening =
         EvictionSignal = hardening.JwksEvictionSignal
     }
 
-/// Phase 463 — the receiving half of the cross-instance eviction
+/// The receiving half of the cross-instance eviction
 /// signal, and the manual lever beside it. The cache itself lives in an
 /// `internal` implementation module, so these two thin wrappers are how
 /// a deployment reaches it.
@@ -157,7 +157,7 @@ module OidcJwksCache =
 // client backed by a stub HttpMessageHandler — the JWKS / discovery
 // fetches go through the injected client instead, removing the need
 // for a real OIDC issuer during contract tests.
-// Phase 772 — built through the platform client factory (egress policy
+// Built through the platform client factory (egress policy
 // handler in front of the same primary handler); byte-identical under
 // the default permit-all policy. `fromConfigWith` callers are unaffected:
 // an injected client is theirs to build.
@@ -169,7 +169,7 @@ let private defaultHttpClient =
 /// SDK default trust set when `AuthConfig.AcceptedAlgorithms = None`.
 /// Single-algorithm RS256-only — every consumer in the workspace today
 /// inherits this, and every deployment whose IdP signs RS256 is
-/// byte-for-byte unchanged by Phase 3.A. Operators opting in to a
+/// byte-for-byte unchanged. Operators opting in to a
 /// wider set (ES256 / RS384 / RS512 / PS256) populate
 /// `AcceptedAlgorithms = Some [...]` explicitly.
 let private defaultAcceptedAlgorithms = [ RS256 ]
@@ -231,7 +231,7 @@ let private unixNow () =
 //
 // By default the OIDC provider maps only `sub` / `name` / `email` —
 // `AuthenticatedUser.DirectoryRoles` / `Roles` stay empty unless the deployment names a
-// role or group claim in `AuthConfig.ClaimMapping` (Phase 987). A
+// role or group claim in `AuthConfig.ClaimMapping`. A
 // brownfield IdP (Auth0 / Keycloak) that already organises users into
 // roles/groups would otherwise have those claims silently dropped. This module-level flag drives a single Warn the
 // first time a token carrying such a claim is seen, so the limitation
@@ -245,16 +245,16 @@ let private unixNow () =
 // docs/platform/testing-conventions.md.
 let mutable private unmappedRolesWarned = false
 
-// ─── Auth-pipeline metrics (Cluster D1 / Phase 9e.A) ─────────────────
+// ─── Auth-pipeline metrics ───────────────────────────────────────────
 //
 // Optional `IMetricsSink` threaded through the constructor — each
 // provider instance binds its own sink at build time, with no
-// process-wide mutable singleton. Phase 9e.A retired the prior
+// process-wide mutable singleton. This retired the prior
 // `setMetricsSink` setter (a `mutable private metricsSink` populated
 // once at compose time) in favour of this per-instance shape so each
 // provider's emission state is reachable only via its closure, not via
 // a module-level cell. Removes the test-isolation hazard the setter
-// pattern carried (see Phase 11a.A) and matches the broader SDK rule
+// pattern carried and matches the broader SDK rule
 // that hot-path infrastructure resolves through DI / construction, not
 // through process-wide singletons.
 
@@ -322,7 +322,7 @@ let private validateAudience (expected: string option) (payload: JwtPayload) : R
                     )
             | _ -> Ok()
 
-/// Phase 341 — bound the absolute age of an accepted token via `iat`,
+/// Bound the absolute age of an accepted token via `iat`,
 /// independent of `exp`. `None` max-age applies no bound (prior
 /// behaviour). When configured, a token with no `iat` is rejected (the
 /// bound cannot be honoured, and must not be bypassable by omitting the
@@ -382,7 +382,7 @@ let private extractToken (location: TokenLocation) (ctx: HttpContext) : string o
 
 /// Map a validated payload to `AuthenticatedUser`. `TenantId` and
 /// `Roles` start empty here; `AuthConfig.ClaimMapping` projects them
-/// afterwards (`TenantIdClaim`, and since Phase 987 `RolesClaim` /
+/// afterwards (`TenantIdClaim`, `RolesClaim` /
 /// `GroupsClaim`) when a deployment names the claims.
 ///
 /// 0.5.4 — `preferOid` chooses between Entra's tenant-stable `oid`
@@ -489,7 +489,7 @@ let private readMappedClaim (root: JsonElement) (claim: string) : Result<string,
             // attacker-controlled at this boundary by construction.
             Error $"the claim's value is not a usable scope identifier ({reason})"
 
-/// Phase 987 — read a role / group claim from an already-validated payload.
+/// Read a role / group claim from an already-validated payload.
 ///
 /// `Ok []` when the claim is absent (the principal holds no role from it),
 /// `Ok values` for a JSON string (one value) or an array of strings, and
@@ -604,7 +604,7 @@ let applyValidatedClaimMapping
                     |> Result.mapError (fun reason -> name, $"{label} mapping: {reason}")
                     |> Result.map (fun value -> set value current)
 
-            // Phase 987 — the role and group claims are read here. A group
+            // The role and group claims are read here. A group
             // value with an alias becomes the alias, so a page can name a
             // group by a readable name instead of a directory object id.
             let readRoles (claim: string option) (label: string) (rename: string -> string) =
@@ -625,7 +625,7 @@ let applyValidatedClaimMapping
                 |> Result.bind (fun roles ->
                     readRoles mapping.GroupsClaim "Groups" alias
                     |> Result.map (fun groups ->
-                        // Phase 993 — two grants, kept apart. Every mapped
+                        // Two grants, kept apart. Every mapped
                         // role and group is a DIRECTORY role (page audiences
                         // read it). Only one named in `ApiRoleGrants` — matched
                         // after aliasing — is also an API role, which is what
@@ -642,7 +642,7 @@ let applyValidatedClaimMapping
                                     )
                         })))
 
-/// Phase 987 — the optional admission gate of `ClaimMapping`, applied to a
+/// The optional admission gate of `ClaimMapping`, applied to a
 /// user `applyValidatedClaimMapping` has already mapped.
 ///
 /// `Ok user` when the mapping sets no admission rule, or when the user
@@ -653,12 +653,12 @@ let applyValidatedClaimMapping
 /// token's own values. Exposed for the same reason as
 /// `applyValidatedClaimMapping`: conformance packs drive the shipped gate.
 ///
-/// Phase 996 — a user who passes the tenant rule and fails `RequiredRoles`
+/// A user who passes the tenant rule and fails `RequiredRoles`
 /// but holds a `PublicationReaders` role is `Ok` with `Admission =
 /// PublicationReader`: admitted to publication pages only. Every other `Ok`
 /// carries the user's admission unchanged (`Member`).
 ///
-/// Phase 1107 — `holdsReaderGrant` says whether the user holds at least one
+/// `holdsReaderGrant` says whether the user holds at least one
 /// in-platform publication reader grant (`IPublicationReaderGrantStore`); a
 /// user the member rule refuses who holds one is admitted as a
 /// `PublicationReader` exactly as a `PublicationReaders` role admits it, the
@@ -689,7 +689,7 @@ let applyAdmissionWithGrant
             Result.Ok()
         | _ -> Error "the token carries none of RequiredRoles"
 
-    // Phase 996 — the publication audience. A principal the member rule
+    // The publication audience. A principal the member rule
     // refuses, but who holds a `PublicationReaders` role, is admitted as a
     // publication reader: never an app user, confined downstream to the
     // `Publication` pages whose readers it holds. The tenant rule binds it
@@ -710,12 +710,12 @@ let applyAdmissionWithGrant
             }
         | Result.Error reason -> Result.Error reason)
 
-/// Phase 987 / 996 — the admission gate with no in-platform reader grant
+/// The admission gate with no in-platform reader grant
 /// (`applyAdmissionWithGrant false`).
 let applyAdmission (mapping: ClaimMapping) (user: AuthenticatedUser) : Result<AuthenticatedUser, string> =
     applyAdmissionWithGrant false mapping user
 
-/// Phase 1107 — whether `userId` holds an in-platform publication reader
+/// Whether `userId` holds an in-platform publication reader
 /// grant, read from the request's composed `IPublicationReaderGrantStore`.
 /// `false` where none is composed, and on a store failure (fail closed: a
 /// grant that cannot be read admits nobody).
@@ -888,7 +888,7 @@ let private validate
                                             return Error e
                                         | Error e -> return Error e
                                         | Ok() ->
-                                            // Phase 987 — a claim the deployment's
+                                            // A claim the deployment's
                                             // `ClaimMapping` maps is not "unmapped".
                                             let mappedRoleClaims =
                                                 match config.ClaimMapping with
@@ -927,7 +927,7 @@ let private validate
                                             | Some mapping ->
                                                 match applyValidatedClaimMapping mapping raw baseUser with
                                                 | Result.Ok mapped ->
-                                                    // Phase 1107 — a principal the
+                                                    // A principal the
                                                     // member rule refuses may still
                                                     // hold an in-platform reader grant.
                                                     let! admission = async {
@@ -969,7 +969,7 @@ let private validate
                                                         incr AuthMetrics.ValidateSuccess
                                                         return Ok admitted
                                                     | Result.Error reason ->
-                                                        // Phase 987 — counted with the
+                                                        // Counted with the
                                                         // audience rejections: like `aud`,
                                                         // the gate narrows which principals
                                                         // this deployment accepts.
@@ -1013,12 +1013,39 @@ let private noOpLogger: ILogger =
         member _.Error(_, _) = ()
     }
 
+/// The class a refused credential is audited under (`CredentialRefusal`).
+/// `NoToken` is not a refusal: a request that presented nothing has nothing
+/// to refuse.
+let internal refusalClass (error: JwtValidationError) : string option =
+    match error with
+    | NoToken -> None
+    | MalformedToken _ -> Some CredentialRefusal.Malformed
+    | UnsupportedAlgorithm _ -> Some CredentialRefusal.AlgorithmRefused
+    | UnknownKid _ -> Some CredentialRefusal.UnknownKey
+    | InvalidSignature -> Some CredentialRefusal.SignatureInvalid
+    | InvalidIssuer _ -> Some CredentialRefusal.WrongIssuer
+    | InvalidAudience _ -> Some CredentialRefusal.WrongAudience
+    | TokenExpired -> Some CredentialRefusal.Expired
+    | TokenTooOld _ -> Some CredentialRefusal.TooOld
+    | TokenNotYetValid -> Some CredentialRefusal.NotYetValid
+    | MissingExpiry -> Some CredentialRefusal.NoExpiry
+    | JwksUnavailable _ -> Some CredentialRefusal.KeysUnavailable
+    | MappedClaimUnusable _ -> Some CredentialRefusal.ClaimUnusable
+    | AdmissionRefused _ -> Some CredentialRefusal.NotAdmitted
+
+/// Stamp a refused credential's class on the request, so the gate that then
+/// refuses the anonymous principal can say why.
+let private stampRefusal (httpCtx: HttpContext) (error: JwtValidationError) : unit =
+    match refusalClass error with
+    | Some reasonClass when not (isNull httpCtx) -> CredentialRefusal.stamp httpCtx.Items reasonClass
+    | _ -> ()
+
 // ─── Public entry point ──────────────────────────────────────────────
 
 /// Build an OIDC `IAuthProvider` over an explicit HttpClient + optional
 /// metrics sink. Single private implementation; the public entry points
 /// delegate here with their own argument defaults. `hardening` carries
-/// the Phase 341 opt-in switches; the non-`*Hardened` entry points pass
+/// the opt-in switches; the non-`*Hardened` entry points pass
 /// `OidcHardening.defaults` (byte-for-byte prior behaviour, GP 11).
 let private buildProvider
     (httpClient: HttpClient)
@@ -1034,7 +1061,7 @@ let private buildProvider
     // escape hatch (a local mock IdP without TLS); everything else must
     // be https. Construction-time, so the misconfiguration surfaces at
     // startup rather than as silent trust in a poisoned JWKS.
-    // Phase 134 — delegate the scheme decision to the shared
+    // Delegate the scheme decision to the shared
     // `isAcceptableKeyFetchUrl` predicate (Jwks module) so the accept
     // rule (https, or http for loopback only) lives in exactly one place
     // and the construction-time guard here can never drift from the
@@ -1056,7 +1083,7 @@ let private buildProvider
     | JwksDiscovery issuer -> requireHttps "issuer" issuer
     | JwksExplicit url -> requireHttps "JWKS URL" url
 
-    // Phase 463 — the cache knobs are validated at construction, the
+    // The cache knobs are validated at construction, the
     // same place and in the same shape as the cleartext-URL guard above.
     // A negative TTL has no coherent reading (`ttl <= 0` already means
     // "no cache", so a negative would silently alias to it), and a blank
@@ -1083,7 +1110,7 @@ let private buildProvider
             "OidcAuthProvider JwksEvictionSignal.OriginReplicaId is blank. It identifies THIS instance so a receiver can discard its own echo; with every instance sharing the empty identity, each would discard the others' eviction signals and the cross-instance window would silently stay at the full per-silo TTL. Use a stable per-instance value (e.g. sprintf \"%s/%d\" Environment.MachineName Environment.ProcessId)."
     | _ -> ()
 
-    // Phase 993 — the directory-to-API role allow-list is validated at
+    // The directory-to-API role allow-list is validated at
     // construction, like the guards above: a malformed or reserved entry
     // fails the deployment at startup instead of granting nothing (or
     // something other than what was written) at request time.
@@ -1093,7 +1120,7 @@ let private buildProvider
         | Error reason -> invalidArg (nameof config) $"OidcAuthProvider ClaimMapping: {reason}."
         | Ok() -> ()
 
-        // Phase 996 — a publication audience with no member rule would admit
+        // A publication audience with no member rule would admit
         // every principal as an app user: refused at construction.
         match ClaimMapping.validatePublicationReaders mapping with
         | Error reason -> invalidArg (nameof config) $"OidcAuthProvider ClaimMapping: {reason}."
@@ -1121,9 +1148,12 @@ let private buildProvider
                 log.Debug $"OIDC auth ok: user={user.UserId}"
                 return user
             | Error e ->
-                // Lenient path: log for audit, then fall back to anonymous.
-                // Missing-token is the expected case for unauthenticated
-                // endpoints and would be noisy at Warn.
+                // Lenient path: log, stamp the refusal's class for the gate's
+                // audit row, then fall back to anonymous. Missing-token is the
+                // expected case for unauthenticated endpoints and would be
+                // noisy at Warn.
+                stampRefusal httpCtx e
+
                 match e with
                 | NoToken ->
                     // No credential on the request. This is the expected,
@@ -1148,6 +1178,7 @@ let private buildProvider
                 log.Debug $"OIDC validate ok: user={user.UserId}"
                 return Ok user
             | Error e ->
+                stampRefusal httpCtx e
                 let message = JwtValidationError.toMessage e
                 log.Warn $"OIDC validate failed: {message}"
                 return Error message
@@ -1180,7 +1211,7 @@ let private buildProvider
 /// and advanced callers. `fromConfigMetered` / `fromConfigWithMetrics`
 /// thread an `IMetricsSink` so the provider emits the standard
 /// `toolup.auth.*` counters; the no-metrics variants emit nothing. The
-/// `*Hardened` variants (Phase 341) additionally take an `OidcHardening`
+/// `*Hardened` variants additionally take an `OidcHardening`
 /// record to opt into the max-token-age / fail-closed-on-stale-JWKS
 /// switches; every non-`*Hardened` entry point uses
 /// `OidcHardening.defaults` (prior behaviour, GP 11).
@@ -1213,14 +1244,14 @@ let fromConfigWithMetrics
     : IAuthProvider =
     buildProvider httpClient metrics logger OidcHardening.defaults config
 
-/// Phase 341 — production shorthand with the token-validation hardening
+/// Production shorthand with the token-validation hardening
 /// switches. Equivalent to `fromConfig` but with an explicit
 /// `OidcHardening` (max-token-age bound and/or fail-closed-on-stale
 /// JWKS). `OidcHardening.defaults` reproduces `fromConfig` exactly.
 let fromConfigHardened (logger: ILogger option) (hardening: OidcHardening) (config: AuthConfig) : IAuthProvider =
     buildProvider defaultHttpClient.Value None logger hardening config
 
-/// Phase 341 — `fromConfigWith` with the hardening switches. Accepts a
+/// `fromConfigWith` with the hardening switches. Accepts a
 /// custom `HttpClient` (tests / advanced callers) alongside the
 /// `OidcHardening` record.
 let fromConfigWithHardened
@@ -1231,7 +1262,7 @@ let fromConfigWithHardened
     : IAuthProvider =
     buildProvider httpClient None logger hardening config
 
-/// Phase 341 — metrics-enabled variant with the hardening switches:
+/// Metrics-enabled variant with the hardening switches:
 /// `fromConfigWithMetrics` plus an `OidcHardening` record, so a metered
 /// deployment can also opt into max-token-age / fail-closed-on-stale.
 let fromConfigWithMetricsHardened
