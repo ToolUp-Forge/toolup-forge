@@ -87,7 +87,10 @@ open ToolUp.Platform.Compose
 // it is now. It must be stated whole — its label word, its period, its value
 // and its backtest error — so it never reads as an actual
 // (`IncompleteForecast`), and at a surface that publishes beyond the
-// conversation it must carry an interval.
+// conversation it must carry an interval. A model-backed forecast from a line
+// its monitoring has suspended (`ModelLineMonitoring`) is withheld at such a
+// surface, the suspension named with its reason and date as the policy; in
+// the conversation it holds only as stated with the warning beside it.
 
 /// What one reference resolved to, as the pure check reads it.
 type GroundingResolution =
@@ -1020,7 +1023,9 @@ type FactNarrativeGroundingGate
     }
 
     /// A model-backed `fcst:` reference, scored again from its line and its
-    /// inputs at `surface`, and its record when it holds.
+    /// inputs at `surface`, and its record when it holds. A suspended line's
+    /// reference is withheld at a publishing surface and holds with its
+    /// warning in the conversation (`ModelForecasts.rederive`).
     let resolveModelForecast
         (scope: ResolvedScope)
         (principal: string)

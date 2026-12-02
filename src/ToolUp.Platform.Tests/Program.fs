@@ -724,6 +724,7 @@ let private registeredTests =
         ComputeFitModelProviderTests.tests
         ModelLineRefreshTests.tests
         ForecastWithModelToolTests.tests
+        ModelLineMonitoringTests.tests
         LanguageProfileTests.tests
         IdentitySeamCensusTests.tests
         JobApiHandlerNamespaceTests.tests
