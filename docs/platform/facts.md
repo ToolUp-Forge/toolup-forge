@@ -2152,6 +2152,41 @@ the text-answering form; a deployment composing the presentation tier's block-an
 `FactsComposeOptions.Methods` would refuse as already declared. Migration note:
 [`docs/migrations/1275-method-registry.md`](../migrations/1275-method-registry.md).
 
+#### The card is the published specification's: `Fuaran.MethodCards`
+
+The card a method registers by is the published
+[`Fuaran.MethodCards`](https://www.nuget.org/packages/Fuaran.MethodCards) package's `Card`, the .NET reference
+implementation of the [method card specification](https://github.com/Fuaran-Data/fuaran-method-cards), pinned once in
+`Directory.Packages.props` (`FuaranMethodCardsVersion`). Forge holds no card type of its own: the bindings
+(`MethodTool.bind`, `MethodTool.ofSpecTool`, `PipelineCard.cardOf`, `ViewRegistry.card`) take and build the package's
+`Card`, and a card is read from text with `CardCodec.read` and named by `CardHash.ofCard`, the hash the tool
+definition the specification generates for it (`ToolDefinition.generate`) cites.
+
+- **An argument is typed, not a schema.** A parameter's `ParameterType` is an integer or a number with optional
+  bounds, a boolean, or a string with optional admitted values, and its default is a `DefaultValue` of the same kind.
+  The tool schema the assistant reads is derived from the type and is the one a schema text gave: an integer, a
+  number, a boolean, a string, or an enumeration, with the range and the default in the description. A call outside
+  the bounds is refused before any read as the specification's `ArgumentOutOfRange`, carried by
+  `MethodRefusal.Specification` with its path (`call.<name>`).
+- **The data roles and the seed are the signature's.** A card that declares roles gets one `roles` argument mapping
+  each role to its column (a list of columns where the role binds many), one member per declared role; a card that
+  declares none gets no such argument. `describe_method` names the seed a card declares.
+- **A judgement names its argument, its evidence and its condition.** A call that sets the judged argument without
+  the evidence argument is refused under the condition's name, and the method profile says what a judgement needs.
+- **Which outputs become facts is the evaluator's.** A card's outputs are its tables, its diagnostics (with the bands
+  that read a diagnostic's value) and its warnings. The derived metrics a method asserts are
+  `MethodEvaluator.Asserts`, and `describe_method` lists them beside the bands.
+- **The specification decides validity.** Registration runs the package's `Rules.check` and refuses a card it
+  refuses as `MethodRegistrationRefusal.CardInvalid`, by the path of each rule broken: an id, a version that is not
+  three numbers, a definition hash that is not a `sha256:` content address, a tool or argument name the
+  specification does not admit, a repeated argument or condition, a default outside its bounds. Forge's own
+  refusals stay for what the tool list needs: a repeated tool name, a parameter named like a slice argument or a
+  default of another kind than its parameter, a definition hash the binding does not implement, and a condition
+  name the door already refuses with. A view's and the pipeline card's definition hash is therefore a content
+  address, `sha256:` and the lower-case hex of the hash it was.
+
+Migration note: [`docs/migrations/1462-method-cards-package.md`](../migrations/1462-method-cards-package.md).
+
 #### The question compiler (Phase 986)
 
 The planner takes its compiler from the first of these that the
