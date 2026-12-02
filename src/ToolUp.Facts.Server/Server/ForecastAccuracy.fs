@@ -9,10 +9,12 @@ open System
 open System.Globalization
 open System.Numerics
 open Microsoft.AspNetCore.Http
+open Microsoft.Extensions.DependencyInjection
 open ToolUp.Platform
 open ToolUp.Platform.VectorKnowledgeTypes
 open ToolUp.Platform.Infra
 open ToolUp.Platform.Infra.Metrics
+open ToolUp.Platform.Jobs
 open ToolUp.Platform.Compose
 
 // ─── Forecasts kept as facts, and how accurate they were ─────────────
@@ -184,10 +186,12 @@ module ForecastFacts =
             }))
 
     /// The forecast `record` asserted for `principal` in `scope`, as of
-    /// `now`: one fact per period ahead, through one audited batch, read back
-    /// and judged at the tool-result door. A point whose period has ended by
-    /// `now` is refused, since it would not be a forecast once asserted.
-    let assertRecord
+    /// `now`, under the trigger ref `trigger`: one fact per period ahead,
+    /// through one audited batch, read back and judged at the tool-result
+    /// door. A point whose period has ended by `now` is refused, since it
+    /// would not be a forecast once asserted.
+    let assertRecordAs
+        (trigger: string)
         (now: DateTime)
         (store: IFactStore)
         (disclosure: IFactDisclosureGate)
@@ -222,9 +226,30 @@ module ForecastFacts =
                     (sprintf "%s..%s" record.From record.To))
                 record.Inputs
                 record.Reference
-                (Some(sprintf "%s:%s" DeclaredForecast.ToolName principal))
+                (Some trigger)
             |> SpecTool.assertDrafts store (FactDisclosureGate.held disclosure) scope principal (fun metric ->
                 registry |> Option.bind (fun r -> r.TryGetMetric metric))
+
+    /// The forecast `record` asserted by the `forecast` tool for `principal`
+    /// (`assertRecordAs`, the tool and the principal as the trigger).
+    let assertRecord
+        (now: DateTime)
+        (store: IFactStore)
+        (disclosure: IFactDisclosureGate)
+        (registry: Grounding.IMetricRegistry option)
+        (scope: ResolvedScope)
+        (principal: string)
+        (record: ForecastRecord)
+        : Async<Result<SpecAssertion, string>> =
+        assertRecordAs
+            (sprintf "%s:%s" DeclaredForecast.ToolName principal)
+            now
+            store
+            disclosure
+            registry
+            scope
+            principal
+            record
 
     /// The asserting `forecast` tool's declaration: the plain tool's, with
     /// `assert` and the write it may make declared beside its read.
@@ -431,6 +456,170 @@ module ForecastAccuracy =
             ForecastDeclaration.divide difference (ForecastDeclaration.absQ (q actual))
             |> Option.map (ForecastDeclaration.mul (BigInteger 100, BigInteger.One))
 
+    /// The report over `request`'s series and as-of range for the forecast
+    /// facts whose identity `made` accepts, measured by `declaration`, with
+    /// each pair's exact error where its actual landed.
+    let internal measure
+        (declaration: ForecastDeclaration)
+        (made: string -> bool)
+        (store: IFactStore)
+        (disclosure: IFactDisclosureGate)
+        (scope: ResolvedScope)
+        (principal: string)
+        (surface: FactEgressSurface)
+        (request: ForecastAccuracyRequest)
+        : Async<ForecastAccuracyReport * (ForecastAccuracyPair * (BigInteger * BigInteger) option) list> =
+        async {
+            let grain = declaration.Period
+            let from = Instant.ofDateTime request.AsOfFrom
+            let until = Instant.ofDateTime request.AsOfTo
+            let series = request.Series
+
+            let query = {
+                FactQuery.all with
+                    Subject = Some series.Subject
+                    Metric = Some(MetricRef series.Metric)
+            }
+
+            // Every forecast lineage's head: a method-less read would
+            // return only a declared canonical method's lineage.
+            let! listing =
+                store.Query(scope, { query with IncludeSuperseded = true })
+                |> FactStoreResult.orRaiseAsync
+
+            let superseded = listing |> List.choose _.Supersedes |> Set.ofList
+
+            let forecastFacts =
+                listing
+                |> List.filter (fun fact ->
+                    not (superseded.Contains fact.FactId)
+                    && ForecastFacts.isForecast fact
+                    && fact.AsOf >= from
+                    && fact.AsOf < until
+                    && ForecastFacts.identityOf fact.Method |> Option.exists made)
+                |> List.choose (fun fact ->
+                    ForecastPeriodIndex.ofExtent grain fact.Period |> Option.map (fun i -> i, fact))
+                |> List.sortBy (fun (i, fact) -> i, fact.AsOf)
+
+            // The actuals: the store's current heads, never a forecast.
+            let! current =
+                store.Query(
+                    scope,
+                    {
+                        query with
+                            Method = request.ActualMethod
+                    }
+                )
+                |> FactStoreResult.orRaiseAsync
+
+            let actuals =
+                current
+                |> List.filter (fun fact ->
+                    not (NarrativeForecasts.isAssertedForecast fact)
+                    && not (ForecastFacts.isForecast fact))
+                |> List.choose (fun fact ->
+                    ForecastPeriodIndex.ofExtent grain fact.Period |> Option.map (fun i -> i, fact))
+                |> List.groupBy fst
+                |> Map.ofList
+                |> Map.map (fun _ facts -> facts |> List.map snd)
+
+            let ids =
+                (forecastFacts |> List.map (snd >> _.FactId))
+                @ (actuals |> Map.toList |> List.collect (snd >> List.map _.FactId))
+
+            let! verdicts = disclosure.Check(scope, principal, surface, ids)
+
+            // An id the gate returned no verdict for is denied.
+            let withheld (fact: Fact) =
+                match verdicts.TryFind fact.FactId with
+                | Some FactDisclosable -> None
+                | Some(FactNotDisclosable policyRef) -> Some policyRef
+                | None -> Some "unknown-fact"
+
+            let round = CalculationDeclaration.round declaration.Rounding
+
+            let pairs, errors =
+                forecastFacts
+                |> List.map (fun (i, fact) ->
+                    let forecast = numberOf fact
+
+                    let actual, exact =
+                        match withheld fact, forecast with
+                        | Some policyRef, _ -> ForecastActual.ForecastWithheld policyRef, None
+                        | None, None -> ForecastActual.NotANumber fact.FactId, None
+                        | None, Some predicted ->
+                            match actuals.TryFind i |> Option.defaultValue [] with
+                            | [] -> ForecastActual.Awaiting, None
+                            | [ landed ] ->
+                                match withheld landed, numberOf landed with
+                                | Some policyRef, _ -> ForecastActual.Withheld(landed.FactId, policyRef), None
+                                | None, None -> ForecastActual.NotANumber landed.FactId, None
+                                | None, Some value ->
+                                    match
+                                        errorOf declaration predicted value
+                                        |> Option.bind (fun e -> round e |> Option.map (fun r -> e, r))
+                                    with
+                                    | None -> ForecastActual.ZeroActual landed.FactId, None
+                                    | Some(exact, rounded) ->
+                                        let within =
+                                            ForecastFacts.intervalOf fact
+                                            |> Option.map (fun (lower, upper) -> value >= lower && value <= upper)
+
+                                        ForecastActual.Landed(landed.FactId, value, rounded, within), Some exact
+                            | many -> ForecastActual.Contested(many |> List.map _.FactId |> List.sort), None
+
+                    {
+                        Period = ForecastPeriodIndex.label grain i
+                        ForecastFactId = fact.FactId
+                        Identity = ForecastFacts.identityOf fact.Method |> Option.defaultValue ""
+                        AsOf = fact.AsOf
+                        Forecast =
+                            match actual with
+                            | ForecastActual.ForecastWithheld _ -> None
+                            | _ -> forecast
+                        Actual = actual
+                    },
+                    exact)
+                |> List.unzip
+
+            let landed = errors |> List.choose id
+
+            let error =
+                match landed with
+                | [] -> None
+                | _ ->
+                    ForecastDeclaration.divide
+                        (ForecastDeclaration.sum landed)
+                        (ForecastDeclaration.int' (int64 (List.length landed)))
+                    |> Option.bind round
+
+            let report = {
+                Forecast = declaration.Name
+                Series = series
+                Measure = declaration.ErrorMeasure
+                Pairs = pairs
+                Paired = List.length landed
+                Error = error
+                Rendering =
+                    error
+                    |> Option.map (fun e ->
+                        let shown =
+                            match declaration.ErrorMeasure with
+                            | ForecastErrorMeasure.Mae ->
+                                CalculationDeclaration.renderIn declaration.Rounding.Places declaration.Format e
+                            | ForecastErrorMeasure.Mape ->
+                                CalculationDeclaration.renderIn declaration.Rounding.Places CalculationFormat.Percent e
+
+                        sprintf
+                            "%s %s over %d periods"
+                            (ForecastDeclaration.measureName declaration)
+                            shown
+                            (List.length landed))
+            }
+
+            return report, List.zip pairs errors
+        }
+
     /// How accurate the declared forecast `request.Forecast` was over
     /// `request.Series`, as `principal` may see it at `surface`.
     let query
@@ -448,159 +637,522 @@ module ForecastAccuracy =
             | Some _ when request.AsOfTo <= request.AsOfFrom ->
                 return Error(MalformedRequest "the as-of range ends before it starts")
             | Some declaration ->
-                let grain = declaration.Period
-                let from = Instant.ofDateTime request.AsOfFrom
-                let until = Instant.ofDateTime request.AsOfTo
-                let series = request.Series
-
-                let query = {
-                    FactQuery.all with
-                        Subject = Some series.Subject
-                        Metric = Some(MetricRef series.Metric)
-                }
-
-                // Every forecast lineage's head: a method-less read would
-                // return only a declared canonical method's lineage.
-                let! listing =
-                    store.Query(scope, { query with IncludeSuperseded = true })
-                    |> FactStoreResult.orRaiseAsync
-
-                let superseded = listing |> List.choose _.Supersedes |> Set.ofList
                 let prefix = declaration.Name + "@"
 
-                let forecastFacts =
-                    listing
-                    |> List.filter (fun fact ->
-                        not (superseded.Contains fact.FactId)
-                        && ForecastFacts.isForecast fact
-                        && fact.AsOf >= from
-                        && fact.AsOf < until
-                        && ForecastFacts.identityOf fact.Method
-                           |> Option.exists (fun identity -> identity.StartsWith prefix))
-                    |> List.choose (fun fact ->
-                        ForecastPeriodIndex.ofExtent grain fact.Period |> Option.map (fun i -> i, fact))
-                    |> List.sortBy (fun (i, fact) -> i, fact.AsOf)
+                let! report, _ =
+                    measure
+                        declaration
+                        (fun identity -> identity.StartsWith prefix)
+                        store
+                        disclosure
+                        scope
+                        principal
+                        surface
+                        request
 
-                // The actuals: the store's current heads, never a forecast.
-                let! current =
-                    store.Query(
-                        scope,
-                        {
-                            query with
-                                Method = request.ActualMethod
-                        }
-                    )
-                    |> FactStoreResult.orRaiseAsync
+                return Ok report
+        }
 
-                let actuals =
-                    current
-                    |> List.filter (fun fact ->
-                        not (NarrativeForecasts.isAssertedForecast fact)
-                        && not (ForecastFacts.isForecast fact))
-                    |> List.choose (fun fact ->
-                        ForecastPeriodIndex.ofExtent grain fact.Period |> Option.map (fun i -> i, fact))
-                    |> List.groupBy fst
-                    |> Map.ofList
-                    |> Map.map (fun _ facts -> facts |> List.map snd)
+// ─── A model line's rolling accuracy, its assessment and its evolution ───
+//
+// A line's forecasts are kept by its monitor: every assessment forecasts each
+// watched series from the period before the one in progress, through
+// `forecast_with_model`'s own path, and asserts the points as forecast facts
+// whose method names `<line>@<promotion>`. Nothing else is kept, and nothing
+// kept is ever retracted.
+//
+// **Supersession is a read-time selection by the line's history.** The
+// forecasts in force are the ones made under a promotion of the artifact the
+// line names now (`ModelLine.promotionsOf`): a promotion of a new artifact
+// takes the earlier artifact's forecasts out of force without writing
+// anything, and a rollback, which promotes the earlier artifact anew, brings
+// them back by the same selection. The rolling accuracy reads only the
+// forecasts in force; the evolution reads them all, and says which are.
+//
+// **The evaluation record is the assessment.** An evaluation run is keyed by
+// an artifact and a scored holdout vintage, and the rolling accuracy is
+// scored over no vintage: it pairs kept forecast facts with the actual facts
+// that landed. So the assessment is its own record kind
+// (`ModelLineAssessment`), naming the artifact in force, the window and every
+// pair it scored, which the fact base re-derives.
 
-                let ids =
-                    (forecastFacts |> List.map (snd >> _.FactId))
-                    @ (actuals |> Map.toList |> List.collect (snd >> List.map _.FactId))
+/// One forecast a line made for a target period, at one as-of.
+type ModelForecastEvolutionPoint = {
+    /// When the forecast was kept: the forecast fact's transaction time.
+    AsOf: Instant
+    FactId: string
+    /// The line entry whose artifact made it, and that artifact.
+    Promotion: int
+    ArtifactKey: string option
+    /// The forecast in the metric's units; `None` when withheld or not a
+    /// number.
+    Value: decimal option
+    /// The policy that withholds it at the surface, when one does.
+    Withheld: string option
+    /// Made by the artifact the line names now.
+    InForce: bool
+}
 
-                let! verdicts = disclosure.Check(scope, principal, surface, ids)
+/// How a line's forecast of one period moved: one point per as-of, oldest
+/// first.
+type ModelForecastEvolution = {
+    Line: string
+    Series: ForecastSeries
+    /// The target period, in the line's grain.
+    Period: string
+    Points: ModelForecastEvolutionPoint list
+}
 
-                // An id the gate returned no verdict for is denied.
-                let withheld (fact: Fact) =
-                    match verdicts.TryFind fact.FactId with
-                    | Some FactDisclosable -> None
-                    | Some(FactNotDisclosable policyRef) -> Some policyRef
-                    | None -> Some "unknown-fact"
+/// What an assessment runs over.
+type ModelLineMonitoringDeps = {
+    /// The allowlist and its substrate: the forecasts are scored through it,
+    /// and its `Monitoring` store holds the records.
+    Models: BoundModelForecasts
+    Facts: IFactStore
+    Disclosure: IFactDisclosureGate
+    Metrics: Grounding.IMetricRegistry option
+    /// The refresh policies whose staleness limits the assessments read.
+    RefreshPolicies: ModelLineRefreshPolicy list
+    /// Their substrate; `None` judges no line stale.
+    Refresh: ModelLineRefreshDeps option
+}
 
-                let round = CalculationDeclaration.round declaration.Rounding
+/// The monitors a deployment declares, and how their substrate is built from
+/// the container.
+type ModelLineMonitorsDeclaration = {
+    Monitors: ModelLineMonitor list
+    Deps: IServiceProvider -> ModelLineMonitoringDeps
+}
 
-                let pairs, errors =
-                    forecastFacts
-                    |> List.map (fun (i, fact) ->
-                        let forecast = numberOf fact
+/// A model line's rolling accuracy, its assessment and its forecast
+/// evolution.
+[<RequireQualifiedAccess>]
+module ModelLineAccuracy =
 
-                        let actual, exact =
-                            match withheld fact, forecast with
-                            | Some policyRef, _ -> ForecastActual.ForecastWithheld policyRef, None
-                            | None, None -> ForecastActual.NotANumber fact.FactId, None
-                            | None, Some predicted ->
-                                match actuals.TryFind i |> Option.defaultValue [] with
-                                | [] -> ForecastActual.Awaiting, None
-                                | [ landed ] ->
-                                    match withheld landed, numberOf landed with
-                                    | Some policyRef, _ -> ForecastActual.Withheld(landed.FactId, policyRef), None
-                                    | None, None -> ForecastActual.NotANumber landed.FactId, None
-                                    | None, Some value ->
-                                        match
-                                            errorOf declaration predicted value
-                                            |> Option.bind (fun e -> round e |> Option.map (fun r -> e, r))
-                                        with
-                                        | None -> ForecastActual.ZeroActual landed.FactId, None
-                                        | Some(exact, rounded) ->
-                                            let within =
-                                                ForecastFacts.intervalOf fact
-                                                |> Option.map (fun (lower, upper) -> value >= lower && value <= upper)
+    /// The principal an assessment forecasts, keeps and measures as.
+    [<Literal>]
+    let Actor = "model-line-monitor"
 
-                                            ForecastActual.Landed(landed.FactId, value, rounded, within), Some exact
-                                | many -> ForecastActual.Contested(many |> List.map _.FactId |> List.sort), None
+    /// The index of the period of `grain` holding `at`.
+    let internal periodOf (grain: ForecastPeriod) (at: DateTime) : int64 =
+        let day = at.Ticks / TimeSpan.TicksPerDay
 
-                        {
-                            Period = ForecastPeriodIndex.label grain i
-                            ForecastFactId = fact.FactId
-                            Identity = ForecastFacts.identityOf fact.Method |> Option.defaultValue ""
-                            AsOf = fact.AsOf
-                            Forecast =
-                                match actual with
-                                | ForecastActual.ForecastWithheld _ -> None
-                                | _ -> forecast
-                            Actual = actual
-                        },
-                        exact)
-                    |> List.unzip
+        match grain with
+        | ForecastPeriod.Day -> day
+        | ForecastPeriod.IsoWeek -> day / 7L
+        | ForecastPeriod.Month -> int64 at.Year * 12L + int64 (at.Month - 1)
+        | ForecastPeriod.Quarter -> int64 at.Year * 4L + int64 ((at.Month - 1) / 3)
+        | ForecastPeriod.Year -> int64 at.Year
 
-                let landed = errors |> List.choose id
+    let private lineDeps (deps: ModelForecastDeps) : ModelLineDeps = {
+        Registry = deps.Registry
+        Lines = deps.Lines
+        Audit = deps.Audit
+        Now = deps.Now
+    }
 
-                let error =
-                    match landed with
-                    | [] -> None
-                    | _ ->
-                        ForecastDeclaration.divide
-                            (ForecastDeclaration.sum landed)
-                            (ForecastDeclaration.int' (int64 (List.length landed)))
-                        |> Option.bind round
+    /// The line's history, when it has one.
+    let private lineOf (deps: ModelForecastDeps) (scopeId: string) (line: string) = async {
+        match! deps.Lines.Get(scopeId, line) with
+        | Ok found -> return Ok found
+        | Error e -> return Error(ModelLineStoreError.describe e)
+    }
 
+    /// The promotion a kept forecast's identity names, when it names `line`.
+    let private promotionOf (line: string) (identity: string) : int option =
+        let prefix = line + "@"
+
+        if identity.StartsWith prefix then
+            match Int32.TryParse(identity.Substring prefix.Length, NumberStyles.None, CultureInfo.InvariantCulture) with
+            | true, n -> Some n
+            | _ -> None
+        else
+            None
+
+    /// The identities in force on `line` now: every promotion of the
+    /// artifact it names, and the artifact and its current promotion.
+    let private inForce (history: ModelLine option) =
+        match history with
+        | None -> Set.empty, None, None
+        | Some line ->
+            match ModelLine.current line, List.tryLast line.History with
+            | Some key, Some latest ->
+                (ModelLine.promotionsOf key line
+                 |> List.map (sprintf "%s@%d" line.Name)
+                 |> Set.ofList),
+                Some key,
+                Some latest.Sequence
+            | _ -> Set.empty, None, None
+
+    /// Forecast `series` on `entry`'s line from the period before the one in
+    /// progress, and keep it: the facts asserted, or why not.
+    let private keep
+        (deps: ModelLineMonitoringDeps)
+        (scope: ResolvedScope)
+        (entry: ModelForecastLine)
+        (horizon: int)
+        (now: DateTimeOffset)
+        (series: ForecastSeries)
+        : Async<Result<string list, string>> =
+        async {
+            let after =
+                ForecastPeriodIndex.label entry.Period (periodOf entry.Period now.UtcDateTime - 1L)
+
+            match!
+                ModelForecasts.compute
+                    deps.Models
+                    deps.Facts
+                    deps.Disclosure
+                    scope
+                    Actor
+                    entry.Line
+                    series
+                    after
+                    horizon
+            with
+            | Error refusal -> return Error(ModelForecastRefusal.describe refusal)
+            | Ok record ->
+                match!
+                    ForecastFacts.assertRecordAs
+                        (sprintf "%s:%s" Actor entry.Line)
+                        now.UtcDateTime
+                        deps.Facts
+                        deps.Disclosure
+                        deps.Metrics
+                        scope
+                        Actor
+                        record.Record
+                with
+                | Error reason -> return Error reason
+                | Ok asserted -> return Ok(asserted.Facts |> List.map _.FactId)
+        }
+
+    /// Assess `monitor`'s line at the clock's now: keep its forecast of every
+    /// watched series, measure the forecasts in force kept in the window,
+    /// read the line's freshness, and record the assessment and the flag it
+    /// leaves (`ModelLineMonitoring.judge`). `Error` when the assessment
+    /// could not run at all; every judgment is recorded.
+    let assess
+        (deps: ModelLineMonitoringDeps)
+        (scope: ResolvedScope)
+        (monitor: ModelLineMonitor)
+        : Async<Result<ModelLineAssessment, string>> =
+        async {
+            let models = deps.Models
+            let line = monitor.Line
+
+            match
+                models.Allow |> List.tryFind (fun e -> e.Line = line),
+                models.Deps.Monitoring,
+                ModelLineMonitoring.malformed [ monitor ]
+            with
+            | _, _, problem :: _ -> return Error problem
+            | None, _, _ ->
                 return
-                    Ok {
-                        Forecast = declaration.Name
-                        Series = series
-                        Measure = declaration.ErrorMeasure
-                        Pairs = pairs
-                        Paired = List.length landed
-                        Error = error
-                        Rendering =
-                            error
-                            |> Option.map (fun e ->
-                                let shown =
-                                    match declaration.ErrorMeasure with
-                                    | ForecastErrorMeasure.Mae ->
-                                        CalculationDeclaration.renderIn
-                                            declaration.Rounding.Places
-                                            declaration.Format
-                                            e
-                                    | ForecastErrorMeasure.Mape ->
-                                        CalculationDeclaration.renderIn
-                                            declaration.Rounding.Places
-                                            CalculationFormat.Percent
-                                            e
+                    Error(
+                        ModelForecastRefusal.describe (
+                            ModelForecastRefusal.NotAllowlisted(line, models.Allow |> List.map _.Line)
+                        )
+                    )
+            | Some _, None, _ -> return Error "no monitoring store is composed for the model lines"
+            | Some entry, Some records, [] ->
+                let now = models.Deps.Now()
+                let scopeId = scope.ScopeId
 
-                                sprintf
-                                    "%s %s over %d periods"
-                                    (ForecastDeclaration.measureName declaration)
-                                    shown
-                                    (List.length landed))
+                let! kept =
+                    monitor.Series
+                    |> List.map (keep deps scope entry monitor.Horizon now)
+                    |> Async.Sequential
+
+                match! lineOf models.Deps scopeId line with
+                | Error reason -> return Error reason
+                | Ok history ->
+                    let accepted, artifactKey, promotion = inForce history
+
+                    let declaration =
+                        ModelForecasts.declarationOf entry (promotion |> Option.defaultValue 0)
+
+                    let windowFrom = now - monitor.Window
+
+                    let! measured =
+                        monitor.Series
+                        |> List.map (fun series ->
+                            ForecastAccuracy.measure
+                                declaration
+                                accepted.Contains
+                                deps.Facts
+                                deps.Disclosure
+                                scope
+                                Actor
+                                FactToolResult
+                                {
+                                    Forecast = line
+                                    Series = series
+                                    AsOfFrom = windowFrom.UtcDateTime
+                                    AsOfTo = now.UtcDateTime
+                                    ActualMethod = None
+                                })
+                        |> Async.Sequential
+
+                    let landed = [
+                        for (report, pairs) in measured do
+                            for pair, exact in pairs do
+                                match pair.Actual, exact with
+                                | ForecastActual.Landed(actualId, _, rounded, _), Some e ->
+                                    yield
+                                        {
+                                            Subject = Fact.subjectRendering report.Series.Subject
+                                            Period = pair.Period
+                                            ForecastFactId = pair.ForecastFactId
+                                            ActualFactId = actualId
+                                            Error = rounded
+                                        },
+                                        e
+                                | _ -> ()
+                    ]
+
+                    let error =
+                        match landed with
+                        | [] -> None
+                        | _ ->
+                            ForecastDeclaration.divide
+                                (ForecastDeclaration.sum (landed |> List.map snd))
+                                (ForecastDeclaration.int' (int64 (List.length landed)))
+                            |> Option.bind (CalculationDeclaration.round entry.Rounding)
+
+                    let verdict =
+                        match error with
+                        | Some e when List.length landed >= monitor.MinimumPaired ->
+                            if e > monitor.Band then
+                                ModelLineAccuracyVerdict.OutsideBand
+                            else
+                                ModelLineAccuracyVerdict.InsideBand
+                        | _ -> ModelLineAccuracyVerdict.Insufficient
+
+                    let! freshness = async {
+                        match deps.Refresh, deps.RefreshPolicies |> List.tryFind (fun p -> p.Line = line) with
+                        | Some refresh, Some policy ->
+                            match! ModelLineRefresh.freshness refresh scopeId policy with
+                            | Ok f -> return Ok(Some(f, policy.StalenessLimit))
+                            | Error e -> return Error(ModelLineRefreshError.describe e)
+                        | _ -> return Ok None
                     }
+
+                    match freshness with
+                    | Error reason -> return Error reason
+                    | Ok freshness ->
+                        let! before = ModelLineMonitoring.flagInForce records scopeId line
+
+                        let assessment: ModelLineAssessment = {
+                            RecordId = ModelLineMonitoring.assessmentId scopeId line now
+                            ScopeId = scopeId
+                            Line = line
+                            ArtifactKey = artifactKey
+                            Promotion = promotion
+                            AssessedAt = now
+                            WindowFrom = windowFrom
+                            Band = monitor.Band
+                            MinimumPaired = monitor.MinimumPaired
+                            Pairs = landed |> List.map fst
+                            Error = error
+                            Accuracy = verdict
+                            DataAsOf = freshness |> Option.bind (fst >> _.DataAsOf)
+                            StalenessLimit = freshness |> Option.bind snd
+                            Stale = freshness |> Option.exists (fun (f, limit) -> limit.IsSome && f.Stale)
+                            FlaggedSince = ModelLineMonitoring.judge monitor.Clearance before verdict now
+                            Kept =
+                                kept
+                                |> Array.toList
+                                |> List.collect (function
+                                    | Ok ids -> ids
+                                    | Error _ -> [])
+                            Notes =
+                                List.zip monitor.Series (Array.toList kept)
+                                |> List.choose (fun (series, result) ->
+                                    match result with
+                                    | Ok _ -> None
+                                    | Error reason ->
+                                        Some(
+                                            sprintf
+                                                "%s of %s not kept: %s"
+                                                series.Metric
+                                                (Fact.subjectRendering series.Subject)
+                                                reason
+                                        ))
+                        }
+
+                        return! ModelLineMonitoring.record records Actor assessment
+        }
+
+    /// How `line`'s forecast of `series` for `period` moved: every kept
+    /// forecast of it, one point per as-of, as `principal` may see it at
+    /// `surface`, each saying whether it is in force.
+    let evolution
+        (models: BoundModelForecasts)
+        (store: IFactStore)
+        (disclosure: IFactDisclosureGate)
+        (scope: ResolvedScope)
+        (principal: string)
+        (surface: FactEgressSurface)
+        (line: string)
+        (series: ForecastSeries)
+        (period: string)
+        : Async<Result<ModelForecastEvolution, ModelForecastRefusal>> =
+        async {
+            match models.Allow |> List.tryFind (fun e -> e.Line = line) with
+            | None -> return Error(ModelForecastRefusal.NotAllowlisted(line, models.Allow |> List.map _.Line))
+            | Some entry when entry.Metric <> series.Metric ->
+                return Error(ModelForecastRefusal.MetricMismatch(line, series.Metric, entry.Metric))
+            | Some entry ->
+                match ForecastPeriodIndex.tryParse entry.Period period with
+                | None ->
+                    return
+                        Error(
+                            ModelForecastRefusal.MalformedRequest(
+                                sprintf "'%s' is not a period in model line '%s''s grain" period line
+                            )
+                        )
+                | Some target ->
+                    match! lineOf models.Deps scope.ScopeId line with
+                    | Error reason -> return Error(ModelForecastRefusal.ScoringFailed(line, reason))
+                    | Ok history ->
+                        let accepted, _, _ = inForce history
+
+                        let artifactOf (promotion: int) =
+                            history
+                            |> Option.bind (fun h -> h.History |> List.tryFind (fun e -> e.Sequence = promotion))
+                            |> Option.map _.ArtifactKey
+
+                        let! listing =
+                            store.Query(
+                                scope,
+                                {
+                                    FactQuery.all with
+                                        Subject = Some series.Subject
+                                        Metric = Some(MetricRef series.Metric)
+                                        IncludeSuperseded = true
+                                }
+                            )
+                            |> FactStoreResult.orRaiseAsync
+
+                        let superseded = listing |> List.choose _.Supersedes |> Set.ofList
+
+                        let made =
+                            listing
+                            |> List.filter (fun fact ->
+                                not (superseded.Contains fact.FactId)
+                                && ForecastFacts.isForecast fact
+                                && ForecastPeriodIndex.ofExtent entry.Period fact.Period = Some target)
+                            |> List.choose (fun fact ->
+                                ForecastFacts.identityOf fact.Method
+                                |> Option.bind (fun identity ->
+                                    promotionOf line identity |> Option.map (fun p -> fact, identity, p)))
+                            |> List.sortBy (fun (fact, _, _) -> fact.AsOf)
+
+                        let! verdicts =
+                            disclosure.Check(scope, principal, surface, made |> List.map (fun (f, _, _) -> f.FactId))
+
+                        return
+                            Ok {
+                                Line = line
+                                Series = series
+                                Period = ForecastPeriodIndex.label entry.Period target
+                                Points =
+                                    made
+                                    |> List.map (fun (fact, identity, promotion) ->
+                                        let withheld =
+                                            match verdicts.TryFind fact.FactId with
+                                            | Some FactDisclosable -> None
+                                            | Some(FactNotDisclosable policyRef) -> Some policyRef
+                                            | None -> Some "unknown-fact"
+
+                                        {
+                                            AsOf = fact.AsOf
+                                            FactId = fact.FactId
+                                            Promotion = promotion
+                                            ArtifactKey = artifactOf promotion
+                                            Value =
+                                                match withheld, fact.Value with
+                                                | None, Scalar d -> Some(DecimalText.toDecimal d)
+                                                | _ -> None
+                                            Withheld = withheld
+                                            InForce = accepted.Contains identity
+                                        })
+                            }
+        }
+
+/// What a monitoring job carries: the line to assess.
+type ModelLineMonitorJobPayload = { Line: string }
+
+/// The job that assesses a line. A deployment schedules it on a cadence of
+/// its own (`registrationFor` with a cron trigger) and registers its handler
+/// at startup (`hostedService`).
+[<RequireQualifiedAccess>]
+module ModelLineMonitorJob =
+
+    /// The scheduler handler name.
+    [<Literal>]
+    let HandlerName = "_facts.model-line-monitor"
+
+    /// The job for one line under `trigger`. Idempotency keys on the line and
+    /// `cause`, so a replayed cause coalesces.
+    let registrationFor (scopeId: string) (line: string) (cause: string) (trigger: Trigger) : JobRegistration = {
+        ScopeId = scopeId
+        Handler = HandlerName
+        Payload = JobPayload.serialise { Line = line }
+        Trigger = trigger
+        Idempotency =
+            Some {
+                Key =
+                    sprintf
+                        "model-line-monitor-%s"
+                        ((CanonicalFrame.digest [ "model-line-monitor"; line; cause ]).Substring(0, 24))
+                TtlSeconds = 3600
+            }
+        RetryPolicy = JobRetryPolicy.defaults
+        ShardKey = Some line
+        Precision = JobPrecision.Minute
+        CreatedBy = ModelLineAccuracy.Actor
+        Tags = Map.ofList [ "origin", "model-line-monitor"; "line", line ]
+    }
+
+    /// The job: assess the payload's line under the job's resolved scope. An
+    /// assessment that records succeeds, whatever it found; one that could
+    /// not run is retried.
+    let job (monitors: ModelLineMonitor list) (deps: ModelLineMonitoringDeps) : RunJob<ModelLineMonitorJobPayload> =
+        RunJob.ofPayload HandlerName (fun ctx payload -> async {
+            match monitors |> List.tryFind (fun m -> m.Line = payload.Line) with
+            | None -> return Error(RunFailure.Terminal(sprintf "no monitor is declared for line '%s'" payload.Line))
+            | Some _ when ctx.Scope.IsAnonymous ->
+                return
+                    Error(
+                        RunFailure.Terminal
+                            "a model line assessment must run under a resolved scope; this one runs anonymous"
+                    )
+            | Some monitor ->
+                match! ModelLineAccuracy.assess deps ctx.Scope monitor with
+                | Ok _ -> return Ok()
+                | Error reason -> return Error(RunFailure.Retryable reason)
+        })
+
+    /// Register the job handler with the composed scheduler at startup.
+    let hostedService
+        (declaration: ModelLineMonitorsDeclaration)
+        (sp: IServiceProvider)
+        : Microsoft.Extensions.Hosting.IHostedService =
+        { new Microsoft.Extensions.Hosting.IHostedService with
+            member _.StartAsync(_ct) =
+                match sp.GetService(typeof<IJobScheduler>) with
+                | :? IJobScheduler as scheduler ->
+                    let logger = sp.GetRequiredService<ILogger>()
+
+                    scheduler.RegisterHandler(
+                        HandlerName,
+                        RunJob.handler logger (job declaration.Monitors (declaration.Deps sp))
+                    )
+                | _ -> ()
+
+                Threading.Tasks.Task.CompletedTask
+
+            member _.StopAsync(_ct) = Threading.Tasks.Task.CompletedTask
         }

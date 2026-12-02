@@ -171,6 +171,16 @@ module ModelLine =
     let promotions (line: ModelLine) : ModelLineEntry list =
         line.History |> List.filter (fun e -> e.Kind = ModelLineEntry.Promoted)
 
+    /// The sequences of every promotion of `artifactKey` onto the line,
+    /// oldest first. What a line stated while that artifact was current is
+    /// what it states again when a rollback promotes the artifact anew, so a
+    /// read selecting by these sequences supersedes and restores without
+    /// writing anything.
+    let promotionsOf (artifactKey: string) (line: ModelLine) : int list =
+        promotions line
+        |> List.filter (fun e -> e.ArtifactKey = artifactKey)
+        |> List.map _.Sequence
+
 /// Why a line store refused an append or a read.
 [<RequireQualifiedAccess>]
 type ModelLineStoreError =

@@ -1941,6 +1941,7 @@ ToolUp.Facts.ForecastFacts (class)
 ToolUp.Facts.ForecastFacts.AssertArgument : System.String (literal)
 ToolUp.Facts.ForecastFacts.OperationId : System.String (literal)
 ToolUp.Facts.ForecastFacts.assertRecord(System.DateTime, ToolUp.Facts.IFactStore, ToolUp.Platform.VectorKnowledgeTypes+IFactDisclosureGate, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Grounding.IMetricRegistry], ToolUp.Platform.ResolvedScope, System.String, ToolUp.Facts.ForecastRecord) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.SpecAssertion, System.String]]
+ToolUp.Facts.ForecastFacts.assertRecordAs(System.String, System.DateTime, ToolUp.Facts.IFactStore, ToolUp.Platform.VectorKnowledgeTypes+IFactDisclosureGate, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Grounding.IMetricRegistry], ToolUp.Platform.ResolvedScope, System.String, ToolUp.Facts.ForecastRecord) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.SpecAssertion, System.String]]
 ToolUp.Facts.ForecastFacts.definition(ToolUp.Facts.NarrativeForecasts) : ToolUp.Platform.AIToolDefinition
 ToolUp.Facts.ForecastFacts.drafts(ToolUp.Facts.ForecastSeries, Fuaran.Facts.MethodRef, Microsoft.FSharp.Collections.FSharpList`1[System.String], System.String, Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.ForecastFactPoint]) : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.FactDraft]
 ToolUp.Facts.ForecastFacts.executeWith(Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, System.DateTime], ToolUp.Facts.NarrativeForecasts, ToolUp.Facts.IFactStore, ToolUp.Platform.VectorKnowledgeTypes+IFactDisclosureGate, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Grounding.IMetricRegistry], ToolUp.Platform.ResolvedScope, System.String, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[System.String]
@@ -2549,13 +2550,29 @@ ToolUp.Facts.ModelForecastCheck+Tags.ModelForecastMoved : System.Int32 (literal)
 ToolUp.Facts.ModelForecastCheck+Tags.ModelForecastRefused : System.Int32 (literal)
 ToolUp.Facts.ModelForecastCheck+Tags.ModelForecastWithheld : System.Int32 (literal)
 ToolUp.Facts.ModelForecastDeps (class)
-ToolUp.Facts.ModelForecastDeps..ctor(ToolUp.Platform.Infra.IModelRegistry, ToolUp.Platform.Infra.IModelLineStore, ToolUp.Platform.Infra.IDataObjectStore, ToolUp.Platform.IAuditLog, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Infra.ComputeBudgetGuard], Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, System.DateTimeOffset])
+ToolUp.Facts.ModelForecastDeps..ctor(ToolUp.Platform.Infra.IModelRegistry, ToolUp.Platform.Infra.IModelLineStore, ToolUp.Platform.Infra.IDataObjectStore, ToolUp.Platform.IAuditLog, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Infra.ComputeBudgetGuard], Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, System.DateTimeOffset], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Infra.IDataObjectStore])
 ToolUp.Facts.ModelForecastDeps.Artifacts : ToolUp.Platform.Infra.IDataObjectStore { get }
 ToolUp.Facts.ModelForecastDeps.Audit : ToolUp.Platform.IAuditLog { get }
 ToolUp.Facts.ModelForecastDeps.Budget : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Infra.ComputeBudgetGuard] { get }
 ToolUp.Facts.ModelForecastDeps.Lines : ToolUp.Platform.Infra.IModelLineStore { get }
+ToolUp.Facts.ModelForecastDeps.Monitoring : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Infra.IDataObjectStore] { get }
 ToolUp.Facts.ModelForecastDeps.Now : Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, System.DateTimeOffset] { get }
 ToolUp.Facts.ModelForecastDeps.Registry : ToolUp.Platform.Infra.IModelRegistry { get }
+ToolUp.Facts.ModelForecastEvolution (class)
+ToolUp.Facts.ModelForecastEvolution..ctor(System.String, ToolUp.Facts.ForecastSeries, System.String, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.ModelForecastEvolutionPoint])
+ToolUp.Facts.ModelForecastEvolution.Line : System.String { get }
+ToolUp.Facts.ModelForecastEvolution.Period : System.String { get }
+ToolUp.Facts.ModelForecastEvolution.Points : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.ModelForecastEvolutionPoint] { get }
+ToolUp.Facts.ModelForecastEvolution.Series : ToolUp.Facts.ForecastSeries { get }
+ToolUp.Facts.ModelForecastEvolutionPoint (class)
+ToolUp.Facts.ModelForecastEvolutionPoint..ctor(Fuaran.Facts.Instant, System.String, System.Int32, Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[System.Decimal], Microsoft.FSharp.Core.FSharpOption`1[System.String], System.Boolean)
+ToolUp.Facts.ModelForecastEvolutionPoint.ArtifactKey : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
+ToolUp.Facts.ModelForecastEvolutionPoint.AsOf : Fuaran.Facts.Instant { get }
+ToolUp.Facts.ModelForecastEvolutionPoint.FactId : System.String { get }
+ToolUp.Facts.ModelForecastEvolutionPoint.InForce : System.Boolean { get }
+ToolUp.Facts.ModelForecastEvolutionPoint.Promotion : System.Int32 { get }
+ToolUp.Facts.ModelForecastEvolutionPoint.Value : Microsoft.FSharp.Core.FSharpOption`1[System.Decimal] { get }
+ToolUp.Facts.ModelForecastEvolutionPoint.Withheld : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
 ToolUp.Facts.ModelForecastLine (class)
 ToolUp.Facts.ModelForecastLine..ctor(System.String, System.String, ToolUp.Facts.ForecastPeriod, System.Int32, Microsoft.FSharp.Collections.FSharpList`1[System.String], System.String, ToolUp.Facts.CalculationRounding, ToolUp.Facts.CalculationFormat)
 ToolUp.Facts.ModelForecastLine.Format : ToolUp.Facts.CalculationFormat { get }
@@ -2683,11 +2700,73 @@ ToolUp.Facts.ModelForecasts.definition(Microsoft.FSharp.Collections.FSharpList`1
 ToolUp.Facts.ModelForecasts.executeWith(ToolUp.Facts.BoundModelForecasts, ToolUp.Facts.IFactStore, ToolUp.Platform.VectorKnowledgeTypes+IFactDisclosureGate, ToolUp.Platform.ResolvedScope, System.String, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[System.String]
 ToolUp.Facts.ModelForecasts.malformed(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.ModelForecastLine]) : Microsoft.FSharp.Collections.FSharpList`1[System.String]
 ToolUp.Facts.ModelForecasts.rederive(ToolUp.Facts.BoundModelForecasts, ToolUp.Facts.IFactStore, ToolUp.Platform.VectorKnowledgeTypes+IFactDisclosureGate, ToolUp.Platform.ResolvedScope, System.String, ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[ToolUp.Facts.ModelForecastCheck]
+ToolUp.Facts.ModelForecasts.suspensions(ToolUp.Facts.ModelForecastDeps, System.String, ToolUp.Facts.ModelForecastRecord) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.ModelLineSuspension]]
 ToolUp.Facts.ModelForecasts.tools(ToolUp.Facts.ModelForecastsDeclaration) : Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[ToolUp.Platform.AIToolDefinition, Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.AspNetCore.Http.HttpContext, Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Control.FSharpAsync`1[System.String]]]]]
+ToolUp.Facts.ModelForecasts.warned(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.ModelLineSuspension], ToolUp.Facts.ModelForecastRecord) : ToolUp.Facts.ModelForecastRecord
 ToolUp.Facts.ModelForecastsDeclaration (class)
 ToolUp.Facts.ModelForecastsDeclaration..ctor(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.ModelForecastLine], Microsoft.FSharp.Core.FSharpFunc`2[System.IServiceProvider, ToolUp.Facts.ModelForecastDeps])
 ToolUp.Facts.ModelForecastsDeclaration.Allow : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.ModelForecastLine] { get }
 ToolUp.Facts.ModelForecastsDeclaration.Deps : Microsoft.FSharp.Core.FSharpFunc`2[System.IServiceProvider, ToolUp.Facts.ModelForecastDeps] { get }
+ToolUp.Facts.ModelLineAccuracy (class)
+ToolUp.Facts.ModelLineAccuracy.Actor : System.String (literal)
+ToolUp.Facts.ModelLineAccuracy.assess(ToolUp.Facts.ModelLineMonitoringDeps, ToolUp.Platform.ResolvedScope, ToolUp.Facts.ModelLineMonitor) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.ModelLineAssessment, System.String]]
+ToolUp.Facts.ModelLineAccuracy.evolution(ToolUp.Facts.BoundModelForecasts, ToolUp.Facts.IFactStore, ToolUp.Platform.VectorKnowledgeTypes+IFactDisclosureGate, ToolUp.Platform.ResolvedScope, System.String, ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface, System.String, ToolUp.Facts.ForecastSeries, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.ModelForecastEvolution, ToolUp.Facts.ModelForecastRefusal]]
+ToolUp.Facts.ModelLineAccuracyPair (class)
+ToolUp.Facts.ModelLineAccuracyPair..ctor(System.String, System.String, System.String, System.String, System.Decimal)
+ToolUp.Facts.ModelLineAccuracyPair.ActualFactId : System.String { get }
+ToolUp.Facts.ModelLineAccuracyPair.Error : System.Decimal { get }
+ToolUp.Facts.ModelLineAccuracyPair.ForecastFactId : System.String { get }
+ToolUp.Facts.ModelLineAccuracyPair.Period : System.String { get }
+ToolUp.Facts.ModelLineAccuracyPair.Subject : System.String { get }
+ToolUp.Facts.ModelLineAccuracyVerdict (class)
+ToolUp.Facts.ModelLineAccuracyVerdict.InsideBand : ToolUp.Facts.ModelLineAccuracyVerdict { get }
+ToolUp.Facts.ModelLineAccuracyVerdict.Insufficient : ToolUp.Facts.ModelLineAccuracyVerdict { get }
+ToolUp.Facts.ModelLineAccuracyVerdict.IsInsideBand : System.Boolean { get }
+ToolUp.Facts.ModelLineAccuracyVerdict.IsInsufficient : System.Boolean { get }
+ToolUp.Facts.ModelLineAccuracyVerdict.IsOutsideBand : System.Boolean { get }
+ToolUp.Facts.ModelLineAccuracyVerdict.OutsideBand : ToolUp.Facts.ModelLineAccuracyVerdict { get }
+ToolUp.Facts.ModelLineAccuracyVerdict.Tag : System.Int32 { get }
+ToolUp.Facts.ModelLineAccuracyVerdict+Tags (class)
+ToolUp.Facts.ModelLineAccuracyVerdict+Tags.InsideBand : System.Int32 (literal)
+ToolUp.Facts.ModelLineAccuracyVerdict+Tags.Insufficient : System.Int32 (literal)
+ToolUp.Facts.ModelLineAccuracyVerdict+Tags.OutsideBand : System.Int32 (literal)
+ToolUp.Facts.ModelLineAssessment (class)
+ToolUp.Facts.ModelLineAssessment..ctor(System.String, System.String, System.String, Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[System.Int32], System.DateTimeOffset, System.DateTimeOffset, System.Decimal, System.Int32, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.ModelLineAccuracyPair], Microsoft.FSharp.Core.FSharpOption`1[System.Decimal], ToolUp.Facts.ModelLineAccuracyVerdict, Microsoft.FSharp.Core.FSharpOption`1[System.DateTimeOffset], Microsoft.FSharp.Core.FSharpOption`1[System.TimeSpan], System.Boolean, Microsoft.FSharp.Core.FSharpOption`1[System.DateTimeOffset], Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[System.String])
+ToolUp.Facts.ModelLineAssessment.Accuracy : ToolUp.Facts.ModelLineAccuracyVerdict { get }
+ToolUp.Facts.ModelLineAssessment.ArtifactKey : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
+ToolUp.Facts.ModelLineAssessment.AssessedAt : System.DateTimeOffset { get }
+ToolUp.Facts.ModelLineAssessment.Band : System.Decimal { get }
+ToolUp.Facts.ModelLineAssessment.DataAsOf : Microsoft.FSharp.Core.FSharpOption`1[System.DateTimeOffset] { get }
+ToolUp.Facts.ModelLineAssessment.Error : Microsoft.FSharp.Core.FSharpOption`1[System.Decimal] { get }
+ToolUp.Facts.ModelLineAssessment.FlaggedSince : Microsoft.FSharp.Core.FSharpOption`1[System.DateTimeOffset] { get }
+ToolUp.Facts.ModelLineAssessment.Kept : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
+ToolUp.Facts.ModelLineAssessment.Line : System.String { get }
+ToolUp.Facts.ModelLineAssessment.MinimumPaired : System.Int32 { get }
+ToolUp.Facts.ModelLineAssessment.Notes : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
+ToolUp.Facts.ModelLineAssessment.Pairs : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.ModelLineAccuracyPair] { get }
+ToolUp.Facts.ModelLineAssessment.Promotion : Microsoft.FSharp.Core.FSharpOption`1[System.Int32] { get }
+ToolUp.Facts.ModelLineAssessment.RecordId : System.String { get }
+ToolUp.Facts.ModelLineAssessment.ScopeId : System.String { get }
+ToolUp.Facts.ModelLineAssessment.Stale : System.Boolean { get }
+ToolUp.Facts.ModelLineAssessment.StalenessLimit : Microsoft.FSharp.Core.FSharpOption`1[System.TimeSpan] { get }
+ToolUp.Facts.ModelLineAssessment.WindowFrom : System.DateTimeOffset { get }
+ToolUp.Facts.ModelLineClearance (class)
+ToolUp.Facts.ModelLineClearance.ByPerson : ToolUp.Facts.ModelLineClearance { get }
+ToolUp.Facts.ModelLineClearance.ByPersonOrRecovery : ToolUp.Facts.ModelLineClearance { get }
+ToolUp.Facts.ModelLineClearance.IsByPerson : System.Boolean { get }
+ToolUp.Facts.ModelLineClearance.IsByPersonOrRecovery : System.Boolean { get }
+ToolUp.Facts.ModelLineClearance.Tag : System.Int32 { get }
+ToolUp.Facts.ModelLineClearance+Tags (class)
+ToolUp.Facts.ModelLineClearance+Tags.ByPerson : System.Int32 (literal)
+ToolUp.Facts.ModelLineClearance+Tags.ByPersonOrRecovery : System.Int32 (literal)
+ToolUp.Facts.ModelLineClearanceRecord (class)
+ToolUp.Facts.ModelLineClearanceRecord..ctor(System.String, System.String, System.String, System.String, System.String, System.DateTimeOffset)
+ToolUp.Facts.ModelLineClearanceRecord.ClearedAt : System.DateTimeOffset { get }
+ToolUp.Facts.ModelLineClearanceRecord.ClearedBy : System.String { get }
+ToolUp.Facts.ModelLineClearanceRecord.Line : System.String { get }
+ToolUp.Facts.ModelLineClearanceRecord.Reason : System.String { get }
+ToolUp.Facts.ModelLineClearanceRecord.RecordId : System.String { get }
+ToolUp.Facts.ModelLineClearanceRecord.ScopeId : System.String { get }
 ToolUp.Facts.ModelLineFreshness (class)
 ToolUp.Facts.ModelLineFreshness..ctor(System.String, Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Infra.DatasetVersionRef], Microsoft.FSharp.Core.FSharpOption`1[System.DateTimeOffset], System.Boolean)
 ToolUp.Facts.ModelLineFreshness.Current : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
@@ -2695,6 +2774,48 @@ ToolUp.Facts.ModelLineFreshness.DataAsOf : Microsoft.FSharp.Core.FSharpOption`1[
 ToolUp.Facts.ModelLineFreshness.Line : System.String { get }
 ToolUp.Facts.ModelLineFreshness.Stale : System.Boolean { get }
 ToolUp.Facts.ModelLineFreshness.TrainedOn : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Infra.DatasetVersionRef] { get }
+ToolUp.Facts.ModelLineMonitor (class)
+ToolUp.Facts.ModelLineMonitor..ctor(System.String, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.ForecastSeries], System.Int32, System.TimeSpan, System.Decimal, System.Int32, ToolUp.Facts.ModelLineClearance)
+ToolUp.Facts.ModelLineMonitor.Band : System.Decimal { get }
+ToolUp.Facts.ModelLineMonitor.Clearance : ToolUp.Facts.ModelLineClearance { get }
+ToolUp.Facts.ModelLineMonitor.Horizon : System.Int32 { get }
+ToolUp.Facts.ModelLineMonitor.Line : System.String { get }
+ToolUp.Facts.ModelLineMonitor.MinimumPaired : System.Int32 { get }
+ToolUp.Facts.ModelLineMonitor.Series : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.ForecastSeries] { get }
+ToolUp.Facts.ModelLineMonitor.Window : System.TimeSpan { get }
+ToolUp.Facts.ModelLineMonitorJob (class)
+ToolUp.Facts.ModelLineMonitorJob.HandlerName : System.String (literal)
+ToolUp.Facts.ModelLineMonitorJob.hostedService(ToolUp.Facts.ModelLineMonitorsDeclaration, System.IServiceProvider) : Microsoft.Extensions.Hosting.IHostedService
+ToolUp.Facts.ModelLineMonitorJob.job(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.ModelLineMonitor], ToolUp.Facts.ModelLineMonitoringDeps) : ToolUp.Platform.Jobs.RunJob`1[ToolUp.Facts.ModelLineMonitorJobPayload]
+ToolUp.Facts.ModelLineMonitorJob.registrationFor(System.String, System.String, System.String, ToolUp.Platform.Trigger) : ToolUp.Platform.JobRegistration
+ToolUp.Facts.ModelLineMonitorJobPayload (class)
+ToolUp.Facts.ModelLineMonitorJobPayload..ctor(System.String)
+ToolUp.Facts.ModelLineMonitorJobPayload.Line : System.String { get }
+ToolUp.Facts.ModelLineMonitoring (class)
+ToolUp.Facts.ModelLineMonitoring.AssessmentDataType : System.String (literal)
+ToolUp.Facts.ModelLineMonitoring.ClearanceDataType : System.String (literal)
+ToolUp.Facts.ModelLineMonitoring.LineKey : System.String (literal)
+ToolUp.Facts.ModelLineMonitoring.assessmentId(System.String, System.String, System.DateTimeOffset) : System.String
+ToolUp.Facts.ModelLineMonitoring.clear(ToolUp.Platform.Infra.IDataObjectStore, System.String, System.String, System.String, System.String, System.DateTimeOffset) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.ModelLineClearanceRecord, System.String]]
+ToolUp.Facts.ModelLineMonitoring.clearancesOf(ToolUp.Platform.Infra.IDataObjectStore, System.String, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.ModelLineClearanceRecord]]
+ToolUp.Facts.ModelLineMonitoring.flagInForce(ToolUp.Platform.Infra.IDataObjectStore, System.String, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpOption`1[System.DateTimeOffset]]
+ToolUp.Facts.ModelLineMonitoring.history(ToolUp.Platform.Infra.IDataObjectStore, System.String, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.ModelLineAssessment]]
+ToolUp.Facts.ModelLineMonitoring.judge(ToolUp.Facts.ModelLineClearance, Microsoft.FSharp.Core.FSharpOption`1[System.DateTimeOffset], ToolUp.Facts.ModelLineAccuracyVerdict, System.DateTimeOffset) : Microsoft.FSharp.Core.FSharpOption`1[System.DateTimeOffset]
+ToolUp.Facts.ModelLineMonitoring.malformed(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.ModelLineMonitor]) : Microsoft.FSharp.Collections.FSharpList`1[System.String]
+ToolUp.Facts.ModelLineMonitoring.record(ToolUp.Platform.Infra.IDataObjectStore, System.String, ToolUp.Facts.ModelLineAssessment) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.ModelLineAssessment, System.String]]
+ToolUp.Facts.ModelLineMonitoring.status(ToolUp.Platform.Infra.IDataObjectStore, System.String, System.String, System.Int32, System.DateTimeOffset) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.ModelLineSuspension]]
+ToolUp.Facts.ModelLineMonitoringDeps (class)
+ToolUp.Facts.ModelLineMonitoringDeps..ctor(ToolUp.Facts.BoundModelForecasts, ToolUp.Facts.IFactStore, ToolUp.Platform.VectorKnowledgeTypes+IFactDisclosureGate, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Grounding.IMetricRegistry], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.ModelLineRefreshPolicy], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.ModelLineRefreshDeps])
+ToolUp.Facts.ModelLineMonitoringDeps.Disclosure : ToolUp.Platform.VectorKnowledgeTypes+IFactDisclosureGate { get }
+ToolUp.Facts.ModelLineMonitoringDeps.Facts : ToolUp.Facts.IFactStore { get }
+ToolUp.Facts.ModelLineMonitoringDeps.Metrics : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Grounding.IMetricRegistry] { get }
+ToolUp.Facts.ModelLineMonitoringDeps.Models : ToolUp.Facts.BoundModelForecasts { get }
+ToolUp.Facts.ModelLineMonitoringDeps.Refresh : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.ModelLineRefreshDeps] { get }
+ToolUp.Facts.ModelLineMonitoringDeps.RefreshPolicies : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.ModelLineRefreshPolicy] { get }
+ToolUp.Facts.ModelLineMonitorsDeclaration (class)
+ToolUp.Facts.ModelLineMonitorsDeclaration..ctor(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.ModelLineMonitor], Microsoft.FSharp.Core.FSharpFunc`2[System.IServiceProvider, ToolUp.Facts.ModelLineMonitoringDeps])
+ToolUp.Facts.ModelLineMonitorsDeclaration.Deps : Microsoft.FSharp.Core.FSharpFunc`2[System.IServiceProvider, ToolUp.Facts.ModelLineMonitoringDeps] { get }
+ToolUp.Facts.ModelLineMonitorsDeclaration.Monitors : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.ModelLineMonitor] { get }
 ToolUp.Facts.ModelLineRefresh (class)
 ToolUp.Facts.ModelLineRefresh.HoldoutSuffix : System.String (literal)
 ToolUp.Facts.ModelLineRefresh.LineKey : System.String (literal)
@@ -2824,6 +2945,21 @@ ToolUp.Facts.ModelLineRefreshRecord.RecordedAt : System.DateTimeOffset { get }
 ToolUp.Facts.ModelLineRefreshRecord.ScopeId : System.String { get }
 ToolUp.Facts.ModelLineRefreshRecord.Vintage : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Infra.DatasetVersionRef] { get }
 ToolUp.Facts.ModelLineRefreshRecord.VintageAddress : System.String { get }
+ToolUp.Facts.ModelLineSuspension (class)
+ToolUp.Facts.ModelLineSuspension.IsAccuracyOutsideBand : System.Boolean { get }
+ToolUp.Facts.ModelLineSuspension.IsStale : System.Boolean { get }
+ToolUp.Facts.ModelLineSuspension.Tag : System.Int32 { get }
+ToolUp.Facts.ModelLineSuspension+AccuracyOutsideBand (class)
+ToolUp.Facts.ModelLineSuspension+AccuracyOutsideBand.since : System.DateTimeOffset { get }
+ToolUp.Facts.ModelLineSuspension+Stale (class)
+ToolUp.Facts.ModelLineSuspension+Stale.lastRefreshed : Microsoft.FSharp.Core.FSharpOption`1[System.DateTimeOffset] { get }
+ToolUp.Facts.ModelLineSuspension+Tags (class)
+ToolUp.Facts.ModelLineSuspension+Tags.AccuracyOutsideBand : System.Int32 (literal)
+ToolUp.Facts.ModelLineSuspension+Tags.Stale : System.Int32 (literal)
+ToolUp.Facts.ModelLineSuspensionModule (class)
+ToolUp.Facts.ModelLineSuspensionModule.describe(ToolUp.Facts.ModelLineSuspension) : System.String
+ToolUp.Facts.ModelLineSuspensionModule.policyRef(System.String, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.ModelLineSuspension]) : System.String
+ToolUp.Facts.ModelLineSuspensionModule.warning(System.String, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.ModelLineSuspension]) : System.String
 ToolUp.Facts.NarrativeCalculations (class)
 ToolUp.Facts.NarrativeCalculations.Declarations : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.CalculationDeclaration] { get }
 ToolUp.Facts.NarrativeCalculationsModule (class)

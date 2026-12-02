@@ -44,6 +44,11 @@ open ToolUp.Platform.Compose
 // content address covers the artifact's composite key. The gate scores it
 // again through the same function, so its bytes equal the tool's.
 //
+// A line its monitoring has suspended (`ModelLineMonitoring.status`) still
+// forecasts in the conversation, every point's rendering carrying the
+// warning, and the gate refuses its reference at every surface that
+// publishes beyond the conversation, naming the reason and its date.
+//
 // A model-backed forecast states no prediction interval: the stored
 // coefficients carry no covariance, so `Predict` over them gives point
 // estimates. It states its fit's residual standard error instead (`fit
@@ -83,6 +88,11 @@ type ModelForecastDeps = {
     /// charges nothing. The gate's re-score is never charged.
     Budget: ComputeBudgetGuard option
     Now: unit -> DateTimeOffset
+    /// Where the lines' monitoring keeps its assessments and clearances
+    /// (`ModelLineMonitoring`). A suspended line's forecast is refused at a
+    /// surface that publishes beyond the conversation and stated with its
+    /// warning in it. `None`: no line is monitored, and none is suspended.
+    Monitoring: IDataObjectStore option
 }
 
 /// The model lines a deployment allows (`FactsComposeOptions.ModelForecasts`),
@@ -196,7 +206,8 @@ type ModelForecastCheck =
     /// Valid as known at its as-of; since then the line moved or an input was
     /// revised. The successor is the reference the forecast has now.
     | ModelForecastMoved of successor: string option
-    /// An input may not be disclosed at the surface.
+    /// An input may not be disclosed at the surface, or the line is
+    /// suspended from it (`ModelLineSuspension.policyRef`).
     | ModelForecastWithheld of policyRef: string
     /// Anything else, named.
     | ModelForecastRefused of ModelForecastRefusal
@@ -289,7 +300,7 @@ module ModelForecasts =
     /// The declaration a model-backed record is stated under: the line as its
     /// name and the promotion as its version, so a kept forecast's method
     /// names the line, never the composite key.
-    let private declarationOf (entry: ModelForecastLine) (promotion: int) : ForecastDeclaration = {
+    let internal declarationOf (entry: ModelForecastLine) (promotion: int) : ForecastDeclaration = {
         Name = entry.Line
         Version = promotion
         Method = ForecastMethod.ModelLine
@@ -666,11 +677,42 @@ module ModelForecasts =
                                                     }
         }
 
-    /// The tool's path: the request checked against the allowlist, charged to
-    /// the compute budget where a guard is composed, and scored at the
-    /// request's as-of, reading every input at the tool-result and the
-    /// narrative-publication surfaces.
-    let compute
+    /// Why the line `record` was scored on is suspended now; empty when it is
+    /// not, or when no monitoring is composed.
+    let suspensions (deps: ModelForecastDeps) (scopeId: string) (record: ModelForecastRecord) = async {
+        match deps.Monitoring with
+        | None -> return []
+        | Some store -> return! ModelLineMonitoring.status store scopeId record.Line record.Promotion (deps.Now())
+    }
+
+    /// `record` with the warning of `suspended` stated after every point's
+    /// rendering, so a conversation shows it beside the number; unchanged
+    /// when the line is not suspended. The address is the forecast's and does
+    /// not move.
+    let warned (suspended: ModelLineSuspension list) (record: ModelForecastRecord) : ModelForecastRecord =
+        match suspended with
+        | [] -> record
+        | _ ->
+            let warning = ModelLineSuspension.warning record.Line suspended
+
+            {
+                record with
+                    Record = {
+                        record.Record with
+                            Points =
+                                record.Record.Points
+                                |> List.map (fun p -> {
+                                    p with
+                                        Rendering = sprintf "%s; %s" p.Rendering warning
+                                })
+                    }
+            }
+
+    /// The tool's path, and why the line is suspended: the request checked
+    /// against the allowlist, charged to the compute budget where a guard is
+    /// composed, and scored at the request's as-of, reading every input at
+    /// the tool-result and the narrative-publication surfaces.
+    let private computeWith
         (models: BoundModelForecasts)
         (store: IFactStore)
         (disclosure: IFactDisclosureGate)
@@ -680,7 +722,7 @@ module ModelForecasts =
         (series: ForecastSeries)
         (after: string)
         (horizon: int)
-        : Async<Result<ModelForecastRecord, ModelForecastRefusal>> =
+        : Async<Result<ModelForecastRecord * ModelLineSuspension list, ModelForecastRefusal>> =
         async {
             let deps = models.Deps
 
@@ -752,7 +794,32 @@ module ModelForecasts =
                     | Some(guard, r), Error _ -> do! guard.Release r
                     | None, _ -> ()
 
-                    return scored
+                    match scored with
+                    | Error refusal -> return Error refusal
+                    | Ok record ->
+                        let! suspended = suspensions deps scope.ScopeId record
+                        return Ok(warned suspended record, suspended)
+        }
+
+    /// The tool's path: the request checked against the allowlist, charged to
+    /// the compute budget where a guard is composed, and scored at the
+    /// request's as-of, reading every input at the tool-result and the
+    /// narrative-publication surfaces. A suspended line's renderings carry
+    /// its warning.
+    let compute
+        (models: BoundModelForecasts)
+        (store: IFactStore)
+        (disclosure: IFactDisclosureGate)
+        (scope: ResolvedScope)
+        (principal: string)
+        (line: string)
+        (series: ForecastSeries)
+        (after: string)
+        (horizon: int)
+        : Async<Result<ModelForecastRecord, ModelForecastRefusal>> =
+        async {
+            let! computed = computeWith models store disclosure scope principal line series after horizon
+            return computed |> Result.map fst
         }
 
     /// The gate's path: score the forecast a model-backed `fcst:` reference
@@ -760,7 +827,9 @@ module ModelForecasts =
     /// and check its address. A reference whose line is no longer allowlisted
     /// is refused, and so is one whose artifact has been retired or is no
     /// longer approved; one valid as known at its as-of and moved since is
-    /// superseded.
+    /// superseded. A forecast that holds from a suspended line is withheld
+    /// at a surface that publishes beyond the conversation, naming the
+    /// suspension, and holds with its warning in the conversation.
     let rederive
         (models: BoundModelForecasts)
         (store: IFactStore)
@@ -804,7 +873,12 @@ module ModelForecasts =
                         | Error(ModelForecastRefusal.InputWithheld(_, _, policyRef)) ->
                             return ModelForecastWithheld policyRef
                         | Error refusal -> return ModelForecastRefused refusal
-                        | Ok current when holds current -> return ModelForecastHolds current
+                        | Ok current when holds current ->
+                            match! suspensions deps scope.ScopeId current with
+                            | [] -> return ModelForecastHolds current
+                            | suspended when NarrativeForecasts.requiresInterval surface ->
+                                return ModelForecastWithheld(ModelLineSuspension.policyRef line suspended)
+                            | suspended -> return ModelForecastHolds(warned suspended current)
                         | Ok current ->
                             if asOfTicks < DateTime.MinValue.Ticks || asOfTicks > DateTime.MaxValue.Ticks then
                                 return ModelForecastRefused(ModelForecastRefusal.AddressMismatch reference)
@@ -955,11 +1029,16 @@ module ModelForecasts =
                                             horizon
                                         )))))))
 
-    /// A model-backed forecast as the tool's answer states it.
-    let internal answerOf (record: ModelForecastRecord) =
+    /// A model-backed forecast as the tool's answer states it, with the
+    /// warning a suspended line's forecast is stated with.
+    let internal answerOf (record: ModelForecastRecord) (suspended: ModelLineSuspension list) =
         let r = record.Record
 
         {|
+            warning =
+                match suspended with
+                | [] -> null
+                | _ -> ModelLineSuspension.warning record.Line suspended
             reference = r.Reference
             line = record.Line
             promotion = record.Promotion
@@ -995,13 +1074,13 @@ module ModelForecasts =
             match FactTool.parseObject argsJson |> Result.bind requestOf with
             | Error message -> return FactTool.serialize {| error = message |}
             | Ok(line, series, after, horizon) ->
-                match! compute models store disclosure scope principal line series after horizon with
+                match! computeWith models store disclosure scope principal line series after horizon with
                 | Error refusal ->
                     return
                         FactTool.serialize {|
                             error = ModelForecastRefusal.describe refusal
                         |}
-                | Ok record -> return FactTool.serialize (answerOf record)
+                | Ok(record, suspended) -> return FactTool.serialize (answerOf record suspended)
         }
 
     /// The `forecast_with_model` tool, or none when the allowlist is empty
