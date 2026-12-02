@@ -74,14 +74,17 @@ type JobPrecision =
 type IdempotencyKey = { Key: string; TtlSeconds: int }
 
 /// Trigger discriminator. `CronTrigger` carries a 5-field cron string
-/// (`Minute Hour DayOfMonth Month DayOfWeek`); `OnEvent` fires when
-/// any `IEventStore` write matches the named `EventType`; `Manual`
-/// jobs only run when `IJobScheduler.TriggerOnce` is called explicitly.
+/// (`Minute Hour DayOfMonth Month DayOfWeek`) read in UTC;
+/// `ZonedCronTrigger` carries one read in an IANA time zone; `OnEvent`
+/// fires when any `IEventStore` write matches the named `EventType`;
+/// `Manual` jobs only run when `IJobScheduler.TriggerOnce` is called
+/// explicitly.
 ///
-/// `Cron`-triggered jobs carry their string verbatim — the scheduler
-/// validates it at registration via `CronExpression.tryParse` and
-/// rejects with `ScheduleError.InvalidCron` rather than failing
-/// silently at the next tick.
+/// Cron-triggered jobs carry their string verbatim — the scheduler
+/// validates it, and the zone, at registration and rejects with
+/// `ScheduleError.InvalidCron` rather than failing silently at the
+/// next tick. Build a cron trigger with `Trigger.cron`, which gives a
+/// job naming no zone exactly the `CronTrigger` it always had.
 type Trigger =
     /// Standard 5-field cron expression. Supported syntax: `*` (any),
     /// integer values, comma lists (`1,5,9`), and step values
@@ -98,6 +101,36 @@ type Trigger =
     /// an admin or another module calls `IJobScheduler.TriggerOnce`
     /// to dispatch it.
     | Manual
+    /// A 5-field cron expression, in the grammar `CronTrigger` takes,
+    /// read on the wall clock of the IANA time zone `timeZone` (for
+    /// example `Europe/London`), so `0 7 * * *` fires at 07:00 local
+    /// time on both sides of a daylight-saving change. Each local
+    /// occurrence fires once: the local times a clock change skips fire
+    /// once, at the instant the change ends, and a local time that
+    /// occurs twice fires at its first occurrence. A zone the host does
+    /// not know as an IANA zone is refused at `Schedule`.
+    | ZonedCronTrigger of expression: string * timeZone: string
+
+/// Readings and construction of a `Trigger`.
+[<RequireQualifiedAccess>]
+module Trigger =
+
+    /// The cron trigger for `expression`, read in `timeZone` when one is
+    /// named. No zone is the `CronTrigger` a job has always had, so a job
+    /// naming none registers exactly as before.
+    let cron (timeZone: string option) (expression: string) : Trigger =
+        match timeZone with
+        | None -> CronTrigger expression
+        | Some zone -> ZonedCronTrigger(expression, zone)
+
+    /// A cron trigger's expression and the zone it is read in (`None`
+    /// for UTC); `None` for an event-driven or a manual trigger.
+    let tryCron (trigger: Trigger) : (string * string option) option =
+        match trigger with
+        | CronTrigger expression -> Some(expression, None)
+        | ZonedCronTrigger(expression, zone) -> Some(expression, Some zone)
+        | OnEvent _
+        | Manual -> None
 
 /// Retry policy as data (portability rule 3). Distributed
 /// implementations read these fields and map them onto their native
@@ -169,7 +202,7 @@ type JobRunStatus =
     /// and a `SystemMessage` notification at `Warning` severity.
     | DeadLettered
 
-    // ─── Phase 319 — external hand-off states ────────────────────
+    // ─── External hand-off states ────────────────────
     //
     // **New cases are APPENDED, deliberately.** `JobRunStatus` is a
     // persisted DU (`JobRun.Status`, `JobDefinition.LastRunStatus`)
@@ -180,7 +213,7 @@ type JobRunStatus =
     // correct under BOTH representations, which is the only property
     // worth having here (GP 11).
 
-    /// Phase 319 — the handler returned `JobResult.HandedOff` and the
+    /// The handler returned `JobResult.HandedOff` and the
     /// work is now running on an external compute backend. **Not
     /// terminal, and not occupying a scheduler execution slot**: the
     /// dispatch lease was released the moment the handler returned, so
@@ -191,7 +224,7 @@ type JobRunStatus =
     /// `Cancelled`).
     | AwaitingExternal
 
-    /// Phase 319 — terminal cancellation of an externally-run attempt:
+    /// Terminal cancellation of an externally-run attempt:
     /// the backend reported `ExternalOutcome.Cancelled` (an operator
     /// action, a pre-emption, a backend-side timeout). Distinct from
     /// `DeadLettered` because a cancellation is not a failure — it
@@ -256,7 +289,7 @@ type JobDefinition = {
     /// scope, not with this user's permissions (required for
     /// cron-driven jobs that run when no user is online).
     CreatedBy: string
-    /// Computed from `Trigger`. `Some t` for `CronTrigger`,
+    /// Computed from `Trigger`. `Some t` (UTC) for a cron trigger,
     /// `None` for `OnEvent` / `Manual` (event-driven and manual
     /// jobs have no schedulable advance time).
     NextRunAt: DateTime option
@@ -301,7 +334,7 @@ type JobRun = {
     Status: JobRunStatus
     Error: string option
     DurationMs: int64 option
-    /// Phase 319 — the external-compute handle this attempt handed off
+    /// The external-compute handle this attempt handed off
     /// to, `Some` only while `Status = AwaitingExternal` and on the
     /// terminal row that reconciliation wrote for it. `None` for every
     /// ordinary in-process attempt.
@@ -315,7 +348,7 @@ type JobRun = {
     /// run. Reconciliation reads exactly this field.
     ///
     /// **Additive-field back-compat (GP 11).** A `JobRun` blob written
-    /// before Phase 319 carries no `ExternalHandle` property at all.
+    /// before external hand-off carries no `ExternalHandle` property at all.
     /// F# `None` is represented as `null`, and the converter yields
     /// `null` for an absent reference-typed field, so a legacy row
     /// deserialises to `None` — the correct value, not a broken one.
@@ -352,14 +385,14 @@ type TriggerSource =
 type JobContext = {
     JobId: JobId
     ScopeId: string
-    /// The scope the job runs under as a `ResolvedScope` (Phase 818) —
+    /// The scope the job runs under as a `ResolvedScope` —
     /// the typed form of `ScopeId`, for handlers that read or write a
     /// store through its resolver-minted overloads.
     ///
     /// A job scheduled through `IJobScheduler.Schedule(scope, …)` with a
     /// scope the platform's resolution minted runs under THAT scope: the
     /// scheduler persists a token the platform's carrier issued for the job
-    /// (Phase 935) and the platform re-mints it here on every dispatch. A job scheduled through the string
+    /// and the platform re-mints it here on every dispatch. A job scheduled through the string
     /// `Schedule(registration)` — or by a scheduler that cannot re-mint —
     /// runs under `ResolvedScope.anonymous`, never a widening. `ScopeId`
     /// is unchanged either way, so a handler that reads only the string
@@ -398,14 +431,14 @@ type JobContext = {
 /// goes straight to `DeadLettered` — reserve for shapes the handler
 /// knows can never succeed (malformed payload, missing prerequisite).
 ///
-/// Phase 319 adds `HandedOff`, the fourth outcome: "I did not do the
+/// `HandedOff` is the fourth outcome: "I did not do the
 /// work, I arranged for it to be done elsewhere, here is the receipt."
 type JobResult =
     | Success
     | TransientFailure of error: string
     | PermanentFailure of error: string
 
-    /// Phase 319 — the handler submitted the work to an external compute
+    /// The handler submitted the work to an external compute
     /// backend and is returning the `ExternalHandle` **instead of a
     /// result**. The attempt is neither a success nor a failure yet: the
     /// scheduler records the run as `AwaitingExternal`, persists the
@@ -452,7 +485,7 @@ type JobRegistration = {
     /// this verbatim into `JobDefinition.ScopeId`. The handler-side
     /// `JobApi` validates that this matches the caller's resolved
     /// scope before forwarding to `IJobScheduler`. Ignored by the typed
-    /// `IJobScheduler.Schedule(scope, registration)` overload (Phase 818),
+    /// `IJobScheduler.Schedule(scope, registration)` overload,
     /// which registers the job under `scope.ScopeId`.
     ScopeId: string
     Handler: string
@@ -477,10 +510,11 @@ type JobRegistration = {
 /// differently — invalid cron is recoverable client-side, storage
 /// failure needs operator escalation.
 type ScheduleError =
-    /// `Trigger.CronTrigger` carried an expression that did not
-    /// parse against the supported subset (`*`, integers, commas,
-    /// `*/N`). The string is round-tripped so the admin UI can
-    /// highlight the offending part.
+    /// A cron trigger carried an expression that did not parse
+    /// against the supported subset (`*`, integers, commas, `*/N`), or
+    /// named a time zone this host does not know as an IANA zone; the
+    /// reason says which. The string is round-tripped so the admin UI
+    /// can highlight the offending part.
     | InvalidCron of expression: string * reason: string
     /// `JobDefinition.Handler` is not registered with this scheduler.
     /// The scheduler maintains the registered-handler set at
@@ -496,7 +530,7 @@ type ScheduleError =
     /// Wraps the inner message verbatim for diagnostics.
     | StorageFailure of string
 
-// ─── Phase 321 — long-running job progress checkpoints ───────────────
+// ─── Long-running job progress checkpoints ───────────────
 //
 // The scheduler surfaces terminal outcomes and nothing between them, so a
 // multi-hour run is an opaque `Running` until it finishes and an operator
@@ -722,13 +756,13 @@ module JobProgress =
     let NotificationKey = "_platform.jobs.progress"
 
     /// `IEventStore` event type for a durable checkpoint, written under
-    /// `SourceModule = "_platform.jobs"` alongside the five Phase 9b
+    /// `SourceModule = "_platform.jobs"` alongside the five
     /// lifecycle events. Payload shape is `JobProgressPayload`.
     [<Literal>]
     let EventType = "JobProgressCheckpoint"
 
     /// `IEventStore.SourceModule` durable checkpoints are written under —
-    /// the same `_platform.jobs` the five Phase 9b lifecycle events use, so
+    /// the same `_platform.jobs` the five lifecycle events use, so
     /// one `ReadBySource` returns a run's whole story in order.
     ///
     /// **Duplicated from `JobScheduler.JobsSourceModule` rather than

@@ -749,6 +749,7 @@ ToolUp.Platform.Infra.DataSourceDelivery.Upload : ToolUp.Platform.Infra.DataSour
 ToolUp.Platform.Infra.DataSourceDelivery+ScheduledPull (class)
 ToolUp.Platform.Infra.DataSourceDelivery+ScheduledPull.cadence : System.String { get }
 ToolUp.Platform.Infra.DataSourceDelivery+ScheduledPull.principal : System.String { get }
+ToolUp.Platform.Infra.DataSourceDelivery+ScheduledPull.timeZone : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
 ToolUp.Platform.Infra.DataSourceDelivery+Tags (class)
 ToolUp.Platform.Infra.DataSourceDelivery+Tags.ScheduledPull : System.Int32 (literal)
 ToolUp.Platform.Infra.DataSourceDelivery+Tags.Upload : System.Int32 (literal)

@@ -14,9 +14,9 @@ open ToolUp.Platform.Config
 open ToolUp.Platform.Jobs
 open ToolUp.Platform.Compose
 
-// ─── Phase 534 — scheduled report subscriptions ──────────────────────
+// ─── Scheduled report subscriptions ──────────────────────────────────
 //
-// The four behaviours the phase's acceptance criteria name — cron
+// The four behaviours a subscription promises — cron
 // round-trip, render + deliver, retry on failure, scope isolation —
 // plus the compose diagnostic and the producer registry's refusals.
 //
@@ -115,6 +115,7 @@ let private newSubscription: NewReportSubscription = {
     Format = Markdown
     Enabled = true
     Digest = None
+    TimeZone = None
 }
 
 /// The subscription to `producerKey`, which takes no parameters.
@@ -129,7 +130,7 @@ let private retryPolicy = {
         MaxAttempts = 3
 }
 
-/// Phase 971 — `Delete` answers `Error` for every subscription blob while
+/// `Delete` answers `Error` for every subscription blob while
 /// `refusing` is set; every other operation passes through to `inner`.
 type private SubscriptionDeleteRefusingBlobStorage(inner: BlobStorage.IBlobStorage, refusing: bool ref) =
     interface BlobStorage.IBlobStorage with
@@ -203,6 +204,7 @@ type private World
     member _.Audit = audit
     member _.Sink = sink
     member _.Artefacts = artefacts
+    member _.Blobs = blobs
 
     member _.JobDeps: ReportSubscriptionJobDeps = {
         Subscriptions = subscriptions
@@ -546,6 +548,169 @@ let tests =
                      |> Option.map _.SubscriptionId)
                     (Some created.Id)
                     "and a payload the handler can decode back to the subscription id"
+            }
+
+            test "a subscription naming a time zone registers a cron job read in that zone" {
+                let world = World()
+
+                let created =
+                    (world.Api scopeA).CreateSubscription {
+                        newSubscription with
+                            TimeZone = Some "Europe/London"
+                    }
+                    |> run
+                    |> expectOk
+
+                Expect.equal created.TimeZone (Some "Europe/London") "the zone is stored"
+
+                let read = world.Subscriptions.Get(scopeA, created.Id) |> run |> Option.get
+                Expect.equal read created "and read back with the record"
+
+                let job =
+                    world.Scheduler.JobFor created.Id
+                    |> Option.defaultWith (fun () -> failtest "no job was registered for the subscription")
+
+                Expect.equal
+                    job.Trigger
+                    (ZonedCronTrigger("0 6 * * 1", "Europe/London"))
+                    "the job reads the schedule on London's wall clock"
+
+                // Mondays either side of both 2026 UK clock changes: 06:00 local
+                // is 06:00 UTC in winter and 05:00 UTC in summer.
+                let after (y: int) (mo: int) (d: int) =
+                    SchedulerPolicy.computeNextRunAt job.Trigger (DateTime(y, mo, d, 12, 0, 0, DateTimeKind.Utc))
+
+                let at (y: int) (mo: int) (d: int) (h: int) =
+                    Some(DateTime(y, mo, d, h, 0, 0, DateTimeKind.Utc))
+
+                Expect.equal (after 2026 3 17) (at 2026 3 23 6) "06:00 GMT on the Monday before the clocks go forward"
+                Expect.equal (after 2026 3 24) (at 2026 3 30 5) "06:00 BST on the Monday after"
+                Expect.equal (after 2026 10 13) (at 2026 10 19 5) "06:00 BST on the Monday before the clocks go back"
+                Expect.equal (after 2026 10 20) (at 2026 10 26 6) "06:00 GMT on the Monday after"
+            }
+
+            test "a subscription naming no zone registers the job it always did" {
+                let world = World()
+
+                let created =
+                    (world.Api scopeA).CreateSubscription newSubscription |> run |> expectOk
+
+                let job = world.Scheduler.JobFor created.Id |> Option.get
+                Expect.isNone created.TimeZone "no zone is stored"
+                Expect.equal job.Trigger (CronTrigger "0 6 * * 1") "a UTC cron trigger"
+
+                Expect.equal
+                    (job.Idempotency |> Option.map _.Key)
+                    (Some $"report-subscription-{created.Id}@0 6 * * 1")
+                    "under the key it always had"
+            }
+
+            test "a blank zone is no zone" {
+                let world = World()
+
+                let created =
+                    (world.Api scopeA).CreateSubscription {
+                        newSubscription with
+                            TimeZone = Some "  "
+                    }
+                    |> run
+                    |> expectOk
+
+                Expect.isNone created.TimeZone "a form's untouched field is UTC"
+            }
+
+            test "an unknown time zone is refused at create and at update, and nothing is scheduled for it" {
+                let world = World()
+                let api = world.Api scopeA
+
+                let unknown = {
+                    newSubscription with
+                        TimeZone = Some "Mars/Olympus_Mons"
+                }
+
+                match api.CreateSubscription unknown |> run |> expectError with
+                | UnknownTimeZone(zone, reason) ->
+                    Expect.equal zone "Mars/Olympus_Mons" "the refusal names the zone"
+
+                    Expect.stringContains
+                        (SubscriptionError.toMessage (UnknownTimeZone(zone, reason)))
+                        zone
+                        "so does its message"
+                | other -> failtestf "expected UnknownTimeZone, got %A" other
+
+                Expect.isEmpty (world.Subscriptions.List scopeA |> run) "nothing was persisted"
+                Expect.isEmpty world.Scheduler.Jobs "and nothing was scheduled"
+
+                let created = api.CreateSubscription newSubscription |> run |> expectOk
+
+                match api.UpdateSubscription(created.Id, unknown) |> run |> expectError with
+                | UnknownTimeZone("Mars/Olympus_Mons", _) -> ()
+                | other -> failtestf "expected UnknownTimeZone at update, got %A" other
+
+                Expect.equal
+                    (world.Scheduler.JobFor created.Id |> Option.map _.Trigger)
+                    (Some(CronTrigger "0 6 * * 1"))
+                    "the job keeps the schedule it had"
+            }
+
+            test "changing only the zone moves the job, as a changed cadence does" {
+                let world = World()
+                let api = world.Api scopeA
+                let created = api.CreateSubscription newSubscription |> run |> expectOk
+
+                let zoned =
+                    api.UpdateSubscription(
+                        created.Id,
+                        {
+                            newSubscription with
+                                TimeZone = Some "Europe/London"
+                        }
+                    )
+                    |> run
+                    |> expectOk
+
+                Expect.equal zoned.TimeZone (Some "Europe/London") "the zone is stored"
+                Expect.equal (List.length world.Scheduler.Jobs) 1 "the old job was cancelled, not left beside it"
+
+                Expect.equal
+                    (world.Scheduler.JobFor created.Id |> Option.map _.Trigger)
+                    (Some(ZonedCronTrigger("0 6 * * 1", "Europe/London")))
+                    "and the one job reads the schedule in the zone"
+
+                api.UpdateSubscription(created.Id, newSubscription) |> run |> expectOk |> ignore
+
+                Expect.equal
+                    (world.Scheduler.JobFor created.Id |> Option.map _.Trigger)
+                    (Some(CronTrigger "0 6 * * 1"))
+                    "and clearing the zone moves it back to UTC"
+            }
+
+            test "a subscription stored before zones existed reads back with no zone" {
+                let world = World()
+                let api = world.Api scopeA
+                let created = api.CreateSubscription newSubscription |> run |> expectOk
+                let blob = $"{ReportSubscription.StorePrefix}/{scopeA}/{created.Id}.json"
+
+                // Rewrite the stored record as a version without the member wrote it.
+                let stored =
+                    world.Blobs.Download(ScopeKey.PlatformContainer, blob)
+                    |> run
+                    |> Result.defaultWith failwith
+                    |> Encoding.UTF8.GetString
+
+                let before =
+                    let document = System.Text.Json.Nodes.JsonNode.Parse(stored).AsObject()
+                    Expect.isTrue (document.Remove "TimeZone") "the record carries the member today"
+                    document.ToJsonString()
+
+                world.Blobs.Upload(ScopeKey.PlatformContainer, blob, Encoding.UTF8.GetBytes before)
+                |> run
+                |> Result.defaultWith failwith
+                |> ignore
+
+                let read = world.Subscriptions.Get(scopeA, created.Id) |> run |> Option.get
+                Expect.isNone read.TimeZone "an absent zone is UTC"
+                Expect.equal read created "and the record is otherwise the one written"
             }
 
             test "re-saving a subscription updates its job rather than accumulating one per save" {
@@ -1167,6 +1332,7 @@ let tests =
                     CreatedBy = "attacker"
                     CreatedAt = DateTimeOffset.UtcNow
                     Digest = None
+                    TimeZone = None
                 }
 
                 let saved = world.Subscriptions.Save(scopeA, forged) |> run |> expectOk
@@ -1637,7 +1803,7 @@ let tests =
         ]
     ]
 
-// ─── Phase 971 — a refused subscription delete is reported ───────────
+// ─── A refused subscription delete is reported ───────────────────────
 //
 // `IBlobStorage.Delete` answers `Ok` on a missing blob, so an `Error` is a
 // refusal: the subscription record is still there and keeps being listed

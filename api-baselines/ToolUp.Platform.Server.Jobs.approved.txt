@@ -71,7 +71,11 @@ ToolUp.Platform.Jobs.ComparisonRequest.ScopeId : System.String { get }
 ToolUp.Platform.Jobs.CronExpression (class)
 ToolUp.Platform.Jobs.CronExpression.isDue(ToolUp.Platform.Jobs.CronExpression+CronExpression, System.DateTime) : System.Boolean
 ToolUp.Platform.Jobs.CronExpression.nextRunAfter(ToolUp.Platform.Jobs.CronExpression+CronExpression, System.DateTime) : Microsoft.FSharp.Core.FSharpOption`1[System.DateTime]
+ToolUp.Platform.Jobs.CronExpression.nextRunAfterIn(System.TimeZoneInfo, ToolUp.Platform.Jobs.CronExpression+CronExpression, System.DateTime) : Microsoft.FSharp.Core.FSharpOption`1[System.DateTime]
+ToolUp.Platform.Jobs.CronExpression.tryFindZone(System.String) : Microsoft.FSharp.Core.FSharpOption`1[System.TimeZoneInfo]
 ToolUp.Platform.Jobs.CronExpression.tryParse(System.String) : Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Platform.Jobs.CronExpression+CronExpression, System.String]
+ToolUp.Platform.Jobs.CronExpression.tryParseIn(System.String, Microsoft.FSharp.Core.FSharpOption`1[System.String]) : Microsoft.FSharp.Core.FSharpResult`2[System.Tuple`2[ToolUp.Platform.Jobs.CronExpression+CronExpression, Microsoft.FSharp.Core.FSharpOption`1[System.TimeZoneInfo]], System.String]
+ToolUp.Platform.Jobs.CronExpression.tryScheduleZone(System.String) : Microsoft.FSharp.Core.FSharpResult`2[System.TimeZoneInfo, System.String]
 ToolUp.Platform.Jobs.CronExpression+CronExpression (class)
 ToolUp.Platform.Jobs.CronExpression+CronExpression..ctor(Microsoft.FSharp.Collections.FSharpSet`1[System.Int32], Microsoft.FSharp.Collections.FSharpSet`1[System.Int32], Microsoft.FSharp.Collections.FSharpSet`1[System.Int32], Microsoft.FSharp.Collections.FSharpSet`1[System.Int32], Microsoft.FSharp.Collections.FSharpSet`1[System.Int32])
 ToolUp.Platform.Jobs.CronExpression+CronExpression.DaysOfMonth : Microsoft.FSharp.Collections.FSharpSet`1[System.Int32] { get }
@@ -1309,7 +1313,6 @@ ToolUp.Platform.Jobs.ProviderStatusProbeJobHandler+ProviderStatusProbePayloadMod
 ToolUp.Platform.Jobs.ProviderStatusProbeJobHandler+ProviderStatusProbePayloadModule.tryDeserialize(System.String) : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Jobs.ProviderStatusProbeJobHandler+ProviderStatusProbePayload]
 ToolUp.Platform.Jobs.QuietHoursClock (class)
 ToolUp.Platform.Jobs.QuietHoursClock.deferralFor(Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Core.FSharpOption`1[System.TimeZoneInfo]], System.DateTime, ToolUp.Platform.QuietHours) : Microsoft.FSharp.Core.FSharpOption`1[System.DateTime]
-ToolUp.Platform.Jobs.QuietHoursClock.systemZone(System.String) : Microsoft.FSharp.Core.FSharpOption`1[System.TimeZoneInfo]
 ToolUp.Platform.Jobs.ReevaluationSweepRequest (class)
 ToolUp.Platform.Jobs.ReevaluationSweepRequest..ctor(System.String, System.String)
 ToolUp.Platform.Jobs.ReevaluationSweepRequest.EvaluatedBy : System.String { get }
@@ -1430,6 +1433,7 @@ ToolUp.Platform.Jobs.SchedulerPolicy (class)
 ToolUp.Platform.Jobs.SchedulerPolicy.computeNextRunAt(ToolUp.Platform.Trigger, System.DateTime) : Microsoft.FSharp.Core.FSharpOption`1[System.DateTime]
 ToolUp.Platform.Jobs.SchedulerPolicy.definitionFor(System.Guid, ToolUp.Platform.JobRegistration, System.DateTime) : ToolUp.Platform.JobDefinition
 ToolUp.Platform.Jobs.SchedulerPolicy.eventTriggered(ToolUp.Platform.Jobs.IJobStore, System.String, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.JobDefinition]]
+ToolUp.Platform.Jobs.SchedulerPolicy.firesAt(ToolUp.Platform.Trigger, System.DateTime) : System.Boolean
 ToolUp.Platform.Jobs.SchedulerPolicy.persistNew(ToolUp.Platform.Jobs.IJobStore, Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Platform.JobDefinition, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.Unit]], System.Guid, ToolUp.Platform.JobRegistration) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Platform.Jobs.ScheduleOutcome, ToolUp.Platform.ScheduleError]]
 ToolUp.Platform.Jobs.SchedulerPolicy.scheduleValidated(ToolUp.Platform.Jobs.IJobStore, Microsoft.FSharp.Core.FSharpFunc`2[System.String, System.Boolean], Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Platform.JobDefinition, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.Unit]], Microsoft.FSharp.Core.FSharpFunc`2[System.Guid, Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.String], System.String]], ToolUp.Platform.JobRegistration) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Platform.Jobs.ScheduleOutcome, ToolUp.Platform.ScheduleError]]
 ToolUp.Platform.Jobs.SchedulerPolicy.setStatus(ToolUp.Platform.Jobs.IJobStore, System.String, System.Guid, ToolUp.Platform.JobStatus) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.Unit, ToolUp.Platform.Jobs.JobStoreError]]

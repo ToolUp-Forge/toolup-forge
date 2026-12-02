@@ -1,6 +1,6 @@
 # forge composition profile
 
-This folder publishes **forge's composition profile**, `server-app-host` 7.15: the vocabulary a composition carries when
+This folder publishes **forge's composition profile**, `server-app-host` 7.16: the vocabulary a composition carries when
 forge is the evaluator it reduces to. It is a profile of the
 [App-composition wire specification](https://github.com/Fuaran-Build/fuaran-app-composition-specification), format
 version 1, which registers it in its §8.5 and names this folder as its home. forge is the evaluator Fuaran app
@@ -43,6 +43,8 @@ grounded narrative read declared knowledge collections and cite a passage to say
 7.14 states that a host offers each stored page's seed once at start, and keeps a stored seed that differs.
 7.15 lets a composition turn on the answer gate, which checks each figure its assistant states against the facts the
 turn read, in one of the modes `off`, `annotate` and `strict`.
+7.16 lets a subscription's schedule, a pull's cadence and a narrative's cadence each name the IANA time zone whose
+wall clock it is read on, and refuses a zone the time-zone database does not name.
 
 ## Licence
 

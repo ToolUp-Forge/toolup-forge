@@ -17,7 +17,7 @@ Modules can register recurring (cron-triggered), event-driven, or on-demand back
 
 Five files form the SDK layer:
 
-- `Shared/JobTypes.fs` — `JobId` (Guid, GP-12 Rule 1), `JobPrecision` (`Second | Minute`, Rule 6), `IdempotencyKey`, `Trigger` (`CronTrigger | OnEvent | Manual`), `JobRetryPolicy` (data, no callbacks — Rule 3), `JobDefinition`, `JobRun`, `JobStatus`, `JobRunStatus`, `TriggerSource`, `JobContext`, `JobResult`, `ScheduleError`, `JobRegistration`.
+- `Shared/JobTypes.fs` — `JobId` (Guid, GP-12 Rule 1), `JobPrecision` (`Second | Minute`, Rule 6), `IdempotencyKey`, `Trigger` (`CronTrigger | OnEvent | Manual | ZonedCronTrigger`, and the `Trigger.cron` / `Trigger.tryCron` pair over the two cron cases), `JobRetryPolicy` (data, no callbacks — Rule 3), `JobDefinition`, `JobRun`, `JobStatus`, `JobRunStatus`, `TriggerSource`, `JobContext`, `JobResult`, `ScheduleError`, `JobRegistration`.
 - `Server/IJobStore.fs` — persistence contract. Async at every method (Rule 2), scoped strictly per `ScopeId` for team isolation (GP 4). `Save / Get / ListJobs / Update / FindByIdempotencyKey / RecordRun / GetRecentRuns / DueJobs / ListScopesWithJobs`.
 - `Server/IJobHandler.fs` — single `Execute: JobContext -> Async<JobResult>`. Stateless between invocations (Rule 4) — handlers receive every piece of state via `JobContext + Payload`.
 - `Server/IJobScheduler.fs` — orchestrator. `RegisterHandler / Schedule / Cancel / Disable / Enable / Get / ListJobs / GetRecentRuns / TriggerOnce / NotifyEventWritten`.
@@ -71,7 +71,7 @@ Run-blob names start with the ISO-ordered timestamp prefix so `GetRecentRuns(_, 
 
 ### Cron parser
 
-`Server/CronExpression.fs` is a pure-F# 5-field parser (`Minute Hour DayOfMonth Month DayOfWeek`). Supported syntax: `*`, single integers, comma lists (`1,5,9`), step values (`*/N`). Ranges (`n-m`) and named months / days are deferred — flagged in `Trigger.CronTrigger`'s doc comment for module authors. Validation is at `Schedule` time — invalid expressions return `ScheduleError.InvalidCron(expr, reason)` rather than failing silently at the next tick.
+`Server/CronExpression.fs` is a pure-F# 5-field parser (`Minute Hour DayOfMonth Month DayOfWeek`). Supported syntax: `*`, single integers, comma lists (`1,5,9`), step values (`*/N`). Ranges (`n-m`) and named months / days are deferred — flagged in `Trigger.CronTrigger`'s doc comment for module authors. Validation is at `Schedule` time — invalid expressions return `ScheduleError.InvalidCron(expr, reason)` rather than failing silently at the next tick. A `ZonedCronTrigger` is read on its IANA zone's wall clock (`nextRunAfterIn`): a local time a clock change skips fires once, when the change ends, and one it repeats fires once, at its first occurrence. A zone the host does not know as an IANA zone is the same `InvalidCron`, its reason naming the zone (`tryScheduleZone`).
 
 `isDue` does the per-tick check; `nextRunAfter` walks minute-by-minute up to one year ahead (defensive cap so impossible expressions like `0 0 31 2 *` return `None` instead of looping forever).
 

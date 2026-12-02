@@ -5,7 +5,7 @@ open ToolUp.Platform
 // ─── IDataSourceConfigStore ──────────────────────────────────────
 //
 // Persistence interface for `DataSourceConfig` records. Mirrors the
-// shape of `IConfigStore` (Phase 5a) but specialised for data-source
+// shape of `IConfigStore` but specialised for data-source
 // configs because (a) the read path is hit on every ingestion call
 // (perf-sensitive) and (b) the wire shape is a typed record, not the
 // generic `Map<string,string>` `IConfigStore` carries.
@@ -31,7 +31,7 @@ type IDataSourceConfigStore =
     /// a no-op. Does NOT cascade-delete `IngestionRun` history;
     /// runs remain for audit.
     abstract Delete: scopeId: string * sourceId: DataSourceId -> Async<unit>
-// ─── Phase 1015 — how a declared source's data arrives ───────────
+// ─── How a declared source's data arrives ────────────────────────
 //
 // A data source a request saves arrives by upload: someone signed in
 // triggers each refresh, under the scope that request resolved. A
@@ -39,16 +39,16 @@ type IDataSourceConfigStore =
 // how its data arrives — pulled on a cadence, or ingested as it lands at a
 // watched location — and the principal that delivery runs as. A principal,
 // never a scope: at startup the deployment's own scope resolver resolves it
-// (`DeclaredPrincipalResolver`, Phase 1005), and the delivery's jobs are
+// (`DeclaredPrincipalResolver`), and the delivery's jobs are
 // scheduled under that resolution through the typed `Schedule` and the
-// platform's scope carrier (Phase 935). No string becomes a scope (797).
+// platform's scope carrier. No string becomes a scope.
 //
 // The declaration is compose-time only. `DataSourceConfig` itself carries
 // no delivery: a request saving a config cannot name a principal to run
 // as, and the declared source's config is seeded at its principal's scope
 // through this store like any other.
 
-/// How a declared data source's data arrives (Phase 1015).
+/// How a declared data source's data arrives.
 [<RequireQualifiedAccess>]
 type DataSourceDelivery =
     /// Someone uploads it, or a request triggers each refresh — today's
@@ -58,7 +58,9 @@ type DataSourceDelivery =
     /// The scheduler pulls every table in the source's `Tables` on `cadence`
     /// (5-field cron), as the principal named `principal`. Each run commits
     /// through the ordinary ingestion path under the principal's scope.
-    | ScheduledPull of cadence: string * principal: string
+    /// `timeZone` is the IANA time zone `cadence` is read in (`None`: UTC),
+    /// so a 06:00 pull stays 06:00 on that wall clock across daylight saving.
+    | ScheduledPull of cadence: string * principal: string * timeZone: string option
     /// Each new object at `location` — a blob prefix in the principal's own
     /// scope container — is ingested once, as the principal named
     /// `principal`. File connectors only.
@@ -72,7 +74,7 @@ module DataSourceDelivery =
     let principal (delivery: DataSourceDelivery) : string option =
         match delivery with
         | DataSourceDelivery.Upload -> None
-        | DataSourceDelivery.ScheduledPull(_, principal)
+        | DataSourceDelivery.ScheduledPull(_, principal, _)
         | DataSourceDelivery.Watched(_, principal) -> Some principal
 
     /// The delivery's name as it appears on its jobs and in refusals.
@@ -83,7 +85,7 @@ module DataSourceDelivery =
         | DataSourceDelivery.Watched _ -> "watched"
 
 /// A data source a deployment declares in its composition, with how its
-/// data arrives (Phase 1015).
+/// data arrives.
 type DeclaredDataSource = {
     /// The source. Its `Id` is the declaration's stable identity: a
     /// re-deploy with the same id updates the config it seeded.
@@ -93,7 +95,7 @@ type DeclaredDataSource = {
 }
 
 /// A deployment's declared data sources and the principals their
-/// deliveries run as (Phase 1015).
+/// deliveries run as.
 type DeclaredDataSources = {
     /// The principals a delivery may run as.
     Principals: DeclaredPrincipal list
@@ -102,7 +104,7 @@ type DeclaredDataSources = {
 }
 
 /// Where declared sources were seeded, and which watched objects have been
-/// ingested (Phase 1015). The blob-backed default is
+/// ingested. The blob-backed default is
 /// `DataSourceConfigStore.declaredDeliveryLedger`.
 type IDeclaredDeliveryLedger =
     /// The declared sources seeded, as (source id, scope id) pairs. Empty

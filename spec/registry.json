@@ -2,7 +2,7 @@
   "specification": "app-composition-wire",
   "coreVersion": 1,
   "profile": "server-app-host",
-  "profileVersion": "7.15",
+  "profileVersion": "7.16",
   "note": "The machine-readable rendering of composition-profile.md sections P2, P3 and P8. Normative; the composition-profile surface check in this repository compares the two renderings and fails when they disagree. Counts appear nowhere: this file is the enumeration.",
   "tokens": {
     "appRoot.base": {
@@ -274,6 +274,7 @@
         { "name": "address", "type": "string", "presence": "optional; absent when the narrative is published under no address" },
         { "name": "pageCapture", "type": "string", "presence": "optional; carried only beside page and address" },
         { "name": "cadence", "type": "string", "presence": "optional" },
+        { "name": "timeZone", "type": "string", "presence": "optional; carried only beside cadence; absent when the cadence is read in UTC" },
         { "name": "runsAs", "type": "string", "presence": "optional" },
         { "name": "triggers", "type": "array of trigger objects", "presence": "optional; absent when no tolerance enqueues the run, never empty" },
         { "name": "knowledgeReads", "type": "array of string", "presence": "optional; absent when the narrative reads no knowledge, never empty" }
@@ -303,6 +304,7 @@
         { "name": "module", "type": "string", "presence": "optional" },
         { "name": "principal", "type": "string", "presence": "optional" },
         { "name": "cadence", "type": "string", "presence": "optional" },
+        { "name": "timeZone", "type": "string", "presence": "optional; carried only by a scheduledPull; absent when the cadence is read in UTC" },
         { "name": "location", "type": "string", "presence": "optional" },
         { "name": "tables", "type": "array of string", "presence": "optional; non-empty when present" }
       ],
@@ -350,6 +352,7 @@
         { "name": "template", "type": "string", "presence": "required" },
         { "name": "parameters", "type": "array of parameter objects", "presence": "optional; non-empty when present" },
         { "name": "schedule", "type": "string", "presence": "required" },
+        { "name": "timeZone", "type": "string", "presence": "optional; absent when the schedule is read in UTC" },
         { "name": "principal", "type": "string", "presence": "required" },
         { "name": "recipients", "type": "array of string", "presence": "required; may be empty" },
         { "name": "format", "type": "profile token", "presence": "required" },
@@ -583,6 +586,7 @@
     "narrative-knowledge-undeclared",
     "narrative-knowledge-forbidden",
     "answer-gate-without-ai",
-    "answer-gate-without-tier"
+    "answer-gate-without-tier",
+    "schedule-zone-unknown"
   ]
 }

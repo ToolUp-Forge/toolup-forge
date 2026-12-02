@@ -3,13 +3,13 @@
 
 module ToolUp.Platform.Tests.InProcess.ReportSubscriptionScopeTests
 
-// ─── Phase 990.A / 990.B — a report subscription runs under the scope that created it ─
+// ─── A report subscription runs under the scope that created it ─────
 //
 // A subscription's job is scheduled when the subscription is saved and runs
-// later, with no request in sight. Phase 985's grounded producer reads Facts
+// later, with no request in sight. The grounded producer reads Facts
 // through the request-path fact tools, which take only a scope the platform
-// resolved (Phase 797), so a job that runs under the anonymous scope can
-// produce nothing grounded. Phase 935's carrier lets a typed `Schedule` carry
+// resolved, so a job that runs under the anonymous scope can
+// produce nothing grounded. The scope carrier lets a typed `Schedule` carry
 // a resolved scope into the run; this pack proves the subscription API uses
 // it, on the SHIPPED in-process scheduler (the carrier really seals and
 // redeems — no double stands in for it):
@@ -194,7 +194,7 @@ type private World(producers: ReportProducerRegistry) =
     member _.Sink = sink
     member _.Audits = List.ofSeq audits
 
-    /// Phase 1005 — what seeding standing subscriptions needs, over this
+    /// What seeding standing subscriptions needs, over this
     /// world's substrate and the deployment's blob-backed ledger.
     member _.StandingDeps: ReportingCompose.StandingSubscriptionDeps = {
         Api = apiDeps
@@ -210,7 +210,7 @@ type private World(producers: ReportProducerRegistry) =
     member _.ApiWithoutScope(scopeId: string) =
         ReportSubscriptionApiHandler.create apiDeps "operator" scopeId
 
-    /// Phase 991 — the API factory the default composition hands out,
+    /// The API factory the default composition hands out,
     /// `ReportingCompose.withReportSubscriptions`, for a request resolved to
     /// `scope` managing `scopeId`. Nothing here opts in to carrying a scope.
     member _.ApiComposed (scope: ResolvedScope) (scopeId: string) =
@@ -234,6 +234,7 @@ let private subscriptionTo (producerKey: string) : NewReportSubscription = {
     Format = Markdown
     Enabled = true
     Digest = None
+    TimeZone = None
 }
 
 /// Create a subscription through `api`, fire it now, and wait for its run
@@ -813,7 +814,7 @@ let groundedReportTests =
         }
     ]
 
-// ── Phase 991 — scoped by default, and an existing job re-stamped ──
+// ── Scoped by default, and an existing job re-stamped ──
 //
 // 990 made a subscription carry its creator's scope only when the
 // composition root chose `createUnder`; the default composition still handed
@@ -994,7 +995,7 @@ let groundedRestampTests =
         }
     ]
 
-// ── Phase 991.B — the re-issue verb, bound to its contract pack ────
+// ── The re-issue verb, bound to its contract pack ────
 //
 // `IJobScopeReissueContract` holds what any re-issuing scheduler must do
 // (re-stamp in place for the job's own shard; refuse a cross-shard or
@@ -1108,7 +1109,7 @@ let reissueTests =
         }
     ]
 
-// ── Phase 1005 — a standing subscription runs under its declared principal ──
+// ── A standing subscription runs under its declared principal ──
 //
 // A deployment declares the subscription in its composition and names the
 // principal it runs as; at startup the deployment's own scope resolver (the
@@ -1190,6 +1191,7 @@ let private standingTo (key: string) (producerKey: string) (principal: string) :
     RecipientUserIds = [ "alice" ]
     Format = Markdown
     Digest = None
+    TimeZone = None
 }
 
 let private seed
@@ -1541,6 +1543,74 @@ let standingSubscriptionTests =
             | other -> failtestf "expected both refusals at once, got %A" other
         }
 
+        test "a standing subscription's zone is its job's, and a changed zone moves the job as a changed cadence does" {
+            let world = worldWith (probe (ConcurrentQueue()))
+            let teamStore, resolver = teamResolution ()
+            let principal = principalNamed "trading"
+            let team = memberOfNewTeam teamStore principal.UserId.Value
+            let id = StandingReportSubscription.subscriptionId "monday-brief"
+            let declared = standingTo "monday-brief" "test.scope-probe" "trading"
+
+            let deployWith subscriptions =
+                seeded world resolver {
+                    Principals = [ principal ]
+                    Subscriptions = subscriptions
+                }
+                |> ignore
+
+            deployWith [ declared ]
+
+            match liveJobsFor world.Scheduler team id with
+            | [ job ] -> Expect.equal job.Trigger (CronTrigger "0 6 * * 1") "no zone: a UTC cron job, as before"
+            | jobs -> failtestf "expected one live job, got %A" jobs
+
+            deployWith [
+                {
+                    declared with
+                        TimeZone = Some "Europe/London"
+                }
+            ]
+
+            match world.Subscriptions.Get(team, id) |> Async.RunSynchronously with
+            | Some row -> Expect.equal row.TimeZone (Some "Europe/London") "the zone is stored"
+            | None -> failtest "the standing row disappeared"
+
+            match liveJobsFor world.Scheduler team id with
+            | [ job ] ->
+                Expect.equal
+                    job.Trigger
+                    (ZonedCronTrigger("0 6 * * 1", "Europe/London"))
+                    "its one live job reads the schedule in the zone"
+            | jobs -> failtestf "expected one live job, got %A" jobs
+        }
+
+        test "a standing subscription naming an unknown zone refuses startup, naming it" {
+            let world = worldWith (probe (ConcurrentQueue()))
+            let teamStore, resolver = teamResolution ()
+            let principal = principalNamed "trading"
+            memberOfNewTeam teamStore principal.UserId.Value |> ignore
+
+            let refusals =
+                startRefusals world (providerWith (Some resolver)) {
+                    Principals = [ principal ]
+                    Subscriptions = [
+                        {
+                            standingTo "mars-brief" "test.scope-probe" "trading" with
+                                TimeZone = Some "Mars/Olympus_Mons"
+                        }
+                    ]
+                }
+
+            match refusals with
+            | [ ReportingCompose.InvalidStandingSubscription("mars-brief", UnknownTimeZone("Mars/Olympus_Mons", _)) as refusal ] ->
+                Expect.stringContains
+                    (ReportingCompose.StandingSubscriptionRefusal.describe refusal)
+                    "Mars/Olympus_Mons"
+                    "the start failure names the zone"
+            | other -> failtestf "expected the unknown zone to refuse startup, got %A" other
+
+            Expect.isEmpty (ledgerOf world) "and nothing was seeded"
+        }
         test "a digest naming a section its producer's narrative does not declare refuses startup" {
             let world = worldWith (probe (ConcurrentQueue()))
             let teamStore, resolver = teamResolution ()
@@ -1635,7 +1705,7 @@ let standingSubscriptionTests =
         }
     ]
 
-// ── Phase 1181 — a producer's warning reaches the subscription's run row ─
+// ── A producer's warning reaches the subscription's run row ─
 
 /// The subscription job's first completed run row and its definition once
 /// the scheduler has written both. Bounded, so a run never recorded fails.

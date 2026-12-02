@@ -86,7 +86,7 @@ module QuartzMapping =
     let triggerKey (scopeId: string) (jobId: JobId) =
         TriggerKey(jobId.ToString("N"), group scopeId)
 
-    /// Read a forge `CronTrigger` expression as a Quartz schedule.
+    /// Read a forge cron trigger's expression as a Quartz schedule.
     ///
     /// Forge's `Trigger.CronTrigger` is a five-field crontab expression
     /// (`Minute Hour DayOfMonth Month DayOfWeek`), which Quartz reads
@@ -97,12 +97,22 @@ module QuartzMapping =
     /// immediately, which is what minute-precision cron means and what
     /// keeps a restart from replaying a backlog.
     ///
+    /// The expression is read on a zone's wall clock (`InTimeZone`): UTC
+    /// when the trigger names none, as forge's own parser reads it, never
+    /// the host's local zone, which is Quartz's default. A zoned trigger's
+    /// is read in its zone, and Quartz then fires every local occurrence,
+    /// the second of a local time a clock change repeats included; the
+    /// dispatch job runs only the occurrences forge's rule names
+    /// (`SchedulerPolicy.firesAt`), so both schedulers fire at the same
+    /// instants.
+    ///
     /// Raises whatever Quartz raises for an expression it cannot read —
     /// the store logs and skips, the scheduler rejects at `Schedule`.
-    let cronSchedule (expression: string) : IScheduleBuilder =
+    let cronSchedule (expression: string) (zone: TimeZoneInfo option) : IScheduleBuilder =
         CronScheduleBuilder
             .Create(expression, CronFormat.Unix)
             .WithMisfireInstruction(CronTriggerMisfireInstruction.DoNothing)
+            .InTimeZone(defaultArg zone TimeZoneInfo.Utc)
         :> IScheduleBuilder
 
     /// Map a `JobRetryPolicy` onto Quartz's own trigger retry policy,
@@ -237,6 +247,13 @@ let internal systemContext (config: ServerConfig) (scopeId: string) : AccessCont
 /// ordinary schedule.
 type internal QuartzDispatchJob(context: QuartzDispatchContext) =
 
+    let isZoned (trigger: Trigger) =
+        match trigger with
+        | ZonedCronTrigger _ -> true
+        | CronTrigger _
+        | OnEvent _
+        | Manual -> false
+
     let readKey (map: JobDataMap) (key: string) =
         if map.ContainsKey key then
             match map[key] with
@@ -338,6 +355,17 @@ type internal QuartzDispatchJob(context: QuartzDispatchContext) =
                 if job.Status <> Active then
                     context.Logger.Debug
                         $"[QuartzJobScheduler] event=fire_skipped jobId={jobId} status=%A{job.Status} source=%A{source}"
+                elif
+                    isZoned job.Trigger
+                    && source = ScheduledByCron
+                    && ctx.RetryAttempt = 0
+                    && ctx.ScheduledFireTimeUtc.HasValue
+                    && not (SchedulerPolicy.firesAt job.Trigger ctx.ScheduledFireTimeUtc.Value.UtcDateTime)
+                then
+                    // Quartz fires the second occurrence of a local time a
+                    // clock change repeats; forge's rule fires it once.
+                    context.Logger.Debug
+                        $"[QuartzJobScheduler] event=fire_skipped jobId={jobId} reason=repeated_local_time scheduledAt=%O{ctx.ScheduledFireTimeUtc.Value.UtcDateTime}"
                 else
                     let attempt = ctx.RetryAttempt + 1
                     let startedAt = DateTime.UtcNow
@@ -395,11 +423,15 @@ type internal QuartzDispatchJob(context: QuartzDispatchContext) =
                     // Quartz owns the retries (it re-fires with the backoff the
                     // `JobRetryPolicy` was mapped onto), and the fold mirrors
                     // the trigger Quartz just advanced rather than a second,
-                    // independently computed schedule.
+                    // independently computed schedule. A zoned trigger's next
+                    // occurrence is forge's rule's, because Quartz's next fire
+                    // may be the repeated local time the guard above skips.
                     let origin =
                         JobLifecycle.Backend(
                             int64 (now - startedAt).TotalMilliseconds,
-                            (if ctx.NextFireTimeUtc.HasValue then
+                            (if isZoned job.Trigger then
+                                 SchedulerPolicy.computeNextRunAt job.Trigger now
+                             elif ctx.NextFireTimeUtc.HasValue then
                                  Some ctx.NextFireTimeUtc.Value.UtcDateTime
                              else
                                  None)
@@ -457,13 +489,13 @@ type QuartzJobStore(inner: IJobStore, scheduler: IScheduler, logger: ILogger) =
             .StoreDurably(true)
             .Build()
 
-    let cronTrigger (definition: JobDefinition) (expression: string) =
+    let cronTrigger (definition: JobDefinition) (expression: string) (zone: TimeZoneInfo option) =
         let builder =
             TriggerBuilder
                 .Create()
                 .WithIdentity(QuartzMapping.triggerKey definition.ScopeId definition.JobId)
                 .ForJob(QuartzMapping.jobKey definition.ScopeId definition.JobId)
-                .WithSchedule(QuartzMapping.cronSchedule expression)
+                .WithSchedule(QuartzMapping.cronSchedule expression zone)
 
         match QuartzMapping.retryPolicy definition.RetryPolicy with
         | Some policy -> builder.WithRetryPolicy(policy).Build()
@@ -489,13 +521,22 @@ type QuartzJobStore(inner: IJobStore, scheduler: IScheduler, logger: ILogger) =
             | Active ->
                 let detail = jobDetail definition
 
-                match definition.Trigger, definition.NextRunAt with
-                | CronTrigger expression, Some _ ->
+                match Trigger.tryCron definition.Trigger, definition.NextRunAt with
+                | Some(expression, timeZone), Some _ ->
+                    // A zone `Schedule` refused never reaches here; one this
+                    // host no longer resolves raises, and is warned below.
+                    let zone =
+                        timeZone
+                        |> Option.map (fun id ->
+                            match CronExpression.tryScheduleZone id with
+                            | Ok zone -> zone
+                            | Error reason -> invalidOp reason)
+
                     let! _ =
                         await (
                             scheduler.ScheduleJob(
                                 detail,
-                                cronTrigger definition expression,
+                                cronTrigger definition expression zone,
                                 ScheduleJobOptions.Replacing
                             )
                         )

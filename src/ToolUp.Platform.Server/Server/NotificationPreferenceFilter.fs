@@ -10,10 +10,10 @@ open System.Security.Cryptography
 open System.Text
 open System.Threading
 
-// ─── Phase 441 — send-path preference filter ─────────────────────────
+// ─── Send-path preference filter ─────────────────────────────────────
 //
 // `NotificationPreferenceFilter` is an `INotificationChannel` decorator
-// composed OUTSIDE the Phase 6f `DispatchingNotificationChannel`, so it
+// composed OUTSIDE the `DispatchingNotificationChannel`, so it
 // sees every transactional publish before the dispatcher does and can
 // narrow, hold, or drop per recipient:
 //
@@ -27,10 +27,10 @@ open System.Threading
 //
 // The remaining recipients go to the inner channel on a copy of the
 // notification narrowed to them. In-app / SSE kinds pass straight
-// through (preferences govern outbound channels only — Phase 6a).
+// through (preferences govern outbound channels only).
 //
 // **Where the category comes from.** Nothing on a transactional
-// envelope names a category — the wire records predate this phase and
+// envelope names a category — the wire records predate preferences and
 // widening them is a breaking change every consumer would pay. The
 // publisher states it instead, as ambient dispatch-scoped context in
 // the `JobProgressScope` idiom (GP 7):
@@ -90,19 +90,10 @@ module NotificationCategoryScope =
             do! channel.Publish(scopeId, notification)
         }
 
-/// Server-side quiet-hours evaluation: the zone lookup and the UTC
-/// release-instant arithmetic the Fable-safe `QuietHours` module leaves
-/// to the server.
+/// Server-side quiet-hours evaluation: the UTC release-instant arithmetic
+/// the Fable-safe `QuietHours` module leaves to the server. A user's zone
+/// is looked up with `CronExpression.tryFindZone`, the scheduler's.
 module QuietHoursClock =
-    /// `TimeZoneInfo.FindSystemTimeZoneById`, `None` when the id is
-    /// unknown on this host (IANA and Windows ids both resolve on .NET
-    /// 10 where ICU is present).
-    let systemZone (timeZoneId: string) : TimeZoneInfo option =
-        try
-            Some(TimeZoneInfo.FindSystemTimeZoneById timeZoneId)
-        with _ ->
-            None
-
     /// When `nowUtc` falls inside `quiet` in the user's zone, the UTC
     /// instant the window closes (the top of its end minute); otherwise
     /// `None`. An unresolvable zone yields `None` — the window is
@@ -161,8 +152,8 @@ module NotificationPreferenceFilter =
     let QuietHoursDeferredReason = "quiet_hours_deferred"
 
     /// The recipients and correlation id of a transactional
-    /// notification; `[], None` for any other kind. Widened to
-    /// `RecipientId` by Phase 6f.A; this filter reads only the `User`
+    /// notification; `[], None` for any other kind. Recipients are
+    /// `RecipientId`s; this filter reads only the `User`
     /// arm (see `platformUserIdsOf`).
     let recipientsOf (notification: Notification) : RecipientId list * string option =
         match notification with
@@ -212,7 +203,7 @@ module NotificationPreferenceFilter =
     /// Callers pass the audit string — this filter's own platform-user
     /// ids already are one; the consent and WhatsApp filters map
     /// `RecipientId.toAuditString` first. The same PII-free correlation
-    /// token the Phase 6f dispatcher records on its own skip audits, so
+    /// token the dispatcher records on its own skip audits, so
     /// one recipient reads as one hash across every emitter.
     let hashRecipient (userId: string) : string =
         if String.IsNullOrEmpty userId then
@@ -406,7 +397,7 @@ type NotificationPreferenceFilter
             auditLog,
             logger,
             (fun () -> DateTime.UtcNow),
-            QuietHoursClock.systemZone
+            CronExpression.tryFindZone
         )
 
     interface INotificationChannel with

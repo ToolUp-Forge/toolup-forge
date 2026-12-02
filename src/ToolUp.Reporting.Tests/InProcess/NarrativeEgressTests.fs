@@ -17,12 +17,11 @@ open ToolUp.Platform.Audit
 open ToolUp.Platform.Compose
 open ToolUp.Platform.Jobs
 
-// ─── Phase 575's spillover, closed (Phase 534) ───────────────────────
+// ─── The Docx narrative egress path, through the handler ─────────────
 //
-// Phase 575 shipped `NarrativeDocument → OOXML` and wired it into
-// `DocxReportRenderer`, but the shipped API path never reached it: the
-// Phase 564 handler resolved every top-level `NarrativeValue` to a
-// `TextValue` before any renderer ran, so a narrative exported as
+// `NarrativeDocument → OOXML` is wired into `DocxReportRenderer`, and the
+// API path once never reached it: the handler resolved every top-level
+// `NarrativeValue` to a `TextValue` before any renderer ran, so a narrative exported as
 // `.docx` through `IReportApi.Render` arrived as flattened markdown
 // prose. The renderer half was complete and reachable only by a caller
 // who bypassed the handler — which is to say, by a test.
@@ -39,7 +38,7 @@ open ToolUp.Platform.Jobs
 //      produce at any indentation;
 //   2. the disclosure door still runs FIRST — the redacted value and
 //      the appended "Withheld values" section are what the projection
-//      sees, which is the invariant Phase 564 established and the one
+//      sees, which is the invariant the handler establishes and the one
 //      that would be worth breaking nothing to gain;
 //   3. every other format is untouched (GP 11);
 //   4. a renderer that does NOT declare structural expansion still
@@ -134,7 +133,7 @@ type private DenyingGate(denied: (string * string) list) =
 /// A renderer that records the values it was handed and emits nothing
 /// interesting. The control for case 4: it claims `Docx` and declares
 /// no structural expansion, exactly as a third-party renderer written
-/// before Phase 534 would.
+/// before structural expansion existed would.
 type private RecordingFlatRenderer() =
     let mutable received: Map<string, PlaceholderValue> = Map.empty
     member _.Received = received
@@ -275,6 +274,7 @@ let private digestRunUnder (gate: IFactDisclosureGate option) =
                         MaxCharacters = 4000
                         Further = []
                     }
+                TimeZone = None
             }
         with
         | Ok subscription -> subscription
@@ -514,7 +514,7 @@ let tests =
         }
     ]
 
-// ─── The component-registry compose surface (Phase 575 deviation 2) ──
+// ─── The component-registry compose surface ──────────────────────────
 //
 // `DocxReportRenderer.createWith` took a component registry and nothing
 // in `ReportingCompose` offered a place to declare one, so every

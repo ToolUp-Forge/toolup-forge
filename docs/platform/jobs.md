@@ -65,9 +65,10 @@ type JobDefinition = {
 }
 
 and Trigger =
-    | CronTrigger of expression: string   // 5-field cron; validated at Schedule time
+    | CronTrigger of expression: string   // 5-field cron, read in UTC; validated at Schedule time
     | OnEvent of eventType: string
     | Manual
+    | ZonedCronTrigger of expression: string * timeZone: string  // read in an IANA zone
 
 and JobRetryPolicy = {
     MaxAttempts: int                // inclusive — 5 means up to 5 dispatches
@@ -133,6 +134,15 @@ Not yet supported:
 - Seconds field — deferred. (And `Precision = Second` is rejected at registration via rule 6.)
 
 For richer expressions, write a custom `IJobScheduler` impl with a more capable parser (Quartz.NET supports the full Quartz Cron format).
+
+### Time zones
+ `CronTrigger` is read in UTC. To keep a schedule on a wall clock across daylight saving, name the IANA time zone it is read in: `Trigger.cron (Some "Europe/London") "0 7 * * *"` is `ZonedCronTrigger("0 7 * * *", "Europe/London")`, which fires at 07:00 London time every day, at 07:00 UTC in winter and 06:00 UTC in summer. `Trigger.cron None expression` is the `CronTrigger` a job always had, so a job naming no zone registers and stores exactly as before.
+ rule, in `CronExpression.nextRunAfterIn`, decides when a zoned expression fires, and every scheduler follows it:
+
+- A local time a clock change skips (01:30 on the day the clocks jump from 01:00 to 02:00) fires once, at the instant the change ends.
+- A local time a clock change repeats (01:30 on the day the clocks fall back from 02:00 to 01:00) fires once, at its first occurrence.
+
+`Schedule` refuses a zone the host does not know as an IANA zone with `ScheduleError.InvalidCron(expression, reason)`, the reason naming the zone; a Windows zone id is not a schedule's zone. `CronExpression.tryScheduleZone` is the check, and `CronExpression.tryParseIn` parses an expression and its zone together. The Quartz companion reads a zoned trigger in its zone and runs only the fires this rule names (`SchedulerPolicy.firesAt`), and it reads a trigger naming no zone in UTC.
 
 ### `OnEvent` triggers
 
