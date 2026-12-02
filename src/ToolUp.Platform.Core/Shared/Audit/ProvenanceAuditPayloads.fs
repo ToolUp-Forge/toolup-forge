@@ -5,14 +5,14 @@ namespace ToolUp.Platform
 
 open System
 
-// Phase 347 — carved out of AuditTypes.fs: schema-first user authoring,
+// Carved out of AuditTypes.fs: schema-first user authoring,
 // external callback, composition verification, answer verification, fact
 // import and grounding-envelope payload records.
 // Declaration order is unchanged from the monolith; same namespace, same
 // record names — only the file boundary moved. The `AuditEvent` union that
 // registers these payloads stays in AuditTypes.fs, append-only.
 
-// ─── Phase 7b — schema-first user-authoring audit payloads ───────────
+// ─── Schema-first user-authoring audit payloads ───────────
 //
 // Emitted by the `IUserSchemaApi` handler + `BlobUserSchemaStore` on
 // schema lifecycle transitions. Reserved source-module label
@@ -25,7 +25,7 @@ module UserSchemaSourceModule =
     [<Literal>]
     let value = "_platform.user_schema"
 
-/// Phase 7b — the AI proposed a candidate user-authored schema for a
+/// The AI proposed a candidate user-authored schema for a
 /// scope, surfaced for human review. Emitted by the AI-propose flow
 /// (which lives in the consuming application, not the substrate); the
 /// substrate ships the payload so an approved proposal's provenance is
@@ -46,7 +46,7 @@ type SchemaProposedPayload = {
     FieldCount: int
 }
 
-/// Phase 7b — a user approved a committed schema version whose provenance
+/// A user approved a committed schema version whose provenance
 /// was `AuthoredBy.AIWithApproval`. Emitted by the store at commit time.
 type SchemaApprovedPayload = {
     /// Approving actor.
@@ -64,7 +64,7 @@ type SchemaApprovedPayload = {
     ConversationId: string option
 }
 
-/// Phase 7b — a user-authored schema version was created, updated,
+/// A user-authored schema version was created, updated,
 /// migrated, or deleted. Emitted by the store on every committed state
 /// change (GP 6). Identifiers + cardinality only.
 type SchemaChangedPayload = {
@@ -87,7 +87,7 @@ type SchemaChangedPayload = {
     InstancesMigrated: int
 }
 
-/// Phase 320 — an external-compute completion callback was accepted and
+/// An external-compute completion callback was accepted and
 /// its handle resolved (or found already resolved). Emitted on **every**
 /// resolution, including the idempotent duplicate (GP 6): "this handle
 /// was resolved twice and the second was a no-op" is exactly the fact an
@@ -119,7 +119,7 @@ type ExternalCallbackResolvedPayload = {
     /// `"externally-cancelled"`); `None` for every non-`"resolved"`
     /// resolution.
     RunStatus: string option
-    /// Phase 486 — the **verified** worker identity that produced this
+    /// The **verified** worker identity that produced this
     /// outcome. `None` when no signature was presented (or the deployment
     /// has not composed signed-outcome verification), so the field
     /// distinguishes "unattributed" from "attributed to X" and never
@@ -130,21 +130,21 @@ type ExternalCallbackResolvedPayload = {
     /// trail is the queryable surface, since `IExternalCompletionSink`
     /// cannot gain a field without breaking every implementation of it.
     WorkerId: string option
-    /// Phase 486 — which of that worker's registered keys signed. Present
+    /// Which of that worker's registered keys signed. Present
     /// exactly when `WorkerId` is.
     WorkerKeyId: string option
-    /// Phase 486 — the algorithm the signature verified under
+    /// The algorithm the signature verified under
     /// (`WorkerKeyAlgorithm.label`), taken from the REGISTERED key and
     /// never from the request.
     SignatureAlgorithm: string option
-    /// Phase 486 — the verified digest of the outcome the worker signed
+    /// The verified digest of the outcome the worker signed
     /// (`SignedOutcomeVerifier.artifactHash`). The provenance link between
     /// this audit row and the artefact the worker committed to.
     ArtifactHash: string option
     OccurredAt: DateTimeOffset
 }
 
-/// Phase 320 — an external-compute completion callback was REFUSED.
+/// An external-compute completion callback was REFUSED.
 ///
 /// A distinct event from `ExternalCallbackResolved` rather than a
 /// `Resolution` value on it, because the two answer different questions
@@ -162,7 +162,7 @@ type ExternalCallbackRejectedPayload = {
     HandleId: string option
     /// Why, internally: `"malformed-body"`, `"missing-secret"`,
     /// `"unknown-handle"`, `"secret-mismatch"`, `"scope-mismatch"`,
-    /// `"non-terminal-status"`, `"throttled"` — plus, from Phase 486's
+    /// `"non-terminal-status"`, `"throttled"` — plus, from the verified-worker check's
     /// signed-outcome gate, the `"signature-*"` family
     /// (`SignedOutcomeRejection.label`: `"signature-required"`,
     /// `"signature-malformed-envelope"`, `"signature-unknown-key"`,
@@ -184,7 +184,7 @@ type ExternalCallbackRejectedPayload = {
     OccurredAt: DateTimeOffset
 }
 
-/// Phase 657 — the verdict the boot-time composition verification reached,
+/// The verdict the boot-time composition verification reached,
 /// recorded once per process start.
 ///
 /// **Recorded on every verdict, including the affirmative one.** A record
@@ -221,7 +221,7 @@ type CompositionVerificationRecordedPayload = {
     OccurredAt: DateTimeOffset
 }
 
-/// Phase 657 — a composed component was refused a capability beyond the
+/// A composed component was refused a capability beyond the
 /// envelope its composition declared.
 ///
 /// The refusal the mandatory capability gate produces under the verified
@@ -248,7 +248,7 @@ type CompositionCapabilityRefusedPayload = {
     OccurredAt: DateTimeOffset
 }
 
-/// Phase 680 — one numeric token from a verified answer, with the
+/// One numeric token from a verified answer, with the
 /// fact-match status the answer-verification gate reached for it.
 ///
 /// PII-free by construction: the token is a figure the answer already
@@ -266,9 +266,16 @@ type AnswerVerificationTokenAudit = {
     /// The fact this token verified against. `Some` only on a `"verified"`
     /// token whose matching fact carried an id.
     MatchedFactId: string option
+    /// The class that admitted a `"verified"` token, by its stable label
+    /// (`"grounded-value"`, `"comparison:percentage-change"`,
+    /// `"not-a-quantity:date"`, …), so a reader can tell a grounded figure
+    /// from a date. `None` on any other verdict, and on a row recorded before
+    /// classes were; the stored row omits the field when it is `None`, so such
+    /// a row keeps the bytes it was always written with.
+    AdmittedBy: string option
 }
 
-/// Phase 680 — the deployment-side anchors an answer-verification audit
+/// The deployment-side anchors an answer-verification audit
 /// row joins to.
 ///
 /// Neither anchor is derivable inside the answer path: the composition seal
@@ -293,7 +300,7 @@ type IAnswerProvenanceAnchors =
     abstract TryCertificateRef:
         scopeId: string * conversationId: Guid * citedFactIds: string list -> Async<string option>
 
-/// Phase 684 — one grounding-envelope mutation that landed through the
+/// One grounding-envelope mutation that landed through the
 /// audited choke point.
 ///
 /// **Before and after, as digests, on the same row.** A mutation record
@@ -303,7 +310,7 @@ type IAnswerProvenanceAnchors =
 /// perform from the trail alone — which is the whole point of routing the
 /// mutation through a door rather than trusting that nobody moved.
 ///
-/// **Recorded on the clean mutation too**, the Phase 657 / 680 / 683
+/// **Recorded on the clean mutation too**, the boot-verification, answer-verification and import
 /// discipline: a trail carrying only the anomalous mutations cannot
 /// distinguish a deployment whose grounding envelope moved lawfully from
 /// one whose door was never composed.
@@ -338,17 +345,17 @@ type GroundingEnvelopeMutatedPayload = {
     /// profile, recorded rather than enforced because the deployment is
     /// running `standard`. Empty on a clean in-path mutation, and always
     /// empty under `verified` — there the mutation was refused instead.
-    /// The same log-then-refuse adoption ladder Phase 657's
+    /// The same log-then-refuse adoption ladder the boot verification's
     /// `LogAndServe` → `RefuseOnDrift` policy offers.
     Observations: string list
     OccurredAt: DateTimeOffset
 }
 
-/// Phase 684 — a grounding-envelope mutation was refused at the choke
+/// A grounding-envelope mutation was refused at the choke
 /// point and nothing moved.
 ///
 /// Its own event type rather than a flag on the mutation row, for the
-/// reason Phase 683's import pair records: the discriminator is what a
+/// reason the import pair records: the discriminator is what a
 /// SIEM rule and a chained-ledger query cut on, and folding it into the
 /// payload puts that cut where neither can reach it without decoding
 /// every row.

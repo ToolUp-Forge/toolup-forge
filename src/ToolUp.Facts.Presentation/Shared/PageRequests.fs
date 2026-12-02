@@ -128,6 +128,14 @@ module PageRequest =
         | PageRequest.Presentation(r, _) -> r.TableId
         | PageRequest.Pipeline(r, _) -> r.TableId
 
+    /// The request with a presentation period that follows the reader's
+    /// delivery anchored on `delivery` (`PresentationRequest.atDelivery`);
+    /// any other request as it is. A pipeline request reads fixed instants.
+    let atDelivery (delivery: DateTime) (request: PageRequest) : PageRequest =
+        match request with
+        | PageRequest.Presentation(r, keys) -> PageRequest.Presentation(PresentationRequest.atDelivery delivery r, keys)
+        | PageRequest.Pipeline _ -> request
+
     // ── JSON value bridges ────────────────────────────────────────────
     //
     // The presentation codec writes the portable JSON value model; the
@@ -391,19 +399,26 @@ module PageResolution =
 
 /// The canonical JSON of a request set, what the resolution route is posted:
 /// `{"requests":{"<key>":<request>,…}}`, each request in the
-/// canonical form `PageRequest.toJVal` writes, keyed by its key in the page.
-/// The set names nothing else: a request resolves in the caller's own scope,
-/// for the caller's own principal, and the set has no member that could name
-/// another.
+/// canonical form `PageRequest.toJVal` writes, keyed by its key in the page,
+/// and, when the reader chose one, `"delivery":"yyyy-MM-dd"`: the delivery a
+/// period that follows the reader is anchored on. The set names nothing else:
+/// a request resolves in the caller's own scope, for the caller's own
+/// principal, and the set has no member that could name another.
 [<RequireQualifiedAccess>]
 module PageRequestSet =
 
-    /// The one member a request set carries.
+    /// The member carrying the set's requests.
     [<Literal>]
     let RequestsMember = "requests"
 
-    /// The set as its canonical JSON value.
-    let toJVal (requests: Map<string, PageRequest>) : Result<JVal, PageRequestError> =
+    /// The member carrying the delivery the reader chose, when one was.
+    [<Literal>]
+    let DeliveryMember = "delivery"
+
+    /// The set, at the delivery the reader chose (`None`: none was), as its
+    /// canonical JSON value. With no delivery it is `toJVal`'s value, byte for
+    /// byte.
+    let toJValAt (delivery: DateTime option) (requests: Map<string, PageRequest>) : Result<JVal, PageRequestError> =
         let encoded =
             requests
             |> Map.toList
@@ -419,6 +434,9 @@ module PageRequestSet =
         | None ->
             Ok(
                 JObj [
+                    match delivery with
+                    | Some day -> DeliveryMember, JStr(PresentationDay.iso day)
+                    | None -> ()
                     RequestsMember,
                     JObj(
                         encoded
@@ -429,36 +447,62 @@ module PageRequestSet =
                 ]
             )
 
-    /// The set's canonical text.
-    let toJson (requests: Map<string, PageRequest>) : Result<string, PageRequestError> =
-        toJVal requests
+    /// The set as its canonical JSON value, at no chosen delivery.
+    let toJVal (requests: Map<string, PageRequest>) : Result<JVal, PageRequestError> = toJValAt None requests
+
+    /// The set's canonical text at the delivery the reader chose.
+    let toJsonAt (delivery: DateTime option) (requests: Map<string, PageRequest>) : Result<string, PageRequestError> =
+        toJValAt delivery requests
         |> Result.bind (fun v ->
             Canonical.tryWrite Rendering.CrossHost v
             |> Result.mapError (fun reason -> PageRequestError.InvalidField(RequestsMember, reason)))
 
-    /// The set a JSON text says. The outer refusal is the set's own shape —
+    /// The set's canonical text.
+    let toJson (requests: Map<string, PageRequest>) : Result<string, PageRequestError> = toJsonAt None requests
+
+    /// The set a JSON text says, and the delivery the reader chose (`None`
+    /// when the set names none). The outer refusal is the set's own shape —
     /// not JSON, no `requests`, a member the set does not carry (named), a
-    /// blank key; each request is then read on its own, so one malformed
-    /// request is refused under its key and the others still resolve.
-    let ofJson (json: string) : Result<Map<string, Result<PageRequest, PageRequestError>>, PageRequestError> =
+    /// blank key, a delivery that is not a day; each request is then read on
+    /// its own, so one malformed request is refused under its key and the
+    /// others still resolve.
+    let ofJsonAt
+        (json: string)
+        : Result<DateTime option * Map<string, Result<PageRequest, PageRequestError>>, PageRequestError> =
         if String.IsNullOrWhiteSpace json then
             Error(PageRequestError.NotJson "the text is empty")
         else
             match Canonical.read json with
             | Error e -> Error(PageRequestError.NotJson e.Message)
             | Ok(JObj members) ->
-                match members |> List.tryFind (fun (name, _) -> name <> RequestsMember) with
+                match
+                    members
+                    |> List.tryFind (fun (name, _) -> name <> RequestsMember && name <> DeliveryMember)
+                with
                 | Some(name, _) ->
                     Error(
                         PageRequestError.InvalidField(
                             name,
-                            "a request set carries only 'requests'; a request resolves in the caller's own scope, which the set never names"
+                            "a request set carries only 'requests' and 'delivery'; a request resolves in the caller's own scope, which the set never names"
                         )
                     )
                 | None ->
-                    match members |> List.tryFind (fun (name, _) -> name = RequestsMember) with
-                    | None -> Error(PageRequestError.MissingField RequestsMember)
-                    | Some(_, JObj requests) ->
+                    let notADay =
+                        PageRequestError.InvalidField(DeliveryMember, "it is not a day written yyyy-MM-dd")
+
+                    let delivery =
+                        match members |> List.tryFind (fun (name, _) -> name = DeliveryMember) with
+                        | None -> Ok None
+                        | Some(_, JStr text) ->
+                            match PresentationDay.tryParse text with
+                            | Some day -> Ok(Some day)
+                            | None -> Error notADay
+                        | Some _ -> Error notADay
+
+                    match delivery, members |> List.tryFind (fun (name, _) -> name = RequestsMember) with
+                    | Error e, _ -> Error e
+                    | Ok _, None -> Error(PageRequestError.MissingField RequestsMember)
+                    | Ok delivery, Some(_, JObj requests) ->
                         match requests |> List.tryFind (fun (key, _) -> String.IsNullOrWhiteSpace key) with
                         | Some _ -> Error(PageRequestError.InvalidField(RequestsMember, "a request's key is blank"))
                         | None ->
@@ -468,6 +512,14 @@ module PageRequestSet =
                             then
                                 Error(PageRequestError.InvalidField(RequestsMember, "a key is named twice"))
                             else
-                                Ok(requests |> List.map (fun (key, v) -> key, PageRequest.ofJVal v) |> Map.ofList)
-                    | Some _ -> Error(PageRequestError.InvalidField(RequestsMember, "it is not a JSON object"))
+                                Ok(
+                                    delivery,
+                                    requests |> List.map (fun (key, v) -> key, PageRequest.ofJVal v) |> Map.ofList
+                                )
+                    | Ok _, Some _ -> Error(PageRequestError.InvalidField(RequestsMember, "it is not a JSON object"))
             | Ok _ -> Error(PageRequestError.NotJson "the request set is not a JSON object")
+
+    /// The set a JSON text says, the delivery it names set aside (`ofJsonAt`
+    /// reads both).
+    let ofJson (json: string) : Result<Map<string, Result<PageRequest, PageRequestError>>, PageRequestError> =
+        ofJsonAt json |> Result.map snd

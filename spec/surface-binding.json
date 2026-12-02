@@ -1,6 +1,6 @@
 {
   "profile": "server-app-host",
-  "profileVersion": "7.14",
+  "profileVersion": "7.15",
   "note": "forge's binding of the profile's registered tokens to its own composable surface. Not part of the wire format and not normative for any other evaluator: a token is a wire spelling, and this file says which forge type, field or builder each one reduces to. It also names the parts of forge's reflected surface the profile deliberately does not register, each with its reason, so a forge release that grows its surface fails the surface check until the profile either registers the addition or says here why it does not.",
   "bases": {
     "serverApp": { "assembly": "ToolUp.Platform.Server", "type": "ToolUp.Platform.Compose.ServerApp" },
@@ -271,6 +271,27 @@
     "retrieval": [
       { "assembly": "ToolUp.RAG.Server", "type": "ToolUp.RAG.RetrievalAdmission.IRetrievalAdmission", "member": "Admit" },
       { "assembly": "ToolUp.RAG.Server", "type": "ToolUp.RAG.RetrievalAdmission", "member": "admitting" }
+    ]
+  },
+  "answerGate": {
+    "note": "What the member of the node kind of profile section P3.22 reduces to in forge, and the compose step the kind reduces to. The mode is not a ServerConfig field, so it is bound here and not under settings. Each token reduces to a case of the union the compose step takes, and the binding names the case a composition carrying no answerGate means, so a case forge adds fails the surface check until the profile registers it.",
+    "members": {
+      "mode": {
+        "reducesTo": "The AnswerGateMode case the reduction passes to withNumericFidelityGate: off composes nothing, and annotate and strict register the gate the assistant's answer path resolves after each answer.",
+        "assembly": "ToolUp.AI.Server",
+        "type": "ToolUp.AI.AnswerVerifier.AnswerGateMode",
+        "absent": "AnswerGateOff",
+        "tokens": { "off": "AnswerGateOff", "annotate": "AnswerGateAnnotate", "strict": "AnswerGateStrict" }
+      }
+    },
+    "compose": [
+      {
+        "assembly": "ToolUp.AI.Server",
+        "type": "ToolUp.AI.AICompose",
+        "member": "withNumericFidelityGate",
+        "since": "profile 7.15; first carried by the forge release after 0.45.0",
+        "reducesTo": "The answer gate (profile section P3.22) with forge's default verifier, composed after the model-inference tier and given the mode's case. AnswerGateOff returns the application unchanged."
+      }
     ]
   },
   "unregisteredSettings": {

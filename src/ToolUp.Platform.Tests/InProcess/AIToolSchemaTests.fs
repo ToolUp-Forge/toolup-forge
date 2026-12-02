@@ -15,7 +15,7 @@ open ToolUp.Platform.Infra
 open ToolUp.Platform.Config
 open ToolUp.Platform.Compose
 
-// ─── Phase 508 — rich AI tool parameter schemas ──────────────────────
+// ─── Rich AI tool parameter schemas ──────────────────────────────────
 //
 // The phase lifts one bottleneck: every shipped provider accepts full
 // JSON Schema for a tool's parameters, and the registry was emitting a
@@ -809,6 +809,103 @@ let private offsetCensusTests =
         }
     ]
 
+// ─── The period forms in the census ──────────────────────────────────
+//
+// Every composed tool whose schema takes a presentation period declares the
+// one period schema, with the anchor a period may follow; the render tools
+// also declare the delivery a following period is drawn at.
+
+let private periodCensusTests =
+    /// Each composed tool's period schemas, as (tool, the period's member
+    /// names, its anchor's enum).
+    let periods (definitions: string list) : (string * string list * string list) list =
+        definitions
+        |> List.collect (fun text ->
+            let name = text.Substring(0, text.IndexOf '\n')
+            use doc = JsonDocument.Parse(text.Substring(text.LastIndexOf '\n' + 1))
+
+            let rec find (e: JsonElement) : (string list * string list) list =
+                match e.ValueKind with
+                | JsonValueKind.Object -> [
+                    match e.TryGetProperty "properties" with
+                    | true, props ->
+                        for p in props.EnumerateObject() do
+                            if p.Name = "period" then
+                                let members =
+                                    p.Value.GetProperty("properties").EnumerateObject()
+                                    |> Seq.map _.Name
+                                    |> List.ofSeq
+
+                                let anchors =
+                                    match p.Value.GetProperty("properties").TryGetProperty "anchor" with
+                                    | true, a ->
+                                        a.GetProperty("enum").EnumerateArray() |> Seq.map _.GetString() |> List.ofSeq
+                                    | _ -> []
+
+                                members, anchors
+                            else
+                                yield! find p.Value
+                    | _ -> ()
+                    match e.TryGetProperty "items" with
+                    | true, items -> yield! find items
+                    | _ -> ()
+                  ]
+                | _ -> []
+
+            find doc.RootElement
+            |> List.map (fun (members, anchors) -> name, members, anchors))
+
+    testList "period forms" [
+        test "every period a composed tool takes may follow the reader's delivery" {
+            let definitions =
+                LayoutCensus.aiApp FeatureMode.Enabled true
+                |> PresentationCompose.withRenderTools
+                |> PresentationCompose.withLayoutTools
+                |> LayoutCensus.providerDefinitions
+
+            let found = periods definitions
+
+            Expect.equal
+                (found |> List.map (fun (name, _, _) -> name) |> List.distinct)
+                [
+                    "render_chart"
+                    "render_table"
+                    "layout_add_block"
+                    "layout_set_request"
+                    "layout_set_default"
+                ]
+                "the tools that take a period"
+
+            for name, members, anchors in found do
+                Expect.equal
+                    members
+                    [ "day"; "anchor"; "rangeDays"; "from"; "to" ]
+                    (sprintf "%s declares every period form" name)
+
+                Expect.equal anchors [ PresentationRequest.DeliveryAnchor ] (sprintf "%s: the one anchor" name)
+        }
+
+        test "the render tools and every resolving layout tool name the delivery, optional" {
+            let definitions = [
+                yield! [ RenderTool.Chart; RenderTool.Table ] |> List.map RenderTools.definition
+                yield!
+                    LayoutTools.all
+                    |> List.filter (fun tool -> tool <> LayoutTool.Save)
+                    |> List.map LayoutTools.definition
+            ]
+
+            for def in definitions do
+                match def.Parameters |> List.tryFind (fun p -> p.Name = RenderTools.DeliveryArgument) with
+                | Some p -> Expect.isFalse p.Required (sprintf "%s: optional" def.Name)
+                | None -> failtestf "%s declares no '%s'" def.Name RenderTools.DeliveryArgument
+
+            Expect.isFalse
+                ((LayoutTools.definition LayoutTool.Save).Parameters
+                 |> List.exists (fun p -> p.Name = RenderTools.DeliveryArgument))
+                "layout_save resolves nothing, so takes none"
+        }
+    ]
+
 /// Every built-in tool runs on its typed executor over a declared schema: one
 /// case per tool, each sending an empty argument object and reading the fault
 /// that names the first required argument's path.
@@ -856,4 +953,5 @@ let tests =
         decodeTests
         layoutCensusTests
         offsetCensusTests
+        periodCensusTests
     ]

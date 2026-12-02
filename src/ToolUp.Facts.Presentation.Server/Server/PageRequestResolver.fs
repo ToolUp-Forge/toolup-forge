@@ -45,11 +45,21 @@ open ToolUp.Platform.Compose
 // withheld, no facts, a cap, a read or an evaluation that refused, no fact
 // store for the caller, or a builder defect.
 //
+// **A period that follows the reader is anchored before it is read.** A
+// presentation request whose period ends on the reader's delivery names no
+// day of its own; the caller's resolver is anchored on the delivery the
+// reader chose (`PageRequestResolver.atDelivery`, which the route does with
+// the set's `delivery`), and the request is resolved as the fixed period it
+// then is. A stored `Ending` keeps its own day. With no delivery chosen, such
+// a request is refused as `no-delivery`, never read at a guessed day.
+//
 // **Cached per session.** One caller (a scope and a principal) has one
 // session; a resolution is kept under the request's canonical hash and the
 // fingerprint of the viewer facts the gate decides on, and dropped when the
 // fact-table change signal reports its table changed. Nothing is shared
-// between callers, and a gate whose viewer facts moved misses.
+// between callers, and a gate whose viewer facts moved misses. The hash is
+// of the anchored request, so the anchor is in the key: a moved delivery
+// misses.
 
 /// Why a page request was not resolved, by cause.
 [<RequireQualifiedAccess>]
@@ -73,6 +83,9 @@ type PageRefusal =
     | Evaluation of reason: string
     /// The caller's deployment composes no fact store or disclosure gate.
     | NoFactStore
+    /// The request's period follows the reader's delivery, and the caller
+    /// chose no delivery to anchor it on.
+    | NoDelivery
     /// The builders produced no data: a defect of the builder, never of the
     /// request.
     | Defect of reason: string
@@ -93,6 +106,7 @@ module PageRefusal =
         | PageRefusal.ReadRefused _ -> "read-refused"
         | PageRefusal.Evaluation _ -> "evaluation"
         | PageRefusal.NoFactStore -> "no-fact-store"
+        | PageRefusal.NoDelivery -> "no-delivery"
         | PageRefusal.Defect _ -> "defect"
 
     /// The refusal as one sentence: counts and names, never a value.
@@ -128,6 +142,8 @@ module PageRefusal =
         | PageRefusal.Defect reason -> reason
         | PageRefusal.NoFactStore ->
             "the fact store is not composed in this deployment, so there are no facts to resolve"
+        | PageRefusal.NoDelivery ->
+            "the request's period follows the reader's delivery, and no delivery was chosen to anchor it on"
 
     /// The refusal for a malformed page request.
     let ofRequestError (error: PageRequestError) : PageRefusal =
@@ -394,6 +410,7 @@ module PageRequestResolver =
         async {
             match PresentationRequest.validate request with
             | Error e -> return Error(PageRefusal.MalformedRequest(PresentationRequestError.describe e))
+            | Ok request when PresentationRequest.followsDelivery request -> return Error PageRefusal.NoDelivery
             | Ok request ->
                 match declared deps request.TableId with
                 | Error refusal -> return Error refusal
@@ -547,6 +564,40 @@ module PageRequestResolver =
         (principal: string)
         : PageRequestResolver =
         createUnder None session gate deps scope principal
+
+    /// `resolver` at the delivery the reader chose: each presentation request
+    /// whose period follows the reader's delivery is anchored on `delivery`
+    /// (`PageRequest.atDelivery`) before it is resolved, through every entry
+    /// point, so the client route and a server-rendered report that chose one
+    /// delivery answer the same bytes. Any other request resolves as it would.
+    let atDelivery (delivery: DateTime) (resolver: PageRequestResolver) : PageRequestResolver =
+        let anchored (kind: string) (payloadJson: string) : string =
+            let request =
+                Canonical.read payloadJson
+                |> Result.toOption
+                |> Option.bind (fun payload ->
+                    PageRequest.ofJVal (JObj [ "kind", JStr kind; "payload", payload ])
+                    |> Result.toOption)
+
+            match request with
+            | Some(PageRequest.Presentation(r, _) as request) when PresentationRequest.followsDelivery r ->
+                match PageRequest.toJVal (PageRequest.atDelivery delivery request) with
+                | Ok(JObj members) ->
+                    match members |> List.tryFind (fun (name, _) -> name = "payload") with
+                    | Some(_, payload) -> Canonical.write Rendering.CrossHost payload
+                    | None -> payloadJson
+                | _ -> payloadJson
+            // Not a request, or nothing to anchor: the resolver answers it,
+            // and refuses it by name if it must.
+            | _ -> payloadJson
+
+        {
+            Resolve = fun request -> resolver.Resolve(PageRequest.atDelivery delivery request)
+            ResolvePresentation =
+                fun request -> resolver.ResolvePresentation(PresentationRequest.atDelivery delivery request)
+            ResolvePipeline = resolver.ResolvePipeline
+            ByKind = fun kind payloadJson -> resolver.ByKind kind (anchored kind payloadJson)
+        }
 
     /// Each kind's resolver over canonical JSON, keyed by kind: the map a
     /// stored-page view takes.
@@ -703,16 +754,17 @@ module PageRequestRoute =
     /// refused (not JSON, a member the set does not carry, over
     /// `MaxRequests`) is a 400 naming the cause; a deployment with no fact
     /// store a 503 `no-fact-store`; otherwise a 200 carrying one answer per
-    /// key, each resolved or refused by cause.
+    /// key, each resolved or refused by cause, at the set's `delivery` when
+    /// it names one.
     let handler: HttpHandler =
         POST
         >=> route Path
         >=> fun next ctx -> task {
             let! body = ctx.ReadBodyFromRequestAsync()
 
-            match PageRequestSet.ofJson body with
+            match PageRequestSet.ofJsonAt body with
             | Error e -> return! respond 400 (refusedJson (PageRefusal.ofRequestError e)) next ctx
-            | Ok requests when Map.count requests > MaxRequests ->
+            | Ok(_, requests) when Map.count requests > MaxRequests ->
                 let refusal =
                     PageRefusal.Budget(
                         sprintf
@@ -722,12 +774,17 @@ module PageRequestRoute =
                     )
 
                 return! respond 400 (refusedJson refusal) next ctx
-            | Ok requests ->
+            | Ok(delivery, requests) ->
                 match ctx.RequestServices.GetService(typeof<PageRequestResolvers>) with
                 | :? PageRequestResolvers as resolvers ->
                     match! resolvers.ForRequest ctx |> Async.StartAsTask with
                     | Error refusal -> return! respond (statusOf refusal) (refusedJson refusal) next ctx
                     | Ok resolver ->
+                        let resolver =
+                            match delivery with
+                            | Some day -> PageRequestResolver.atDelivery day resolver
+                            | None -> resolver
+
                         let! answers = resolveSet resolver requests |> Async.StartAsTask
                         return! respond 200 (answersJson answers) next ctx
                 | _ -> return! respond 503 (refusedJson PageRefusal.NoFactStore) next ctx
