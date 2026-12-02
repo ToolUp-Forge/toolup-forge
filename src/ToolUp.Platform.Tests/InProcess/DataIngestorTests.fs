@@ -839,5 +839,110 @@ let tests =
 
                 Expect.equal (queriedRows audit).Length 1 "one row"
             }
+
+            test "a run names the version it wrote, and that version holds the run's own bytes" {
+                let r = rig ()
+                seed r "id,amount,region\n1,10.5,EU\n" baseSchema
+
+                let runOf () =
+                    match r.Ingestor.RunIngestion(scopeId, sourceId, table) |> Async.RunSynchronously with
+                    | Ok run -> run
+                    | Error e -> failtest $"ingestion refused: {e}"
+
+                let first = runOf ()
+                seed r "id,amount,region\n1,10.5,EU\n2,3.0,US\n" baseSchema
+                let second = runOf ()
+
+                Expect.equal first.ResultVersion (Some 1) "the first run wrote version 1"
+                Expect.equal second.ResultVersion (Some 2) "the second run wrote version 2"
+
+                for run in [ first; second ] do
+                    match
+                        r.Store.GetVersion(scopeId, run.ResultObjectId.Value, run.ResultVersion.Value)
+                        |> Async.RunSynchronously
+                    with
+                    | Ok(payload, _) ->
+                        Expect.equal payload.Version run.ResultVersion.Value "the version read is the version named"
+                    | Error e -> failtest $"the named version is unreadable: {e}"
+            }
+
+            test "two concurrent runs each name their own version" {
+                let r = rig ()
+                seed r "id,amount,region\n1,10.5,EU\n" baseSchema
+
+                let runs =
+                    [ 1..2 ]
+                    |> List.map (fun _ -> r.Ingestor.RunIngestion(scopeId, sourceId, table))
+                    |> Async.Parallel
+                    |> Async.RunSynchronously
+                    |> Array.map (function
+                        | Ok run -> run
+                        | Error e -> failtest $"ingestion refused: {e}")
+
+                let named =
+                    runs
+                    |> Array.map (fun run ->
+                        run.ResultVersion
+                        |> Option.defaultWith (fun () -> failtest "a run named no version"))
+
+                Expect.equal (Array.distinct named).Length 2 $"each run names its own version: {named}"
+
+                let stored =
+                    r.Store.ListVersions(scopeId, runs[0].ResultObjectId.Value)
+                    |> Async.RunSynchronously
+                    |> List.map _.Version
+                    |> List.sort
+
+                Expect.equal
+                    stored
+                    (named |> Array.sort |> List.ofArray)
+                    "the named versions are exactly the versions stored"
+            }
+
+            test "a failed run names no version" {
+                let r = rig ()
+
+                match
+                    r.Ingestor.RunIngestion(scopeId, sourceId, "no-such-table")
+                    |> Async.RunSynchronously
+                with
+                | Ok run ->
+                    Expect.equal run.Status IngestionStatus.Failed "the run fails"
+                    Expect.isNone run.ResultVersion "nothing was written"
+                | Error _ -> ()
+            }
+
+            test "a run recorded before the field existed still reads, naming no version" {
+                let r = rig ()
+                seed r "id,amount,region\n1,10.5,EU\n" baseSchema
+
+                r.Ingestor.RunIngestion(scopeId, sourceId, table)
+                |> Async.RunSynchronously
+                |> ignore
+
+                let container = ScopeKey.PlatformContainer
+                let prefix = $"data-sources/{scopeId}/runs/{sourceId}/"
+
+                let name =
+                    r.Blobs.List(container, prefix) |> Async.RunSynchronously |> List.exactlyOne
+
+                let legacy =
+                    match r.Blobs.Download(container, name) |> Async.RunSynchronously with
+                    | Ok bytes ->
+                        let node =
+                            System.Text.Json.Nodes.JsonNode.Parse(Encoding.UTF8.GetString bytes).AsObject()
+
+                        Expect.isTrue (node.Remove "ResultVersion") "the current record carries the field"
+                        Encoding.UTF8.GetBytes(node.ToJsonString())
+                    | Error e -> failtest $"run blob unreadable: {e}"
+
+                r.Blobs.Upload(container, name, legacy) |> Async.RunSynchronously |> ignore
+
+                match (r.Ingestor.GetRecentRuns(scopeId, sourceId, 10)) |> Async.RunSynchronously with
+                | [ run ] ->
+                    Expect.isSome run.ResultObjectId "the old record still names its object"
+                    Expect.isNone run.ResultVersion "and no version"
+                | other -> failtestf "expected the one legacy run; got %A" other
+            }
         ]
     ]
