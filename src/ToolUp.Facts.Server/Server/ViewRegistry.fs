@@ -304,29 +304,32 @@ module ViewRegistry =
     [<Literal>]
     let EvaluationCondition = "ViewEvaluation"
 
-    let private schemaOf (parameter: FactViewParameter) : string =
-        let ty =
-            match parameter.Type with
-            | "integer" -> "integer"
-            | "decimal" -> "number"
-            | "boolean" -> "boolean"
-            | _ -> "string"
+    let private parameterType (parameter: FactViewParameter) : Fuaran.MethodCards.ParameterType =
+        match parameter.Type with
+        | "integer" -> Fuaran.MethodCards.ParameterType.Integer(None, None)
+        | "decimal" -> Fuaran.MethodCards.ParameterType.Number(None, None)
+        | "boolean" -> Fuaran.MethodCards.ParameterType.Boolean
+        | _ -> Fuaran.MethodCards.ParameterType.String []
 
-        sprintf "{\"type\":\"%s\",\"description\":%s}" ty (JsonSerializer.Serialize parameter.Description)
+    /// The definition a view's card binds to: its pipeline's canonical hash,
+    /// as a content address.
+    let definitionHash (view: RegisteredView) : string = "sha256:" + view.PipelineHash
 
     /// The method card a view becomes: its id and version the card's
-    /// identity, its description the meaning, its parameters the signature
-    /// and its columns the outputs.
-    let card (view: RegisteredView) : MethodCard =
+    /// identity, its pipeline the routine it binds to, its description the
+    /// meaning, its parameters the signature and its columns the outputs.
+    let card (view: RegisteredView) : Fuaran.MethodCards.Card =
         let v = view.Definition
 
         {
             Identity = {
                 Id = "view." + v.Id
                 Version = v.Version
-                DefinitionHash = view.PipelineHash
+                DefinitionHash = definitionHash view
+                Binding = Fuaran.MethodCards.Binding.Routine
                 Package = "ToolUp.Facts.Server"
-                Determinism = MethodDeterminism.Pinned
+                Determinism = Fuaran.MethodCards.Determinism.Pinned
+                Exactness = None
             }
             Meaning = {
                 Summary = v.Description
@@ -339,11 +342,12 @@ module ViewRegistry =
                         Name = ViewTableCondition
                         Statement = sprintf "The call's table is '%s'." v.Table
                         Remedy = sprintf "Pass table '%s'." v.Table
+                        Check = None
                     }
                 ]
                 DoesNotApply = []
                 Alternatives = []
-                Choice = MethodChoice.Mechanical
+                Choice = Fuaran.MethodCards.Choice.Mechanical
             }
             Signature = {
                 ToolName = "view_" + v.Id
@@ -352,23 +356,25 @@ module ViewRegistry =
                     |> List.map (fun p -> {
                         Name = p.Name
                         Meaning = p.Description
-                        Schema = schemaOf p
+                        Type = parameterType p
                         Required = p.Required
                         Default = None
-                        Range = None
-                        Role = None
                     })
+                Roles = []
+                Seed = None
                 Refusals = [
                     {
                         Name = ArgumentCondition
                         Statement = "Every argument is of its parameter's type."
                         Remedy = "Write each argument as its parameter's type."
+                        Check = None
                     }
                     {
                         Name = EvaluationCondition
                         Statement = "The view's tables can be read and the view evaluated over them."
                         Remedy =
                             "Narrow the period range or the subject prefix, or read the refusal the slice read gives."
+                        Check = None
                     }
                 ]
             }
@@ -387,7 +393,6 @@ module ViewRegistry =
                 ]
                 Diagnostics = []
                 Warnings = []
-                Facts = []
             }
             Interpretation = {
                 Rules = [ "A withheld column's cells are empty: its lineage reads a withheld cell." ]
@@ -414,8 +419,9 @@ module ViewRegistry =
 
     /// The evaluator a view's card is bound to.
     let evaluator (view: RegisteredView) : MethodEvaluator = {
-        DefinitionHash = view.PipelineHash
+        DefinitionHash = definitionHash view
         Checks = Map.ofList [ ViewTableCondition, fun call -> call.Slice.TableId = view.Definition.Table ]
+        Asserts = []
         Evaluate =
             fun read call -> async {
                 let arguments =

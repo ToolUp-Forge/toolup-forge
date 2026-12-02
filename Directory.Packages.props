@@ -26,6 +26,13 @@
          release on nuget.org. 0.3.0 floors Fuaran.Core.Text and
          Fuaran.Core.Unit at 0.46.0, the Core pin above. -->
     <FuaranFactsVersion>0.3.0</FuaranFactsVersion>
+    <!-- The fuaran-method-cards repository's pin, for Fuaran.MethodCards: the
+         method card specification's card type, codec, rules and hash, which
+         ToolUp.Facts.Core's method registry reads cards as. Public: a release
+         on nuget.org. 0.1.0 floors Fuaran.Core.Wire and
+         Fuaran.Core.ContentAddress at 0.46.0 and Fuaran.Facts at 0.3.0, the
+         pins above, so the graph holds one version of each. -->
+    <FuaranMethodCardsVersion>0.1.0</FuaranMethodCardsVersion>
   </PropertyGroup>
   <PropertyGroup>
     <!-- The Fuaran-UI repository's pin, for Fuaran.UI and Fuaran.UI.Charts
@@ -193,6 +200,11 @@
          nuget.org at the one fuaran-facts pin. FSharp.Core and Fuaran.Core
          only, Fable-clean. See docs/platform/facts.md. -->
     <PackageVersion Include="Fuaran.Facts" Version="$(FuaranFactsVersion)" />
+    <!-- The published Apache-2.0 method card specification
+         (Fuaran.MethodCards): the card a method registers by is the
+         package's, read from nuget.org at the one fuaran-method-cards pin.
+         See docs/platform/facts.md. -->
+    <PackageVersion Include="Fuaran.MethodCards" Version="$(FuaranMethodCardsVersion)" />
     <!-- Phase 1129 — the published Apache-2.0 Fuaran-UI libraries the fact
          presentation builders, and InterPlatform's fit-diagnostic charts
          (the second consumer of this pin), draw with: `Fuaran.UI` (the node vocabulary

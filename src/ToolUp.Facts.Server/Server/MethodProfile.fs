@@ -7,6 +7,7 @@ open System
 open System.Text
 open System.Text.Json
 open ToolUp.Platform
+open Fuaran.MethodCards
 
 // ─── The method profile ──────────────────────────────────────────────
 //
@@ -36,12 +37,15 @@ module internal MethodTokens =
         )
 
 /// One registered method: its card, the grammar its tool's spec is read
-/// under, and its tool.
+/// under, the derived metrics it asserts facts of, and its tool.
 type RegisteredMethod = {
     /// The card.
-    Card: MethodCard
+    Card: Card
     /// The grammar the card's entry carries, when its tool has one.
     Grammar: string option
+    /// The registered derived metrics its evaluator asserts facts of. Empty:
+    /// its result is a block only.
+    Asserts: string list
     /// The tool registration built.
     Tool: MethodToolBuild
 }
@@ -80,11 +84,11 @@ module MethodProfile =
 
     let private code (s: string) = "`" + s + "`"
 
-    let private determinism (d: MethodDeterminism) : string =
+    let private determinism (d: Determinism) : string =
         match d with
-        | MethodDeterminism.Pinned -> "pinned: the same inputs give the same result on every host"
-        | MethodDeterminism.Seeded -> "stochastic, seeded and replayable"
-        | MethodDeterminism.HostRounded -> "deterministic up to the host's rounding"
+        | Determinism.Pinned -> "pinned: the same inputs give the same result on every host"
+        | Determinism.SeededReplayable -> "stochastic, seeded and replayable"
+        | Determinism.HostRounded -> "deterministic up to the host's rounding"
 
     /// One card's entry in the fragment: never its examples.
     let entry (method: RegisteredMethod) : string =
@@ -117,8 +121,15 @@ module MethodProfile =
             (card.Applicability.Alternatives
              |> List.map (fun a -> sprintf "%s when %s" (code a.Method) a.PreferWhen))
 
-        if card.Applicability.Choice = MethodChoice.Judgement then
-            line "- Choosing it is a judgement: propose it, say why, and let the user decide."
+        match card.Applicability.Choice with
+        | Choice.Judgement(parameter, evidence, _) ->
+            line (
+                sprintf
+                    "- Choosing it is a judgement: propose it, say why, and let the user decide. A call that sets %s carries %s."
+                    (code parameter)
+                    (code evidence)
+            )
+        | Choice.Mechanical -> ()
 
         listed "Reading the result" card.Interpretation.Rules
         listed "Say" card.Interpretation.Say
@@ -154,21 +165,52 @@ module MethodProfile =
 
     // ── describe_method ───────────────────────────────────────────
 
-    let private condition (c: MethodCondition) = {|
+    let private checkText (check: Check) : string =
+        match check with
+        | Check.MinRows rows -> sprintf "the data has at least %d rows" rows
+        | Check.MinRowsPer(parameter, factor) ->
+            sprintf "the data has at least %d rows for each unit of '%s'" factor parameter
+        | Check.MinColumns(role, columns) ->
+            sprintf "the role '%s' binds at least %d columns" (CardCodec.roleName role) columns
+        | Check.MaxMissingPercent(role, percent) ->
+            sprintf
+                "no column the role '%s' binds is missing in more than %d%% of rows"
+                (CardCodec.roleName role)
+                percent
+
+    let private condition (c: Condition) = {|
         name = c.Name
         statement = c.Statement
         remedy = c.Remedy
+        check = c.Check |> Option.map checkText |> Option.defaultValue ""
     |}
 
-    /// A card's full text, as `describe_method` answers it.
-    let describe (card: MethodCard) : string =
+    let private sliceArguments =
+        SpecTool.sliceParameters |> List.map _.Name |> Set.ofList
+
+    /// A registered method's full text, as `describe_method` answers it: its
+    /// card, and each argument its tool declares beside the slice.
+    let describe (method: RegisteredMethod) : string =
+        let card = method.Card
+
+        let typed = card.Signature.Parameters |> List.map (fun p -> p.Name, p) |> Map.ofList
+
         FactTool.serialize {|
             ``method`` = {|
                 id = card.Identity.Id
                 version = card.Identity.Version
                 definitionHash = card.Identity.DefinitionHash
+                binding =
+                    match card.Identity.Binding with
+                    | Binding.Kernel -> "kernel"
+                    | Binding.Routine -> "routine"
                 package = card.Identity.Package
                 determinism = determinism card.Identity.Determinism
+                exactness =
+                    match card.Identity.Exactness with
+                    | Some Exactness.Pinned -> "pinned"
+                    | Some Exactness.HostRounded -> "host-rounded"
+                    | None -> ""
             |}
             tool = card.Signature.ToolName
             meaning = {|
@@ -187,19 +229,48 @@ module MethodProfile =
                     |})
                 choice =
                     match card.Applicability.Choice with
-                    | MethodChoice.Mechanical -> "mechanical"
-                    | MethodChoice.Judgement -> "judgement"
+                    | Choice.Mechanical -> "mechanical"
+                    | Choice.Judgement _ -> "judgement"
+                judgement =
+                    match card.Applicability.Choice with
+                    | Choice.Judgement(parameter, evidence, c) -> [
+                        {|
+                            parameter = parameter
+                            evidence = evidence
+                            condition = condition c
+                        |}
+                      ]
+                    | Choice.Mechanical -> []
             |}
             arguments =
-                card.Signature.Parameters
-                |> List.map (fun p -> {|
-                    name = p.Name
-                    meaning = p.Meaning
-                    required = p.Required
-                    ``default`` = p.Default |> Option.defaultValue ""
-                    range = p.Range |> Option.defaultValue ""
-                    role = p.Role |> Option.defaultValue ""
+                method.Tool.Definition.Parameters
+                |> List.filter (fun d -> not (sliceArguments.Contains d.Name) && d.Name <> MethodTool.RolesArgument)
+                |> List.map (fun d ->
+                    match typed.TryFind d.Name with
+                    | Some p -> {|
+                        name = p.Name
+                        meaning = p.Meaning
+                        required = p.Required
+                        ``default`` = p.Default |> Option.map MethodTool.defaultText |> Option.defaultValue ""
+                        range = MethodTool.rangeOf p |> Option.defaultValue ""
+                      |}
+                    | None -> {|
+                        name = d.Name
+                        meaning = d.Description
+                        required = d.Required
+                        ``default`` = d.Default |> Option.defaultValue ""
+                        range = ""
+                      |})
+            roles =
+                card.Signature.Roles
+                |> List.map (fun r -> {|
+                    role = CardCodec.roleName r.Role
+                    meaning = r.Meaning
+                    required = r.Required
+                    many = r.Many
+                    levels = r.Levels |> List.map CardCodec.levelName
                 |})
+            seed = card.Signature.Seed |> Option.defaultValue ""
             refusals = card.Signature.Refusals |> List.map condition
             outputs = {|
                 tables =
@@ -215,9 +286,16 @@ module MethodProfile =
                         name = d.Name
                         meaning = d.Meaning
                         healthy = d.Healthy
+                        bands =
+                            d.Bands
+                            |> List.map (fun b -> {|
+                                atLeast = b.AtLeast
+                                reads = b.Reads
+                                healthy = b.Healthy
+                            |})
                     |})
                 warnings = card.Outputs.Warnings
-                facts = card.Outputs.Facts
+                facts = method.Asserts
             |}
             interpretation = {|
                 rules = card.Interpretation.Rules
@@ -232,7 +310,7 @@ module MethodProfile =
                 card.Examples
                 |> List.map (fun e -> {|
                     title = e.Title
-                    call = e.Call
+                    call = Fuaran.MethodCards.Wire.write e.Call |> Result.defaultValue ""
                     result = e.Result
                     explanation = e.Explanation
                 |})
@@ -263,7 +341,7 @@ module MethodProfile =
                 methods
                 |> List.tryFind (fun m -> m.Card.Identity.Id = name || m.Card.Signature.ToolName = name)
             with
-            | Some m -> describe m.Card
+            | Some m -> describe m
             | None ->
                 sprintf
                     "%s refused the request: no method '%s' is registered; the registered methods are %s."

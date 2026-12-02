@@ -9,6 +9,8 @@
         <ProjectReference Include="..\ToolUp.Platform.Core\ToolUp.Platform.Core.fsproj" />
         <!-- The Fact kernel: the published Fuaran.Facts package. -->
         <PackageReference Include="Fuaran.Facts" />
+        <!-- The method card: the published Fuaran.MethodCards package. -->
+        <PackageReference Include="Fuaran.MethodCards" />
     </ItemGroup>
     <ItemGroup>
         <None Include="..\ToolUp.Facts\README.md" Pack="true" PackagePath="\" />
@@ -20,17 +22,17 @@
         <Compile Include="Shared\FactWrite.fs" />
         <Compile Include="Shared\DisclosureTypes.fs" />
         <Compile Include="Shared\PlanTypes.fs" />
-        <!-- Phase 889 — the delegate fact: a population held as one record
+        <!-- The delegate fact: a population held as one record
              pointing at a declared fact table. -->
         <Compile Include="Shared\DelegateFactTypes.fs" />
-        <!-- Phase 897 — team-to-team fact publication: the grant, the two
+        <!-- Team-to-team fact publication: the grant, the two
              consents, the target's declaration and the refusals. -->
         <Compile Include="Shared\PublicationTypes.fs" />
         <Compile Include="Shared\SpecToolTypes.fs" />
-        <!-- Method cards: the mirror of a card's eight parts, and the refusal
-             a method tool answers with. After the spec-tool vocabulary. -->
-        <Compile Include="Shared\MethodCardTypes.fs" />
-        <!-- Phase 1145 — evaluate_pipeline: the request, the result, the
+        <!-- The refusal a method tool answers with, over the package's card.
+             After the spec-tool vocabulary. -->
+        <Compile Include="Shared\MethodRefusal.fs" />
+        <!-- evaluate_pipeline: the request, the result, the
              withheld report and the refusals, carrying the pipeline and the
              result table as codec strings. -->
         <Compile Include="Shared\PipelineToolTypes.fs" />

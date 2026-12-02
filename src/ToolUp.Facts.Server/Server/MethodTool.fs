@@ -10,20 +10,23 @@ open System.Text.Json
 open Microsoft.AspNetCore.Http
 open ToolUp.Platform
 open ToolUp.Platform.Scope
+open Fuaran.MethodCards
 
 // ─── One tool per method card ────────────────────────────────────────
 //
-// A method card becomes one spec tool (`SpecTool`). What is generated from
-// the card, so nothing is written twice:
+// A method card (`Fuaran.MethodCards.Card`) becomes one spec tool
+// (`SpecTool`). What is generated from the card, so nothing is written twice:
 //
 //   - the tool's name is the card's tool name, its description the card's
 //     meaning paragraph, and its parameters the door's slice arguments
-//     followed by the card's own, each declared from the schema the card
-//     gives it (with its default and admissible range in its description);
+//     followed by the card's own, each declared from its typed parameter
+//     (with its default and admissible range in its description), then
+//     `roles` where the card declares a data contract;
 //   - the validator refuses a call that omits a required argument, writes one
-//     of the wrong type or outside its closed set, or fails a precondition the
-//     evaluator checks before any read, all together and each by name, the
-//     precondition by the card's own name with the card's remedy;
+//     of the wrong type, outside its closed set or outside its bounds, sets a
+//     judged argument without its evidence, or fails a precondition the
+//     evaluator checks before any read, each by name, the precondition by the
+//     card's own name with the card's remedy;
 //   - the result is the evaluator's table, which the door bounds and, where
 //     it declares rows, asserts as facts whose method is the card's identity:
 //     `Computed(card id, card version, parameter hash)`, the parameter hash
@@ -42,11 +45,12 @@ open ToolUp.Platform.Scope
 /// A call of a method, as its evaluator reads it.
 type MethodCall = {
     /// The method called.
-    Method: MethodIdentity
+    Method: Identity
     /// The slice the method is evaluated over.
     Slice: FactSliceQuery
     /// The method's own arguments, by name: those the call wrote and the
-    /// defaults of those it omitted.
+    /// defaults of those it omitted, and `roles` where the card declares a
+    /// data contract.
     Arguments: Map<string, JsonElement>
     /// The hash over the card's definition hash and the arguments: the
     /// parameter hash a fact computed by the call names.
@@ -71,6 +75,10 @@ type MethodEvaluator = {
     /// precondition name: whether the call meets it. A precondition on the
     /// data is the evaluation's to refuse.
     Checks: Map<string, MethodCall -> bool>
+    /// The registered derived metrics the evaluation asserts facts of. Empty:
+    /// the result is a block only, and the tool declares no write. The card
+    /// names its outputs; which of them are recorded as facts is the host's.
+    Asserts: string list
     /// The evaluation over the gated slice: the result, or the name of the
     /// card condition (a precondition or a declared refusal) it refused under.
     Evaluate: SpecRead -> MethodCall -> Async<Result<MethodEvaluation, string>>
@@ -98,12 +106,13 @@ type MethodToolBuild = {
 type MethodBinding
     internal
     (
-        card: MethodCard,
+        card: Card,
         definitionHash: string,
         checks: string list,
+        asserts: string list,
         operation: (string * string) option,
         grammar: string option,
-        build: (MethodParameter * ToolSchemaNode) list -> MethodToolBuild
+        build: unit -> MethodToolBuild
     ) =
     /// The card.
     member _.Card = card
@@ -111,6 +120,8 @@ type MethodBinding
     member _.DefinitionHash = definitionHash
     /// The preconditions the binding checks before any read.
     member _.Checks = checks
+    /// The registered derived metrics the binding asserts facts of.
+    member _.Asserts = asserts
     /// The operation id and version a bound spec tool asserts under, when
     /// the binding is over one.
     member _.Operation = operation
@@ -125,134 +136,128 @@ module MethodTool =
 
     // ── The signature's schemas ───────────────────────────────────
 
-    let private descriptionOf (e: JsonElement) : string =
-        match e.TryGetProperty "description" with
-        | true, d when d.ValueKind = JsonValueKind.String -> d.GetString()
-        | _ -> ""
+    /// The argument a card's data contract is written under: one member per
+    /// declared role, each naming a column or a list of columns.
+    [<Literal>]
+    let RolesArgument = "roles"
 
-    let rec private nodeAt (path: string) (e: JsonElement) : Result<ToolSchemaNode, string> =
-        if e.ValueKind <> JsonValueKind.Object then
-            Error(sprintf "%s is not a schema object" path)
-        else
-            match e.TryGetProperty "type" with
-            | true, t when t.ValueKind = JsonValueKind.String ->
-                match t.GetString() with
-                | "string" ->
-                    match e.TryGetProperty "enum" with
-                    | false, _ -> Ok(SchemaString [])
-                    | true, values when
-                        values.ValueKind = JsonValueKind.Array
-                        && values.GetArrayLength() > 0
-                        && values.EnumerateArray()
-                           |> Seq.forall (fun v -> v.ValueKind = JsonValueKind.String)
-                        ->
-                        Ok(SchemaString [ for v in values.EnumerateArray() -> v.GetString() ])
-                    | true, _ -> Error(sprintf "%s.enum is not a non-empty array of strings" path)
-                | "number" -> Ok SchemaNumber
-                | "integer" -> Ok SchemaInteger
-                | "boolean" -> Ok SchemaBoolean
-                | "array" ->
-                    match e.TryGetProperty "items" with
-                    | true, items -> nodeAt (path + ".items") items |> Result.map SchemaArray
-                    | false, _ -> Error(sprintf "%s is an array with no items schema" path)
-                | "object" ->
-                    let required =
-                        match e.TryGetProperty "required" with
-                        | true, r when r.ValueKind = JsonValueKind.Array -> [
-                            for v in r.EnumerateArray() ->
-                                if v.ValueKind = JsonValueKind.String then
-                                    v.GetString()
-                                else
-                                    ""
-                          ]
-                        | _ -> []
+    /// A parameter's tool schema, from its type.
+    let schemaOf (parameter: Parameter) : ToolSchemaNode =
+        match parameter.Type with
+        | ParameterType.Integer _ -> SchemaInteger
+        | ParameterType.Number _ -> SchemaNumber
+        | ParameterType.Boolean -> SchemaBoolean
+        | ParameterType.String admissible -> SchemaString admissible
 
-                    let members =
-                        match e.TryGetProperty "properties" with
-                        | true, p when p.ValueKind = JsonValueKind.Object -> [ for m in p.EnumerateObject() -> m ]
-                        | _ -> []
+    let private invariant (f: float) =
+        f.ToString("R", Globalization.CultureInfo.InvariantCulture)
 
-                    let names = members |> List.map _.Name |> Set.ofList
+    let private bounds (lo: string option) (hi: string option) : string option =
+        match lo, hi with
+        | Some lo, Some hi -> Some(sprintf "%s to %s" lo hi)
+        | Some lo, None -> Some(sprintf "at least %s" lo)
+        | None, Some hi -> Some(sprintf "at most %s" hi)
+        | None, None -> None
 
-                    match required |> List.tryFind (fun r -> not (names.Contains r)) with
-                    | Some missing -> Error(sprintf "%s requires '%s', which it does not declare" path missing)
-                    | None ->
-                        let rec fields acc (ms: JsonProperty list) =
-                            match ms with
-                            | [] -> Ok(SchemaObject(List.rev acc))
-                            | m :: rest ->
-                                match nodeAt (path + "." + m.Name) m.Value with
-                                | Error e -> Error e
-                                | Ok node ->
-                                    fields
-                                        (ToolSchema.field
-                                            m.Name
-                                            (descriptionOf m.Value)
-                                            (List.contains m.Name required)
-                                            node
-                                         :: acc)
-                                        rest
+    /// A parameter's admissible range, as the model reads it: its bounds.
+    /// A closed set of strings is the schema's enum, not a range.
+    let rangeOf (parameter: Parameter) : string option =
+        match parameter.Type with
+        | ParameterType.Integer(lo, hi) -> bounds (lo |> Option.map string) (hi |> Option.map string)
+        | ParameterType.Number(lo, hi) -> bounds (lo |> Option.map invariant) (hi |> Option.map invariant)
+        | ParameterType.Boolean
+        | ParameterType.String _ -> None
 
-                        fields [] members
-                | other -> Error(sprintf "%s has type '%s', which a tool schema does not carry" path other)
-            | _ -> Error(sprintf "%s names no type" path)
+    /// A default as JSON text.
+    let defaultText (value: DefaultValue) : string =
+        match value with
+        | DefaultValue.Integer i -> string i
+        | DefaultValue.Number f -> invariant f
+        | DefaultValue.Boolean b -> if b then "true" else "false"
+        | DefaultValue.String s -> JsonSerializer.Serialize s
 
-    /// A parameter's schema as a tool schema, or why it does not decode.
-    let schemaOf (parameter: MethodParameter) : Result<ToolSchemaNode, string> =
-        try
-            use document = JsonDocument.Parse parameter.Schema
-            nodeAt parameter.Name document.RootElement
-        with :? JsonException as e ->
-            Error(sprintf "the schema is not JSON: %s" e.Message)
+    /// The data contract's schema, when the card declares one: an object with
+    /// one member per role, a list of column names where the role binds many.
+    let rolesSchemaOf (card: Card) : ToolSchemaNode option =
+        match card.Signature.Roles with
+        | [] -> None
+        | roles ->
+            roles
+            |> List.map (fun r ->
+                let levels =
+                    match r.Levels with
+                    | [] -> ""
+                    | levels ->
+                        " Admitted levels: "
+                        + (levels |> List.map CardCodec.levelName |> String.concat ", ")
+                        + "."
+
+                ToolSchema.field
+                    (CardCodec.roleName r.Role)
+                    (r.Meaning + levels)
+                    r.Required
+                    (if r.Many then
+                         ToolSchema.arrayOf ToolSchema.text
+                     else
+                         ToolSchema.text))
+            |> ToolSchema.objectOf
+            |> Some
 
     // ── The declaration ───────────────────────────────────────────
 
     /// The description a parameter is declared with: its meaning, then its
     /// admissible range and its default where the card gives them.
-    let parameterText (parameter: MethodParameter) : string =
+    let parameterText (parameter: Parameter) : string =
         String.concat "" [
             parameter.Meaning
-            match parameter.Range with
+            match rangeOf parameter with
             | Some range -> sprintf " Admissible: %s." range
             | None -> ()
             match parameter.Default with
-            | Some d -> sprintf " Default: %s." d
+            | Some d -> sprintf " Default: %s." (defaultText d)
             | None -> ()
         ]
 
+    /// The card's own declared parameters: one per argument, then `roles`
+    /// where the card declares a data contract.
+    let parametersOf (card: Card) : ToolParameterSchema list = [
+        for p in card.Signature.Parameters do
+            {
+                ToolSchema.parameter p.Name (parameterText p) p.Required (schemaOf p) with
+                    Default = p.Default |> Option.map defaultText
+            }
+        match rolesSchemaOf card with
+        | Some node ->
+            ToolSchema.parameter
+                RolesArgument
+                "The data contract: the columns that play each role."
+                (card.Signature.Roles |> List.exists _.Required)
+                node
+        | None -> ()
+    ]
+
     /// The effects a card's tool declares: the read, and the write when its
-    /// outputs assert facts.
-    let effectsOf (card: MethodCard) : ToolEffectDeclaration =
-        if card.Outputs.Facts.IsEmpty then
+    /// evaluator asserts facts.
+    let effectsOf (asserts: string list) : ToolEffectDeclaration =
+        if asserts.IsEmpty then
             ToolEffectDeclaration.readFacts
         else
             ToolEffectDeclaration.declare [ ReadFacts; ComputeFacts; WriteState FactEvents.SourceModule ]
 
-    /// The declaration generated from a card and its decoded parameters:
-    /// server-resident, on both surfaces, under the fact store's source.
-    let definitionOf
-        (card: MethodCard)
-        (parameters: (MethodParameter * ToolSchemaNode) list)
-        (effects: ToolEffectDeclaration)
-        : AIToolDefinition =
-        {
-            Name = card.Signature.ToolName
-            Description = card.Meaning.Summary
-            Parameters =
-                SpecTool.sliceParameters
-                @ (parameters
-                   |> List.map (fun (p, node) -> {
-                       ToolSchema.parameter p.Name (parameterText p) p.Required node with
-                           Default = p.Default
-                   }))
-            SourceModule = FactEvents.SourceModule
-            EmitsActions = None
-            Location = ServerResident
-            Surface = Both
-            IsLiveInterface = false
-            ResultBudget = DefaultResultBudget
-            Effects = effects
-        }
+    /// The declaration generated from a card: server-resident, on both
+    /// surfaces, under the fact store's source.
+    let definitionOf (card: Card) (effects: ToolEffectDeclaration) : AIToolDefinition = {
+        Name = card.Signature.ToolName
+        Description = card.Meaning.Summary
+        Parameters = SpecTool.sliceParameters @ parametersOf card
+        SourceModule = FactEvents.SourceModule
+        EmitsActions = None
+        Location = ServerResident
+        Surface = Both
+        IsLiveInterface = false
+        ResultBudget = DefaultResultBudget
+        Effects = effects
+    }
 
     // ── The arguments ─────────────────────────────────────────────
 
@@ -350,16 +355,54 @@ module MethodTool =
         |> Convert.ToHexString
         |> _.ToLowerInvariant()
 
-    let private defaultOf (text: string) : JsonElement =
-        use document = JsonDocument.Parse text
+    let private defaultOf (value: DefaultValue) : JsonElement =
+        use document = JsonDocument.Parse(defaultText value)
         document.RootElement.Clone()
+
+    /// The refusal an argument of its parameter's type earns outside the
+    /// bounds the parameter declares, named as the specification names it.
+    let internal rangeRefusal (methodId: string) (parameter: Parameter) (v: JsonElement) : MethodRefusal option =
+        let outside (lo: float option) (hi: float option) (x: float) =
+            (lo |> Option.exists (fun lo -> x < lo))
+            || (hi |> Option.exists (fun hi -> x > hi))
+
+        let refused =
+            v.ValueKind = JsonValueKind.Number
+            && match parameter.Type with
+               | ParameterType.Integer(lo, hi) ->
+                   match v.TryGetInt64() with
+                   | true, i -> outside (lo |> Option.map float) (hi |> Option.map float) (float i)
+                   | false, _ -> false
+               | ParameterType.Number(lo, hi) -> outside lo hi (v.GetDouble())
+               | ParameterType.Boolean
+               | ParameterType.String _ -> false
+
+        if refused then
+            let refusal: Refusal = {
+                Name = "ArgumentOutOfRange"
+                Remedy = sprintf "'%s' admits %s" parameter.Name (rangeOf parameter |> Option.defaultValue "any value")
+                At = "call." + parameter.Name
+            }
+
+            Some(MethodRefusal.Specification(methodId, refusal))
+        else
+            None
+
+    /// The condition a judgement card refuses a call by when it sets the
+    /// judged argument without the evidence the card names, if it does.
+    let internal judgementUnmet (card: Card) (given: string -> bool) : Condition option =
+        match card.Applicability.Choice with
+        | Choice.Judgement(parameter, evidence, condition) when given parameter && not (given evidence) ->
+            Some condition
+        | Choice.Judgement _
+        | Choice.Mechanical -> None
 
     // ── The tool over an evaluator ────────────────────────────────
 
     /// The text the model reads for a method's result: the method, the
     /// evaluator's summary, the card's diagnostics with their healthy ranges
     /// and its reading rules. Never a figure.
-    let summaryOf (card: MethodCard) (evaluation: MethodEvaluation) : string =
+    let summaryOf (card: Card) (evaluation: MethodEvaluation) : string =
         FactTool.serialize {|
             ``method`` = {|
                 id = card.Identity.Id
@@ -380,53 +423,85 @@ module MethodTool =
                 "The result's figures are the server's evaluation, shown to the user; present them and state no number that is not an asserted fact."
         |}
 
-    let private conditionNamed (card: MethodCard) (name: string) : MethodCondition option =
-        card.Applicability.Preconditions @ card.Signature.Refusals
-        |> List.tryFind (fun c -> c.Name = name)
+    /// Every condition a card names: its preconditions, its evaluator's
+    /// refusals and the judgement its choice requires.
+    let conditionsOf (card: Card) : Condition list =
+        card.Applicability.Preconditions
+        @ card.Signature.Refusals
+        @ (match card.Applicability.Choice with
+           | Choice.Judgement(_, _, condition) -> [ condition ]
+           | Choice.Mechanical -> [])
 
-    /// The spec tool a card becomes over an evaluator and its decoded
-    /// parameters.
+    /// The spec tool a card becomes over an evaluator.
     let internal specToolOf
-        (card: MethodCard)
+        (card: Card)
         (evaluator: MethodEvaluator)
-        (parameters: (MethodParameter * ToolSchemaNode) list)
         : SpecTool<MethodCall, MethodRefusal, MethodEvaluation> =
         let methodId = card.Identity.Id
+        let parameters = card.Signature.Parameters
+
+        let roles =
+            rolesSchemaOf card
+            |> Option.map (fun node -> node, card.Signature.Roles |> List.exists _.Required)
 
         let decode (root: JsonElement) : Result<SpecRequest<MethodCall>, MethodRefusal> =
+            let given (name: string) =
+                match root.TryGetProperty name with
+                | true, v -> v.ValueKind <> JsonValueKind.Null
+                | false, _ -> false
+
             match SpecTool.sliceOf root with
             | Error door -> Error(MethodRefusal.Door door)
             | Ok slice ->
-                let arguments =
-                    parameters
-                    |> List.choose (fun (p, _) ->
-                        match root.TryGetProperty p.Name with
-                        | true, v when v.ValueKind <> JsonValueKind.Null -> Some(p.Name, v.Clone())
-                        | _ -> p.Default |> Option.map (fun d -> p.Name, defaultOf d))
-                    |> Map.ofList
+                match judgementUnmet card given with
+                | Some condition -> Error(MethodRefusal.Unmet(methodId, condition))
+                | None ->
+                    let arguments =
+                        [
+                            for p in parameters do
+                                if given p.Name then
+                                    p.Name, (root.GetProperty p.Name).Clone()
+                                else
+                                    match p.Default with
+                                    | Some d -> p.Name, defaultOf d
+                                    | None -> ()
+                            if roles.IsSome && given RolesArgument then
+                                RolesArgument, (root.GetProperty RolesArgument).Clone()
+                        ]
+                        |> Map.ofList
 
-                Ok {
-                    Slice = slice
-                    Spec = {
-                        Method = card.Identity
+                    Ok {
                         Slice = slice
-                        Arguments = arguments
-                        ParameterHash = parameterHash card.Identity.DefinitionHash arguments
+                        Spec = {
+                            Method = card.Identity
+                            Slice = slice
+                            Arguments = arguments
+                            ParameterHash = parameterHash card.Identity.DefinitionHash arguments
+                        }
                     }
-                }
 
         let validate (_: ResolvedScope) (_: string) (request: SpecRequest<MethodCall>) =
             let call = request.Spec
 
+            let declared = [
+                for p in parameters -> p.Name, p.Required, schemaOf p, Some p
+                match roles with
+                | Some(node, required) -> RolesArgument, required, node, None
+                | None -> ()
+            ]
+
             let signature = [
-                for p, node in parameters do
-                    match call.Arguments.TryFind p.Name with
-                    | None when p.Required -> MethodRefusal.MissingArgument(methodId, p.Name)
+                for name, required, node, parameter in declared do
+                    match call.Arguments.TryFind name with
+                    | None when required -> MethodRefusal.MissingArgument(methodId, name)
                     | None -> ()
                     | Some v ->
-                        match argumentRefusal methodId p.Name node v with
+                        match argumentRefusal methodId name node v with
                         | Some refusal -> refusal
-                        | None -> ()
+                        | None ->
+                            match parameter |> Option.bind (fun p -> rangeRefusal methodId p v) with
+                            | Some refusal -> refusal
+                            | None -> ()
             ]
 
             let unmet =
@@ -448,13 +523,13 @@ module MethodTool =
             match! evaluator.Evaluate read request.Spec with
             | Ok evaluation -> return Ok evaluation
             | Error name ->
-                match conditionNamed card name with
+                match conditionsOf card |> List.tryFind (fun c -> c.Name = name) with
                 | Some condition -> return Error(MethodRefusal.Unmet(methodId, condition))
                 | None -> return Error(MethodRefusal.Undeclared(methodId, name))
         }
 
         {
-            Definition = definitionOf card parameters (effectsOf card)
+            Definition = definitionOf card (effectsOf evaluator.Asserts)
             OperationId = methodId
             Version = card.Identity.Version
             Decode = decode
@@ -475,24 +550,28 @@ module MethodTool =
     /// A card bound to an evaluator its registering component supplies: a
     /// card read from a package, or one built in code. Checked when it is
     /// registered.
-    let bind (card: MethodCard) (evaluator: MethodEvaluator) : MethodBinding =
+    let bind (card: Card) (evaluator: MethodEvaluator) : MethodBinding =
         MethodBinding(
             card,
             evaluator.DefinitionHash,
             evaluator.Checks |> Map.toList |> List.map fst,
+            evaluator.Asserts,
             None,
             None,
-            fun parameters -> built (specToolOf card evaluator parameters)
+            fun () -> built (specToolOf card evaluator)
         )
 
     /// A card bound to an existing spec tool, which keeps its own decoding,
-    /// validation, evaluation and effects and takes its name, description and
-    /// parameters from the card. The card's id and version must be the tool's
-    /// operation id and version, and `definitionHash` is the definition the
-    /// tool implements; `grammar` is the text the tool's spec is read under,
-    /// which the card's profile entry carries.
+    /// validation, evaluation and effects and takes its name and description
+    /// from the card. Its parameters are the card's typed ones, then each the
+    /// tool declares that the card does not: an argument the specification
+    /// types no shape for (an array or an object, such as a pipeline) keeps
+    /// the tool's own declaration. The card's id and version must be the
+    /// tool's operation id and version, and `definitionHash` is the definition
+    /// the tool implements; `grammar` is the text the tool's spec is read
+    /// under, which the card's profile entry carries.
     let ofSpecTool
-        (card: MethodCard)
+        (card: Card)
         (definitionHash: string)
         (grammar: string option)
         (tool: SpecTool<'Spec, 'Refusal, 'Result>)
@@ -501,11 +580,20 @@ module MethodTool =
             card,
             definitionHash,
             [],
+            [],
             Some(tool.OperationId, tool.Version),
             grammar,
-            fun parameters ->
+            fun () ->
+                let generated = definitionOf card tool.Definition.Effects
+                let named = generated.Parameters |> List.map _.Name |> Set.ofList
+
                 built {
                     tool with
-                        Definition = definitionOf card parameters tool.Definition.Effects
+                        Definition = {
+                            generated with
+                                Parameters =
+                                    generated.Parameters
+                                    @ (tool.Definition.Parameters |> List.filter (fun p -> not (named.Contains p.Name)))
+                        }
                 }
         )
