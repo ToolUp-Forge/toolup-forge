@@ -66,6 +66,12 @@ ToolUp.Platform.Config.ConfigMigrationRegistry+ConfigMigrationSupport.Registry :
 ToolUp.Platform.Config.ConfigMigrationRegistry+MigratingConfigStore (class)
 ToolUp.Platform.Config.ConfigMigrationRegistry+MigratingConfigStore..ctor(ToolUp.Platform.Config.IConfigStore, ToolUp.Platform.Config.ConfigMigrationRegistry+ConfigMigrationSupport)
 ToolUp.Platform.Config.ConfigMigrationRegistry+MigratingConfigStore.Inner : ToolUp.Platform.Config.IConfigStore { get }
+ToolUp.Platform.Config.ConfigPlaceholderValidator (class)
+ToolUp.Platform.Config.ConfigPlaceholderValidator.builtInMarkers : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
+ToolUp.Platform.Config.ConfigPlaceholderValidator.markerOf(Microsoft.FSharp.Collections.FSharpList`1[System.String], System.String) : Microsoft.FSharp.Core.FSharpOption`1[System.String]
+ToolUp.Platform.Config.ConfigPlaceholderValidator.markers(Microsoft.FSharp.Core.FSharpOption`1[System.String]) : Microsoft.FSharp.Collections.FSharpList`1[System.String]
+ToolUp.Platform.Config.ConfigPlaceholderValidator+ConfigPlaceholderValidator (class)
+ToolUp.Platform.Config.ConfigPlaceholderValidator+ConfigPlaceholderValidator..ctor(Microsoft.FSharp.Core.FSharpOption`1[System.TimeSpan])
 ToolUp.Platform.Config.ConfigProfiles (class)
 ToolUp.Platform.Config.ConfigProfiles.available() : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.ConfigKeys+ConfigProfile]
 ToolUp.Platform.Config.ConfigProfiles.bootLine() : Microsoft.FSharp.Core.FSharpOption`1[System.String]
