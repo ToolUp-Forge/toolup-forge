@@ -6,6 +6,7 @@ namespace ToolUp.Facts
 open System
 open Microsoft.FSharp.Reflection
 open ToolUp.Platform
+open Fuaran.Core
 open Fuaran.MethodCards
 
 // ─── The method registry ─────────────────────────────────────────────
@@ -24,7 +25,8 @@ open Fuaran.MethodCards
 //   - a card that breaks a rule of the method card specification
 //     (`Rules.check`: its id, version, definition hash, tool name, argument
 //     and condition names, defaults, bounds, seed, bands and templates), each
-//     rule by the path it is refused at;
+//     rule by the path it is refused at, or whose prompt fragment does not
+//     fit the default budget;
 //   - a card whose id or tool name repeats another card's (or
 //     `describe_method`'s), or which has no meaning paragraph;
 //   - a parameter that is one of the slice arguments every method takes, or
@@ -141,6 +143,20 @@ module MethodRegistry =
         | ParameterType.String _, Some(DefaultValue.String _) -> None
         | t, Some _ -> Some(sprintf "it is not a %s" (CardCodec.typeName t))
 
+    /// The artefacts the specification generates from a card at
+    /// registration: its tool definition and its prompt-fragment entry, or
+    /// every refusal met generating them.
+    let private generated (card: Card) : Result<JVal * JVal, Refusal list> =
+        match ToolDefinition.generate card, PromptFragment.generate card with
+        | Ok tool, Ok fragment -> Ok(tool, fragment)
+        | tool, fragment ->
+            let faults r =
+                match r with
+                | Error refusals -> refusals
+                | Ok _ -> []
+
+            Error(faults tool @ faults fragment)
+
     /// One binding's refusals.
     let private check (binding: MethodBinding) : MethodRegistrationRefusal list =
         let card = binding.Card
@@ -179,8 +195,15 @@ module MethodRegistry =
             for name in binding.Checks do
                 if not (preconditions.Contains name) then
                     MethodRegistrationRefusal.CheckUndeclared(id, name)
-            for refusal in Rules.check card do
-                MethodRegistrationRefusal.CardInvalid(id, refusal)
+            // A card that breaks a rule has no hash, so nothing generates
+            // from it; one that keeps them can still overrun the fragment's
+            // budget.
+            match Rules.check card, generated card with
+            | [], Error refusals
+            | (_ :: _ as refusals), _ ->
+                for refusal in refusals do
+                    MethodRegistrationRefusal.CardInvalid(id, refusal)
+            | [], Ok _ -> ()
         ]
 
     /// Register `bindings`: the method profile, with one tool per card, the
@@ -214,12 +237,17 @@ module MethodRegistry =
         match across @ (bindings |> List.collect check) with
         | [] ->
             bindings
-            |> List.map (fun b -> {
-                Card = b.Card
-                Grammar = b.Grammar
-                Asserts = b.Asserts
-                Tool = b.Build()
-            })
+            |> List.map (fun b ->
+                match generated b.Card with
+                | Ok(tool, fragment) -> {
+                    Card = b.Card
+                    Grammar = b.Grammar
+                    Asserts = b.Asserts
+                    ToolDefinition = tool
+                    PromptFragment = fragment
+                    Tool = b.Build tool
+                  }
+                | Error refusals -> invalidOp (sprintf "a checked card did not generate: %A" refusals))
             |> MethodProfile.create
             |> Ok
         | refusals -> Error refusals

@@ -552,13 +552,13 @@ module PipelineAssertion =
 // ─── `evaluate_pipeline` as a method card ────────────────────────────
 //
 // The pipeline tool is the method registry's first card, so the general case
-// and the special one are one mechanism. Its card is generated from the
-// shipped tool's own declaration (the description is its meaning; its
-// arguments after the slice, an array and an object the specification types
-// no shape for, stay the tool's own), so the tool a registry builds from it
-// declares exactly what the tool always declared, and the
-// binding keeps the tool's decoding, validation, evaluation and asserting
-// form unchanged. Under a pipeline profile the profile's fragment is the
+// and the special one are one mechanism. Its card carries a short meaning,
+// which the package's prompt-fragment generator writes into the method
+// profile; the tool a registry builds from it keeps the shipped tool's own
+// declaration (its description, and its arguments after the slice, an array
+// and an object the specification types no shape for), so it declares
+// exactly what the tool always declared, and the binding keeps the tool's
+// decoding, validation, evaluation and asserting form unchanged. Under a pipeline profile the profile's fragment is the
 // card's grammar, and the method profile carries it in the card's entry: a
 // deployment that serves the method profile does not serve the pipeline
 // profile's fragment beside it.
@@ -583,6 +583,22 @@ module PipelineCard =
         | Ok call -> call
         | Error reason -> failwithf "the pipeline card's example call is not JSON: %s" reason
 
+    /// The card's meaning: what the tool computes, and, where `definition`
+    /// declares the assert argument, what that adds. The tool's full
+    /// description stays its declaration's.
+    let private summaryOf (definition: AIToolDefinition) : string =
+        let computes =
+            "Compute over one gated slice of one fact table without typing a number: a pipeline of transform steps whose result the user is shown and the model reads only the shape of."
+
+        if
+            definition.Parameters
+            |> List.exists (fun p -> p.Name = PipelineTool.AssertArgument)
+        then
+            computes
+            + " With the assert argument, it also asserts one numeric column of the result as facts."
+        else
+            computes
+
     /// The card for the tool `definition` declares: `PipelineTool.definition`,
     /// or `PipelineTool.definitionWithAssertions` where a deployment composes
     /// derived assertions. It declares no argument of its own: the pipeline
@@ -599,7 +615,7 @@ module PipelineCard =
             Exactness = None
         }
         Meaning = {
-            Summary = definition.Description
+            Summary = summaryOf definition
             Answers =
                 "What a computation over one gated slice of one fact table gives: totals, rankings, filters, running and lagged values, bands and reshapes."
             Assumes = [
