@@ -9,7 +9,7 @@ layers, companion slots and settings forge composes, registered as found on forg
 
 ## Which profile version this release satisfies
 
-**This release of forge satisfies `server-app-host` 7.14**, the version in `spec/composition-profile.md`, its
+**This release of forge satisfies `server-app-host` 7.15**, the version in `spec/composition-profile.md`, its
 registry and its fixture manifest. The profile is versioned with the surface it describes, so the version a forge
 release satisfies is the one in that release's own `spec/` folder. Pin a profile version, not a forge commit; a
 profile version moves only when its vocabulary does (§P1 of the profile).
@@ -111,6 +111,15 @@ outcome is recorded on `PageSeedReport`, and a store refusal fails the start (`P
 refusal class is added, so no composition's verdict changes. What it asks of a deployment:
 [`docs/migrations/1456-stored-page-seed-at-start.md`](../migrations/1456-stored-page-seed-at-start.md).
 
+7.15 registers the answer gate (§P3.22, §P2.28, §P4.101, §P4.102): the `answerGate` node, whose `mode` is `off`,
+`annotate` or `strict`, and which reduces to `AICompose.withNumericFidelityGate` in `ToolUp.AI.Server`, given the
+`AnswerGateMode` case the mode names (`AnswerGateOff`, `AnswerGateAnnotate`, `AnswerGateStrict`). A composition carrying
+no `answerGate` means `off`, which composes nothing. The node stands only over the `ai` or `rag` layer
+(`answer-gate-without-ai`), and a mode that verifies only over a fact tier (`answer-gate-without-tier`), because the gate
+matches each figure against the facts a turn read and has nothing to match without one; a mode outside the vocabulary is
+`token-unregistered`. It is additive: a composition without the node encodes byte for byte as before, its assistant
+answers as before, and no `ToolUp.*` package surface moves.
+
 ## How the check works
 
 `CompositionProfileSurfaceTests`, in the Platform test pack that `verify.ps1` runs, is the profile's §P7 gate. It is a
@@ -129,6 +138,7 @@ set of checks, each a pure function that returns the disagreements it finds:
 | Narrative templates | A vector §P4.96 or §P4.97 would refuse that does not say so, a vector refused under one of those classes that meets its rule or also fails the other or §P4.24's template clauses, either rule with no vector refused under it, no `narrative-malformed` vector failing those clauses, a vector whose narrative names a template and whose manifest entry states no `templates`, or no accepted vector carrying both a narrative wholly its template's and one re-wording its template. Forge executes the two rules and §P4.24's template clauses over the vectors, as it does the knowledge-collection rules, and reads a digest's narrative sections through its template (§P4.90). |
 | Narrative knowledge | A vector §P4.98 or §P4.99 would refuse that does not say so, a vector refused under one of those classes that meets its rule or also fails the other or §P4.24's `knowledgeReads` clause, either rule with no vector refused under it, no `narrative-malformed` vector failing that clause, or no accepted vectors carrying a narrative reading an `authenticated` collection inside the deployment, one reading a `public` collection at a surface that leaves it, and one reading none. Forge executes both rules and the clause over the vectors, as it does the template rules, reading a narrative's readers from its surface, its page's audience and any digest that emails it. |
 | Narrative addresses | A vector §P4.23 or §P4.24's `address` clause would refuse that does not say so, a `narrative-page-invalid` vector that meets §P4.23 or also fails the clause, a `narrative-malformed` vector that fails §P4.23, no `narrative-page-invalid` vector selecting by a capture its page cannot carry, no `narrative-malformed` vector failing the clause, or no accepted vectors carrying a narrative that selects its page's narrative by a capture and one published under an address beside no page. Forge executes §P4.23 and the clause over the vectors, as it does the knowledge rules. |
+| Answer gates | A vector §P2.28, §P4.101 or §P4.102 would refuse that does not say so, a vector refused under one of those that meets it or also fails another of the three, an answer-gate vector refused as `token-unregistered` whose mode is registered, any of the three with no vector refused under it or either class not listed by the registry, or no accepted vector carrying a gate that verifies. Forge executes the mode vocabulary and both rules over the vectors, as it does the stored-page rules. |
 | Facet declaration | A §P8 value no pinned specification vector for this profile demonstrates, or a pinned vector demonstrating a value §P8 does not honour (core §11.3), or a declaration missing an axis or a note (core §11.4). The vectors are the specification's own facet-family vectors, copied to `spec/fixtures/core/` and held to the digests the specification's manifest records at the pinned commit. Whether each vector's content exhibits what it claims is checked by the specification's own suite, where the vectors live. |
 | Root bases | A duplicated `appRoot.base` token, or a pinned `vocabulary-unresolved` vector whose root names a base this profile registers (it would then resolve, and falsify nothing). The specification checks base ownership only where a vocabulary registry is published, which is here. |
 | Composable surface | See below. |
@@ -173,6 +183,11 @@ resolve.
 **A stored page.** Every member the registry gives `storedPage` is bound: `pageId` to `PageDocumentRoute.path` and `seed`
 to `IPageDocumentStore.Seed`, each of which must resolve, and `signingKeySetting` to no forge member, with the reason
 stated. The three compose steps and the two routes the kind reduces to must resolve too.
+
+**The answer gate.** Each token of `answerGate.mode` is bound to a case of `AnswerGateMode`, and the binding names the
+case a composition with no gate means, which must be the case `off` is bound to. Every case of that union must be one of
+the two, so a new mode fails the check until the profile registers it. The compose step,
+`AICompose.withNumericFidelityGate`, must resolve, be one §P3.22 names, and take that union as its first argument.
 
 **A knowledge collection.** Every member the registry gives `knowledgeCollection` is bound to a member of
 `KnowledgeCollection` or a case of `KnowledgeCollectionAudience`, each of which must resolve, and so must the compose step
