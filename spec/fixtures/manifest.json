@@ -3,7 +3,7 @@
   "formatVersion": 1,
   "profile": "server-app-host",
   "profileKind": "vocabulary",
-  "profileVersion": "7.16",
+  "profileVersion": "7.17",
   "registry": "../registry.json",
   "conformanceFamilies": [
     "document",
@@ -2954,6 +2954,76 @@
       "reject": "delivery-member-unfit",
       "detect": "profile",
       "description": "The declared-delivery vector with Europe/London on the watched delivery, a member only a scheduledPull takes (section P4.57, widened at 7.16). The zone is one the database names, so section P4.103 is not also failed."
+    },
+    {
+      "id": "profile-server-app-host/audience-subscription",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "round-trip",
+      "file": "profile-server-app-host/audience-subscription.json",
+      "sha256": "2306af6dd32f4da1ba4171024e5303dc4d07c2629283253644996332c5ebf706",
+      "description": "A standing subscription addressed to an audience (7.17, section P3.14): the board reader role a publication page of the composition names in its readers (section P4.104), whose current members a host reads from its directory at each send, with one operational recipient told when a run fails (section P4.105). It carries no recipients, so section P4.48 is met. Synthetic: no application's composition is copied. An emitter that drops either member, moves it out of section P3.14's order or writes it under another name fails it."
+    },
+    {
+      "id": "profile-server-app-host/reject-subscription-addressed-twice",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-subscription-addressed-twice.json",
+      "sha256": "3f314e3da5bf0e443755277a5206c27327558debfed07ff73715a80bfe15fa78",
+      "reject": "subscription-addressed-twice",
+      "detect": "profile",
+      "description": "The audience-subscription vector carrying named recipients beside its audience (section P4.48, 7.17): a host could deliver to only one of them. The audience is one the publication names, so section P4.104 is not also failed."
+    },
+    {
+      "id": "profile-server-app-host/reject-subscription-recipients-absent",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-subscription-recipients-absent.json",
+      "sha256": "b6fdc30f7c3ff3fdda454f6c8f373db142d1f5d99c3db14788608df213587590",
+      "reject": "subscription-recipients-empty",
+      "detect": "profile",
+      "description": "The audience-subscription vector with neither recipients nor an audience (section P4.48, 7.17): the subscription delivers to nobody. At 7.16 the missing member made the node malformed; at 7.17 it is this class."
+    },
+    {
+      "id": "profile-server-app-host/reject-subscription-audience-undeclared",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-subscription-audience-undeclared.json",
+      "sha256": "767914bb9fd4f2e87db7320714a4ad5046d52ebca7aae9f59c2d121d5c934646",
+      "reject": "subscription-audience-undeclared",
+      "detect": "profile",
+      "description": "The audience-subscription vector addressed to the directors role, which no publication page of the composition names in its readers (section P4.104). Every other rule is met, so the vector exhibits this class and no other."
+    },
+    {
+      "id": "profile-server-app-host/reject-subscription-operational-recipients-unfit",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-subscription-operational-recipients-unfit.json",
+      "sha256": "b5cd20e590b2ad79b611c158d9a6d81df7f16a2471dbff2b577408652871d7fd",
+      "reject": "subscription-operational-recipients-unfit",
+      "detect": "profile",
+      "description": "The audience-subscription vector whose operationalRecipients array is [] (section P4.105): no operational recipient has one spelling, the absent member."
+    },
+    {
+      "id": "profile-server-app-host/reject-subscription-operational-recipients-unfit-recipients",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-subscription-operational-recipients-unfit-recipients.json",
+      "sha256": "ee7fc6f693e93c251afd40fa49672c457826a96287bf221c49acf56c3814c9ed",
+      "reject": "subscription-operational-recipients-unfit",
+      "detect": "profile",
+      "description": "A subscription to named recipients carrying operationalRecipients, which stands only beside an audience (section P4.105). Its recipients are non-empty and it names no audience, so section P4.48 is met."
     }
   ]
 }
