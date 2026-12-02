@@ -2500,13 +2500,11 @@ ToolUp.Facts.MethodRegistry.register(Microsoft.FSharp.Collections.FSharpList`1[T
 ToolUp.Facts.MethodRegistry.reservedNames : Microsoft.FSharp.Collections.FSharpSet`1[System.String] { get }
 ToolUp.Facts.MethodTool (class)
 ToolUp.Facts.MethodTool.bind(Fuaran.MethodCards.Card, ToolUp.Facts.MethodEvaluator) : ToolUp.Facts.MethodBinding
-ToolUp.Facts.MethodTool.definitionOf(Fuaran.MethodCards.Card, ToolUp.Platform.ToolEffectDeclaration) : ToolUp.Platform.AIToolDefinition
+ToolUp.Facts.MethodTool.declarationOf(Fuaran.Core.JVal, ToolUp.Platform.ToolEffectDeclaration) : ToolUp.Platform.AIToolDefinition
 ToolUp.Facts.MethodTool.effectsOf(Microsoft.FSharp.Collections.FSharpList`1[System.String]) : ToolUp.Platform.ToolEffectDeclaration
 ToolUp.Facts.MethodTool.ofSpecTool`3(Fuaran.MethodCards.Card, System.String, Microsoft.FSharp.Core.FSharpOption`1[System.String], ToolUp.Facts.SpecTool`3[Spec, Refusal, Result]) : ToolUp.Facts.MethodBinding
-ToolUp.Facts.MethodTool.parameterHash(System.String, Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.Text.Json.JsonElement]) : System.String
-ToolUp.Facts.MethodTool.parameterText(Fuaran.MethodCards.Parameter) : System.String
-ToolUp.Facts.MethodTool.schemaOf(Fuaran.MethodCards.Parameter) : ToolUp.Platform.ToolSchemaNode
-ToolUp.Facts.MethodTool.summaryOf(Fuaran.MethodCards.Card, ToolUp.Facts.MethodEvaluation) : System.String
+ToolUp.Facts.MethodTool.profileOf(ToolUp.Facts.FactSlice) : Microsoft.FSharp.Core.FSharpResult`2[Fuaran.MethodCards.DataProfile, System.String]
+ToolUp.Facts.MethodTool.vintageOf(ToolUp.Facts.FactSlice) : System.String
 ToolUp.Facts.MethodToolBuild (class)
 ToolUp.Facts.MethodToolBuild..ctor(ToolUp.Platform.AIToolDefinition, Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Facts.FactBrowseHandler+FactBrowseDeps, Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Platform.ResolvedScope, Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Control.FSharpAsync`1[System.String]]]]], Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.AspNetCore.Http.HttpContext, Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Control.FSharpAsync`1[System.String]]])
 ToolUp.Facts.MethodToolBuild.Answer : Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Facts.FactBrowseHandler+FactBrowseDeps, Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Platform.ResolvedScope, Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Control.FSharpAsync`1[System.String]]]]] { get }
@@ -3111,11 +3109,13 @@ ToolUp.Facts.RegisteredDatasetModel.Hash : System.String { get }
 ToolUp.Facts.RegisteredDatasetModel.Model : Fuaran.DB.ModelNode { get }
 ToolUp.Facts.RegisteredDatasetModel.Module : System.String { get }
 ToolUp.Facts.RegisteredMethod (class)
-ToolUp.Facts.RegisteredMethod..ctor(Fuaran.MethodCards.Card, Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[System.String], ToolUp.Facts.MethodToolBuild)
+ToolUp.Facts.RegisteredMethod..ctor(Fuaran.MethodCards.Card, Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[System.String], Fuaran.Core.JVal, Fuaran.Core.JVal, ToolUp.Facts.MethodToolBuild)
 ToolUp.Facts.RegisteredMethod.Asserts : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
 ToolUp.Facts.RegisteredMethod.Card : Fuaran.MethodCards.Card { get }
 ToolUp.Facts.RegisteredMethod.Grammar : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
+ToolUp.Facts.RegisteredMethod.PromptFragment : Fuaran.Core.JVal { get }
 ToolUp.Facts.RegisteredMethod.Tool : ToolUp.Facts.MethodToolBuild { get }
+ToolUp.Facts.RegisteredMethod.ToolDefinition : Fuaran.Core.JVal { get }
 ToolUp.Facts.RegisteredPipelineProfile (class)
 ToolUp.Facts.RegisteredPipelineProfile.Description : System.String { get }
 ToolUp.Facts.RegisteredPipelineProfile.Fragment : System.String { get }
