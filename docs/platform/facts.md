@@ -1547,6 +1547,37 @@ Two things an instruction might name are not controls here:
 The move from the Feliz pages:
 [`1164-the-fact-browse-renders-as-a-fuaran-ui-tree.md`](../migrations/1164-the-fact-browse-renders-as-a-fuaran-ui-tree.md).
 
+## The numbers a chat answer may state beside its Facts
+
+The chat answer gate admits a number by one of a closed list of classes, tried in order, and records the class on the
+verdict, the stream event and the audit row. Facts are the evidence the classes are measured against:
+
+1. **Not a quantity claim** — a date, a time of day, a year a temporal word introduces, a period label, an ordinal, a
+   list marker, a heading's or section's number. The same digits counting a noun are a figure.
+2. **A grounded value** — a Fact in scope's value, at the precision the number states.
+3. **An additive derived total** — a total a fact tool computed from Facts all in scope, for a metric whose `RollUp` is
+   `Additive`, within the declared tolerance.
+4. **A registered citable reference** — the value of a `<kind>:<id>` reference a tool returned, resolved current
+   through the deployment's `ICitableReferenceKind`, on the terms the narrative grounding gate applies.
+5. **A declared comparison** — a difference, percentage change, ratio or share re-derived from two Facts in scope with
+   the same metric, or from a Fact and an additive total it is an input of, within half a unit in the number's last
+   stated place.
+6. **The instruction echo** — a whole number the user's message states, counting the same noun.
+7. **The structural count** — the distinct subjects the answer's grounded values cite, or the items or rows of a list
+   or table in the answer or in the turn's tool results.
+
+A number no class admits is unverified. Under `Strict` it is withheld whether or not Facts were in scope; under
+`Annotate` a number is footnoted only when Facts were in scope and none matched it. The instruction echo, and the
+grammar that reads a whole number and the noun it counts, are the ones the narrative grounding gate uses
+(`GroundingGrammar`), so the two gates give a sentence the same verdict on them. The chat gate admits a structural
+count on a first answer; a narrative admits one only at its repair loop's late stage, because a narrative can be
+repaired and a chat answer is not.
+
+**What this does not claim.** A number whose value equals a Fact in scope verifies whatever the sentence attributes it
+to; the chat gate checks values, not attributions. A grounded narrative's figure cites a reference that resolves to
+the value it states, which also checks what the figure is attributed to. The classes, their labels and their limits
+are in [`docs/ai/api-reference.md`](../ai/api-reference.md#the-answer-gate-the-numbers-it-admits-by-class).
+
 ## Composition
 
 ### A root states its facts configuration once

@@ -3084,6 +3084,19 @@ ToolUp.Platform.Compose.GroundingFacet+Tags.SubjectRegistrationFacet : System.In
 ToolUp.Platform.Compose.GroundingFacetModule (class)
 ToolUp.Platform.Compose.GroundingFacetModule.all : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Compose.GroundingFacet] { get }
 ToolUp.Platform.Compose.GroundingFacetModule.label(ToolUp.Platform.Compose.GroundingFacet) : System.String
+ToolUp.Platform.Compose.GroundingGrammar (class)
+ToolUp.Platform.Compose.GroundingGrammar.collapseSpaces(System.String) : System.String
+ToolUp.Platform.Compose.GroundingGrammar.echoes(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Compose.GroundingGrammar+NumberMention], ToolUp.Platform.Compose.GroundingGrammar+NumberMention) : System.Boolean
+ToolUp.Platform.Compose.GroundingGrammar.englishNumberWords : Microsoft.FSharp.Collections.FSharpSet`1[System.String] { get }
+ToolUp.Platform.Compose.GroundingGrammar.isPeriodLabel(Microsoft.FSharp.Collections.FSharpList`1[System.Text.RegularExpressions.Regex], System.String) : System.Boolean
+ToolUp.Platform.Compose.GroundingGrammar.mentions(Microsoft.FSharp.Collections.FSharpSet`1[System.String], System.String) : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Compose.GroundingGrammar+NumberMention]
+ToolUp.Platform.Compose.GroundingGrammar.mentionsAt(Microsoft.FSharp.Collections.FSharpSet`1[System.String], System.String) : Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[System.Int32, ToolUp.Platform.Compose.GroundingGrammar+NumberMention]]
+ToolUp.Platform.Compose.GroundingGrammar.periodPattern(System.String) : System.Text.RegularExpressions.Regex
+ToolUp.Platform.Compose.GroundingGrammar.singular(System.String) : System.String
+ToolUp.Platform.Compose.GroundingGrammar+NumberMention (class)
+ToolUp.Platform.Compose.GroundingGrammar+NumberMention..ctor(Microsoft.FSharp.Core.FSharpOption`1[System.Int32], Microsoft.FSharp.Collections.FSharpList`1[System.String])
+ToolUp.Platform.Compose.GroundingGrammar+NumberMention.Following : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
+ToolUp.Platform.Compose.GroundingGrammar+NumberMention.Whole : Microsoft.FSharp.Core.FSharpOption`1[System.Int32] { get }
 ToolUp.Platform.Compose.GroundingInstruction (class)
 ToolUp.Platform.Compose.GroundingInstruction..ctor(System.Int32, System.String, Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.String])
 ToolUp.Platform.Compose.GroundingInstruction.Guidance : Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.String] { get }
