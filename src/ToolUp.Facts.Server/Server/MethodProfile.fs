@@ -12,12 +12,12 @@ open Fuaran.MethodCards
 // ─── The method profile ──────────────────────────────────────────────
 //
 // The registered methods as the assistant meets them: one prompt fragment,
-// rendered once at registration, with one entry per registered card (what it
-// does, the question it answers, when it applies and when it does not, how to
-// read its result, and the grammar its spec is read under where its tool has
-// one), and one tool per card beside `describe_method`, which answers a
-// card's full text on demand: its signature, outputs with their healthy
-// ranges, and the worked examples the fragment omits.
+// rendered once at registration, with one entry per registered card (the
+// specification's prompt fragment, `Fuaran.MethodCards.PromptFragment.generate`, followed by the
+// grammar its spec is read under where its tool has one), and one tool per
+// card beside `describe_method`, which answers a card's full text on demand:
+// its signature, outputs with their healthy ranges, and the worked examples
+// the fragment omits.
 //
 // The profile is the tool list. A card that is not registered is neither in
 // the fragment nor callable, and a registration with no card has an empty
@@ -37,7 +37,8 @@ module internal MethodTokens =
         )
 
 /// One registered method: its card, the grammar its tool's spec is read
-/// under, the derived metrics it asserts facts of, and its tool.
+/// under, the derived metrics it asserts facts of, the artefacts the
+/// specification generates from the card, and its tool.
 type RegisteredMethod = {
     /// The card.
     Card: Card
@@ -46,6 +47,12 @@ type RegisteredMethod = {
     /// The registered derived metrics its evaluator asserts facts of. Empty:
     /// its result is a block only.
     Asserts: string list
+    /// The card's tool definition (`ToolDefinition.generate`), which the
+    /// tool is declared by.
+    ToolDefinition: Fuaran.Core.JVal
+    /// The card's prompt-fragment entry at the default budget
+    /// (`Fuaran.MethodCards.PromptFragment.generate`), which the profile's entry carries.
+    PromptFragment: Fuaran.Core.JVal
     /// The tool registration built.
     Tool: MethodToolBuild
 }
@@ -90,58 +97,24 @@ module MethodProfile =
         | Determinism.SeededReplayable -> "stochastic, seeded and replayable"
         | Determinism.HostRounded -> "deterministic up to the host's rounding"
 
-    /// One card's entry in the fragment: never its examples.
+    /// One card's entry in the fragment: the text of its generated prompt
+    /// fragment, never its examples, then the grammar its tool's spec is read
+    /// under, where it has one.
     let entry (method: RegisteredMethod) : string =
-        let card = method.Card
-        let sb = StringBuilder()
-        let line (s: string) = sb.Append(s).Append('\n') |> ignore
-
-        let listed (label: string) (items: string list) =
-            if not items.IsEmpty then
-                line (sprintf "- %s: %s" label (String.concat "; " items))
-
-        line (
-            sprintf
-                "### %s — method %s v%s (%s)"
-                (code card.Signature.ToolName)
-                (code card.Identity.Id)
-                card.Identity.Version
-                (determinism card.Identity.Determinism)
-        )
-
-        if not (String.IsNullOrWhiteSpace card.Meaning.Answers) then
-            line (sprintf "- Answers: %s" card.Meaning.Answers)
-
-        listed "Assumes" card.Meaning.Assumes
-        listed "Applies when" (card.Applicability.Preconditions |> List.map _.Statement)
-        listed "Does not apply when" card.Applicability.DoesNotApply
-
-        listed
-            "Instead"
-            (card.Applicability.Alternatives
-             |> List.map (fun a -> sprintf "%s when %s" (code a.Method) a.PreferWhen))
-
-        match card.Applicability.Choice with
-        | Choice.Judgement(parameter, evidence, _) ->
-            line (
-                sprintf
-                    "- Choosing it is a judgement: propose it, say why, and let the user decide. A call that sets %s carries %s."
-                    (code parameter)
-                    (code evidence)
-            )
-        | Choice.Mechanical -> ()
-
-        listed "Reading the result" card.Interpretation.Rules
-        listed "Say" card.Interpretation.Say
-        listed "Never say" card.Interpretation.NeverSay
+        let text =
+            match method.PromptFragment with
+            | Fuaran.Core.JObj members ->
+                members
+                |> List.tryPick (fun (k, v) ->
+                    match k, v with
+                    | "text", Fuaran.Core.JStr text -> Some text
+                    | _ -> None)
+                |> Option.defaultValue ""
+            | _ -> ""
 
         match method.Grammar with
-        | Some grammar ->
-            line ""
-            line grammar
-        | None -> ()
-
-        sb.ToString().TrimEnd('\n')
+        | Some grammar -> text + "\n\n" + grammar
+        | None -> text
 
     /// The fragment for `methods`: a heading, the rule that a method is called
     /// as its own tool, and one entry per method. Empty for no method. Pure;

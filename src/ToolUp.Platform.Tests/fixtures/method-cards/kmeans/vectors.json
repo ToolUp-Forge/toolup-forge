@@ -1,0 +1,803 @@
+{
+  "vectors": [
+    {
+      "name": "explore: k unset, defaults filled",
+      "data": {
+        "rows": 15,
+        "columns": [
+          {
+            "name": "entity",
+            "level": "nominal",
+            "missingPercent": 0
+          },
+          {
+            "name": "item1",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "item2",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "item3",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "item4",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "item5",
+            "level": "numeric",
+            "missingPercent": 25
+          },
+          {
+            "name": "segment",
+            "level": "nominal",
+            "missingPercent": 0
+          }
+        ]
+      },
+      "call": {
+        "seed": 7,
+        "roles": {
+          "id": "entity",
+          "features": [
+            "item1",
+            "item2",
+            "item3",
+            "item4"
+          ]
+        }
+      },
+      "expect": []
+    },
+    {
+      "name": "k fixed after exploration",
+      "data": {
+        "rows": 15,
+        "columns": [
+          {
+            "name": "entity",
+            "level": "nominal",
+            "missingPercent": 0
+          },
+          {
+            "name": "item1",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "item2",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "item3",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "item4",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "item5",
+            "level": "numeric",
+            "missingPercent": 25
+          },
+          {
+            "name": "segment",
+            "level": "nominal",
+            "missingPercent": 0
+          }
+        ]
+      },
+      "call": {
+        "k": 3,
+        "exploration": "exploration-01",
+        "seed": 7,
+        "restarts": 50,
+        "standardise": true,
+        "roles": {
+          "id": "entity",
+          "features": [
+            "item1",
+            "item2",
+            "item3",
+            "item4"
+          ]
+        }
+      },
+      "expect": []
+    },
+    {
+      "name": "k outside its range",
+      "data": {
+        "rows": 15,
+        "columns": [
+          {
+            "name": "entity",
+            "level": "nominal",
+            "missingPercent": 0
+          },
+          {
+            "name": "item1",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "item2",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "item3",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "item4",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "item5",
+            "level": "numeric",
+            "missingPercent": 25
+          },
+          {
+            "name": "segment",
+            "level": "nominal",
+            "missingPercent": 0
+          }
+        ]
+      },
+      "call": {
+        "k": 1,
+        "exploration": "exploration-01",
+        "seed": 7,
+        "roles": {
+          "id": "entity",
+          "features": [
+            "item1",
+            "item2",
+            "item3",
+            "item4"
+          ]
+        }
+      },
+      "expect": [
+        "ArgumentOutOfRange"
+      ]
+    },
+    {
+      "name": "seed missing",
+      "data": {
+        "rows": 15,
+        "columns": [
+          {
+            "name": "entity",
+            "level": "nominal",
+            "missingPercent": 0
+          },
+          {
+            "name": "item1",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "item2",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "item3",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "item4",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "item5",
+            "level": "numeric",
+            "missingPercent": 25
+          },
+          {
+            "name": "segment",
+            "level": "nominal",
+            "missingPercent": 0
+          }
+        ]
+      },
+      "call": {
+        "roles": {
+          "id": "entity",
+          "features": [
+            "item1",
+            "item2",
+            "item3",
+            "item4"
+          ]
+        }
+      },
+      "expect": [
+        "MissingArgument"
+      ]
+    },
+    {
+      "name": "standardise mistyped",
+      "data": {
+        "rows": 15,
+        "columns": [
+          {
+            "name": "entity",
+            "level": "nominal",
+            "missingPercent": 0
+          },
+          {
+            "name": "item1",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "item2",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "item3",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "item4",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "item5",
+            "level": "numeric",
+            "missingPercent": 25
+          },
+          {
+            "name": "segment",
+            "level": "nominal",
+            "missingPercent": 0
+          }
+        ]
+      },
+      "call": {
+        "seed": 7,
+        "standardise": "yes",
+        "roles": {
+          "id": "entity",
+          "features": [
+            "item1",
+            "item2",
+            "item3",
+            "item4"
+          ]
+        }
+      },
+      "expect": [
+        "ArgumentMistyped"
+      ]
+    },
+    {
+      "name": "an argument the method does not take",
+      "data": {
+        "rows": 15,
+        "columns": [
+          {
+            "name": "entity",
+            "level": "nominal",
+            "missingPercent": 0
+          },
+          {
+            "name": "item1",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "item2",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "item3",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "item4",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "item5",
+            "level": "numeric",
+            "missingPercent": 25
+          },
+          {
+            "name": "segment",
+            "level": "nominal",
+            "missingPercent": 0
+          }
+        ]
+      },
+      "call": {
+        "seed": 7,
+        "iterations": 100,
+        "roles": {
+          "id": "entity",
+          "features": [
+            "item1",
+            "item2",
+            "item3",
+            "item4"
+          ]
+        }
+      },
+      "expect": [
+        "UnknownArgument"
+      ]
+    },
+    {
+      "name": "features role missing",
+      "data": {
+        "rows": 15,
+        "columns": [
+          {
+            "name": "entity",
+            "level": "nominal",
+            "missingPercent": 0
+          },
+          {
+            "name": "item1",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "item2",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "item3",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "item4",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "item5",
+            "level": "numeric",
+            "missingPercent": 25
+          },
+          {
+            "name": "segment",
+            "level": "nominal",
+            "missingPercent": 0
+          }
+        ]
+      },
+      "call": {
+        "seed": 7,
+        "roles": {
+          "id": "entity"
+        }
+      },
+      "expect": [
+        "MissingRole"
+      ]
+    },
+    {
+      "name": "features bound to one column, not a list",
+      "data": {
+        "rows": 15,
+        "columns": [
+          {
+            "name": "entity",
+            "level": "nominal",
+            "missingPercent": 0
+          },
+          {
+            "name": "item1",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "item2",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "item3",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "item4",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "item5",
+            "level": "numeric",
+            "missingPercent": 25
+          },
+          {
+            "name": "segment",
+            "level": "nominal",
+            "missingPercent": 0
+          }
+        ]
+      },
+      "call": {
+        "seed": 7,
+        "roles": {
+          "id": "entity",
+          "features": "item1"
+        }
+      },
+      "expect": [
+        "RoleArity"
+      ]
+    },
+    {
+      "name": "a nominal column bound as a feature",
+      "data": {
+        "rows": 15,
+        "columns": [
+          {
+            "name": "entity",
+            "level": "nominal",
+            "missingPercent": 0
+          },
+          {
+            "name": "item1",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "item2",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "item3",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "item4",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "item5",
+            "level": "numeric",
+            "missingPercent": 25
+          },
+          {
+            "name": "segment",
+            "level": "nominal",
+            "missingPercent": 0
+          }
+        ]
+      },
+      "call": {
+        "seed": 7,
+        "roles": {
+          "id": "entity",
+          "features": [
+            "item1",
+            "segment"
+          ]
+        }
+      },
+      "expect": [
+        "RoleLevelNotAdmitted"
+      ]
+    },
+    {
+      "name": "a column the data does not have",
+      "data": {
+        "rows": 15,
+        "columns": [
+          {
+            "name": "entity",
+            "level": "nominal",
+            "missingPercent": 0
+          },
+          {
+            "name": "item1",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "item2",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "item3",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "item4",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "item5",
+            "level": "numeric",
+            "missingPercent": 25
+          },
+          {
+            "name": "segment",
+            "level": "nominal",
+            "missingPercent": 0
+          }
+        ]
+      },
+      "call": {
+        "seed": 7,
+        "roles": {
+          "id": "entity",
+          "features": [
+            "item1",
+            "item9"
+          ]
+        }
+      },
+      "expect": [
+        "UnknownColumn"
+      ]
+    },
+    {
+      "name": "too few entities for k groups",
+      "data": {
+        "rows": 15,
+        "columns": [
+          {
+            "name": "entity",
+            "level": "nominal",
+            "missingPercent": 0
+          },
+          {
+            "name": "item1",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "item2",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "item3",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "item4",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "item5",
+            "level": "numeric",
+            "missingPercent": 25
+          },
+          {
+            "name": "segment",
+            "level": "nominal",
+            "missingPercent": 0
+          }
+        ]
+      },
+      "call": {
+        "k": 4,
+        "exploration": "exploration-01",
+        "seed": 7,
+        "roles": {
+          "id": "entity",
+          "features": [
+            "item1",
+            "item2",
+            "item3",
+            "item4"
+          ]
+        }
+      },
+      "expect": [
+        "FiveEntitiesPerGroup"
+      ]
+    },
+    {
+      "name": "one profile item",
+      "data": {
+        "rows": 15,
+        "columns": [
+          {
+            "name": "entity",
+            "level": "nominal",
+            "missingPercent": 0
+          },
+          {
+            "name": "item1",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "item2",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "item3",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "item4",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "item5",
+            "level": "numeric",
+            "missingPercent": 25
+          },
+          {
+            "name": "segment",
+            "level": "nominal",
+            "missingPercent": 0
+          }
+        ]
+      },
+      "call": {
+        "seed": 7,
+        "roles": {
+          "id": "entity",
+          "features": [
+            "item1"
+          ]
+        }
+      },
+      "expect": [
+        "TwoItems"
+      ]
+    },
+    {
+      "name": "a sparse profile item",
+      "data": {
+        "rows": 15,
+        "columns": [
+          {
+            "name": "entity",
+            "level": "nominal",
+            "missingPercent": 0
+          },
+          {
+            "name": "item1",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "item2",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "item3",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "item4",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "item5",
+            "level": "numeric",
+            "missingPercent": 25
+          },
+          {
+            "name": "segment",
+            "level": "nominal",
+            "missingPercent": 0
+          }
+        ]
+      },
+      "call": {
+        "seed": 7,
+        "roles": {
+          "id": "entity",
+          "features": [
+            "item1",
+            "item2",
+            "item5"
+          ]
+        }
+      },
+      "expect": [
+        "ProfilesComplete"
+      ]
+    },
+    {
+      "name": "k fixed without the exploration",
+      "data": {
+        "rows": 15,
+        "columns": [
+          {
+            "name": "entity",
+            "level": "nominal",
+            "missingPercent": 0
+          },
+          {
+            "name": "item1",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "item2",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "item3",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "item4",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "item5",
+            "level": "numeric",
+            "missingPercent": 25
+          },
+          {
+            "name": "segment",
+            "level": "nominal",
+            "missingPercent": 0
+          }
+        ]
+      },
+      "call": {
+        "k": 3,
+        "seed": 7,
+        "roles": {
+          "id": "entity",
+          "features": [
+            "item1",
+            "item2",
+            "item3",
+            "item4"
+          ]
+        }
+      },
+      "expect": [
+        "KChosenWithoutExploration"
+      ]
+    }
+  ]
+}

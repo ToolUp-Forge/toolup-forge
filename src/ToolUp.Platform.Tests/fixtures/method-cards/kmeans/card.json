@@ -1,0 +1,212 @@
+{
+  "family": "method-card/v1",
+  "identity": {
+    "id": "kmeans",
+    "version": "1.0.0",
+    "definitionHash": "sha256:14944f9ff1dc2cbfcfaf40cc4de3446b96f39e01b566c942f8b5f35f06a4beae",
+    "binding": "routine",
+    "package": "Example.Clustering",
+    "determinism": "SeededReplayable",
+    "exactness": "Pinned"
+  },
+  "meaning": {
+    "summary": "Partitions entities into k groups by the similarity of their profiles, so that each entity is closer to the centre of its own group than to the centre of any other.",
+    "answers": "Which entities behave alike across these items?",
+    "assumes": [
+      "numeric profiles on comparable scales (standardise them unless they already are)",
+      "roughly spherical groups of similar size",
+      "k is chosen, not discovered"
+    ]
+  },
+  "applicability": {
+    "preconditions": [
+      {
+        "name": "FiveEntitiesPerGroup",
+        "statement": "there are at least five entities for each intended group",
+        "remedy": "lower k, or add entities",
+        "check": { "kind": "minRowsPer", "parameter": "k", "factor": 5 }
+      },
+      {
+        "name": "TwoItems",
+        "statement": "the profile has at least two items",
+        "remedy": "add items to the profile, or sort the entities by the one measure instead",
+        "check": { "kind": "minColumns", "role": "features", "columns": 2 }
+      },
+      {
+        "name": "ProfilesComplete",
+        "statement": "no profile item is missing for more than ten percent of the entities",
+        "remedy": "impute or drop the sparse items, or restrict the universe to the entities asked about them",
+        "check": { "kind": "maxMissingPercent", "role": "features", "percent": 10 }
+      },
+      {
+        "name": "UniverseDeclared",
+        "statement": "the profiles are computed among those asked, over a declared universe",
+        "remedy": "declare the universe the profiles are computed over"
+      }
+    ],
+    "doesNotApply": [
+      "the groups are expected to be nested or elongated",
+      "the profile is a single measure"
+    ],
+    "alternatives": [
+      { "method": "hierarchical clustering", "preferWhen": "the groups are expected to be nested" },
+      { "method": "a Gaussian mixture", "preferWhen": "the groups are expected to be elongated or of very different sizes" },
+      { "method": "a sort", "preferWhen": "the profile is a single measure" }
+    ],
+    "choice": {
+      "kind": "Judgement",
+      "parameter": "k",
+      "evidence": "exploration",
+      "name": "KChosenWithoutExploration",
+      "statement": "The choice of k is a judgement: run k from two to eight, report the silhouette for each, and let the user choose.",
+      "remedy": "leave k unset to explore, or pass the exploration the chosen k was read from as 'exploration'"
+    }
+  },
+  "signature": {
+    "toolName": "cluster_kmeans",
+    "parameters": [
+      {
+        "name": "k",
+        "meaning": "The number of groups. Leave it unset to explore k from two to eight.",
+        "type": "integer",
+        "minimum": 2,
+        "maximum": 20,
+        "required": false
+      },
+      {
+        "name": "exploration",
+        "meaning": "The reference of the exploration run the chosen k was read from.",
+        "type": "string",
+        "required": false
+      },
+      {
+        "name": "restarts",
+        "meaning": "How many seeded restarts to run; the best is kept.",
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 1000,
+        "required": false,
+        "default": 20
+      },
+      {
+        "name": "seed",
+        "meaning": "The seed of the pinned random number generator: the same seed replays the same groups.",
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 2147483647,
+        "required": true
+      },
+      {
+        "name": "standardise",
+        "meaning": "Whether to standardise each item before clustering.",
+        "type": "boolean",
+        "required": false,
+        "default": true
+      }
+    ],
+    "roles": [
+      { "role": "id", "meaning": "The column naming each entity.", "required": true, "many": false, "levels": ["nominal"] },
+      { "role": "features", "meaning": "The profile items, one column each.", "required": true, "many": true, "levels": ["numeric"] },
+      { "role": "weight", "meaning": "A weight per entity, when entities count unequally.", "required": false, "many": false, "levels": ["numeric"] }
+    ],
+    "seed": "seed",
+    "refusals": [
+      {
+        "name": "DidNotConverge",
+        "statement": "every restart converged within the iteration limit",
+        "remedy": "raise restarts, standardise the profile, or lower k"
+      }
+    ]
+  },
+  "outputs": {
+    "tables": [
+      {
+        "name": "assignments",
+        "meaning": "The group each entity is assigned to.",
+        "columns": [
+          { "name": "entity", "meaning": "The entity." },
+          { "name": "group", "meaning": "Its group, numbered from one." }
+        ]
+      },
+      {
+        "name": "centres",
+        "meaning": "Each group's centre, item by item, on the scale the items were clustered on.",
+        "columns": [
+          { "name": "group", "meaning": "The group." },
+          { "name": "item", "meaning": "The profile item." },
+          { "name": "centre", "meaning": "The group's mean on the item." }
+        ]
+      },
+      {
+        "name": "sizes",
+        "meaning": "How many entities each group holds.",
+        "columns": [
+          { "name": "group", "meaning": "The group." },
+          { "name": "entities", "meaning": "The number of entities in it." }
+        ]
+      }
+    ],
+    "diagnostics": [
+      {
+        "name": "silhouette",
+        "meaning": "How much closer each entity is to its own group than to the next nearest, averaged; from -1 to 1.",
+        "healthy": "Above 0.5 reads as clear structure, 0.25 to 0.5 as weak structure, below 0.25 as none.",
+        "bands": [
+          { "atLeast": 0.5, "reads": "clear structure", "healthy": true },
+          { "atLeast": 0.25, "reads": "weak structure", "healthy": false },
+          { "atLeast": -1, "reads": "no structure", "healthy": false }
+        ]
+      },
+      {
+        "name": "stability",
+        "meaning": "The share of entity pairs grouped alike across bootstrap resamples; from 0 to 1.",
+        "healthy": "At or above 0.7 the groups survive resampling; below it they are tentative.",
+        "bands": [
+          { "atLeast": 0.7, "reads": "the groups survive resampling", "healthy": true },
+          { "atLeast": 0, "reads": "tentative: the groups do not survive resampling", "healthy": false }
+        ]
+      },
+      {
+        "name": "withinSumOfSquares",
+        "meaning": "The total squared distance of each entity from its group's centre.",
+        "healthy": "Lower is tighter; compare it only across runs with the same k and the same items."
+      }
+    ],
+    "warnings": [
+      "a group holds fewer than five entities",
+      "the silhouette is below 0.25: report that there is no structure"
+    ]
+  },
+  "interpretation": {
+    "rules": [
+      "Read the silhouette before the groups: below 0.25 there are no groups to describe.",
+      "A stability below 0.7 makes every group tentative, and the text says so.",
+      "Describe a group only by the items that distinguish its centre from the others."
+    ],
+    "say": [
+      "{k} groups; silhouette {silhouette}; stability {stability}; seeded and replayable from seed {seed}."
+    ],
+    "neverSay": [
+      "'the clusters' as if they were discovered rather than chosen",
+      "what a group means beyond the items that distinguish it",
+      "any number that is not in the result"
+    ]
+  },
+  "presentation": {
+    "blocks": ["co-membership heatmap", "two-dimensional map of the profiles, coloured by group"],
+    "baseCard": "the entities clustered and the universe their profiles were computed over"
+  },
+  "examples": [
+    {
+      "title": "Fifteen entities, three groups, k chosen after exploration",
+      "call": {
+        "k": 3,
+        "exploration": "exploration-01",
+        "seed": 7,
+        "roles": { "id": "entity", "features": ["item1", "item2", "item3", "item4"] }
+      },
+      "result": "3 groups; silhouette 0.62; stability 0.81; seeded and replayable from seed 7.",
+      "explanation": "The silhouette is above 0.5, so the structure is clear, and the stability is above 0.7, so the groups survive resampling; each group is described by the items whose centres set it apart."
+    }
+  ]
+}

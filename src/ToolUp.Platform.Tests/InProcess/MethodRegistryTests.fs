@@ -335,6 +335,16 @@ let private toolOf (profile: MethodProfile) (name: string) : MethodToolBuild =
 let private answerText (w: World) (profile: MethodProfile) (name: string) (args: string) : string =
     (toolOf profile name).Answer w.Deps w.Scope "u" args |> Async.RunSynchronously
 
+/// The parameter hash the package gives a call of a card that reads no
+/// role and checks no data condition.
+let private resolvedHash (card: Card) (call: string) : string =
+    match Wire.read call with
+    | Error reason -> failtestf "the call is not JSON: %s" reason
+    | Ok call ->
+        match Validator.validate card { Rows = 0; Columns = [] } call with
+        | Ok resolved -> Validator.paramHash card resolved
+        | Error refusals -> failtestf "the call is refused: %A" refusals
+
 let private factsApp () : ServerApp =
     {
         ServerApp.empty with
@@ -372,14 +382,26 @@ let private profileTests =
                 [ "subject_mean"; MethodProfile.DescribeName ]
                 "one tool per card, then describe_method"
 
-            Expect.stringContains profile.Fragment "### `subject_mean` — method `test.subject_mean` v1.0.0" "its entry"
+            Expect.stringContains
+                profile.Fragment
+                "subject_mean (test.subject_mean 1.0.0): Average one metric per subject"
+                "its entry"
 
             Expect.stringContains
                 profile.Fragment
-                "- Applies when: the metric averaged is one of the slice's metrics"
+                "Applies when: the metric averaged is one of the slice's metrics"
                 "when it applies"
 
-            Expect.stringContains profile.Fragment "- Never say: a trend: a mean has none" "how to read it"
+            Expect.stringContains profile.Fragment "Never say: a trend: a mean has none." "how to read it"
+
+            match PromptFragment.generate meanCard with
+            | Ok(JObj members) ->
+                match members |> List.tryFind (fun (k, _) -> k = "text") with
+                | Some(_, JStr text) ->
+                    Expect.stringContains profile.Fragment text "the entry is the package's fragment"
+                | other -> failtestf "the fragment carries no text: %A" other
+            | other -> failtestf "the fragment did not generate: %A" other
+
             Expect.isFalse (profile.Fragment.Contains "unregistered") "an unregistered card is not in the fragment"
 
             Expect.isFalse
@@ -397,7 +419,11 @@ let private profileTests =
 
         test "the generated declaration: the meaning, the slice arguments, then the card's own" {
             let d = (toolOf (registered [ meanBinding () ]) "subject_mean").Definition
-            Expect.equal d.Description meanCard.Meaning.Summary "the meaning paragraph"
+
+            Expect.equal
+                d.Description
+                (meanCard.Meaning.Summary + " It answers: " + meanCard.Meaning.Answers)
+                "the meaning paragraph"
 
             Expect.equal
                 (d.Parameters |> List.map _.Name)
@@ -415,10 +441,9 @@ let private profileTests =
 
             let minRows = d.Parameters |> List.find (fun p -> p.Name = "minRows")
 
-            Expect.equal
-                minRows.Description
-                "The fewest rows a subject may have. Admissible: 1 to 10. Default: 2."
-                "range and default"
+            Expect.equal minRows.Description "The fewest rows a subject may have." "its meaning"
+
+            Expect.stringContains minRows.Type "\"minimum\":1,\"maximum\":10,\"default\":2" "range and default"
 
             Expect.equal minRows.Default (Some "2") "the default"
 
@@ -433,31 +458,57 @@ let private profileTests =
                 "it asserts, so it declares the write"
         }
 
-        test "the published schema is the one the mirror's schema text declared, derived from the typed parameters" {
+        test "the published schema is the package's generated property for each argument, verbatim" {
             let d = (toolOf (registered [ meanBinding () ]) "subject_mean").Definition
+
+            let parameter name description (schema: string) required defaultValue : ToolParameterSchema = {
+                Name = name
+                Type = schema
+                Description = description
+                Required = required
+                Default = defaultValue
+            }
 
             Expect.equal
                 (d.Parameters |> List.skip SpecTool.sliceParameters.Length)
                 [
-                    ToolSchema.parameter "metric" "The metric to average." true ToolSchema.text
-                    {
-                        ToolSchema.parameter
-                            "minRows"
-                            "The fewest rows a subject may have. Admissible: 1 to 10. Default: 2."
-                            false
-                            ToolSchema.integer with
-                            Default = Some "2"
-                    }
-                    {
-                        ToolSchema.parameter
-                            "scale"
-                            "The unit the mean is stated in. Default: \"unit\"."
-                            false
-                            (ToolSchema.enumOf [ "unit"; "thousands" ]) with
-                            Default = Some "\"unit\""
-                    }
+                    parameter
+                        "metric"
+                        "The metric to average."
+                        """{"type":"string","description":"The metric to average."}"""
+                        true
+                        None
+                    parameter
+                        "minRows"
+                        "The fewest rows a subject may have."
+                        """{"type":"integer","description":"The fewest rows a subject may have.","minimum":1,"maximum":10,"default":2}"""
+                        false
+                        (Some "2")
+                    parameter
+                        "scale"
+                        "The unit the mean is stated in."
+                        """{"type":"string","description":"The unit the mean is stated in.","enum":["unit","thousands"],"default":"unit"}"""
+                        false
+                        (Some "\"unit\"")
                 ]
-                "each argument's shape, description and default as the assistant read them before"
+                "each argument's shape, description and default as the package generates them"
+
+            match ToolDefinition.generate meanCard with
+            | Ok(JObj members) ->
+                match members |> List.tryFind (fun (k, _) -> k = "inputSchema") with
+                | Some(_, JObj schema) ->
+                    match schema |> List.tryFind (fun (k, _) -> k = "properties") with
+                    | Some(_, JObj properties) ->
+                        for name, property in properties do
+                            let published = d.Parameters |> List.find (fun p -> p.Name = name)
+
+                            Expect.equal
+                                (Some published.Type)
+                                (Wire.write property |> Result.toOption)
+                                $"'%s{name}' is the generated property"
+                    | other -> failtestf "the schema carries no properties: %A" other
+                | other -> failtestf "the tool definition carries no input schema: %A" other
+            | other -> failtestf "the tool definition did not generate: %A" other
         }
 
         test "no card: an empty fragment and no tool" {
@@ -717,8 +768,8 @@ let private callTests =
 
             Expect.equal
                 (answerText w profile "subject_mean" (meanArgs "\"minRows\":\"two\",\"scale\":\"millions\""))
-                "subject_mean refused the request for 3 reasons: (1) method 'test.subject_mean' requires the argument 'metric'; add it; (2) method 'test.subject_mean' reads the argument 'minRows' as an integer; write it so; (3) method 'test.subject_mean' admits the argument 'scale' as one of 'unit', 'thousands'; write one of them."
-                "missing, mistyped, not admitted"
+                "subject_mean refused the request for 3 reasons: (1) method 'test.subject_mean': the method requires the argument 'metric' (at call.metric); (2) method 'test.subject_mean': 'minRows' is integer, and the call gave a string (at call.minRows); (3) method 'test.subject_mean': 'scale' is one of unit, thousands (at call.scale)."
+                "missing, mistyped, not admitted: each by the package's remedy and path"
         }
 
         test "an argument outside its parameter's bounds is refused by the specification's name" {
@@ -727,7 +778,7 @@ let private callTests =
 
             Expect.equal
                 (answerText w profile "subject_mean" (meanArgs "\"metric\":\"revenue\",\"minRows\":20"))
-                "subject_mean refused the request: method 'test.subject_mean': 'minRows' admits 1 to 10 (at call.minRows)."
+                "subject_mean refused the request: method 'test.subject_mean': 'minRows' admits from 1 to 10 (at call.minRows)."
                 "out of range, before any read"
 
             Expect.equal
@@ -779,7 +830,7 @@ let private callTests =
 
             Expect.equal
                 (answerText w profile "subject_mean" (meanArgs "\"metric\":\"revenue\",\"scale\":\"thousands\""))
-                "subject_mean refused the request: method 'test.subject_mean' requires that a chosen scale cites the exploration that chose it; pass 'evidence' with the exploration's reference, or omit 'scale'."
+                "subject_mean refused the request: method 'test.subject_mean': a chosen scale cites the exploration that chose it; pass 'evidence' with the exploration's reference, or omit 'scale' (at call.scale)."
                 "by the judgement's condition"
 
             Expect.isFalse
@@ -794,7 +845,7 @@ let private callTests =
 
             Expect.stringContains
                 profile.Fragment
-                "A call that sets `scale` carries `evidence`."
+                "Choice: a judgement; propose, and let the user decide. a chosen scale cites the exploration that chose it"
                 "the fragment says what a judgement needs"
         }
 
@@ -825,8 +876,8 @@ let private callTests =
 
             Expect.equal
                 (answerText w profile "subject_mean" (meanArgs "\"metric\":\"revenue\""))
-                "subject_mean refused the request: method 'test.subject_mean' requires the argument 'roles'; add it."
-                "a required role is a required argument"
+                "subject_mean refused the request: method 'test.subject_mean': the method reads a 'group' column: The column that groups the subjects. (at call.roles.group)."
+                "a required role is refused by its name when the call binds none"
 
             Expect.stringContains
                 (answerText w profile "subject_mean" (meanArgs "\"metric\":\"revenue\",\"roles\":3"))
@@ -891,15 +942,11 @@ let private factTests =
             let facts = root.GetProperty("asserted").GetProperty("facts")
             Expect.equal (facts.GetArrayLength()) 2 "one fact per site"
 
-            let arguments =
-                Map.ofList [
-                    "metric", JsonDocument.Parse("\"revenue\"").RootElement
-                    "minRows", JsonDocument.Parse("2").RootElement
-                    "scale", JsonDocument.Parse("\"unit\"").RootElement
-                ]
+            let paramHash =
+                resolvedHash meanCard """{"metric":"revenue","minRows":2,"scale":"unit"}"""
 
-            let expected =
-                Computed(MeanId, "1.0.0", MethodTool.parameterHash MeanHash arguments)
+            let expected = ResultEnvelope.factMethod meanCard paramHash
+            Expect.equal expected (Computed(MeanId, "1.0.0", paramHash)) "the card's id and version"
 
             for f in facts.EnumerateArray() do
                 let stored =
@@ -914,7 +961,22 @@ let private factTests =
             let summary =
                 JsonDocument.Parse(root.GetProperty("summary").GetString()).RootElement
 
-            Expect.equal (summary.GetProperty("method").GetProperty("id").GetString()) MeanId "the method named"
+            let envelope = summary.GetProperty "envelope"
+            let method = envelope.GetProperty "method"
+            Expect.equal (method.GetProperty("operation").GetString()) MeanId "the method named"
+
+            Expect.equal (method.GetProperty("paramHash").GetString()) paramHash "the call's content address"
+
+            Expect.equal
+                (method.GetProperty("fact").GetProperty("method").GetProperty("paramHash").GetString())
+                paramHash
+                "the envelope's Fact projection is the asserted facts' method"
+
+            Expect.isTrue
+                (Wire.isAddress (method.GetProperty("vintage").GetString()))
+                "the vintage is the gated slice's content address"
+
+            Expect.equal (envelope.GetProperty("tables").GetArrayLength()) 0 "no table: the figures are the result's"
 
             Expect.equal
                 (summary.GetProperty("diagnostics").[0].GetProperty("healthy").GetString())
@@ -922,23 +984,25 @@ let private factTests =
                 "the diagnostics' healthy ranges"
 
             Expect.equal
-                (summary.GetProperty("interpretation").GetProperty("neverSay").[0].GetString())
+                (envelope.GetProperty("interpretation").GetProperty("neverSay").[0].GetString())
                 "a trend: a mean has none"
                 "the reading rules"
         }
 
-        test "the parameter hash is over the definition and the canonical arguments" {
-            let a = Map.ofList [ "x", JsonDocument.Parse("""{"b":1,"a":[1, 2]}""").RootElement ]
+        test "two calls that resolve alike are one call: a default written or left to it asserts the same facts" {
+            let w = meanWorld ()
+            let profile = registered [ meanBinding () ]
 
-            let b =
-                Map.ofList [ "x", JsonDocument.Parse("""{ "a":[1,2], "b":1 }""").RootElement ]
+            answerText w profile "subject_mean" (meanArgs "\"metric\":\"revenue\"")
+            |> ignore
 
-            Expect.equal
-                (MethodTool.parameterHash "h" a)
-                (MethodTool.parameterHash "h" b)
-                "member order and spacing do not count"
+            let again =
+                answerText w profile "subject_mean" (meanArgs "\"scale\":\"unit\",\"minRows\":2,\"metric\":\"revenue\"")
 
-            Expect.notEqual (MethodTool.parameterHash "h" a) (MethodTool.parameterHash "h2" a) "the definition does"
+            use document = JsonDocument.Parse again
+            let asserted = document.RootElement.GetProperty "asserted"
+            Expect.equal (asserted.GetProperty("newFacts").GetInt32()) 0 "nothing new"
+            Expect.equal (asserted.GetProperty("unchanged").GetInt32()) 2 "the same two facts"
         }
     ]
 

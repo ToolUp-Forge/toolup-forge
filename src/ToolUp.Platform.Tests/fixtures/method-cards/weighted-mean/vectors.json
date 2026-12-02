@@ -1,0 +1,336 @@
+{
+  "vectors": [
+    {
+      "name": "by group, default base",
+      "data": {
+        "rows": 120,
+        "columns": [
+          {
+            "name": "score",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "weight",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "region",
+            "level": "nominal",
+            "missingPercent": 0
+          },
+          {
+            "name": "weight2",
+            "level": "numeric",
+            "missingPercent": 4
+          }
+        ]
+      },
+      "call": {
+        "roles": {
+          "features": "score",
+          "weight": "weight",
+          "group": "region"
+        }
+      },
+      "expect": []
+    },
+    {
+      "name": "overall, base given",
+      "data": {
+        "rows": 120,
+        "columns": [
+          {
+            "name": "score",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "weight",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "region",
+            "level": "nominal",
+            "missingPercent": 0
+          },
+          {
+            "name": "weight2",
+            "level": "numeric",
+            "missingPercent": 4
+          }
+        ]
+      },
+      "call": {
+        "minimumBase": 50,
+        "roles": {
+          "features": "score",
+          "weight": "weight"
+        }
+      },
+      "expect": []
+    },
+    {
+      "name": "minimum base outside its range",
+      "data": {
+        "rows": 120,
+        "columns": [
+          {
+            "name": "score",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "weight",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "region",
+            "level": "nominal",
+            "missingPercent": 0
+          },
+          {
+            "name": "weight2",
+            "level": "numeric",
+            "missingPercent": 4
+          }
+        ]
+      },
+      "call": {
+        "minimumBase": 0,
+        "roles": {
+          "features": "score",
+          "weight": "weight",
+          "group": "region"
+        }
+      },
+      "expect": [
+        "ArgumentOutOfRange"
+      ]
+    },
+    {
+      "name": "minimum base not a whole number",
+      "data": {
+        "rows": 120,
+        "columns": [
+          {
+            "name": "score",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "weight",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "region",
+            "level": "nominal",
+            "missingPercent": 0
+          },
+          {
+            "name": "weight2",
+            "level": "numeric",
+            "missingPercent": 4
+          }
+        ]
+      },
+      "call": {
+        "minimumBase": 30.5,
+        "roles": {
+          "features": "score",
+          "weight": "weight",
+          "group": "region"
+        }
+      },
+      "expect": [
+        "ArgumentMistyped"
+      ]
+    },
+    {
+      "name": "weight role missing",
+      "data": {
+        "rows": 120,
+        "columns": [
+          {
+            "name": "score",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "weight",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "region",
+            "level": "nominal",
+            "missingPercent": 0
+          },
+          {
+            "name": "weight2",
+            "level": "numeric",
+            "missingPercent": 4
+          }
+        ]
+      },
+      "call": {
+        "roles": {
+          "features": "score"
+        }
+      },
+      "expect": [
+        "MissingRole"
+      ]
+    },
+    {
+      "name": "no roles at all",
+      "data": {
+        "rows": 120,
+        "columns": [
+          {
+            "name": "score",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "weight",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "region",
+            "level": "nominal",
+            "missingPercent": 0
+          },
+          {
+            "name": "weight2",
+            "level": "numeric",
+            "missingPercent": 4
+          }
+        ]
+      },
+      "call": {},
+      "expect": [
+        "MissingRole",
+        "MissingRole"
+      ]
+    },
+    {
+      "name": "a role the method does not read",
+      "data": {
+        "rows": 120,
+        "columns": [
+          {
+            "name": "score",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "weight",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "region",
+            "level": "nominal",
+            "missingPercent": 0
+          },
+          {
+            "name": "weight2",
+            "level": "numeric",
+            "missingPercent": 4
+          }
+        ]
+      },
+      "call": {
+        "roles": {
+          "features": "score",
+          "weight": "weight",
+          "wave": "region"
+        }
+      },
+      "expect": [
+        "UnknownRole"
+      ]
+    },
+    {
+      "name": "too few rows",
+      "data": {
+        "rows": 20,
+        "columns": [
+          {
+            "name": "score",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "weight",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "region",
+            "level": "nominal",
+            "missingPercent": 0
+          },
+          {
+            "name": "weight2",
+            "level": "numeric",
+            "missingPercent": 4
+          }
+        ]
+      },
+      "call": {
+        "roles": {
+          "features": "score",
+          "weight": "weight",
+          "group": "region"
+        }
+      },
+      "expect": [
+        "EnoughRows"
+      ]
+    },
+    {
+      "name": "rows with no weight",
+      "data": {
+        "rows": 120,
+        "columns": [
+          {
+            "name": "score",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "weight",
+            "level": "numeric",
+            "missingPercent": 0
+          },
+          {
+            "name": "region",
+            "level": "nominal",
+            "missingPercent": 0
+          },
+          {
+            "name": "weight2",
+            "level": "numeric",
+            "missingPercent": 4
+          }
+        ]
+      },
+      "call": {
+        "roles": {
+          "features": "score",
+          "weight": "weight2"
+        }
+      },
+      "expect": [
+        "WeightsComplete"
+      ]
+    }
+  ]
+}

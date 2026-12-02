@@ -1,0 +1,222 @@
+{
+  "call": {
+    "k": 3,
+    "exploration": "exploration-01",
+    "seed": 7,
+    "roles": {
+      "id": "entity",
+      "features": [
+        "item1",
+        "item2",
+        "item3",
+        "item4"
+      ]
+    }
+  },
+  "data": {
+    "rows": 15,
+    "columns": [
+      {
+        "name": "entity",
+        "level": "nominal",
+        "missingPercent": 0
+      },
+      {
+        "name": "item1",
+        "level": "numeric",
+        "missingPercent": 0
+      },
+      {
+        "name": "item2",
+        "level": "numeric",
+        "missingPercent": 0
+      },
+      {
+        "name": "item3",
+        "level": "numeric",
+        "missingPercent": 0
+      },
+      {
+        "name": "item4",
+        "level": "numeric",
+        "missingPercent": 0
+      },
+      {
+        "name": "item5",
+        "level": "numeric",
+        "missingPercent": 25
+      },
+      {
+        "name": "segment",
+        "level": "nominal",
+        "missingPercent": 0
+      }
+    ]
+  },
+  "vintage": "sha256:c012ffe290266bbdbfd292da4cfcbb2ae79b82367bbf229c89f082f0dbebfa0f",
+  "tables": [
+    {
+      "name": "assignments",
+      "rows": [
+        [
+          "e01",
+          1
+        ],
+        [
+          "e02",
+          1
+        ],
+        [
+          "e03",
+          1
+        ],
+        [
+          "e04",
+          1
+        ],
+        [
+          "e05",
+          1
+        ],
+        [
+          "e06",
+          2
+        ],
+        [
+          "e07",
+          2
+        ],
+        [
+          "e08",
+          2
+        ],
+        [
+          "e09",
+          2
+        ],
+        [
+          "e10",
+          2
+        ],
+        [
+          "e11",
+          3
+        ],
+        [
+          "e12",
+          3
+        ],
+        [
+          "e13",
+          3
+        ],
+        [
+          "e14",
+          3
+        ],
+        [
+          "e15",
+          3
+        ]
+      ]
+    },
+    {
+      "name": "centres",
+      "rows": [
+        [
+          1,
+          "item1",
+          1.12
+        ],
+        [
+          1,
+          "item2",
+          0.85
+        ],
+        [
+          1,
+          "item3",
+          -0.4
+        ],
+        [
+          1,
+          "item4",
+          -0.73
+        ],
+        [
+          2,
+          "item1",
+          -0.21
+        ],
+        [
+          2,
+          "item2",
+          0.04
+        ],
+        [
+          2,
+          "item3",
+          1.06
+        ],
+        [
+          2,
+          "item4",
+          0.47
+        ],
+        [
+          3,
+          "item1",
+          -0.91
+        ],
+        [
+          3,
+          "item2",
+          -0.89
+        ],
+        [
+          3,
+          "item3",
+          -0.66
+        ],
+        [
+          3,
+          "item4",
+          0.26
+        ]
+      ]
+    },
+    {
+      "name": "sizes",
+      "rows": [
+        [
+          1,
+          5
+        ],
+        [
+          2,
+          5
+        ],
+        [
+          3,
+          5
+        ]
+      ]
+    }
+  ],
+  "diagnostics": [
+    {
+      "name": "silhouette",
+      "value": 0.62
+    },
+    {
+      "name": "stability",
+      "kind": "modelQuantity",
+      "value": 0.81
+    },
+    {
+      "name": "withinSumOfSquares",
+      "value": 18.4
+    }
+  ],
+  "warnings": []
+}
