@@ -3,6 +3,7 @@ module ToolUp.Platform.Tests.Contracts.ISecretStoreContract
 open System
 open Expecto
 open ToolUp.Platform.Secrets
+open ToolUp.Platform.Testing
 
 /// Contract test list for any writable `ISecretStore` implementation.
 /// Factory produces a fresh, empty store per test. Tests use GUID-
@@ -135,10 +136,7 @@ let tests (name: string) (factory: unit -> ISecretStore) =
 /// platform scope and at a per-scope identifier alike.
 let pathOverrideTests (name: string) (factoryAt: string -> ISecretStore) =
     let freshPath () =
-        let dir =
-            IO.Path.Combine(IO.Path.GetTempPath(), "secret-override-" + Guid.NewGuid().ToString("N"))
-
-        IO.Path.Combine(dir, "secrets.json")
+        (TempDir.forRun "secret-override").File "secrets.json"
 
     testList $"{name} — ISecretStore path-override contract" [
         testCaseAsync "SetSecret then GetSecret at a non-platform scope under a path override"
