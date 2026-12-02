@@ -16,10 +16,13 @@ let tests =
         let dir = TempDir.forRun "secret-test"
         FileSecretStore.FileSecretStore(baseDir = dir.Path) :> ISecretStore
 
+    let freshPath () =
+        (TempDir.forRun "secret-override").File "secrets.json"
+
     let factoryAt (path: string) =
         FileSecretStore.FileSecretStore(path = path) :> ISecretStore
 
     testList "FileSecretStore" [
         ISecretStoreContract.tests "FileSecretStore" factory
-        ISecretStoreContract.pathOverrideTests "FileSecretStore" factoryAt
+        ISecretStoreContract.pathOverrideTests "FileSecretStore" freshPath factoryAt
     ]
