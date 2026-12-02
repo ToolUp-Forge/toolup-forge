@@ -5,14 +5,14 @@ namespace ToolUp.Platform
 
 open System
 
-// Phase 347 — carved out of AuditTypes.fs: asset-store, team-invitation,
+// Carved out of AuditTypes.fs: asset-store, team-invitation,
 // anonymous-session migration, scope / surface / authorization denial and
 // host-action payload records.
 // Declaration order is unchanged from the monolith; same namespace, same
 // record names — only the file boundary moved. The `AuditEvent` union that
 // registers these payloads stays in AuditTypes.fs, append-only.
 
-// ─── Phase 39 — ToolUp.AssetStore companion audit payloads ──────
+// ─── ToolUp.AssetStore companion audit payloads ─────────────────
 //
 // Image-asset lifecycle events. Source-module label
 // `_platform.assets` (reserved). The IAuditLog default impl writes
@@ -34,7 +34,7 @@ module AssetSourceModule =
     [<Literal>]
     let value = "_platform.assets"
 
-// ─── Phase 3d — team-invitation audit payloads ───────────────────────
+// ─── Team-invitation audit payloads ──────────────────────────────────
 //
 // One payload per audit lifecycle event for the team-invitation
 // substrate. All five emit under the team's audit stream (`AuditScope.team`) with reserved
@@ -112,7 +112,7 @@ type TeamInviteRedeemedPayload = {
     RemainingUses: int
 }
 
-/// Phase 547 — an email-keyed pending invite expired unconsumed and was
+/// An email-keyed pending invite expired unconsumed and was
 /// swept from `IPendingInviteStore`. Emitted once per dropped entry by
 /// every sweep site in the store impl (`SweepExpired`, the opportunistic
 /// compaction inside `Upsert`, and the expired-branch of
@@ -128,13 +128,13 @@ type TeamInviteExpiredPayload = {
     /// Lower-cased email the invite was keyed on (the store's map key).
     InviteeEmail: string
     /// Inviter captured at issue time — the natural recipient of the
-    /// optional expiry notification (Phase 547.C).
+    /// optional expiry notification.
     InviterUserId: string
     /// Role the invitee would have been granted had they signed in in
     /// time.
     Role: TeamRole
     /// When the invite was issued. `DateTime.MinValue` for entries
-    /// persisted before Phase 547 added `PendingInviteByEmail.IssuedAt`
+    /// persisted before `PendingInviteByEmail.IssuedAt` was added
     /// (the record decodes leniently — a missing field defaults rather
     /// than quarantining the blob).
     IssuedAt: System.DateTime
@@ -142,7 +142,7 @@ type TeamInviteExpiredPayload = {
     ExpiredAt: System.DateTime
 }
 
-/// Phase 66 Stream C.1 (continuation) — an `IAnonymousSessionMigrator`
+/// An `IAnonymousSessionMigrator`
 /// ran on the first authenticated request following an anonymous
 /// session in the same browser. Emitted by
 /// `AnonymousSessionMigrationMiddleware` on `Ok`, `PartialFailure`, and
@@ -231,24 +231,127 @@ type SurfaceDeniedPayload = {
     /// dispatcher's per-request generator).
     CorrelationId: string option
     OccurredAt: DateTimeOffset
-    /// Phase 1006 — the class of route a publication reader was refused
+    /// The class of route a publication reader was refused
     /// on: `sse`, `upload`, `assistant`, `team-management`,
     /// `anonymous-open`, `module` or `api`
     /// (`SurfaceEnforcement.ReaderRouteClass`). `None` for every other
     /// subject. The codec omits the field when it is `None`, so a
     /// non-reader row is byte-identical to its pre-1006 form.
     RouteClass: string option
-    /// Phase 1006 — the roles the publication reader was admitted with
+    /// The roles the publication reader was admitted with
     /// (`AuthenticatedUser.pageRoles`). `None` for every other subject,
     /// and omitted by the codec when `None`.
     ReaderRoles: string list option
 }
 
-/// Phase 120 — the uniform structured authorization-denial row written by
+/// Why an identity provider refused a credential a request presented. A
+/// refused credential falls back to the anonymous principal, so without this
+/// its denial reads exactly like a request that carried no credential at all.
+/// The provider stamps one class on the request (`stamp`); a gate that refuses
+/// the request writes it as the `Verdict` of its `AuthorizationDenied` row.
+///
+/// A class names the kind of failure and nothing else: never the token, a
+/// claim value, a key id or the subject the token asserted, none of which
+/// was verified. `ofItems` reads back only a member of `all`, so whatever a
+/// provider stamps, nothing but a class reaches the trail.
+module CredentialRefusal =
+    /// The token's `exp` has passed.
+    [<Literal>]
+    let Expired = "credential_expired"
+
+    /// The signature does not verify against the issuer's key: a token
+    /// altered after signing, or signed by someone else.
+    [<Literal>]
+    let SignatureInvalid = "credential_signature_invalid"
+
+    /// The credential is not a well-formed token.
+    [<Literal>]
+    let Malformed = "credential_malformed"
+
+    /// The token names a signing key the issuer does not publish.
+    [<Literal>]
+    let UnknownKey = "credential_unknown_key"
+
+    /// The token is signed with an algorithm the deployment does not accept.
+    [<Literal>]
+    let AlgorithmRefused = "credential_algorithm_refused"
+
+    /// The token was issued by another issuer.
+    [<Literal>]
+    let WrongIssuer = "credential_wrong_issuer"
+
+    /// The token was issued for another audience.
+    [<Literal>]
+    let WrongAudience = "credential_wrong_audience"
+
+    /// The token's `nbf` is still in the future.
+    [<Literal>]
+    let NotYetValid = "credential_not_yet_valid"
+
+    /// The token is older than the deployment's maximum token age.
+    [<Literal>]
+    let TooOld = "credential_too_old"
+
+    /// The token carries no expiry.
+    [<Literal>]
+    let NoExpiry = "credential_no_expiry"
+
+    /// The issuer's keys could not be read, so no token could be verified.
+    [<Literal>]
+    let KeysUnavailable = "credential_keys_unavailable"
+
+    /// The token verified, but a claim the deployment maps could not be read.
+    [<Literal>]
+    let ClaimUnusable = "credential_claim_unusable"
+
+    /// The token verified, but the deployment's admission rule refused the
+    /// principal it names.
+    [<Literal>]
+    let NotAdmitted = "credential_not_admitted"
+
+    /// Every class, in declaration order.
+    let all = [
+        Expired
+        SignatureInvalid
+        Malformed
+        UnknownKey
+        AlgorithmRefused
+        WrongIssuer
+        WrongAudience
+        NotYetValid
+        TooOld
+        NoExpiry
+        KeysUnavailable
+        ClaimUnusable
+        NotAdmitted
+    ]
+
+    /// The request-items key a refusal is stamped under.
+    [<Literal>]
+    let ItemsKey = "ToolUp.CredentialRefusal"
+
+    /// The human-readable reason a row carries beside the class.
+    let describe (reasonClass: string) : string =
+        sprintf "the credential presented was refused (%s)" reasonClass
+
+#if !FABLE_COMPILER
+    /// Record on the request that the credential it presented was refused,
+    /// and why.
+    let stamp (items: System.Collections.Generic.IDictionary<obj, obj>) (reasonClass: string) : unit =
+        items[box ItemsKey] <- box reasonClass
+
+    /// The class stamped on the request, when one of `all` was.
+    let ofItems (items: System.Collections.Generic.IDictionary<obj, obj>) : string option =
+        match items.TryGetValue(box ItemsKey) with
+        | true, (:? string as reasonClass) when List.contains reasonClass all -> Some reasonClass
+        | _ -> None
+#endif
+
+/// The uniform structured authorization-denial row written by
 /// `IAuthAuditHook` across every denial class on the HTTP surface
 /// (surface-enforcement / RBAC role / share-token / SSE-identity /
 /// module-permission / KB-destructive). Generalises the write side of the
-/// AI tool-allowlist denial stream (Phase 45) to the whole auth surface,
+/// AI tool-allowlist denial stream to the whole auth surface,
 /// so operators get one queryable trail keyed by route/requirement/scope
 /// instead of scattered per-subsystem metrics and log lines (GP 6).
 ///
@@ -284,23 +387,23 @@ type AuthorizationDeniedPayload = {
     ScopeId: string option
     /// Correlation id stitching this row to the request log + client trace.
     CorrelationId: string option
-    /// Phase 120 flood guard — how many denials this single row represents.
+    /// The flood guard: how many denials this single row represents.
     /// `1` for a leading-edge row; `> 1` for a window-rollover summary that
-    /// coalesced a probing burst on the same `(route, subject)` key, so a
+    /// coalesced a probing burst on the same `(route, subject, verdict)` key, so a
     /// scripted enumeration yields bounded audit volume with an accurate
     /// total rather than one row per probe.
     DedupCount: int
     OccurredAt: DateTimeOffset
 }
 
-/// Phase 272 — a hosted-tree action was authorized (or denied) through the
-/// host-neutral action seam (Phase 113 `IActionAuthorizer`). GP 6 mandates
+/// A hosted-tree action was authorized (or denied) through the
+/// host-neutral action seam (`IActionAuthorizer`). GP 6 mandates
 /// "audit everything that changes state" — an action a user drove through a
 /// hosted UI must be traceable for the regulated / Sovereign buyers in the
 /// Vision (provenance is the moat). Keyed on the neutral `ActionDescriptor`
 /// (kind / target / scope) + the decision; NO tree-language type appears
 /// (open-core boundary). PII-free beyond `SubjectId` — same envelope as the
-/// Phase 120 `AuthorizationDenied` row. A DENIED action is audited too (the
+/// `AuthorizationDenied` row. A DENIED action is audited too (the
 /// security-relevant case).
 type HostActionDispatchedPayload = {
     /// Subject kind at dispatch (`anonymous` / `user` / `team` / `claim`).

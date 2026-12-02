@@ -11,11 +11,11 @@ open ToolUp.Platform
 //
 // Writes an `AuthorizationDenied` audit event through the registered
 // `IAuditLog` for every denial an emission point reports, and coalesces
-// probing bursts on the same `(route, subject)` key via a dedup window so
+// probing bursts on the same `(route, subject, verdict)` key via a dedup window so
 // a scripted enumeration produces bounded audit volume with an accurate
 // count rather than one row per probe.
 //
-// **Coalescing model (per `(route, subject)` key, within `dedupWindow`):**
+// **Coalescing model (per `(route, subject, verdict)` key, within `dedupWindow`):**
 //   * The FIRST denial of a window emits a leading-edge row immediately
 //     (`DedupCount = 1`) — operators see the probe start without delay.
 //   * Subsequent denials in the same window are SUPPRESSED and counted.
@@ -40,7 +40,7 @@ open ToolUp.Platform
 /// 60-minute rollup — it bounds a *burst*, not the rollup horizon.
 let DefaultDedupWindow = TimeSpan.FromSeconds 60.0
 
-/// Per-`(route, subject)` coalescing state. `Template` is the most recent
+/// Per-`(route, subject, verdict)` coalescing state. `Template` is the most recent
 /// denial seen on the key, used to reconstruct a representative summary row
 /// when the suppressed tail flushes.
 type private FloodEntry = {
@@ -61,12 +61,16 @@ type private FloodEntry = {
 /// subject identically or a reviewer cannot union them.
 let internal sanitiseSubject (subject: Subject) : string * string option = AuditSubject.sanitise subject
 
-/// Stable dedup key for a denial — `(route, subject-id-or-anon)`. Anonymous
-/// subjects share one bucket per route (a flood of anonymous probes on one
-/// route coalesces, which is the intent).
-let internal dedupKey (denial: AuthDenial) : string * string =
+/// Stable dedup key for a denial — `(route, subject-id-or-anon, verdict)`.
+/// Anonymous subjects share one bucket per route and verdict (a flood of
+/// anonymous probes on one route coalesces, which is the intent). The verdict
+/// keeps two kinds of denial on one key apart: an expired and a forged
+/// credential each keep their own count instead of the later one's verdict
+/// standing for both. The verdict vocabulary is finite, so volume stays
+/// bounded.
+let internal dedupKey (denial: AuthDenial) : string * string * string =
     let _, subjectId = sanitiseSubject denial.Subject
-    denial.Route, (subjectId |> Option.defaultValue "anonymous")
+    denial.Route, (subjectId |> Option.defaultValue "anonymous"), denial.Verdict
 
 /// SDK-default `IAuthAuditHook`. Writes `AuthorizationDenied` rows through
 /// `IAuditLog`, coalescing bursts per the module preamble. `dedupWindow`
@@ -76,7 +80,7 @@ type AuthAuditHook(auditLog: IAuditLog, logger: ILogger, ?dedupWindow: TimeSpan,
 
     let window = defaultArg dedupWindow DefaultDedupWindow
     let clock = defaultArg now (fun () -> DateTimeOffset.UtcNow)
-    let entries = ConcurrentDictionary<string * string, FloodEntry>()
+    let entries = ConcurrentDictionary<string * string * string, FloodEntry>()
     // Serialises the read-modify-write decision on the entry map; the async
     // audit writes happen OUTSIDE this lock.
     let gate = obj ()
