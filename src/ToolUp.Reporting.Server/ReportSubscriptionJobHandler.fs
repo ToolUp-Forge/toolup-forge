@@ -11,6 +11,7 @@ open ToolUp.Reporting.RendererRegistry
 open ToolUp.Platform.Infra
 open ToolUp.Platform.Jobs
 open ToolUp.Platform.Compose
+open ToolUp.Platform.Scope
 
 // ─── Subscription execution ──────────────────────────────────────────
 //
@@ -84,6 +85,10 @@ type SubscriptionRunAudit = {
     Failure: string option
     /// True when no further attempt will be made for this run.
     Terminal: bool
+    /// The audience the run was addressed to, when the subscription names
+    /// one rather than recipients. Its members are counted in
+    /// `DeliveredTo` / `SkippedRecipients`; no address is carried.
+    Audience: string option
 }
 
 /// Side-effect callback invoked after every subscription run, succeeded
@@ -116,6 +121,11 @@ type ReportSubscriptionJobDeps = {
     /// (`ReportProducerRun.readAt`) under it; `None` leaves the email
     /// without a link.
     PublicBaseUrl: string option
+    /// How a subscription addressed to an audience reads its members at
+    /// each send — the SAME value the management API is given. `None`: a
+    /// subscription names recipients, and a stored one naming an audience
+    /// fails each run for good, sending nothing.
+    Audiences: SubscriptionAudiences option
 }
 
 /// The digest a subscription's email carries (`ReportSubscription.Digest`):
@@ -547,29 +557,32 @@ module ReportSubscriptionJobHandler =
     /// reached no one, so it fails terminally, naming that condition. A
     /// sink that skips every recipient is a success that reached nobody,
     /// and says so in the warning it returns beside the counts.
+    ///
+    /// An audience's members arrive with the addresses the directory gave
+    /// for this send (`lent`), which are placed on the async chain for the
+    /// address book and the sink to read, and are gone when the send returns.
     let private deliver
         (deps: ReportSubscriptionJobDeps)
         (subscription: ReportSubscription)
+        (recipients: string list)
+        (lent: Map<string, EmailAddress>)
         (version: int)
         (content: EmailContent)
         : Async<Result<int * int * string option, RunFailure>> =
-        async {
+        let send = async {
             let! resolved =
-                subscription.RecipientUserIds
+                recipients
                 |> List.map (fun userId -> async {
                     // A report subscription addresses platform users
-                    // only — `ReportSubscription.RecipientUserIds` is a
-                    // separate record from the notification envelopes,
-                    // deliberately left a `string list`: a subscription
-                    // names people who can open the report, which an
-                    // external contact cannot.
+                    // and directory members, never an external contact:
+                    // it names people who can open the report.
                     let! address = deps.AddressBook.ResolveEmail(RecipientId.User(UserId userId), subscription.ScopeId)
                     return userId, Option.isSome address
                 })
                 |> Async.Sequential
 
             let reachable = resolved |> Array.filter snd |> Array.map fst |> Array.toList
-            let total = List.length subscription.RecipientUserIds
+            let total = List.length recipients
             let skipped = total - List.length reachable
 
             if List.isEmpty reachable then
@@ -612,6 +625,11 @@ module ReportSubscriptionJobHandler =
                 | SinkResult.TransientFailure error -> return Error { Terminal = false; Reason = error }
                 | SinkResult.PermanentFailure error -> return Error { Terminal = true; Reason = error }
         }
+
+        if Map.isEmpty lent then
+            send
+        else
+            RunScopedAddresses.within subscription.ScopeId lent send
 
     let private persist
         (deps: ReportSubscriptionJobDeps)
@@ -861,6 +879,121 @@ module ReportSubscriptionJobHandler =
                     ]
         }
 
+    /// Who an audience is at this send: the current members of the directory
+    /// groups mapped to its role, and the holders of an in-platform reader
+    /// grant for it at the subscription's scope, each once, each with the
+    /// address the directory gave now. Read fresh every time — nothing is
+    /// cached, so a reader removed from a group stops receiving the report at
+    /// the next send and a reader added starts.
+    ///
+    /// **Fails closed.** A directory that cannot be read is a transient
+    /// failure: the run sends nothing and the scheduler retries. There is no
+    /// fallback to a last-known list; a list kept for that would be a copy of
+    /// an access list that goes stale. An audience the deployment can no
+    /// longer resolve — its directory or its role's groups were removed from
+    /// the composition since the subscription was saved — fails for good,
+    /// since waiting does not compose them.
+    let private readAudience
+        (deps: ReportSubscriptionJobDeps)
+        (subscription: ReportSubscription)
+        (audience: SubscriptionAudience)
+        : Async<Result<AudienceMember list, RunFailure>> =
+        async {
+            let unreadable reason =
+                Error {
+                    Terminal = false
+                    Reason =
+                        $"the directory could not be read for audience '{audience.Role}', so nothing was sent: {reason}"
+                }
+
+            match deps.Audiences with
+            | None ->
+                return
+                    Error {
+                        Terminal = true
+                        Reason =
+                            SubscriptionError.toMessage (
+                                UnknownAudience(audience.Role, "this deployment composes no IAudienceDirectory")
+                            )
+                    }
+            | Some audiences ->
+                match AudienceGroups.groupsOf audience.Role audiences.Groups with
+                | None ->
+                    return
+                        Error {
+                            Terminal = true
+                            Reason =
+                                SubscriptionError.toMessage (
+                                    UnknownAudience(audience.Role, "no directory group is mapped to this role")
+                                )
+                        }
+                | Some groups ->
+                    let! members = audiences.Directory.GroupMembers groups |> Async.Catch
+
+                    match members with
+                    | Choice2Of2 ex -> return unreadable ex.Message
+                    | Choice1Of2(Error reason) -> return unreadable reason
+                    | Choice1Of2(Ok members) ->
+                        let! granted =
+                            match audiences.Grants with
+                            | None -> async.Return(Ok [])
+                            | Some(grants, users) -> async {
+                                let! entries = grants.ListScope subscription.ScopeId |> Async.Catch
+
+                                match entries with
+                                | Choice2Of2 ex -> return Error ex.Message
+                                | Choice1Of2 entries ->
+                                    let known = members |> List.map _.UserId |> Set.ofList
+
+                                    let holders =
+                                        entries
+                                        |> List.filter (fun entry ->
+                                            String.Equals(entry.Role, audience.Role, StringComparison.Ordinal)
+                                            && not (String.IsNullOrWhiteSpace entry.UserId)
+                                            && not (known.Contains entry.UserId))
+                                        |> List.map _.UserId
+                                        |> List.distinct
+
+                                    if List.isEmpty holders then
+                                        return Ok []
+                                    else
+                                        let! resolved = users.ResolveUsers holders |> Async.Catch
+
+                                        match resolved with
+                                        | Choice2Of2 ex -> return Error ex.Message
+                                        | Choice1Of2(Error reason) -> return Error reason
+                                        | Choice1Of2(Ok summaries) ->
+                                            return
+                                                Ok [
+                                                    for summary in summaries do
+                                                        match summary.Email with
+                                                        | Some email when not (String.IsNullOrWhiteSpace email) ->
+                                                            ({
+                                                                UserId = summary.UserId
+                                                                Email = email.Trim()
+                                                            }
+                                                            : AudienceMember)
+                                                        | _ -> ()
+                                                ]
+                              }
+
+                        match granted with
+                        | Error reason -> return unreadable reason
+                        | Ok granted ->
+                            // One email per person: a member reachable by two
+                            // routes (a group and a grant, or two ids sharing
+                            // an address) is sent the report once.
+                            return
+                                Ok(
+                                    members @ granted
+                                    |> List.filter (fun m ->
+                                        not (String.IsNullOrWhiteSpace m.UserId)
+                                        && not (String.IsNullOrWhiteSpace m.Email))
+                                    |> List.distinctBy _.UserId
+                                    |> List.distinctBy (fun m -> m.Email.Trim().ToLowerInvariant())
+                                )
+        }
+
     /// The whole run, from producer resolution to delivery. Every step
     /// short-circuits into the same `RunFailure`, so `Execute` below has
     /// exactly one failure path, and a skip or a delivery to account for.
@@ -898,66 +1031,103 @@ module ReportSubscriptionJobHandler =
                             Reason = $"report producer could not resolve: {reason}"
                         }
                 | None, Ok request ->
-                    let link, linkWarning =
-                        match readAtLink deps.PublicBaseUrl notes.ReadAt with
-                        | Ok link -> link, None
-                        | Error warning -> None, Some warning
+                    // Who the report goes to, read before anything is
+                    // rendered: a directory that cannot be read sends
+                    // nothing and leaves nothing behind but the failure.
+                    let! addressed =
+                        match subscription.Audience with
+                        | None -> async.Return(Ok(subscription.RecipientUserIds, Map.empty))
+                        | Some audience -> async {
+                            let! members = readAudience deps subscription audience
 
-                    let! further =
-                        match subscription.Digest with
-                        | Some digest when not (isNull (box digest.Further)) ->
-                            digest.Further
-                            |> List.map (resolveFurther deps subscription delivered)
-                            |> Async.Sequential
-                        | _ -> async.Return [||]
+                            return
+                                members
+                                |> Result.map (fun members ->
+                                    members |> List.map _.UserId,
+                                    members
+                                    |> List.map (fun m ->
+                                        m.UserId,
+                                        {
+                                            Address = m.Email
+                                            DisplayName = None
+                                        })
+                                    |> Map.ofList)
+                          }
 
-                    let editions =
-                        [
-                            yield! notes.Edition |> Option.map (fun e -> EditionMetadataKey, e) |> Option.toList
-                            for f in further do
-                                match f.Edition with
-                                | Some e -> FurtherEditionMetadataPrefix + f.Narrative.ProducerKey, e
-                                | None -> ()
-                        ]
-                        |> Map.ofList
-
-                    let! rendered = render deps subscription request
-
-                    match rendered with
+                    match addressed with
                     | Error failure -> return Error failure
-                    | Ok(template, bytes) ->
-                        let name = artefactName subscription request.FileNameStem
-                        let! stored = persist deps subscription template name bytes editions
+                    | Ok([], _) when subscription.Audience.IsSome ->
+                        let role = subscription.Audience |> Option.map _.Role |> Option.defaultValue ""
 
-                        match stored with
+                        return
+                            Ok(
+                                Skipped
+                                    $"audience '{role}' has no members with an address in the directory, so nothing was sent"
+                            )
+                    | Ok(recipients, lent) ->
+                        let link, linkWarning =
+                            match readAtLink deps.PublicBaseUrl notes.ReadAt with
+                            | Ok link -> link, None
+                            | Error warning -> None, Some warning
+
+                        let! further =
+                            match subscription.Digest with
+                            | Some digest when not (isNull (box digest.Further)) ->
+                                digest.Further
+                                |> List.map (resolveFurther deps subscription delivered)
+                                |> Async.Sequential
+                            | _ -> async.Return [||]
+
+                        let editions =
+                            [
+                                yield! notes.Edition |> Option.map (fun e -> EditionMetadataKey, e) |> Option.toList
+                                for f in further do
+                                    match f.Edition with
+                                    | Some e -> FurtherEditionMetadataPrefix + f.Narrative.ProducerKey, e
+                                    | None -> ()
+                            ]
+                            |> Map.ofList
+
+                        let! rendered = render deps subscription request
+
+                        match rendered with
                         | Error failure -> return Error failure
-                        | Ok artefact ->
-                            let objectKey = ReportSubscription.artefactObjectId subscription.Id
-                            let pointer = deliveryContent subscription name objectKey artefact.Version link
-                            let! content, digestWarnings = digestContent deps subscription notes link further pointer
-                            let! delivery = deliver deps subscription artefact.Version content
+                        | Ok(template, bytes) ->
+                            let name = artefactName subscription request.FileNameStem
+                            let! stored = persist deps subscription template name bytes editions
 
-                            match delivery with
-                            | Error failure ->
-                                return
-                                    Error {
-                                        failure with
-                                            Reason = $"delivery failed: {failure.Reason}"
-                                    }
-                            | Ok(reached, skipped, deliveryWarning) ->
-                                return
-                                    Ok(
-                                        Delivered {
-                                            Bytes = bytes.Length
-                                            ObjectKey = objectKey
-                                            Version = artefact.Version
-                                            Delivered = reached
-                                            Skipped = skipped
-                                            Warnings =
-                                                List.choose id [ warning; linkWarning; deliveryWarning ]
-                                                @ digestWarnings
+                            match stored with
+                            | Error failure -> return Error failure
+                            | Ok artefact ->
+                                let objectKey = ReportSubscription.artefactObjectId subscription.Id
+                                let pointer = deliveryContent subscription name objectKey artefact.Version link
+
+                                let! content, digestWarnings =
+                                    digestContent deps subscription notes link further pointer
+
+                                let! delivery = deliver deps subscription recipients lent artefact.Version content
+
+                                match delivery with
+                                | Error failure ->
+                                    return
+                                        Error {
+                                            failure with
+                                                Reason = $"delivery failed: {failure.Reason}"
                                         }
-                                    )
+                                | Ok(reached, skipped, deliveryWarning) ->
+                                    return
+                                        Ok(
+                                            Delivered {
+                                                Bytes = bytes.Length
+                                                ObjectKey = objectKey
+                                                Version = artefact.Version
+                                                Delivered = reached
+                                                Skipped = skipped
+                                                Warnings =
+                                                    List.choose id [ warning; linkWarning; deliveryWarning ]
+                                                    @ digestWarnings
+                                            }
+                                        )
         }
 
     /// Record the outcome on the subscription. Best-effort by design: a
@@ -1068,6 +1238,7 @@ module ReportSubscriptionJobHandler =
                                     Attempt = ctx.Attempt
                                     Failure = None
                                     Terminal = false
+                                    Audience = subscription.Audience |> Option.map _.Role
                                 }
 
                             // A warning rides to the run row as a grounded
@@ -1110,20 +1281,31 @@ module ReportSubscriptionJobHandler =
                                     Attempt = ctx.Attempt
                                     Failure = Some failure.Reason
                                     Terminal = terminal
+                                    Audience = subscription.Audience |> Option.map _.Role
                                 }
 
                             // A terminal failure is the operator's
                             // problem now, so it is announced rather
                             // than left in a log: the people who would
                             // have received the report are told it did
-                            // not arrive. Best-effort — a warning that
-                            // itself fails must not re-run the report.
-                            if terminal && not (List.isEmpty subscription.RecipientUserIds) then
+                            // not arrive. An audience is never told — its
+                            // readers sit outside the application — so a
+                            // subscription addressed to one tells its
+                            // operational recipients, and with none, the
+                            // job and the audit row are the record.
+                            // Best-effort — a warning that itself fails
+                            // must not re-run the report.
+                            let told =
+                                match subscription.Audience with
+                                | Some audience -> audience.OperationalRecipientUserIds
+                                | None -> subscription.RecipientUserIds
+
+                            if terminal && not (List.isEmpty told) then
                                 let warning =
                                     NotificationEnvelope.create
                                         subscription.ScopeId
                                         (TransactionalEmail {
-                                            Recipients = RecipientId.ofUserIds subscription.RecipientUserIds
+                                            Recipients = RecipientId.ofUserIds told
                                             Content = failureContent subscription failure.Reason
                                             CorrelationId =
                                                 Some $"report-subscription-failed:{subscription.Id}:{ctx.JobId}"

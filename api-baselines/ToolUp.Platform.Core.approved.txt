@@ -1008,6 +1008,13 @@ ToolUp.Platform.ArtifactsSourceModule (class)
 ToolUp.Platform.ArtifactsSourceModule.value : System.String (literal)
 ToolUp.Platform.AssetSourceModule (class)
 ToolUp.Platform.AssetSourceModule.value : System.String (literal)
+ToolUp.Platform.AudienceGroups (class)
+ToolUp.Platform.AudienceGroups.groupsOf(System.String, Microsoft.FSharp.Collections.FSharpMap`2[System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String]]) : Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Collections.FSharpList`1[System.String]]
+ToolUp.Platform.AudienceGroups.ofGroupAliases(Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.String]) : Microsoft.FSharp.Collections.FSharpMap`2[System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String]]
+ToolUp.Platform.AudienceMember (class)
+ToolUp.Platform.AudienceMember..ctor(System.String, System.String)
+ToolUp.Platform.AudienceMember.Email : System.String { get }
+ToolUp.Platform.AudienceMember.UserId : System.String { get }
 ToolUp.Platform.AuditAttribute (class)
 ToolUp.Platform.AuditAttribute..ctor(System.String)
 ToolUp.Platform.AuditAttribute.KindName : System.String { get }
@@ -7829,6 +7836,8 @@ ToolUp.Platform.IAnonymousSessionMigrator.Migrate(System.String, ToolUp.Platform
 ToolUp.Platform.IAnswerProvenanceAnchors (interface)
 ToolUp.Platform.IAnswerProvenanceAnchors.CompositionSealId : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
 ToolUp.Platform.IAnswerProvenanceAnchors.TryCertificateRef(System.String, System.Guid, Microsoft.FSharp.Collections.FSharpList`1[System.String]) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpOption`1[System.String]]
+ToolUp.Platform.IAudienceDirectory (interface)
+ToolUp.Platform.IAudienceDirectory.GroupMembers(Microsoft.FSharp.Collections.FSharpList`1[System.String]) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.AudienceMember], System.String]]
 ToolUp.Platform.IAuditLog (interface)
 ToolUp.Platform.IAuditLog.GetAuditTrail(ToolUp.Platform.AuditScope, Microsoft.FSharp.Core.FSharpOption`1[System.Tuple`2[System.DateTime, System.DateTime]], Microsoft.FSharp.Core.FSharpOption`1[System.String]) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.AuditEvent]]
 ToolUp.Platform.IAuditLog.Record(ToolUp.Platform.AuditScope, ToolUp.Platform.AuditSubject, ToolUp.Platform.AuditEvent) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.Unit, ToolUp.Platform.AuditWriteError]]

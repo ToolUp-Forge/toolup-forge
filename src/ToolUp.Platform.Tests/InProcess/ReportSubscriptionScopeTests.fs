@@ -175,6 +175,7 @@ type private World(producers: ReportProducerRegistry) =
         RetryPolicy = retryPolicy
         Disclosure = None
         PublicBaseUrl = None
+        Audiences = None
     }
 
     let apiDeps: ReportSubscriptionApiHandler.ReportSubscriptionApiDeps = {
@@ -183,6 +184,7 @@ type private World(producers: ReportProducerRegistry) =
         Scheduler = scheduler
         RetryPolicy = retryPolicy
         Precision = JobPrecision.Minute
+        Audiences = None
     }
 
     do
@@ -235,6 +237,7 @@ let private subscriptionTo (producerKey: string) : NewReportSubscription = {
     Enabled = true
     Digest = None
     TimeZone = None
+    Audience = None
 }
 
 /// Create a subscription through `api`, fire it now, and wait for its run
@@ -1192,6 +1195,7 @@ let private standingTo (key: string) (producerKey: string) (principal: string) :
     Format = Markdown
     Digest = None
     TimeZone = None
+    Audience = None
 }
 
 let private seed
@@ -1608,6 +1612,42 @@ let standingSubscriptionTests =
                     "Mars/Olympus_Mons"
                     "the start failure names the zone"
             | other -> failtestf "expected the unknown zone to refuse startup, got %A" other
+
+            Expect.isEmpty (ledgerOf world) "and nothing was seeded"
+        }
+        test "a standing subscription naming recipients and an audience, or an audience it cannot read, refuses startup" {
+            let world = worldWith (probe (ConcurrentQueue()))
+            let teamStore, resolver = teamResolution ()
+            let principal = principalNamed "trading"
+            memberOfNewTeam teamStore principal.UserId.Value |> ignore
+
+            let board =
+                Some {
+                    Role = "board"
+                    OperationalRecipientUserIds = []
+                }
+
+            let refusals =
+                startRefusals world (providerWith (Some resolver)) {
+                    Principals = [ principal ]
+                    Subscriptions = [
+                        {
+                            standingTo "both" "test.scope-probe" "trading" with
+                                Audience = board
+                        }
+                        {
+                            standingTo "unread" "test.scope-probe" "trading" with
+                                RecipientUserIds = []
+                                Audience = board
+                        }
+                    ]
+                }
+
+            match refusals with
+            | [ ReportingCompose.InvalidStandingSubscription("both", RecipientsAndAudience)
+                ReportingCompose.InvalidStandingSubscription("unread", UnknownAudience("board", reason)) ] ->
+                Expect.stringContains reason "IAudienceDirectory" "the unreadable audience names the seam to compose"
+            | other -> failtestf "expected both declarations to refuse startup, got %A" other
 
             Expect.isEmpty (ledgerOf world) "and nothing was seeded"
         }

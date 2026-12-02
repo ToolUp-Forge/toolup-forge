@@ -260,22 +260,31 @@ let private digestRunUnder (gate: IFactDisclosureGate option) =
 
     let subscription =
         match
-            ReportSubscriptionStore.validate producers scopeId "egress" "operator" System.DateTimeOffset.UtcNow NeverRun {
-                DisplayName = "Quarterly review"
-                ProducerKey = "egress.narrative"
-                Parameters = Map.empty
-                Schedule = "0 6 * * 1"
-                RecipientUserIds = [ "alice" ]
-                Format = Markdown
-                Enabled = true
-                Digest =
-                    Some {
-                        Sections = [ "findings" ]
-                        MaxCharacters = 4000
-                        Further = []
-                    }
-                TimeZone = None
-            }
+            ReportSubscriptionStore.validate
+                producers
+                None
+                scopeId
+                "egress"
+                "operator"
+                System.DateTimeOffset.UtcNow
+                NeverRun
+                {
+                    DisplayName = "Quarterly review"
+                    ProducerKey = "egress.narrative"
+                    Parameters = Map.empty
+                    Schedule = "0 6 * * 1"
+                    RecipientUserIds = [ "alice" ]
+                    Format = Markdown
+                    Enabled = true
+                    Digest =
+                        Some {
+                            Sections = [ "findings" ]
+                            MaxCharacters = 4000
+                            Further = []
+                        }
+                    TimeZone = None
+                    Audience = None
+                }
         with
         | Ok subscription -> subscription
         | Error e -> failtestf "the subscription was refused: %A" e
@@ -296,6 +305,7 @@ let private digestRunUnder (gate: IFactDisclosureGate option) =
             RetryPolicy = JobRetryPolicy.defaults
             Disclosure = gate |> Option.map (fun gate -> gate, "operator")
             PublicBaseUrl = None
+            Audiences = None
         }
 
     let result =
