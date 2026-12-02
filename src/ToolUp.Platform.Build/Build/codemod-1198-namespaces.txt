@@ -1241,6 +1241,7 @@ type ToolUp.Platform GroundingDivergence ToolUp.Platform.Compose
 type ToolUp.Platform GroundingEnvelope ToolUp.Platform.Compose
 type ToolUp.Platform GroundingEnvelopeMutator ToolUp.Platform.Compose
 type ToolUp.Platform GroundingFacet ToolUp.Platform.Compose
+type ToolUp.Platform GroundingGrammar ToolUp.Platform.Compose
 type ToolUp.Platform GroundingInstruction ToolUp.Platform.Compose
 type ToolUp.Platform GroundingMutationRecord ToolUp.Platform.Compose
 type ToolUp.Platform GroundingMutationRefusal ToolUp.Platform.Compose
