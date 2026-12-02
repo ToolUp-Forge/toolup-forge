@@ -938,6 +938,7 @@ type ToolUp.Platform ConfigKnobSchema ToolUp.Platform.Compose
 type ToolUp.Platform ConfigMigrationDevDiagnostics ToolUp.Platform.Config
 type ToolUp.Platform ConfigMigrationRegistry ToolUp.Platform.Config
 type ToolUp.Platform ConfigOverride ToolUp.Platform.Compose
+type ToolUp.Platform ConfigPlaceholderValidator ToolUp.Platform.Config
 type ToolUp.Platform ConfigProfiles ToolUp.Platform.Config
 type ToolUp.Platform ConfigResolution ToolUp.Platform.Config
 type ToolUp.Platform ConfigResolver ToolUp.Platform.Config
