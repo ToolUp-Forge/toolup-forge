@@ -484,7 +484,8 @@ module MethodTool =
             let call = request.Spec
 
             let declared = [
-                for p in parameters -> p.Name, p.Required, schemaOf p, Some p
+                for p in parameters do
+                    p.Name, p.Required, schemaOf p, Some p
                 match roles with
                 | Some(node, required) -> RolesArgument, required, node, None
                 | None -> ()

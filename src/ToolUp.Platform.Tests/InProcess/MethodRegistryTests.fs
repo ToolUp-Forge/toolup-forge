@@ -798,6 +798,42 @@ let private callTests =
                 "the fragment says what a judgement needs"
         }
 
+        test "a card's data roles are one argument, declared after the card's own and checked like them" {
+            let card =
+                meanCard
+                |> withSignature (fun s -> {
+                    s with
+                        Roles = [
+                            {
+                                Role = Role.Group
+                                Meaning = "The column that groups the subjects."
+                                Required = true
+                                Many = false
+                                Levels = []
+                            }
+                        ]
+                })
+
+            let w = meanWorld ()
+            let profile = registered [ MethodTool.bind card meanEvaluator ]
+            let d = (toolOf profile "subject_mean").Definition
+
+            Expect.equal
+                (d.Parameters |> List.map _.Name |> List.last)
+                "roles"
+                "the roles follow the card's own arguments"
+
+            Expect.equal
+                (answerText w profile "subject_mean" (meanArgs "\"metric\":\"revenue\""))
+                "subject_mean refused the request: method 'test.subject_mean' requires the argument 'roles'; add it."
+                "a required role is a required argument"
+
+            Expect.stringContains
+                (answerText w profile "subject_mean" (meanArgs "\"metric\":\"revenue\",\"roles\":3"))
+                "'roles'"
+                "a roles argument that is not an object is refused by name"
+        }
+
         test "a precondition checked before the read refuses by its name" {
             let w = meanWorld ()
             let profile = registered [ meanBinding () ]
