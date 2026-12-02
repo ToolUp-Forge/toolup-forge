@@ -1,6 +1,6 @@
 {
   "profile": "server-app-host",
-  "profileVersion": "7.15",
+  "profileVersion": "7.16",
   "note": "forge's binding of the profile's registered tokens to its own composable surface. Not part of the wire format and not normative for any other evaluator: a token is a wire spelling, and this file says which forge type, field or builder each one reduces to. It also names the parts of forge's reflected surface the profile deliberately does not register, each with its reason, so a forge release that grows its surface fails the surface check until the profile either registers the addition or says here why it does not.",
   "bases": {
     "serverApp": { "assembly": "ToolUp.Platform.Server", "type": "ToolUp.Platform.Compose.ServerApp" },
@@ -294,8 +294,23 @@
       }
     ]
   },
-  "unregisteredSettings": {
-    "reason": "The setting key space is open (§P2.5): forge composes these modes and the profile gives none of them a meaning, so a composition may carry any of them and is never refused for it. Registering one is a profile change (§P7).",
+  "standingSubscription": {
+    "timeZone": {
+      "reducesTo": "The TimeZone of the StandingReportSubscription the reduction declares: the subscription's job is registered on a ZonedCronTrigger, so its schedule is read on that zone's wall clock, and a zone the host cannot resolve as an IANA id refuses the start with UnknownTimeZone (profile section P4.103). Absent, it is None and the job is the UTC CronTrigger it always was. A subscription's zone is not a ServerConfig setting, so the member is bound here and not under settings.",
+      "assembly": "ToolUp.Reporting.Core",
+      "type": "ToolUp.Reporting.StandingReportSubscription",
+      "member": "TimeZone"
+    }
+  },
+  "dataDelivery": {
+    "timeZone": {
+      "reducesTo": "The timeZone of the ScheduledPull delivery the reduction declares: each pull job is registered on a ZonedCronTrigger, so its cadence is read on that zone's wall clock, and a zone the host cannot resolve as an IANA id refuses the start with InvalidTimeZone (profile section P4.103). Absent, it is None and each job is the UTC CronTrigger it always was. A delivery's zone is not a ServerConfig setting, so the member is bound here and not under settings.",
+      "assembly": "ToolUp.Platform.Server.Infra",
+      "type": "ToolUp.Platform.Infra.DataSourceDelivery.ScheduledPull",
+      "member": "timeZone"
+    }
+  },
+  "unregisteredSettings": {    "reason": "The setting key space is open (§P2.5): forge composes these modes and the profile gives none of them a meaning, so a composition may carry any of them and is never refused for it. Registering one is a profile change (§P7).",
     "keys": [
       "AdAnalytics", "AssetStore", "AuditFailurePolicy", "AuthCookieIssuance", "ColumnMapping", "ComputeBudget",
       "ConsentAudit", "ConsentStateStore", "DataMigrations", "Datasets", "DeployPlane", "DeploymentReadiness",

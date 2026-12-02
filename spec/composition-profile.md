@@ -1,6 +1,6 @@
 # forge composition profile — `server-app-host`
 
-**Profile version 7.15.** forge's evaluator profile of the **App-composition wire specification, format version 1**
+**Profile version 7.16.** forge's evaluator profile of the **App-composition wire specification, format version 1**
 (<https://github.com/Fuaran-Build/fuaran-app-composition-specification>, cited throughout as *core*). Sections §P1–§P8 are **normative** within this profile. §P0 and Appendix P-A
 are not.
 
@@ -47,7 +47,7 @@ Each shape this profile fills in is the core's, cited by its section: the root (
 | | |
 |---|---|
 | Profile identifier | `server-app-host` |
-| Profile version | 7.15 |
+| Profile version | 7.16 |
 | Profile kind | vocabulary (core §8.6) |
 | Core | App-composition wire specification, format version 1 — <https://github.com/Fuaran-Build/fuaran-app-composition-specification> |
 | Core version | 1 |
@@ -532,6 +532,18 @@ added, each with its refusal class: an answer gate stands only over model infere
 and a mode that verifies stands only over a fact tier (§P4.102, `answer-gate-without-tier`); a mode outside the
 vocabulary is `token-unregistered`. Every 7.14 composition carries no `answerGate`, so it encodes byte for byte as before
 and is valid at 7.15 with the same verdict, and its assistant answers as before.
+
+**7.15 → 7.16 lets a schedule name its time zone, additively.** Until 7.16 every cron expression the profile carries — a
+subscription's `schedule`, a pull's `cadence` and a narrative's `cadence` — was read in UTC, so a report due at 07:00 on
+a London wall clock arrived at 08:00 for half the year, and no composition could say otherwise. 7.16 adds the OPTIONAL
+member `timeZone` beside each of the three: on `standingSubscription` (§P3.14), on a `scheduledPull` `dataDelivery`
+(§P3.8) and on a `groundedNarrative` carrying a `cadence` (§P3.4). It names a zone of the IANA time-zone database, and
+the schedule beside it is read on that zone's wall clock, a local time a clock change skips or repeats firing once
+(§P4.49). One rule and one refusal class are added for all three: a zone the database does not name is refused
+(§P4.103, `schedule-zone-unknown`). A zone on a delivery that is not a pull is `delivery-member-unfit` (§P4.57), and on a
+narrative without a cadence `narrative-malformed` (§P4.24), under the classes they already had. Every 7.15 composition
+carries no `timeZone`, so it encodes byte for byte as before and is valid at 7.16 with the same verdict, and each of its
+schedules is still read in UTC.
 
 ## §P2. Token vocabularies
 
@@ -1284,6 +1296,7 @@ reader from an application user:
 | `address` | string | OPTIONAL (7.13); absent when the narrative is published under no address |
 | `pageCapture` | string | OPTIONAL (7.13); carried only beside `page` and `address` |
 | `cadence` | string | OPTIONAL; carried exactly when `runsAs` is (6.3, §P4.24) |
+| `timeZone` | string | OPTIONAL (7.16); carried only beside `cadence` (§P4.24); absent when the cadence is read in UTC |
 | `runsAs` | string | OPTIONAL; carried exactly when `cadence` is (6.3, §P4.24) |
 | `triggers` | array of trigger objects | OPTIONAL (7.3); absent when no tolerance enqueues the run, never empty |
 | `knowledgeReads` | array of string | OPTIONAL (7.11); absent when the narrative reads no knowledge, never empty |
@@ -1328,7 +1341,7 @@ surface may disclose. The node's `id` is the run's stable key. Its one admissibl
     declares stays, in the template's order, and one the composition does not list keeps the template's guidance.
 
   What stays the application's is everything a deployment decides: `displayName`, `principal`, `title`, the metrics
-  and tables that enqueue the run, `tags`, `surface`, `page`, `cadence` and `runsAs`, `triggers` and
+  and tables that enqueue the run, `tags`, `surface`, `page`, `cadence`, `timeZone` and `runsAs`, `triggers` and
   `allowsConjecture`, and the narrative's children. Without `template`, `prompt` and `sections` are the narrative's own
   and every rule reads as before 7.10.
 - `dependsOnMetrics` are the ids of the registered metrics the narrative is written from. A host
@@ -1359,6 +1372,8 @@ surface may disclose. The node's `id` is the run's stable key. Its one admissibl
   no request whose scope it could inherit, so a cadence without a principal names no scope to run in, and a
   principal without a cadence names nothing to run. A cadence is a trigger beside `dependsOnMetrics` and
   `onCommit`, never instead of them: a run may be scheduled and triggered by a change at once.
+- `timeZone`, when present (7.16), names the zone whose wall clock the `cadence` is read on (§P4.49, §P4.103); without
+  it the cadence is read in UTC, as before 7.16.
 - `triggers`, when present, holds the standing questions a host asks when a unit of work moves a trigger's `table`
   (7.3): whether `metric`, in the newest period the table holds a fact of it for, has moved beyond `tolerance` against
   `comparison`, for any subject `subjects` selects. If so the host enqueues the run, under the scope that unit of work
@@ -1504,13 +1519,15 @@ there is no gate for it to govern.
 | `module` | string | OPTIONAL; carried by an `upload` and no other mode (6.2, §P4.57) |
 | `principal` | string | OPTIONAL; carried by a `scheduledPull` and a `watched` delivery (6.2) |
 | `cadence` | string | OPTIONAL; carried by a `scheduledPull` (6.2) |
+| `timeZone` | string | OPTIONAL (7.16); carried only by a `scheduledPull`; absent when the cadence is read in UTC |
 | `location` | string | OPTIONAL; carried by a `watched` delivery (6.2) |
 | `tables` | array of string | OPTIONAL; non-empty when present; carried by a `scheduledPull` (6.2) |
 
 A **delivery**: how the data of the source named by `source` — the `id` of a `connectorRef` — arrives. An
 `upload` names the `moduleRef` whose own route serves it in `module`. A `scheduledPull` and a `watched`
 delivery are run by the host itself, as the `subscriptionPrincipal` named by `principal`: a pull reads each of
-`tables` from the source on `cadence`, and a watch ingests, once, each object that lands at `location` — a prefix
+`tables` from the source on `cadence`, read on the wall clock of the zone `timeZone` names when it is present and in UTC
+otherwise (7.16, §P4.49), and a watch ingests, once, each object that lands at `location` — a prefix
 inside the principal's own scope in the host's blob store. A host seeds the source's configuration at the
 principal's scope, so neither carries a scope of its own. It is a leaf.
 
@@ -1665,6 +1682,7 @@ it may do with one setting.
 | `template` | string | REQUIRED |
 | `parameters` | array of parameter objects | OPTIONAL; non-empty when present |
 | `schedule` | string | REQUIRED |
+| `timeZone` | string | OPTIONAL (7.16); absent when the schedule is read in UTC |
 | `principal` | string | REQUIRED |
 | `recipients` | array of string | REQUIRED |
 | `format` | profile token (§P2.18) | REQUIRED |
@@ -1677,7 +1695,9 @@ The node's `id` is the subscription's key (§P4.45). It is a leaf. On each tick 
 host runs the `reportProducer` named by `producer`, as the `subscriptionPrincipal` named by `principal`,
 renders the `reportTemplate` named by `template` to `format`, and delivers the result as a transactional
 message to each of `recipients` — identities, resolved to an address by the host — through the selected
-`transactionalSink` (§P4.50). `parameters` are the named values the subscription binds for its run.
+`transactionalSink` (§P4.50). `parameters` are the named values the subscription binds for its run. `timeZone`,
+when present (7.16), names the zone whose wall clock `schedule` is read on (§P4.49, §P4.103); a subscription without
+one is read in UTC, as before 7.16.
 
 A subscription binding no parameter omits `parameters`, and an empty `parameters` array is a malformed
 node. `recipients` is REQUIRED, so its absence and a non-string entry are malformed nodes; an empty
@@ -2278,7 +2298,9 @@ could ever carry.
 
 A `groundedNarrative` has a non-empty `displayName`, `principal`, `title` and `prompt`; at least one
 section; a non-empty `id` and `heading` on every section, and no section `id` twice; no empty tag; no
-entry twice in `dependsOnMetrics` or `onCommit`; `cadence` and `runsAs` both present or both absent (6.3, §P3.4); and,
+entry twice in `dependsOnMetrics` or `onCommit`; `cadence` and `runsAs` both present or both absent (6.3, §P3.4);
+`timeZone` only beside `cadence` (7.16), since a zone with no schedule to read on it would be one the author believes is
+honoured; and,
 when `triggers` is present (7.3), at least one trigger and no trigger twice, each trigger's members in §P3.4's grammar,
 its `table` the `id` of a fact table some `moduleRef` declares, and its `metric` one of that table's `metrics`, carried
 by a column whose `shape`, where the table declares a `definition`, is `scalar`. A question about a table that is not there, or a figure that cannot be compared,
@@ -2493,6 +2515,13 @@ DayOfWeek 0–7, where both 0 and 7 are Sunday. Nothing else is registered: no r
 (`MON`, `JAN`), no `?`, `L`, `W` or `#`, and no seconds or years field. `0 6 * * 1` is 06:00 every Monday;
 `0 6 * *` (four fields) and `0 6 * * MON` are refused.
 
+The expression is read on the wall clock of the zone the node's `timeZone` names (7.16), and in UTC when it names none,
+as every schedule was before 7.16. On a zone's wall clock each field matches local time, and a clock change is honoured
+once per local occurrence: a local time the change skips fires once, at the instant the gap ends, and a local time the
+change repeats fires once, at its first occurrence. `0 7 * * *` on `Europe/London` is 07:00 GMT in winter and 07:00 BST
+in summer; without a zone it is 07:00 UTC all year. §P4.59 and §P4.62 read a pull's and a narrative's `cadence`, and the
+`timeZone` beside it, the same way, and §P4.103 says which zones a composition may name.
+
 ### §P4.50 A subscription has an email sink to deliver through and a scheduler to run on — `subscription-sink-absent`, `subscription-scheduler-absent`
 
 A composition declaring a `standingSubscription` selects:
@@ -2573,7 +2602,7 @@ declaring no project meets the rule vacuously.
 ### §P4.57 A delivery carries the members its mode takes — `delivery-member-absent`, `delivery-member-unfit`
 
 An `upload` carries `module`; a `scheduledPull` carries `principal`, `cadence` and `tables`, no entry of which is
-blank; a `watched` delivery carries `principal` and `location` (6.2). A delivery missing a member its mode takes is
+blank, and may carry `timeZone` (7.16); a `watched` delivery carries `principal` and `location` (6.2). A delivery missing a member its mode takes is
 `delivery-member-absent`; one carrying a member its mode does not take is `delivery-member-unfit`, because a host
 would have to ignore it, and a member a host ignores is one the author believes is honoured. A delivery whose
 `mode` is unregistered is `token-unregistered` and no more.
@@ -2587,7 +2616,8 @@ answers at startup (§P3.13); so is what a setting holds (§P4.83).
 
 ### §P4.59 A pull's cadence is a cron expression in the registered grammar — `delivery-cadence-invalid`
 
-A `scheduledPull`'s `cadence` is a five-field cron expression in §P4.49's grammar.
+A `scheduledPull`'s `cadence` is a five-field cron expression in §P4.49's grammar, read on the zone its `timeZone`
+names (7.16, §P4.103) as §P4.49 reads a schedule.
 
 ### §P4.60 A watched location stays inside the principal's scope — `delivery-location-invalid`
 
@@ -2602,7 +2632,8 @@ A composition carrying a `dataDelivery` whose `mode` is `scheduledPull` or `watc
 
 ### §P4.62 A narrative's cadence is a cron expression in the registered grammar — `narrative-cadence-invalid`
 
-A `groundedNarrative`'s `cadence`, when present, is a five-field cron expression in §P4.49's grammar (6.3). A
+A `groundedNarrative`'s `cadence`, when present, is a five-field cron expression in §P4.49's grammar (6.3), read on the
+zone its `timeZone` names (7.16, §P4.103) as §P4.49 reads a schedule. A
 `groundedNarrative` carrying a `cadence` is a run that reacts to something, so which seams it needs bound — a
 scheduler to run it on — is the evaluator's completeness question, as it is for a run triggered by a change
 (§P4.21).
@@ -2936,6 +2967,22 @@ composition names would check nothing. The rule refuses rather than reports, bec
 can verify nothing reads as checked and is not, as §P4.64 and §P4.91 hold of a browse and a stored page. `off` composes
 no gate and stands without a fact tier. A gate §P4.101 refuses is not also refused here. Refused once.
 
+### §P4.103 A schedule's zone is one the time-zone database names — `schedule-zone-unknown`
+
+A `timeZone` — on a `standingSubscription` (§P3.14), a `scheduledPull` `dataDelivery` (§P3.8) or a `groundedNarrative`
+(§P3.4) — is the identifier of a zone, or of a link to one, in the IANA time-zone database, such as `Europe/London`,
+`America/New_York` or `UTC`, written as the database writes it (7.16). A blank zone, a zone the database does not name,
+and a Windows display name such as `GMT Standard Time` are refused. A host reads a schedule on its zone's wall clock
+(§P4.49), and given a zone it cannot find it could only run the schedule on some other clock than the one the author
+named, while a reader of the composition would believe it ran on the named one. The rule is the same for all three
+members and is refused under this one class, once per node. A `timeZone` §P4.24 or §P4.57 refuses for where it stands is
+not also refused here.
+
+A host answers which zones the database names from its own copy of the database, so a host whose copy lacks a zone the
+composition names refuses it at startup under this class too, naming the node and the zone; on forge that copy is the
+host's time-zone data, read by `CronExpression.tryScheduleZone`. A zone added to the database after the copy a host carries
+is therefore one a newer host may run and an older one refuses, never one it runs in UTC.
+
 ## §P5. Extension
 
 This profile registers no extension declaration of its own. The core registry (core §7.4) applies
@@ -2956,7 +3003,7 @@ the profile by name. It carries every `core` obligation (core §2.1) and additio
   `referenceData`, `dataDelivery`, `entityReads`, `reportTemplate`, `reportProducer`,
   `subscriptionPrincipal`, `standingSubscription`, `factBrowse`, `theme`, `uiControl`, `datasetModel`,
   `storedPage`, `knowledgeCollection` and `answerGate` (§P3), and the `content` member of `layoutRef` and `pageRef` (§P3.18);
-- enforces §P4.1–§P4.3, §P4.5, §P4.7–§P4.55 and §P4.57–§P4.102, builds each project the root declares as §P4.56 obliges,
+- enforces §P4.1–§P4.3, §P4.5, §P4.7–§P4.55 and §P4.57–§P4.103, builds each project the root declares as §P4.56 obliges,
   checks an assistant's answers in the mode a declared answer gate names as §P3.22 obliges,
   serves a page as §P3.3 obliges, a fact browse as §P3.15 obliges and a client shell's home entries and browser history as §P3.1 obliges,
   seeds and serves a stored page and declares its signing-key setting as §P3.20 obliges,

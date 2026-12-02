@@ -2037,6 +2037,110 @@ let answerGateFindings (p: Profile) (read: string -> JsonElement) : string list 
         "no accepted vector carries an answer gate that verifies, so §P3.22 went untested"
 ]
 
+// ── 3j. a schedule's time zone ───────────────────────────────────────
+
+/// The node kinds whose schedule may name a zone (§P4.103).
+let private zonedKinds = [ "standingSubscription"; "dataDelivery"; "groundedNarrative" ]
+
+/// Where a node's `timeZone` stands, as the class that refuses it standing there (§P4.24, §P4.57), or
+/// `None` where it stands beside a schedule: on a subscription, a pull, or a narrative with a cadence.
+let private zonePlacementFault (kind: string) (n: JsonElement) : string option =
+    match kind with
+    | "groundedNarrative" when (prop "cadence" n).IsNone -> Some "narrative-malformed"
+    | "dataDelivery" when str "mode" n <> Some "scheduledPull" -> Some "delivery-member-unfit"
+    | _ -> None
+
+/// Each node carrying a `timeZone`, as (kind, node, its zone when it is a string). A zone that is not a
+/// string is the core's to refuse, so it is not judged here.
+let private zonedNodes (doc: JsonElement) = [
+    for kind in zonedKinds do
+        for n in nodesOfKind kind doc do
+            if (prop "timeZone" n).IsSome then
+                kind, n, str "timeZone" n
+]
+
+/// §P4.103, as the kind of each node whose zone stands beside a schedule and is not one this host
+/// resolves as an IANA zone: the profile's rule, answered by forge's own resolver.
+let private zoneUnknownFaults (doc: JsonElement) : string list = [
+    for kind, n, zone in zonedNodes doc do
+        match zone with
+        | Some zone when (zonePlacementFault kind n).IsNone ->
+            if Result.isError (ToolUp.Platform.Jobs.CronExpression.tryScheduleZone zone) then
+                kind
+        | _ -> ()
+]
+
+/// §P4.24's and §P4.57's zone clauses, as the class refusing each zone that stands beside no schedule.
+let private zonePlacementFaults (doc: JsonElement) : string list = [
+    for kind, n, _ in zonedNodes doc do
+        yield! Option.toList (zonePlacementFault kind n)
+]
+
+/// §P4.103 and the zone clauses of §P4.24 and §P4.57, executed over every vector with `read` supplying each
+/// composition. A `schedule-zone-unknown` vector must fail that rule and no zone clause; a vector refused
+/// under a zone clause must fail it and not §P4.103; every other vector's zones pass all three. Every
+/// kind must carry a known zone in an accepted vector and an unknown one in a refused vector, each clause
+/// must be refused by a vector, and the registry must list the class, so a vector accepted or refused for
+/// the wrong reason goes red.
+let scheduleZoneFindings (p: Profile) (read: string -> JsonElement) : string list = [
+    let rule = "schedule-zone-unknown"
+    let clauses = [ "narrative-malformed"; "delivery-member-unfit" ]
+    let accepted = Collections.Generic.HashSet<string>()
+    let refusedKinds = Collections.Generic.HashSet<string>()
+    let refusedClauses = Collections.Generic.HashSet<string>()
+
+    for e in vectorEntries p do
+        let id = str "id" e |> Option.defaultValue "?"
+        let doc = read (str "file" e |> Option.defaultValue "")
+        let unknown = zoneUnknownFaults doc
+        let placed = zonePlacementFaults doc |> List.distinct
+
+        match str "reject" e with
+        | Some r when r = rule ->
+            if unknown.IsEmpty then
+                sprintf "%s: refused as %s, and every zone it names is known" id rule
+
+            for clause in placed do
+                sprintf "%s: refused as %s, and a zone of it also fails %s" id rule clause
+
+            for kind in unknown do
+                refusedKinds.Add kind |> ignore
+        | Some r when List.contains r clauses ->
+            if List.contains r placed then
+                refusedClauses.Add r |> ignore
+
+            if not unknown.IsEmpty then
+                sprintf "%s: refused as %s, and a zone of it also fails %s" id r rule
+
+            for clause in placed |> List.filter ((<>) r) do
+                sprintf "%s: refused as %s, and a zone of it also fails %s" id r clause
+        | _ ->
+            if not unknown.IsEmpty then
+                sprintf "%s: %s refuses a zone of it, and the vector does not say so" id rule
+
+            for clause in placed do
+                sprintf "%s: %s refuses a zone of it, and the vector does not say so" id clause
+
+            if str "kind" e = Some "round-trip" || str "kind" e = Some "accept" then
+                for kind, n, zone in zonedNodes doc do
+                    if zone.IsSome && (zonePlacementFault kind n).IsNone then
+                        accepted.Add kind |> ignore
+
+    for kind in zonedKinds do
+        if not (accepted.Contains kind) then
+            sprintf "no accepted vector carries a %s naming a zone, so §P4.103 went untested for it" kind
+
+        if not (refusedKinds.Contains kind) then
+            sprintf "no %s vector names a %s's unknown zone, so §P4.103 went untested for it" rule kind
+
+    for clause in clauses do
+        if not (refusedClauses.Contains clause) then
+            sprintf "no %s vector places a zone where it fails that rule, so its zone clause went untested" clause
+
+    if not (List.contains rule (strings (prop "refusalClasses" p.Registry))) then
+        sprintf "the registry does not list %s, which the document refuses a zone under" rule
+]
+
 let private readVector (p: Profile) (file: string) =
     readJson (Path.Combine(p.Dir, "fixtures", file))
 
@@ -2486,8 +2590,16 @@ let surfaceFindings (p: Profile) (surface: Surface) : string list = [
         yield! resolveTarget "groundedNarrative.knowledgeReads" target
     | None -> "groundedNarrative.knowledgeReads: the surface binding names no builder"
 
-    // A narrative's address and the capture that selects it, and a page's id: each reduces to a member that resolves.
-    for path in [ "groundedNarrative.address"; "groundedNarrative.pageCapture"; "pageRef.id" ] do
+    // A narrative's address and the capture that selects it, a page's id, and a subscription's and a pull's zone:
+    // each reduces to a member that resolves.
+    for path in
+        [
+            "groundedNarrative.address"
+            "groundedNarrative.pageCapture"
+            "pageRef.id"
+            "standingSubscription.timeZone"
+            "dataDelivery.timeZone"
+        ] do
         let node, name =
             match path.Split '.' with
             | [| node; name |] -> node, name
@@ -2743,6 +2855,11 @@ let tests =
             expectNone (answerGateFindings p (readVector p))
         }
 
+        test "a schedule's zone is one the time-zone database names, standing beside a schedule" {
+            let p = load ()
+            expectNone (scheduleZoneFindings p (readVector p))
+        }
+
         test "§P8's facet declaration is certified against the core's facet-family vectors" {
             expectNone (facetFindings (load ()))
         }
@@ -2879,12 +2996,73 @@ let tests =
                     else
                         JsonDocument.Parse(source).RootElement)
 
+            // One vector's composition, edited as text, through the zone rules.
+            let zoneWith (vector: string) (from: string) (into: string) =
+                scheduleZoneFindings p (fun file ->
+                    let source = (readVector p file).GetRawText()
+
+                    if file.EndsWith("/" + vector + ".json") then
+                        Expect.stringContains source from (sprintf "the plant must land in %s" vector)
+                        JsonDocument.Parse(source.Replace(from, into)).RootElement
+                    else
+                        JsonDocument.Parse(source).RootElement)
+
             let knowledgeVector = "grounded-narrative-knowledge"
 
             let dailyInsights =
                 "{\"kind\":\"groundedNarrative\",\"displayName\":\"Daily insights\""
 
             let planted = [
+                // a zone vector refused, or accepted, for the wrong reason.
+                "an accepted subscription naming a zone the database does not",
+                zoneWith "zoned-subscription" "\"Europe/London\"" "\"Europe/Londres\""
+                "an accepted narrative naming its zone by a Windows display name",
+                zoneWith "zoned-narrative" "\"Europe/London\"" "\"GMT Standard Time\""
+                "the accepted pull's zone dropped, so no accepted pull names one",
+                zoneWith "zoned-delivery" ",\"timeZone\":\"America/New_York\"" ""
+                "the unknown-zone subscription vector given a known zone",
+                zoneWith "reject-schedule-zone-unknown-subscription" "\"Europe/Londres\"" "\"Europe/London\""
+                "the unknown-zone pull vector given a known zone",
+                zoneWith "reject-schedule-zone-unknown-delivery" "\"America/Gotham\"" "\"America/Chicago\""
+                "the unknown-zone narrative vector whose zone also stands beside no cadence",
+                zoneWith "reject-schedule-zone-unknown-narrative" "\"cadence\":\"0 7 * * 1\"," ""
+                "the zone-without-cadence vector's zone dropped",
+                zoneWith "reject-narrative-zone-without-cadence" ",\"timeZone\":\"Europe/London\"" ""
+                "the zone-unfit vector's watch turned into a pull",
+                zoneWith "reject-delivery-zone-unfit" "\"mode\":\"watched\"" "\"mode\":\"scheduledPull\""
+                "the zone class dropped from the registry",
+                scheduleZoneFindings
+                    {
+                        p with
+                            Registry =
+                                JsonDocument
+                                    .Parse(
+                                        p.Registry
+                                            .GetRawText()
+                                            .Replace("\"schedule-zone-unknown\"", "\"planted-class\"")
+                                    )
+                                    .RootElement
+                    }
+                    (readVector p)
+                // the zone member in the registry and not the document.
+                "a subscription's zone the document's table does not carry",
+                documentFindings {
+                    p with
+                        Document =
+                            p.Document.Replace(
+                                "| `timeZone` | string | OPTIONAL (7.16); absent when the schedule is read in UTC |\n",
+                                ""
+                            )
+                }
+                // a zone reduces to nothing forge has.
+                "a subscription's zone bound to no member",
+                surfaceFindings
+                    (withBinding (fun t -> t.Replace("\"member\": \"TimeZone\"", "\"member\": \"PlantedZone\"")))
+                    surface
+                "a pull's zone bound to no member",
+                surfaceFindings
+                    (withBinding (fun t -> t.Replace("\"member\": \"timeZone\"", "\"member\": \"plantedZone\"")))
+                    surface
                 // an answer-gate vector refused, or accepted, for the wrong reason.
                 "the accepted answer gate without model inference",
                 gateWith "answer-gate" "\"layers\":[\"ai\"]" "\"layers\":[]"

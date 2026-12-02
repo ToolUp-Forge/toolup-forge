@@ -3,7 +3,7 @@
   "formatVersion": 1,
   "profile": "server-app-host",
   "profileKind": "vocabulary",
-  "profileVersion": "7.15",
+  "profileVersion": "7.16",
   "registry": "../registry.json",
   "conformanceFamilies": [
     "document",
@@ -2864,6 +2864,96 @@
       "reject": "answer-gate-without-tier",
       "detect": "profile",
       "description": "An annotating answer gate over the ai layer in a composition whose FactStore setting composes no fact tier (section P4.102): no figure an answer states could be matched to a fact, so the mode would check nothing. The same gate in the off mode stands here."
+    },
+    {
+      "id": "profile-server-app-host/zoned-subscription",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "round-trip",
+      "file": "profile-server-app-host/zoned-subscription.json",
+      "sha256": "d4c679118d23ceddb4c35b1779a4b44acb4c22dc0779d03b9fcf64225c8c0f7c",
+      "description": "The standing-subscription vector with its schedule read on Europe/London (7.16, section P3.14): 0 6 * * 1 is 06:00 every Monday on a London wall clock, 06:00 GMT in winter and 06:00 BST in summer (section P4.49). The zone is one the IANA database names, so section P4.103 is met. Synthetic: no application's composition is copied. An emitter that drops the zone, moves it out of section P3.14's order or writes it under another name fails it."
+    },
+    {
+      "id": "profile-server-app-host/zoned-delivery",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "round-trip",
+      "file": "profile-server-app-host/zoned-delivery.json",
+      "sha256": "64e93f4d4b2ec8824449a009449e44371f78f3b57686f85e6d80715b24374e12",
+      "description": "The declared-delivery vector with its pull's cadence read on America/New_York (7.16, section P3.8), the watched delivery beside it carrying no zone. The zone is one the IANA database names and stands on a scheduledPull, so sections P4.57 and P4.103 are met. An emitter that writes the zone on the watch, or drops it from the pull, fails it."
+    },
+    {
+      "id": "profile-server-app-host/zoned-narrative",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "round-trip",
+      "file": "profile-server-app-host/zoned-narrative.json",
+      "sha256": "a9d73f3650a246b3cfa5107b9dd3cb109e9cb009027a980b70a3a14a43597a77",
+      "description": "The scheduled-narrative vector with the Monday briefing's cadence 0 7 * * 1 read on Europe/London (7.16, section P3.4), the zone between cadence and runsAs as section P3.4 orders them; the narrative triggered by a commit carries neither. Sections P4.24 and P4.103 are met."
+    },
+    {
+      "id": "profile-server-app-host/reject-schedule-zone-unknown-subscription",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-schedule-zone-unknown-subscription.json",
+      "sha256": "07a9d04f277af4859cc4cadf0223584168cdf905a2a7c2ebd05334aa2ce64cd8",
+      "reject": "schedule-zone-unknown",
+      "detect": "profile",
+      "description": "The zoned-subscription vector with its zone spelled Europe/Londres, which the IANA database does not name (section P4.103). Every other rule is met, so the vector exhibits this class and no other."
+    },
+    {
+      "id": "profile-server-app-host/reject-schedule-zone-unknown-delivery",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-schedule-zone-unknown-delivery.json",
+      "sha256": "a5cf2f19a1ebbc5889df5dcc56f2d88e9c4c56a11a74c3be1641bb1309b0f269",
+      "reject": "schedule-zone-unknown",
+      "detect": "profile",
+      "description": "The zoned-delivery vector with its pull's zone America/Gotham, which the IANA database does not name (section P4.103). The zone stands on a scheduledPull, so section P4.57 is met and the vector exhibits this class and no other."
+    },
+    {
+      "id": "profile-server-app-host/reject-schedule-zone-unknown-narrative",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-schedule-zone-unknown-narrative.json",
+      "sha256": "a035770d29ccc06eda53e19e88b18963445f974ae531acc29ee274bd361b7b70",
+      "reject": "schedule-zone-unknown",
+      "detect": "profile",
+      "description": "The zoned-narrative vector with the briefing's zone Mars/Olympus_Mons, which the IANA database does not name (section P4.103). The zone stands beside a cadence, so section P4.24 is met and the vector exhibits this class and no other."
+    },
+    {
+      "id": "profile-server-app-host/reject-narrative-zone-without-cadence",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-narrative-zone-without-cadence.json",
+      "sha256": "d80ec51e38429bf972c4c5702b2ef7445c253460215573eef5b3449f03e50816",
+      "reject": "narrative-malformed",
+      "detect": "profile",
+      "description": "The scheduled-narrative vector with Europe/London on the narrative triggered only by a commit, which carries no cadence (section P4.24, widened at 7.16): a zone with no schedule to read on it would be one its author believes is honoured. The zone is one the database names, so section P4.103 is not also failed."
+    },
+    {
+      "id": "profile-server-app-host/reject-delivery-zone-unfit",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-delivery-zone-unfit.json",
+      "sha256": "5c6a3452536df5279c22cf0a45afad63b5c01da79511a4a416f15514eff7d86b",
+      "reject": "delivery-member-unfit",
+      "detect": "profile",
+      "description": "The declared-delivery vector with Europe/London on the watched delivery, a member only a scheduledPull takes (section P4.57, widened at 7.16). The zone is one the database names, so section P4.103 is not also failed."
     }
   ]
 }
