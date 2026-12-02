@@ -21,7 +21,7 @@ open ToolUp.Platform.Infra.Metrics
 open ToolUp.Platform.Audit
 open ToolUp.Platform.Compose
 
-// ─── Numeric-fidelity answer gate (Phase 523) ────────────────────────
+// ─── Numeric-fidelity answer gate ────────────────────────
 //
 // A post-response stage that makes "no unverified numbers" mechanical. It
 // extracts every numeric token from an assistant answer, canonicalises it
@@ -45,11 +45,11 @@ open ToolUp.Platform.Compose
 
 // ─── Gate mode ───────────────────────────────────────────────────────
 
-/// Escalation level of the answer gate (Phase 523.C). Server-only config
+/// Escalation level of the answer gate. Server-only config
 /// carried through DI from `withNumericFidelityGate`.
 ///
 ///  * `AnswerGateOff` — the default. No verification; the answer path is
-///    byte-for-byte the pre-523 path (GP 13).
+///    byte-for-byte the path with no gate composed (GP 13).
 ///  * `AnswerGateAnnotate` — verify + surface the verdict (SSE event +
 ///    `ConversationMessage.Verification` + audit + metrics) and append a
 ///    non-destructive footnote listing any unverified figures. The answer
@@ -78,15 +78,16 @@ module AnswerGateMode =
         | "strict" -> AnswerGateStrict
         | _ -> AnswerGateOff
 
-// ─── Metric registrations (Phase 523.E) ──────────────────────────────
+// ─── Metric registrations ──────────────────────────────
 
-/// Counter of numeric tokens that matched a fact in the retrieved set.
+/// Counter of numeric tokens a declared class admitted (a grounded value, a
+/// derived total, a comparison, a date, …).
 [<Literal>]
 let VerifiedTotal = "toolup.ai.answer.verified"
 
-/// Counter of numeric tokens that matched NO fact in the retrieved set
+/// Counter of numeric tokens no declared class admitted
 /// while facts WERE in scope — the anti-hallucination signal the eval
-/// harness (Phase 14j) charts.
+/// harness charts.
 [<Literal>]
 let UnmatchedTotal = "toolup.ai.answer.unmatched"
 
@@ -101,7 +102,7 @@ let registrations: MetricRegistration list = [
         Definition = {
             Name = VerifiedTotal
             Kind = Counter
-            Description = "Numeric answer tokens verified against a retrieved fact (tags: provider + model + mode)"
+            Description = "Numeric answer tokens a declared class admitted (tags: provider + model + mode)"
             Unit = "1"
             Tags = [ "provider"; "model"; "mode" ]
         }
@@ -120,7 +121,7 @@ let registrations: MetricRegistration list = [
     }
 ]
 
-// ─── Audit (Phase 523.D) ─────────────────────────────────────────────
+// ─── Audit ─────────────────────────────────────────────
 
 /// Reserved `IEventStore` source-module for the numeric-fidelity audit
 /// trail. Filter `IEventStore.ReadBySource scope AnswerVerifier.AuditSourceModule`
@@ -149,7 +150,7 @@ type UnverifiedNumberAudit = {
     ProviderModel: string
 }
 
-// ─── Canonicalisation (Phase 523.A) ──────────────────────────────────
+// ─── Canonicalisation ──────────────────────────────────
 //
 // Registry display format → canonical comparison value. The rules:
 //  * Unicode minus / en-dash / figure-dash are folded to ASCII `-`, so
@@ -239,7 +240,7 @@ module Canonical =
     let valuesMatch (tokenPrecision: int) (tokenValue: decimal) (factValue: decimal) : bool =
         round tokenPrecision tokenValue = round tokenPrecision factValue
 
-// ─── Token extraction (Phase 523.B) ──────────────────────────────────
+// ─── Token extraction ──────────────────────────────────
 
 /// A numeric token located in an answer, with its position (for Strict-mode
 /// sentence withholding).
@@ -295,7 +296,7 @@ let extractTokens (answer: string) : NumericToken list =
 
 // ─── Facts in scope ──────────────────────────────────────────────────
 
-/// A retrieved fact a turn can verify against (Phase 523.B) — projected
+/// A retrieved fact a turn can verify against — projected
 /// from the `ChunkOrigin.Fact` retrieved sources so the verifier takes no
 /// dependency on the retrieval wire record beyond the fields it reads.
 type ScopedFact = {
@@ -332,11 +333,36 @@ let scopedFacts (sources: RetrievedSource list) : ScopedFact list =
             }
         | _ -> None)
 
-/// The facts a fact tool's result put in front of the model, read from the
-/// result exactly as the model was shown it. Two shapes are read, at any
-/// depth: a FACT, an object carrying a string `factId` and a string
-/// `rendering` (and, optionally, a string `metric`); and a DERIVED value,
-/// an object carrying a string `rendering`, a string `metric` and an
+/// Read a tool result exactly as the model was shown it: every object and
+/// array in it, at any depth and in document order (an element before what
+/// it holds), handed to `pick`. A result that is not JSON contributes nothing.
+let private readToolResult (pick: JsonElement -> 'a list) (content: string) : 'a list =
+    let rec walk (element: JsonElement) : 'a list =
+        match element.ValueKind with
+        | JsonValueKind.Array -> pick element @ (element.EnumerateArray() |> List.ofSeq |> List.collect walk)
+        | JsonValueKind.Object ->
+            pick element
+            @ (element.EnumerateObject() |> List.ofSeq |> List.collect (fun p -> walk p.Value))
+        | _ -> []
+
+    try
+        use document = JsonDocument.Parse content
+        walk document.RootElement
+    with :? JsonException -> []
+
+/// An object's string property `name`.
+let private stringProperty (element: JsonElement) (name: string) : string option =
+    if element.ValueKind <> JsonValueKind.Object then
+        None
+    else
+        match element.TryGetProperty name with
+        | true, v when v.ValueKind = JsonValueKind.String -> Some(v.GetString())
+        | _ -> None
+
+/// The facts a fact tool's result put in front of the model. Two shapes are
+/// read, at any depth: a FACT, an object carrying a string `factId` and a
+/// string `rendering` (and, optionally, a string `metric`); and a DERIVED
+/// value, an object carrying a string `rendering`, a string `metric` and an
 /// `inputFactIds` array of strings. A withheld fact is never one of these:
 /// the disclosure gate decides whether a tool prints a rendering at all, so
 /// a fact the gate refused is in the result as an id and a policy, which
@@ -345,11 +371,6 @@ let scopedFacts (sources: RetrievedSource list) : ScopedFact list =
 /// The caller decides which results are fact-tool results; this reads
 /// whatever it is handed.
 let toolResultFacts (content: string) : ScopedFact list =
-    let text (element: JsonElement) (name: string) =
-        match element.TryGetProperty name with
-        | true, v when v.ValueKind = JsonValueKind.String -> Some(v.GetString())
-        | _ -> None
-
     let ids (element: JsonElement) (name: string) =
         match element.TryGetProperty name with
         | true, v when v.ValueKind = JsonValueKind.Array ->
@@ -361,43 +382,159 @@ let toolResultFacts (content: string) : ScopedFact list =
                 None
         | _ -> None
 
-    let rec walk (element: JsonElement) : ScopedFact list =
-        match element.ValueKind with
-        | JsonValueKind.Array -> element.EnumerateArray() |> List.ofSeq |> List.collect walk
-        | JsonValueKind.Object ->
-            let own =
-                match text element "factId", text element "rendering", ids element "inputFactIds" with
-                | Some factId, Some rendering, None when factId <> "" -> [
+    let fact (element: JsonElement) : ScopedFact list =
+        if element.ValueKind <> JsonValueKind.Object then
+            []
+        else
+            let text = stringProperty element
+
+            match text "factId", text "rendering", ids element "inputFactIds" with
+            | Some factId, Some rendering, None when factId <> "" -> [
+                {
+                    FactId = factId
+                    Rendering = rendering
+                    Metric = text "metric" |> Option.defaultValue ""
+                    Inputs = []
+                }
+              ]
+            | None, Some rendering, Some(_ :: _ as inputs) ->
+                match text "metric" with
+                | Some metric -> [
                     {
-                        FactId = factId
+                        FactId = ""
                         Rendering = rendering
-                        Metric = text element "metric" |> Option.defaultValue ""
-                        Inputs = []
+                        Metric = metric
+                        Inputs = inputs
                     }
                   ]
-                | None, Some rendering, Some(_ :: _ as inputs) ->
-                    match text element "metric" with
-                    | Some metric -> [
-                        {
-                            FactId = ""
-                            Rendering = rendering
-                            Metric = metric
-                            Inputs = inputs
-                        }
-                      ]
-                    | None -> []
-                | _ -> []
+                | None -> []
+            | _ -> []
 
-            own
-            @ (element.EnumerateObject() |> List.ofSeq |> List.collect (fun p -> walk p.Value))
-        | _ -> []
+    readToolResult fact content
 
-    try
-        use document = JsonDocument.Parse content
-        walk document.RootElement
-    with :? JsonException -> []
+/// The subject each fact a tool result carries is about, as the tool printed
+/// it: an object carrying a string `factId` and a string `subject`.
+let toolResultSubjects (content: string) : (string * string) list =
+    content
+    |> readToolResult (fun element ->
+        match stringProperty element "factId", stringProperty element "subject" with
+        | Some factId, Some subject when factId <> "" && subject <> "" -> [ factId, subject ]
+        | _ -> [])
 
-// ─── The seam (Phase 523.B) ──────────────────────────────────────────
+/// The references a tool result names: each string `reference` property
+/// written `<kind>:<id>`, the form a grounded narrative cites a registered
+/// citable reference by. Whether the kind is registered, and what the
+/// reference resolves to, is `resolveReferences`'s to say.
+let toolResultReferences (content: string) : string list =
+    content
+    |> readToolResult (fun element ->
+        match stringProperty element "reference" with
+        | Some reference when reference.IndexOf ':' > 0 -> [ reference ]
+        | _ -> [])
+
+/// The rows of each table a tool result holds: the length of every non-empty
+/// array whose items are all objects.
+let toolResultCounts (content: string) : int list =
+    content
+    |> readToolResult (fun element ->
+        if element.ValueKind <> JsonValueKind.Array then
+            []
+        else
+            let items = element.EnumerateArray() |> List.ofSeq
+
+            if
+                not (List.isEmpty items)
+                && items |> List.forall (fun i -> i.ValueKind = JsonValueKind.Object)
+            then
+                [ List.length items ]
+            else
+                [])
+
+/// A citable reference a tool returned in the turn, as the kind the
+/// deployment registered resolved it: current, with the forms it may be
+/// stated as (its canonical rendering first) and its value when it has one.
+type ScopedReference = {
+    Reference: string
+    Renderings: string list
+    Value: decimal option
+}
+
+/// Resolve the references a turn's tools returned through the kinds the
+/// deployment registered (`ICitableReferenceKind`, the registry the narrative
+/// grounding gate reads), keeping each that resolved current: the terms the
+/// narrative gate admits a reference on. A kind nobody registered resolves
+/// nothing, a kind that fails to answer resolves nothing, and a `knowledge:`
+/// passage names a document and never a figure, so it is never kept.
+let resolveReferences
+    (kinds: ICitableReferenceKind list)
+    (scopeId: string)
+    (principal: string)
+    (references: string list)
+    : Async<ScopedReference list> =
+    async {
+        let byKind = kinds |> List.map (fun k -> k.Kind, k) |> Map.ofList
+
+        let resolve (reference: string) = async {
+            let i = reference.IndexOf ':'
+            let kind = reference.Substring(0, i)
+
+            match byKind.TryFind kind with
+            | Some registered when kind <> ToolUp.Platform.Narrative.NarrativeCitation.KnowledgeKind ->
+                try
+                    match! registered.Resolve(scopeId, principal, reference.Substring(i + 1)) with
+                    | CitableReferenceCurrent(renderings, value) ->
+                        return
+                            Some {
+                                Reference = reference
+                                Renderings = renderings
+                                Value = value
+                            }
+                    | _ -> return None
+                with _ ->
+                    return None
+            | _ -> return None
+        }
+
+        let! resolved =
+            references
+            |> List.filter (fun r -> r.IndexOf ':' > 0)
+            |> List.distinct
+            |> List.map resolve
+            |> Async.Sequential
+
+        return resolved |> Array.choose id |> List.ofArray
+    }
+
+/// Everything the answer gate admits a number against in one chat turn.
+type AnswerTurn = {
+    /// The Facts in scope: the turn's retrieved Facts and those its fact
+    /// tools returned.
+    Facts: ScopedFact list
+    /// The subject each Fact in scope is about, by fact id, where a tool
+    /// printed one.
+    Subjects: Map<string, string>
+    /// The registered citable references the turn's tools returned that
+    /// resolved current.
+    References: ScopedReference list
+    /// The user's message for the turn: the wording the instruction echo
+    /// reads. Empty when there is none.
+    Question: string
+    /// The rows of each table in the turn's tool results.
+    ResultCounts: int list
+}
+
+[<RequireQualifiedAccess>]
+module AnswerTurn =
+    /// A turn of Facts alone: no question, no references, no results to count.
+    let ofFacts (facts: ScopedFact list) : AnswerTurn = {
+        Facts = facts
+        Subjects = Map.empty
+        References = []
+        Question = ""
+        ResultCounts = []
+    }
+
+// ─── The seam ──────────────────────────────────────────
 
 /// Pluggable answer-verification seam. The default `NumericFidelityVerifier`
 /// is the deterministic numeric tier; the future LLM-judge qualitative tier
@@ -414,20 +551,321 @@ type IAnswerVerifier =
         answer: string * facts: ScopedFact list * registry: Grounding.IMetricRegistry option * mode: string ->
             AnswerVerification
 
+/// The answer gate's seam with the whole turn in hand: its Facts, and what the
+/// classes beyond a Fact read (the user's message, the references and the
+/// results the turn's tools returned). The stage asks a verifier for this
+/// face and falls back to `IAnswerVerifier.Verify` over the turn's Facts on
+/// one that does not offer it. The same GP 12 terms as `IAnswerVerifier`.
+type IAnswerTurnVerifier =
+    inherit IAnswerVerifier
+
+    abstract VerifyTurn:
+        answer: string * turn: AnswerTurn * registry: Grounding.IMetricRegistry option * mode: string ->
+            AnswerVerification
+
+// ─── Tokens that are not a quantity claim ─────────────────────────────
+//
+// A number a reader never takes for a figure: part of a calendar date or a
+// time of day, part of a period label the calendar recognises, a year a
+// temporal word introduces with no noun counted after it, an ordinal, a list
+// item's marker or a heading's or a section's number. Each rule reads the
+// token's place in the answer, never its value.
+
+module private NonQuantity =
+
+    let private months =
+        "January|February|March|April|May|June|July|August|September|October|November|December|"
+        + "Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec"
+
+    let private day = @"(?:0?[1-9]|[12]\d|3[01])"
+    let private month = @"(?:0?[1-9]|1[0-2])"
+    let private year = @"(?:19|20|21)\d{2}"
+
+    /// Calendar dates, with or without a year: `16 November 2026`,
+    /// `November 16, 2026`, `16th Nov`, `2026-11-16`, `16/11/2026`.
+    /// Month names are matched as written, capitalised.
+    let private datePatterns: Regex list =
+        [
+            sprintf @"\b%s(?:st|nd|rd|th)?\s+(?:%s)\b\.?(?:,?\s+%s\b)?" day months year
+            sprintf @"\b(?:%s)\.?\s+%s(?:st|nd|rd|th)?\b(?:,?\s+%s\b)?" months day year
+            sprintf @"\b%s-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])\b" year
+            sprintf @"\b%s/%s/(?:%s|\d{2})\b" day month year
+            sprintf @"\b%s/%s/(?:%s|\d{2})\b" month day year
+        ]
+        |> List.map (fun p -> Regex(p, RegexOptions.CultureInvariant))
+
+    /// Times of day: `09:30`, `14:05:10`, `3 pm`, `11am`.
+    let private timePatterns: Regex list =
+        [
+            @"\b(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d)?(?:\s?(?:am|pm|AM|PM))?\b"
+            @"\b(?:1[0-2]|0?[1-9])\s?(?:am|pm|AM|PM)\b"
+        ]
+        |> List.map (fun p -> Regex(p, RegexOptions.CultureInvariant))
+
+    /// The words that introduce a year as a time: "in 2025", "since 2019".
+    let private temporalWords =
+        set [
+            "in"
+            "during"
+            "since"
+            "until"
+            "till"
+            "by"
+            "from"
+            "to"
+            "before"
+            "after"
+            "through"
+            "throughout"
+            "between"
+            "and"
+            "of"
+            "for"
+            "early"
+            "late"
+            "mid"
+        ]
+
+    /// The pronouns that open a clause after a year: "in 2025 we grew".
+    let private clauseOpeners =
+        set [
+            "i"
+            "we"
+            "you"
+            "he"
+            "she"
+            "it"
+            "they"
+            "our"
+            "my"
+            "your"
+            "his"
+            "her"
+            "there"
+        ]
+
+    /// The words a section's number follows: "section 3", "step 2".
+    let private sectionWords =
+        set [ "section"; "chapter"; "part"; "step"; "appendix"; "clause"; "paragraph" ]
+
+    let private wordPattern = Regex(@"\S+", RegexOptions.CultureInvariant)
+    let private heading = Regex(@"^\s*#{1,6}\s+$", RegexOptions.CultureInvariant)
+    let private sectionNumber = Regex(@"^\d+(?:\.\d+)*$", RegexOptions.CultureInvariant)
+
+    let private clean (word: string) =
+        word.TrimStart('(', '"', '\'', '“', '‘').TrimEnd(',', '.', ';', ':', '!', '?', ')', '"', '\'', '”', '’')
+
+    let private isWhole (text: string) =
+        text <> "" && text |> Seq.forall (fun c -> c >= '0' && c <= '9')
+
+    /// The answer read once: where its dates and times sit, its words, and the
+    /// numbers the grammar reads in it, by where each starts.
+    type Reading = {
+        Answer: string
+        Spans: (NonQuantityForm * int * int) list
+        Words: (int * int * string) array
+        Mentions: Map<int, GroundingGrammar.NumberMention>
+    }
+
+    let read (answer: string) : Reading =
+        let spans form (patterns: Regex list) =
+            patterns
+            |> List.collect (fun r ->
+                r.Matches answer
+                |> Seq.map (fun m -> form, m.Index, m.Index + m.Length)
+                |> List.ofSeq)
+
+        {
+            Answer = answer
+            Spans =
+                spans NonQuantityForm.CalendarDate datePatterns
+                @ spans NonQuantityForm.TimeOfDay timePatterns
+            Words =
+                wordPattern.Matches answer
+                |> Seq.map (fun m -> m.Index, m.Index + m.Length, clean m.Value)
+                |> Array.ofSeq
+            Mentions =
+                GroundingGrammar.mentionsAt GroundingGrammar.englishNumberWords answer
+                |> Map.ofList
+        }
+
+    /// The form that makes `token` no quantity claim, if one does. The rules
+    /// are tried in a fixed order and the first that holds is the form.
+    let formOf (reading: Reading) (token: NumericToken) : NonQuantityForm option =
+        let answer = reading.Answer
+        let start = token.Index
+        let finish = token.Index + token.Length
+
+        let charAt i =
+            if i >= 0 && i < answer.Length then Some answer[i] else None
+
+        let inSpan () =
+            reading.Spans
+            |> List.tryFind (fun (_, s, e) -> start >= s && finish <= e)
+            |> Option.map (fun (form, _, _) -> form)
+
+        let wordIndex =
+            reading.Words |> Array.tryFindIndex (fun (s, e, _) -> start >= s && start < e)
+
+        let previousWord () =
+            match wordIndex with
+            | Some i when i > 0 ->
+                let _, _, w = reading.Words[i - 1]
+                Some(w.ToLowerInvariant())
+            | _ -> None
+
+        // A period label: the token's word alone, or with up to two words
+        // either side, is the whole of a label the calendar grammar reads. A
+        // bare number is never a label on its own, however it reads.
+        let periodLabel () =
+            match wordIndex with
+            | None -> false
+            | Some k ->
+                let n = reading.Words.Length
+
+                [ k, k; k - 1, k; k, k + 1; k - 2, k; k - 1, k + 1; k, k + 2 ]
+                |> List.filter (fun (a, b) -> a >= 0 && b < n)
+                |> List.exists (fun (a, b) ->
+                    let window =
+                        reading.Words[a..b] |> Array.map (fun (_, _, w) -> w) |> String.concat " "
+
+                    not (isWhole (window.Replace(" ", "")))
+                    && GroundingGrammar.isPeriodLabel [] window)
+
+        // A year a temporal word introduces, counting nothing after it: no
+        // noun follows it, or a pronoun opens the clause after it.
+        let yearReference () =
+            let nextWord =
+                match wordIndex with
+                | Some i when i + 1 < reading.Words.Length ->
+                    let _, _, w = reading.Words[i + 1]
+                    Some(w.ToLowerInvariant())
+                | _ -> None
+
+            isWhole token.Text
+            && token.Text.Length = 4
+            && (let y = int token.Text in y >= 1900 && y <= 2199)
+            && previousWord () |> Option.exists temporalWords.Contains
+            && (nextWord |> Option.exists clauseOpeners.Contains
+                || reading.Mentions
+                   |> Map.tryFind start
+                   |> Option.exists (fun m -> List.isEmpty m.Following))
+
+        let ordinal () =
+            isWhole token.Text
+            && finish + 2 <= answer.Length
+            && (let suffix = answer.Substring(finish, 2).ToLowerInvariant()
+                suffix = "st" || suffix = "nd" || suffix = "rd" || suffix = "th")
+            && not (charAt (finish + 2) |> Option.exists Char.IsLetter)
+
+        let lineStart = answer.LastIndexOf('\n', max 0 (start - 1)) + 1
+
+        let linePrefix =
+            if start > 0 then
+                answer.Substring(lineStart, start - lineStart)
+            else
+                ""
+
+        let listMarker () =
+            isWhole token.Text
+            && String.IsNullOrWhiteSpace linePrefix
+            && (charAt finish = Some '.' || charAt finish = Some ')')
+            && (match charAt (finish + 1) with
+                | None -> true
+                | Some c -> Char.IsWhiteSpace c)
+
+        let section () =
+            sectionNumber.IsMatch token.Text
+            && (heading.IsMatch linePrefix
+                || previousWord () |> Option.exists sectionWords.Contains
+                || linePrefix.TrimEnd().EndsWith "§")
+
+        match inSpan () with
+        | Some form -> Some form
+        | None ->
+            if periodLabel () then
+                Some NonQuantityForm.PeriodLabel
+            elif yearReference () then
+                Some NonQuantityForm.YearReference
+            elif ordinal () then
+                Some NonQuantityForm.Ordinal
+            elif listMarker () then
+                Some NonQuantityForm.ListMarker
+            elif section () then
+                Some NonQuantityForm.SectionNumber
+            else
+                None
+
+    /// The items of each list, and the rows of each table, the answer itself
+    /// holds: a run of lines each starting with a bullet or a number marker,
+    /// and a run of lines each starting with `|` (less its header and rule
+    /// when it has a rule).
+    let answerCounts (answer: string) : int list =
+        let item = Regex(@"^\s*(?:[-*+]|\d+[.)])\s+\S", RegexOptions.CultureInvariant)
+        let rule = Regex(@"^\s*\|?\s*:?-{3,}", RegexOptions.CultureInvariant)
+
+        let kindOf (line: string) =
+            if line.TrimStart().StartsWith "|" then Some '|'
+            elif item.IsMatch line then Some '-'
+            else None
+
+        answer.Split '\n'
+        |> Array.fold
+            (fun (runs: (char * string list) list) line ->
+                match kindOf line, runs with
+                | Some k, (current, lines) :: rest when current = k -> (current, line :: lines) :: rest
+                | Some k, _ -> (k, [ line ]) :: runs
+                | None, _ -> ('\000', []) :: runs)
+            []
+        |> List.choose (fun (kind, lines) ->
+            match kind with
+            | '-' -> Some(List.length lines)
+            | '|' when lines |> List.exists rule.IsMatch -> Some(List.length lines - 2)
+            | '|' -> Some(List.length lines)
+            | _ -> None)
+        |> List.filter (fun n -> n > 0)
+
 module NumericFidelity =
 
-    /// Pure verification: extract, canonicalise, and match every numeric
-    /// token against the fact tier. A fact is read from its canonical
-    /// rendering, which already carries the precision its metric declares;
-    /// a token matches when the two agree rounded to the token's own
-    /// precision. `registry` (when present) supplies each derived total's
-    /// additive tolerance.
-    let verify
+    /// Half a unit in the last place a token states: the tolerance a
+    /// re-derived comparison is held to. A token agrees with a comparison when
+    /// it is the comparison correctly rounded to the token's own precision.
+    let comparisonTolerance (tokenPrecision: int) : decimal =
+        0.5m * pown 0.1m (min 28 (max 0 tokenPrecision))
+
+    /// Verification of one chat turn under the declared classes. Each token
+    /// is tried against the classes in a fixed order and the first that
+    /// admits it is recorded on its verdict (`AdmittedBy`); a token no class
+    /// admits is unverified: `NumberUnmatched` when Facts were in scope,
+    /// `NoFactsInScope` when none were.
+    ///
+    ///  1. **Not a quantity claim** — a date, a time, a period label, a
+    ///     year a temporal word introduces, an ordinal, a list marker, a
+    ///     heading's or section's number (rules in `NonQuantity`).
+    ///  2. **A grounded value** — a Fact in scope's value, at the token's
+    ///     precision.
+    ///  3. **An additive derived total** — a total a fact tool computed from
+    ///     Facts all in scope, for a metric the registry declares additive,
+    ///     within its declared tolerance.
+    ///  4. **A registered citable reference** — the value of a reference the
+    ///     turn's tools returned that resolved current through its kind.
+    ///  5. **A declared comparison** — a difference, a percentage change, a
+    ///     ratio or a share the gate re-derives from two Facts in scope of
+    ///     the same metric (or a Fact and an additive total it is an input
+    ///     of), within `comparisonTolerance`.
+    ///  6. **The instruction echo** — a whole number the user's message
+    ///     states, counting the same noun (`GroundingGrammar.echoes`).
+    ///  7. **The structural count** — a whole number equal to the distinct
+    ///     subjects of the Facts the answer's grounded values matched, or to
+    ///     the items or rows of a list or table in the answer or the turn's
+    ///     results.
+    let verifyTurn
         (answer: string)
-        (facts: ScopedFact list)
+        (turn: AnswerTurn)
         (registry: Grounding.IMetricRegistry option)
         (mode: string)
         : AnswerVerification =
+        let facts = turn.Facts
         let plain, derived = facts |> List.partition (fun f -> List.isEmpty f.Inputs)
 
         // Pre-parse the facts once — `(fact, value)`.
@@ -462,58 +900,148 @@ module NumericFidelity =
             |> List.tryFind (fun (_, value, tolerance) ->
                 abs (tokenValue - Canonical.round tokenPrecision value) <= tolerance)
 
-        let hasFacts = not (List.isEmpty facts)
+        let referenceMatch (tokenPrecision: int) (tokenValue: decimal) =
+            turn.References
+            |> List.tryFind (fun r ->
+                r.Value |> Option.exists (Canonical.valuesMatch tokenPrecision tokenValue)
+                || r.Renderings
+                   |> List.exists (fun rendering ->
+                       Canonical.parse rendering
+                       |> Option.exists (fun (v, _) -> Canonical.valuesMatch tokenPrecision tokenValue v)))
 
-        let numbers =
+        // The closed set of comparisons, each re-derived from the Facts in
+        // scope: two Facts are comparable when they carry the same metric (so
+        // the same unit), whatever subject or period each is about. `Some
+        // true` marks a comparison a percentage states, `Some false` one a
+        // plain number states.
+        let comparisons: (ComparisonKind * decimal * string list * bool option) list =
+            let metricFacts =
+                parsedFacts
+                |> List.filter (fun (f, _) -> f.FactId <> "" && f.Metric <> "")
+                |> List.distinctBy (fun (f, _) -> f.FactId)
+
+            let pairs = [
+                for a, av in metricFacts do
+                    for b, bv in metricFacts do
+                        if a.FactId <> b.FactId && a.Metric = b.Metric then
+                            let inputs = [ a.FactId; b.FactId ]
+                            ComparisonKind.Difference, av - bv, inputs, None
+
+                            if bv <> 0m then
+                                ComparisonKind.PercentageChange, (av - bv) / bv, inputs, Some true
+                                ComparisonKind.Share, av / bv, inputs, Some true
+                                ComparisonKind.Ratio, av / bv, inputs, Some false
+            ]
+
+            let sharesOfTotals = [
+                for d, total, _ in parsedDerived do
+                    if total <> 0m then
+                        for a, av in metricFacts do
+                            if a.Metric = d.Metric && List.contains a.FactId d.Inputs then
+                                ComparisonKind.Share, av / total, a.FactId :: d.Inputs |> List.distinct, Some true
+            ]
+
+            pairs @ sharesOfTotals
+
+        let comparisonMatch (tokenPrecision: int) (tokenValue: decimal) (isPercent: bool) =
+            comparisons
+            |> List.tryFind (fun (_, value, _, statedAs) ->
+                statedAs |> Option.forall ((=) isPercent)
+                && abs (tokenValue - value) <= comparisonTolerance tokenPrecision)
+
+        let hasFacts = not (List.isEmpty facts)
+        let reading = NonQuantity.read answer
+
+        let asked =
+            GroundingGrammar.mentions GroundingGrammar.englishNumberWords turn.Question
+
+        let wholeOf (token: NumericToken) =
+            if token.Text |> Seq.forall (fun c -> c >= '0' && c <= '9') then
+                reading.Mentions |> Map.tryFind token.Index |> Option.bind _.Whole
+            else
+                None
+
+        let admitted (number: VerifiedNumber) (admission: AdmissionClass) = {
+            number with
+                Verdict = NumberVerified
+                AdmittedBy = Some admission
+        }
+
+        // Every class but the structural count, which reads what the others
+        // matched.
+        let firstPass =
             extractTokens answer
             |> List.map (fun tok ->
-                match Canonical.parse tok.Text with
-                | None ->
-                    // Extraction only yields numerics, so this is defensive.
-                    // A token we cannot canonicalise cannot be verified.
-                    {
-                        Token = tok.Text
-                        Canonical = None
-                        Verdict = (if hasFacts then NumberUnmatched else NoFactsInScope)
-                        MatchedFactId = None
-                        DerivedFrom = None
-                    }
-                | Some(tv, tp) ->
-                    let canonical = Some((Canonical.round tp tv).ToString(CultureInfo.InvariantCulture))
+                let parsed = Canonical.parse tok.Text
 
-                    if not hasFacts then
-                        {
-                            Token = tok.Text
-                            Canonical = canonical
-                            Verdict = NoFactsInScope
-                            MatchedFactId = None
-                            DerivedFrom = None
-                        }
-                    else
+                let unverified = {
+                    Token = tok.Text
+                    Canonical =
+                        parsed
+                        |> Option.map (fun (tv, tp) -> (Canonical.round tp tv).ToString(CultureInfo.InvariantCulture))
+                    Verdict = (if hasFacts then NumberUnmatched else NoFactsInScope)
+                    MatchedFactId = None
+                    DerivedFrom = None
+                    AdmittedBy = None
+                }
+
+                let number =
+                    match NonQuantity.formOf reading tok, parsed with
+                    | Some form, _ -> admitted unverified (NotAQuantity form)
+                    | None, None -> unverified
+                    | None, Some(tv, tp) ->
                         match parsedFacts |> List.tryFind (fun (_, fv) -> Canonical.valuesMatch tp tv fv) with
                         | Some(f, _) -> {
-                            Token = tok.Text
-                            Canonical = canonical
-                            Verdict = NumberVerified
-                            MatchedFactId = (if f.FactId = "" then None else Some f.FactId)
-                            DerivedFrom = None
+                            admitted unverified GroundedValue with
+                                MatchedFactId = (if f.FactId = "" then None else Some f.FactId)
                           }
                         | None ->
                             match derivedMatch tp tv with
                             | Some(d, _, _) -> {
-                                Token = tok.Text
-                                Canonical = canonical
-                                Verdict = NumberVerified
-                                MatchedFactId = None
-                                DerivedFrom = Some d.Inputs
+                                admitted unverified DerivedTotal with
+                                    DerivedFrom = Some d.Inputs
                               }
-                            | None -> {
-                                Token = tok.Text
-                                Canonical = canonical
-                                Verdict = NumberUnmatched
-                                MatchedFactId = None
-                                DerivedFrom = None
-                              })
+                            | None ->
+                                match referenceMatch tp tv with
+                                | Some r -> admitted unverified (CitableReference r.Reference)
+                                | None ->
+                                    match comparisonMatch tp tv (tok.Text.Contains "%") with
+                                    | Some(kind, _, inputs, _) -> {
+                                        admitted unverified (DeclaredComparison kind) with
+                                            DerivedFrom = Some inputs
+                                      }
+                                    | None ->
+                                        match wholeOf tok with
+                                        | Some _ when
+                                            reading.Mentions
+                                            |> Map.tryFind tok.Index
+                                            |> Option.exists (GroundingGrammar.echoes asked)
+                                            ->
+                                            admitted unverified InstructionEcho
+                                        | _ -> unverified
+
+                tok, number)
+
+        let counts =
+            let subjects =
+                firstPass
+                |> List.choose (fun (_, n) ->
+                    match n.AdmittedBy, n.MatchedFactId with
+                    | Some GroundedValue, Some id -> turn.Subjects.TryFind id
+                    | _ -> None)
+                |> List.distinct
+                |> List.length
+
+            subjects :: NonQuantity.answerCounts answer @ turn.ResultCounts
+            |> List.filter (fun n -> n > 0)
+
+        let numbers =
+            firstPass
+            |> List.map (fun (tok, n) ->
+                match n.Verdict, wholeOf tok with
+                | NumberVerified, _ -> n
+                | _, Some whole when List.contains whole counts -> admitted n StructuralCount
+                | _ -> n)
 
         {
             Verified = numbers |> List.filter (fun n -> n.Verdict = NumberVerified) |> List.length
@@ -523,13 +1051,28 @@ module NumericFidelity =
             Mode = mode
         }
 
-/// The default deterministic numeric-fidelity verifier (Phase 523.B).
+    /// Verification over Facts alone: `verifyTurn` with no question, no
+    /// references and no results to count. The classes that read only the
+    /// answer and its Facts still apply.
+    let verify
+        (answer: string)
+        (facts: ScopedFact list)
+        (registry: Grounding.IMetricRegistry option)
+        (mode: string)
+        : AnswerVerification =
+        verifyTurn answer (AnswerTurn.ofFacts facts) registry mode
+
+/// The default deterministic numeric-fidelity verifier.
 type NumericFidelityVerifier() =
     interface IAnswerVerifier with
         member _.Verify(answer, facts, registry, mode) =
             NumericFidelity.verify answer facts registry mode
 
-// ─── Answer rewrites (Phase 523.C) ───────────────────────────────────
+    interface IAnswerTurnVerifier with
+        member _.VerifyTurn(answer, turn, registry, mode) =
+            NumericFidelity.verifyTurn answer turn registry mode
+
+// ─── Answer rewrites ───────────────────────────────────
 
 [<Literal>]
 let private strictFlag =
@@ -556,11 +1099,13 @@ let private appendUnverifiedFootnote (answer: string) (verification: AnswerVerif
         + list
         + " — these numbers were not found in the retrieved facts and may be inaccurate."
 
-/// `Strict` withholding: replace every sentence carrying an unmatched number
-/// with an explicit inline flag (never a silent rewrite), then append the
-/// footnote. Sentences are delimited by `. ! ? \n`; replacements are applied
-/// right-to-left so earlier offsets stay valid. Verified / unverifiable
-/// sentences are untouched.
+/// `Strict` withholding: replace every sentence carrying a number no class
+/// admitted (unmatched, or stated with no Facts in scope) with an explicit
+/// inline flag (never a silent rewrite), then append a count-only note.
+/// Sentences are delimited by `! ? \n` and by a `.` that is not a decimal
+/// point, so a decimal figure is withheld whole; replacements are applied
+/// right-to-left so earlier offsets stay valid. Admitted sentences are
+/// untouched.
 let private withholdUnverifiedSentences (answer: string) (verification: AnswerVerification) : string =
     let tokens = extractTokens answer
 
@@ -569,27 +1114,37 @@ let private withholdUnverifiedSentences (answer: string) (verification: AnswerVe
     if tokens.Length <> verification.Numbers.Length then
         appendUnverifiedFootnote answer verification
     else
-        let terminators = [| '.'; '!'; '?'; '\n' |]
+        let isDigitAt (i: int) =
+            i >= 0 && i < answer.Length && Char.IsDigit answer.[i]
+
+        let isTerminator (i: int) =
+            match answer.[i] with
+            | '!'
+            | '?'
+            | '\n' -> true
+            | '.' -> not (isDigitAt (i - 1) && isDigitAt (i + 1))
+            | _ -> false
 
         let sentenceBounds (index: int) : int * int =
             let mutable start = index - 1
 
-            while start >= 0 && not (Array.contains answer.[start] terminators) do
+            while start >= 0 && not (isTerminator start) do
                 start <- start - 1
 
             let mutable stop = index
 
-            while stop < answer.Length && not (Array.contains answer.[stop] terminators) do
+            while stop < answer.Length && not (isTerminator stop) do
                 stop <- stop + 1
 
             // include the terminator so it is removed with the sentence
             (start + 1), (if stop < answer.Length then stop + 1 else stop)
 
-        // Distinct sentence spans containing at least one unmatched token.
+        // Distinct sentence spans containing at least one number no class
+        // admitted.
         let spans =
             List.zip tokens verification.Numbers
             |> List.choose (fun (tok, verdict) ->
-                if verdict.Verdict = NumberUnmatched then
+                if verdict.Verdict <> NumberVerified then
                     Some(sentenceBounds tok.Index)
                 else
                     None)
@@ -605,13 +1160,13 @@ let private withholdUnverifiedSentences (answer: string) (verification: AnswerVe
         // A COUNT-ONLY note — never the raw values. They were just withheld;
         // re-listing them in a footnote (as `Annotate` does) would defeat the
         // withholding.
-        match verification.Unmatched with
+        match verification.Unmatched + verification.Unverifiable with
         | 0 -> withheld
         | n ->
             let plural = if n = 1 then "figure" else "figures"
             withheld + $"\n\n> ⚠️ {n} unverified {plural} withheld pending grounding."
 
-// ─── The post-response stage (Phase 523.C / D / E) ───────────────────
+// ─── The post-response stage ───────────────────
 
 /// The composed gate config resolved from DI (`withNumericFidelityGate`).
 /// Absent from DI ⇒ the gate is `Off` and `runVerificationStage`
@@ -623,10 +1178,10 @@ type AnswerGate = {
 
 let private auditJsonOptions = PlatformJson.options
 
-// ─── The provenance join (Phase 680) ─────────────────────────────────
+// ─── The provenance join ─────────────────────────────────
 //
 // Two verifiable chains meet here and nowhere else. The serve-tier chain
-// (Phase 657's boot verification into Phase 658's hash-chained ledger)
+// (the boot verification into the hash-chained ledger)
 // ends at "a runtime action happened"; the grounding chain (provenance
 // traversal into signed grounding certificates) ends at "this fact was
 // produced this way". The answer-verification verdict is the one event
@@ -642,9 +1197,9 @@ let private auditJsonOptions = PlatformJson.options
 // resolves in the store that owns it.
 //
 // **Additive by construction.** The join rides a NEW entry point; the
-// pre-680 `runVerificationStage` delegates to it with an empty join, so
+// original `runVerificationStage` delegates to it with an empty join, so
 // a deployment that composes neither an `IAuditLog` nor an anchors
-// implementation runs the byte-identical pre-680 path (GP 11 / GP 13).
+// implementation runs the byte-identical path with no join (GP 11 / GP 13).
 
 /// The audit half of the verification stage: where the typed row is
 /// recorded, and what deployment-side anchors it may name.
@@ -664,7 +1219,7 @@ type AnswerAuditJoin = {
 
 [<RequireQualifiedAccess>]
 module AnswerAuditJoin =
-    /// No audit row, no anchors — the pre-Phase-680 behaviour exactly.
+    /// No audit row, no anchors — the stage with no join composed.
     let none: AnswerAuditJoin = {
         AuditLog = NoOpAuditLog()
         Anchors = None
@@ -705,18 +1260,18 @@ module AnswerProvenanceAnchors =
     /// log-and-serve default such a process keeps serving, which is exactly
     /// when the distinction is load-bearing.
     ///
-    /// **Phase 694 — the test is `isFullyCompared`, not `isAffirmative`,
+    /// **The test is `isFullyCompared`, not `isAffirmative`,
     /// and this is the one call site where the two must differ.** A
     /// `VerifiedUnrecorded` boot is affirmative: everything the binding
     /// recorded matched, and the process is right to serve. But the
     /// declaration it could NOT compare is the canonical-method selector —
     /// which decides which method's lineage a method-less query resolves
     /// to, and therefore what the very numbers on this answer row mean.
-    /// Naming the seal here would be the silent equality Phase 694 exists
+    /// Naming the seal here would be the silent equality the comparison exists
     /// to prevent, restated at the one surface where the selector is
     /// material. The cost is that an answer row carries no seal id until
     /// the composition binding is re-sealed — the same single act the
-    /// migration doc names — and the degraded state is the pre-657 one (no
+    /// migration doc names — and the degraded state is the one before boot verification (no
     /// anchor) rather than a claim nobody checked.
     let fromBootVerification
         (result: BootVerificationResult)
@@ -757,25 +1312,25 @@ let provenanceChainHead (citedFactIds: string list) : string option =
         |> String.concat ""
         |> Some
 
-/// The post-response numeric-fidelity stage, with the Phase 680 provenance
-/// join, over an explicit fact scope: the turn's retrieved facts and the
-/// facts its fact tools returned (`toolResultFacts`). Verifies the answer
-/// against that scope, emits the
-/// SSE verification event, audits every unmatched token to `IEventStore`
-/// (GP 6), records verified/unmatched counters (Phase 523.E), records ONE
+/// The post-response numeric-fidelity stage, with the provenance join, over
+/// one chat turn: its Facts (the retrieved Facts and those its fact tools
+/// returned, `toolResultFacts`) and what the classes beyond a Fact read.
+/// Verifies the answer under the declared classes (`NumericFidelity.verifyTurn`;
+/// a verifier without `IAnswerTurnVerifier` is asked over the turn's Facts),
+/// emits the SSE verification event, audits every unmatched token to
+/// `IEventStore` (GP 6), records verified/unmatched counters, records ONE
 /// typed `AnswerVerification*` row through `join.AuditLog` naming the
-/// provenance the answer stands on, and returns the (possibly
-/// `Strict`-withheld / `Annotate`-footnoted) answer plus the verdict to
-/// persist on the `ConversationMessage`.
+/// provenance the answer stands on and the class that admitted each number,
+/// and returns the (possibly `Strict`-withheld / `Annotate`-footnoted) answer
+/// plus the verdict to persist on the `ConversationMessage`.
 ///
 /// `Off` mode (or an absent `gate`) returns `(answer, None)` with zero side
-/// effects — byte-for-byte the pre-523 path (GP 11 / GP 13). An empty
-/// `join` (`AnswerAuditJoin.none`) records no typed row and leaves the
-/// `IEventStore` trail exactly as Phase 523 wrote it.
-let runVerificationStageWithScope
+/// effects (GP 11 / GP 13). An empty `join` (`AnswerAuditJoin.none`) records
+/// no typed row and leaves only the `IEventStore` trail.
+let runVerificationStageForTurn
     (gate: AnswerGate option)
     (registry: Grounding.IMetricRegistry option)
-    (facts: ScopedFact list)
+    (turn: AnswerTurn)
     (answer: string)
     (metricsSink: IMetricsSink option)
     (eventStore: IEventStore option)
@@ -793,9 +1348,13 @@ let runVerificationStageWithScope
         | Some { Mode = AnswerGateOff } -> return (answer, None)
         | Some g ->
             let modeStr = AnswerGateMode.toString g.Mode
-            let verification = g.Verifier.Verify(answer, facts, registry, modeStr)
 
-            // Metrics — one increment per token outcome (Phase 523.E).
+            let verification =
+                match g.Verifier with
+                | :? IAnswerTurnVerifier as verifier -> verifier.VerifyTurn(answer, turn, registry, modeStr)
+                | verifier -> verifier.Verify(answer, turn.Facts, registry, modeStr)
+
+            // Metrics — one increment per token outcome.
             match metricsSink with
             | Some sink ->
                 let tags =
@@ -821,7 +1380,7 @@ let runVerificationStageWithScope
                             Token = n.Token
                             Canonical = n.Canonical |> Option.defaultValue ""
                             Mode = modeStr
-                            FactsInScope = List.length facts
+                            FactsInScope = List.length turn.Facts
                             ProviderName = providerName
                             ProviderModel = providerModel
                         }
@@ -850,13 +1409,13 @@ let runVerificationStageWithScope
                                 $"AI answer-verification audit write failed (taskId={taskId}, token={n.Token}): {ex.Message}. Record dropped; conversation unaffected."
             | None -> ()
 
-            // Phase 680 — ONE typed row per verified answer, through
+            // ONE typed row per verified answer, through
             // `IAuditLog`, BESIDE the per-token `IEventStore` trail above.
             // The two are different surfaces answering different questions:
             // the event-store rows are the module-scoped query surface for
             // unverified figures, this row is the chained, sink-replicated
             // statement of the whole verdict plus the provenance it stands
-            // on. Recorded on the affirmative verdict too (Phase 657's
+            // on. Recorded on the affirmative verdict too (the boot verification's
             // discipline) — absence of a row must stay a different fact
             // from a clean one.
             let citedFactIds =
@@ -881,7 +1440,7 @@ let runVerificationStageWithScope
                 Verified = verification.Verified
                 Unmatched = verification.Unmatched
                 Unverifiable = verification.Unverifiable
-                FactsInScope = List.length facts
+                FactsInScope = List.length turn.Facts
                 Tokens =
                     verification.Numbers
                     |> List.map (fun n -> {
@@ -889,6 +1448,7 @@ let runVerificationStageWithScope
                         Canonical = n.Canonical |> Option.defaultValue ""
                         Verdict = verdictLabel n.Verdict
                         MatchedFactId = n.MatchedFactId
+                        AdmittedBy = n.AdmittedBy |> Option.map AdmissionClass.label
                     })
                 CitedFactIds = citedFactIds
                 ProvenanceChainHead = provenanceChainHead citedFactIds
@@ -929,7 +1489,7 @@ let runVerificationStageWithScope
                 logger.Warn
                     $"AI answer-verification audit row failed (taskId={taskId}): {ex.Message}. Record dropped; conversation unaffected."
 
-            // Text rewrite by mode (Phase 523.C).
+            // Text rewrite by mode.
             let finalAnswer =
                 match g.Mode with
                 | AnswerGateOff -> answer
@@ -938,6 +1498,38 @@ let runVerificationStageWithScope
 
             return (finalAnswer, Some verification)
     }
+
+/// The verification stage over Facts alone: `runVerificationStageForTurn`
+/// with no question, no references and no results to count.
+let runVerificationStageWithScope
+    (gate: AnswerGate option)
+    (registry: Grounding.IMetricRegistry option)
+    (facts: ScopedFact list)
+    (answer: string)
+    (metricsSink: IMetricsSink option)
+    (eventStore: IEventStore option)
+    (join: AnswerAuditJoin)
+    (scopeId: string)
+    (taskId: Guid)
+    (conversationId: Guid)
+    (providerName: string)
+    (providerModel: string)
+    (logger: ILogger)
+    : Async<string * AnswerVerification option> =
+    runVerificationStageForTurn
+        gate
+        registry
+        (AnswerTurn.ofFacts facts)
+        answer
+        metricsSink
+        eventStore
+        join
+        scopeId
+        taskId
+        conversationId
+        providerName
+        providerModel
+        logger
 
 /// The verification stage with the provenance join, over the turn's
 /// retrieved facts alone (`scopedFacts sources`).
@@ -971,7 +1563,7 @@ let runVerificationStageWithJoin
         providerModel
         logger
 
-/// The pre-Phase-680 entry point, preserved verbatim: the verification
+/// The original entry point, preserved: the verification
 /// stage with no provenance join. Delegates with `AnswerAuditJoin.none`,
 /// so an existing call site records no typed audit row and behaves exactly
 /// as it did (GP 11).
@@ -1003,7 +1595,7 @@ let runVerificationStage
         providerName
         providerModel
         logger
-// ─── Phase 686 — the deployment verification report's join source ────
+// ─── The deployment verification report's join source ────
 //
 // The report lives in `ToolUp.Platform.Server`, upstream of this
 // assembly, so it cannot reach `provenanceChainHead` by reference
@@ -1011,7 +1603,7 @@ let runVerificationStage
 // and this is the adapter that fills it.
 //
 // **What the check actually establishes, stated precisely because the
-// section's verdict is only worth its precision.** Phase 680 records, on
+// section's verdict is only worth its precision.** The join records, on
 // one row, both the distinct fact ids an answer's verified figures cite
 // AND the provenance head derived from exactly those ids. So the head
 // RECOMPUTES from the ids on its own row, by the same function that
@@ -1024,7 +1616,7 @@ let runVerificationStage
 // statements carry those bounds; this adapter's job is to be exactly as
 // strong as the join it re-derives, and no stronger.
 
-/// The wire `EventType` discriminators Phase 680 records answer
+/// The wire `EventType` discriminators the join records answer
 /// verifications under. BOTH are read: a flagged answer is still an
 /// answer whose join must hold, and reading only the passing rows would
 /// skip precisely the turns an assessor cares most about.
@@ -1077,7 +1669,7 @@ let rejoinAnswerVerification (payload: AnswerVerificationPayload) : Result<unit,
 ///
 /// Reads the recorded answer-verification rows for `scopeId` and
 /// re-derives each row's provenance head from its own cited fact ids.
-/// A deployment that composed the Phase 680 join but has served no
+/// A deployment that composed the join but has served no
 /// verified answer yet reports zero rows, which the report's section
 /// renders as `Observed` rather than as a pass.
 let deploymentVerificationSource

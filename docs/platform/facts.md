@@ -892,6 +892,37 @@ refuses anything else naming `compareTo`.
   offering is what the model is told, not what the vocabulary accepts: a stored request
   naming any offset in bounds is drawn either way.
 
+#### A period that follows the reader's delivery
+
+A period is fixed or relative. `{"day":"2026-10-03","rangeDays":28}` (`Ending`) is the 28
+days ending on that day, and `{"from":…,"to":…}` (`Between`) is that range; both are
+fixed, so a page that stores one reads those days on every visit. `{"anchor":"delivery",
+"rangeDays":28}` (`EndingAtDelivery`) is the 28 days ending on the delivery the reader
+chose, so a page stored once follows its reader. The range is at least one day, and
+defaults to one.
+
+- **Anchored before it is read.** A relative period names no day of its own.
+  `PresentationRequest.atDelivery` (and `PageRequest.atDelivery`) makes it the fixed
+  `Ending` on the chosen delivery's UTC day, and leaves a fixed period as it is. Until then
+  `toQueries` asks for no read and the builders refuse it as malformed, so no block is
+  drawn at a guessed day. Anchored, it draws exactly what the fixed period ending there
+  draws: the resolved days on the axis, the gap rule unchanged, the resolved range in the
+  provenance's `Period`.
+- **The resolver takes the reader's delivery.** `PageRequestResolver.atDelivery day
+  resolver` anchors every entry point (`Resolve`, `ResolvePresentation`, `ByKind`). The
+  resolution route reads an optional `"delivery":"yyyy-MM-dd"` beside `requests` in the
+  posted set (`PageRequestSet.toJsonAt` writes it; a set with none is written as it always
+  was), so a client page and a server-rendered report that chose one delivery answer the
+  same bytes. A relative request with no delivery chosen is refused under its key with the
+  cause `no-delivery` (`PageRefusal.NoDelivery`). The session cache keys on the anchored
+  request, so a moved delivery misses.
+- **The tools take it too.** `render_chart` and `render_table` accept the form and draw it
+  at their `delivery` argument, refusing it by name without one. The layout tools carry it
+  through `layout_set_request` (and `layout_add_block`, `layout_set_default`) into the
+  stored request, and resolve it for their check and preview at their own `delivery`
+  argument. A pipeline request reads fixed instants, so `layout_set_request` and
+  `layout_set_default` refuse a relative period for one by name.
+
 ### A series over a registered view: a chart and an answer draw one number (Phase 1349)
 
 A module's views (Phase 1348, `ServerModule.declareViews`) reach the assistant as one tool
@@ -1546,6 +1577,37 @@ Two things an instruction might name are not controls here:
 
 The move from the Feliz pages:
 [`1164-the-fact-browse-renders-as-a-fuaran-ui-tree.md`](../migrations/1164-the-fact-browse-renders-as-a-fuaran-ui-tree.md).
+
+## The numbers a chat answer may state beside its Facts
+
+The chat answer gate admits a number by one of a closed list of classes, tried in order, and records the class on the
+verdict, the stream event and the audit row. Facts are the evidence the classes are measured against:
+
+1. **Not a quantity claim** — a date, a time of day, a year a temporal word introduces, a period label, an ordinal, a
+   list marker, a heading's or section's number. The same digits counting a noun are a figure.
+2. **A grounded value** — a Fact in scope's value, at the precision the number states.
+3. **An additive derived total** — a total a fact tool computed from Facts all in scope, for a metric whose `RollUp` is
+   `Additive`, within the declared tolerance.
+4. **A registered citable reference** — the value of a `<kind>:<id>` reference a tool returned, resolved current
+   through the deployment's `ICitableReferenceKind`, on the terms the narrative grounding gate applies.
+5. **A declared comparison** — a difference, percentage change, ratio or share re-derived from two Facts in scope with
+   the same metric, or from a Fact and an additive total it is an input of, within half a unit in the number's last
+   stated place.
+6. **The instruction echo** — a whole number the user's message states, counting the same noun.
+7. **The structural count** — the distinct subjects the answer's grounded values cite, or the items or rows of a list
+   or table in the answer or in the turn's tool results.
+
+A number no class admits is unverified. Under `Strict` it is withheld whether or not Facts were in scope; under
+`Annotate` a number is footnoted only when Facts were in scope and none matched it. The instruction echo, and the
+grammar that reads a whole number and the noun it counts, are the ones the narrative grounding gate uses
+(`GroundingGrammar`), so the two gates give a sentence the same verdict on them. The chat gate admits a structural
+count on a first answer; a narrative admits one only at its repair loop's late stage, because a narrative can be
+repaired and a chat answer is not.
+
+**What this does not claim.** A number whose value equals a Fact in scope verifies whatever the sentence attributes it
+to; the chat gate checks values, not attributions. A grounded narrative's figure cites a reference that resolves to
+the value it states, which also checks what the figure is attributed to. The classes, their labels and their limits
+are in [`docs/ai/api-reference.md`](../ai/api-reference.md#the-answer-gate-the-numbers-it-admits-by-class).
 
 ## Composition
 

@@ -954,7 +954,8 @@ ToolUp.Platform.AnonymousSessionMigratedPayload.OccurredAt : System.DateTimeOffs
 ToolUp.Platform.AnonymousSessionMigratedPayload.Outcome : System.String { get }
 ToolUp.Platform.AnonymousSessionMigratedPayload.TargetUserId : ToolUp.Platform.UserId { get }
 ToolUp.Platform.AnswerVerificationTokenAudit (class)
-ToolUp.Platform.AnswerVerificationTokenAudit..ctor(System.String, System.String, System.String, Microsoft.FSharp.Core.FSharpOption`1[System.String])
+ToolUp.Platform.AnswerVerificationTokenAudit..ctor(System.String, System.String, System.String, Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[System.String])
+ToolUp.Platform.AnswerVerificationTokenAudit.AdmittedBy : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
 ToolUp.Platform.AnswerVerificationTokenAudit.Canonical : System.String { get }
 ToolUp.Platform.AnswerVerificationTokenAudit.MatchedFactId : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
 ToolUp.Platform.AnswerVerificationTokenAudit.Token : System.String { get }

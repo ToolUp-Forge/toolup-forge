@@ -1,6 +1,6 @@
 # forge composition profile — `server-app-host`
 
-**Profile version 7.14.** forge's evaluator profile of the **App-composition wire specification, format version 1**
+**Profile version 7.15.** forge's evaluator profile of the **App-composition wire specification, format version 1**
 (<https://github.com/Fuaran-Build/fuaran-app-composition-specification>, cited throughout as *core*). Sections §P1–§P8 are **normative** within this profile. §P0 and Appendix P-A
 are not.
 
@@ -47,7 +47,7 @@ Each shape this profile fills in is the core's, cited by its section: the root (
 | | |
 |---|---|
 | Profile identifier | `server-app-host` |
-| Profile version | 7.14 |
+| Profile version | 7.15 |
 | Profile kind | vocabulary (core §8.6) |
 | Core | App-composition wire specification, format version 1 — <https://github.com/Fuaran-Build/fuaran-app-composition-specification> |
 | Core version | 1 |
@@ -519,6 +519,19 @@ start waits for it. It states the three behaviours an evaluator may rely on: a p
 a start never re-seeds a page; and a stored seed that differs from the one offered is reported and kept. No member, rule
 or refusal class is added, so every 7.13 composition encodes byte for byte as before and is valid at 7.14 with the same
 verdict.
+
+**7.14 → 7.15 registers the answer gate, additively.** Until 7.15 a composition could not say whether its assistant's
+answers are checked: the host's answer gate, which checks each figure an answer states against the facts the turn
+read, was composed in an application's root by hand, where no composition showed it, so an application whose
+composition is a document answered unchecked whatever its deployment intended. 7.15 adds the node kind `answerGate`
+(§P3.22), whose one member `mode` takes the closed vocabulary `off`, `annotate` and `strict` (§P2.28); a composition
+carrying no `answerGate` means `off`. The gate is a node of its own and not a token on the `ai` layer, because a layer is
+a bare token in `layers` (§P2.2) and carries no member; nor is it a member of `uiControl`, which says what an assistant
+may operate in a client and needs one (§P4.73), where the gate checks answers wherever they are given. Two rules are
+added, each with its refusal class: an answer gate stands only over model inference (§P4.101, `answer-gate-without-ai`),
+and a mode that verifies stands only over a fact tier (§P4.102, `answer-gate-without-tier`); a mode outside the
+vocabulary is `token-unregistered`. Every 7.14 composition carries no `answerGate`, so it encodes byte for byte as before
+and is valid at 7.15 with the same verdict, and its assistant answers as before.
 
 ## §P2. Token vocabularies
 
@@ -1100,6 +1113,18 @@ Where a knowledge collection's documents come from (7.9, §P3.21).
 |---|---|---|
 | `files` | Files the composition declares by path and content hash, which a host verifies before it serves and ingests once. | `files` |
 | `uploads` | The container the deployment's users add documents to, under the host's ingestion and upload policy. | `container` |
+
+A token outside this set is `token-unregistered`.
+
+### §P2.28 `answerGate.mode` — **closed**
+
+What a host does with the figures its assistant's answers state (7.15, §P3.22).
+
+| Token | The host |
+|---|---|
+| `off` | Composes no answer gate: its assistant answers as one with no gate. A composition carrying no `answerGate` means this token. |
+| `annotate` | Checks each figure an answer states against the facts the turn read, reports the verdict with the answer, and delivers the answer whole with a note naming the figures it could not verify. |
+| `strict` | Checks as `annotate` does, and withholds each sentence carrying a figure it could not verify behind a flag that says why. |
 
 A token outside this set is `token-unregistered`.
 
@@ -2033,6 +2058,35 @@ ingests each file through the knowledge base's own upload path into the deployme
 (`IRetrievalAdmission`) the RAG tier wraps its composed pipeline with, which the knowledge base's own assistant tools
 also honour.
 
+### §P3.22 `answerGate`
+
+| Member | Type | Presence |
+|---|---|---|
+| `mode` | profile token (§P2.28) | REQUIRED (7.15) |
+
+**The answer gate** (7.15): whether a host checks the figures its assistant's answers state against the facts the turn
+read, and what it does with a figure it cannot verify. A child of `appRoot` and a leaf; a composition carries at most
+one (§P4.1), only over model inference (§P4.101). A composition carrying none means `off`: its assistant answers exactly
+as one with no gate. The node is there so that a composition can say otherwise, and so that one stating `off` says so
+on the record.
+
+- `mode` is one of §P2.28's tokens. `off` composes no gate. `annotate` and `strict` check every answer, each against
+  the fact tier, so either stands only where one is composed (§P4.102).
+
+**What it obliges.** Under `annotate` or `strict` a host checks every answer its assistant gives, after the answer is
+written and before it reaches the user: it reads each figure the answer states and matches its value against the facts
+the turn read, under the display rules the metric registry declares for them, never by comparing spellings. It reports
+the verdict with the answer and records each figure it could not verify where an operator reads it. Under `annotate` the
+answer is delivered whole, with a note naming those figures; under `strict` each sentence carrying one is withheld
+behind a flag that says why, never rewritten silently. Which figures a mode admits with no fact behind them is the
+gate's to state, not the composition's: the node chooses the mode and nothing more. Under `off`, or with no node, a host
+answers exactly as one with no gate.
+
+**What it reduces to.** On forge the node reduces to `AICompose.withNumericFidelityGate` (`ToolUp.AI.Server`), composed
+after the model-inference tier and given the `AnswerGateMode` case its `mode` names: `off` is `AnswerGateOff`, `annotate`
+`AnswerGateAnnotate` and `strict` `AnswerGateStrict`. `AnswerGateOff` composes nothing, so a composition stating `off`
+and one carrying no node reduce alike.
+
 ## §P4. Composition rules
 
 Each rule names the class it is refused under. All are profile classes (core §9.2) and none is
@@ -2042,7 +2096,7 @@ numbered into the core set.
 
 | Parent | Admissible children |
 |---|---|
-| `appRoot` (root) | `serverConfig`, `dataType`, `moduleRef`, `clientShell`, `portAllocation`, `layoutRef`, `pageRef`, `groundedNarrative`, `referenceData`, `dataDelivery`, `reportTemplate`, `reportProducer`, `subscriptionPrincipal`, `standingSubscription`, `factBrowse`, `theme`, `uiControl`, `datasetModel`, `storedPage`, `knowledgeCollection`, `extensionRef` |
+| `appRoot` (root) | `serverConfig`, `dataType`, `moduleRef`, `clientShell`, `portAllocation`, `layoutRef`, `pageRef`, `groundedNarrative`, `referenceData`, `dataDelivery`, `reportTemplate`, `reportProducer`, `subscriptionPrincipal`, `standingSubscription`, `factBrowse`, `theme`, `uiControl`, `datasetModel`, `storedPage`, `knowledgeCollection`, `answerGate`, `extensionRef` |
 | `serverConfig` | `companionSelection`, `connectorRef`, `configKnob` |
 | `companionSelection` whose `slot` is `aiProvider` | `aiFunding` |
 | `companionSelection` whose `slot` is `vectorStore` or `embeddingProvider` | `entityReads` |
@@ -2050,7 +2104,7 @@ numbered into the core set.
 | everything else | none — every other kind is a leaf |
 
 At most one `serverConfig`, at most one `clientShell`, at most one `portAllocation`, at most one
-`factBrowse`, at most one `theme` and at most one `uiControl` per composition, at most one `aiFunding` per `companionSelection`, and at most one `entityReads` per
+`factBrowse`, at most one `theme`, at most one `uiControl` and at most one `answerGate` per composition, at most one `aiFunding` per `companionSelection`, and at most one `entityReads` per
 surface.
 
 ### §P4.2 Layers — `layer-duplicate`
@@ -2867,6 +2921,21 @@ supplies the key and is refused in one that does not. It is detected at the `run
 of it states the environment it starts under (§P6), as §P4.83's do. A stored page §P4.91 or §P4.92 refuses never
 reaches a start, so it is not also refused here. Refused once per stored page.
 
+### §P4.101 An answer gate composes over model inference — `answer-gate-without-ai`
+
+An `answerGate` is admissible only in a composition whose `layers` carry `ai` or `rag` (7.15), whatever its `mode`. The
+gate checks an assistant's answers, and a composition with no model-inference tier has no assistant to answer: a gate
+there would read as guarding answers no host gives. Refused once, since a composition carries at most one gate.
+
+### §P4.102 A gate that verifies needs a fact tier — `answer-gate-without-tier`
+
+An `answerGate` whose `mode` is `annotate` or `strict` is admissible only in a composition whose `FactStore` setting
+(§P2.5) is `EnabledFactStore` (7.15). The gate verifies a figure against facts, and without a fact tier a turn has no
+fact to match one against: every figure an answer states would be one the gate cannot verify, and the mode the
+composition names would check nothing. The rule refuses rather than reports, because a composition naming a check that
+can verify nothing reads as checked and is not, as §P4.64 and §P4.91 hold of a browse and a stored page. `off` composes
+no gate and stands without a fact tier. A gate §P4.101 refuses is not also refused here. Refused once.
+
 ## §P5. Extension
 
 This profile registers no extension declaration of its own. The core registry (core §7.4) applies
@@ -2886,8 +2955,9 @@ the profile by name. It carries every `core` obligation (core §2.1) and additio
 - reads and writes `clientShell`, `layoutRef`, `pageRef`, `groundedNarrative`, `aiFunding`,
   `referenceData`, `dataDelivery`, `entityReads`, `reportTemplate`, `reportProducer`,
   `subscriptionPrincipal`, `standingSubscription`, `factBrowse`, `theme`, `uiControl`, `datasetModel`,
-  `storedPage` and `knowledgeCollection` (§P3), and the `content` member of `layoutRef` and `pageRef` (§P3.18);
-- enforces §P4.1–§P4.3, §P4.5, §P4.7–§P4.55 and §P4.57–§P4.100, builds each project the root declares as §P4.56 obliges,
+  `storedPage`, `knowledgeCollection` and `answerGate` (§P3), and the `content` member of `layoutRef` and `pageRef` (§P3.18);
+- enforces §P4.1–§P4.3, §P4.5, §P4.7–§P4.55 and §P4.57–§P4.102, builds each project the root declares as §P4.56 obliges,
+  checks an assistant's answers in the mode a declared answer gate names as §P3.22 obliges,
   serves a page as §P3.3 obliges, a fact browse as §P3.15 obliges and a client shell's home entries and browser history as §P3.1 obliges,
   seeds and serves a stored page and declares its signing-key setting as §P3.20 obliges,
   verifies, ingests and scopes retrieval to each knowledge collection as §P3.21 obliges, gives a narrative the

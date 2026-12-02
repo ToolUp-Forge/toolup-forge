@@ -208,7 +208,7 @@ ToolUp.AI.AIAgentEngine+TurnPlan+Tags.RunLoop : System.Int32 (literal)
 ToolUp.AI.AIAgentEngine+TurnPlanModule (class)
 ToolUp.AI.AIAgentEngine+TurnPlanModule.ofContribution(ToolUp.AI.SystemPromptBuilder+PromptContribution) : ToolUp.AI.AIAgentEngine+TurnPlan
 ToolUp.AI.AIAgentEngine+TurnServices (class)
-ToolUp.AI.AIAgentEngine+TurnServices..ctor(ToolUp.Platform.ILogger, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.IEventStore], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Infra.Metrics.IMetricsSink], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.AI.IClientToolAuthorizer], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.AI.AIDenialRateMonitor+AIDenialRateMonitor], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.INotificationChannel], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.AI.ICitationNormaliser], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.AI.AnswerVerifier+AnswerGate], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Grounding.IMetricRegistry], ToolUp.Platform.IAuditLog, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.IAnswerProvenanceAnchors])
+ToolUp.AI.AIAgentEngine+TurnServices..ctor(ToolUp.Platform.ILogger, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.IEventStore], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Infra.Metrics.IMetricsSink], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.AI.IClientToolAuthorizer], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.AI.AIDenialRateMonitor+AIDenialRateMonitor], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.INotificationChannel], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.AI.ICitationNormaliser], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.AI.AnswerVerifier+AnswerGate], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Grounding.IMetricRegistry], ToolUp.Platform.IAuditLog, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.IAnswerProvenanceAnchors], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Compose.ICitableReferenceKind])
 ToolUp.AI.AIAgentEngine+TurnServices.AnswerAnchors : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.IAnswerProvenanceAnchors] { get }
 ToolUp.AI.AIAgentEngine+TurnServices.AnswerGate : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.AI.AnswerVerifier+AnswerGate] { get }
 ToolUp.AI.AIAgentEngine+TurnServices.AuditLog : ToolUp.Platform.IAuditLog { get }
@@ -220,6 +220,7 @@ ToolUp.AI.AIAgentEngine+TurnServices.EventStore : Microsoft.FSharp.Core.FSharpOp
 ToolUp.AI.AIAgentEngine+TurnServices.Logger : ToolUp.Platform.ILogger { get }
 ToolUp.AI.AIAgentEngine+TurnServices.MetricRegistry : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Grounding.IMetricRegistry] { get }
 ToolUp.AI.AIAgentEngine+TurnServices.MetricsSink : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Infra.Metrics.IMetricsSink] { get }
+ToolUp.AI.AIAgentEngine+TurnServices.ReferenceKinds : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Compose.ICitableReferenceKind] { get }
 ToolUp.AI.AIAgentEngine+TurnServicesModule (class)
 ToolUp.AI.AIAgentEngine+TurnServicesModule.ofContext(Microsoft.AspNetCore.Http.HttpContext) : ToolUp.AI.AIAgentEngine+TurnServices
 ToolUp.AI.AIAgentEngine+TurnServicesModule.resolve(System.IServiceProvider) : ToolUp.AI.AIAgentEngine+TurnServices
@@ -891,11 +892,16 @@ ToolUp.AI.AnswerVerifier.extractTokens(System.String) : Microsoft.FSharp.Collect
 ToolUp.AI.AnswerVerifier.provenanceChainHead(Microsoft.FSharp.Collections.FSharpList`1[System.String]) : Microsoft.FSharp.Core.FSharpOption`1[System.String]
 ToolUp.AI.AnswerVerifier.registrations : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Metrics.MetricRegistration] { get }
 ToolUp.AI.AnswerVerifier.rejoinAnswerVerification(ToolUp.AI.AIAuditEvents+AnswerVerificationPayload) : Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.Unit, System.String]
+ToolUp.AI.AnswerVerifier.resolveReferences(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Compose.ICitableReferenceKind], System.String, System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String]) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.AI.AnswerVerifier+ScopedReference]]
 ToolUp.AI.AnswerVerifier.runVerificationStage(Microsoft.FSharp.Core.FSharpOption`1[ToolUp.AI.AnswerVerifier+AnswerGate], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Grounding.IMetricRegistry], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.VectorKnowledgeTypes+RetrievedSource], System.String, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Infra.Metrics.IMetricsSink], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.IEventStore], System.String, System.Guid, System.Guid, System.String, System.String, ToolUp.Platform.ILogger) : Microsoft.FSharp.Control.FSharpAsync`1[System.Tuple`2[System.String, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.AI.AnswerVerification]]]
+ToolUp.AI.AnswerVerifier.runVerificationStageForTurn(Microsoft.FSharp.Core.FSharpOption`1[ToolUp.AI.AnswerVerifier+AnswerGate], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Grounding.IMetricRegistry], ToolUp.AI.AnswerVerifier+AnswerTurn, System.String, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Infra.Metrics.IMetricsSink], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.IEventStore], ToolUp.AI.AnswerVerifier+AnswerAuditJoin, System.String, System.Guid, System.Guid, System.String, System.String, ToolUp.Platform.ILogger) : Microsoft.FSharp.Control.FSharpAsync`1[System.Tuple`2[System.String, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.AI.AnswerVerification]]]
 ToolUp.AI.AnswerVerifier.runVerificationStageWithJoin(Microsoft.FSharp.Core.FSharpOption`1[ToolUp.AI.AnswerVerifier+AnswerGate], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Grounding.IMetricRegistry], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.VectorKnowledgeTypes+RetrievedSource], System.String, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Infra.Metrics.IMetricsSink], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.IEventStore], ToolUp.AI.AnswerVerifier+AnswerAuditJoin, System.String, System.Guid, System.Guid, System.String, System.String, ToolUp.Platform.ILogger) : Microsoft.FSharp.Control.FSharpAsync`1[System.Tuple`2[System.String, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.AI.AnswerVerification]]]
 ToolUp.AI.AnswerVerifier.runVerificationStageWithScope(Microsoft.FSharp.Core.FSharpOption`1[ToolUp.AI.AnswerVerifier+AnswerGate], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Grounding.IMetricRegistry], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.AI.AnswerVerifier+ScopedFact], System.String, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Infra.Metrics.IMetricsSink], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.IEventStore], ToolUp.AI.AnswerVerifier+AnswerAuditJoin, System.String, System.Guid, System.Guid, System.String, System.String, ToolUp.Platform.ILogger) : Microsoft.FSharp.Control.FSharpAsync`1[System.Tuple`2[System.String, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.AI.AnswerVerification]]]
 ToolUp.AI.AnswerVerifier.scopedFacts(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.VectorKnowledgeTypes+RetrievedSource]) : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.AI.AnswerVerifier+ScopedFact]
+ToolUp.AI.AnswerVerifier.toolResultCounts(System.String) : Microsoft.FSharp.Collections.FSharpList`1[System.Int32]
 ToolUp.AI.AnswerVerifier.toolResultFacts(System.String) : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.AI.AnswerVerifier+ScopedFact]
+ToolUp.AI.AnswerVerifier.toolResultReferences(System.String) : Microsoft.FSharp.Collections.FSharpList`1[System.String]
+ToolUp.AI.AnswerVerifier.toolResultSubjects(System.String) : Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[System.String, System.String]]
 ToolUp.AI.AnswerVerifier+AnswerAuditJoin (class)
 ToolUp.AI.AnswerVerifier+AnswerAuditJoin..ctor(ToolUp.Platform.IAuditLog, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.IAnswerProvenanceAnchors])
 ToolUp.AI.AnswerVerifier+AnswerAuditJoin.Anchors : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.IAnswerProvenanceAnchors] { get }
@@ -926,15 +932,28 @@ ToolUp.AI.AnswerVerifier+AnswerProvenanceAnchors (class)
 ToolUp.AI.AnswerVerifier+AnswerProvenanceAnchors.compositionSeal(Microsoft.FSharp.Core.FSharpOption`1[System.String]) : ToolUp.Platform.IAnswerProvenanceAnchors
 ToolUp.AI.AnswerVerifier+AnswerProvenanceAnchors.fromBootVerification(ToolUp.Platform.Compose.BootVerificationResult, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Compose.SealedCompositionBinding]) : ToolUp.Platform.IAnswerProvenanceAnchors
 ToolUp.AI.AnswerVerifier+AnswerProvenanceAnchors.none : ToolUp.Platform.IAnswerProvenanceAnchors { get }
+ToolUp.AI.AnswerVerifier+AnswerTurn (class)
+ToolUp.AI.AnswerVerifier+AnswerTurn..ctor(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.AI.AnswerVerifier+ScopedFact], Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.String], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.AI.AnswerVerifier+ScopedReference], System.String, Microsoft.FSharp.Collections.FSharpList`1[System.Int32])
+ToolUp.AI.AnswerVerifier+AnswerTurn.Facts : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.AI.AnswerVerifier+ScopedFact] { get }
+ToolUp.AI.AnswerVerifier+AnswerTurn.Question : System.String { get }
+ToolUp.AI.AnswerVerifier+AnswerTurn.References : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.AI.AnswerVerifier+ScopedReference] { get }
+ToolUp.AI.AnswerVerifier+AnswerTurn.ResultCounts : Microsoft.FSharp.Collections.FSharpList`1[System.Int32] { get }
+ToolUp.AI.AnswerVerifier+AnswerTurn.Subjects : Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.String] { get }
+ToolUp.AI.AnswerVerifier+AnswerTurnModule (class)
+ToolUp.AI.AnswerVerifier+AnswerTurnModule.ofFacts(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.AI.AnswerVerifier+ScopedFact]) : ToolUp.AI.AnswerVerifier+AnswerTurn
 ToolUp.AI.AnswerVerifier+Canonical (class)
 ToolUp.AI.AnswerVerifier+Canonical.formatPrecision(Fuaran.Facts.DisplayFormat) : Microsoft.FSharp.Core.FSharpOption`1[System.Int32]
 ToolUp.AI.AnswerVerifier+Canonical.parse(System.String) : Microsoft.FSharp.Core.FSharpOption`1[System.Tuple`2[System.Decimal, System.Int32]]
 ToolUp.AI.AnswerVerifier+Canonical.round(System.Int32, System.Decimal) : System.Decimal
 ToolUp.AI.AnswerVerifier+Canonical.valuesMatch(System.Int32, System.Decimal, System.Decimal) : System.Boolean
+ToolUp.AI.AnswerVerifier+IAnswerTurnVerifier (interface)
+ToolUp.AI.AnswerVerifier+IAnswerTurnVerifier.VerifyTurn(System.String, ToolUp.AI.AnswerVerifier+AnswerTurn, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Grounding.IMetricRegistry], System.String) : ToolUp.AI.AnswerVerification
 ToolUp.AI.AnswerVerifier+IAnswerVerifier (interface)
 ToolUp.AI.AnswerVerifier+IAnswerVerifier.Verify(System.String, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.AI.AnswerVerifier+ScopedFact], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Grounding.IMetricRegistry], System.String) : ToolUp.AI.AnswerVerification
 ToolUp.AI.AnswerVerifier+NumericFidelity (class)
+ToolUp.AI.AnswerVerifier+NumericFidelity.comparisonTolerance(System.Int32) : System.Decimal
 ToolUp.AI.AnswerVerifier+NumericFidelity.verify(System.String, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.AI.AnswerVerifier+ScopedFact], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Grounding.IMetricRegistry], System.String) : ToolUp.AI.AnswerVerification
+ToolUp.AI.AnswerVerifier+NumericFidelity.verifyTurn(System.String, ToolUp.AI.AnswerVerifier+AnswerTurn, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Grounding.IMetricRegistry], System.String) : ToolUp.AI.AnswerVerification
 ToolUp.AI.AnswerVerifier+NumericFidelityVerifier (class)
 ToolUp.AI.AnswerVerifier+NumericFidelityVerifier..ctor()
 ToolUp.AI.AnswerVerifier+NumericToken (class)
@@ -948,6 +967,11 @@ ToolUp.AI.AnswerVerifier+ScopedFact.FactId : System.String { get }
 ToolUp.AI.AnswerVerifier+ScopedFact.Inputs : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
 ToolUp.AI.AnswerVerifier+ScopedFact.Metric : System.String { get }
 ToolUp.AI.AnswerVerifier+ScopedFact.Rendering : System.String { get }
+ToolUp.AI.AnswerVerifier+ScopedReference (class)
+ToolUp.AI.AnswerVerifier+ScopedReference..ctor(System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[System.Decimal])
+ToolUp.AI.AnswerVerifier+ScopedReference.Reference : System.String { get }
+ToolUp.AI.AnswerVerifier+ScopedReference.Renderings : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
+ToolUp.AI.AnswerVerifier+ScopedReference.Value : Microsoft.FSharp.Core.FSharpOption`1[System.Decimal] { get }
 ToolUp.AI.AnswerVerifier+UnverifiedNumberAudit (class)
 ToolUp.AI.AnswerVerifier+UnverifiedNumberAudit..ctor(System.Guid, System.Guid, System.String, System.String, System.String, System.Int32, System.String, System.String)
 ToolUp.AI.AnswerVerifier+UnverifiedNumberAudit.Canonical : System.String { get }

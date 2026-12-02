@@ -356,6 +356,35 @@ ToolUp.AI.AIUserConfigView.PlatformModelOverride : Microsoft.FSharp.Core.FSharpO
 ToolUp.AI.AIUserConfigView.PlatformProviderOverride : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
 ToolUp.AI.AIUserConfigViewModule (class)
 ToolUp.AI.AIUserConfigViewModule.empty : ToolUp.AI.AIUserConfigView { get }
+ToolUp.AI.AdmissionClass (class)
+ToolUp.AI.AdmissionClass.DerivedTotal : ToolUp.AI.AdmissionClass { get }
+ToolUp.AI.AdmissionClass.GroundedValue : ToolUp.AI.AdmissionClass { get }
+ToolUp.AI.AdmissionClass.InstructionEcho : ToolUp.AI.AdmissionClass { get }
+ToolUp.AI.AdmissionClass.IsCitableReference : System.Boolean { get }
+ToolUp.AI.AdmissionClass.IsDeclaredComparison : System.Boolean { get }
+ToolUp.AI.AdmissionClass.IsDerivedTotal : System.Boolean { get }
+ToolUp.AI.AdmissionClass.IsGroundedValue : System.Boolean { get }
+ToolUp.AI.AdmissionClass.IsInstructionEcho : System.Boolean { get }
+ToolUp.AI.AdmissionClass.IsNotAQuantity : System.Boolean { get }
+ToolUp.AI.AdmissionClass.IsStructuralCount : System.Boolean { get }
+ToolUp.AI.AdmissionClass.StructuralCount : ToolUp.AI.AdmissionClass { get }
+ToolUp.AI.AdmissionClass.Tag : System.Int32 { get }
+ToolUp.AI.AdmissionClass+CitableReference (class)
+ToolUp.AI.AdmissionClass+CitableReference.reference : System.String { get }
+ToolUp.AI.AdmissionClass+DeclaredComparison (class)
+ToolUp.AI.AdmissionClass+DeclaredComparison.comparison : ToolUp.AI.ComparisonKind { get }
+ToolUp.AI.AdmissionClass+NotAQuantity (class)
+ToolUp.AI.AdmissionClass+NotAQuantity.form : ToolUp.AI.NonQuantityForm { get }
+ToolUp.AI.AdmissionClass+Tags (class)
+ToolUp.AI.AdmissionClass+Tags.CitableReference : System.Int32 (literal)
+ToolUp.AI.AdmissionClass+Tags.DeclaredComparison : System.Int32 (literal)
+ToolUp.AI.AdmissionClass+Tags.DerivedTotal : System.Int32 (literal)
+ToolUp.AI.AdmissionClass+Tags.GroundedValue : System.Int32 (literal)
+ToolUp.AI.AdmissionClass+Tags.InstructionEcho : System.Int32 (literal)
+ToolUp.AI.AdmissionClass+Tags.NotAQuantity : System.Int32 (literal)
+ToolUp.AI.AdmissionClass+Tags.StructuralCount : System.Int32 (literal)
+ToolUp.AI.AdmissionClassModule (class)
+ToolUp.AI.AdmissionClassModule.label(ToolUp.AI.AdmissionClass) : System.String
 ToolUp.AI.AllowDecision (class)
 ToolUp.AI.AllowDecision.AllowForConversation : ToolUp.AI.AllowDecision { get }
 ToolUp.AI.AllowDecision.AllowOnce : ToolUp.AI.AllowDecision { get }
@@ -455,6 +484,21 @@ ToolUp.AI.ClientToolResultRequest..ctor(System.Guid, System.Guid, System.String)
 ToolUp.AI.ClientToolResultRequest.ResultJson : System.String { get }
 ToolUp.AI.ClientToolResultRequest.TaskId : System.Guid { get }
 ToolUp.AI.ClientToolResultRequest.ToolCallId : System.Guid { get }
+ToolUp.AI.ComparisonKind (class)
+ToolUp.AI.ComparisonKind.Difference : ToolUp.AI.ComparisonKind { get }
+ToolUp.AI.ComparisonKind.IsDifference : System.Boolean { get }
+ToolUp.AI.ComparisonKind.IsPercentageChange : System.Boolean { get }
+ToolUp.AI.ComparisonKind.IsRatio : System.Boolean { get }
+ToolUp.AI.ComparisonKind.IsShare : System.Boolean { get }
+ToolUp.AI.ComparisonKind.PercentageChange : ToolUp.AI.ComparisonKind { get }
+ToolUp.AI.ComparisonKind.Ratio : ToolUp.AI.ComparisonKind { get }
+ToolUp.AI.ComparisonKind.Share : ToolUp.AI.ComparisonKind { get }
+ToolUp.AI.ComparisonKind.Tag : System.Int32 { get }
+ToolUp.AI.ComparisonKind+Tags (class)
+ToolUp.AI.ComparisonKind+Tags.Difference : System.Int32 (literal)
+ToolUp.AI.ComparisonKind+Tags.PercentageChange : System.Int32 (literal)
+ToolUp.AI.ComparisonKind+Tags.Ratio : System.Int32 (literal)
+ToolUp.AI.ComparisonKind+Tags.Share : System.Int32 (literal)
 ToolUp.AI.Conversation (class)
 ToolUp.AI.Conversation..ctor(System.Guid, Microsoft.FSharp.Core.FSharpOption`1[System.String], System.DateTime, System.DateTime, System.Int32, Microsoft.FSharp.Core.FSharpOption`1[System.String])
 ToolUp.AI.Conversation.CreatedAt : System.DateTime { get }
@@ -728,6 +772,30 @@ ToolUp.AI.NarrativeWordingProposal.ProposedAt : System.DateTime { get }
 ToolUp.AI.NarrativeWordingProposal.Sentence : System.String { get }
 ToolUp.AI.NarrativeWordingProposal.State : ToolUp.AI.NarrativeProposalState { get }
 ToolUp.AI.NarrativeWordingProposal.WordingVersion : System.Int32 { get }
+ToolUp.AI.NonQuantityForm (class)
+ToolUp.AI.NonQuantityForm.CalendarDate : ToolUp.AI.NonQuantityForm { get }
+ToolUp.AI.NonQuantityForm.IsCalendarDate : System.Boolean { get }
+ToolUp.AI.NonQuantityForm.IsListMarker : System.Boolean { get }
+ToolUp.AI.NonQuantityForm.IsOrdinal : System.Boolean { get }
+ToolUp.AI.NonQuantityForm.IsPeriodLabel : System.Boolean { get }
+ToolUp.AI.NonQuantityForm.IsSectionNumber : System.Boolean { get }
+ToolUp.AI.NonQuantityForm.IsTimeOfDay : System.Boolean { get }
+ToolUp.AI.NonQuantityForm.IsYearReference : System.Boolean { get }
+ToolUp.AI.NonQuantityForm.ListMarker : ToolUp.AI.NonQuantityForm { get }
+ToolUp.AI.NonQuantityForm.Ordinal : ToolUp.AI.NonQuantityForm { get }
+ToolUp.AI.NonQuantityForm.PeriodLabel : ToolUp.AI.NonQuantityForm { get }
+ToolUp.AI.NonQuantityForm.SectionNumber : ToolUp.AI.NonQuantityForm { get }
+ToolUp.AI.NonQuantityForm.Tag : System.Int32 { get }
+ToolUp.AI.NonQuantityForm.TimeOfDay : ToolUp.AI.NonQuantityForm { get }
+ToolUp.AI.NonQuantityForm.YearReference : ToolUp.AI.NonQuantityForm { get }
+ToolUp.AI.NonQuantityForm+Tags (class)
+ToolUp.AI.NonQuantityForm+Tags.CalendarDate : System.Int32 (literal)
+ToolUp.AI.NonQuantityForm+Tags.ListMarker : System.Int32 (literal)
+ToolUp.AI.NonQuantityForm+Tags.Ordinal : System.Int32 (literal)
+ToolUp.AI.NonQuantityForm+Tags.PeriodLabel : System.Int32 (literal)
+ToolUp.AI.NonQuantityForm+Tags.SectionNumber : System.Int32 (literal)
+ToolUp.AI.NonQuantityForm+Tags.TimeOfDay : System.Int32 (literal)
+ToolUp.AI.NonQuantityForm+Tags.YearReference : System.Int32 (literal)
 ToolUp.AI.NumericVerdict (class)
 ToolUp.AI.NumericVerdict.IsNoFactsInScope : System.Boolean { get }
 ToolUp.AI.NumericVerdict.IsNumberUnmatched : System.Boolean { get }
@@ -1027,7 +1095,8 @@ ToolUp.AI.ToolResult.Content : System.String { get }
 ToolUp.AI.ToolResult.ToolCallId : System.String { get }
 ToolUp.AI.ToolResult.ToolName : System.String { get }
 ToolUp.AI.VerifiedNumber (class)
-ToolUp.AI.VerifiedNumber..ctor(System.String, Microsoft.FSharp.Core.FSharpOption`1[System.String], ToolUp.AI.NumericVerdict, Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Collections.FSharpList`1[System.String]])
+ToolUp.AI.VerifiedNumber..ctor(System.String, Microsoft.FSharp.Core.FSharpOption`1[System.String], ToolUp.AI.NumericVerdict, Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Collections.FSharpList`1[System.String]], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.AI.AdmissionClass])
+ToolUp.AI.VerifiedNumber.AdmittedBy : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.AI.AdmissionClass] { get }
 ToolUp.AI.VerifiedNumber.Canonical : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
 ToolUp.AI.VerifiedNumber.DerivedFrom : Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Collections.FSharpList`1[System.String]] { get }
 ToolUp.AI.VerifiedNumber.MatchedFactId : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }

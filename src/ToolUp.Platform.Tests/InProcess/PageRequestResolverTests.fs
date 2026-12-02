@@ -820,8 +820,238 @@ let private offsetTests =
         }
     ]
 
+// ── A period that follows the reader's delivery ──────────────────
+
+/// The trend's three days, ending on whichever delivery the reader chose.
+let private followingRequest: PresentationRequest = {
+    trendRequest with
+        Period = PresentationPeriod.EndingAtDelivery 3
+}
+
+/// The third seeded day: the delivery the reader chose.
+let private chosen = day1.AddDays 2.0
+
+let private canonicalOf (r: Result<PageResolution, PageRefusal>) : string =
+    r |> okOf "the resolution" |> PageResolution.toJson
+
+let private relativeTests =
+    testList "a period that follows the reader's delivery" [
+        test "it resolves at the chosen delivery to the bytes the fixed period ending there resolves to" {
+            let w = world ()
+            let resolver = freshResolver w "u"
+
+            let relative =
+                (PageRequestResolver.atDelivery chosen resolver).ResolvePresentation followingRequest
+                |> run
+                |> canonicalOf
+
+            let fixedThere =
+                (freshResolver w "u").ResolvePresentation trendRequest |> run |> canonicalOf
+
+            Expect.equal relative fixedThere "the chosen delivery and the request's own range"
+
+            let earlier =
+                (PageRequestResolver.atDelivery (day1.AddDays 1.0) (freshResolver w "u")).ResolvePresentation
+                    followingRequest
+                |> run
+                |> okOf "a day earlier"
+
+            Expect.equal earlier.Rows 2 "a delivery a day earlier draws the two days it ends"
+
+            let storedEnding =
+                (PageRequestResolver.atDelivery (day1.AddDays 1.0) (freshResolver w "u")).ResolvePresentation
+                    trendRequest
+                |> run
+                |> canonicalOf
+
+            Expect.equal storedEnding fixedThere "a stored Ending resolves to its own day, whatever was chosen"
+        }
+
+        test "with no delivery chosen it is refused by cause, through every entry point" {
+            let w = world ()
+            let resolver = freshResolver w "u"
+
+            match resolver.ResolvePresentation followingRequest |> run with
+            | Error PageRefusal.NoDelivery ->
+                Expect.equal (PageRefusal.cause PageRefusal.NoDelivery) "no-delivery" "the cause a page branches on"
+            | other -> failtestf "expected no-delivery, got %A" other
+
+            match resolver.Resolve(PageRequest.Presentation(followingRequest, [])) |> run with
+            | Error PageRefusal.NoDelivery -> ()
+            | other -> failtestf "expected no-delivery, got %A" other
+
+            let payload = PresentationRequest.toJson followingRequest
+
+            match resolver.ByKind PageRequest.PresentationKind payload |> run with
+            | Error PageRefusal.NoDelivery -> ()
+            | other -> failtestf "expected no-delivery over canonical JSON, got %A" other
+
+            let atChosen = PageRequestResolver.atDelivery chosen resolver
+
+            Expect.equal
+                (atChosen.ByKind PageRequest.PresentationKind payload |> run)
+                (atChosen.ResolvePresentation followingRequest
+                 |> run
+                 |> Result.map PageResolution.toJson)
+                "anchored, the canonical-JSON entry point answers the typed one's bytes"
+        }
+
+        test "the cache key carries the anchor: one delivery hits, a moved delivery misses" {
+            let w = world ()
+            let cache = PageResolutionCache None
+            let resolver = resolverIn cache w "u"
+
+            let twoDays: PresentationRequest = {
+                trendRequest with
+                    Period = PresentationPeriod.EndingAtDelivery 2
+            }
+
+            let at (delivery: DateTime) =
+                (PageRequestResolver.atDelivery delivery resolver).ResolvePresentation twoDays
+                |> run
+                |> okOf "the trend"
+
+            Expect.equal (PageResolution.withheldCount (at chosen)) 0 "nothing withheld at first"
+            w.Gate.Deny [ revenueFactId w "s2" 1 ]
+            Expect.equal (PageResolution.withheldCount (at chosen)) 0 "the same delivery hits"
+
+            Expect.equal
+                (PageResolution.withheldCount (at (day1.AddDays 1.0)))
+                1
+                "a moved delivery misses, and is read under the gate as it stands"
+
+            let keyAt (delivery: DateTime) =
+                PageRequestResolver.requestHash (
+                    PageRequest.atDelivery delivery (PageRequest.Presentation(twoDays, []))
+                )
+
+            Expect.notEqual (keyAt chosen) (keyAt (day1.AddDays 1.0)) "one key per anchored day"
+        }
+
+        test "the route and the server-rendered path answer the same bytes at one delivery" {
+            let ctx, services = composedContext true
+
+            let set =
+                Map.ofList [
+                    "following", PageRequest.Presentation(followingRequest, [])
+                    "fixed", PageRequest.Presentation(trendRequest, [])
+                ]
+
+            let status, body =
+                match PageRequestSet.toJsonAt (Some chosen) set with
+                | Ok json -> post ctx json
+                | Error e -> failtest (PageRequestError.describe e)
+
+            Expect.equal status 200 "answered"
+            let resolutions = readJson body |> memberOf "resolutions"
+
+            let served (key: string) =
+                resolutions
+                |> memberOf key
+                |> memberOf "resolved"
+                |> Canonical.write Rendering.CrossHost
+
+            // The server-rendered path: the caller's registered resolver at
+            // the same delivery, in a cache of its own so nothing is a hit on
+            // the route's resolution.
+            let ssr =
+                match FactBrowseHandler.factBrowseDeps ctx with
+                | None -> failtest "the fact browse is composed"
+                | Some deps ->
+                    let scope = ScopeResolution.forRequest ctx
+                    let session = run ((PageResolutionCache None).Session(scope, "u"))
+
+                    PageRequestResolver.create session (fun () -> async.Return "gate") deps scope "u"
+                    |> PageRequestResolver.atDelivery chosen
+
+            let expected =
+                ssr.Resolve(PageRequest.Presentation(followingRequest, []))
+                |> run
+                |> canonicalOf
+
+            Expect.equal (served "following") expected "the same bytes on both paths"
+            Expect.equal (served "following") (served "fixed") "and the fixed period's bytes"
+
+            let registered =
+                match services.GetRequiredService<PageRequestResolvers>().ForRequest ctx |> run with
+                | Ok r -> PageRequestResolver.atDelivery chosen r
+                | Error e -> failtest (PageRefusal.describe e)
+
+            Expect.equal
+                (registered.ResolvePresentation followingRequest |> run |> canonicalOf)
+                expected
+                "and through the registered resolvers"
+
+            let ctx, _ = composedContext true
+
+            let status, body =
+                match PageRequestSet.toJson set with
+                | Ok json -> post ctx json
+                | Error e -> failtest (PageRequestError.describe e)
+
+            Expect.equal status 200 "a set with no delivery is answered per key"
+            let resolutions = readJson body |> memberOf "resolutions"
+
+            Expect.equal
+                (resolutions |> memberOf "following" |> memberOf "refused" |> memberOf "cause")
+                (JStr "no-delivery")
+                "the request that follows the reader is refused by cause"
+
+            resolutions |> memberOf "fixed" |> memberOf "resolved" |> ignore
+        }
+
+        test "a set carries the delivery in its canonical form, and a set with none is written as it was" {
+            let set = Map.ofList [ "fixed", PageRequest.Presentation(trendRequest, []) ]
+
+            let plain =
+                match PageRequestSet.toJson set with
+                | Ok t -> t
+                | Error e -> failtest (PageRequestError.describe e)
+
+            Expect.equal (PageRequestSet.toJsonAt None set) (Ok plain) "no delivery: the same bytes"
+            Expect.isFalse (plain.Contains "delivery") "and no delivery member"
+
+            let at =
+                match PageRequestSet.toJsonAt (Some chosen) set with
+                | Ok t -> t
+                | Error e -> failtest (PageRequestError.describe e)
+
+            Expect.stringStarts at """{"delivery":"2026-10-03","requests":{""" "the delivery, sorted first"
+
+            match PageRequestSet.ofJsonAt at with
+            | Ok(Some d, requests) ->
+                Expect.equal d chosen "the delivery read back"
+                Expect.equal (Map.toList requests |> List.map fst) [ "fixed" ] "the requests read back"
+            | other -> failtestf "expected the delivery and the set, got %A" other
+
+            match PageRequestSet.ofJsonAt """{"delivery":"3 October","requests":{}}""" with
+            | Error(PageRequestError.InvalidField("delivery", _)) -> ()
+            | other -> failtestf "a delivery that is not a day is refused by name, got %A" other
+        }
+
+        test "render_chart draws it at the delivery the tool names, and refuses it with none named" {
+            let w = world ()
+            let relativeArgs = PresentationRequest.toJson followingRequest
+
+            let named =
+                relativeArgs.Substring(0, relativeArgs.Length - 1)
+                + sprintf ",\"%s\":\"2026-10-03\"}" RenderTools.DeliveryArgument
+
+            let drawn = answer RenderTool.Chart w named
+            let fixedThere = answer RenderTool.Chart w (PresentationRequest.toJson trendRequest)
+
+            Expect.equal (blockOf drawn) (blockOf fixedThere) "the block the fixed period ending there draws"
+            Expect.equal drawn.Text fixedThere.Text "and the same summary"
+
+            let refused = answer RenderTool.Chart w relativeArgs
+            Expect.isEmpty refused.Parts "nothing is drawn at a guessed delivery"
+            Expect.stringContains refused.Text "'delivery'" "the missing argument is named"
+        }
+    ]
+
 let tests =
     testList "page request resolvers — the data a stored page renders, under the reader's gate" [
+        relativeTests
         offsetTests
         codecTests
         withheldTests

@@ -809,19 +809,14 @@ module LayoutTools =
     let private pageParameters = [
         ToolSchema.parameter "module" "The module that declares the page." true ToolSchema.text
         ToolSchema.parameter "page" "The page's name within its module." true ToolSchema.text
+        ToolSchema.parameter
+            RenderTools.DeliveryArgument
+            "The delivery the reader chose, yyyy-MM-dd: a request whose period follows the reader's delivery is resolved at it, for the check and the preview. Without it such a request resolves to nothing."
+            false
+            ToolSchema.text
     ]
 
-    let private periodSchema =
-        ToolSchema.objectOf [
-            ToolSchema.field
-                "day"
-                "The last day covered, yyyy-MM-dd. Give day (with rangeDays), or from and to."
-                false
-                ToolSchema.text
-            ToolSchema.field "rangeDays" "The days ending on day, inclusive. Defaults to 1." false ToolSchema.integer
-            ToolSchema.field "from" "The first day covered, yyyy-MM-dd (inclusive)." false ToolSchema.text
-            ToolSchema.field "to" "The day after the last day covered, yyyy-MM-dd (exclusive)." false ToolSchema.text
-        ]
+    let private periodSchema = RenderTools.periodSchema
 
     let private requestSchema (offsets: int list) =
         ToolSchema.objectOf [
@@ -1232,6 +1227,17 @@ module LayoutTools =
             PresentationRequest.validate r'
             |> Result.map (fun r -> PageRequest.Presentation(r, deps))
             |> Result.mapError (fun e -> LayoutRefusal.Arguments(PresentationRequestError.describe e))
+        | PageRequest.Pipeline _ when
+            period
+            |> Option.exists (function
+                | PresentationPeriod.EndingAtDelivery _ -> true
+                | PresentationPeriod.Ending _
+                | PresentationPeriod.Between _ -> false)
+            ->
+            Error(
+                LayoutRefusal.Arguments
+                    "a pipeline request reads fixed instants, so its period cannot follow the reader's delivery; give it a 'day' or 'from' and 'to'"
+            )
         | PageRequest.Pipeline(r, deps) ->
             let from, until =
                 match period with
@@ -2627,10 +2633,35 @@ module LayoutTools =
     /// The executor over explicit dependencies — the testable core `answer`
     /// adapts `HttpContext` onto.
     let answerWith (tool: LayoutTool) (caller: LayoutCaller) (argsJson: string) : Async<ToolHelpers.ToolAnswer> = async {
-        match argsOf tool argsJson with
+        let delivery (args: Args) : Result<DateTime option, LayoutRefusal> =
+            match text RenderTools.DeliveryArgument args with
+            | Error e -> Error e
+            | Ok None -> Ok None
+            | Ok(Some text) ->
+                match PresentationDay.tryParse text with
+                | Some day -> Ok(Some day)
+                | None ->
+                    Error(
+                        LayoutRefusal.Arguments(
+                            sprintf "the '%s' '%s' is not a day written yyyy-MM-dd" RenderTools.DeliveryArgument text
+                        )
+                    )
+
+        match
+            argsOf tool argsJson
+            |> Result.bind (fun args -> delivery args |> Result.map (fun d -> args, d))
+        with
         | Error e -> return refusal tool e
-        | Ok args when tool = LayoutTool.Save -> return! save caller args
-        | Ok args ->
+        | Ok(args, _) when tool = LayoutTool.Save -> return! save caller args
+        | Ok(args, delivery) ->
+            let caller =
+                match delivery with
+                | Some day -> {
+                    caller with
+                        Resolver = PageRequestResolver.atDelivery day caller.Resolver
+                  }
+                | None -> caller
+
             match pageOf args with
             | Error e -> return refusal tool e
             | Ok page ->
