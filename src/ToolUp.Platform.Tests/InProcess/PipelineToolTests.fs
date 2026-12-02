@@ -314,6 +314,7 @@ let private refusalTests =
                     {
                         Metric = "revenue"
                         DisplayFormat = ""
+                        RollUp = ""
                     }
                 ]
                 Table = table

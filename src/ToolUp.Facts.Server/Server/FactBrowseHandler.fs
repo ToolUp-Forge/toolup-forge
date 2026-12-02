@@ -18,11 +18,11 @@ open ToolUp.Platform.Config
 open ToolUp.Platform.Scope
 open ToolUp.Platform.Compose
 
-// ─── FactBrowseHandler (Phase 895) ───────────────────────────────────
+// ─── FactBrowseHandler ───────────────────────────────────────────────
 //
 // The server side of `IFactBrowseApi`: the tables a scope holds, their
 // run history, one run's largest movers, paged drill-down rows, one
-// fact's provenance and (Phase 1113) one metric's series over a period
+// fact's provenance and one metric's series over a period
 // range — every one a bounded answer, and every served fact judged at the
 // `FactBrowse` egress door.
 //
@@ -45,11 +45,11 @@ open ToolUp.Platform.Compose
 // page; the page reports a count grouped by policy, never a value, a
 // subject or an id.
 //
-// **Judged over what was read (Phase 1125).** Each read hands the gate,
+// **Judged over what was read.** Each read hands the gate,
 // in its held form, the facts it has just taken from the store in this
 // scope and this request, so a served fact is downloaded once — never
 // again at the gate. The verdicts and audit are the id form's. The series
-// read goes further (Phase 1126): it answers from the metric surface's rows
+// read goes further: it answers from the metric surface's rows
 // and hands the gate those rows, so a chart downloads no fact at all.
 //
 // **Per run, never per fact.** `withFactBrowse` also decorates the
@@ -63,7 +63,7 @@ open ToolUp.Platform.Compose
 // scope is the shard key, and no timing primitive beyond the injected
 // clock the freshness derivations read.
 
-/// Phase 1126 — one head of a series read, from whichever form the store
+/// One head of a series read, from whichever form the store
 /// returned it in: a fact (`Fact`), or a surface row with the head the gate
 /// judges it by (`Row`). The point mapping reads only these fields, so a
 /// point is the same whichever form it came from.
@@ -148,7 +148,7 @@ module FactBrowseHandler =
         /// The fact store — the population read and point reads.
         Store: IFactStore
         /// The disclosure gate every served fact passes, at `FactBrowse`, in
-        /// its held form (Phase 1125): each read hands the gate the facts it
+        /// its held form: each read hands the gate the facts it
         /// has just read from `Store`, so a fact is downloaded once, not
         /// again at the gate. `FactDisclosureGate.held` gives the held form
         /// of any `IFactDisclosureGate`.
@@ -340,6 +340,18 @@ module FactBrowseHandler =
         |> Option.map (fun d -> DisplayFormatText.ofFormat d.DisplayFormat)
         |> Option.defaultValue ""
 
+    /// The roll-up the registry declares for `metric`, as the browse wire
+    /// spells it (`FactRollUp`).
+    let private rollUpOf (deps: FactBrowseDeps) (metric: string) : string =
+        match
+            deps.Registry
+            |> Option.bind (fun r -> r.TryGetMetric metric)
+            |> Option.bind _.RollUp
+        with
+        | Some(RollUp.Additive _) -> FactRollUp.Additive
+        | Some RollUp.NonAdditive -> FactRollUp.NonAdditive
+        | None -> FactRollUp.Undeclared
+
     /// The rendering of a value of `metric`, as the registry declares it.
     let private renderOf (deps: FactBrowseDeps) (metric: string) : FactValue -> string =
         FactRendering.renderFor (deps.Registry |> Option.bind (fun r -> r.TryGetMetric metric))
@@ -373,7 +385,7 @@ module FactBrowseHandler =
                         |> Option.defaultValue (FactNotDisclosable "unknown-fact")
         }
 
-    /// Phase 1126 — the row form of `judge`: one gate call over the rows a
+    /// The row form of `judge`: one gate call over the rows a
     /// series read has just taken from the store's surface, in this scope
     /// and this request. An id the gate returned nothing for is denied.
     let private judgeRows
@@ -1048,7 +1060,7 @@ module FactBrowseHandler =
                     }
         }
 
-    /// Phase 1126 — the row form, when the store can project heads as its
+    /// The row form, when the store can project heads as its
     /// surface rows and the gate can judge rows.
     let private rowForm (deps: FactBrowseDeps) : (IFactSeriesRowRead * IHeldFactRowDisclosureGate) option =
         match deps.Store, deps.Gate with
@@ -1114,7 +1126,7 @@ module FactBrowseHandler =
                         factVerdict factId
         }
 
-    /// Phase 1113 — one metric's series over a subject branch across a
+    /// One metric's series over a subject branch across a
     /// period range, as numbers. See the `FactBrowseApi` header for the
     /// contract; what the handler decides is recorded here:
     ///
@@ -1127,12 +1139,12 @@ module FactBrowseHandler =
     ///   revision; a period a later slice-scoped run left alone keeps the
     ///   head the earlier run wrote. A superseded fact is never served as
     ///   a point — it is on the head's chain through `GetFact`.
-    /// - **What the read costs is the store's** (Phase 1122, 1123). The
+    /// - **What the read costs is the store's.** The
     ///   hierarchy, prefix and level travel to the store as the query's
     ///   `SubjectBranch`, so on the blob store a metric-only head query
     ///   rides the metric surface and downloads the branch's heads in the
     ///   range — not the scope, and not the metric's other branches.
-    /// - **A chart is one download** (Phase 1126). When the store can return
+    /// - **A chart is one download.** When the store can return
     ///   the heads as its surface rows (`IFactSeriesRowRead`) and the gate
     ///   can judge rows (`IHeldFactRowDisclosureGate`), the points are built
     ///   from the rows and judged as rows: one snapshot download, no fact.
@@ -1152,7 +1164,7 @@ module FactBrowseHandler =
     ///   cannot both be heads of one lineage), the later `AsOf` is the
     ///   point. Stated so the rule is a rule and not an accident of order;
     ///   for the same reason two points sharing a subject and a start are
-    ///   ordered by their end (Phase 1127), as the view slice orders rows.
+    ///   ordered by their end, as the view slice orders rows.
     /// - **The cap is checked before the gate**, so a refusal reveals only
     ///   a count — existence-level, like every count this surface serves.
     let private tableSeries
@@ -1236,6 +1248,7 @@ module FactBrowseHandler =
                                 PeriodFrom = request.PeriodFrom
                                 PeriodTo = request.PeriodTo
                                 DisplayFormat = format
+                                RollUp = rollUpOf deps request.Metric
                                 Points = points |> List.map pointOf
                                 MaxPoints = cap
                                 WithheldCount = List.length withheld
@@ -1244,7 +1257,7 @@ module FactBrowseHandler =
                             }
         }
 
-    /// Phase 1127 — one view slice. See the `FactBrowseApi` header for the
+    /// One view slice. See the `FactBrowseApi` header for the
     /// contract; what the handler decides is recorded here:
     ///
     /// - **The read is the series read, once per metric.** Each metric's
@@ -1390,6 +1403,7 @@ module FactBrowseHandler =
                                         |> List.map (fun m -> {
                                             Metric = m
                                             DisplayFormat = displayFormatOf deps m
+                                            RollUp = rollUpOf deps m
                                         })
                                     Table = encoded
                                     RunStamp = listingRow.RunStamp
@@ -1476,7 +1490,7 @@ module FactBrowseHandler =
                 Tables = serviceOf<IFactTableRegistry> ctx |> Option.defaultValue FactTableRegistry.empty
                 Writer = serviceOf<IFactTableWriter> ctx
                 Store = store
-                // Phase 1125 — the composed held form (`FactsCompose`
+                // The composed held form (`FactsCompose`
                 // registers it over the composed gate); a deployment that
                 // registered only a gate gets that gate's held form.
                 Gate =
@@ -1515,8 +1529,8 @@ module FactBrowseHandler =
     /// Decorate a table writer so each successful `Commit` publishes ONE
     /// `CustomNotification` keyed `FactBrowseLinks.RunCommittedNotificationKey`
     /// to the run's scope. Every other member passes straight through — a
-    /// run's provenance and options among them, untouched (Phases 938 and
-    /// 994), and the orphan sweep (Phase 977). A publish failure
+    /// run's provenance and options among them, untouched, and the orphan
+    /// sweep. A publish failure
     /// never fails the commit: the run is already durable, and the notice is
     /// a refresh hint, not a record.
     let notifyingWriter (channel: INotificationChannel) (inner: IFactTableWriter) : IFactTableWriter =
@@ -1552,7 +1566,7 @@ module FactBrowseHandler =
             member _.Abandon(scope, runId, reason) = inner.Abandon(scope, runId, reason)
             member _.Runs(scope, tableId) = inner.Runs(scope, tableId)
             member _.Status(scope, tableId) = inner.Status(scope, tableId)
-          // Phase 977 — the orphan sweep passes through, so the decorated
+          // The orphan sweep passes through, so the decorated
           // writer still reclaims its ended runs' leftovers.
           interface IFactTableOrphanSweep with
               member _.SweepOrphans(scope) = FactTableOrphanSweep.sweep inner scope

@@ -49,6 +49,14 @@ let private registeredTests =
         MetricRegistryTests.tests
         IFactTableWriterContract.tests "DefaultFactTableWriter" IFactTableWriterContract.defaultWriterFactory
         IFactTableWriterContract.defaultWriterObligationTests
+        IFactTableWriterContract.latestRunReadTests
+            "DefaultFactTableWriter"
+            "_fact-tables/"
+            IFactTableWriterContract.defaultWriterOn
+        IFactTableWriterContract.latestRunReadTests
+            "DelegateTableWriter"
+            "_delegate-tables/"
+            IFactTableWriterContract.delegateWriterOn
         IFactTableWriterContract.preflightTests
         IFactTableWriterContract.tests
             "notifying decorator over DefaultFactTableWriter"

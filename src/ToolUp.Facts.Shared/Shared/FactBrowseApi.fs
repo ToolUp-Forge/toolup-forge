@@ -6,7 +6,7 @@ namespace ToolUp.Facts
 open System
 open ToolUp.Platform
 
-// ─── IFactBrowseApi (Phase 895) ──────────────────────────────────────
+// ─── IFactBrowseApi ──────────────────────────────────────────────────
 //
 // The client-callable read surface over declared fact tables. A person
 // sees what was PUBLISHED — tables and the runs that refreshed them —
@@ -77,7 +77,7 @@ type FactTableListing = {
     LatestRunOutcome: string option
     /// Why the latest run failed or was discarded, when it was.
     LatestRunReason: string option
-    /// Phase 1127 — the current run's stamp (`<tableId>@<sequence>:<digest
+    /// The current run's stamp (`<tableId>@<sequence>:<digest
     /// prefix>`), the token a view slice records as the latest run folded
     /// into it. A slice whose stamp differs from the listing's is stale.
     /// `None` until the table has committed a run.
@@ -409,7 +409,7 @@ type FactDetailView = {
     ChainWithheldCount: int
 }
 
-// ─── The series read (Phase 1113) ────────────────────────────────────
+// ─── The series read ─────────────────────────────────────────────────
 //
 // A chart needs a shape the ranked drill-down does not serve: one
 // metric's value for each subject in a branch at each period across a
@@ -565,6 +565,11 @@ type FactSeries = {
     /// The metric's display format, so a client can render a derived
     /// figure the way the facts are rendered. `""` renders verbatim.
     DisplayFormat: string
+    /// The metric's declared roll-up, one of `FactRollUp`'s kinds, so a
+    /// client totals the points only where the registry says they add up.
+    /// `""` (`FactRollUp.Undeclared`) for a metric with no declaration and
+    /// for a view-sourced series, whose drawn column is the view's figure.
+    RollUp: string
     /// The points, ordered by subject path then period start. A withheld
     /// point keeps its place.
     Points: FactSeriesPoint list
@@ -580,7 +585,7 @@ type FactSeries = {
     View: FactSeriesViewIdentity option
 }
 
-// ─── The view slice (Phase 1127) ─────────────────────────────────────
+// ─── The view slice ──────────────────────────────────────────────────
 //
 // A view reads ONCE and refines locally. Facts change when a run lands,
 // not while a person explores, so a view asks for one bounded slice of a
@@ -630,6 +635,9 @@ type FactSliceMetric = {
     /// The metric's display format, so a client renders a derived figure
     /// the way the facts are rendered. `""` renders verbatim.
     DisplayFormat: string
+    /// The metric's declared roll-up, one of `FactRollUp`'s kinds, so a
+    /// client totals the column only where the registry says it adds up.
+    RollUp: string
 }
 
 /// One slice: the table's heads in the requested range as one columnar
@@ -692,7 +700,7 @@ type FactTableRunNotice = {
     Removed: int
 }
 
-/// The fact browse read surface (Phase 895). Read-only by construction:
+/// The fact browse read surface. Read-only by construction:
 /// no method writes, and none returns a population — every list is a
 /// page under `FactBrowseApi.MaxPageSize`, or the declared tables.
 ///
@@ -726,11 +734,11 @@ type IFactBrowseApi = {
     [<RequiresClaim "scope">]
     GetFact: string -> Async<Result<FactDetailView, string>>
     /// One metric's series over a subject branch across a period range
-    /// (Phase 1113) — numbers, for a chart drawn elsewhere. Refused, naming
+    /// — numbers, for a chart drawn elsewhere. Refused, naming
     /// the cap, when the series would exceed `FactBrowseApi.MaxSeriesPoints`.
     [<RequiresClaim "scope">]
     QuerySeries: FactSeriesQuery -> Async<Result<FactSeries, string>>
-    /// One view slice (Phase 1127) — a table's heads over a period range
+    /// One view slice — a table's heads over a period range
     /// and subject branch as one columnar table, gated before it is
     /// encoded, which a client refines locally (`FactBrowseSlice`). Refused,
     /// naming the cap, when it would exceed `FactBrowseApi.MaxSliceCells`.
@@ -759,7 +767,7 @@ module FactBrowseApi =
     /// A requested page index clamped to be non-negative.
     let clampPage (requested: int) : int = max 0 requested
 
-    /// Phase 1113 — the most points one series response carries. Part of
+    /// The most points one series response carries. Part of
     /// the contract: a series that would exceed it is refused by name, and
     /// every series reports the cap in force. Sized for a chart, not an
     /// export — a fortnight by day across a hundred subjects is 1,400
@@ -789,10 +797,10 @@ module FactBrowseApi =
             cap
             MaxSeriesPoints
 
-    /// Phase 1127 — the most cells (one head per subject, period and
+    /// The most cells (one head per subject, period and
     /// metric, withheld included) one slice carries. Part of the contract: a
     /// slice that would exceed it is refused by name before the gate, and
-    /// every slice reports it. Sized by measurement (the Phase 1127 probe):
+    /// every slice reports it. Sized by measurement:
     /// at the cap a single-metric slice encodes to about six megabytes and
     /// decodes and prepares in about 0.3 s on .NET and about 1 s under Fable
     /// (Node), with a page over it about 0.25 s there; a year by day
@@ -860,6 +868,28 @@ module FactBrowseApi =
     let BulkExtractionNote =
         "Browsing shows one page at a time. To take a whole table out of the deployment, export it through the reporting path, where the same disclosure gate applies."
 
+/// The roll-up kinds a series or slice metric carries: what the metric's
+/// registry declaration says of a parent's value against its children's,
+/// spelled as the fact definition wire spells it. A kind that may grow
+/// travels as a string, so an unfamiliar one reads as not additive.
+module FactRollUp =
+
+    /// A parent's value is the sum of its children's: a client may total it.
+    [<Literal>]
+    let Additive = "additive"
+
+    /// A parent is not the sum of its children (a ratio, an average, a
+    /// share): a client must not total it.
+    [<Literal>]
+    let NonAdditive = "nonAdditive"
+
+    /// The registry declares no roll-up for the metric: no total is implied.
+    [<Literal>]
+    let Undeclared = ""
+
+    /// Whether a client may total values of a metric carrying `rollUp`.
+    let isAdditive (rollUp: string) : bool = rollUp = Additive
+
 /// One head a slice carries, as the server hands it to the encoder after
 /// the gate: the cell's identity and position always, its value only when
 /// the gate admitted it.
@@ -899,7 +929,7 @@ type FactSliceCell = {
     RankAscending: int option
 }
 
-/// Phase 1127 — the view slice's layout, its codec, and the local reads
+/// The view slice's layout, its codec, and the local reads
 /// over it: the drill-down page and the series as `Fuaran.Compute`
 /// `Transform` pipelines evaluated over the prepared slice. Fable-safe, so
 /// the client and a .NET test evaluate the same pipelines.
@@ -1350,11 +1380,18 @@ module FactBrowseSlice =
         |> List.sortBy fst
         |> List.map (fun (policyRef, count) -> { PolicyRef = policyRef; Count = count })
 
+    let private sliceMetricOf (slice: FactSlice) (metric: string) : FactSliceMetric option =
+        slice.Metrics |> List.tryFind (fun m -> m.Metric = metric)
+
     let private displayFormatOf (slice: FactSlice) (metric: string) : string =
-        slice.Metrics
-        |> List.tryFind (fun m -> m.Metric = metric)
+        sliceMetricOf slice metric
         |> Option.map _.DisplayFormat
         |> Option.defaultValue ""
+
+    let private rollUpOf (slice: FactSlice) (metric: string) : string =
+        sliceMetricOf slice metric
+        |> Option.map _.RollUp
+        |> Option.defaultValue FactRollUp.Undeclared
 
     let private countOf (cell: Cell) : int =
         match cell with
@@ -1584,6 +1621,7 @@ module FactBrowseSlice =
                         PeriodFrom = request.PeriodFrom
                         PeriodTo = request.PeriodTo
                         DisplayFormat = displayFormatOf slice request.Metric
+                        RollUp = rollUpOf slice request.Metric
                         Points =
                             rows
                             |> List.map (fun r ->

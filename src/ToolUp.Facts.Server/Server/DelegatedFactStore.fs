@@ -13,11 +13,11 @@ open ToolUp.Platform.Infra
 open ToolUp.Platform.Infra.Metrics
 open ToolUp.Platform.Compose
 
-// ─── Delegated fact store (Phase 889) ────────────────────────────────
+// ─── Delegated fact store ────────────────────────────────────────────
 //
 // A metric population held as a pointer to a table. Three pieces:
 //
-//   - **the table** — a declared fact table (Phase 887) bound to the
+//   - **the table** — a declared fact table bound to the
 //     delegate destination is held as ROWS, one image per committed run,
 //     rather than written as one fact per cell. `DelegateTableWriter` is the
 //     `IFactTableWriter` that holds it: the same run lifecycle, validation,
@@ -32,9 +32,9 @@ open ToolUp.Platform.Compose
 //     untouched, and so does every write.
 //   - **the refresh** — a commit advances the delegate's record (one fact in
 //     the fact tier naming the run) and walks the facts minted under earlier
-//     runs through the Phase 561 path, so they read as superseded.
+//     runs through the invalidation path, so they read as superseded.
 //
-// **Imported runs (Phase 938).** A run opened with an imported provenance
+// **Imported runs.** A run opened with an imported provenance
 // keeps it beside the run, and every row of that run is minted through
 // `FactTableRunProvenance.rewrite` — so a row under an origin mints an
 // `Imported` fact, exactly as the default writer would have written it. The
@@ -42,7 +42,7 @@ open ToolUp.Platform.Compose
 // the refresh and the read path retire a quoted imported fact as they retire
 // a computed one.
 //
-// **Declared methods (Phase 1040).** A run may declare the method that
+// **Declared methods.** A run may declare the method that
 // produced it (`FactTableRunOptions.Method`); the delegate keeps it beside the
 // run, as it keeps an imported provenance, and every row minted under the run
 // names it in its evidence — exactly the token the default writer stamps.
@@ -349,6 +349,8 @@ type internal DelegateTableStore(storage: IBlobStorage) =
     /// cap, and never emptied by reaching it.
     member internal _.CachedRowImages = cache.Count
 
+    /// The layout's root, under which the latest-run pointers sit.
+    member _.Root = root
     member _.RecordName(runId: string) = sprintf "%sruns/%s.json" root runId
     member _.RecordsPrefix = sprintf "%sruns/" root
     member _.StagedPrefix(runId: string) = sprintf "%sstaged/%s/" root runId
@@ -358,7 +360,7 @@ type internal DelegateTableStore(storage: IBlobStorage) =
         sprintf "%s%010d.json" (this.StagedPrefix runId) offset
 
     member _.HeadName(tableId: string) = sprintf "%shead/%s.json" root tableId
-    /// The claim a table's open run holds (Phase 994).
+    /// The claim a table's open run holds.
     member _.ClaimName(tableId: string) = sprintf "%sopen/%s.json" root tableId
     member _.HeadsPrefix = sprintf "%shead/" root
 
@@ -367,14 +369,14 @@ type internal DelegateTableStore(storage: IBlobStorage) =
 
     member _.QuoteName(factId: string) = sprintf "%squotes/%s.json" root factId
 
-    /// Where a run's provenance is kept (Phase 938) — only for an imported
+    /// Where a run's provenance is kept — only for an imported
     /// run; a computed run keeps nothing.
     member _.ProvenanceName(runId: string) =
         sprintf "%sprovenance/%s.json" root runId
 
     member _.ProvenanceRoot = sprintf "%sprovenance/" root
 
-    /// Where a run's declared method is kept (Phase 1040) — only for a run
+    /// Where a run's declared method is kept — only for a run
     /// that declared one.
     member _.MethodName(runId: string) = sprintf "%smethods/%s.json" root runId
 
@@ -792,12 +794,12 @@ type internal DelegateTableStore(storage: IBlobStorage) =
             | Error e -> return Error(sprintf "write of '%s' failed: %s" name e)
     }
 
-/// The lineages a delegate's quoted facts sit in (Phase 938): its own
+/// The lineages a delegate's quoted facts sit in: its own
 /// method, and `Imported` under each certificate the table's runs imported
 /// under. Every walk that retires quoted facts walks all of them.
 module internal DelegateLineages =
 
-    /// Phase 964 — the path prefix a ranked read for the lineage
+    /// The path prefix a ranked read for the lineage
     /// `Imported certificateRef` pushes down over a run opened with
     /// `provenance`: the caller's prefix narrowed to the root member of the
     /// run's origin for that certificate. `Ok None` when the run holds no
@@ -894,7 +896,7 @@ type internal DelegatedPoint =
 /// `QueryWithCompetition`) naming a delegated metric and a subject at the
 /// table's level; a population read (`QueryPopulation`) naming a delegated
 /// metric and its hierarchy, at the table's level or at no level, for the
-/// delegate's method or no particular one — or (Phase 964) for `Imported c`
+/// delegate's method or no particular one — or for `Imported c`
 /// where `c` is a certificate the table's runs recorded importing under.
 /// A read with no subject — "every
 /// fact for this metric" — is NOT a point read: it reaches the inner store,
@@ -1554,12 +1556,12 @@ type DelegatedFactStore
         }
 
 /// What a commit does to the fact tier: advance each delegate's record, and
-/// walk the facts quoted from earlier runs through the Phase 561
-/// invalidation path.
+/// walk the facts quoted from earlier runs through the invalidation
+/// path.
 module internal DelegateRefresh =
 
     // A quoted fact's value re-read from the table's CURRENT run — the
-    // recompute step of the Phase 561 walk for a delegated metric. A row the
+    // recompute step of the invalidation walk for a delegated metric. A row the
     // current run no longer carries recomputes to an `Absent` in the fact's
     // lineage, so a stale value is superseded rather than left standing.
     //
@@ -1605,7 +1607,7 @@ module internal DelegateRefresh =
     /// delegate's record for the new run (it supersedes the last), then find
     /// the quoted heads minted under any other run
     /// (`FactInvalidation.staleDelegatedHeads` — the delegated form of the
-    /// Phase 561 invalidation walk) and re-assert each from the new run, which
+    /// invalidation walk) and re-assert each from the new run, which
     /// supersedes it within its own lineage. `store` is the COMPOSED store, so
     /// every re-assertion reaches whatever decorates it (the coverage
     /// narrative's trigger among them). Returns the facts it superseded.
@@ -1636,7 +1638,7 @@ module internal DelegateRefresh =
                                 FactInvalidation.staleDelegatedHeads store scope d token
                                 |> FactStoreResult.orRaiseAsync
 
-                            // The imported lineages too (Phase 938).
+                            // The imported lineages too.
                             let! imported = async {
                                 match! tables.ImportedLineages(scopeId, commit.Run) with
                                 | Ok(_ :: _ as certificates) ->
@@ -1676,7 +1678,7 @@ module internal DelegateRefresh =
                 return! walk (delegates |> List.filter (fun d -> d.TableId = tableId)) []
         }
 
-/// The `IFactTableWriter` that holds a delegated table (Phase 889): the
+/// The `IFactTableWriter` that holds a delegated table: the
 /// default writer's run lifecycle — open, stage, validate-all-or-nothing,
 /// swap, watermark, change summary, one audit record — over row images
 /// instead of facts. A table bound anywhere else is handed to `inner`
@@ -1716,6 +1718,16 @@ type DelegateTableWriter
     let passOn (tableId: string) =
         Error(FactTableNotBoundHere(tableId, registrations.DestinationOf tableId, DelegateFact.Destination))
 
+    // A record that opens or ends a run, the pointer following it as the
+    // default writer's does (`FactTableLatestRun`).
+    let putRecord (scopeId: string) (run: FactTableRunRecord) : Async<Result<unit, FactTableWriteError>> = async {
+        match! FactTableBlobIo.put storage scopeId (tables.RecordName run.RunId) run with
+        | Error e -> return Error e
+        | Ok() ->
+            let! _ = FactTableLatestRun.record storage scopeId tables.Root run // best-effort-write: the record is durable; a missed pointer write is made good by the table's next record write
+            return Ok()
+    }
+
     let loadRun (scopeId: string) (runId: string) = async {
         match! FactTableRunRecordIo.tryGet storage scopeId (tables.RecordName runId) with
         | Ok(Some run) -> return Ok(Some run)
@@ -1752,7 +1764,7 @@ type DelegateTableWriter
             Payload = FactTableBlobIo.serialize payload
         }
 
-    // Phase 977 — the orphan sweep over the delegate layout. An ended run's
+    // The orphan sweep over the delegate layout. An ended run's
     // staged rows are read by nothing (`stagedRows` reads an open run only),
     // and neither is a rejected or abandoned run's kept provenance; a
     // committed run's provenance STAYS, because its rows are minted under it
@@ -1829,7 +1841,7 @@ type DelegateTableWriter
         let reason = FactTableWriteError.describe error
         let closed = FactTableRun.reject reason run
 
-        match! FactTableBlobIo.put storage scopeId (tables.RecordName closed.RunId) closed with
+        match! putRecord scopeId closed with
         | Error e -> return Error e
         | Ok() ->
             do! endRun scopeId
@@ -2070,13 +2082,7 @@ type DelegateTableWriter
                                         match! FactTableBlobIo.put storage scopeId (tables.HeadName table.Id) head' with
                                         | Error e -> return Error e
                                         | Ok() ->
-                                            match!
-                                                FactTableBlobIo.put
-                                                    storage
-                                                    scopeId
-                                                    (tables.RecordName run.RunId)
-                                                    committed
-                                            with
+                                            match! putRecord scopeId committed with
                                             | Error e -> return Error e
                                             | Ok() ->
                                                 do! endRun scopeId
@@ -2213,9 +2219,7 @@ type DelegateTableWriter
                                         match kept with
                                         | Error e -> return Error e
                                         | Ok() ->
-                                            match!
-                                                FactTableBlobIo.put storage scopeId (tables.RecordName run.RunId) run
-                                            with
+                                            match! putRecord scopeId run with
                                             | Error e -> return Error e
                                             | Ok() -> return Ok run
                             }
@@ -2290,7 +2294,7 @@ type DelegateTableWriter
                 | Ok opened ->
                     let closed = FactTableRun.abandon reason opened
 
-                    match! FactTableBlobIo.put storage scopeId (tables.RecordName runId) closed with
+                    match! putRecord scopeId closed with
                     | Error e -> return Error e
                     | Ok() ->
                         do! endRun scopeId
@@ -2322,24 +2326,14 @@ type DelegateTableWriter
                     | None -> return Error(FactTableUndeclared tableId)
                     | Some _ -> return passOn tableId
             else
-                let! names = storage.List(scopeId, tables.RecordsPrefix)
+                let! runs = FactTableLatestRun.ledger storage scopeId tables.RecordsPrefix
 
-                let rec load (remaining: string list) (acc: FactTableRunRecord list) = async {
-                    match remaining with
-                    | [] -> return Ok acc
-                    | name :: rest ->
-                        match! FactTableRunRecordIo.tryGet storage scopeId name with
-                        | Ok(Some run) when run.TableId = tableId -> return! load rest (run :: acc)
-                        | Ok _ -> return! load rest acc
-                        | Error e -> return Error e
-                }
-
-                match! load names [] with
-                | Error e -> return Error e
-                | Ok runs -> return Ok(runs |> List.sortByDescending (fun r -> r.OpenedAt, r.BaseSequence, r.RunId))
+                return
+                    runs
+                    |> Result.map (List.filter (fun r -> r.TableId = tableId) >> FactTableLatestRun.newestFirst)
         }
 
-        member this.Status(scope: ResolvedScope, tableId) = async {
+        member _.Status(scope: ResolvedScope, tableId) = async {
             let scopeId = scope.ScopeId
 
             if not (isDelegated tableId) then
@@ -2356,12 +2350,19 @@ type DelegateTableWriter
                     match! loadHead scopeId tableId with
                     | Error e -> return Error e
                     | Ok head ->
-                        match! (this :> IFactTableWriter).Runs(scope, tableId) with
+                        match!
+                            FactTableLatestRun.read
+                                storage
+                                scopeId
+                                tables.Root
+                                tables.RecordsPrefix
+                                tables.RecordName
+                                tableId
+                        with
                         | Error e -> return Error e
-                        | Ok runs ->
+                        | Ok latest ->
                             let at = now ()
                             let lastCommit = head.Commits |> List.tryLast |> Option.map _.Commit
-                            let latest = runs |> List.tryHead
 
                             return
                                 Ok {

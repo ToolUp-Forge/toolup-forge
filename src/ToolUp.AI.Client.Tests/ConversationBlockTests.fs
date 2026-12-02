@@ -160,6 +160,7 @@ let private series (metric: string) (points: FactSeriesPoint list) : FactSeries 
         PeriodFrom = day 1
         PeriodTo = day 4
         DisplayFormat = ""
+        RollUp = ""
         Points = points
         MaxPoints = 2000
         WithheldCount = withheld
