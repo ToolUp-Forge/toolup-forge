@@ -574,7 +574,12 @@ let tests =
                     DeclaredDelivery.seed (Some world.Resolver) deps {
                         Principals = [ p; p ]
                         Sources = [
-                            source "bad id" "Csv" [] (Some [ "t" ]) (DataSourceDelivery.ScheduledPull("0 6 * * *", "p", None))
+                            source
+                                "bad id"
+                                "Csv"
+                                []
+                                (Some [ "t" ])
+                                (DataSourceDelivery.ScheduledPull("0 6 * * *", "p", None))
                             source
                                 "ghost"
                                 "Csv"
