@@ -128,3 +128,57 @@ let tests (name: string) (factory: unit -> ISecretStore) =
             Expect.equal valueB (Some "vB") "scope B's value intact after A's delete"
         }
     ]
+
+/// Contract for a file-backed store constructed over a single explicit file
+/// path. `factoryAt` receives that path and returns a store using it as its
+/// override. Every write that answers Ok must be readable back, at the
+/// platform scope and at a per-scope identifier alike.
+let pathOverrideTests (name: string) (factoryAt: string -> ISecretStore) =
+    let freshPath () =
+        let dir =
+            IO.Path.Combine(IO.Path.GetTempPath(), "secret-override-" + Guid.NewGuid().ToString("N"))
+
+        IO.Path.Combine(dir, "secrets.json")
+
+    testList $"{name} — ISecretStore path-override contract" [
+        testCaseAsync "SetSecret then GetSecret at a non-platform scope under a path override"
+        <| async {
+            let store = factoryAt (freshPath ())
+            let scope = "team-" + Guid.NewGuid().ToString("N").Substring(0, 8)
+
+            match! store.SetSecret(scope, "API_KEY", "sk-override") with
+            | Error _ -> ()
+            | Ok() ->
+                let! v = store.GetSecret(scope, "API_KEY")
+                Expect.equal v (Some "sk-override") "an Ok write is readable back"
+
+                let! keys = store.ListKeys scope
+                Expect.equal keys [ "API_KEY" ] "the key is listed"
+        }
+
+        testCaseAsync "Per-scope files sit beside the override file and stay isolated"
+        <| async {
+            let path = freshPath ()
+            let store = factoryAt path
+            let scopeA = "team-" + Guid.NewGuid().ToString("N").Substring(0, 8)
+            let scopeB = "team-" + Guid.NewGuid().ToString("N").Substring(0, 8)
+
+            let! _ = store.SetSecret(scopeA, "K", "vA")
+            let! _ = store.SetSecret("_platform", "K", "vP")
+
+            let! fromB = store.GetSecret(scopeB, "K")
+            Expect.isNone fromB "scope B does not see scope A"
+
+            let! fromP = store.GetSecret("_platform", "K")
+            Expect.equal fromP (Some "vP") "the platform scope keeps its own value"
+
+            let! fromA = store.GetSecret(scopeA, "K")
+            Expect.equal fromA (Some "vA") "scope A keeps its own value"
+
+            Expect.isTrue (IO.File.Exists path) "the override file holds the platform scope"
+
+            Expect.isTrue
+                (IO.File.Exists(IO.Path.Combine(IO.Path.GetDirectoryName path, $"secrets-{scopeA}.json")))
+                "scope A's file is beside the override file"
+        }
+    ]

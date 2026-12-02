@@ -22,8 +22,9 @@ open ToolUp.Platform.Secrets
 /// collides with other scopes.
 ///
 /// Override all file paths via TOOLUP_SECRETS_PATH or the constructor `path`
-/// parameter. In override mode the specified file serves the `_platform` scope;
-/// other scopes have no file source and fall through to env vars only.
+/// parameter. In override mode the specified file serves the `_platform` scope
+/// and every other scope reads and writes `secrets-{scopeId}.json` in the same
+/// directory as that file, so a write that answers Ok is readable back.
 ///
 /// Optional `baseDir` parameter overrides the default `Directory.GetCurrentDirectory()`
 /// root used for resolving per-scope secret files. Tests pass a unique temp
@@ -114,7 +115,32 @@ type FileSecretStore(?baseDir: string, ?path: string) =
         else
             $"TOOLUP_{sanitiseScope scopeId}_{key}"
 
-    let emptyMap: Async<Map<string, string>> = async { return Map.empty }
+
+    // The explicit path override: the ctor `path` argument, else
+    // `TOOLUP_SECRETS_PATH` through the Phase-696 `ConfigResolution` seam
+    // (the per-scope `TOOLUP_{SCOPE}_{KEY}` reads stay direct, being an
+    // open-ended family the registry does not enumerate and a manifest
+    // therefore cannot name). An empty value is no override.
+    let overridePath () =
+        path
+        |> Option.orElseWith (fun () ->
+            ToolUp.Platform.Config.ConfigResolution.tryValue ToolUp.Platform.ConfigKeys.Names.secretsPath)
+        |> Option.filter (fun p -> not (String.IsNullOrEmpty p))
+
+    // The one file a scope reads and writes. `_platform` is `secrets.json`
+    // in the base directory, or the override file itself; every other scope
+    // is `secrets-{scopeId}.json` in the same directory as that file. Writes
+    // never go to env vars or the user-home fallback. Read and write resolve
+    // through this one function, so a write that answers Ok is a value the
+    // read path finds.
+    let scopeFilePath scopeId =
+        let isPlatform = scopeId = ScopeKey.PlatformContainer
+
+        match overridePath () with
+        | Some p when isPlatform -> p
+        | Some p -> Path.Combine(Path.GetDirectoryName(Path.GetFullPath p), $"secrets-{scopeId}.json")
+        | None when isPlatform -> Path.Combine(resolvedBaseDir (), "secrets.json")
+        | None -> Path.Combine(resolvedBaseDir (), $"secrets-{scopeId}.json")
 
     /// Phase 6k — the read path is async end to end. The resolution
     /// order, precedence and empty-map fallbacks below are exactly what
@@ -123,58 +149,19 @@ type FileSecretStore(?baseDir: string, ?path: string) =
         match cache |> Map.tryFind scopeId with
         | Some c -> return c
         | None ->
-            let! secrets =
-                match path with
-                | Some p when scopeId = ScopeKey.PlatformContainer ->
-                    // Override path: applies only to platform scope
-                    loadFileAsync ct p
-                | Some _ ->
-                    // Override mode: no per-scope file sources
-                    emptyMap
-                | None ->
-                    // Phase 698 — the secrets PATH resolves through the
-                    // Phase-696 `ConfigResolution` seam; the per-scope
-                    // `TOOLUP_{SCOPE}_{KEY}` reads below stay direct, being an
-                    // open-ended family the registry does not enumerate and a
-                    // manifest therefore cannot name.
-                    match
-                        ToolUp.Platform.Config.ConfigResolution.tryValue ToolUp.Platform.ConfigKeys.Names.secretsPath
-                    with
-                    | None -> async {
-                        let dir = resolvedBaseDir ()
+            let! secrets = async {
+                let! scopeFile = loadFileAsync ct (scopeFilePath scopeId)
 
-                        let! platformFile =
-                            if scopeId = ScopeKey.PlatformContainer then
-                                loadFileAsync ct (Path.Combine(dir, "secrets.json"))
-                            else
-                                emptyMap
-
-                        let! scopedFile =
-                            if scopeId = ScopeKey.PlatformContainer then
-                                emptyMap
-                            else
-                                loadFileAsync ct (Path.Combine(dir, $"secrets-{scopeId}.json"))
-
-                        let! userFile =
-                            if scopeId = ScopeKey.PlatformContainer then
-                                let home = Environment.GetFolderPath Environment.SpecialFolder.UserProfile
-
-                                loadFileAsync ct (Path.Combine(home, ".toolup", "secrets.json"))
-                            else
-                                emptyMap
-
-                        // Precedence for _platform: app file > user file.
-                        // For scoped lookups: only the scope file contributes.
-                        if scopeId = ScopeKey.PlatformContainer then
-                            return
-                                userFile
-                                |> Map.fold (fun acc k v -> acc |> Map.add k v) Map.empty
-                                |> fun merged -> platformFile |> Map.fold (fun acc k v -> acc |> Map.add k v) merged
-                        else
-                            return scopedFile
-                      }
-                    | Some p when scopeId = ScopeKey.PlatformContainer -> loadFileAsync ct p
-                    | Some _ -> emptyMap
+                // Under an override the file is the whole source. Otherwise
+                // `_platform` also reads the user-level file beneath the app
+                // file (app file wins); a scoped lookup reads only its file.
+                if scopeId = ScopeKey.PlatformContainer && (overridePath ()).IsNone then
+                    let home = Environment.GetFolderPath Environment.SpecialFolder.UserProfile
+                    let! userFile = loadFileAsync ct (Path.Combine(home, ".toolup", "secrets.json"))
+                    return scopeFile |> Map.fold (fun acc k v -> acc |> Map.add k v) userFile
+                else
+                    return scopeFile
+            }
 
             // Serialise the cache mutation against concurrent loads and
             // SetSecret/DeleteSecret invalidations; double-check inside the
@@ -188,20 +175,6 @@ type FileSecretStore(?baseDir: string, ?path: string) =
                         cache <- cache |> Map.add scopeId secrets
                         secrets)
     }
-
-    // Resolve the file path used for writes on a given scope. Writes
-    // always target the base directory (never env vars or the user-home
-    // fallback); `_platform` writes go to `secrets.json`, other scopes
-    // to `secrets-{scopeId}.json`. An explicit path override (ctor
-    // `path` arg or `TOOLUP_SECRETS_PATH`) applies only to `_platform`.
-    let writePathFor scopeId =
-        let dir = resolvedBaseDir ()
-
-        match path, ToolUp.Platform.Config.ConfigResolution.tryValue ToolUp.Platform.ConfigKeys.Names.secretsPath with
-        | Some p, _ when scopeId = ScopeKey.PlatformContainer -> Some p
-        | _, Some p when scopeId = ScopeKey.PlatformContainer && not (String.IsNullOrEmpty p) -> Some p
-        | _ when scopeId = ScopeKey.PlatformContainer -> Some(Path.Combine(dir, "secrets.json"))
-        | _, _ -> Some(Path.Combine(dir, $"secrets-{scopeId}.json"))
 
     // Phase 6l.J — local secret-file permissions. On Unix-like systems
     // (Linux, macOS), File.WriteAllText creates files with the parent
@@ -321,60 +294,58 @@ type FileSecretStore(?baseDir: string, ?path: string) =
         }
 
         member _.SetSecret(scopeId, key, value) = async {
-            match writePathFor scopeId with
-            | None -> return Error "No writable file location for this scope"
-            | Some filePath ->
-                try
-                    // Serialise the whole read-modify-write against any
-                    // concurrent writer to the same scope file, then evict
-                    // the cache in the same critical section. Without the
-                    // lock, two concurrent SetSecret calls each loadFile the
-                    // old contents and each writeFile their own superset —
-                    // last-writer-wins silently drops the other key (e.g. a
-                    // just-rotated refresh token persisted alongside a racing
-                    // access-token write). cacheLock is the same monitor
-                    // loadForScope takes, so an in-flight load either reads
-                    // the pre-write file or blocks until the atomic rename
-                    // completes.
-                    lock cacheLock (fun () ->
-                        // Load current file contents (not env vars — we only
-                        // persist to the file), merge new key, write back.
-                        let current = loadFile filePath
-                        let updated = current |> Map.add key value
-                        writeFile filePath updated
-                        // Invalidate the in-memory cache so subsequent
-                        // GetSecret calls see the new value.
-                        cache <- cache |> Map.remove scopeId)
+            let filePath = scopeFilePath scopeId
 
-                    return Ok()
-                with ex ->
-                    return Error ex.Message
+            try
+                // Serialise the whole read-modify-write against any
+                // concurrent writer to the same scope file, then evict
+                // the cache in the same critical section. Without the
+                // lock, two concurrent SetSecret calls each loadFile the
+                // old contents and each writeFile their own superset —
+                // last-writer-wins silently drops the other key (e.g. a
+                // just-rotated refresh token persisted alongside a racing
+                // access-token write). cacheLock is the same monitor
+                // loadForScope takes, so an in-flight load either reads
+                // the pre-write file or blocks until the atomic rename
+                // completes.
+                lock cacheLock (fun () ->
+                    // Load current file contents (not env vars — we only
+                    // persist to the file), merge new key, write back.
+                    let current = loadFile filePath
+                    let updated = current |> Map.add key value
+                    writeFile filePath updated
+                    // Invalidate the in-memory cache so subsequent
+                    // GetSecret calls see the new value.
+                    cache <- cache |> Map.remove scopeId)
+
+                return Ok()
+            with ex ->
+                return Error ex.Message
         }
 
         member _.DeleteSecret(scopeId, key) = async {
-            match writePathFor scopeId with
-            | None -> return Error "No writable file location for this scope"
-            | Some filePath ->
-                try
-                    // Serialise the read-modify-write + cache eviction against
-                    // concurrent writers to the same scope file, exactly as
-                    // SetSecret does — a delete racing a set on a different key
-                    // must not resurrect or drop the other's write. The
-                    // File.Exists probe sits inside the lock so it can't race a
-                    // concurrent writer creating the file between the check and
-                    // the read.
-                    lock cacheLock (fun () ->
-                        if File.Exists filePath then
-                            let current = loadFile filePath
-                            let updated = current |> Map.remove key
-                            writeFile filePath updated
-                            // Invalidate cache.
-                            cache <- cache |> Map.remove scopeId)
-                    // Idempotent — if the file didn't exist there was nothing
-                    // to delete and no cache entry to evict.
-                    return Ok()
-                with ex ->
-                    return Error ex.Message
+            let filePath = scopeFilePath scopeId
+
+            try
+                // Serialise the read-modify-write + cache eviction against
+                // concurrent writers to the same scope file, exactly as
+                // SetSecret does — a delete racing a set on a different key
+                // must not resurrect or drop the other's write. The
+                // File.Exists probe sits inside the lock so it can't race a
+                // concurrent writer creating the file between the check and
+                // the read.
+                lock cacheLock (fun () ->
+                    if File.Exists filePath then
+                        let current = loadFile filePath
+                        let updated = current |> Map.remove key
+                        writeFile filePath updated
+                        // Invalidate cache.
+                        cache <- cache |> Map.remove scopeId)
+                // Idempotent — if the file didn't exist there was nothing
+                // to delete and no cache entry to evict.
+                return Ok()
+            with ex ->
+                return Error ex.Message
         }
 
         member _.ListKeys(scopeId) = async {
