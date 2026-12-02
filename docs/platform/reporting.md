@@ -339,6 +339,16 @@ recipients a pointer to the stored run (`ReportingCompose.withReportSubscription
 attachment: the artefact is a versioned object behind the scope's own read path. Without a digest, the pointer
 is all the email carries.
 
+**A schedule's time zone.** A subscription may name the IANA time zone its schedule is read in
+(`TimeZone = Some "Europe/London"` on `NewReportSubscription`, `ReportSubscription` and
+`StandingReportSubscription`), so `0 7 * * 1` stays 07:00 on that wall clock across a daylight-saving change.
+With no zone the schedule is read in UTC, as it always was, and the job is the one it always was. A local time a
+clock change skips fires once, when the change ends; a local time it repeats fires once, at its first occurrence.
+A zone the host does not know as an IANA zone is refused when the subscription is created or updated
+(`UnknownTimeZone`), and a standing subscription naming one refuses the host's start. A blank zone is no zone.
+Changing the zone moves the subscription's job exactly as changing its cadence does: the old job is cancelled and
+one on the new schedule takes its place.
+
 **Nothing new, nothing sent.** A producer may report the **edition** of what it resolved
 (`ReportProducerRun.edition`): a value that is the same whenever the content is the same. The job records
 each delivered run's edition in the artefact's metadata, and a run whose edition is the one the

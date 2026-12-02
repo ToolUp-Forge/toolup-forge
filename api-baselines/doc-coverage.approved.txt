@@ -159,7 +159,7 @@ ToolUp.RAG.StaticCorpus.Server 7/9
 ToolUp.RateLimit.AzureTableStorage 6/10
 ToolUp.RateLimit.Redis 5/9
 ToolUp.Remoting.Generator 110/163
-ToolUp.Reporting.Core 160/408
+ToolUp.Reporting.Core 164/416
 ToolUp.Reporting.Docx 12/31
 ToolUp.Reporting.HtmlPdf 15/31
 ToolUp.Reporting.Server 197/341

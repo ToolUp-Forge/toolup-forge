@@ -10,7 +10,7 @@ open ToolUp.Platform.Infra
 open ToolUp.Platform.Jobs
 open ToolUp.Platform.Compose
 
-// ─── Phase 534.A — the subscription store ────────────────────────────
+// ─── The subscription store ──────────────────────────────────────────
 //
 // Storage layout, following the `_platform/{feature}/{scopeId}/...`
 // shape every other platform-owned store uses (`_platform/jobs/`,
@@ -57,11 +57,11 @@ type IReportSubscriptionStore =
     abstract Save: scopeId: string * subscription: ReportSubscription -> Async<Result<ReportSubscription, string>>
 
     /// Delete. Idempotent — deleting an unknown id is a no-op. Raises
-    /// when storage REFUSES the delete (Phase 971): the record is still
+    /// when storage REFUSES the delete: the record is still
     /// there, and no failure channel exists to say so.
     abstract Delete: scopeId: string * id: SubscriptionId -> Async<unit>
 
-/// Phase 1005 — where standing subscriptions were seeded: each row's
+/// Where standing subscriptions were seeded: each row's
 /// declaration key and the scope its principal resolved to then. Seeding
 /// reads it to retire a row whose declaration was removed — or whose
 /// principal now resolves elsewhere — because the scope such a row lives in
@@ -133,7 +133,8 @@ module ReportSubscriptionStore =
     ///
     /// This is the one place a string becomes a schedule, and it runs
     /// BEFORE anything is persisted: a subscription that would fail at
-    /// its first tick — an unparseable cron, a missing required
+    /// its first tick — an unparseable cron, a time zone the host does not
+    /// know, a missing required
     /// parameter, a format the producer does not serve, no recipients
     /// at all, a digest naming a section the producer's narrative does not
     /// declare — is refused while the caller is still present to be told
@@ -170,12 +171,24 @@ module ReportSubscriptionStore =
                 else
                     request.Parameters
 
+            // A blank zone is no zone, as a blank parameter is no value: a
+            // form posts "" for a field the user left alone.
+            let timeZone = request.TimeZone |> Option.filter (String.IsNullOrWhiteSpace >> not)
+
             if List.isEmpty recipients then
                 Error NoRecipients
             else
-                match CronExpression.tryParse request.Schedule with
-                | Error reason -> Error(InvalidSchedule(request.Schedule, reason))
-                | Ok _ ->
+                let zoneRefusal =
+                    timeZone
+                    |> Option.bind (fun zone ->
+                        match CronExpression.tryScheduleZone zone with
+                        | Error reason -> Some(UnknownTimeZone(zone, reason))
+                        | Ok _ -> None)
+
+                match CronExpression.tryParse request.Schedule, zoneRefusal with
+                | Error reason, _ -> Error(InvalidSchedule(request.Schedule, reason))
+                | Ok _, Some refusal -> Error refusal
+                | Ok _, None ->
                     ReportSubscription.validateParameters producer.Descriptor.Parameters parameters
                     |> Result.bind (fun () ->
                         ReportSubscription.validateFormat producer.Descriptor.Formats request.Format)
@@ -198,6 +211,7 @@ module ReportSubscriptionStore =
                         CreatedBy = createdBy
                         CreatedAt = createdAt
                         Digest = request.Digest
+                        TimeZone = timeZone
                     })
 
     /// Blob-backed store. One JSON blob per subscription.
@@ -250,7 +264,7 @@ module ReportSubscriptionStore =
             member _.Delete(scopeId, id) = async {
                 // A missing blob answers Ok, so an Error is a refusal: the
                 // subscription is still stored and still listed. Raise
-                // rather than read it as deleted (Phase 971).
+                // rather than read it as deleted.
                 match! storage.Delete(PlatformContainer, subscriptionBlob scopeId id) with
                 | Ok() -> return ()
                 | Error storageError ->

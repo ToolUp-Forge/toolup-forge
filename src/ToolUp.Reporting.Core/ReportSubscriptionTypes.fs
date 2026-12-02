@@ -36,7 +36,8 @@ open System
 // manual case without a second schedule shape. Storing the expression
 // itself keeps this type free of the server-tier cron parser while
 // leaving exactly one place — `ReportSubscriptionStore.validate` — that
-// decides whether a string is a schedule.
+// decides whether a string is a schedule. The zone it is read in is a
+// second bare string beside it, an IANA id, decided in the same place.
 
 /// Stable identifier for a subscription. Minted server-side at create;
 /// clients never choose one.
@@ -205,6 +206,12 @@ type ReportSubscription = {
     /// What the email carries beside the link. `None`: the pointer email
     /// alone, exactly as a subscription before digests.
     Digest: ReportDigest option
+    /// The IANA time zone `Schedule` is read in (`Europe/London`), so a
+    /// 07:00 schedule stays 07:00 on that wall clock across a daylight-saving
+    /// change. `None` reads it in UTC, as a subscription stored before
+    /// zones existed does. A zone the host does not know is refused at
+    /// create, update and startup.
+    TimeZone: string option
 }
 
 /// Create/update request. Carries only the fields a caller may choose —
@@ -220,6 +227,8 @@ type NewReportSubscription = {
     Format: TemplateFormat
     Enabled: bool
     Digest: ReportDigest option
+    /// The IANA time zone `Schedule` is read in; `None` for UTC.
+    TimeZone: string option
 }
 
 /// Why a subscription operation was refused. Every case names the thing
@@ -261,6 +270,9 @@ type SubscriptionError =
     /// a cap below one character, or a further narrative that is blank,
     /// unregistered or named twice.
     | InvalidDigest of reason: string
+    /// The schedule names a time zone this host does not know as an IANA
+    /// time zone. `reason` is the scheduler's, naming the zone.
+    | UnknownTimeZone of timeZone: string * reason: string
 
 module SubscriptionError =
     let toMessage =
@@ -295,6 +307,7 @@ module SubscriptionError =
 
             $"The digest names section '{section}', which the producer's narrative does not declare ({names})"
         | InvalidDigest reason -> $"Digest: {reason}"
+        | UnknownTimeZone(_, reason) -> $"Schedule: {reason}"
 
 module ReportSubscription =
 
@@ -413,7 +426,7 @@ module ReportSubscription =
 // ─── Standing subscriptions, declared in composition ─────────────────
 //
 // A `ReportSubscription` is runtime data: a request creates it, and its
-// job carries the scope that request resolved (Phases 990/991). That
+// job carries the scope that request resolved. That
 // leaves no way to say, in a deployment's own composition, "this report
 // runs every Monday for the trading team" — someone had to sign in and
 // create it by hand, per scope, after every fresh deployment.
@@ -470,6 +483,9 @@ type StandingReportSubscription = {
     /// What the email carries beside the link; `None` for the pointer
     /// email alone.
     Digest: ReportDigest option
+    /// The IANA time zone `Schedule` is read in; `None` for UTC. A
+    /// zone the host does not know refuses startup.
+    TimeZone: string option
 }
 
 module StandingReportSubscription =
@@ -514,4 +530,5 @@ module StandingReportSubscription =
         Format = declaration.Format
         Enabled = true
         Digest = declaration.Digest
+        TimeZone = declaration.TimeZone
     }
