@@ -1305,6 +1305,28 @@ let tests =
                 Expect.equal (verdict |> Option.map _.Unverifiable) (Some 1) "recorded as no Facts in scope"
             }
 
+            test "a withheld sentence keeps the whitespace that separated it from the one before" {
+                let flag =
+                    "[⚠ figure withheld — an unverified number could not be matched to a grounded fact]"
+
+                let note n =
+                    let plural = if n = 1 then "figure" else "figures"
+                    $"\n\n> ⚠️ {n} unverified {plural} withheld pending grounding."
+
+                for answer, expected in
+                    [
+                        "Sales were steady. Revenue grew 18% last quarter. Thanks for asking.",
+                        $"Sales were steady. {flag} Thanks for asking." + note 1
+                        "Revenue grew 18% last quarter. Thanks for asking.", $"{flag} Thanks for asking." + note 1
+                        "Thanks for asking. Revenue grew 18% last quarter.", $"Thanks for asking. {flag}" + note 1
+                        "Summary:\nRevenue grew 18% last quarter.", $"Summary:\n{flag}" + note 1
+                        "Sales were steady. Revenue grew 18%. Costs fell 7%. Thanks for asking.",
+                        $"Sales were steady. {flag} {flag} Thanks for asking." + note 2
+                    ] do
+                    let text, _ = Corpus.stage strictGate (AnswerTurn.ofFacts []) answer
+                    Expect.equal text expected (sprintf "Strict over '%s'" answer)
+            }
+
             test "Annotate leaves an answer with no Facts in scope as it was" {
                 let answer = "Revenue grew 18% last quarter."
                 let text, verdict = Corpus.stage annotateGate (AnswerTurn.ofFacts []) answer
