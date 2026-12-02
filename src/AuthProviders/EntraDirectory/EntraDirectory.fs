@@ -25,7 +25,7 @@ open ToolUp.Platform
 //
 //   * `IAudienceDirectory.GroupMembers` (`EntraDirectoryAudience`) →
 //     `GET /groups/{id}/transitiveMembers/microsoft.graph.user`, paged
-//     through `@odata.nextLink`. Requires `GroupMember.Read.All` beside
+//     through `@odata.nextLink`. Requires `"GroupMember.Read.All"` beside
 //     `User.ReadBasic.All`. Reads who is in a group, nested groups
 //     included, at the moment a report is sent.
 //
@@ -640,7 +640,7 @@ let create (config: EntraDirectoryConfig) : IUserDirectory =
 let fromManagedIdentity () : IUserDirectory = create EntraDirectoryConfig.defaults
 
 /// The `IAudienceDirectory` over the same Graph endpoint and managed
-/// identity as `create`. Needs `GroupMember.Read.All` granted to the
+/// identity as `create`. Needs `"GroupMember.Read.All"` granted to the
 /// identity beside `User.ReadBasic.All`; see the README.
 let createAudience (config: EntraDirectoryConfig) : IAudienceDirectory =
     let endpoint = config.GraphEndpoint.TrimEnd('/')

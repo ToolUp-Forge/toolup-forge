@@ -19,6 +19,7 @@ open ToolUp.Platform.Secrets
 open ToolUp.AuthProviders
 open ToolUp.AuthProviders.GoogleDirectory
 open ToolUp.AuthProviders.GoogleDirectoryAuth
+open ToolUp.Platform.Tests.Contracts
 
 // ─── Google Workspace directory companion tests ──────────────────────
 //
@@ -234,10 +235,13 @@ type private SelectiveScopeToken() =
             return r
     }
 
-/// Stub for the token endpoint and the group-members read: `pages` maps
-/// (group id, page token or "") to the status and body served. Records the
+let private memberNotFound =
+    HttpStatusCode.NotFound, """{"error":{"code":404,"message":"Not Found"}}"""
+
+/// Stub for the token endpoint and the group-members read: `serve` answers
+/// (group id, page token or "") with the status and body served. Records the
 /// query of every members request and the scope of every token assertion.
-type private StubGroupMembers(pages: Map<string * string, HttpStatusCode * string>) =
+type private StubGroupMembers(serve: string * string -> HttpStatusCode * string) =
     inherit HttpMessageHandler()
 
     let queries = ConcurrentQueue<string * string>()
@@ -288,10 +292,13 @@ type private StubGroupMembers(pages: Map<string * string, HttpStatusCode * strin
                         None)
                 |> Option.defaultValue ""
 
-            match Map.tryFind (groupId, pageToken) pages with
-            | Some(status, payload) -> return respond status payload
-            | None -> return respond HttpStatusCode.NotFound """{"error":{"code":404,"message":"Not Found"}}"""
+            let status, payload = serve (groupId, pageToken)
+            return respond status payload
     }
+
+    /// Serves `pages`, (group id, page token) to status and body; an unrouted read answers 404.
+    new(pages: Map<string * string, HttpStatusCode * string>) =
+        StubGroupMembers(fun key -> Map.tryFind key pages |> Option.defaultValue memberNotFound)
 
 let private memberJson (id: string) (email: string) (kind: string) (status: string) =
     sprintf
@@ -334,6 +341,23 @@ let private notification = {
 }
 
 // ─── Tests ───────────────────────────────────────────────────────────
+
+/// The members read a directory state stands for: each group's users on one
+/// page, a group it does not hold 404, and every read 503 while it is
+/// unreadable.
+let private membersOf (state: unit -> IAudienceDirectoryContract.DirectoryState) (groupId: string, _pageToken: string) =
+    let current = state ()
+
+    if current.Unreadable then
+        HttpStatusCode.ServiceUnavailable, """{"error":{"code":503,"message":"Backend Error"}}"""
+    else
+        match Map.tryFind groupId current.Groups with
+        | Some users ->
+            let items =
+                users |> List.map (fun (id, email) -> memberJson id email "USER" "ACTIVE")
+
+            HttpStatusCode.OK, sprintf """{"members":[%s]}""" (String.Join(",", items))
+        | None -> memberNotFound
 
 let tests =
     testList "GoogleDirectory" [
@@ -941,4 +965,10 @@ let tests =
             | Error reason -> Expect.stringContains reason "503" "the failure names the status"
             | Ok members -> failtestf "a partial audience must not be returned, got %A" members
         }
+
+        IAudienceDirectoryContract.tests "GoogleDirectory" (fun state ->
+            GoogleDirectory.createAudienceWithClient
+                (new HttpClient(new StubGroupMembers(membersOf state)))
+                (FakeSecretStore(Some(FakeServiceAccount().Json)) :> ISecretStore)
+                testConfig)
     ]

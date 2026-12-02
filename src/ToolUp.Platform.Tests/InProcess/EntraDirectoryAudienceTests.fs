@@ -14,6 +14,7 @@ open Expecto
 open ToolUp.Platform
 open ToolUp.AuthProviders
 open ToolUp.AuthProviders.EntraDirectory
+open ToolUp.Platform.Tests.Contracts
 
 // ─── The Graph audience read, over a stub transport ──────────────────
 //
@@ -30,9 +31,12 @@ type private Observed = {
     ConsistencyLevel: string
 }
 
-/// Serves `pages` — (path and query) -> (status, body) — and records every
-/// request. An unrouted request answers 404.
-type private StubGraph(pages: Map<string, HttpStatusCode * string>) =
+let private notFound =
+    HttpStatusCode.NotFound, """{"error":{"code":"Request_ResourceNotFound"}}"""
+
+/// Answers each request with `serve` (path and query) -> (status, body), and
+/// records every request.
+type private StubGraph(serve: string -> HttpStatusCode * string) =
     inherit HttpMessageHandler()
 
     let observed = ConcurrentQueue<Observed>()
@@ -53,14 +57,16 @@ type private StubGraph(pages: Map<string, HttpStatusCode * string>) =
             ConsistencyLevel = header "ConsistencyLevel"
         }
 
-        let status, body =
-            Map.tryFind pathAndQuery pages
-            |> Option.defaultValue (HttpStatusCode.NotFound, """{"error":{"code":"Request_ResourceNotFound"}}""")
+        let status, body = serve pathAndQuery
 
         let response = new HttpResponseMessage(status)
         response.Content <- new StringContent(body, Encoding.UTF8, "application/json")
         return response
     }
+
+    /// Serves `pages`, path and query to status and body; an unrouted request answers 404.
+    new(pages: Map<string, HttpStatusCode * string>) =
+        StubGraph(fun pathAndQuery -> Map.tryFind pathAndQuery pages |> Option.defaultValue notFound)
 
 let private endpoint = "https://graph.stub.test"
 
@@ -92,8 +98,30 @@ let private audienceOver (stub: StubGraph) (tokens: int ref) =
             return "stub-token"
         })
 
+/// The Graph a directory state stands for: each group's users on one page, a
+/// group it does not hold 404, and every read 503 while it is unreadable.
+let private graphOf (state: unit -> IAudienceDirectoryContract.DirectoryState) (pathAndQuery: string) =
+    let current = state ()
+
+    if current.Unreadable then
+        HttpStatusCode.ServiceUnavailable, """{"error":{"code":"serviceNotAvailable"}}"""
+    else
+        current.Groups
+        |> Map.toList
+        |> List.tryPick (fun (group, users) ->
+            if pathAndQuery = firstPage group then
+                let items = [ for id, mail in users -> user id (if mail = "" then None else Some mail) ]
+
+                Some(HttpStatusCode.OK, page items None)
+            else
+                None)
+        |> Option.defaultValue notFound
+
 let tests =
     testList "EntraDirectory audience" [
+        IAudienceDirectoryContract.tests "EntraDirectory" (fun state ->
+            audienceOver (new StubGraph(graphOf state)) (ref 0))
+
         test "GroupMembers follows every page of every group and returns each addressable user once" {
             let stub =
                 new StubGraph(

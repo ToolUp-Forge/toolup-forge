@@ -34,6 +34,7 @@
         <Compile Include="..\ToolUp.Platform.Tests\Contracts\ClientHostCapabilitiesContract.fs" Link="Contracts\ClientHostCapabilitiesContract.fs" />
         <Compile Include="..\ToolUp.Platform.Tests\Contracts\IConsentProviderContract.fs" Link="Contracts\IConsentProviderContract.fs" />
         <Compile Include="..\ToolUp.Platform.Tests\Contracts\IAdAnalyticsSinkContract.fs" Link="Contracts\IAdAnalyticsSinkContract.fs" />
+        <Compile Include="..\ToolUp.Platform.Tests\Contracts\IAudienceDirectoryContract.fs" Link="Contracts\IAudienceDirectoryContract.fs" />
         <Compile Include="..\ToolUp.Platform.Tests\Support\SubjectWildcardAnalyzer.fs" Link="Support\SubjectWildcardAnalyzer.fs" />
         <Compile Include="..\ToolUp.Remoting.Analyzers\Recognition.fs" Link="Support\RemotingAnalyzerRecognition.fs" />
         <Compile Include="..\ToolUp.Platform.Tests\Remoting\WireCorpus.fs" Link="Remoting\WireCorpus.fs" />

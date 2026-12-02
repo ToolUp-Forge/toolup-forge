@@ -1889,6 +1889,7 @@ type ToolUp.Platform RuleVersionBump ToolUp.Platform.Compose
 type ToolUp.Platform RuleVersionWireEntry ToolUp.Platform.Compose
 type ToolUp.Platform RunFailure ToolUp.Platform.Jobs
 type ToolUp.Platform RunJob ToolUp.Platform.Jobs
+type ToolUp.Platform RunScopedAddresses ToolUp.Platform.Jobs
 type ToolUp.Platform SSE ToolUp.Platform.Jobs
 type ToolUp.Platform SSEConnectionManager ToolUp.Platform.Jobs
 type ToolUp.Platform SbomAdminEndpoint ToolUp.Platform.Infra
