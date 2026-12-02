@@ -115,6 +115,7 @@ let private deps (w: World) : ModelForecastDeps = {
     Audit = w.Audit
     Budget = None
     Now = now w
+    Monitoring = None
 }
 
 let private lineDeps (w: World) : ModelLineDeps = {

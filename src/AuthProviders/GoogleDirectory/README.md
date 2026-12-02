@@ -12,6 +12,10 @@ team-invite UI can:
    when an invitation is issued (`NotifyInvitation`), so the operator
    doesn't have to message them out of band.
 
+It also implements `IAudienceDirectory` (`createAudience`): the current
+members of a set of Workspace groups, nested groups included, read when a
+report subscription addressed to an audience is sent.
+
 It is the Google analogue of `ToolUp.AuthProviders.EntraDirectory`, with
 the same three capabilities, the same degradation semantics, and a
 different auth model — see below, because the difference is the part
@@ -56,8 +60,9 @@ and cached per subject and scope set.
 
 A delegated key can impersonate **any** user in the domain for the
 granted scopes. Grant the narrowest scopes that work — this companion
-only ever asks for `admin.directory.user.readonly` and `gmail.send` —
-and store the key where your deployment audits secret access.
+only ever asks for `admin.directory.user.readonly`, `gmail.send` and, for
+audience reads, `admin.directory.group.member.readonly` — and store the
+key where your deployment audits secret access.
 
 ## Wiring
 
@@ -87,6 +92,16 @@ ServerApp.empty
 `_platform` / `google_directory_service_account`; override them if the
 credential lives elsewhere in your store. The stored value is the key
 file's **contents**, verbatim — not a path to it.
+
+A report subscription addressed to an audience reads its members through
+`createAudience`, over the same domain and credential:
+
+```fsharp skip=fragment
+let audiences =
+    SubscriptionAudiences.ofGroupAliases
+        claimMapping.GroupAliases // group email -> reader role
+        (GoogleDirectory.createAudience secretStore directoryConfig)
+```
 
 Omit `SenderUserId` and the companion does directory search and id
 resolution only; `NotifyInvitation` returns
@@ -164,7 +179,11 @@ browser.
    ```text
    https://www.googleapis.com/auth/admin.directory.user.readonly
    https://www.googleapis.com/auth/gmail.send
+   https://www.googleapis.com/auth/admin.directory.group.member.readonly
    ```
+
+   The last is needed only when a report subscription is addressed to an
+   audience; it lets `ImpersonatedAdmin` list a group's members.
 
 6. **Authorise.**
 
@@ -194,7 +213,7 @@ survive on a laptop or in a build workspace.
 
 `ImpersonatedAdmin` must be an account with directory read rights. A
 dedicated account holding a custom admin role with only *Users → Read*
-is the right shape — a super-admin works but grants the delegated key
+(and *Groups → Read*, for audience reads) is the right shape — a super-admin works but grants the delegated key
 far more reach than the typeahead needs.
 
 ## Local development
@@ -228,6 +247,13 @@ email input, and the invite flow still works end to end.
 The companion enforces a minimum prefix length of 2 characters
 server-side; shorter queries return `Ok []` without reaching Google.
 
+`createAudience` returns `AudienceMember { UserId; Email }` for each active
+user in the groups, read with `includeDerivedMembership=true` (nested groups
+included) and every `nextPageToken` page. A member that is a group, a
+customer or a suspended account is not a reader; each user is returned once.
+`UserId` is the Directory API id, as above. Nothing is cached; a page that
+fails fails the whole read, and the subscription sends nothing and retries.
+
 ## Query shape
 
 Google's `query` parameter takes `field:value` prefix terms and **ANDs**
@@ -260,9 +286,10 @@ Directory API is a skipped entry, and the caller renders the raw id.
 ## Privacy posture
 
 The companion only ever issues prefix-scoped `users.list` queries and
-per-id `users.get` reads against the configured domain. It never
-enumerates the directory, never downloads bulk data, and never writes to
-the Directory API. The only capability it holds beyond reading is
+per-id `users.get` reads against the configured domain, and, for an
+audience, `members.list` over the groups mapped to it, at the moment a
+report is sent. It never enumerates the directory, never downloads bulk
+data, and never writes to the Directory API. The only capability it holds beyond reading is
 `gmail.send`, which cannot read a mailbox.
 
 Operator queries are not logged by the companion. Audit-trail

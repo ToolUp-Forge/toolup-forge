@@ -11,7 +11,7 @@ open ToolUp.Reporting.IReportTemplateStore
 open ToolUp.Platform.Jobs
 open ToolUp.Platform.Compose
 
-// ─── In-memory doubles for the seams Phase 534 composes ──────────────
+// ─── In-memory doubles for the seams the reporting tier composes ─────
 //
 // The real `IBlobStorage` (`ToolUp.Platform.Testing.standardBlobStorage`)
 // and the real `DataObjectStore` over it are used wherever possible, so
@@ -158,11 +158,11 @@ type RecordingScheduler() =
 
         member _.Schedule registration = async {
             // Mirror the real scheduler's two refusals the API handler
-            // maps onto typed errors: an unparseable cron, and an
-            // unregistered handler name.
-            match registration.Trigger with
-            | CronTrigger expr ->
-                match CronExpression.tryParse expr with
+            // maps onto typed errors: an unparseable cron or an unknown
+            // zone, and an unregistered handler name.
+            match Trigger.tryCron registration.Trigger with
+            | Some(expr, timeZone) ->
+                match CronExpression.tryParseIn expr timeZone with
                 | Error reason -> return Result.Error(InvalidCron(expr, reason))
                 | Ok _ ->
                     if not (handlers.ContainsKey registration.Handler) then
@@ -214,7 +214,7 @@ type RecordingScheduler() =
                             }
 
                             return Result.Ok(Scheduled jobId)
-            | _ -> return Result.Error(ScheduleError.StorageFailure "this fake only schedules cron triggers")
+            | None -> return Result.Error(ScheduleError.StorageFailure "this fake only schedules cron triggers")
         }
 
         member _.Cancel(_, jobId) = async {

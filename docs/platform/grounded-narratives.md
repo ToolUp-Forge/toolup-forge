@@ -431,6 +431,47 @@ provider's artifact declares none, so no input is flagged as out of support yet.
 
 Recipe: [`docs/migrations/1222-forecast-with-model.md`](../migrations/1222-forecast-with-model.md).
 
+### A model line monitored, and suspended when it stops working
+
+A live model can stop being trustworthy while still producing numbers. A deployment declares a **monitor** per
+model line (`ModelLineMonitor`): the series it watches, how far ahead it forecasts them, a trailing window, a
+**band** (the most the rolling mean absolute error may be, in the line's display units), the fewest landed pairs
+before the accuracy is judged, and how a breach clears. Each **assessment** (`ModelLineAccuracy.assess`, run by the
+`ModelLineMonitorJob` a deployment schedules):
+
+- **keeps** the line's forecast of every watched series as forecast facts, from the period before the one in
+  progress, through `forecast_with_model`'s own path. Each fact's method names `<line>@<promotion>`;
+- **measures** the forecasts in force kept in the window against the actuals that landed for their periods, and
+  judges the mean error against the band;
+- **reads the line's staleness** under its refresh policy's staleness limit, where a policy is declared: the age of
+  the data the current artifact was fitted on (`ModelLineRefresh.freshness`);
+- **records** all of it as a `ModelLineAssessment`, with the flag it leaves. A breach flags the line; the flag stays
+  until a person clears it (`ModelLineMonitoring.clear`, naming the person and the reason), or, where the monitor
+  declares `ByPersonOrRecovery`, until an assessment finds the accuracy back inside the band.
+
+A flagged or stale line is **suspended** (`ModelLineMonitoring.status`). Its model-backed `fcst:` reference is
+withheld at every surface that publishes beyond the conversation, the refusal naming the suspension as its policy
+(`model-line-suspended:demand: accuracy outside band since 2026-04-05`, `model last refreshed 2026-01-15`). In the
+conversation it is admitted only as stated with the warning beside it: `forecast_with_model`'s renderings carry it,
+its answer states it as `warning`, and the gate refuses the rendering without it. The suspension is never silent.
+Staleness is judged against the clock at every read, so a line goes stale with no assessment; a refresh that moves
+the line ends the staleness the last assessment measured. With no monitoring store composed
+(`ModelForecastDeps.Monitoring = None`), no line is suspended.
+
+**Supersession is a read-time selection by the line's history.** The forecasts in force are those made under a
+promotion of the artifact the line names now (`ModelLine.promotionsOf`). A promotion of a new artifact takes the
+earlier one's forecasts out of force without writing anything, and a rollback, which promotes the earlier artifact
+anew, brings them back. Nothing kept is retracted, so the **forecast evolution** (`ModelLineAccuracy.evolution`)
+answers "how has our forecast for 2026-W32 changed?": every forecast of one period, one point per as-of, each naming
+the promotion and artifact that made it and whether it is in force.
+
+**The assessment is the evaluation record.** An evaluation run is keyed by an artifact and a scored holdout vintage;
+the rolling accuracy pairs kept forecast facts with actual facts and is scored over no vintage. So the assessment is
+its own record kind: it names the artifact in force and its promotion, the window, every forecast and actual fact it
+paired with the error, and the mean, which the fact base re-derives.
+
+Recipe: [`docs/migrations/1228-model-line-monitoring.md`](../migrations/1228-model-line-monitoring.md).
+
 ## Declared citable references
 
 A narrative may cite dated references other than Facts — a calendar event, a published price list.

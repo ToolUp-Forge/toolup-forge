@@ -552,12 +552,13 @@ module PipelineAssertion =
 // ─── `evaluate_pipeline` as a method card ────────────────────────────
 //
 // The pipeline tool is the method registry's first card, so the general case
-// and the special one are one mechanism. Its card is generated from the
-// shipped tool's own declaration (the description is its meaning, its
-// arguments after the slice are its parameters), so the tool a registry
-// builds from it declares exactly what the tool always declared, and the
-// binding keeps the tool's decoding, validation, evaluation and asserting
-// form unchanged. Under a pipeline profile the profile's fragment is the
+// and the special one are one mechanism. Its card carries a short meaning,
+// which the package's prompt-fragment generator writes into the method
+// profile; the tool a registry builds from it keeps the shipped tool's own
+// declaration (its description, and its arguments after the slice, an array
+// and an object the specification types no shape for), so it declares
+// exactly what the tool always declared, and the binding keeps the tool's
+// decoding, validation, evaluation and asserting form unchanged. Under a pipeline profile the profile's fragment is the
 // card's grammar, and the method profile carries it in the card's entry: a
 // deployment that serves the method profile does not serve the pipeline
 // profile's fragment beside it.
@@ -566,30 +567,55 @@ module PipelineAssertion =
 [<RequireQualifiedAccess>]
 module PipelineCard =
 
-    /// The definition the pipeline card binds to: SHA-256, lower-case hex,
-    /// over the pinned evaluator's package and version.
+    /// The definition the pipeline card binds to: the content address
+    /// (SHA-256, lower-case hex) of the pinned evaluator's package and version.
     let DefinitionHash: string =
         Text.Encoding.UTF8.GetBytes("Fuaran.Compute.DataFrame@" + PipelineTool.ComputeVersion)
         |> Security.Cryptography.SHA256.HashData
         |> Convert.ToHexString
-        |> _.ToLowerInvariant()
+        |> fun hex -> "sha256:" + hex.ToLowerInvariant()
 
-    let private sliceArguments =
-        SpecTool.sliceParameters |> List.map _.Name |> Set.ofList
+    let private exampleCall: Fuaran.Core.JVal =
+        match
+            Fuaran.MethodCards.Wire.read
+                """{"table":"<fact table id>","period_from":"2026-01-01","period_to":"2026-02-01","metrics":["revenue"],"pipeline":[{"$type":"groupBy","keys":["subject"],"aggregates":[{"name":"total","fn":"sum","of":"revenue"}]}]}"""
+        with
+        | Ok call -> call
+        | Error reason -> failwithf "the pipeline card's example call is not JSON: %s" reason
+
+    /// The card's meaning: what the tool computes, and, where `definition`
+    /// declares the assert argument, what that adds. The tool's full
+    /// description stays its declaration's.
+    let private summaryOf (definition: AIToolDefinition) : string =
+        let computes =
+            "Compute over one gated slice of one fact table without typing a number: a pipeline of transform steps whose result the user is shown and the model reads only the shape of."
+
+        if
+            definition.Parameters
+            |> List.exists (fun p -> p.Name = PipelineTool.AssertArgument)
+        then
+            computes
+            + " With the assert argument, it also asserts one numeric column of the result as facts."
+        else
+            computes
 
     /// The card for the tool `definition` declares: `PipelineTool.definition`,
     /// or `PipelineTool.definitionWithAssertions` where a deployment composes
-    /// derived assertions.
-    let cardOf (definition: AIToolDefinition) : MethodCard = {
+    /// derived assertions. It declares no argument of its own: the pipeline
+    /// and the assertion are an array and an object, which the specification
+    /// types no shape for, so the tool's own declaration of each stands.
+    let cardOf (definition: AIToolDefinition) : Fuaran.MethodCards.Card = {
         Identity = {
             Id = PipelineTool.OperationId
             Version = PipelineTool.ComputeVersion
             DefinitionHash = DefinitionHash
+            Binding = Fuaran.MethodCards.Binding.Kernel
             Package = "Fuaran.Compute.DataFrame"
-            Determinism = MethodDeterminism.HostRounded
+            Determinism = Fuaran.MethodCards.Determinism.HostRounded
+            Exactness = None
         }
         Meaning = {
-            Summary = definition.Description
+            Summary = summaryOf definition
             Answers =
                 "What a computation over one gated slice of one fact table gives: totals, rankings, filters, running and lagged values, bands and reshapes."
             Assumes = [
@@ -603,22 +629,13 @@ module PipelineCard =
                 "the question is answered by one fact, which the fact tools read directly"
             ]
             Alternatives = []
-            Choice = MethodChoice.Mechanical
+            Choice = Fuaran.MethodCards.Choice.Mechanical
         }
         Signature = {
             ToolName = definition.Name
-            Parameters =
-                definition.Parameters
-                |> List.filter (fun p -> not (sliceArguments.Contains p.Name))
-                |> List.map (fun p -> {
-                    Name = p.Name
-                    Meaning = p.Description
-                    Schema = p.Type
-                    Required = p.Required
-                    Default = p.Default
-                    Range = None
-                    Role = None
-                })
+            Parameters = []
+            Roles = []
+            Seed = None
             Refusals = []
         }
         Outputs = {
@@ -631,7 +648,6 @@ module PipelineCard =
             ]
             Diagnostics = []
             Warnings = [ "an output column computed from a withheld cell is withheld, with its count" ]
-            Facts = []
         }
         Interpretation = {
             Rules = [
@@ -648,8 +664,7 @@ module PipelineCard =
         Examples = [
             {
                 Title = "Total per site"
-                Call =
-                    """{"table":"<fact table id>","period_from":"2026-01-01","period_to":"2026-02-01","metrics":["revenue"],"pipeline":[{"$type":"groupBy","keys":["subject"],"aggregates":[{"name":"total","fn":"sum","of":"revenue"}]}]}"""
+                Call = exampleCall
                 Result = "One row per site, with the column 'total'."
                 Explanation =
                     "Each row is a site's revenue summed over the month; present the result rather than restating its totals."

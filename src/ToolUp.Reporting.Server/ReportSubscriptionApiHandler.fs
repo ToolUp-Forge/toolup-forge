@@ -6,7 +6,7 @@ open ToolUp.Reporting
 open ToolUp.Platform.Jobs
 open ToolUp.Platform.Compose
 
-// ─── Phase 534.C — the management handler ────────────────────────────
+// ─── The management handler ──────────────────────────────────────────
 //
 // Builds an `IReportSubscriptionApi` scoped to one caller. The scope is
 // resolved upstream and closed over here, so no method takes one and
@@ -65,6 +65,10 @@ type ReportSubscriptionApiDeps = {
     /// supports and what a cron-scheduled report needs; a deployment on
     /// a distributed scheduler may raise it.
     Precision: JobPrecision
+    /// How an audience is read — the SAME value the job handler is built
+    /// with, so a subscription is accepted only for an audience its runs can
+    /// read. `None`: a subscription naming an audience is refused.
+    Audiences: SubscriptionAudiences option
 }
 
 /// The scheduler job id for a subscription is derived, not stored: the
@@ -74,12 +78,17 @@ type ReportSubscriptionApiDeps = {
 /// mechanism `ScheduledJobDeclaration.registerWith` uses for
 /// compose-time declarations, applied to a runtime-created job.
 ///
-/// Phase 1005 — the cadence is part of the key because a scheduled job's
-/// trigger never changes: a scheduler answers an idempotency hit with the
-/// job it already holds, cron and all. A new cadence is therefore a new
-/// job, and `syncJob` cancels the one with the old cadence.
-let private idempotencyFor (id: SubscriptionId) (schedule: string) : IdempotencyKey = {
-    Key = $"report-subscription-{id}@{schedule}"
+/// The cadence is part of the key because a scheduled job's trigger never
+/// changes: a scheduler answers an idempotency hit with the job it already
+/// holds, cron and all. A new cadence is therefore a new job, and
+/// `syncJob` cancels the one with the old cadence. A time zone is part of
+/// the cadence: a subscription naming one appends `@{zone}`, and one
+/// naming none keeps the key it always had.
+let private idempotencyFor (id: SubscriptionId) (schedule: string) (timeZone: string option) : IdempotencyKey = {
+    Key =
+        match timeZone with
+        | None -> $"report-subscription-{id}@{schedule}"
+        | Some zone -> $"report-subscription-{id}@{schedule}@{zone}"
     TtlSeconds = 60 * 60 * 24 * 365
 }
 
@@ -87,8 +96,8 @@ let private registrationFor (deps: ReportSubscriptionApiDeps) (subscription: Rep
     ScopeId = subscription.ScopeId
     Handler = ReportSubscription.JobHandlerName
     Payload = ReportSubscriptionJobHandler.encodePayload subscription.Id
-    Trigger = CronTrigger subscription.Schedule
-    Idempotency = Some(idempotencyFor subscription.Id subscription.Schedule)
+    Trigger = Trigger.cron subscription.TimeZone subscription.Schedule
+    Idempotency = Some(idempotencyFor subscription.Id subscription.Schedule subscription.TimeZone)
     RetryPolicy = deps.RetryPolicy
     ShardKey = Some subscription.Id
     Precision = deps.Precision
@@ -131,7 +140,7 @@ let private findJob
 let SubscriptionScopeNotReissued =
     "this subscription's job was scheduled without a carried scope, and this deployment's scheduler cannot re-issue one (IJobScopeReissue) — delete and re-create the subscription, or compose a scheduler that re-issues"
 
-/// Phase 991 — re-issue the carried scope of a subscription's job under the
+/// Re-issue the carried scope of a subscription's job under the
 /// saving request's scope. A scheduler that cannot re-issue is a refusal only
 /// when the job carries no token at all — the one case where the save would
 /// otherwise leave it running anonymous without saying so; a job that already
@@ -167,18 +176,18 @@ let private restampJob
 /// call returns the existing job rather than creating a duplicate — and a
 /// job recovered by its key keeps the scope it was first scheduled under.
 ///
-/// Phase 990 — the job is scheduled through the typed overload, under the
+/// The job is scheduled through the typed overload, under the
 /// scope the platform resolved for the creating request, when that scope
 /// names the shard the subscription is written to; the scheduler then
-/// carries it (Phase 935) and hands it back on `JobContext.Scope` when the
+/// carries it and hands it back on `JobContext.Scope` when the
 /// job runs. Anything else — the anonymous scope, or a resolved scope for
 /// another shard — keeps the string overload, whose job runs anonymous: a
 /// subscription is never scheduled under a scope it is not stored in.
 ///
-/// Phase 991 — with `restamp`, a job recovered by its key under a scope that
+/// With `restamp`, a job recovered by its key under a scope that
 /// owns the subscription's shard has its carried scope RE-ISSUED under that
-/// scope (`JobScopeReissue`), so a subscription scheduled anonymously before
-/// Phase 990 — or whose token a restarted ephemeral carrier no longer
+/// scope (`JobScopeReissue`), so a subscription scheduled anonymously —
+/// or whose token a restarted ephemeral carrier no longer
 /// redeems — moves onto the saving request's scope by being saved.
 let private syncJob
     (deps: ReportSubscriptionApiDeps)
@@ -190,9 +199,9 @@ let private syncJob
         let registration = registrationFor deps subscription
         let carried = CarriedJobScope.owns requestScope subscription.ScopeId
 
-        // Phase 1005 — the subscription's live job is kept when it is on the
-        // subscription's cadence, whatever key it was scheduled under. One on
-        // another cadence cannot be re-pointed (a scheduler keeps a job's
+        // The subscription's live job is kept when it is on the subscription's
+        // cadence and zone, whatever key it was scheduled under. One on another
+        // cadence or zone cannot be re-pointed (a scheduler keeps a job's
         // trigger), so it is cancelled and the cadence's own job scheduled.
         let! live = findJob deps subscription.ScopeId subscription.Id
 
@@ -255,7 +264,17 @@ let private saveUnder
     (request: NewReportSubscription)
     : Async<Result<ReportSubscription, SubscriptionError>> =
     async {
-        match ReportSubscriptionStore.validate deps.Producers scopeId id createdBy createdAt lastRun request with
+        match
+            ReportSubscriptionStore.validate
+                deps.Producers
+                deps.Audiences
+                scopeId
+                id
+                createdBy
+                createdAt
+                lastRun
+                request
+        with
         | Error e -> return Error e
         | Ok subscription ->
             let! stored = deps.Subscriptions.Save(scopeId, subscription)
@@ -367,7 +386,7 @@ let private build
                     match cancelled with
                     | Result.Error refusal -> return Error(SchedulerUnavailable(JobTransitionError.message refusal))
                     | Result.Ok() ->
-                        // Phase 971 — the store raises when storage refuses the
+                        // The store raises when storage refuses the
                         // delete; answer it as a refused save is answered. The
                         // job is already cancelled, which is the visible,
                         // re-runnable side of the order chosen above.
@@ -403,7 +422,7 @@ let private build
     }
 
 /// Build a per-scope `IReportSubscriptionApi` whose subscriptions' jobs run
-/// under the scope the platform resolved for the request (Phase 990).
+/// under the scope the platform resolved for the request.
 ///
 /// `requestScope` is that scope — what `ScopeResolution.forRequest` returns
 /// for the managing request — and `scopeId` the shard the subscriptions
@@ -413,15 +432,16 @@ let private build
 /// the request-path fact tools (`GroundedNarrativeProducer`) needs the
 /// resolved scope and refuses without it, so a deployment composing one
 /// mounts this rather than `create` — and `ReportingCompose.withReportSubscriptions`
-/// hands out exactly this factory (Phase 991):
+/// hands out exactly this factory:
 ///
 /// ```fsharp
 /// ReportSubscriptionApiHandler.createUnder deps principal (ScopeResolution.forRequest ctx) scopeId
 /// ```
 ///
 /// An UPDATE through it re-issues the job's carried scope under
-/// `requestScope` (Phase 991, `JobScopeReissue`), so a subscription whose job
-/// was scheduled anonymously — before Phase 990, or through `create` — is
+/// `requestScope` (`JobScopeReissue`), so a subscription whose job
+/// was scheduled anonymously — through `create`, or before jobs carried a
+/// scope — is
 /// brought onto the saving request's scope by being saved, not re-created.
 let createUnder
     (deps: ReportSubscriptionApiDeps)
@@ -434,7 +454,7 @@ let createUnder
 /// Build a per-scope `IReportSubscriptionApi` whose subscriptions' jobs are
 /// scheduled under NO resolved scope and run anonymous on `JobContext.Scope`
 /// — the explicit opt-out from `createUnder`, which is what
-/// `ReportingCompose.withReportSubscriptions` mounts (Phase 991). Use it only
+/// `ReportingCompose.withReportSubscriptions` mounts. Use it only
 /// for subscriptions whose producers read nothing scoped; a grounded
 /// narrative scheduled through it refuses on every run (`ScopeNotReMinted`).
 /// Saving through it never re-stamps a job's carried scope.
@@ -444,12 +464,12 @@ let createUnder
 let create (deps: ReportSubscriptionApiDeps) (principal: string) (scopeId: string) : IReportSubscriptionApi =
     build deps principal ResolvedScope.anonymous scopeId
 
-/// Phase 1005 — seed the row a standing declaration stores under, as the
+/// Seed the row a standing declaration stores under, as the
 /// declared principal and under the scope the deployment's resolver resolved
 /// that principal to (`principalScope`). The row is the one keyed `id` at that
 /// scope: absent, it is created and its job scheduled under `principalScope`;
 /// present, it is updated in place; either way its job's carried scope is re-issued
-/// under `principalScope` (Phase 991) — as it is for a job a retirement
+/// under `principalScope` — as it is for a job a retirement
 /// cancelled and a re-declaration revives — so a re-deploy re-seals the
 /// scope a restarted ephemeral carrier no longer redeems. An existing row keeps its
 /// creation time, run history and enabled state — a pause is the operator's,
@@ -494,8 +514,7 @@ let seedStanding
 /// reports exist and whether they are working is the ordinary operator
 /// question, and the attribute gate already refuses anonymous callers.
 ///
-/// A decorator rather than a constructor parameter, following Phase
-/// 619 exactly: the deployment's answer to "may this caller manage
+/// A decorator rather than a constructor parameter: the deployment's answer to "may this caller manage
 /// subscriptions?" is its own role model, which forge cannot express,
 /// and a decorator composes without a combinatorial set of factories.
 ///

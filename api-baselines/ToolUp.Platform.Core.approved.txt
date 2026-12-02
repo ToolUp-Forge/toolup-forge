@@ -1008,6 +1008,13 @@ ToolUp.Platform.ArtifactsSourceModule (class)
 ToolUp.Platform.ArtifactsSourceModule.value : System.String (literal)
 ToolUp.Platform.AssetSourceModule (class)
 ToolUp.Platform.AssetSourceModule.value : System.String (literal)
+ToolUp.Platform.AudienceGroups (class)
+ToolUp.Platform.AudienceGroups.groupsOf(System.String, Microsoft.FSharp.Collections.FSharpMap`2[System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String]]) : Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Collections.FSharpList`1[System.String]]
+ToolUp.Platform.AudienceGroups.ofGroupAliases(Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.String]) : Microsoft.FSharp.Collections.FSharpMap`2[System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String]]
+ToolUp.Platform.AudienceMember (class)
+ToolUp.Platform.AudienceMember..ctor(System.String, System.String)
+ToolUp.Platform.AudienceMember.Email : System.String { get }
+ToolUp.Platform.AudienceMember.UserId : System.String { get }
 ToolUp.Platform.AuditAttribute (class)
 ToolUp.Platform.AuditAttribute..ctor(System.String)
 ToolUp.Platform.AuditAttribute.KindName : System.String { get }
@@ -7849,6 +7856,8 @@ ToolUp.Platform.IAnonymousSessionMigrator.Migrate(System.String, ToolUp.Platform
 ToolUp.Platform.IAnswerProvenanceAnchors (interface)
 ToolUp.Platform.IAnswerProvenanceAnchors.CompositionSealId : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
 ToolUp.Platform.IAnswerProvenanceAnchors.TryCertificateRef(System.String, System.Guid, Microsoft.FSharp.Collections.FSharpList`1[System.String]) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpOption`1[System.String]]
+ToolUp.Platform.IAudienceDirectory (interface)
+ToolUp.Platform.IAudienceDirectory.GroupMembers(Microsoft.FSharp.Collections.FSharpList`1[System.String]) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.AudienceMember], System.String]]
 ToolUp.Platform.IAuditLog (interface)
 ToolUp.Platform.IAuditLog.GetAuditTrail(ToolUp.Platform.AuditScope, Microsoft.FSharp.Core.FSharpOption`1[System.Tuple`2[System.DateTime, System.DateTime]], Microsoft.FSharp.Core.FSharpOption`1[System.String]) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.AuditEvent]]
 ToolUp.Platform.IAuditLog.Record(ToolUp.Platform.AuditScope, ToolUp.Platform.AuditSubject, ToolUp.Platform.AuditEvent) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.Unit, ToolUp.Platform.AuditWriteError]]
@@ -15048,6 +15057,7 @@ ToolUp.Platform.Trigger (class)
 ToolUp.Platform.Trigger.IsCronTrigger : System.Boolean { get }
 ToolUp.Platform.Trigger.IsManual : System.Boolean { get }
 ToolUp.Platform.Trigger.IsOnEvent : System.Boolean { get }
+ToolUp.Platform.Trigger.IsZonedCronTrigger : System.Boolean { get }
 ToolUp.Platform.Trigger.Manual : ToolUp.Platform.Trigger { get }
 ToolUp.Platform.Trigger.Tag : System.Int32 { get }
 ToolUp.Platform.Trigger+CronTrigger (class)
@@ -15058,6 +15068,13 @@ ToolUp.Platform.Trigger+Tags (class)
 ToolUp.Platform.Trigger+Tags.CronTrigger : System.Int32 (literal)
 ToolUp.Platform.Trigger+Tags.Manual : System.Int32 (literal)
 ToolUp.Platform.Trigger+Tags.OnEvent : System.Int32 (literal)
+ToolUp.Platform.Trigger+Tags.ZonedCronTrigger : System.Int32 (literal)
+ToolUp.Platform.Trigger+ZonedCronTrigger (class)
+ToolUp.Platform.Trigger+ZonedCronTrigger.expression : System.String { get }
+ToolUp.Platform.Trigger+ZonedCronTrigger.timeZone : System.String { get }
+ToolUp.Platform.TriggerModule (class)
+ToolUp.Platform.TriggerModule.cron(Microsoft.FSharp.Core.FSharpOption`1[System.String], System.String) : ToolUp.Platform.Trigger
+ToolUp.Platform.TriggerModule.tryCron(ToolUp.Platform.Trigger) : Microsoft.FSharp.Core.FSharpOption`1[System.Tuple`2[System.String, Microsoft.FSharp.Core.FSharpOption`1[System.String]]]
 ToolUp.Platform.TriggerSource (class)
 ToolUp.Platform.TriggerSource.IsScheduledByCron : System.Boolean { get }
 ToolUp.Platform.TriggerSource.IsScheduledByEvent : System.Boolean { get }

@@ -24,15 +24,8 @@ open ToolUp.Platform.Compose
 // deployment wants. Sub-companion impls (Pdf, Docx, Xlsx, Pptx) call
 // `registry.Register` against their own factory.
 //
-// The full `ReportingServerApp.run` flat-superset wrapper (which
-// composes the registry + template store + API handler + IAuditLog
-// + IDataObjectStore wiring into a single fluent ServerApp builder)
-// is a follow-up in this phase. Today's MVP exposes the building
-// blocks; consumers wire `ReportApiHandler.create` into their own
-// composition root manually. The Phase 23 acceptance criteria
-// ("Worked example: TestHarness registers a Markdown template…") is
-// satisfied by the Core + Server building-blocks; the fluent
-// wrapper lands in a follow-up commit.
+// These are building blocks: consumers wire `ReportApiHandler.create`
+// into their own composition root.
 
 /// Build a registry pre-populated with the zero-dep default
 /// renderers (Markdown + HTML). Sub-companions register additional
@@ -49,9 +42,9 @@ let withRenderer (renderer: IReportRenderer) (registry: RendererRegistry) =
     registry.Register renderer |> ignore
     registry
 
-// ─── Narrative components (Phase 534, closing 575's spillover) ───────
+// ─── Narrative components ────────────────────────────────────────────
 //
-// Phase 575 shipped `DocxReportRenderer.createWith`, which takes a
+// `DocxReportRenderer.createWith` takes a
 // registry resolving narrative `Component(name, props)` blocks to a
 // picture. Nothing here offered a place to declare one, so a deployment
 // composing the Docx renderer reached for the no-argument `create ()`
@@ -72,7 +65,7 @@ let withRenderer (renderer: IReportRenderer) (registry: RendererRegistry) =
 // }
 // ```
 //
-// **Absent registration degrades exactly as Phase 575 shipped.**
+// **Absent registration degrades exactly as `create ()` does.**
 // `NarrativeComponents` defaults to `ReportComponentRegistry.empty`, so
 // a deployment that composes renderers and says nothing about
 // components gets byte-identical behaviour to `create ()` (GP 11), and
@@ -114,7 +107,7 @@ let buildRegistryWith (options: ReportingComposeOptions) : RendererRegistry =
 
     registry
 
-// ─── Scheduled subscriptions (Phase 534.D) ───────────────────────────
+// ─── Scheduled subscriptions ─────────────────────────────────────────
 //
 // Opt-in, and loudly so. Subscriptions compose three seams the SDK does
 // not require a deployment to have — a job scheduler, a data-object
@@ -122,7 +115,7 @@ let buildRegistryWith (options: ReportingComposeOptions) : RendererRegistry =
 // gets a feature that appears to work (a subscription is created, a
 // list shows it) and never delivers anything.
 //
-// The Phase 623 `DeferredScheduledJobDeclaration` machinery already
+// The `DeferredScheduledJobDeclaration` machinery already
 // handles the "no scheduler" case with a warning at StartAsync, and
 // that is the right shape for a job DECLARED at compose time. It is the
 // wrong shape here, because subscriptions are created at RUNTIME: by
@@ -157,13 +150,14 @@ let subscriptionDiagnostic (missing: string list) =
 /// factory — `ReportSubscriptionApiHandler.createUnder`, taking the
 /// principal, the scope the platform resolved for the managing request
 /// (`ScopeResolution.forRequest ctx`) and the shard the subscriptions are
-/// stored in. Phase 991: a subscription created through it runs under its
-/// creator's scope with no further opt-in, and re-saving one re-stamps its
-/// job; the anonymous `ReportSubscriptionApiHandler.create` is the explicit,
-/// named opt-out, and this function never hands it out. Both are returned rather than registered here because
-/// registration is the composition root's job — this function's
-/// responsibility is that the parts are consistent with each other,
-/// which is exactly what the shared `RetryPolicy` below buys.
+/// stored in. A subscription created through it runs under its creator's
+/// scope with no further opt-in, and re-saving one re-stamps its job; the
+/// anonymous `ReportSubscriptionApiHandler.create` is the explicit, named
+/// opt-out, and this function never hands it out. Both are returned rather
+/// than registered here because registration is the composition root's job
+/// — this function's responsibility is that the parts are consistent with
+/// each other, which is exactly what the shared `RetryPolicy` and
+/// `SubscriptionAudiences` below buy.
 ///
 /// `missing` is supplied by the caller rather than probed: a compose
 /// helper in a sub-companion cannot see the deployment's
@@ -192,11 +186,22 @@ let withReportSubscriptions
             ]
         )
 
+    if not (SubscriptionAudiences.same deps.Audiences apiDeps.Audiences) then
+        // The API accepts a subscription for an audience it can read; the job
+        // reads it at each send. Two values would accept one the runs cannot
+        // resolve, or read members from a directory the API never checked.
+        raise (
+            ReportSubscriptionsNotComposable [
+                "a single SubscriptionAudiences — the job handler and the API handler were given different ones"
+            ]
+        )
+
     ReportSubscriptionJobHandler.create deps, ReportSubscriptionApiHandler.createUnder apiDeps
-// ─── Standing subscriptions (Phase 1005) ─────────────────────────────
+
+// ─── Standing subscriptions ──────────────────────────────────────────
 //
 // A subscription created on a request carries the scope that request
-// resolved (Phases 990/991). A STANDING subscription is declared in the
+// resolved. A STANDING subscription is declared in the
 // composition instead — "run report R on cadence C as principal P, deliver
 // to D" — so a fresh deployment runs it with nobody signing in. It names a
 // principal, never a scope: at startup the deployment's own scope resolver
@@ -209,7 +214,7 @@ let withReportSubscriptions
 // checked before anything is written: its key, its principal (declared,
 // resolved, to a persistent scope), its template (present at that scope),
 // and the subscription itself (producer, cadence, parameters, format,
-// recipients). Any refusal fails the host's start naming every failing
+// recipients or audience). Any refusal fails the host's start naming every failing
 // subscription and what it lacks, and seeds nothing.
 //
 // **Idempotent.** A declaration's row is keyed on its key at its
@@ -261,7 +266,7 @@ type StandingSubscriptionRefusal =
     /// The declared template does not exist at the principal's scope.
     | StandingTemplateMissing of subscription: string * templateId: TemplateId * scopeId: string
     /// The subscription itself is invalid: unknown producer, bad cadence,
-    /// parameters, format or recipients.
+    /// parameters, format, recipients or audience.
     | InvalidStandingSubscription of subscription: string * error: SubscriptionError
     /// The deployment composes no `DeclaredPrincipalResolver` — it was not
     /// built through the platform's composition.
@@ -381,6 +386,7 @@ let private checkOne
                     let validated =
                         ReportSubscriptionStore.validate
                             deps.Api.Producers
+                            deps.Api.Audiences
                             scope.ScopeId
                             (StandingReportSubscription.subscriptionId d.Key)
                             principal.UserId.Value

@@ -3,7 +3,7 @@
 
 namespace ToolUp.Platform
 
-// ─── 0.5.7 — IUserDirectory substrate + IUserDirectoryApi contract ──────
+// ─── IUserDirectory substrate + IUserDirectoryApi contract ──────────────
 //
 // Generic directory-lookup + invitation-notification surface so the
 // team-management UI can offer a "type a name, pick a match" affordance
@@ -164,6 +164,66 @@ type IUserDirectory =
     abstract member SearchUsers: query: string * take: int -> Async<Result<UserSummary list, string>>
     abstract member ResolveUsers: ids: string list -> Async<Result<UserSummary list, string>>
     abstract member NotifyInvitation: notification: InvitationNotification -> Async<Result<unit, string>>
+
+/// One member of an audience, read from the directory at the moment a
+/// message is sent to it: the member's stable directory id and the address
+/// the directory holds for it. Never stored: a caller holds it for one send
+/// and drops it.
+type AudienceMember = { UserId: string; Email: string }
+
+/// A directory that can say who is in a group NOW: the capability an
+/// audience-addressed send reads its recipients through. A capability beside
+/// `IUserDirectory` rather than a member of it, so a directory companion
+/// that cannot list a group's members implements nothing it cannot honour.
+///
+/// `GroupMembers` returns every USER that belongs to one of `groupIds`,
+/// directly or through nested groups, read when it is called:
+///   * Transitive. A member of a group inside a named group is a member.
+///   * Users only. A nested group, a device, a service principal or any
+///     other non-user entry is skipped, never returned as a member.
+///   * De-duplicated across the groups, by `UserId`.
+///   * Addressable only. A user the directory holds no address for is
+///     skipped: there is nothing to send it to.
+///   * Fresh. Nothing is cached across calls, so a member removed from a
+///     group is absent from the next call and a member added is present.
+///   * Whole or not at all. Every page of every group is read, or the call
+///     returns `Error`: a partial membership is never returned, because a
+///     send to part of an audience reads, to whoever sent it, as a send to
+///     all of it. `Ok []` is an audience that has no members, not a failure.
+///
+/// The ids are the directory provider's own (an Entra object id, a Google
+/// Workspace user id): the ids its sign-in tokens carry, so a member is the
+/// same principal the publication's audience admits at sign-in.
+type IAudienceDirectory =
+    abstract member GroupMembers: groupIds: string list -> Async<Result<AudienceMember list, string>>
+
+/// Which directory groups make up each audience role: role -> group ids.
+/// Supplied at composition and derived from the one map the deployment
+/// already keeps — `ClaimMapping.GroupAliases`, group id -> role name, which
+/// turns a group a reader signs in with into the role a page names — so the
+/// role a page admits and the groups an email is addressed to can never be
+/// two lists that drift.
+module AudienceGroups =
+    /// Invert `ClaimMapping.GroupAliases` (group id -> role): each role maps
+    /// to every group id aliased to it, in id order. A blank id or role is
+    /// dropped.
+    let ofGroupAliases (groupAliases: Map<string, string>) : Map<string, string list> =
+        groupAliases
+        |> Map.toList
+        |> List.filter (fun (groupId, role) ->
+            not (System.String.IsNullOrWhiteSpace groupId)
+            && not (System.String.IsNullOrWhiteSpace role))
+        |> List.groupBy (fun (_, role) -> role.Trim())
+        |> List.map (fun (role, pairs) -> role, pairs |> List.map (fun (groupId, _) -> groupId.Trim()) |> List.sort)
+        |> Map.ofList
+
+    /// The groups `audience` is made of, or `None` when no group is aliased
+    /// to it.
+    let groupsOf (audience: string) (groups: Map<string, string list>) : string list option =
+        if System.String.IsNullOrWhiteSpace audience then
+            None
+        else
+            groups.TryFind(audience.Trim()) |> Option.filter (List.isEmpty >> not)
 
 /// ToolUp.Remoting contract surfaced at `/api/IUserDirectoryApi/*`.
 /// Called by the SDK's directory typeahead with a debounced prefix.

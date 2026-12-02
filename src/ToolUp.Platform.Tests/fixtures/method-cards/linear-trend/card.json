@@ -1,0 +1,186 @@
+{
+  "family": "method-card/v1",
+  "identity": {
+    "id": "linear-trend",
+    "version": "1.0.0",
+    "definitionHash": "sha256:cef233c8bc40c8fa4fdbeaa075f21b5ea07e618c06b774838f4b76fa9c666e8a",
+    "binding": "kernel",
+    "package": "Example.Trends",
+    "determinism": "HostRounded",
+    "exactness": "HostRounded"
+  },
+  "meaning": {
+    "summary": "Fits a straight line to a measure across waves by least squares and reports how much it changes per wave, with an interval.",
+    "answers": "Is this measure rising or falling across the waves, and by how much each wave?",
+    "assumes": [
+      "the change is steady from wave to wave",
+      "the waves are evenly spaced, or numbered by their spacing"
+    ]
+  },
+  "applicability": {
+    "preconditions": [
+      {
+        "name": "ThreeObservations",
+        "statement": "the data has at least three observations",
+        "remedy": "add waves before fitting a trend",
+        "check": {
+          "kind": "minRows",
+          "rows": 3
+        }
+      },
+      {
+        "name": "WavesOrdered",
+        "statement": "the wave column orders the waves in time",
+        "remedy": "bind a wave column whose values sort in time order"
+      }
+    ],
+    "doesNotApply": [
+      "the measure jumps at a known break between waves",
+      "there are only two waves"
+    ],
+    "alternatives": [
+      {
+        "method": "a wave-on-wave difference",
+        "preferWhen": "there are only two waves"
+      },
+      {
+        "method": "a segmented trend",
+        "preferWhen": "there is a known break"
+      }
+    ],
+    "choice": {
+      "kind": "Mechanical"
+    }
+  },
+  "signature": {
+    "toolName": "fit_linear_trend",
+    "parameters": [
+      {
+        "name": "confidence",
+        "meaning": "The confidence level of the interval around the slope.",
+        "type": "number",
+        "minimum": 0.5,
+        "maximum": 0.999,
+        "required": false,
+        "default": 0.95
+      },
+      {
+        "name": "fit",
+        "meaning": "Whether rows count equally or by their weight.",
+        "type": "string",
+        "admissible": [
+          "ordinary",
+          "weighted"
+        ],
+        "required": false,
+        "default": "ordinary"
+      }
+    ],
+    "roles": [
+      {
+        "role": "features",
+        "meaning": "The measure.",
+        "required": true,
+        "many": false,
+        "levels": [
+          "numeric"
+        ]
+      },
+      {
+        "role": "wave",
+        "meaning": "The wave each row belongs to.",
+        "required": true,
+        "many": false,
+        "levels": [
+          "numeric",
+          "ordinal"
+        ]
+      },
+      {
+        "role": "weight",
+        "meaning": "The weight of each row, read when the fit is weighted.",
+        "required": false,
+        "many": false,
+        "levels": [
+          "numeric"
+        ]
+      }
+    ],
+    "refusals": [
+      {
+        "name": "SingularDesign",
+        "statement": "the waves are not all the same",
+        "remedy": "bind a wave column with at least two distinct waves"
+      }
+    ]
+  },
+  "outputs": {
+    "tables": [
+      {
+        "name": "trend",
+        "meaning": "The fitted line.",
+        "columns": [
+          {
+            "name": "term",
+            "meaning": "'intercept' or 'slope'."
+          },
+          {
+            "name": "estimate",
+            "meaning": "The estimate."
+          },
+          {
+            "name": "lower",
+            "meaning": "The lower end of the interval."
+          },
+          {
+            "name": "upper",
+            "meaning": "The upper end of the interval."
+          }
+        ]
+      }
+    ],
+    "diagnostics": [
+      {
+        "name": "rSquared",
+        "meaning": "The share of the variation across rows the line accounts for; from 0 to 1.",
+        "healthy": "There is no healthy value: a low value says the waves differ little against the variation within them, not that the slope is wrong.",
+        "bands": []
+      }
+    ],
+    "warnings": [
+      "the interval around the slope includes zero"
+    ]
+  },
+  "interpretation": {
+    "rules": [
+      "Read the interval before the slope: when it includes zero the direction is not established.",
+      "The slope is per wave, in the measure's own unit.",
+      "Floating-point rounding may differ in the last digit between hosts; compare at the reported precision."
+    ],
+    "say": [
+      "The measure changes by the slope in {trend} per wave, within the interval beside it."
+    ],
+    "neverSay": [
+      "that the trend will continue",
+      "a cause for the trend"
+    ]
+  },
+  "presentation": {
+    "blocks": [
+      "line chart of the measure by wave with the fitted line"
+    ]
+  },
+  "examples": [
+    {
+      "title": "Five waves of a measure",
+      "call": {
+        "roles": {
+          "features": "score",
+          "wave": "wave"
+        }
+      },
+      "result": "slope 0.21 per wave (0.08 to 0.34)",
+      "explanation": "The interval excludes zero, so the measure is rising by about a fifth of a point a wave."
+    }
+  ]
+}

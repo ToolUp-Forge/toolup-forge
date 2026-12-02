@@ -1131,13 +1131,20 @@ let private withholdUnverifiedSentences (answer: string) (verification: AnswerVe
             while start >= 0 && not (isTerminator start) do
                 start <- start - 1
 
+            // the whitespace that separates this sentence from the one before
+            // stays, so the flag does not run into the previous sentence
+            start <- start + 1
+
+            while Char.IsWhiteSpace answer.[start] do
+                start <- start + 1
+
             let mutable stop = index
 
             while stop < answer.Length && not (isTerminator stop) do
                 stop <- stop + 1
 
             // include the terminator so it is removed with the sentence
-            (start + 1), (if stop < answer.Length then stop + 1 else stop)
+            start, (if stop < answer.Length then stop + 1 else stop)
 
         // Distinct sentence spans containing at least one number no class
         // admitted.

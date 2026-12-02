@@ -13,10 +13,10 @@ open ToolUp.Platform.Scope
 open ToolUp.Platform.Jobs
 open ToolUp.Platform.Compose
 
-// ─── ReactiveDataChange (Phase 623.C — react to data arrival) ─────────
+// ─── ReactiveDataChange — react to data arrival ───────────────────────
 //
-// Phase 561 built `RecomputeJobHandler.reactToDataChange` and left
-// it with no caller: nothing in a composed deployment told the fact tier
+// `RecomputeJobHandler.reactToDataChange` had no caller of its own:
+// nothing in a composed deployment told the fact tier
 // that a data-object version had landed, so "reactive" recomputation was
 // only ever schedule-driven. This file is the seam that closes it.
 //
@@ -59,7 +59,7 @@ open ToolUp.Platform.Compose
 // least one non-`Manual` `RecomputePolicy` *and* an `IJobScheduler` is
 // present, a save costs one boolean test over an immutable singleton and
 // touches no store. A deployment that declares no recompute policy
-// therefore behaves — and pays — exactly as it did before Phase 623; the
+// therefore behaves — and pays — exactly as if this decorator were absent; the
 // declaration IS the opt-in.
 //
 // **Never breaks a write.** The reaction runs after the inner store has
@@ -101,8 +101,8 @@ type FactDataChangeReaction = ResolvedScope -> string list -> Async<unit>
 /// Decorator over the composed `IDataObjectStore` that drives fact
 /// invalidation when a version lands. Every non-version-producing member
 /// delegates verbatim. `currentScope` yields the scope the platform
-/// resolved for the principal making the write, when there is one
-/// (Phase 930); the decorator only ever selects it, never builds one.
+/// resolved for the principal making the write, when there is one;
+/// the decorator only ever selects it, never builds one.
 type ReactiveDataObjectStore
     (
         inner: IDataObjectStore,
@@ -192,7 +192,7 @@ type ReactiveDataObjectStore
         member _.Erase(scopeId, subjectUserId, policy, dryRun) =
             inner.Erase(scopeId, subjectUserId, policy, dryRun)
 
-    // Phase 753 — the decorator must not hide the inner store's
+    // The decorator must not hide the inner store's
     // compare-and-set capability, or every entity store composed over it
     // silently drops to the compare-then-save fallback. Forward through
     // the shared probe (which itself falls back when `inner` lacks the
@@ -218,7 +218,7 @@ type ReactiveDataObjectStore
             return result
         }
 
-        // Phase 806 — same forwarding through the shared probe; a delete
+        // Same forwarding through the shared probe; a delete
         // produces no version, so, like `Delete`, it triggers no reaction.
         member _.DeleteIfVersion(scopeId, objectId, expectedVersion) =
             ConditionalDataObjectStore.deleteIfVersion inner scopeId objectId expectedVersion
@@ -284,7 +284,7 @@ module ReactiveDataChange =
                             changeScope
                             changedIds
 
-                    // Phase 1105 — a recompute that did not start is not
+                    // A recompute that did not start is not
                     // dropped here. The reaction has no failure channel but
                     // the raise, which the decorator logs at Warn beside the
                     // object and scope (the write stands); `combine` still
@@ -337,7 +337,7 @@ module ReactiveDataChange =
         (logger: ILogger)
         : IDataObjectStore =
         ReactiveDataObjectStore(inner, armed, currentScope, react, logger) :> IDataObjectStore
-// ─── Phase 985 — grounded narratives react to data arrival ───────────
+// ─── Grounded narratives react to data arrival ───────────────────────
 //
 // A registered grounded narrative names the metrics it is written from
 // (`GroundedNarrativeDefinition.DependsOnMetrics`). When a data-object
@@ -362,8 +362,8 @@ module ReactiveDataChange =
 //
 // **Only a RESOLVED change enqueues a run.** The run's model reads facts
 // through the request-path fact tools, which take only a scope the platform
-// resolved (Phase 797); the job is scheduled under the write's resolved
-// scope and runs under it re-minted (Phase 818/935). A CARRIED change — a
+// resolved; the job is scheduled under the write's resolved
+// scope and runs under it re-minted. A CARRIED change — a
 // boot seed, an import job's write — has no resolved scope to give it, and
 // promoting its string would be the forgery 797 exists to prevent, so it
 // enqueues nothing: the run could only fail.
@@ -407,7 +407,8 @@ module GroundedNarrativeTrigger =
     /// keeps the data-arrival name it always recorded.
     let private triggerNameOf (job: Trigger) (change: string list) : string =
         match job with
-        | Trigger.CronTrigger _ -> "cadence"
+        | Trigger.CronTrigger _
+        | Trigger.ZonedCronTrigger _ -> "cadence"
         | Trigger.OnEvent _
         | Trigger.Manual ->
             if change |> List.exists _.StartsWith(MovePrefix, StringComparison.Ordinal) then
@@ -533,7 +534,7 @@ module GroundedNarrativeTrigger =
         scheduleAndFire scheduler resolved Actor (registrationFor resolved.ScopeId runKey change)
 
     /// `enqueueFor`, with the runs whose job was scheduled but whose trigger
-    /// was refused beside the runs it enqueued (Phase 1105).
+    /// was refused beside the runs it enqueued.
     let private enqueueOutcomes
         (lineage: ILineageStore)
         (store: IFactStore)
@@ -570,7 +571,7 @@ module GroundedNarrativeTrigger =
     /// The data-arrival reaction: enqueue (schedule + fire) one job per run
     /// whose metrics the change invalidated. Returns the run keys this change
     /// enqueued; a run whose job it coalesced onto is not among them, and
-    /// neither is one whose trigger the scheduler refused (Phase 1105).
+    /// neither is one whose trigger the scheduler refused.
     let enqueueFor
         (lineage: ILineageStore)
         (store: IFactStore)
@@ -597,7 +598,7 @@ module GroundedNarrativeTrigger =
             | Some jobs, Some runs when reacts runs ->
                 let! _, refused = enqueueOutcomes (lineage ()) (factStore ()) jobs runs changeScope changedIds
 
-                // Phase 1105 — every run was attempted first; a refused trigger
+                // Every run was attempted first; a refused trigger
                 // then raises, the reaction's one failure channel, which the
                 // decorator logs at Warn beside the object and scope.
                 if not (List.isEmpty refused) then
@@ -712,7 +713,7 @@ module ReactiveDataChangeComposition =
     /// so an `Eager` recompute is scheduled before a narrative job that
     /// depends on it.
     ///
-    /// A reaction that raises (Phase 1105: a recompute or run that did not
+    /// A reaction that raises (a recompute or run that did not
     /// start) does not stop the other: both run, and the failure is raised
     /// after the second, for the decorator to log.
     let combine (first: FactDataChangeReaction) (second: FactDataChangeReaction) : FactDataChangeReaction =

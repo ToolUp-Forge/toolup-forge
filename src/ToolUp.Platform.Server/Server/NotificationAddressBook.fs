@@ -7,7 +7,7 @@ open ToolUp.Platform.Infra
 
 // ─── SDK-default implementations ─────────────────────────────────
 //
-// Phase 6f. Two implementations ship out-of-the-box:
+// Two implementations ship out-of-the-box:
 //
 //   * `NoOpNotificationAddressBook` — every lookup returns
 //     `None` / `[]`. Registered as the default when no other impl is
@@ -21,17 +21,18 @@ open ToolUp.Platform.Infra
 //     the persisted `UserContact` shape via `FableConverters`.
 //     Apps populate the directory through their own user-management
 //     flows (an admin UI, a CSV import tool, an authenticated
-//     "save my email" flow); the SDK doesn't ship a write-side
-//     surface in Phase 6f beyond this read-side default.
+//     "save my email" flow); the SDK ships no write-side surface
+//     beyond this read-side default.
 //
-// Phase 6f.A widened both to `RecipientId`. The `User` arm is
-// byte-for-byte what it was - same blob path, same shape, same failure
-// semantics. The `External` arm is new, resolves through an
+// Both resolve a `RecipientId`. The `External` arm resolves through an
 // optionally-composed `IExternalContactStore`, and is CONSENT-GATED: a
 // contact with no live `OptInRecord` for the channel being resolved
 // returns `None` even when its record holds a perfectly good address.
-// That asymmetry is the whole point of the phase - an address is not
-// permission to use it.
+// That asymmetry is the point - an address is not permission to use it.
+//
+// Both answer `ResolveEmail` for a `User` recipient from
+// `RunScopedAddresses` first: an address a caller read from a directory
+// for one send, lent for exactly that send, and never stored.
 //
 // Real production deployments swap in a directory-driven impl
 // (LDAP, Okta, Azure AD) by registering a custom
@@ -53,7 +54,8 @@ let private contactPath (scopeId: string) (userId: string) =
 /// dispatcher pointing at the gap.
 type NoOpNotificationAddressBook() =
     interface INotificationAddressBook with
-        member _.ResolveEmail(_, _) = async { return None }
+        // An address a caller lent for one send is still an address it lent.
+        member _.ResolveEmail(recipient, scopeId) = async { return RunScopedAddresses.tryEmail (recipient, scopeId) }
         member _.ResolvePhone(_, _) = async { return None }
         member _.ResolvePushTokens(_, _) = async { return [] }
         member _.ResolveWhatsApp(_, _) = async { return None }
@@ -68,9 +70,9 @@ type NoOpNotificationAddressBook() =
 /// undecodable one set aside by the store) so it never masquerades as
 /// a "no address" miss.
 ///
-/// Stateless across calls (Phase 9c rule 4). A future caching layer
+/// Stateless across calls (portability rule 4). A future caching layer
 /// would wrap this rather than mutate it. Async at every boundary
-/// (Phase 9c rule 2).
+/// (portability rule 2).
 type BlobBackedNotificationAddressBook
     (storage: IBlobStorage, logger: ILogger option, externalContacts: IExternalContactStore option) =
 
@@ -133,7 +135,7 @@ type BlobBackedNotificationAddressBook
             return contact |> Option.filter (ExternalContact.hasLiveOptIn DateTime.UtcNow channel)
         }
 
-    /// The pre-Phase-6f.A shape: no external address book composed, so
+    /// The shape with no external address book composed, so
     /// every `External` recipient resolves to nothing. An explicit
     /// secondary constructor rather than an optional parameter, because
     /// an optional parameter folds both forms into one widened
@@ -145,8 +147,11 @@ type BlobBackedNotificationAddressBook
         member _.ResolveEmail(recipient, scopeId) = async {
             match recipient with
             | RecipientId.User userId ->
-                let! contact = readContact scopeId userId.Value
-                return contact.Email
+                match RunScopedAddresses.tryEmail (recipient, scopeId) with
+                | Some lent -> return Some lent
+                | None ->
+                    let! contact = readContact scopeId userId.Value
+                    return contact.Email
             | RecipientId.External contactId ->
                 let! contact = readConsented scopeId contactId NotificationKind.SinkKind.Email
 
@@ -200,7 +205,7 @@ type BlobBackedNotificationAddressBook
             match recipient with
             | RecipientId.User _ ->
                 // The persisted `UserContact` carries no WhatsApp
-                // number (Phase 6f.B): a user recipient has nothing to
+                // number: a user recipient has nothing to
                 // resolve until a user profile grows one. `None` is the
                 // same skip every other no-address recipient takes.
                 return None
@@ -215,10 +220,9 @@ type BlobBackedNotificationAddressBook
 
 /// Persist a `UserContact` for `(userId, scopeId)` so the blob-backed
 /// address book picks it up on next lookup. Exposed as a helper
-/// (rather than a write member on the interface) because Phase 6f
-/// doesn't ship a ToolUp.Remoting admin surface — apps writing to the
+/// (rather than a write member on the interface) because the SDK ships
+/// no ToolUp.Remoting admin surface for it — apps writing to the
 /// address book do so server-side from their own user-profile flow.
-/// Future phases may add an `IConfigStore`-style write API.
 let saveContact (storage: IBlobStorage) (scopeId: string) (contact: UserContact) : Async<Result<unit, string>> = async {
     let path = contactPath scopeId contact.UserId.Value
 

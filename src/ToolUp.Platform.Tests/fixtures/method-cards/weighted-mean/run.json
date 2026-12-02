@@ -1,0 +1,69 @@
+{
+  "call": {
+    "roles": {
+      "features": "score",
+      "weight": "weight",
+      "group": "region"
+    }
+  },
+  "data": {
+    "rows": 120,
+    "columns": [
+      {
+        "name": "score",
+        "level": "numeric",
+        "missingPercent": 0
+      },
+      {
+        "name": "weight",
+        "level": "numeric",
+        "missingPercent": 0
+      },
+      {
+        "name": "region",
+        "level": "nominal",
+        "missingPercent": 0
+      },
+      {
+        "name": "weight2",
+        "level": "numeric",
+        "missingPercent": 4
+      }
+    ]
+  },
+  "vintage": "sha256:2dd1c05a471fe139f793b5efe7a4894f3f4f37425014addacaa34aaf1ffadab6",
+  "tables": [
+    {
+      "name": "means",
+      "rows": [
+        [
+          "north",
+          6.4,
+          41.2,
+          false
+        ],
+        [
+          "south",
+          5.9,
+          38.7,
+          false
+        ],
+        [
+          "west",
+          6.1,
+          22.0,
+          true
+        ]
+      ]
+    }
+  ],
+  "diagnostics": [
+    {
+      "name": "efficiency",
+      "value": 0.64
+    }
+  ],
+  "warnings": [
+    "a group's base is below the minimum base"
+  ]
+}

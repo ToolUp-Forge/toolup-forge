@@ -36,7 +36,8 @@ open System
 // manual case without a second schedule shape. Storing the expression
 // itself keeps this type free of the server-tier cron parser while
 // leaving exactly one place — `ReportSubscriptionStore.validate` — that
-// decides whether a string is a schedule.
+// decides whether a string is a schedule. The zone it is read in is a
+// second bare string beside it, an IANA id, decided in the same place.
 
 /// Stable identifier for a subscription. Minted server-side at create;
 /// clients never choose one.
@@ -172,6 +173,23 @@ type SubscriptionRunOutcome =
     /// against it; `None` when nothing has been delivered yet.
     | RunSkipped of at: DateTimeOffset * reason: string * lastDelivered: string option
 
+/// The audience a subscription is delivered to instead of named recipients:
+/// the reader role a publication's pages name, whose members are read from
+/// the directory each time the report is sent. Whoever may read the page is
+/// who gets the email, with no list to keep in step and no address stored.
+type SubscriptionAudience = {
+    /// The reader role, as a `Publication` page's audience names it among
+    /// its readers. Resolved at each send to the members of the directory
+    /// groups the deployment maps to it, and to the holders of an
+    /// in-platform reader grant for it at the subscription's scope.
+    Role: string
+    /// Users told when a run fails for good — platform users, resolved
+    /// through the address book like named recipients. Never the audience:
+    /// readers outside the application are not told about its internal
+    /// failures. Empty: a failure shows on the job and the audit trail only.
+    OperationalRecipientUserIds: string list
+}
+
 /// A scheduled report subscription. Persisted per scope under
 /// `_platform/report-subscriptions/{scopeId}/`.
 type ReportSubscription = {
@@ -191,7 +209,7 @@ type ReportSubscription = {
     Schedule: string
     /// Users the rendered report is delivered to. Addresses are
     /// resolved at delivery time via `INotificationAddressBook`, so no
-    /// PII is persisted here.
+    /// PII is persisted here. Empty exactly when `Audience` is set.
     RecipientUserIds: string list
     /// Output format. Must be one the producer declares (when it
     /// declares any) and one the renderer registry serves.
@@ -205,6 +223,17 @@ type ReportSubscription = {
     /// What the email carries beside the link. `None`: the pointer email
     /// alone, exactly as a subscription before digests.
     Digest: ReportDigest option
+    /// The IANA time zone `Schedule` is read in (`Europe/London`), so a
+    /// 07:00 schedule stays 07:00 on that wall clock across a daylight-saving
+    /// change. `None` reads it in UTC, as a subscription stored before
+    /// zones existed does. A zone the host does not know is refused at
+    /// create, update and startup.
+    TimeZone: string option
+    /// The audience the report is delivered to, read from the directory at
+    /// each send, instead of `RecipientUserIds`: a subscription names
+    /// exactly one of the two. `None` — as on a subscription stored before
+    /// audiences existed — delivers to `RecipientUserIds`.
+    Audience: SubscriptionAudience option
 }
 
 /// Create/update request. Carries only the fields a caller may choose —
@@ -220,6 +249,11 @@ type NewReportSubscription = {
     Format: TemplateFormat
     Enabled: bool
     Digest: ReportDigest option
+    /// The IANA time zone `Schedule` is read in; `None` for UTC.
+    TimeZone: string option
+    /// The audience to deliver to instead of `RecipientUserIds`; exactly
+    /// one of the two is given.
+    Audience: SubscriptionAudience option
 }
 
 /// Why a subscription operation was refused. Every case names the thing
@@ -242,9 +276,9 @@ type SubscriptionError =
     | InvalidParameter of key: string * reason: string
     /// The requested format is not one the producer declares.
     | UnsupportedFormat of TemplateFormat * supported: TemplateFormat list
-    /// A subscription with no recipients would render on schedule and
-    /// deliver to nobody, which is a configuration mistake rather than
-    /// a posture.
+    /// A subscription with neither recipients nor an audience would render
+    /// on schedule and deliver to nobody, which is a configuration mistake
+    /// rather than a posture.
     | NoRecipients
     /// The caller is not permitted to manage subscriptions at this
     /// scope. See `ReportSubscriptionApiHandler.withManagementGate`.
@@ -261,6 +295,17 @@ type SubscriptionError =
     /// a cap below one character, or a further narrative that is blank,
     /// unregistered or named twice.
     | InvalidDigest of reason: string
+    /// The schedule names a time zone this host does not know as an IANA
+    /// time zone. `reason` is the scheduler's, naming the zone.
+    | UnknownTimeZone of timeZone: string * reason: string
+    /// The subscription names recipients AND an audience. It names one:
+    /// two lists of who receives a report are two access lists, and the one
+    /// beside the audience would drift from it.
+    | RecipientsAndAudience
+    /// The audience is not one this deployment can read from its directory:
+    /// blank, no directory group is mapped to it, or no audience directory is
+    /// composed. `reason` says which.
+    | UnknownAudience of audience: string * reason: string
 
 module SubscriptionError =
     let toMessage =
@@ -279,7 +324,7 @@ module SubscriptionError =
                     $"supported: {names}"
 
             $"Format %A{format} is not served by this producer ({tail})"
-        | NoRecipients -> "A subscription needs at least one recipient"
+        | NoRecipients -> "A subscription needs at least one recipient or an audience"
         | SubscriptionNotAuthorised reason -> reason
         | SubscriptionStorageFailure e -> $"Subscription storage failed: {e}"
         | SchedulerUnavailable reason -> $"Scheduler unavailable: {reason}"
@@ -295,6 +340,10 @@ module SubscriptionError =
 
             $"The digest names section '{section}', which the producer's narrative does not declare ({names})"
         | InvalidDigest reason -> $"Digest: {reason}"
+        | UnknownTimeZone(_, reason) -> $"Schedule: {reason}"
+        | RecipientsAndAudience ->
+            "A subscription names either recipients or an audience, never both: the audience is who may read the report"
+        | UnknownAudience(audience, reason) -> $"Audience '{audience}': {reason}"
 
 module ReportSubscription =
 
@@ -413,7 +462,7 @@ module ReportSubscription =
 // ─── Standing subscriptions, declared in composition ─────────────────
 //
 // A `ReportSubscription` is runtime data: a request creates it, and its
-// job carries the scope that request resolved (Phases 990/991). That
+// job carries the scope that request resolved. That
 // leaves no way to say, in a deployment's own composition, "this report
 // runs every Monday for the trading team" — someone had to sign in and
 // create it by hand, per scope, after every fresh deployment.
@@ -470,6 +519,13 @@ type StandingReportSubscription = {
     /// What the email carries beside the link; `None` for the pointer
     /// email alone.
     Digest: ReportDigest option
+    /// The IANA time zone `Schedule` is read in; `None` for UTC. A
+    /// zone the host does not know refuses startup.
+    TimeZone: string option
+    /// The audience to deliver to instead of `RecipientUserIds`; exactly
+    /// one of the two is declared, and an audience the deployment cannot
+    /// resolve refuses startup.
+    Audience: SubscriptionAudience option
 }
 
 module StandingReportSubscription =
@@ -514,4 +570,6 @@ module StandingReportSubscription =
         Format = declaration.Format
         Enabled = true
         Digest = declaration.Digest
+        TimeZone = declaration.TimeZone
+        Audience = declaration.Audience
     }

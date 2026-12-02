@@ -81,14 +81,14 @@ arrives and the principal that delivery runs as — never a scope:
 | `DataSourceDelivery` | What runs |
 |---|---|
 | `Upload` (the default) | Nothing is scheduled. A source previously declared with another delivery keeps its config and has that delivery's jobs cancelled. |
-| `ScheduledPull(cadence, principal)` | One job per table in the config's `Tables`, on the 5-field cron `cadence`. Each is the platform's own ingestion job, so the run is recorded and `IngestionRunCompleted` is written exactly as for a refresh someone triggered. |
+| `ScheduledPull(cadence, principal, timeZone)` | One job per table in the config's `Tables`, on the 5-field cron `cadence`, read on the wall clock of the IANA zone `timeZone` (`None` reads it in UTC, as it always was; an unknown zone refuses startup with `InvalidTimeZone`). Each is the platform's own ingestion job, so the run is recorded and `IngestionRunCompleted` is written exactly as for a refresh someone triggered. |
 | `Watched(location, principal)` | A poll (`DeclaredDelivery.DefaultWatchPoll`, every minute, unless the composition passes another cadence) lists the blob prefix `location` in the **principal's own scope container** through the connector, and ingests each object not yet ingested. File connectors only: the connector declares `Capabilities.Watchable` (an `IWatchableFileSource`, Phase 1095), which `Csv`, `Excel` and `Parquet` do; a decorator that forwards its inner connector's record is watchable too. |
 
 ```fsharp skip=fragment
 let declared: DeclaredDataSources = {
     Principals = [ { Name = "loader"; UserId = "svc-loader"; DisplayName = "Nightly loader" } ]
     Sources = [
-        { Source = salesWarehouse; Delivery = DataSourceDelivery.ScheduledPull("0 6 * * *", "loader") }
+        { Source = salesWarehouse; Delivery = DataSourceDelivery.ScheduledPull("0 6 * * *", "loader", Some "Europe/London") }
         { Source = dropFolder; Delivery = DataSourceDelivery.Watched("incoming", "loader") }
     ]
 }
@@ -110,7 +110,7 @@ platform's scope carrier seals the resolution onto it. No scope is built from a 
 **Refused at startup, never at the first tick.** Every declaration is checked before anything is written, and any
 refusal fails the host's start (`DeclaredDataSourcesRefused`) naming each source and what it lacks: an undeclared
 principal or one that does not resolve (naming the grant it lacks), a scope that does not persist, a `Kind` no
-connector answers, a cadence that is not cron, a pull with no tables, a watch over a connector that is not a file
+connector answers, a cadence that is not cron, a zone this host does not know, a pull with no tables, a watch over a connector that is not a file
 connector, a watched config that sets its own `container` or `prefix`, a pulled file source whose config sets its
 own `container` (a file source's container is its principal's, which the seeding writes), a location that climbs
 out of the scope container, and a watched location that cannot be read.

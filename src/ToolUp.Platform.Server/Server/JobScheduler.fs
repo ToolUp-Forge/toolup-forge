@@ -1297,7 +1297,7 @@ type InProcessJobScheduler internal (deps: SchedulerDeps, options: SchedulerOpti
                         jobs
                         |> List.choose (fun j ->
                             match j.Status, j.Trigger with
-                            | Active, CronTrigger _ when
+                            | Active, (CronTrigger _ | ZonedCronTrigger _) when
                                 (match j.NextRunAt with
                                  | Some next -> next <= expectedTick
                                  | None -> false)

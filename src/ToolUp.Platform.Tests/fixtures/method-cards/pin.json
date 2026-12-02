@@ -1,0 +1,93 @@
+{
+  "repository": "https://github.com/Fuaran-Data/fuaran-method-cards",
+  "package": "Fuaran.MethodCards",
+  "tag": "v0.1.0",
+  "commit": "c3644d37ceb2685e16a4dda98b23da37a72e0c23",
+  "source": "card-fixtures",
+  "files": [
+    {
+      "path": "kmeans/card.json",
+      "sha256": "fa23cf983fccb14cf0bf9826d1b019688c8e796b12e4f78faef406a80b73d449"
+    },
+    {
+      "path": "kmeans/vectors.json",
+      "sha256": "63d3f9f24a762a50b23124f0e21ac7b961b75adf6e9baab2bdc3eb125488a11d"
+    },
+    {
+      "path": "kmeans/run.json",
+      "sha256": "c5509cd9503da71fa37af661126183a24dd7ea06d0f664b7a95546596e3d8901"
+    },
+    {
+      "path": "kmeans/tool.json",
+      "sha256": "5efc3c8b130a9e18bb5ab6abbd89bf494f4f4e6a06e1e2fc33c2b3990065d32a"
+    },
+    {
+      "path": "kmeans/prompt.json",
+      "sha256": "ac408432a7de7bdbe83eaee1033d0d65c839a9461aa5feb3f661c3528e99c23e"
+    },
+    {
+      "path": "kmeans/validation.json",
+      "sha256": "c41ae66e108f37eb66303dbbf2cb83f150cd900ef5c8cc32b171219b99c3e083"
+    },
+    {
+      "path": "kmeans/envelope.json",
+      "sha256": "cb438ae72e11fec36e19fbc174ec2def9b5bf84113c0c9c4f7447a80018cd383"
+    },
+    {
+      "path": "weighted-mean/card.json",
+      "sha256": "ce52c16f865c5646a3d0ad8dcd55ca382ceb0101b0853bf1b2f2ff0ee05c935f"
+    },
+    {
+      "path": "weighted-mean/vectors.json",
+      "sha256": "2717be728cfba46d438fe73969f0eef9dec64344e74ae8daba45d369c329cc05"
+    },
+    {
+      "path": "weighted-mean/run.json",
+      "sha256": "cb31eb3bf8f0840ac04693fce4445d252709263e8011a631624102011407a7db"
+    },
+    {
+      "path": "weighted-mean/tool.json",
+      "sha256": "bb235276d5e494925231735777db142d65464a744bab8bc4846311f8bf6dc7bd"
+    },
+    {
+      "path": "weighted-mean/prompt.json",
+      "sha256": "1b78f788d8a0f2f4c7afde98ce644b6b819906bcfd9a6d35f567e5e2f4bfad99"
+    },
+    {
+      "path": "weighted-mean/validation.json",
+      "sha256": "294a7921c4d60c03d02f07af6579fd4aa0f52157878310c09533334a34f8e6a0"
+    },
+    {
+      "path": "weighted-mean/envelope.json",
+      "sha256": "0d468ca43e6c5b7d50c33ac1ce1b14fae01bb6c19503a2767650a7bd5d55222d"
+    },
+    {
+      "path": "linear-trend/card.json",
+      "sha256": "74b055973553f9642961e1c3ab22fab73768e31e4c4c55dd055c9af7bfe48de7"
+    },
+    {
+      "path": "linear-trend/vectors.json",
+      "sha256": "19b96575421c5e57893d9bf9c58f746aadc0f7dc3b3847a0edf27d1438d0b33c"
+    },
+    {
+      "path": "linear-trend/run.json",
+      "sha256": "40b28abff2048800570d255393b389e65c938a4564a1fcadda9ea81cad90f750"
+    },
+    {
+      "path": "linear-trend/tool.json",
+      "sha256": "f10df9cbff023ffb492393cc5a456dcfc774bbe322b8d46a24e85a4cf49b916c"
+    },
+    {
+      "path": "linear-trend/prompt.json",
+      "sha256": "9015889090e22e3cbe2201d03bda62b643982ac9607ed1069d3c758686bd2255"
+    },
+    {
+      "path": "linear-trend/validation.json",
+      "sha256": "af2b2ea6af10322c9b4f1521db6a2e439746adff31bf3ee1d4ec1d0f1d5360df"
+    },
+    {
+      "path": "linear-trend/envelope.json",
+      "sha256": "7d6e6e8afb687bf3f2921d3e781d3069b5fdbc53fbf5c003d612ec3eeb079a33"
+    }
+  ]
+}

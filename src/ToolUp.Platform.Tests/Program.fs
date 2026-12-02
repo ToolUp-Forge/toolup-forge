@@ -721,6 +721,7 @@ let private registeredTests =
             ISpecRefusalContract.doorRefusals
         MethodRegistryTests.tests
         ISpecRefusalContract.tests "MethodRefusal" typeof<ToolUp.Facts.MethodRefusal> MethodRegistryTests.methodRefusals
+        MethodCardCorpusTests.tests
         PipelineProfileTests.tests
         DatasetModelRegistryTests.tests
         PageRequestResolverTests.tests
@@ -732,6 +733,7 @@ let private registeredTests =
         ComputeFitModelProviderTests.tests
         ModelLineRefreshTests.tests
         ForecastWithModelToolTests.tests
+        ModelLineMonitoringTests.tests
         LanguageProfileTests.tests
         IdentitySeamCensusTests.tests
         JobApiHandlerNamespaceTests.tests

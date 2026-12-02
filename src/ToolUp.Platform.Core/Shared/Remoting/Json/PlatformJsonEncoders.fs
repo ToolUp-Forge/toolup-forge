@@ -1788,6 +1788,7 @@ module PlatformJsonEncoders =
         | Trigger.CronTrigger field -> JsonEncode.payload "CronTrigger" (JsonEncode.string field)
         | Trigger.OnEvent field -> JsonEncode.payload "OnEvent" (JsonEncode.string field)
         | Trigger.Manual -> JsonEncode.case0 "Manual"
+        | Trigger.ZonedCronTrigger(expression, timeZone) -> JsonEncode.fields "ZonedCronTrigger" [ JsonEncode.string expression; JsonEncode.string timeZone ]
 
     /// Generated JSON encoder for `IdempotencyKey` — members by name, cases by case name, as the writer emits them.
     let encodeIdempotencyKey: JsonEncoder<IdempotencyKey> =

@@ -18,11 +18,11 @@ open ToolUp.Platform.Jobs
 open ToolUp.Platform.Compose
 open ToolUp.Platform.Testing
 
-// ─── Phase 9c.E — the Quartz companion binds BOTH contract packs ─────
+// ─── The Quartz companion binds BOTH contract packs ───────────────────
 //
 // `IJobSchedulerContract` and `IJobStoreContract` are bound here
 // UNMODIFIED against `ToolUp.JobSchedulers.Quartz`, which is the whole
-// point of Phase 9c's "second companion attempted" gate: the packs were
+// point of a second companion: the packs were
 // written while exactly one implementation existed, by the people who
 // designed the interfaces, so they only prove portability once a second
 // backend nobody shaped them around passes them as they stand.
@@ -65,7 +65,7 @@ let private tempRoot () =
 
 /// A canonical store over `root`. A second call with the same root
 /// reaches the same persisted definitions through a brand-new
-/// `LocalFileStorage` — which is what the Phase 9c.F restart arms use
+/// `LocalFileStorage` — which is what the restart arms use
 /// to simulate a process that died and came back.
 let private jobStoreAt (root: string) =
     let storage = LocalFileStorage.LocalFileStorage(root) :> IBlobStorage
@@ -74,10 +74,10 @@ let private jobStoreAt (root: string) =
 
 let private tempJobStore () = jobStoreAt (tempRoot ())
 
-/// Phase 9c.F — every companion this file composes, so the teardown
+/// Every companion this file composes, so the teardown
 /// case at the bottom of `tests` can shut them all down.
 ///
-/// Spillover from Phase 9c.E: the two contract-pack factories compose
+/// The two contract-pack factories compose
 /// one companion per case (~35 over a run) and nothing ever shut one
 /// down. An unstarted Quartz scheduler is not free — it registers in
 /// Quartz's process-wide `SchedulerRepository` under its name and keeps
@@ -257,7 +257,7 @@ let storeContractTests =
             (composeOver backend false).JobStore :> IJobStore, "team-" + uniqueSuffix ())
     ]
 
-// ─── Phase 9c.F — the restart arms, bound the second way ─────────────
+// ─── The restart arms, bound the second way ──────────────────────────
 //
 // The Quartz side of a restart is the interesting one, and it is not
 // the same question the in-process binding asks. Quartz's own store
@@ -294,7 +294,7 @@ let schedulerRestartTests =
                 fun () ->
                     let companion = composeOver (jobStoreAt root) true
 
-                    // Phase 935 — what compose does: bind the deployment's
+                    // What compose does: bind the deployment's
                     // carrier, here over the key ring the root's storage
                     // persists, so a restart redeems the job's token.
                     if bindRing then
@@ -327,11 +327,11 @@ let schedulerRestartTests =
 
     testList "QuartzJobScheduler — restartable contract arms" [
         IJobSchedulerContract.restartTests "QuartzJobScheduler" factory
-        // Phase 935 — a companion outside the platform's server tier
+        // A companion outside the platform's server tier
         // re-mints through the platform's carrier: it stores the token as
         // an opaque string and asks the platform to redeem it at a fire.
         IJobSchedulerContract.carriedScopeTests "QuartzJobScheduler" factory
-        // Phase 935 — the carrier binding, over schedulers nothing has bound.
+        // The carrier binding, over schedulers nothing has bound.
         IScopeCarrierBindingContract.tests "QuartzJobScheduler" (fun () -> factoryWith false)
     ]
 
@@ -516,6 +516,176 @@ let projectionTests =
             }
 
             Expect.isNone (QuartzMapping.retryPolicy policy) "no retries asked for, none attached"
+        }
+    ]
+
+// ─── A zoned cron trigger, on Quartz ─────────────────────────────────
+//
+// Quartz computes a trigger's fire times itself, and the dispatch job runs
+// only those `SchedulerPolicy.firesAt` names. So the instants this backend
+// runs a job at are Quartz's fire times, filtered by that guard; walking a
+// projected trigger's `GetFireTimeAfter` over the year is that schedule, on a
+// fixed clock. Europe/London's clocks change at 01:00 UTC on 29 March and
+// 25 October 2026.
+
+let private utcAt (y: int) (mo: int) (d: int) (h: int) (mi: int) =
+    DateTime(y, mo, d, h, mi, 0, DateTimeKind.Utc)
+
+let private londonZone =
+    match CronExpression.tryScheduleZone "Europe/London" with
+    | Ok zone -> zone
+    | Error reason -> failwith reason
+
+/// The cron trigger the store projects for `trigger`.
+let private projected (trigger: Trigger) : ICronTrigger =
+    let expression, zone =
+        match Trigger.tryCron trigger with
+        | Some(expression, zone) ->
+            expression,
+            zone
+            |> Option.map (fun id -> CronExpression.tryScheduleZone id |> Result.defaultWith failwith)
+        | None -> failwith "a cron trigger"
+
+    TriggerBuilder
+        .Create()
+        .WithSchedule(QuartzMapping.cronSchedule expression zone)
+        .StartAt(DateTimeOffset(2025, 12, 31, 0, 0, 0, TimeSpan.Zero))
+        .Build()
+    :?> ICronTrigger
+
+/// The instants this backend runs `trigger` at, after `from`: Quartz's fire
+/// times that the dispatch job's guard lets through, `count` of them.
+let private quartzRuns (trigger: Trigger) (from: DateTime) (count: int) : DateTime list =
+    let quartz = projected trigger :> ITrigger
+
+    let rec walk (after: DateTimeOffset) (acc: DateTime list) =
+        if List.length acc = count then
+            List.rev acc
+        else
+            let next = quartz.GetFireTimeAfter(Nullable after)
+
+            if not next.HasValue then
+                List.rev acc
+            else
+                let fire = next.Value.UtcDateTime
+
+                let runs =
+                    match trigger with
+                    | ZonedCronTrigger _ -> SchedulerPolicy.firesAt trigger fire
+                    | _ -> true
+
+                walk next.Value (if runs then fire :: acc else acc)
+
+    walk (DateTimeOffset(from, TimeSpan.Zero)) []
+
+let zonedTests =
+    testList "QuartzJobScheduler — a zoned cron trigger" [
+
+        test "0 7 * * * in Europe/London runs at 07:00 local on every day of 2026" {
+            let trigger = ZonedCronTrigger("0 7 * * *", "Europe/London")
+            let runs = quartzRuns trigger (utcAt 2025 12 31 12 0) 365
+
+            Expect.equal (List.length runs) 365 "one run a day"
+
+            runs
+            |> List.iteri (fun i run ->
+                let local = TimeZoneInfo.ConvertTimeFromUtc(run, londonZone)
+                let day = DateTime(2026, 1, 1).AddDays(float i)
+                let date = day.ToString "yyyy-MM-dd"
+                Expect.equal (local.Date, local.Hour, local.Minute) (day, 7, 0) $"run {i} is 07:00 on {date}")
+
+            Expect.contains runs (utcAt 2026 3 29 6 0) "07:00 BST on the day the clocks go forward"
+            Expect.contains runs (utcAt 2026 10 25 7 0) "07:00 GMT on the day they go back"
+        }
+
+        test "Quartz runs each local occurrence once, at the instants the in-process scheduler does" {
+            let trigger = ZonedCronTrigger("*/30 1 * * *", "Europe/London")
+
+            for from in [ utcAt 2026 3 27 12 0; utcAt 2026 10 23 12 0 ] do
+                let runs = quartzRuns trigger from 8
+
+                let forge =
+                    List.unfold
+                        (fun (after, left) ->
+                            if left = 0 then
+                                None
+                            else
+                                SchedulerPolicy.computeNextRunAt trigger after
+                                |> Option.map (fun next -> next, (next, left - 1)))
+                        (from, 8)
+
+                Expect.equal runs forge $"the same instants from {from:O}"
+
+            let autumn = quartzRuns trigger (utcAt 2026 10 24 12 0) 3
+
+            Expect.equal
+                autumn
+                [ utcAt 2026 10 25 0 0; utcAt 2026 10 25 0 30; utcAt 2026 10 26 1 0 ]
+                "the repeated 01:00 and 01:30 of 25 October run once each, though Quartz fires both"
+        }
+
+        test "a trigger naming no zone is read in UTC, not in the host's zone" {
+            let trigger = CronTrigger "0 7 * * *"
+            Expect.equal (projected trigger).TimeZone.Id TimeZoneInfo.Utc.Id "UTC"
+
+            Expect.equal
+                (quartzRuns trigger (utcAt 2026 6 30 12 0) 2)
+                [ utcAt 2026 7 1 7 0; utcAt 2026 7 2 7 0 ]
+                "07:00 UTC in summer, whatever the host's zone"
+        }
+
+        testCaseAsync "Schedule projects a zoned trigger in its zone, and refuses an unknown zone"
+        <| async {
+            let companion = compose false
+            let scheduler = companion :> IJobScheduler
+            let quartz = companion.QuartzScheduler
+            let scope = "team-" + uniqueSuffix ()
+            scheduler.RegisterHandler("h", nullHandler)
+
+            let registration (trigger: Trigger) : JobRegistration = {
+                ScopeId = scope
+                Handler = "h"
+                Payload = "{}"
+                Trigger = trigger
+                Idempotency = None
+                RetryPolicy = JobRetryPolicy.defaults
+                ShardKey = None
+                Precision = Minute
+                CreatedBy = "alice"
+                Tags = Map.empty
+            }
+
+            match! scheduler.Schedule(registration (ZonedCronTrigger("0 7 * * *", "Mars/Olympus_Mons"))) with
+            | Error(InvalidCron(_, reason)) -> Expect.stringContains reason "Mars/Olympus_Mons" "the zone is named"
+            | other -> failtestf "an unknown zone is refused at Schedule, got %A" other
+
+            let! result = scheduler.Schedule(registration (ZonedCronTrigger("0 7 * * *", "Europe/London")))
+
+            let jobId =
+                match result with
+                | Ok(Scheduled id | Coalesced id) -> id
+                | Error e -> failtestf "Schedule: %A" e
+
+            let! trigger =
+                quartz.GetTrigger(QuartzMapping.triggerKey scope jobId).AsTask()
+                |> Async.AwaitTask
+
+            match trigger with
+            | :? ICronTrigger as cron ->
+                Expect.equal cron.TimeZone.Id londonZone.Id "the trigger reads London's wall clock"
+
+                let local =
+                    TimeZoneInfo.ConvertTimeFromUtc(cron.NextFireTimeUtc.Value.UtcDateTime, londonZone)
+
+                Expect.equal (local.Hour, local.Minute) (7, 0) "its next fire is 07:00 local"
+            | other -> failtestf "a cron trigger, got %A" other
+
+            let! definition = scheduler.Get(scope, jobId)
+
+            Expect.equal
+                (definition |> Option.bind _.NextRunAt)
+                (trigger.NextFireTimeUtc |> Option.ofNullable |> Option.map _.UtcDateTime)
+                "the definition's NextRunAt is Quartz's next fire"
         }
     ]
 
@@ -744,11 +914,10 @@ let probeTests =
         }
     ]
 
-/// Phase 9c.F — the pack-level teardown the Phase 9c.E spillover asked
-/// for. It is a test case rather than a silent `finally` so that the
-/// shutdown is ASSERTED: a companion that refused to stop is a leak
-/// this file is responsible for, and a leak nothing reports is the
-/// state the pack was already in.
+/// The pack-level teardown. It is a test case rather than a silent
+/// `finally` so that the shutdown is ASSERTED: a companion that refused
+/// to stop is a leak this file is responsible for, and a leak nothing
+/// reports is the state the pack was already in.
 let private teardownTests =
     testList "QuartzJobScheduler — teardown" [
         testCaseAsync "every companion this file composed is shut down"
@@ -792,6 +961,7 @@ let tests =
         storeRestartTests
         schedulerRestartTests
         projectionTests
+        zonedTests
         dispatchTests
         probeTests
         teardownTests

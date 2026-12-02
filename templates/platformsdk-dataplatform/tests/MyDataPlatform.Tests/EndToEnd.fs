@@ -27,7 +27,8 @@ open ToolUp.KnowledgeBase.Server
 // The synthetic delivery is uploaded through the module's API, both fact
 // tables are written, the daily report is generated with every number
 // resolving to a fact, and the gated report page refuses an anonymous
-// reader while serving one who holds access. Only the model and the
+// reader while serving one who holds access; a chat answer's figures are
+// checked against the facts its turn read. Only the model and the
 // embedder are replaced; everything else is the composition `Program.fs`
 // runs.
 
@@ -185,6 +186,74 @@ let private upload (client: HttpClient) (fileName: string) (csv: string) =
 let private syntheticDelivery () =
     File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "daily-trade.synthetic.csv"))
 
+/// Call one method of the assistant's API as the analyst, over its JSON wire:
+/// the argument is the one element of the body's array.
+let private assistant (client: HttpClient) (method: string) (argument: obj) =
+    let request =
+        new HttpRequestMessage(
+            HttpMethod.Post,
+            "/api/AIAssistantApi/" + method,
+            Content = new StringContent(JsonSerializer.Serialize [| argument |], Encoding.UTF8, "application/json")
+        )
+
+    let status, body = send client request (Some Analyst)
+    Expect.equal status HttpStatusCode.OK (sprintf "%s is answered: %s" method body)
+    JsonDocument.Parse(body).RootElement
+
+/// Ask the assistant `question` in a new conversation, wait for the turn to
+/// finish, and return the reply as the conversation records it.
+let private ask (client: HttpClient) (question: string) =
+    let conversationId = Guid.NewGuid()
+
+    let task =
+        assistant client "SubmitMessage" {|
+            ConversationId = conversationId
+            Content = question
+            ActiveModule = null
+            ActivePage = null
+            ActivePageNarrative = null
+            OverrideProviderLabel = null
+            Surface = "FullPage"
+            RetrievalFilters = null
+        |}
+
+    let taskId = task.GetProperty("TaskId").GetString()
+
+    let rec await attempts =
+        let status = assistant client "GetTaskStatus" taskId
+
+        let finished =
+            status.ValueKind = JsonValueKind.Object
+            && (let s = status.GetProperty "Status"
+
+                if s.ValueKind = JsonValueKind.Object then
+                    failtestf "the turn failed: %s" (s.GetRawText())
+
+                s.GetString() = "AITaskCompleted")
+
+        if not finished then
+            if attempts = 0 then
+                failtestf "the turn to %s did not finish" question
+
+            Thread.Sleep 100
+            await (attempts - 1)
+
+    await 600
+
+    assistant client "GetConversation" (conversationId.ToString())
+    |> _.EnumerateArray()
+    |> Seq.filter (fun m -> m.GetProperty("Participant").GetString() = "AIAssistant")
+    |> Seq.tryLast
+    |> Option.defaultWith (fun () -> failtestf "no reply to %s was recorded" question)
+
+/// The gate's verdict on a reply: its mode, and how many of its numbers no
+/// class admitted.
+let private verdictOf (reply: JsonElement) =
+    match reply.GetProperty "Verification" with
+    | v when v.ValueKind = JsonValueKind.Object ->
+        v.GetProperty("Mode").GetString(), v.GetProperty("Unmatched").GetInt32()
+    | _ -> failtestf "the reply carries no verdict: %s" (reply.GetRawText())
+
 let tests =
     testSequenced
     <| testList "the application, end to end" [
@@ -229,6 +298,49 @@ let tests =
                 Expect.equal reader HttpStatusCode.OK "a reader with access is served the report"
                 Expect.stringContains readerBody "Headline by site" "the report's sections are rendered"
                 Expect.stringContains readerBody "uk-web" "with the model's grounded paragraph")
+
+        testCase "the assistant's figures are checked in Strict: an invented one is withheld, recorded ones stand"
+        <| fun () ->
+            withHost (fun client ->
+                let status, body = upload client "daily-trade.synthetic.csv" (syntheticDelivery ())
+                Expect.equal status HttpStatusCode.OK (sprintf "the upload is answered: %s" body)
+
+                let grounded = ask client GroundedQuestion
+                let groundedText = grounded.GetProperty("Content").GetString()
+                let mode, unmatched = verdictOf grounded
+                Expect.equal mode "Strict" "the template composes the gate in Strict"
+
+                Expect.stringStarts
+                    groundedText
+                    "Between 2026-01-12 and 2026-01-13, uk-web's daily revenue was "
+                    "a recorded figure, its dates and a re-derived difference are returned whole"
+
+                Expect.isFalse (groundedText.Contains "withheld") (sprintf "nothing is withheld: %s" groundedText)
+                Expect.equal unmatched 0 (sprintf "every number is admitted: %s" groundedText)
+
+                let classes = grounded.GetProperty("Verification").GetRawText()
+
+                for admission in [ "GroundedValue"; "DeclaredComparison"; "NotAQuantity" ] do
+                    Expect.stringContains
+                        classes
+                        admission
+                        (sprintf "a recorded figure, a re-derived comparison and a date are each admitted: %s" classes)
+
+                let ungrounded = ask client UngroundedQuestion
+                let ungroundedText = ungrounded.GetProperty("Content").GetString()
+                let _, unmatched = verdictOf ungrounded
+
+                Expect.stringStarts
+                    ungroundedText
+                    "uk-web's revenue on a recorded day was "
+                    "the sentence quoting a recorded figure stands"
+
+                Expect.isFalse
+                    (ungroundedText.Contains InventedFigure)
+                    (sprintf "the invented figure is not shown: %s" ungroundedText)
+
+                Expect.stringContains ungroundedText "figure withheld" "its sentence is withheld behind a flag"
+                Expect.equal unmatched 1 "one figure is unverified")
 
         testCase "the glossary is a declared file the application ships, pinned by its bytes"
         <| fun () ->

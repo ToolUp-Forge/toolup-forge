@@ -579,6 +579,7 @@ module PlatformClientProxies =
         | Trigger.CronTrigger field -> JsonEncode.payload "CronTrigger" (JsonEncode.string field)
         | Trigger.OnEvent field -> JsonEncode.payload "OnEvent" (JsonEncode.string field)
         | Trigger.Manual -> JsonEncode.case0 "Manual"
+        | Trigger.ZonedCronTrigger(expression, timeZone) -> JsonEncode.fields "ZonedCronTrigger" [ JsonEncode.string expression; JsonEncode.string timeZone ]
 
     /// Generated JSON encoder for `IdempotencyKey` — members by name, cases by case name, as the writer emits them.
     let encodeIdempotencyKey: JsonEncoder<IdempotencyKey> =
@@ -3097,6 +3098,14 @@ module PlatformClientProxies =
             | "CronTrigger" -> Some(JsonDecode.payload (JsonDecode.asString |> JsonDecode.map Trigger.CronTrigger))
             | "OnEvent" -> Some(JsonDecode.payload (JsonDecode.asString |> JsonDecode.map Trigger.OnEvent))
             | "Manual" -> Some(JsonDecode.case0 Trigger.Manual)
+            | "ZonedCronTrigger" ->
+                Some(
+                    JsonDecode.fields
+                        2
+                        (JsonDecode.succeed (fun expression timeZone -> Trigger.ZonedCronTrigger(expression, timeZone))
+                         |> JsonDecode.apply (JsonDecode.index 0 JsonDecode.asString)
+                         |> JsonDecode.apply (JsonDecode.index 1 JsonDecode.asString))
+                )
             | _ -> None)
 
     /// Generated JSON decoder for `IdempotencyKey` — members by name, cases by case name, read off the type's own shape.

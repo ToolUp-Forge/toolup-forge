@@ -12,22 +12,22 @@ open ToolUp.Platform.Config
 open ToolUp.Platform.Jobs
 open ToolUp.Platform.Compose
 
-// ─── Phase 1015 — a declared source's delivery, run as its principal ───
+// ─── A declared source's delivery, run as its principal ───
 //
 // A data source a deployment declares in its composition says how its data
 // arrives (`DataSourceDelivery`): pulled on a cadence, or ingested as it
 // lands at a watched location. Either runs as a principal the deployment
 // named, never as a scope. At startup the deployment's own scope resolver
-// resolves the principal (`DeclaredPrincipalResolver`, Phase 1005), the
+// resolves the principal (`DeclaredPrincipalResolver`), the
 // source's config is seeded at that scope through `IDataSourceConfigStore`,
 // and its delivery's jobs are scheduled under the resolution through the
 // typed `IJobScheduler.Schedule`, whose carrier seals the scope onto each
-// job (Phase 935). No scope is ever built from a string (Phase 797).
+// job. No scope is ever built from a string.
 //
 // **Both deliveries commit through the ordinary ingestion path.** A pull
 // job is the platform's own `DataIngestionJobHandler` job, one per table; a
 // watch job lists the location through the connector's declared watch
-// (`ConnectorCapabilities.Watchable`, Phase 1095) and calls `IDataIngestor.RunIngestion` for each object it has not
+// (`ConnectorCapabilities.Watchable`) and calls `IDataIngestor.RunIngestion` for each object it has not
 // ingested. Either way the run is recorded, `IngestionRunCompleted` is
 // written under the principal's scope, and every downstream trigger sees a
 // scoped commit.
@@ -38,7 +38,7 @@ open ToolUp.Platform.Compose
 // and for a watch, that the location reads. Any refusal fails the host's
 // start, naming every failing source and what it lacks, and seeds nothing.
 //
-// **A plan, then one effectful step (Phase 1095).** `observe` reads what
+// **A plan, then one effectful step.** `observe` reads what
 // the world answers (resolutions, location reads, the ledger, live jobs,
 // current configs); `plan` turns the declaration and that observation into
 // a `DeliveryPlan` value with no effect, refusing before anything exists;
@@ -55,7 +55,7 @@ open ToolUp.Platform.Compose
 // last-modified instant, size), so it is ingested once however often the
 // location is polled.
 
-/// Why declared data sources refused startup (Phase 1015). Each case names
+/// Why declared data sources refused startup. Each case names
 /// the source (or principal) and what it lacks.
 type DeclaredDeliveryRefusal =
     /// The source id is empty or holds a character a storage path cannot.
@@ -101,11 +101,13 @@ type DeclaredDeliveryRefusal =
     | SeedFailed of sourceId: DataSourceId * reason: string
     /// A live job the source's delivery keeps carries no scope, and the
     /// deployment's scheduler cannot re-issue one (`IJobScopeReissue`)
-    /// (Phase 1095: refused by the plan, before anything is written).
+    /// (refused by the plan, before anything is written).
     | UnscopedJob of sourceId: DataSourceId * jobKey: string
     /// Reading the live jobs or the seeded configs failed, before anything
-    /// was written (Phase 1095).
+    /// was written.
     | ObservationFailed of reason: string
+    /// A scheduled pull's time zone is not an IANA time zone this host knows.
+    | InvalidTimeZone of sourceId: DataSourceId * timeZone: string * reason: string
 
 /// Rendering for `DeclaredDeliveryRefusal`.
 [<RequireQualifiedAccess>]
@@ -146,8 +148,9 @@ module DeclaredDeliveryRefusal =
         | UnscopedJob(sourceId, jobKey) ->
             $"declared data source '{sourceId}': its {jobKey} job carries no scope and this deployment's scheduler cannot re-issue one (IJobScopeReissue)"
         | ObservationFailed reason -> $"the declared data sources' live jobs and configs could not be read: {reason}"
+        | InvalidTimeZone(sourceId, _, reason) -> $"declared data source '{sourceId}': {reason}"
 
-/// The host's start was refused; carries every refusal at once (Phase 1015).
+/// The host's start was refused; carries every refusal at once.
 exception DeclaredDataSourcesRefused of refusals: DeclaredDeliveryRefusal list with
     override this.Message =
         let lines =
@@ -157,7 +160,7 @@ exception DeclaredDataSourcesRefused of refusals: DeclaredDeliveryRefusal list w
 
         $"ToolUp.DataSources: declared data sources refused startup:\n{lines}"
 
-/// What seeding and running declared deliveries needs (Phase 1015).
+/// What seeding and running declared deliveries needs.
 type DeclaredDeliveryDeps = {
     /// The deployment's config store; a declared source is seeded here.
     Configs: IDataSourceConfigStore
@@ -175,7 +178,7 @@ type DeclaredDeliveryDeps = {
     WatchPoll: string
 }
 
-/// What a seeding did (Phase 1015).
+/// What a seeding did.
 type DeclaredSeedReport = {
     /// Sources seeded (created or updated), as (scope id, source id).
     Seeded: (string * DataSourceId) list
@@ -184,7 +187,7 @@ type DeclaredSeedReport = {
 }
 
 /// What the declared-delivery startup service takes from the deployment's
-/// composition (Phase 1015). `None` (or an empty list) for a part the
+/// composition. `None` (or an empty list) for a part the
 /// deployment does not compose.
 type DeclaredDeliveryServices = {
     /// The deployment's config store (composed with data ingestion).
@@ -203,7 +206,7 @@ type DeclaredDeliveryServices = {
     Logger: ILogger
 }
 
-/// What `DeclaredDelivery.plan` reads (Phase 1095): what the deployment
+/// What `DeclaredDelivery.plan` reads: what the deployment
 /// composes, and every answer the world gave, gathered by
 /// `DeclaredDelivery.observe` before anything is written. Rows are keyed
 /// (source id, scope id), the ledger's own order.
@@ -232,7 +235,7 @@ type DeliveryObservation = {
     Reissues: bool
 }
 
-/// A delivered source's config, written at its principal's scope (Phase 1095).
+/// A delivered source's config, written at its principal's scope.
 type DeliverySeed = {
     /// The principal's resolved scope the config is written in.
     Scope: ResolvedScope
@@ -240,7 +243,7 @@ type DeliverySeed = {
     Config: DataSourceConfig
 }
 
-/// A job a delivery schedules under its principal's resolution (Phase 1095).
+/// A job a delivery schedules under its principal's resolution.
 type DeliveryRegistration = {
     /// The declared source the job delivers.
     SourceId: DataSourceId
@@ -254,7 +257,7 @@ type DeliveryRegistration = {
 
 /// A live job a delivery keeps, whose carried scope is re-issued under its
 /// principal's resolution, so a token an earlier key ring no longer redeems
-/// runs under the scope it was declared for (Phase 1095).
+/// runs under the scope it was declared for.
 type DeliveryRestamp = {
     /// The declared source the job delivers.
     SourceId: DataSourceId
@@ -267,7 +270,7 @@ type DeliveryRestamp = {
     CarriesToken: bool
 }
 
-/// A live declared job no declaration accounts for any more (Phase 1095).
+/// A live declared job no declaration accounts for any more.
 type DeliveryCancel = {
     /// The source the job was declared for.
     SourceId: DataSourceId
@@ -278,7 +281,7 @@ type DeliveryCancel = {
 }
 
 /// A seeded source no declaration accounts for where it was seeded: its
-/// config is deleted there (its jobs are `Cancel` entries) (Phase 1095).
+/// config is deleted there (its jobs are `Cancel` entries).
 type DeliveryRetire = {
     /// The retired source.
     SourceId: DataSourceId
@@ -286,7 +289,7 @@ type DeliveryRetire = {
     ScopeId: string
 }
 
-/// A declared data source set's delivery contract, as a value (Phase 1095):
+/// A declared data source set's delivery contract, as a value:
 /// everything seeding does, computed by `DeclaredDelivery.plan` with no
 /// effect, and performed by `DeclaredDelivery.execute` in field order.
 type DeliveryPlan = {
@@ -319,7 +322,7 @@ type private CheckedSource = {
     Config: DataSourceConfig
 }
 
-/// Declared data-source deliveries (Phase 1015).
+/// Declared data-source deliveries.
 [<RequireQualifiedAccess>]
 module DeclaredDelivery =
 
@@ -411,6 +414,13 @@ module DeclaredDelivery =
         | Ok _ -> None
         | Error reason -> Some(InvalidCadence(sourceId, cadence, reason))
 
+    let private zoneRefusal (sourceId: DataSourceId) (timeZone: string option) =
+        timeZone
+        |> Option.bind (fun zone ->
+            match CronExpression.tryScheduleZone zone with
+            | Ok _ -> None
+            | Error reason -> Some(InvalidTimeZone(sourceId, zone, reason)))
+
     /// A file connector is one a location can be watched through: it
     /// reads files from a storage container, which is always its
     /// principal's own.
@@ -443,7 +453,7 @@ module DeclaredDelivery =
 
                 match d.Delivery with
                 | DataSourceDelivery.Upload -> ()
-                | DataSourceDelivery.ScheduledPull(cadence, _) ->
+                | DataSourceDelivery.ScheduledPull(cadence, _, timeZone) ->
                     if not (connectors.ContainsKey d.Source.Kind) then
                         UnknownConnector(sourceId, d.Source.Kind)
 
@@ -454,6 +464,7 @@ module DeclaredDelivery =
                         LocationInConfig(sourceId, DataSourceConfigWire.ContainerKey)
 
                     yield! cadenceRefusal sourceId cadence |> Option.toList
+                    yield! zoneRefusal sourceId timeZone |> Option.toList
 
                     match d.Source.Tables with
                     | Some tables when
@@ -572,34 +583,48 @@ module DeclaredDelivery =
     // ── Jobs ─────────────────────────────────────────────────────────
 
     /// The idempotency key of a declared delivery's job:
-    /// `declared-data-delivery-{sourceId}-{jobKey}@{cadence}`. The cadence is
-    /// part of the key because a scheduler keeps a job's trigger: a new
-    /// cadence is a new job.
-    let idempotencyKey (sourceId: DataSourceId) (jobKey: string) (cadence: string) : string =
-        $"declared-data-delivery-{sourceId}-{jobKey}@{cadence}"
+    /// `declared-data-delivery-{sourceId}-{jobKey}@{cadence}`, and
+    /// `@{timeZone}` after it when the cadence is read in a zone. The cadence
+    /// and its zone are part of the key because a scheduler keeps a job's
+    /// trigger: a new cadence, or a new zone, is a new job. A cadence read in
+    /// UTC keeps the key it always had.
+    let idempotencyKey (sourceId: DataSourceId) (jobKey: string) (cadence: string) (timeZone: string option) : string =
+        match timeZone with
+        | None -> $"declared-data-delivery-{sourceId}-{jobKey}@{cadence}"
+        | Some zone -> $"declared-data-delivery-{sourceId}-{jobKey}@{cadence}@{zone}"
 
     /// Inverse of `idempotencyKey`, for reading a scheduler's store: the
-    /// source id, the job key and the cadence. Unambiguous because a source
-    /// id holds no ':' (so the first `-pull:` ends it) and a cron holds no
-    /// '@' (so the last '@' starts it).
-    let tryParseIdempotencyKey (key: string) : (DataSourceId * string * string) option =
+    /// source id, the job key, the cadence and its zone. Unambiguous because a
+    /// source id holds no ':' (so the first `-pull:` ends it), a cron holds
+    /// no '@' and always holds a space, and a zone id holds neither (so the
+    /// segment after the last '@' is the zone exactly when it has no space).
+    let tryParseIdempotencyKey (key: string) : (DataSourceId * string * string * string option) option =
         let prefix = "declared-data-delivery-"
-        let at = key.LastIndexOf '@'
+        let last = key.LastIndexOf '@'
+
+        let at, timeZone =
+            if last > 0 && not (key.Substring(last + 1).Contains ' ') then
+                key.LastIndexOf('@', last - 1), Some(key.Substring(last + 1))
+            else
+                last, None
 
         if not (key.StartsWith(prefix, StringComparison.Ordinal)) || at < prefix.Length then
             None
         else
             let head = key.Substring(prefix.Length, at - prefix.Length)
-            let cadence = key.Substring(at + 1)
+
+            let cadence =
+                key.Substring(at + 1, (if timeZone.IsSome then last else key.Length) - at - 1)
+
             let pull = head.IndexOf("-pull:", StringComparison.Ordinal)
 
             if pull > 0 then
-                Some(head.Substring(0, pull), head.Substring(pull + 1), cadence)
+                Some(head.Substring(0, pull), head.Substring(pull + 1), cadence, timeZone)
             elif
                 head.EndsWith("-watch", StringComparison.Ordinal)
                 && head.Length > "-watch".Length
             then
-                Some(head.Substring(0, head.Length - "-watch".Length), "watch", cadence)
+                Some(head.Substring(0, head.Length - "-watch".Length), "watch", cadence, timeZone)
             else
                 None
 
@@ -607,32 +632,39 @@ module DeclaredDelivery =
     let private registrationsFor (watchPoll: string) (c: CheckedSource) : (string * JobRegistration) list =
         let sourceId = c.Config.Id
 
-        let registration (jobKey: string) (handler: string) (payload: string) (cadence: string) : JobRegistration = {
-            ScopeId = c.Scope.ScopeId
-            Handler = handler
-            Payload = payload
-            Trigger = CronTrigger cadence
-            Idempotency =
-                Some {
-                    Key = idempotencyKey sourceId jobKey cadence
-                    TtlSeconds = 60 * 60 * 24 * 365
-                }
-            RetryPolicy = JobRetryPolicy.defaults
-            ShardKey = Some sourceId
-            Precision = JobPrecision.Minute
-            CreatedBy = c.Principal.UserId.Value
-            Tags =
-                Map [
-                    SourceTag, sourceId
-                    JobKeyTag, jobKey
-                    "delivery", DataSourceDelivery.token c.Declared.Delivery
-                    "runAs", c.Principal.Name
-                ]
-        }
+        let registration
+            (jobKey: string)
+            (handler: string)
+            (payload: string)
+            (cadence: string)
+            (timeZone: string option)
+            : JobRegistration =
+            {
+                ScopeId = c.Scope.ScopeId
+                Handler = handler
+                Payload = payload
+                Trigger = Trigger.cron timeZone cadence
+                Idempotency =
+                    Some {
+                        Key = idempotencyKey sourceId jobKey cadence timeZone
+                        TtlSeconds = 60 * 60 * 24 * 365
+                    }
+                RetryPolicy = JobRetryPolicy.defaults
+                ShardKey = Some sourceId
+                Precision = JobPrecision.Minute
+                CreatedBy = c.Principal.UserId.Value
+                Tags =
+                    Map [
+                        SourceTag, sourceId
+                        JobKeyTag, jobKey
+                        "delivery", DataSourceDelivery.token c.Declared.Delivery
+                        "runAs", c.Principal.Name
+                    ]
+            }
 
         match c.Declared.Delivery with
         | DataSourceDelivery.Upload -> []
-        | DataSourceDelivery.ScheduledPull(cadence, _) ->
+        | DataSourceDelivery.ScheduledPull(cadence, _, timeZone) ->
             c.Config.Tables
             |> Option.defaultValue []
             |> List.distinct
@@ -644,9 +676,10 @@ module DeclaredDelivery =
                     jobKey
                     DataIngestionJobHandler.JobHandlerName
                     (DataIngestionJobHandler.payloadFor sourceId table)
-                    cadence)
+                    cadence
+                    timeZone)
         | DataSourceDelivery.Watched _ -> [
-            "watch", registration "watch" WatchJobHandlerName (watchPayload sourceId) watchPoll
+            "watch", registration "watch" WatchJobHandlerName (watchPayload sourceId) watchPoll None
           ]
 
     /// What one checked source's jobs need: a live job on the wanted key,
@@ -747,8 +780,8 @@ module DeclaredDelivery =
 
     // ── Plan ─────────────────────────────────────────────────────────
 
-    /// A declared data source set's delivery contract as a value (Phase
-    /// 1095): every check, then what seeding writes, from the declaration and
+    /// A declared data source set's delivery contract as a value:
+    /// every check, then what seeding writes, from the declaration and
     /// what `observe` read. Pure and total: a refused declaration plans
     /// nothing, and the refusal names every failing source and what it
     /// lacks. A source previously seeded with a delivery and now declared
@@ -831,7 +864,7 @@ module DeclaredDelivery =
 
     // ── Observe ──────────────────────────────────────────────────────
 
-    /// Everything `plan` reads, read before anything is written (Phase 1095):
+    /// Everything `plan` reads, read before anything is written:
     /// each delivery's principal resolved once, each watched location read
     /// through its connector's declared watch, the ledger, the live declared
     /// jobs and the current configs of every row the plan may touch. Reads
@@ -983,8 +1016,8 @@ module DeclaredDelivery =
         | Error refusal -> return Error(sprintf "%A" refusal)
     }
 
-    /// Perform `plan` — the one effectful step of a declared delivery (Phase
-    /// 1095). In order: write `Seed`, schedule `Register`, re-issue `Restamp`,
+    /// Perform `plan` — the one effectful step of a declared delivery.
+    /// In order: write `Seed`, schedule `Register`, re-issue `Restamp`,
     /// cancel `Cancel`, delete `Retire`, and write the ledger. A step that
     /// fails is a `SeedFailed` naming its source, and its row's later steps
     /// are skipped. A delivered source that failed keeps the ledger rows it
@@ -1094,7 +1127,7 @@ module DeclaredDelivery =
 
     // ── Seed ─────────────────────────────────────────────────────────
 
-    /// Seed a deployment's declared data sources (Phase 1015): `observe`,
+    /// Seed a deployment's declared data sources: `observe`,
     /// then `plan`, then `execute` — so every refusal the plan can see is
     /// named before anything is written, and seeding writes nothing then.
     /// `resolver` is the platform's `DeclaredPrincipalResolver`; `None`
@@ -1228,7 +1261,7 @@ module DeclaredDelivery =
                 WatchPoll = watchPoll
             }
 
-            // Each poll is one delivery (Phase 1042): the objects it ingests
+            // Each poll is one delivery: the objects it ingests
             // reach a delivery-completed hook together, under the job's scope.
             scheduler.RegisterHandler(
                 WatchJobHandlerName,

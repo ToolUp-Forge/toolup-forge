@@ -21,11 +21,31 @@ trading extract (`data/sample/daily-trade.synthetic.csv`) and an illustrative fi
 | The grounded report | `src/MyDataPlatform-Server/Narratives.fs` | The daily report as a grounded narrative run over the fact tools. A delivery triggers it under the scope the platform resolved for that request, so it reads exactly the facts just written. |
 | The report pages | `src/MyDataPlatform-Server/PublishedPages.fs` | `insights/latest` and `insights/{date}`, gated to the `report-reader` role and read from the reader's own scope. |
 | Identity | `src/MyDataPlatform-Server/Program.fs` | Generic OIDC when `TOOLUP_AUTH_MODE=oidc` (with interactive sign-in for the pages, and role and group claims mapped by the provider); forge's dev-only header identity otherwise. |
-| The test | `tests/MyDataPlatform.Tests/` | One end-to-end test: the synthetic delivery is ingested, both tables are written, the report is generated with every number resolving to a fact, and the gated page refuses an anonymous reader. |
+| The assistant's figures | `src/MyDataPlatform-Server/Composition.fs` | The chat answer gate, composed in `Strict` with `AICompose.withNumericFidelityGate`. See [The assistant's figures are checked](#the-assistants-figures-are-checked). |
+| The tests | `tests/MyDataPlatform.Tests/` | End to end: the synthetic delivery is ingested, both tables are written, the report is generated with every number resolving to a fact, and the gated page refuses an anonymous reader; a chat answer that states a recorded figure, its dates and a difference of two facts is returned whole, and one that adds a figure no fact holds has that sentence withheld. |
 
 **Views are forge-native.** The module's view is its own `ClientView.fs`, and the report pages are
 forge's `NarrativeDocument` rendered through PublicRendering, so the scaffold depends on the
 `ToolUp.*` packages alone.
+
+## The assistant's figures are checked
+
+The report is refused if any number in it is not a reference to a fact. The assistant's chat answers are checked
+too: the server composes the answer gate in `Strict`. The gate admits a number by one of a closed list of classes:
+not a quantity claim (a date, a time of day, a year a temporal word introduces, a period label, an ordinal, a list
+marker, a heading's or section's number), a grounded value (a Fact in scope's value, at the precision the number
+states), an additive derived total, a registered citable reference, a declared comparison (a difference, percentage
+change, ratio or share re-derived from two Facts in scope), the instruction echo, and the structural count. Under
+`Strict` a sentence holding a number no class admits is withheld behind an inline flag, whether or not Facts were in
+scope, and the answer records the verdict.
+
+**What this does not claim.** A number whose value equals a Fact in scope verifies whatever the sentence attributes
+it to; the chat gate checks values, not attributions. The report's figures cite a reference that resolves to the
+value they state, which also checks what each figure is attributed to.
+
+To footnote unverified figures instead of withholding their sentences, compose the gate in `AnswerGateAnnotate`
+(`AnswerGateOff` turns it off). The classes and their limits are in `docs/platform/facts.md` ("The numbers a chat
+answer may state beside its Facts") and `docs/ai/api-reference.md`.
 
 ## Run it
 

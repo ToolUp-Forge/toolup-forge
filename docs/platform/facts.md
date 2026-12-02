@@ -2083,14 +2083,13 @@ for it needs a spec-generic block request and re-run, which is not built here. M
 
 #### Method cards: one tool per registered method, and the method profile (Phase 1275)
 
-A **method card** describes one analytical method in eight parts (`MethodCard`, in `ToolUp.Facts.Core`):
-its identity (id, version, the hash of the definition it binds to, its package and how reproducible it
-is), its meaning, when it applies (named preconditions, when it does not, the alternatives, and whether
-choosing it is a judgement), its signature (the tool name and each argument with a JSON Schema, a
-default, a range and a data role, plus the refusals its evaluator may answer), its outputs (tables,
-diagnostics with their healthy ranges, warnings, and the derived metrics it asserts), how its result is
-read, how it is shown by default, and worked examples. The records are forge's mirror of the published
-card specification; until that package ships the registry reads this shape.
+A **method card** describes one analytical method: its identity (id, version, the hash of the definition
+it binds to, its package and how reproducible it is), its meaning, when it applies (named preconditions,
+when it does not, the alternatives, and whether choosing it is a judgement), its signature (the tool name,
+each typed argument with its default, the data roles and the seed, plus the refusals its evaluator may
+answer), its outputs (tables, diagnostics with their healthy ranges, and warnings), how its result is
+read, how it is shown by default, and worked examples. The card is the published `Fuaran.MethodCards`
+package's `Card`, and what forge generates from it is the package's generators' (both below).
 
 A deployment binds each card to what runs it and registers the set with `MethodRegistry.register`:
 
@@ -2101,30 +2100,28 @@ A deployment binds each card to what runs it and registers the set with `MethodR
 | `PipelineCard.binding profile asserting` | `evaluate_pipeline`, the first card, generated from the shipped declaration |
 
 Registration refuses, each by name and all together, and registers nothing: a repeated id or tool name
-(`describe_method` included), a tool name that is not lower-case letters, digits and `_`, a parameter
-schema that does not decode or a default that does not fit it, a parameter named like a slice argument,
-a definition hash the binding does not implement, a condition name that is not an identifier or that
-the door already refuses with, a condition whose statement or remedy is not one line, and a check for a
-precondition the card does not declare (`MethodRegistrationRefusal`).
+(`describe_method` included), a card the specification refuses, a default of another kind than its
+parameter, a parameter named like a slice argument, a definition hash the binding does not implement, a
+condition name that is not an identifier or that the door already refuses with, a condition whose
+statement or remedy is not one line, a check for a precondition the card does not declare, and a card
+whose tool definition or prompt fragment the package does not generate (`MethodRegistrationRefusal`).
 
 What registration generates for each card, so nothing is written twice:
 
-- **One spec tool.** Its name is the card's tool name, its description the meaning paragraph, its
-  parameters the slice arguments followed by the card's own (each argument's range and default in its
-  description). Its validator refuses a missing, mistyped or unadmitted argument and a failed
-  precondition together, before any read; the evaluation refuses under a card condition's name. Every
-  refusal is a `MethodRefusal`, an `ISpecRefusal` whose name is the card's condition name and whose
-  remedy is the card's. The answer names the method, the evaluator's summary, the diagnostics with their
-  healthy ranges and the reading rules, never a figure.
+- **One spec tool**, declared by the card's generated tool definition after the slice arguments. A call
+  is refused by the package's validator, each refusal by the specification's name with the path it is
+  at, and under a card condition's name where a check or the evaluation fails. Every refusal is a
+  `MethodRefusal`, an `ISpecRefusal`. The answer names the method, the result envelope with no table,
+  the evaluator's summary, the diagnostics with their healthy ranges and the reading rules, never a
+  figure.
 - **Facts under the card's identity.** Rows the result declares are asserted through the door as
-  `Computed(card id, card version, parameter hash)`, the parameter hash being SHA-256 over the card's
-  definition hash and the call's arguments in canonical JSON (defaults included). The metric must be
-  registered as produced by the card id.
-- **The method profile.** One prompt fragment, rendered once, with an entry per card: what it answers,
-  what it assumes, when it applies and when it does not, what to use instead, whether the choice is a
-  judgement, how to read the result, and the grammar its tool reads its spec under where it has one. The
-  examples are not in it. The profile is the tool list: a card not registered is neither in the
-  fragment nor callable.
+  `Computed(card id, card version, parameter hash)`, the method the result envelope's Fact projection
+  names. The metric must be registered as produced by the card id.
+- **The method profile.** One prompt fragment, rendered once, with an entry per card: the package's
+  generated entry (what it answers, what it assumes, when it applies and when it does not, what to use
+  instead, whether the choice is a judgement, how to read the result), then the grammar its tool reads
+  its spec under where it has one. The examples are not in it. The profile is the tool list: a card not
+  registered is neither in the fragment nor callable.
 - **`describe_method`**, which answers a card's full text on demand, the examples included.
 
 Compose it as `FactsComposeOptions.Methods`, which declares every tool beside the fact tools
@@ -2151,6 +2148,103 @@ the text-answering form; a deployment composing the presentation tier's block-an
 `evaluate_pipeline` keeps that registration and does not register the pipeline card, whose tool name
 `FactsComposeOptions.Methods` would refuse as already declared. Migration note:
 [`docs/migrations/1275-method-registry.md`](../migrations/1275-method-registry.md).
+
+#### The card is the published specification's: `Fuaran.MethodCards`
+
+The card a method registers by is the published
+[`Fuaran.MethodCards`](https://www.nuget.org/packages/Fuaran.MethodCards) package's `Card`, the .NET reference
+implementation of the [method card specification](https://github.com/Fuaran-Data/fuaran-method-cards), pinned once in
+`Directory.Packages.props` (`FuaranMethodCardsVersion`). Forge holds no card type of its own: the bindings
+(`MethodTool.bind`, `MethodTool.ofSpecTool`, `PipelineCard.cardOf`, `ViewRegistry.card`) take and build the package's
+`Card`, and a card is read from text with `CardCodec.read` and named by `CardHash.ofCard`, the hash the tool
+definition the specification generates for it (`ToolDefinition.generate`) cites.
+
+- **An argument is typed, not a schema.** A parameter's `ParameterType` is an integer or a number with optional
+  bounds, a boolean, or a string with optional admitted values, and its default is a `DefaultValue` of the same kind.
+  The tool schema the assistant reads is the package's, generated from the type. A call outside the bounds is
+  refused before any read as the specification's `ArgumentOutOfRange`, carried by `MethodRefusal.Specification`
+  with its path (`call.<name>`).
+- **The data roles and the seed are the signature's.** A card that declares roles gets one `roles` argument mapping
+  each role to its column (a list of columns where the role binds many), one member per declared role; a card that
+  declares none gets no such argument. `describe_method` names the seed a card declares.
+- **A judgement names its argument, its evidence and its condition.** A call that sets the judged argument without
+  the evidence argument is refused under the condition's name, and the method profile says what a judgement needs.
+- **Which outputs become facts is the evaluator's.** A card's outputs are its tables, its diagnostics (with the bands
+  that read a diagnostic's value) and its warnings. The derived metrics a method asserts are
+  `MethodEvaluator.Asserts`, and `describe_method` lists them beside the bands.
+- **The specification decides validity.** Registration runs the package's `Rules.check` and refuses a card it
+  refuses as `MethodRegistrationRefusal.CardInvalid`, by the path of each rule broken: an id, a version that is not
+  three numbers, a definition hash that is not a `sha256:` content address, a tool or argument name the
+  specification does not admit, a repeated argument or condition, a default outside its bounds. Forge's own
+  refusals stay for what the tool list needs: a repeated tool name, a parameter named like a slice argument or a
+  default of another kind than its parameter, a definition hash the binding does not implement, and a condition
+  name the door already refuses with. A view's and the pipeline card's definition hash is therefore a content
+  address, `sha256:` and the lower-case hex of the hash it was.
+
+Migration note: [`docs/migrations/1462-method-cards-package.md`](../migrations/1462-method-cards-package.md).
+
+#### What a card generates: the package's four generators
+
+Forge writes none of what the assistant reads about a method, and checks no call by its own rules: each is one of
+the `Fuaran.MethodCards` generators, run over the registered card.
+
+| Generator | What forge takes from it |
+|---|---|
+| `ToolDefinition.generate` | The tool's name, its description (the summary, then what it answers) and every argument's JSON Schema, spliced verbatim after the slice arguments. `RegisteredMethod.ToolDefinition` holds it. |
+| `PromptFragment.generate` | The method profile's entry at the default budget, followed by the tool's grammar where it has one. `RegisteredMethod.PromptFragment` holds it; a card whose entry does not fit the budget is refused at registration. |
+| `Validator.validate` | Every refusal of a call. Before any read, against a profile that admits any column a role binds, so the call's own faults come back together; after the read, against the gated slice's data profile (`MethodTool.profileOf`), so the checked preconditions hold. The resolved call's content address (`Validator.paramHash`) is the parameter hash. |
+| `ResultEnvelope.generate` | The envelope the answer carries: the method, its vintage (the gated slice's content address, `MethodTool.vintageOf`), the call as written and the reading rules, with no table, since the figures are the result block's. Its Fact projection is the method the asserted facts are under. |
+
+`describe_method` stays forge's: the package generates no describe page. A deployment's pipeline card keeps its
+shipped declaration (its arguments are an array and an object, which the specification types no shape for), and its
+card carries a short meaning, which the fragment's budget admits.
+
+The generators are certified against the package's corpus: `MethodCardCorpusTests` registers each of its cards and
+holds the four artefacts to the corpus files byte for byte. The corpus is copied into
+`src/ToolUp.Platform.Tests/fixtures/method-cards/` from the public repository's tag, and `pin.json` records the tag,
+its commit and each file's SHA-256. The drift check reads no network: a fixture that is not its pinned bytes, an
+unpinned file beside them, or a package version other than the pinned tag is red, and names the tag to copy the corpus
+from again. Raising the package is therefore one change: the version pin, the corpus copied from the new tag, and the
+pin.
+
+Migration note: [`docs/migrations/1463-method-card-generators.md`](../migrations/1463-method-card-generators.md).
+
+#### A card registers from its wire text
+
+A producer ships its cards as canonical wire JSON from its own package, with no dependency on forge. A deployment
+registers them by naming where they are, with `MethodRegistry.registerWithTexts bindings texts`: `bindings` are the
+cards built in code (exactly what `MethodRegistry.register` takes), and each `MethodCardText` is
+
+- **`Source`**: a `MethodCardSource`: `File path` (read as UTF-8), `Resource(assembly, name)` (a manifest resource of
+  the assembly, such as the producer package's), or `Text text`. A deployment names every source; nothing is
+  discovered, and nothing is fetched.
+- **`Hash`**: the card's content address, `sha256:<64 hex>`, as the deployment cites it. It is the hash every
+  artefact generated from the card carries (the tool definition's `card.hash`), so a deployment copies it from the
+  producer's published card, as it pins a package version. The specification cites a card by `(id, version, hash)`:
+  the version names the edition, the hash proves it.
+- **`Bind`**: the card, once read, bound to what runs it: `fun card -> MethodTool.bind card evaluator`, or
+  `MethodTool.ofSpecTool`.
+
+Each text is read, checked and hashed by the package in one step (`Fuaran.MethodCards.CardHash.ofText`: the strict
+codec, then `Rules.check`). Layout does not matter: the hash is over the canonical form, so a pretty-printed file and
+its canonical text are one card. A card read from text is a `Fuaran.MethodCards.Card` and from there takes the same
+door as one built in code: one tool, one profile entry, `describe_method`, the four generators, the assertion door.
+The profile composes through `FactsComposeOptions.Methods` as before.
+
+Every refusal comes back together, as a `MethodIntakeRefusal`, and nothing registers:
+
+| Refusal | Name (`MethodIntakeRefusal.name`) | When |
+|---|---|---|
+| `Unreadable` | `Unreadable` | the file or resource cannot be read |
+| `Specification` | the specification's own: `Malformed` or `CardInvalid` | the text is not a card, or the card breaks a rule, at the path the package names |
+| `HashMismatch` | `HashMismatch` | the card's hash is not the one it is cited by: a byte of what it says has changed |
+| `Registration` | the `MethodRegistrationRefusal` case | any refusal `register` gives, over the in-code cards and the cards read from text together |
+
+The three corpus cards register from their `card.json` files in `MethodRegistryTests`, become callable tools and
+profile entries identical to the same cards built in code, and a tampered byte, a broken rule, a malformed text and an
+unreadable source are each refused by name.
+
+Migration note: [`docs/migrations/1464-card-intake-from-wire.md`](../migrations/1464-card-intake-from-wire.md).
 
 #### The question compiler (Phase 986)
 

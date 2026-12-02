@@ -1,0 +1,60 @@
+{
+  "call": {
+    "roles": {
+      "features": "score",
+      "wave": "wave"
+    }
+  },
+  "data": {
+    "rows": 250,
+    "columns": [
+      {
+        "name": "score",
+        "level": "numeric",
+        "missingPercent": 0
+      },
+      {
+        "name": "wave",
+        "level": "ordinal",
+        "missingPercent": 0
+      },
+      {
+        "name": "weight",
+        "level": "numeric",
+        "missingPercent": 0
+      },
+      {
+        "name": "region",
+        "level": "nominal",
+        "missingPercent": 0
+      }
+    ]
+  },
+  "vintage": "sha256:6fa07bf7941b09a8a8d6c6bc67a8d3ddb615c8f9da3ddb9a7c9c3c1f13598bd4",
+  "tables": [
+    {
+      "name": "trend",
+      "rows": [
+        [
+          "intercept",
+          5.62,
+          5.31,
+          5.93
+        ],
+        [
+          "slope",
+          0.21,
+          0.08,
+          0.34
+        ]
+      ]
+    }
+  ],
+  "diagnostics": [
+    {
+      "name": "rSquared",
+      "value": 0.04
+    }
+  ],
+  "warnings": []
+}

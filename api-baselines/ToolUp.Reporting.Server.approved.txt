@@ -141,16 +141,18 @@ ToolUp.Reporting.ReportSubscriptionApiHandler.createUnder(ToolUp.Reporting.Repor
 ToolUp.Reporting.ReportSubscriptionApiHandler.seedStanding(ToolUp.Reporting.ReportSubscriptionApiHandler+ReportSubscriptionApiDeps, System.String, ToolUp.Platform.ResolvedScope, System.String, ToolUp.Reporting.NewReportSubscription) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Reporting.ReportSubscription, ToolUp.Reporting.SubscriptionError]]
 ToolUp.Reporting.ReportSubscriptionApiHandler.withManagementGate(Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, Microsoft.FSharp.Control.FSharpAsync`1[System.Boolean]], ToolUp.Reporting.IReportSubscriptionApi) : ToolUp.Reporting.IReportSubscriptionApi
 ToolUp.Reporting.ReportSubscriptionApiHandler+ReportSubscriptionApiDeps (class)
-ToolUp.Reporting.ReportSubscriptionApiHandler+ReportSubscriptionApiDeps..ctor(ToolUp.Reporting.IReportSubscriptionStore, ToolUp.Reporting.ReportProducerRegistry, ToolUp.Platform.Jobs.IJobScheduler, ToolUp.Platform.JobRetryPolicy, ToolUp.Platform.JobPrecision)
+ToolUp.Reporting.ReportSubscriptionApiHandler+ReportSubscriptionApiDeps..ctor(ToolUp.Reporting.IReportSubscriptionStore, ToolUp.Reporting.ReportProducerRegistry, ToolUp.Platform.Jobs.IJobScheduler, ToolUp.Platform.JobRetryPolicy, ToolUp.Platform.JobPrecision, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Reporting.SubscriptionAudiences])
+ToolUp.Reporting.ReportSubscriptionApiHandler+ReportSubscriptionApiDeps.Audiences : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Reporting.SubscriptionAudiences] { get }
 ToolUp.Reporting.ReportSubscriptionApiHandler+ReportSubscriptionApiDeps.Precision : ToolUp.Platform.JobPrecision { get }
 ToolUp.Reporting.ReportSubscriptionApiHandler+ReportSubscriptionApiDeps.Producers : ToolUp.Reporting.ReportProducerRegistry { get }
 ToolUp.Reporting.ReportSubscriptionApiHandler+ReportSubscriptionApiDeps.RetryPolicy : ToolUp.Platform.JobRetryPolicy { get }
 ToolUp.Reporting.ReportSubscriptionApiHandler+ReportSubscriptionApiDeps.Scheduler : ToolUp.Platform.Jobs.IJobScheduler { get }
 ToolUp.Reporting.ReportSubscriptionApiHandler+ReportSubscriptionApiDeps.Subscriptions : ToolUp.Reporting.IReportSubscriptionStore { get }
 ToolUp.Reporting.ReportSubscriptionJobDeps (class)
-ToolUp.Reporting.ReportSubscriptionJobDeps..ctor(ToolUp.Reporting.IReportSubscriptionStore, ToolUp.Reporting.ReportProducerRegistry, ToolUp.Reporting.IReportTemplateStore+IReportTemplateStore, ToolUp.Reporting.RendererRegistry+RendererRegistry, ToolUp.Platform.Infra.IDataObjectStore, ToolUp.Platform.Jobs.INotificationAddressBook, ToolUp.Platform.Jobs.INotificationSink, Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Reporting.SubscriptionRunAudit, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.Unit]], ToolUp.Reporting.ReportApiConfig, ToolUp.Platform.JobRetryPolicy, Microsoft.FSharp.Core.FSharpOption`1[System.Tuple`2[ToolUp.Platform.VectorKnowledgeTypes+IFactDisclosureGate, System.String]], Microsoft.FSharp.Core.FSharpOption`1[System.String])
+ToolUp.Reporting.ReportSubscriptionJobDeps..ctor(ToolUp.Reporting.IReportSubscriptionStore, ToolUp.Reporting.ReportProducerRegistry, ToolUp.Reporting.IReportTemplateStore+IReportTemplateStore, ToolUp.Reporting.RendererRegistry+RendererRegistry, ToolUp.Platform.Infra.IDataObjectStore, ToolUp.Platform.Jobs.INotificationAddressBook, ToolUp.Platform.Jobs.INotificationSink, Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Reporting.SubscriptionRunAudit, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.Unit]], ToolUp.Reporting.ReportApiConfig, ToolUp.Platform.JobRetryPolicy, Microsoft.FSharp.Core.FSharpOption`1[System.Tuple`2[ToolUp.Platform.VectorKnowledgeTypes+IFactDisclosureGate, System.String]], Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Reporting.SubscriptionAudiences])
 ToolUp.Reporting.ReportSubscriptionJobDeps.AddressBook : ToolUp.Platform.Jobs.INotificationAddressBook { get }
 ToolUp.Reporting.ReportSubscriptionJobDeps.Artefacts : ToolUp.Platform.Infra.IDataObjectStore { get }
+ToolUp.Reporting.ReportSubscriptionJobDeps.Audiences : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Reporting.SubscriptionAudiences] { get }
 ToolUp.Reporting.ReportSubscriptionJobDeps.Audit : Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Reporting.SubscriptionRunAudit, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.Unit]] { get }
 ToolUp.Reporting.ReportSubscriptionJobDeps.Config : ToolUp.Reporting.ReportApiConfig { get }
 ToolUp.Reporting.ReportSubscriptionJobDeps.Disclosure : Microsoft.FSharp.Core.FSharpOption`1[System.Tuple`2[ToolUp.Platform.VectorKnowledgeTypes+IFactDisclosureGate, System.String]] { get }
@@ -174,7 +176,7 @@ ToolUp.Reporting.ReportSubscriptionJobHandler+SubscriptionJobPayload.Subscriptio
 ToolUp.Reporting.ReportSubscriptionStore (class)
 ToolUp.Reporting.ReportSubscriptionStore.create(ToolUp.Platform.BlobStorage+IBlobStorage) : ToolUp.Reporting.IReportSubscriptionStore
 ToolUp.Reporting.ReportSubscriptionStore.standingLedger(ToolUp.Platform.BlobStorage+IBlobStorage) : ToolUp.Reporting.IStandingSubscriptionLedger
-ToolUp.Reporting.ReportSubscriptionStore.validate(ToolUp.Reporting.ReportProducerRegistry, System.String, System.String, System.String, System.DateTimeOffset, ToolUp.Reporting.SubscriptionRunOutcome, ToolUp.Reporting.NewReportSubscription) : Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Reporting.ReportSubscription, ToolUp.Reporting.SubscriptionError]
+ToolUp.Reporting.ReportSubscriptionStore.validate(ToolUp.Reporting.ReportProducerRegistry, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Reporting.SubscriptionAudiences], System.String, System.String, System.String, System.DateTimeOffset, ToolUp.Reporting.SubscriptionRunOutcome, ToolUp.Reporting.NewReportSubscription) : Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Reporting.ReportSubscription, ToolUp.Reporting.SubscriptionError]
 ToolUp.Reporting.ReportSubscriptionStore+BlobReportSubscriptionStore (class)
 ToolUp.Reporting.ReportSubscriptionStore+BlobReportSubscriptionStore..ctor(ToolUp.Platform.BlobStorage+IBlobStorage)
 ToolUp.Reporting.ReportSubscriptionStore+BlobStandingSubscriptionLedger (class)
@@ -330,11 +332,20 @@ ToolUp.Reporting.ReportingCompose+StandingSubscriptionsRefused..ctor()
 ToolUp.Reporting.ReportingCompose+StandingSubscriptionsRefused..ctor(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Reporting.ReportingCompose+StandingSubscriptionRefusal])
 ToolUp.Reporting.ReportingCompose+StandingSubscriptionsRefused.Message : System.String { get }
 ToolUp.Reporting.ReportingCompose+StandingSubscriptionsRefused.refusals : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Reporting.ReportingCompose+StandingSubscriptionRefusal] { get }
+ToolUp.Reporting.SubscriptionAudiences (class)
+ToolUp.Reporting.SubscriptionAudiences..ctor(Microsoft.FSharp.Collections.FSharpMap`2[System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String]], ToolUp.Platform.IAudienceDirectory, Microsoft.FSharp.Core.FSharpOption`1[System.Tuple`2[ToolUp.Platform.Scope.IPublicationReaderGrantStore, ToolUp.Platform.IUserDirectory]])
+ToolUp.Reporting.SubscriptionAudiences.Directory : ToolUp.Platform.IAudienceDirectory { get }
+ToolUp.Reporting.SubscriptionAudiences.Grants : Microsoft.FSharp.Core.FSharpOption`1[System.Tuple`2[ToolUp.Platform.Scope.IPublicationReaderGrantStore, ToolUp.Platform.IUserDirectory]] { get }
+ToolUp.Reporting.SubscriptionAudiences.Groups : Microsoft.FSharp.Collections.FSharpMap`2[System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String]] { get }
+ToolUp.Reporting.SubscriptionAudiencesModule (class)
+ToolUp.Reporting.SubscriptionAudiencesModule.ofGroupAliases(Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.String], ToolUp.Platform.IAudienceDirectory) : ToolUp.Reporting.SubscriptionAudiences
+ToolUp.Reporting.SubscriptionAudiencesModule.same(Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Reporting.SubscriptionAudiences], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Reporting.SubscriptionAudiences]) : System.Boolean
 ToolUp.Reporting.SubscriptionDigest (class)
 ToolUp.Reporting.SubscriptionDigest.NoDisclosureGateRef : System.String (literal)
 ToolUp.Reporting.SubscriptionRunAudit (class)
-ToolUp.Reporting.SubscriptionRunAudit..ctor(System.String, System.String, System.String, System.String, ToolUp.Reporting.TemplateFormat, Microsoft.FSharp.Core.FSharpOption`1[System.Int32], System.Int32, System.Int32, System.Int32, Microsoft.FSharp.Core.FSharpOption`1[System.String], System.Boolean)
+ToolUp.Reporting.SubscriptionRunAudit..ctor(System.String, System.String, System.String, System.String, ToolUp.Reporting.TemplateFormat, Microsoft.FSharp.Core.FSharpOption`1[System.Int32], System.Int32, System.Int32, System.Int32, Microsoft.FSharp.Core.FSharpOption`1[System.String], System.Boolean, Microsoft.FSharp.Core.FSharpOption`1[System.String])
 ToolUp.Reporting.SubscriptionRunAudit.Attempt : System.Int32 { get }
+ToolUp.Reporting.SubscriptionRunAudit.Audience : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
 ToolUp.Reporting.SubscriptionRunAudit.DeliveredTo : System.Int32 { get }
 ToolUp.Reporting.SubscriptionRunAudit.Failure : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
 ToolUp.Reporting.SubscriptionRunAudit.Format : ToolUp.Reporting.TemplateFormat { get }

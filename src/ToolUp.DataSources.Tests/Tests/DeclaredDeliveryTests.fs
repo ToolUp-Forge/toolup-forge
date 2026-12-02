@@ -330,7 +330,7 @@ let tests =
                     Sources = [
                         {
                             Source = csvSource "sales" [] (Some [ "sales" ])
-                            Delivery = DataSourceDelivery.ScheduledPull("0 6 * * *", "analyst")
+                            Delivery = DataSourceDelivery.ScheduledPull("0 6 * * *", "analyst", None)
                         }
                     ]
                 }
@@ -451,7 +451,7 @@ let tests =
                 Sources = [
                     {
                         Source = csvSource "sales" [] (Some [ "sales" ])
-                        Delivery = DataSourceDelivery.ScheduledPull("0 6 * * *", "stranger")
+                        Delivery = DataSourceDelivery.ScheduledPull("0 6 * * *", "stranger", None)
                     }
                 ]
             }
@@ -574,26 +574,31 @@ let tests =
                     DeclaredDelivery.seed (Some world.Resolver) deps {
                         Principals = [ p; p ]
                         Sources = [
-                            source "bad id" "Csv" [] (Some [ "t" ]) (DataSourceDelivery.ScheduledPull("0 6 * * *", "p"))
+                            source
+                                "bad id"
+                                "Csv"
+                                []
+                                (Some [ "t" ])
+                                (DataSourceDelivery.ScheduledPull("0 6 * * *", "p", None))
                             source
                                 "ghost"
                                 "Csv"
                                 []
                                 (Some [ "t" ])
-                                (DataSourceDelivery.ScheduledPull("0 6 * * *", "nobody"))
-                            source "no-tables" "Csv" [] None (DataSourceDelivery.ScheduledPull("0 6 * * *", "p"))
+                                (DataSourceDelivery.ScheduledPull("0 6 * * *", "nobody", None))
+                            source "no-tables" "Csv" [] None (DataSourceDelivery.ScheduledPull("0 6 * * *", "p", None))
                             source
                                 "bad-cron"
                                 "Csv"
                                 []
                                 (Some [ "t" ])
-                                (DataSourceDelivery.ScheduledPull("whenever", "p"))
+                                (DataSourceDelivery.ScheduledPull("whenever", "p", None))
                             source
                                 "unknown"
                                 "Mongo"
                                 []
                                 (Some [ "t" ])
-                                (DataSourceDelivery.ScheduledPull("0 6 * * *", "p"))
+                                (DataSourceDelivery.ScheduledPull("0 6 * * *", "p", None))
                             source "warehouse" "Sql" [] None (DataSourceDelivery.Watched("in", "p"))
                             source "located" "Csv" [ "container", "mine" ] None (DataSourceDelivery.Watched("in", "p"))
                             source
@@ -601,7 +606,7 @@ let tests =
                                 "Csv"
                                 [ "container", "mine" ]
                                 (Some [ "t" ])
-                                (DataSourceDelivery.ScheduledPull("0 6 * * *", "p"))
+                                (DataSourceDelivery.ScheduledPull("0 6 * * *", "p", None))
                             source "climbing" "Csv" [] None (DataSourceDelivery.Watched("in/../../x", "p"))
                             source "twice" "Csv" [] None DataSourceDelivery.Upload
                             source "twice" "Csv" [] None DataSourceDelivery.Upload
@@ -659,7 +664,7 @@ let tests =
                 Sources = [
                     {
                         Source = csvSource "sales" [] (Some [ "sales" ])
-                        Delivery = DataSourceDelivery.ScheduledPull("0 6 * * *", "p")
+                        Delivery = DataSourceDelivery.ScheduledPull("0 6 * * *", "p", None)
                     }
                 ]
             }
@@ -685,7 +690,7 @@ let tests =
                 Sources = [
                     {
                         Source = csvSource "sales" [] (Some tables)
-                        Delivery = DataSourceDelivery.ScheduledPull(cadence, "p")
+                        Delivery = DataSourceDelivery.ScheduledPull(cadence, "p", None)
                     }
                 ]
             }
@@ -718,6 +723,99 @@ let tests =
             Expect.equal (world.Deps.Ledger.ReadSeeded() |> Async.RunSynchronously) (Ok Set.empty) "the ledger is empty"
         }
 
+        test "a pull naming a zone fires at its local hour across both 2026 UK clock changes" {
+            let world = World()
+            let p = world.TeamPrincipal "p"
+            let scope = world.ScopeOf p
+
+            seeded world {
+                Principals = [ p ]
+                Sources = [
+                    {
+                        Source = csvSource "sales" [] (Some [ "sales" ])
+                        Delivery = DataSourceDelivery.ScheduledPull("0 6 * * *", "p", Some "Europe/London")
+                    }
+                ]
+            }
+            |> ignore
+
+            let job = onlyJob world scope.ScopeId "sales"
+
+            Expect.equal
+                job.Trigger
+                (ZonedCronTrigger("0 6 * * *", "Europe/London"))
+                "the job reads the cadence on London's wall clock"
+
+            Expect.equal
+                (job.Idempotency |> Option.map _.Key)
+                (Some(DeclaredDelivery.idempotencyKey "sales" "pull:sales" "0 6 * * *" (Some "Europe/London")))
+                "the key names the zone"
+
+            let after (mo: int) (d: int) =
+                SchedulerPolicy.computeNextRunAt job.Trigger (DateTime(2026, mo, d, 12, 0, 0, DateTimeKind.Utc))
+
+            let at (mo: int) (d: int) (h: int) =
+                Some(DateTime(2026, mo, d, h, 0, 0, DateTimeKind.Utc))
+
+            Expect.equal (after 3 27) (at 3 28 6) "06:00 GMT the day before the clocks go forward"
+            Expect.equal (after 3 28) (at 3 29 5) "06:00 BST on the day they go forward"
+            Expect.equal (after 10 24) (at 10 25 6) "06:00 GMT on the day they go back"
+            Expect.equal (after 10 25) (at 10 26 6) "06:00 GMT the day after"
+        }
+
+        test "a changed zone replaces the job, as a changed cadence does" {
+            let world = World()
+            let p = world.TeamPrincipal "p"
+            let scope = world.ScopeOf p
+
+            let declare timeZone = {
+                Principals = [ p ]
+                Sources = [
+                    {
+                        Source = csvSource "sales" [] (Some [ "sales" ])
+                        Delivery = DataSourceDelivery.ScheduledPull("0 6 * * *", "p", timeZone)
+                    }
+                ]
+            }
+
+            seeded world (declare None) |> ignore
+            let utc = onlyJob world scope.ScopeId "sales"
+            Expect.equal utc.Trigger (CronTrigger "0 6 * * *") "no zone is the UTC cron trigger it always was"
+
+            seeded world (declare (Some "Europe/London")) |> ignore
+            let zoned = onlyJob world scope.ScopeId "sales"
+            Expect.notEqual zoned.JobId utc.JobId "a new zone is a new job"
+            Expect.equal zoned.Trigger (ZonedCronTrigger("0 6 * * *", "Europe/London")) "on the new zone"
+
+            seeded world (declare (Some "Europe/London")) |> ignore
+            Expect.equal (onlyJob world scope.ScopeId "sales").JobId zoned.JobId "a re-deploy keeps the zoned job"
+        }
+
+        test "an unknown zone refuses startup and seeds nothing" {
+            let world = World()
+            let p = world.TeamPrincipal "p"
+
+            let refusals =
+                refusalsOf world {
+                    Principals = [ p ]
+                    Sources = [
+                        {
+                            Source = csvSource "sales" [] (Some [ "sales" ])
+                            Delivery = DataSourceDelivery.ScheduledPull("0 6 * * *", "p", Some "Mars/Olympus_Mons")
+                        }
+                    ]
+                }
+
+            Expect.isTrue
+                (refusals
+                 |> List.exists (function
+                     | InvalidTimeZone("sales", "Mars/Olympus_Mons", _) -> true
+                     | _ -> false))
+                $"the zone is refused: %A{refusals}"
+
+            Expect.equal (world.Deps.Ledger.ReadSeeded() |> Async.RunSynchronously) (Ok Set.empty) "nothing was seeded"
+        }
+
         test "a source re-declared as upload keeps its config and stops its delivery" {
             let world = World()
             let p = world.TeamPrincipal "p"
@@ -729,7 +827,7 @@ let tests =
                 Sources = [
                     {
                         Source = source
-                        Delivery = DataSourceDelivery.ScheduledPull("0 6 * * *", "p")
+                        Delivery = DataSourceDelivery.ScheduledPull("0 6 * * *", "p", None)
                     }
                 ]
             }
@@ -795,7 +893,7 @@ let tests =
 
                 let pull id = {
                     Source = csvSource id [] (Some [ "t" ])
-                    Delivery = DataSourceDelivery.ScheduledPull("0 6 * * *", "p")
+                    Delivery = DataSourceDelivery.ScheduledPull("0 6 * * *", "p", None)
                 }
 
                 let refusals =
@@ -865,11 +963,11 @@ let tests =
                     Sources = [
                         {
                             Source = csvSource "good" [] (Some [ "t" ])
-                            Delivery = DataSourceDelivery.ScheduledPull("0 6 * * *", "p")
+                            Delivery = DataSourceDelivery.ScheduledPull("0 6 * * *", "p", None)
                         }
                         {
                             Source = csvSource "bad" [] (Some [ "t" ])
-                            Delivery = DataSourceDelivery.ScheduledPull("whenever", "p")
+                            Delivery = DataSourceDelivery.ScheduledPull("whenever", "p", None)
                         }
                     ]
                 }
@@ -913,7 +1011,7 @@ let tests =
                     Sources = [
                         {
                             Source = csvSource "sales" [] (Some [ "sales"; "returns" ])
-                            Delivery = DataSourceDelivery.ScheduledPull("0 6 * * *", "p")
+                            Delivery = DataSourceDelivery.ScheduledPull("0 6 * * *", "p", None)
                         }
                         {
                             Source = csvSource "drops" [] None
@@ -943,14 +1041,14 @@ let tests =
                         |> Option.map _.Key
                         |> Option.defaultWith (fun () -> failtest "a declared job carries an idempotency key")
 
-                    let cadence =
-                        match r.Registration.Trigger with
-                        | CronTrigger cadence -> cadence
-                        | other -> failtestf "a declared job is on a cron, got %A" other
+                    let cadence, timeZone =
+                        match Trigger.tryCron r.Registration.Trigger with
+                        | Some cron -> cron
+                        | None -> failtestf "a declared job is on a cron, got %A" r.Registration.Trigger
 
                     Expect.equal
                         (DeclaredDelivery.tryParseIdempotencyKey key)
-                        (Some(r.SourceId, r.JobKey, cadence))
+                        (Some(r.SourceId, r.JobKey, cadence, timeZone))
                         $"the registered key '{key}' reads back as its parts"
 
                 seeded world declared |> ignore
@@ -985,12 +1083,18 @@ let tests =
                 ]
 
                 for sourceId, jobKey, cadence in parts do
-                    let key = DeclaredDelivery.idempotencyKey sourceId jobKey cadence
+                    for timeZone in [ None; Some "Europe/London"; Some "America/Argentina/Buenos_Aires" ] do
+                        let key = DeclaredDelivery.idempotencyKey sourceId jobKey cadence timeZone
 
-                    Expect.equal
-                        (DeclaredDelivery.tryParseIdempotencyKey key)
-                        (Some(sourceId, jobKey, cadence))
-                        $"'{key}' round-trips"
+                        Expect.equal
+                            (DeclaredDelivery.tryParseIdempotencyKey key)
+                            (Some(sourceId, jobKey, cadence, timeZone))
+                            $"'{key}' round-trips"
+
+                Expect.equal
+                    (DeclaredDelivery.idempotencyKey "sales" "pull:sales" "0 6 * * *" None)
+                    "declared-data-delivery-sales-pull:sales@0 6 * * *"
+                    "a cadence read in UTC keeps the key it always had"
 
                 for junk in
                     [
