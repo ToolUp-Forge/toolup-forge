@@ -9,6 +9,8 @@ open ToolUp.Platform.Jobs
 
 open System
 open System.Collections.Concurrent
+open System.Globalization
+open System.Text.RegularExpressions
 open ToolUp.Platform.Narrative
 open ToolUp.Platform.VectorKnowledgeTypes
 
@@ -184,6 +186,413 @@ module GroundingCheckOptions =
         Instruction = None
         LateStage = false
     }
+
+/// The grammar both grounding gates read numbers with: a number a reader never
+/// mistakes for a figure (a whole number and the noun it counts, which the
+/// instruction echo and the structural count admit) and the calendar's period
+/// labels. The narrative grounding gate and the chat answer gate both read it,
+/// and neither package references the other, so it lives here.
+[<RequireQualifiedAccess>]
+module GroundingGrammar =
+
+    /// English cardinals, scale words and multiplicatives. Ordinals
+    /// ("first", "third") are left out on purpose: they order, they do not
+    /// quantify. "one" is in: "one percent" is a figure, and refusing "one
+    /// of the strongest weeks" costs a rewording, never a wrong number.
+    let englishNumberWords: Set<string> =
+        set [
+            "zero"
+            "one"
+            "two"
+            "three"
+            "four"
+            "five"
+            "six"
+            "seven"
+            "eight"
+            "nine"
+            "ten"
+            "eleven"
+            "twelve"
+            "thirteen"
+            "fourteen"
+            "fifteen"
+            "sixteen"
+            "seventeen"
+            "eighteen"
+            "nineteen"
+            "twenty"
+            "thirty"
+            "forty"
+            "fifty"
+            "sixty"
+            "seventy"
+            "eighty"
+            "ninety"
+            "hundred"
+            "hundreds"
+            "thousand"
+            "thousands"
+            "million"
+            "millions"
+            "billion"
+            "billions"
+            "trillion"
+            "dozen"
+            "dozens"
+            "percent"
+            "twice"
+            "double"
+            "doubled"
+            "triple"
+            "tripled"
+            "quadrupled"
+            "halved"
+        ]
+
+    /// `s` with surrounding and repeated whitespace collapsed to single spaces.
+    let collapseSpaces (s: string) : string =
+        String.Join(" ", s.Split([| ' '; '\t'; ' ' |], StringSplitOptions.RemoveEmptyEntries))
+
+    /// A period pattern, matched against the whole of a label, ignoring case.
+    let periodPattern (pattern: string) : Regex =
+        Regex(sprintf "^(?:%s)$" pattern, RegexOptions.CultureInvariant ||| RegexOptions.IgnoreCase)
+
+    // ── Periods ─────────────────────────────────────────────────────
+
+    let private year = @"(?:19|20|21)\d{2}"
+    let private isoWeek = @"(?:0?[1-9]|[1-4]\d|5[0-3])"
+
+    /// The calendar periods written with a number the day forms below do not
+    /// read: weeks, a numbered month, quarters and a year.
+    let private calendarPatterns: Regex list =
+        [
+            sprintf @"%s-?W%s" year isoWeek // 2026-W32, 2026W32
+            sprintf @"(?:W|Wk|Week) ?%s(?: %s)?" isoWeek year // W32, Week 32, Week 32 2026
+            sprintf @"%s-(?:0[1-9]|1[0-2])" year // 2026-08
+            sprintf @"%s[- ]?Q[1-4]" year // 2026-Q3, 2026 Q3
+            sprintf @"Q[1-4](?:[- ]%s)?" year // Q3, Q3 2026, Q3-2026
+            year // 2026
+        ]
+        |> List.map periodPattern
+
+    let private dayForms = [| "yyyy-MM-dd"; "d MMM yyyy"; "d MMMM yyyy"; "MMM yyyy"; "MMMM yyyy" |]
+
+    /// Is `label`, the whole of it, a period: a calendar day (`2026-08-03`,
+    /// `3 Aug 2026`), an ISO week (`2026-W32`, `Week 32`), a month (`2026-08`,
+    /// `August 2026`), a quarter (`2026-Q3`, `Q3 2026`), a year from 1900 to
+    /// 2199, or a period `declared` names (each pattern matching the whole
+    /// label)? Surrounding and repeated spaces are ignored. A free number
+    /// (`1250`), a currency figure or a percentage is not a period.
+    let isPeriodLabel (declared: Regex list) (label: string) : bool =
+        let l = if isNull label then "" else collapseSpaces label
+
+        let whole (r: Regex) =
+            let m = r.Match l
+            m.Success && m.Index = 0 && m.Length = l.Length
+
+        let calendarDay () =
+            match DateTime.TryParseExact(l, dayForms, CultureInfo.InvariantCulture, DateTimeStyles.None) with
+            | true, d -> d.Year >= 1900 && d.Year <= 2199
+            | _ -> false
+
+        l <> ""
+        && (calendarDay ()
+            || List.exists whole calendarPatterns
+            || List.exists whole declared)
+
+    // ── Numbers a reader never mistakes for a figure ────────────────
+
+    /// One number stated in a run of text, as the two admissions read it.
+    type NumberMention = {
+        /// Its value when it is a WHOLE number (digits alone, or an English
+        /// cardinal from zero to ninety-nine) and nothing marks it as a
+        /// figure. `None` for a percentage, a currency amount, a fraction, a
+        /// decimal, a signed or grouped figure, an ordinal, a scale word
+        /// ("million") or a multiplicative ("doubled"): no admission reaches
+        /// those.
+        Whole: int option
+        /// The words that follow it up to the end of its noun phrase,
+        /// stopped by punctuation, another number, a function word or the
+        /// fourth word, lower-cased and singularised. "three largest
+        /// categories all fell" reads `["largest"; "category"]`.
+        Following: string list
+    }
+
+    let private cardinals: Map<string, int> =
+        [
+            "zero"
+            "one"
+            "two"
+            "three"
+            "four"
+            "five"
+            "six"
+            "seven"
+            "eight"
+            "nine"
+            "ten"
+            "eleven"
+            "twelve"
+            "thirteen"
+            "fourteen"
+            "fifteen"
+            "sixteen"
+            "seventeen"
+            "eighteen"
+            "nineteen"
+        ]
+        |> List.mapi (fun i w -> w, i)
+        |> Map.ofList
+
+    let private tens: Map<string, int> =
+        [ "twenty"; "thirty"; "forty"; "fifty"; "sixty"; "seventy"; "eighty"; "ninety" ]
+        |> List.mapi (fun i w -> w, (i + 2) * 10)
+        |> Map.ofList
+
+    /// A cardinal written in words: "seven", "forty", "twenty-one".
+    let private cardinalValue (word: string) : int option =
+        match word.Split '-' with
+        | [| w |] ->
+            match cardinals.TryFind w with
+            | Some v -> Some v
+            | None -> tens.TryFind w
+        | [| t; u |] ->
+            match tens.TryFind t, cardinals.TryFind u with
+            | Some t, Some u when u >= 1 && u <= 9 -> Some(t + u)
+            | _ -> None
+        | _ -> None
+
+    /// Words that end a noun phrase.
+    let private phraseStops: Set<string> =
+        set [
+            "a"
+            "all"
+            "an"
+            "and"
+            "are"
+            "as"
+            "at"
+            "be"
+            "been"
+            "both"
+            "but"
+            "by"
+            "each"
+            "for"
+            "from"
+            "had"
+            "has"
+            "have"
+            "in"
+            "into"
+            "is"
+            "its"
+            "of"
+            "on"
+            "or"
+            "over"
+            "per"
+            "than"
+            "that"
+            "the"
+            "their"
+            "these"
+            "this"
+            "those"
+            "to"
+            "was"
+            "were"
+            "which"
+            "while"
+            "who"
+            "with"
+        ]
+
+    /// Nouns that make the number before them a currency amount.
+    let private currencyNouns: Set<string> =
+        set [
+            "cent"
+            "dollar"
+            "euro"
+            "franc"
+            "penny"
+            "pence"
+            "pound"
+            "rupee"
+            "yen"
+            "yuan"
+        ]
+
+    /// `word` lower-cased and read in the singular: "categories" is
+    /// "category", "boxes" is "box", "markets" is "market"; "business" stays.
+    let singular (word: string) : string =
+        let w = word.ToLowerInvariant()
+
+        if w.Length > 4 && w.EndsWith "ies" then
+            w.Substring(0, w.Length - 3) + "y"
+        elif
+            w.Length > 4
+            && (w.EndsWith "sses"
+                || w.EndsWith "shes"
+                || w.EndsWith "ches"
+                || w.EndsWith "xes"
+                || w.EndsWith "zes")
+        then
+            w.Substring(0, w.Length - 2)
+        elif
+            w.Length > 2
+            && w.EndsWith "s"
+            && not (w.EndsWith "ss")
+            && not (w.EndsWith "us")
+            && not (w.EndsWith "is")
+        then
+            w.Substring(0, w.Length - 1)
+        else
+            w
+
+    let private tokenPattern =
+        Regex(@"(?<num>\p{N}+)|(?<word>\p{L}+(?:[-'’]\p{L}+)*)|(?<other>\S)", RegexOptions.CultureInvariant)
+
+    type private Token =
+        | NumToken of text: string * start: int * finish: int
+        | WordToken of text: string * start: int
+        | OtherToken
+
+    /// Every number `text` states, in order, with the index it starts at: each
+    /// numeral run and each word of `numberWords`.
+    let mentionsAt (numberWords: Set<string>) (text: string) : (int * NumberMention) list =
+        if String.IsNullOrEmpty text then
+            []
+        else
+            let tokens =
+                tokenPattern.Matches(text)
+                |> Seq.map (fun m ->
+                    if m.Groups["num"].Success then
+                        NumToken(m.Value, m.Index, m.Index + m.Length)
+                    elif m.Groups["word"].Success then
+                        WordToken(m.Value, m.Index)
+                    else
+                        OtherToken)
+                |> Array.ofSeq
+
+            let isNumberWord (word: string) =
+                word.ToLowerInvariant().Split([| '-'; '\''; '’' |], StringSplitOptions.RemoveEmptyEntries)
+                |> Array.exists numberWords.Contains
+
+            let wordAt (k: int) =
+                if k >= 0 && k < tokens.Length then
+                    match tokens[k] with
+                    | WordToken(w, _) -> Some w
+                    | _ -> None
+                else
+                    None
+
+            let following (i: int) : string list =
+                let rec go j acc =
+                    match wordAt j with
+                    | Some w when
+                        List.length acc < 4
+                        && not (isNumberWord w)
+                        && not (phraseStops.Contains(w.ToLowerInvariant()))
+                        ->
+                        go (j + 1) (singular w :: acc)
+                    | _ -> List.rev acc
+
+                go (i + 1) []
+
+            // "3 percent", "three per cent", "40 pounds": a percentage or a
+            // currency amount written with a word after it.
+            let unitAfter (i: int) =
+                match wordAt (i + 1) |> Option.map singular with
+                | Some "percent" -> true
+                | Some "per" -> wordAt (i + 2) |> Option.map singular = Some "cent"
+                | Some noun -> currencyNouns.Contains noun
+                | None -> false
+
+            let charAt (k: int) =
+                if k >= 0 && k < text.Length then Some text[k] else None
+
+            // Digits joined to anything but space or ordinary punctuation are
+            // a figure: "£40", "-3", "1,200", "3.5", "3%", "1/3", "3m", "3rd",
+            // "Q3"; so are digits after a currency code ("GBP 40").
+            let markedAsFigure (i: int) (start: int) (finish: int) =
+                let joinedBefore =
+                    match charAt (start - 1) with
+                    | Some c -> Char.IsLetterOrDigit c || Char.IsSymbol c || "-−+.,/".Contains c
+                    | None -> false
+
+                let joinedAfter =
+                    match charAt finish with
+                    | Some c when Char.IsLetterOrDigit c || Char.IsSymbol c || "%‰/".Contains c -> true
+                    | Some c when ".,".Contains c -> charAt (finish + 1) |> Option.exists Char.IsDigit
+                    | _ -> false
+
+                let currencyCode =
+                    match wordAt (i - 1) with
+                    | Some w -> w.Length = 3 && w |> Seq.forall Char.IsUpper
+                    | None -> false
+
+                joinedBefore || joinedAfter || currencyCode || unitAfter i
+
+            tokens
+            |> Array.mapi (fun i token ->
+                match token with
+                | NumToken(digits, start, finish) ->
+                    let whole =
+                        if
+                            digits |> Seq.forall (fun c -> c >= '0' && c <= '9')
+                            && not (markedAsFigure i start finish)
+                        then
+                            match Int32.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture) with
+                            | true, v -> Some v
+                            | _ -> None
+                        else
+                            None
+
+                    Some(
+                        start,
+                        {
+                            Whole = whole
+                            Following = following i
+                        }
+                    )
+                | WordToken(word, start) when isNumberWord word ->
+                    Some(
+                        start,
+                        {
+                            Whole =
+                                if unitAfter i then
+                                    None
+                                else
+                                    cardinalValue (word.ToLowerInvariant())
+                            Following = following i
+                        }
+                    )
+                | _ -> None)
+            |> Array.choose id
+            |> List.ofArray
+
+    /// Every number `text` states, in order: each numeral run and each word of
+    /// `numberWords`.
+    let mentions (numberWords: Set<string>) (text: string) : NumberMention list =
+        mentionsAt numberWords text |> List.map snd
+
+    /// Does the instruction state `mention`'s number counting the same thing?
+    /// Some number in `instruction` has the same whole value, and the last
+    /// word of ITS noun phrase (the noun it counts) is among the words that
+    /// follow `mention`: "the three largest categories" echoes "report on the
+    /// top 3 categories"; "three markets" and "four categories" do not.
+    let echoes (instruction: NumberMention list) (mention: NumberMention) : bool =
+        match mention.Whole with
+        | None -> false
+        | Some value ->
+            instruction
+            |> List.exists (fun asked ->
+                asked.Whole = Some value
+                && (match List.tryLast asked.Following with
+                    | Some noun -> List.contains noun mention.Following
+                    | None -> false))
 
 /// A grounding gate that also takes the wording in force and the repair
 /// stage. The grounded run asks for this face and falls back to

@@ -1789,12 +1789,11 @@ let aiAssistantApi
         | _ -> return content
     }
 
-    /// The facts the turn's fact tools put in front of the model: every
-    /// result, in this turn, of a tool that declares it reads facts, read by
-    /// `AnswerVerifier.toolResultFacts`. The turn starts at its user message
-    /// (the last user-role message carrying no tool results); a result from
-    /// an earlier turn is not this turn's evidence.
-    let turnToolFacts (registry: AIToolRegistry) (messages: AIProviderMessage list) : AnswerVerifier.ScopedFact list =
+    /// Every tool result in this turn, with whether its tool declares it reads
+    /// facts. The turn starts at its user message (the last user-role message
+    /// carrying no tool results); a result from an earlier turn is not this
+    /// turn's evidence.
+    let turnToolResults (registry: AIToolRegistry) (messages: AIProviderMessage list) : (string * bool) list =
         let turnMessages =
             match
                 messages
@@ -1819,38 +1818,76 @@ let aiAssistantApi
 
         turnMessages
         |> List.collect _.ToolResults
-        |> List.filter (fun result -> toolNames |> Map.tryFind result.ToolCallId |> Option.exists readsFacts)
-        |> List.collect (fun result -> AnswerVerifier.toolResultFacts result.Content)
+        |> List.map (fun result ->
+            result.Content, toolNames |> Map.tryFind result.ToolCallId |> Option.exists readsFacts)
 
-    /// The numeric-fidelity answer gate. Absent (the default) it returns the
-    /// content verbatim with no verdict, event, audit or metric (GP 11 /
-    /// GP 13); in `Annotate` / `Strict` it verifies every number against the
-    /// turn's retrieved facts and the facts its fact tools returned, and
-    /// returns the verdict the message carries.
-    let verifyAnswer
+    /// What the answer gate admits a number against in this turn: the
+    /// retrieved Facts and those the turn's fact tools returned, the subject
+    /// each is about, the citable references any of its tools returned that
+    /// resolved current through the kinds the deployment registered, the
+    /// user's message, and the rows of each table in its tool results.
+    let answerTurn
         (turn: TurnRequest)
-        (services: TurnServices)
-        (provider: IAIProvider)
-        (toolFacts: AnswerVerifier.ScopedFact list)
-        (content: string)
-        =
-        AnswerVerifier.runVerificationStageWithScope
-            services.AnswerGate
-            services.MetricRegistry
-            (AnswerVerifier.scopedFacts turn.Contribution.RetrievedSources @ toolFacts)
-            content
-            services.MetricsSink
-            services.EventStore
-            {
-                AuditLog = services.AuditLog
-                Anchors = services.AnswerAnchors
+        (context: TurnContext)
+        (messages: AIProviderMessage list)
+        : Async<AnswerVerifier.AnswerTurn> =
+        async {
+            let results = turnToolResults context.Registry messages
+            let contents = results |> List.map fst
+            let factResults = results |> List.filter snd |> List.map fst
+
+            let! references =
+                AnswerVerifier.resolveReferences
+                    (context.Request.RequestServices.GetServices<ICitableReferenceKind>()
+                     |> List.ofSeq)
+                    scope.ScopeId
+                    userId
+                    (contents |> List.collect AnswerVerifier.toolResultReferences)
+
+            return {
+                Facts =
+                    AnswerVerifier.scopedFacts turn.Contribution.RetrievedSources
+                    @ (factResults |> List.collect AnswerVerifier.toolResultFacts)
+                Subjects = factResults |> List.collect AnswerVerifier.toolResultSubjects |> Map.ofList
+                References = references
+                Question = turn.Request.Content
+                ResultCounts = contents |> List.collect AnswerVerifier.toolResultCounts
             }
-            scope.ScopeId
-            turn.TaskId
-            turn.Request.ConversationId
-            provider.Capabilities.ProviderName
-            provider.Capabilities.Model
-            logger
+        }
+
+    /// The numeric-fidelity answer gate. Absent or `Off` (the default) it
+    /// returns the content verbatim with no verdict, event, audit or metric,
+    /// and reads nothing (GP 11 / GP 13); in `Annotate` / `Strict` it admits
+    /// each number by the declared classes over the turn (`answerTurn`), and
+    /// returns the verdict the message carries.
+    let verifyAnswer (turn: TurnRequest) (context: TurnContext) (messages: AIProviderMessage list) (content: string) = async {
+        let services = context.Services
+        let provider = context.Provider
+
+        let! scoped =
+            match services.AnswerGate with
+            | Some gate when gate.Mode <> AnswerVerifier.AnswerGateOff -> answerTurn turn context messages
+            | _ -> async { return AnswerVerifier.AnswerTurn.ofFacts [] }
+
+        return!
+            AnswerVerifier.runVerificationStageForTurn
+                services.AnswerGate
+                services.MetricRegistry
+                scoped
+                content
+                services.MetricsSink
+                services.EventStore
+                {
+                    AuditLog = services.AuditLog
+                    Anchors = services.AnswerAnchors
+                }
+                scope.ScopeId
+                turn.TaskId
+                turn.Request.ConversationId
+                provider.Capabilities.ProviderName
+                provider.Capabilities.Model
+                logger
+    }
 
     /// Finish an answered turn: the reply's final text, the exchange written
     /// through the record (the full history first, then the user prompt and
@@ -1868,8 +1905,7 @@ let aiAssistantApi
         let emitted = lastAssistant |> Option.map _.Content |> Option.defaultValue ""
         let! normalised = normaliseCitations turn context.Services provider emitted
 
-        let! content, verification =
-            verifyAnswer turn context.Services provider (turnToolFacts context.Registry finalMessages) normalised
+        let! content, verification = verifyAnswer turn context finalMessages normalised
 
         verification
         |> Option.iter (fun v -> turn.Emit(AnswerVerified(conversationId, v)))

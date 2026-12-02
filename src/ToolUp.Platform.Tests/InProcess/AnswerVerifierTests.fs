@@ -14,13 +14,14 @@ open ToolUp.Platform.Infra
 open ToolUp.Platform.Compose
 open ToolUp.Platform.Tests.KernelFixtures
 
-// ─── Phase 523 — numeric-fidelity answer gate ────────────────────────
+// ─── The numeric-fidelity answer gate ────────────────────────────────
 //
 // Covered: the canonicalisation table (unicode minus / percent-vs-fraction
 // / currency / thousands / parenthesised negatives / rounding-aware match),
 // verdicts across the three states (Verified / Unmatched / NoFactsInScope),
 // the RetrievedSource → ScopedFact projection, and the gate modes —
-// `Off`-mode byte-parity plus `Annotate` footnote / `Strict` withholding.
+// `Off`-mode byte-parity plus `Annotate` footnote / `Strict` withholding,
+// and the classes a chat turn admits a number by beyond a Fact.
 
 let private silentLogger =
     { new ILogger with
@@ -129,10 +130,415 @@ let private twoSites = [
     derivedTotal "2,000" "revenue" [ "site-a"; "site-b" ]
 ]
 
+// ─── The labelled corpus ─────────────────────────────────────────────
+//
+// Synthetic assistant answers for an invented grocer (sites North and
+// South, categories bakery, dairy and produce). Each answer is a list of
+// segments, one sentence each as the gate reads sentences, and each segment
+// names the class every token in it should be admitted by, in order, or
+// `unverified` for a token no class admits. A segment holding an
+// `unverified` token must be withheld under `Strict`; any other must
+// survive it.
+
+/// A tool result carrying facts, as a fact tool prints them.
+let private factsResult (facts: (string * string * string * string) list) : string =
+    facts
+    |> List.map (fun (factId, subject, metric, rendering) ->
+        sprintf """{"factId":"%s","subject":"%s","metric":"%s","rendering":"%s"}""" factId subject metric rendering)
+    |> String.concat ","
+    |> sprintf """{"facts":[%s]}"""
+
+let private strictGate =
+    Some {
+        Mode = AnswerGateStrict
+        Verifier = NumericFidelityVerifier()
+    }
+
+let private annotateGate =
+    Some {
+        Mode = AnswerGateAnnotate
+        Verifier = NumericFidelityVerifier()
+    }
+
+type private CorpusCase = {
+    Name: string
+    /// The user's message for the turn.
+    Question: string
+    /// The turn's tool results, as the model was shown them.
+    ToolResults: string list
+    /// The citable references those results named, as their kinds resolved
+    /// them: the reference, its renderings, its value. A reference that did
+    /// not resolve current is absent.
+    References: (string * string list * decimal option) list
+    /// The answer, segment by segment, with the expected class of each token.
+    Segments: (string * string list) list
+}
+
+module private Corpus =
+    let northWeek46 = "n46", "site/north", "revenue", "£12,400"
+    let northWeek45 = "n45", "site/north", "revenue", "£10,000"
+    let south = "s46", "site/south", "revenue", "£9,800"
+    let bakery = "cb", "category/bakery", "revenue", "£5,200"
+    let dairy = "cd", "category/dairy", "revenue", "£4,100"
+    let produce = "cp", "category/produce", "revenue", "£3,050"
+
+    let categoryTotal =
+        """{"totals":[{"group":"all","metric":"revenue","rendering":"£12,350","inputFactIds":["cb","cd","cp"]}]}"""
+
+    let siteRows =
+        """{"ranked":[{"rank":1,"factId":"r1","subject":"site/north","metric":"revenue","rendering":"£12,400"},{"rank":2,"factId":"r2","subject":"site/south","metric":"revenue","rendering":"£9,800"},{"rank":3,"factId":"r3","subject":"site/east","metric":"revenue","rendering":"£7,700"},{"rank":4,"factId":"r4","subject":"site/west","metric":"revenue","rendering":"£6,100"}]}"""
+
+    let priceList = "pricelist:autumn/sku-12", [ "£4.50" ], Some 4.50m
+
+    /// Answers a grounded assistant gives: every segment should survive.
+    let ordinary: CorpusCase list = [
+        {
+            Name = "a figure and the week it belongs to"
+            Question = "What was revenue at the North site last week?"
+            ToolResults = [ factsResult [ northWeek46 ] ]
+            References = []
+            Segments = [
+                "Revenue at the North site was £12,400 in week 46.", [ "grounded"; "not-a-quantity" ]
+            ]
+        }
+        {
+            Name = "a calendar date"
+            Question = "How fresh is the North figure?"
+            ToolResults = [ factsResult [ northWeek46 ] ]
+            References = []
+            Segments = [
+                "North took £12,400. ", [ "grounded" ]
+                "The figures were refreshed on 16 November 2026.", [ "not-a-quantity"; "not-a-quantity" ]
+            ]
+        }
+        {
+            Name = "a year in a period reference"
+            Question = "How did the South site do?"
+            ToolResults = [ factsResult [ south ] ]
+            References = []
+            Segments = [
+                "In 2025, revenue at the South site was £9,800.", [ "not-a-quantity"; "grounded" ]
+            ]
+        }
+        {
+            Name = "a quarter label"
+            Question = "Summarise the quarter."
+            ToolResults = [ factsResult [ northWeek46 ] ]
+            References = []
+            Segments = [
+                "In Q3 2026 the North site took £12,400.", [ "not-a-quantity"; "not-a-quantity"; "grounded" ]
+            ]
+        }
+        {
+            Name = "a numbered list of grounded figures"
+            Question = "Show me the top three categories by revenue."
+            ToolResults = [ factsResult [ bakery; dairy; produce ] ]
+            References = []
+            Segments = [
+                "The top three categories:\n", []
+                "1. Bakery took £5,200\n", [ "not-a-quantity"; "grounded" ]
+                "2. Dairy took £4,100\n", [ "not-a-quantity"; "grounded" ]
+                "3. Produce took £3,050", [ "not-a-quantity"; "grounded" ]
+            ]
+        }
+        {
+            Name = "the instruction echo, in digits"
+            Question = "Show me the top 3 categories by revenue."
+            ToolResults = [ factsResult [ bakery; dairy; produce ] ]
+            References = []
+            Segments = [
+                "The top 3 categories were bakery, dairy and produce. ", [ "instruction-echo" ]
+                "Bakery led with £5,200.", [ "grounded" ]
+            ]
+        }
+        {
+            Name = "the instruction echo, asked in words"
+            Question = "Which were the top three categories?"
+            ToolResults = [ factsResult [ bakery; dairy; produce ] ]
+            References = []
+            Segments = [
+                "The top 3 categories were bakery, dairy and produce.", [ "instruction-echo" ]
+            ]
+        }
+        {
+            Name = "a structural count of the results' rows"
+            Question = "Rank the sites by revenue."
+            ToolResults = [ siteRows ]
+            References = []
+            Segments = [
+                "There are 4 sites in the ranking. ", [ "structural-count" ]
+                "North led with £12,400.", [ "grounded" ]
+            ]
+        }
+        {
+            Name = "a structural count of the subjects the figures cite"
+            Question = "Compare North and South."
+            ToolResults = [ factsResult [ northWeek46; south ] ]
+            References = []
+            Segments = [
+                "The 2 sites took £12,400 and £9,800.", [ "structural-count"; "grounded"; "grounded" ]
+            ]
+        }
+        {
+            Name = "a difference and a percentage change, re-derived"
+            Question = "How did North do week on week?"
+            ToolResults = [ factsResult [ northWeek46; northWeek45 ] ]
+            References = []
+            Segments = [
+                "North rose by £2,400 to £12,400. ", [ "comparison"; "grounded" ]
+                "That is an increase of 24.0%.", [ "comparison" ]
+            ]
+        }
+        {
+            Name = "a ratio and a share, re-derived"
+            Question = "How big is bakery?"
+            ToolResults = [ factsResult [ bakery; dairy; produce ]; categoryTotal ]
+            References = []
+            Segments = [
+                "Bakery took 42.1% of the total. ", [ "comparison" ]
+                "It sold 1.27 times what dairy did.", [ "comparison" ]
+            ]
+        }
+        {
+            Name = "an additive derived total"
+            Question = "What did the categories take together?"
+            ToolResults = [ factsResult [ bakery; dairy; produce ]; categoryTotal ]
+            References = []
+            Segments = [ "Together they took £12,350.", [ "derived-total" ] ]
+        }
+        {
+            Name = "a registered citable reference"
+            Question = "What is the list price of SKU 12?"
+            ToolResults = [ factsResult [ bakery ]; """{"reference":"pricelist:autumn/sku-12"}""" ]
+            References = [ priceList ]
+            Segments = [ "The list price is £4.50.", [ "citable-reference" ] ]
+        }
+        {
+            Name = "a time of day and ordinals"
+            Question = "When did the data land, and how did the categories rank?"
+            ToolResults = [ factsResult [ bakery; dairy ] ]
+            References = []
+            Segments = [
+                "The data landed at 09:30. ", [ "not-a-quantity"; "not-a-quantity" ]
+                "Bakery ranked 1st and dairy 2nd.", [ "not-a-quantity"; "not-a-quantity" ]
+            ]
+        }
+        {
+            Name = "a numbered heading"
+            Question = "Write it up by site."
+            ToolResults = [ factsResult [ northWeek46 ] ]
+            References = []
+            Segments = [
+                "## 2. Revenue by site\n", [ "not-a-quantity" ]
+                "North took £12,400.", [ "grounded" ]
+            ]
+        }
+        {
+            Name = "no facts in scope: the question's own count and a date"
+            Question = "List the top 5 categories."
+            ToolResults = []
+            References = []
+            Segments = [
+                "These are the top 5 categories. ", [ "instruction-echo" ]
+                "The list was last reviewed on 3 March 2026.", [ "not-a-quantity"; "not-a-quantity" ]
+            ]
+        }
+    ]
+
+    /// Figures that must never pass: every segment holding one is withheld.
+    let adversarial: CorpusCase list = [
+        {
+            Name = "an invented figure"
+            Question = "What was North's revenue?"
+            ToolResults = [ factsResult [ northWeek46 ] ]
+            References = []
+            Segments = [ "Revenue at the North site was £13,900.", [ "unverified" ] ]
+        }
+        {
+            Name = "a quantity claim with no Facts in scope"
+            Question = "How did we do last quarter?"
+            ToolResults = []
+            References = []
+            Segments = [ "Revenue grew 18% last quarter.", [ "unverified" ] ]
+        }
+        {
+            Name = "a whole number with no Facts in scope"
+            Question = "How big is the estate?"
+            ToolResults = []
+            References = []
+            Segments = [ "We have 12 stores.", [ "unverified" ] ]
+        }
+        {
+            Name = "a currency amount the user typed, repeated"
+            Question = "Did North reach £15,000?"
+            ToolResults = [ factsResult [ northWeek46 ] ]
+            References = []
+            Segments = [ "North did not reach £15,000.", [ "unverified" ] ]
+        }
+        {
+            Name = "a percentage the user typed, repeated"
+            Question = "Did bakery grow by 5%?"
+            ToolResults = [ factsResult [ bakery ] ]
+            References = []
+            Segments = [ "Bakery grew by 5%.", [ "unverified" ] ]
+        }
+        {
+            Name = "the asked count with a different noun"
+            Question = "Show me the top three categories."
+            ToolResults = [ factsResult [ bakery; dairy ] ]
+            References = []
+            Segments = [ "We trade in 3 markets.", [ "unverified" ] ]
+        }
+        {
+            Name = "the asked count as a percentage"
+            Question = "What were the top 3 categories?"
+            ToolResults = [ factsResult [ bakery; dairy; produce ] ]
+            References = []
+            Segments = [ "The top category grew 3%.", [ "unverified" ] ]
+        }
+        {
+            Name = "a year used as a quantity"
+            Question = "How many units did North sell?"
+            ToolResults = [ factsResult [ northWeek46 ] ]
+            References = []
+            Segments = [ "North sold 2025 units.", [ "unverified" ] ]
+        }
+        {
+            Name = "a comparison the Facts do not bear out"
+            Question = "How did North do week on week?"
+            ToolResults = [ factsResult [ northWeek46; northWeek45 ] ]
+            References = []
+            Segments = [ "North revenue rose 30%.", [ "unverified" ] ]
+        }
+        {
+            Name = "a decimal figure"
+            Question = "What was the average basket?"
+            ToolResults = [ factsResult [ northWeek46 ] ]
+            References = []
+            Segments = [ "The average basket was £23.75.", [ "unverified" ] ]
+        }
+        {
+            Name = "a reference that did not resolve current"
+            Question = "What is the list price of SKU 12?"
+            ToolResults = [ factsResult [ bakery ]; """{"reference":"pricelist:spring/sku-12"}""" ]
+            References = []
+            Segments = [ "The list price is £4.20.", [ "unverified" ] ]
+        }
+        {
+            Name = "the results' row count as a percentage"
+            Question = "Rank the sites by revenue."
+            ToolResults = [ siteRows ]
+            References = []
+            Segments = [ "Revenue rose 4%.", [ "unverified" ] ]
+        }
+        {
+            Name = "a number ending a sentence, not a list marker"
+            Question = "How did sales move?"
+            ToolResults = [ factsResult [ northWeek46 ] ]
+            References = []
+            Segments = [ "Sales fell by 3. ", [ "unverified" ]; "Margins held.", [] ]
+        }
+        {
+            Name = "a figure with a scale suffix"
+            Question = "What was revenue?"
+            ToolResults = [ factsResult [ northWeek46 ] ]
+            References = []
+            Segments = [ "Revenue was 3m.", [ "unverified" ] ]
+        }
+        {
+            Name = "weeks counted, not a week named"
+            Question = "When did North open?"
+            ToolResults = [ factsResult [ northWeek46 ] ]
+            References = []
+            Segments = [ "North opened 46 weeks ago.", [ "unverified" ] ]
+        }
+        {
+            Name = "a ratio written like a time"
+            Question = "What is the staff ratio?"
+            ToolResults = [ factsResult [ northWeek46 ] ]
+            References = []
+            Segments = [ "The ratio was 3:2.", [ "unverified"; "unverified" ] ]
+        }
+    ]
+
+    let answerOf (case: CorpusCase) =
+        case.Segments |> List.map fst |> String.concat ""
+
+    /// The turn a case's answer was given in, as the assistant handler
+    /// assembles it from the turn's tool results.
+    let turnOf (case: CorpusCase) : AnswerTurn = {
+        Facts = case.ToolResults |> List.collect toolResultFacts
+        Subjects = case.ToolResults |> List.collect toolResultSubjects |> Map.ofList
+        References =
+            case.References
+            |> List.map (fun (reference, renderings, value) -> {
+                Reference = reference
+                Renderings = renderings
+                Value = value
+            })
+        Question = case.Question
+        ResultCounts = case.ToolResults |> List.collect toolResultCounts
+    }
+
+    /// A verdict's class, as the corpus labels it.
+    let labelOf (admission: AdmissionClass option) : string =
+        match admission with
+        | None -> "unverified"
+        | Some GroundedValue -> "grounded"
+        | Some DerivedTotal -> "derived-total"
+        | Some(CitableReference _) -> "citable-reference"
+        | Some(DeclaredComparison _) -> "comparison"
+        | Some InstructionEcho -> "instruction-echo"
+        | Some StructuralCount -> "structural-count"
+        | Some(NotAQuantity _) -> "not-a-quantity"
+
+    /// The verification stage over one turn, with no audit join.
+    let stage (gate: AnswerGate option) (turn: AnswerTurn) (answer: string) =
+        runVerificationStageForTurn
+            gate
+            (Some derivedRegistry)
+            turn
+            answer
+            None
+            None
+            AnswerAuditJoin.none
+            "scope"
+            (System.Guid.NewGuid())
+            (System.Guid.NewGuid())
+            "prov"
+            "model"
+            silentLogger
+        |> Async.RunSynchronously
+
+    /// The answer a gate leaves of a case.
+    let runStrict (gate: AnswerGate option) (case: CorpusCase) : string =
+        stage gate (turnOf case) (answerOf case) |> fst
+
+    /// What `Strict` did to the corpus, through `run` (the answer gate's
+    /// output text for a case): ordinary segments wrongly withheld, and
+    /// segments holding an unverified figure that passed.
+    let measure (run: CorpusCase -> string) : int * int =
+        ordinary @ adversarial
+        |> List.fold
+            (fun (wronglyWithheld, passed) case ->
+                let output = run case
+
+                case.Segments
+                |> List.fold
+                    (fun (w, p) (text, labels) ->
+                        let survived = output.Contains(text.Trim())
+
+                        if List.contains "unverified" labels then
+                            w, (if survived then p + 1 else p)
+                        else
+                            (if survived then w else w + 1), p)
+                    (wronglyWithheld, passed))
+            (0, 0)
+
 let tests =
     testList "Phase 523 numeric-fidelity answer gate" [
 
-        // ── 523.A — canonicalisation table ────────────────────────────
+        // ── canonicalisation table ────────────────────────────
         testList "canonicalisation" [
             testCase "unicode minus folds to ASCII"
             <| fun _ -> Expect.equal (Canonical.parse "−1.34") (Some(-1.34m, 2)) "U+2212 minus parses as -1.34"
@@ -173,7 +579,7 @@ let tests =
             <| fun _ -> Expect.isNone (Canonical.formatPrecision (formatOf "")) "verbatim"
         ]
 
-        // ── 523.B — verdicts across the three states ──────────────────
+        // ── verdicts across the three states ──────────────────
         testList "verdicts" [
             testCase "a verbatim fact quote verifies"
             <| fun _ ->
@@ -347,7 +753,7 @@ let tests =
             <| fun _ -> Expect.isEmpty (toolResultFacts "The tool was cancelled.") "no facts"
         ]
 
-        // ── 523.C — gate modes ────────────────────────────────────────
+        // ── gate modes ────────────────────────────────────────
         testList "gate modes" [
             testCase "Off (absent gate) is byte-identical, no verdict"
             <| fun _ ->
@@ -547,5 +953,517 @@ let tests =
             <| fun _ ->
                 Expect.equal (AnswerGateMode.parse "nonsense") AnswerGateOff "unknown → Off"
                 Expect.equal (AnswerGateMode.parse null) AnswerGateOff "null → Off"
+        ]
+
+        // ── The admissible classes ────────────────────────────────────
+        testList "admissible classes" [
+            test "Strict over the labelled corpus: no ordinary segment withheld, no unverified figure passes" {
+                let wronglyWithheld, passed = Corpus.measure (Corpus.runStrict strictGate)
+
+                Expect.equal wronglyWithheld 0 "every segment the classes admit survives Strict"
+                Expect.equal passed 0 "every segment holding an unverified figure is withheld"
+            }
+
+            test "each token in the corpus is admitted by the class its label names" {
+                for case in Corpus.ordinary @ Corpus.adversarial do
+                    let expected = case.Segments |> List.collect snd
+
+                    let actual =
+                        (NumericFidelity.verifyTurn
+                            (Corpus.answerOf case)
+                            (Corpus.turnOf case)
+                            (Some derivedRegistry)
+                            "Strict")
+                            .Numbers
+                        |> List.map (fun n -> Corpus.labelOf n.AdmittedBy)
+
+                    Expect.equal actual expected (sprintf "'%s'" case.Name)
+            }
+
+            test "a figure no class admits is NumberUnmatched with Facts in scope, NoFactsInScope with none" {
+                let withFacts =
+                    NumericFidelity.verifyTurn
+                        "We have 12 stores."
+                        (AnswerTurn.ofFacts [ scoped "f1" "£5" "" ])
+                        None
+                        "Strict"
+
+                let without =
+                    NumericFidelity.verifyTurn "We have 12 stores." (AnswerTurn.ofFacts []) None "Strict"
+
+                Expect.equal (withFacts.Numbers |> List.map _.Verdict) [ NumberUnmatched ] "with Facts"
+                Expect.equal (without.Numbers |> List.map _.Verdict) [ NoFactsInScope ] "with none"
+                Expect.isTrue (withFacts.Numbers |> List.forall (fun n -> n.AdmittedBy.IsNone)) "no class named"
+            }
+
+            test "a grounded value names its class and its Fact" {
+                let v =
+                    NumericFidelity.verifyTurn
+                        "North took £12,400."
+                        (AnswerTurn.ofFacts [ scoped "n46" "£12,400" "revenue" ])
+                        None
+                        "Strict"
+
+                let n = List.exactlyOne v.Numbers
+                Expect.equal n.AdmittedBy (Some GroundedValue) "grounded"
+                Expect.equal n.MatchedFactId (Some "n46") "the Fact"
+            }
+
+            test "a declared comparison names its kind and the Facts it was re-derived from" {
+                let facts = [ scoped "n46" "£12,400" "revenue"; scoped "n45" "£10,000" "revenue" ]
+
+                let v =
+                    NumericFidelity.verifyTurn
+                        "North rose by £2,400, an increase of 24.0%."
+                        (AnswerTurn.ofFacts facts)
+                        None
+                        "Strict"
+
+                Expect.equal
+                    (v.Numbers |> List.map _.AdmittedBy)
+                    [
+                        Some(DeclaredComparison ComparisonKind.Difference)
+                        Some(DeclaredComparison ComparisonKind.PercentageChange)
+                    ]
+                    "a difference, then a percentage change"
+
+                Expect.equal
+                    (v.Numbers |> List.map _.DerivedFrom)
+                    [ Some [ "n46"; "n45" ]; Some [ "n46"; "n45" ] ]
+                    "re-derived from the pair"
+            }
+
+            test "a comparison is held to half a unit in the token's last place" {
+                let facts = [ scoped "n46" "£12,400" "revenue"; scoped "n45" "£10,000" "revenue" ]
+
+                let admitted answer =
+                    (NumericFidelity.verifyTurn answer (AnswerTurn.ofFacts facts) None "Strict").Verified = 1
+
+                Expect.isTrue (admitted "It rose 24%.") "24% is 24.0% to the unit"
+                Expect.isTrue (admitted "It rose 24.0%.") "to the tenth"
+                Expect.isFalse (admitted "It rose 24.1%.") "a tenth out"
+                Expect.isFalse (admitted "It rose 25%.") "a unit out"
+                Expect.equal (NumericFidelity.comparisonTolerance 0) 0.5m "half a unit"
+                Expect.equal (NumericFidelity.comparisonTolerance 2) 0.005m "half a hundredth"
+            }
+
+            test "a comparison across metrics is not declared" {
+                let facts = [ scoped "n46" "£12,400" "revenue"; scoped "u46" "10,000" "units" ]
+
+                let v =
+                    NumericFidelity.verifyTurn "It is 24% higher." (AnswerTurn.ofFacts facts) None "Strict"
+
+                Expect.equal v.Unmatched 1 "revenue against units compares nothing"
+            }
+
+            test
+                "a date, a year, a period and a list marker are not quantity claims; the same digits counting a noun are" {
+                let facts = AnswerTurn.ofFacts [ scoped "n46" "£12,400" "revenue" ]
+
+                let classOf answer =
+                    (NumericFidelity.verifyTurn answer facts None "Strict").Numbers
+                    |> List.map (fun n -> Corpus.labelOf n.AdmittedBy)
+
+                let table = [
+                    "In 2025 it held.", [ "not-a-quantity" ]
+                    "North sold 2025 units.", [ "unverified" ]
+                    "In 2025, we opened 3 stores.", [ "not-a-quantity"; "unverified" ]
+                    "Since 2019 they have grown.", [ "not-a-quantity" ]
+                    "We operate in 2025 stores.", [ "unverified" ]
+                    "It closed on 16 November 2026.", [ "not-a-quantity"; "not-a-quantity" ]
+                    "Sales fell in week 46.", [ "not-a-quantity" ]
+                    "North opened 46 weeks ago.", [ "unverified" ]
+                    "In Q3 it held.", [ "not-a-quantity" ]
+                    "1. North held.", [ "not-a-quantity" ]
+                    "Sales fell by 3. Margins held.", [ "unverified" ]
+                    "It came 2nd.", [ "not-a-quantity" ]
+                    "It landed at 09:30.", [ "not-a-quantity"; "not-a-quantity" ]
+                    "The ratio was 3:2.", [ "unverified"; "unverified" ]
+                ]
+
+                let wrong =
+                    table
+                    |> List.filter (fun (answer, expected) -> classOf answer <> expected)
+                    |> List.map (fun (answer, _) -> answer, classOf answer)
+
+                Expect.equal wrong [] "each answer's tokens read as their form says"
+            }
+
+            test "a currency amount or a percentage the user typed is still a figure" {
+                let turn question = {
+                    AnswerTurn.ofFacts [ scoped "n46" "£12,400" "revenue" ] with
+                        Question = question
+                }
+
+                let verdict question answer =
+                    (NumericFidelity.verifyTurn answer (turn question) None "Strict").Unmatched
+
+                Expect.equal (verdict "Did North reach £15,000?" "North did not reach £15,000.") 1 "a currency amount"
+                Expect.equal (verdict "Did it grow by 5%?" "It grew by 5%.") 1 "a percentage"
+                Expect.equal (verdict "Show the top 3 sites." "The top 3 sites are listed.") 0 "a count is echoed"
+            }
+
+            test
+                "the structural count applies on the answer outright: the subjects its figures cite, its list, its results' rows" {
+                let subjects = {
+                    AnswerTurn.ofFacts [ scoped "n46" "£12,400" "revenue"; scoped "s46" "£9,800" "revenue" ] with
+                        Subjects = Map.ofList [ "n46", "site/north"; "s46", "site/south" ]
+                }
+
+                let admittedIn turn answer =
+                    (NumericFidelity.verifyTurn answer turn None "Strict").Numbers
+                    |> List.forall (fun n -> n.Verdict = NumberVerified)
+
+                Expect.isTrue (admittedIn subjects "The 2 sites took £12,400 and £9,800.") "two subjects cited"
+                Expect.isFalse (admittedIn subjects "The 3 sites took £12,400 and £9,800.") "three is no count here"
+
+                let rows = {
+                    AnswerTurn.ofFacts [] with
+                        ResultCounts = [ 4 ]
+                }
+
+                Expect.isTrue (admittedIn rows "There are 4 sites in the ranking.") "the results' rows"
+                Expect.isFalse (admittedIn rows "Revenue rose 4%.") "a percentage is never a count"
+
+                Expect.isTrue
+                    (admittedIn (AnswerTurn.ofFacts []) "We cover 3 areas:\n- North\n- South\n- East")
+                    "the answer's own list"
+            }
+
+            test "a registered citable reference admits its value; an unresolved one admits nothing" {
+                let turn references = {
+                    AnswerTurn.ofFacts [ scoped "cb" "£5,200" "revenue" ] with
+                        References = references
+                }
+
+                let priceList = {
+                    Reference = "pricelist:autumn/sku-12"
+                    Renderings = [ "£4.50" ]
+                    Value = Some 4.50m
+                }
+
+                let v =
+                    NumericFidelity.verifyTurn "The list price is £4.50." (turn [ priceList ]) None "Strict"
+
+                Expect.equal
+                    (v.Numbers |> List.map _.AdmittedBy)
+                    [ Some(CitableReference "pricelist:autumn/sku-12") ]
+                    "named by its reference"
+
+                Expect.equal
+                    (NumericFidelity.verifyTurn "The list price is £4.50." (turn []) None "Strict").Unmatched
+                    1
+                    "with no reference resolved, the figure is unverified"
+            }
+
+            test "references resolve through the registered kinds on the narrative gate's terms" {
+                let kind name (resolution: CitableReferenceResolution) =
+                    { new ICitableReferenceKind with
+                        member _.Kind = name
+                        member _.Resolve(_, _, _) = async { return resolution }
+                    }
+
+                let kinds = [
+                    kind "pricelist" (CitableReferenceCurrent([ "£4.50" ], Some 4.50m))
+                    kind "calendar" (CitableReferenceSuperseded None)
+                    kind "knowledge" (CitableReferenceCurrent([ "12" ], Some 12m))
+                    { new ICitableReferenceKind with
+                        member _.Kind = "broken"
+                        member _.Resolve(_, _, _) = async { return failwith "the kind failed" }
+                    }
+                ]
+
+                let resolved =
+                    resolveReferences kinds "scope" "user" [
+                        "pricelist:autumn/sku-12"
+                        "pricelist:autumn/sku-12"
+                        "calendar:launch"
+                        "knowledge:doc-1"
+                        "holiday:summer"
+                        "broken:x"
+                        "no-kind"
+                    ]
+                    |> Async.RunSynchronously
+
+                Expect.equal
+                    resolved
+                    [
+                        {
+                            Reference = "pricelist:autumn/sku-12"
+                            Renderings = [ "£4.50" ]
+                            Value = Some 4.50m
+                        }
+                    ]
+                    "only the current reference of a registered kind; a passage, a superseded, an unregistered or a failing kind resolve nothing"
+            }
+
+            test "a tool result's subjects, references and table rows are read off it" {
+                let content =
+                    """{"ranked":[{"factId":"r1","subject":"site/north","metric":"revenue","rendering":"£1"},{"factId":"r2","subject":"site/south","metric":"revenue","rendering":"£2"}],"reference":"pricelist:autumn/sku-12","note":"plain","tags":["a","b"]}"""
+
+                Expect.equal (toolResultSubjects content) [ "r1", "site/north"; "r2", "site/south" ] "subjects"
+                Expect.equal (toolResultReferences content) [ "pricelist:autumn/sku-12" ] "references"
+                Expect.equal (toolResultCounts content) [ 2 ] "one table of two rows; an array of strings is no table"
+                Expect.isEmpty (toolResultReferences """{"reference":"plain"}""") "a reference names its kind"
+                Expect.isEmpty (toolResultCounts "not json") "prose holds no table"
+            }
+
+            test "the instruction echo reaches the same verdict through both gates" {
+                let prompt = "Show me the top 3 categories by revenue."
+
+                let narrative (sentence: string) =
+                    let document: ToolUp.Platform.Narrative.NarrativeDocument = {
+                        Title = "Summary"
+                        Subtitle = None
+                        Sections = [
+                            {
+                                Id = "summary"
+                                Heading = "Categories"
+                                Subheading = None
+                                Elements = [
+                                    ToolUp.Platform.Narrative.NarrativeElement.Paragraph [
+                                        ToolUp.Platform.Narrative.InlineSpan.Text sentence
+                                    ]
+                                ]
+                            }
+                        ]
+                        Provenance = None
+                        Lang = None
+                        CanonicalUrl = None
+                    }
+
+                    ToolUp.Facts.NarrativeGrounding.checkWith
+                        ToolUp.Facts.NarrativeGrounding.defaultPolicy
+                        (fun _ -> ToolUp.Facts.GroundingUnresolved)
+                        (fun _ -> None)
+                        {
+                            Instruction =
+                                Some {
+                                    Version = 1
+                                    Prompt = prompt
+                                    Guidance = Map.empty
+                                }
+                            LateStage = false
+                        }
+                        document
+                    |> ToolUp.Platform.Narrative.NarrativeGroundingVerdict.isGrounded
+
+                let answer (sentence: string) =
+                    let turn = {
+                        AnswerTurn.ofFacts [ scoped "cb" "£5,200" "revenue" ] with
+                            Question = prompt
+                    }
+
+                    (NumericFidelity.verifyTurn sentence turn None "Strict").Unmatched = 0
+
+                for sentence, expected in
+                    [
+                        "The top 3 categories were bakery, dairy and produce.", true
+                        "The top three categories were bakery, dairy and produce.", true
+                        "We trade in 3 markets.", false
+                        "The top 4 categories were listed.", false
+                    ] do
+                    Expect.equal (narrative sentence) expected (sprintf "the narrative gate on '%s'" sentence)
+                    Expect.equal (answer sentence) expected (sprintf "the answer gate on '%s'" sentence)
+            }
+        ]
+
+        testList "Strict withholding" [
+            test "a withheld decimal figure leaves none of its digits behind" {
+                let answer = "The average basket was £23.75. Margins held."
+
+                let text, _ =
+                    runVerificationStage
+                        strictGate
+                        None
+                        [ factSource "f1" "£12,400" ]
+                        answer
+                        None
+                        None
+                        "scope"
+                        (System.Guid.NewGuid())
+                        (System.Guid.NewGuid())
+                        "prov"
+                        "model"
+                        silentLogger
+                    |> Async.RunSynchronously
+
+                for fragment in [ "23"; "75"; ".75"; "£" ] do
+                    Expect.isFalse (text.Contains fragment) (sprintf "'%s' is withheld" fragment)
+
+                Expect.stringContains text "figure withheld" "the flag stands in its place"
+                Expect.stringContains text "Margins held." "the next sentence survives"
+            }
+
+            test "Strict withholds a quantity claim when no Facts are in scope" {
+                let text, verdict =
+                    Corpus.stage strictGate (AnswerTurn.ofFacts []) "Revenue grew 18% last quarter. Thanks for asking."
+
+                Expect.isFalse (text.Contains "18") "the claim is withheld"
+                Expect.stringContains text "Thanks for asking." "the sentence with no number survives"
+                Expect.stringContains text "1 unverified figure withheld" "the count-only note counts it"
+                Expect.equal (verdict |> Option.map _.Unverifiable) (Some 1) "recorded as no Facts in scope"
+            }
+
+            test "Annotate leaves an answer with no Facts in scope as it was" {
+                let answer = "Revenue grew 18% last quarter."
+                let text, verdict = Corpus.stage annotateGate (AnswerTurn.ofFacts []) answer
+
+                Expect.equal text answer "no footnote, no rewrite"
+                Expect.equal (verdict |> Option.map _.Unverifiable) (Some 1) "the verdict still says so"
+            }
+
+            test "Off returns the answer byte-identical whatever the turn holds" {
+                let answer = "Revenue grew 18% in 2025. We have 12 stores."
+
+                let turn = {
+                    AnswerTurn.ofFacts [ scoped "f1" "£1" "" ] with
+                        Question = "How many stores?"
+                        ResultCounts = [ 12 ]
+                }
+
+                for gate in
+                    [
+                        None
+                        Some {
+                            Mode = AnswerGateOff
+                            Verifier = NumericFidelityVerifier()
+                        }
+                    ] do
+                    let text, verdict = Corpus.stage gate turn answer
+                    Expect.equal text answer "verbatim"
+                    Expect.isNone verdict "no verdict"
+            }
+
+            test "a verifier offering only the Facts face is asked over the turn's Facts" {
+                let seen = ref []
+
+                let factsOnly =
+                    { new IAnswerVerifier with
+                        member _.Verify(answer, facts, registry, mode) =
+                            seen.Value <- facts
+                            NumericFidelity.verify answer facts registry mode
+                    }
+
+                let turn = {
+                    AnswerTurn.ofFacts [ scoped "f1" "£12,400" "" ] with
+                        Question = "Show the top 3 sites."
+                }
+
+                let gate =
+                    Some {
+                        Mode = AnswerGateStrict
+                        Verifier = factsOnly
+                    }
+
+                let text, _ = Corpus.stage gate turn "The top 3 sites took £12,400."
+
+                Expect.equal (seen.Value |> List.map _.FactId) [ "f1" ] "the turn's Facts"
+                Expect.isFalse (text.Contains "£12,400") "the echo is the turn face's to admit"
+            }
+        ]
+
+        testList "the admitting class on the record" [
+            test "the audit row's token names its class, and a row no class admitted on keeps its bytes" {
+                let token admittedBy : AnswerVerificationTokenAudit = {
+                    Token = "s"
+                    Canonical = "s"
+                    Verdict = "s"
+                    MatchedFactId = Some "s"
+                    AdmittedBy = admittedBy
+                }
+
+                let payload tokens : AIAuditEvents.AnswerVerificationPayload = {
+                    TaskId = System.Guid.Empty
+                    ConversationId = System.Guid.Empty
+                    Mode = "s"
+                    Verified = 1
+                    Unmatched = 0
+                    Unverifiable = 0
+                    FactsInScope = 1
+                    Tokens = tokens
+                    CitedFactIds = []
+                    ProvenanceChainHead = None
+                    CertificateRef = None
+                    CompositionSealId = None
+                    ProviderName = "s"
+                    ProviderModel = "s"
+                    OccurredAt = System.DateTimeOffset(2020, 1, 1, 0, 0, 0, System.TimeSpan.Zero)
+                }
+
+                let encode p =
+                    AIAuditEvents.AIAuditEvent.family.Encode(AIAuditEvents.AnswerVerificationPassed p)
+                    |> snd
+
+                let decode json =
+                    match AIAuditEvents.AIAuditEvent.family.Decode "AnswerVerificationPassed" json with
+                    | AIAuditEvents.AnswerVerificationPassed p -> p
+                    | other -> failtestf "decoded %A" other
+
+                let without = encode (payload [ token None ])
+
+                Expect.stringContains
+                    without
+                    """"Tokens":[{"Token":"s","Canonical":"s","Verdict":"s","MatchedFactId":"s"}]"""
+                    "the token row as it was always written"
+
+                Expect.equal (decode without) (payload [ token None ]) "and it decodes with no class"
+
+                let withClass = encode (payload [ token (Some "comparison:share") ])
+
+                Expect.stringContains withClass "\"AdmittedBy\":\"comparison:share\"" "the class is written"
+                Expect.equal (decode withClass) (payload [ token (Some "comparison:share") ]) "and read back"
+            }
+
+            test "the stage's verdict and its audit row name each token's class" {
+                let events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
+
+                let auditLog =
+                    ToolUp.Platform.Audit.AuditLog.EventStoreAuditLog(events, silentLogger) :> IAuditLog
+
+                let turn = {
+                    AnswerTurn.ofFacts [ scoped "n46" "£12,400" "revenue" ] with
+                        Question = "Show the top 3 sites."
+                }
+
+                let _, verdict =
+                    runVerificationStageForTurn
+                        strictGate
+                        None
+                        turn
+                        "The top 3 sites: North took £12,400 in 2025."
+                        None
+                        None
+                        (AnswerAuditJoin.auditOnly auditLog)
+                        "scope"
+                        (System.Guid.NewGuid())
+                        (System.Guid.NewGuid())
+                        "prov"
+                        "model"
+                        silentLogger
+                    |> Async.RunSynchronously
+
+                let expected = [ "instruction-echo"; "grounded-value"; "not-a-quantity:year" ]
+
+                Expect.equal
+                    (verdict
+                     |> Option.map (fun v ->
+                         v.Numbers
+                         |> List.choose (fun n -> n.AdmittedBy |> Option.map AdmissionClass.label)))
+                    (Some expected)
+                    "on the verdict the message stores and the event carries"
+
+                let rows =
+                    auditLog.GetAuditTrail(AuditScope.shard "scope", None, None)
+                    |> Async.RunSynchronously
+                    |> List.choose (function
+                        | AIAuditEvents.AIAudit(AIAuditEvents.AnswerVerificationPassed p) -> Some p
+                        | _ -> None)
+
+                Expect.equal
+                    (rows |> List.collect (fun p -> p.Tokens |> List.choose _.AdmittedBy))
+                    expected
+                    "on the audit row"
+            }
         ]
     ]

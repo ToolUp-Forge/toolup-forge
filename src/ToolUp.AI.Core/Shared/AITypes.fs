@@ -51,15 +51,88 @@ type ToolCallRecord = {
 
 /// Per-token numeric-fidelity verdict.
 type NumericVerdict =
-    /// The token's canonical value matches a fact in the turn's retrieved
-    /// set (any registry-legal rendering of that fact).
+    /// One of the declared admission classes admitted the token; the
+    /// number's `AdmittedBy` names which.
     | NumberVerified
-    /// Facts WERE in scope this turn, but no retrieved fact's canonical
-    /// value matches this token — the anti-hallucination flag.
+    /// Facts WERE in scope this turn, but no class admits this token — the
+    /// anti-hallucination flag.
     | NumberUnmatched
-    /// No facts were retrieved this turn, so the token cannot be checked
-    /// against the fact tier. Not a violation — an honest "unverifiable".
+    /// No facts were in scope this turn and no class admits this token.
+    /// `Annotate` leaves its sentence alone; `Strict` withholds it like an
+    /// unmatched figure.
     | NoFactsInScope
+
+/// The comparisons the answer gate re-derives from two Facts of one metric.
+[<RequireQualifiedAccess>]
+type ComparisonKind =
+    /// `a - b`.
+    | Difference
+    /// `(a - b) / b`.
+    | PercentageChange
+    /// `a / b`, stated as a plain number.
+    | Ratio
+    /// `a / b`, stated as a percentage, where `b` is a Fact or an additive
+    /// total `a` is one of the inputs of.
+    | Share
+
+/// The forms of a token that is not a quantity claim.
+[<RequireQualifiedAccess>]
+type NonQuantityForm =
+    /// Part of a calendar date: `16 November 2026`, `2026-11-16`, `16/11/2026`.
+    | CalendarDate
+    /// Part of a time of day: `09:30`, `3 pm`.
+    | TimeOfDay
+    /// A year a temporal word introduces, with no noun counted after it: `in 2025`.
+    | YearReference
+    /// Part of a period label the calendar recognises: `week 46`, `Q3 2026`.
+    | PeriodLabel
+    /// An ordinal: `1st`, `2nd`.
+    | Ordinal
+    /// A list item's marker at the start of a line: `1.`, `2)`.
+    | ListMarker
+    /// A heading's or a section's number: `## 2. Revenue`, `section 3`.
+    | SectionNumber
+
+/// The declared class that admitted a number. Every admissible number
+/// belongs to exactly one; a number in none is unverified.
+type AdmissionClass =
+    /// The value of a Fact in scope, at the token's precision.
+    | GroundedValue
+    /// A total a fact tool computed from Facts in scope, for a metric the
+    /// registry declares additive, within its declared tolerance.
+    | DerivedTotal
+    /// The value of a reference of a kind the deployment registered, which a
+    /// tool returned in the turn and which resolved current.
+    | CitableReference of reference: string
+    /// A comparison the gate re-derived from two Facts of one metric in scope.
+    | DeclaredComparison of comparison: ComparisonKind
+    /// A whole number the user's message states, counting the same noun.
+    | InstructionEcho
+    /// A whole number equal to what the answer or the turn's results list.
+    | StructuralCount
+    /// A token that is not a quantity claim at all.
+    | NotAQuantity of form: NonQuantityForm
+
+/// Stable wire labels for an admission class, as the audit row records them.
+module AdmissionClass =
+    let label (admission: AdmissionClass) : string =
+        match admission with
+        | GroundedValue -> "grounded-value"
+        | DerivedTotal -> "derived-total"
+        | CitableReference _ -> "citable-reference"
+        | DeclaredComparison ComparisonKind.Difference -> "comparison:difference"
+        | DeclaredComparison ComparisonKind.PercentageChange -> "comparison:percentage-change"
+        | DeclaredComparison ComparisonKind.Ratio -> "comparison:ratio"
+        | DeclaredComparison ComparisonKind.Share -> "comparison:share"
+        | InstructionEcho -> "instruction-echo"
+        | StructuralCount -> "structural-count"
+        | NotAQuantity NonQuantityForm.CalendarDate -> "not-a-quantity:date"
+        | NotAQuantity NonQuantityForm.TimeOfDay -> "not-a-quantity:time"
+        | NotAQuantity NonQuantityForm.YearReference -> "not-a-quantity:year"
+        | NotAQuantity NonQuantityForm.PeriodLabel -> "not-a-quantity:period"
+        | NotAQuantity NonQuantityForm.Ordinal -> "not-a-quantity:ordinal"
+        | NotAQuantity NonQuantityForm.ListMarker -> "not-a-quantity:list-marker"
+        | NotAQuantity NonQuantityForm.SectionNumber -> "not-a-quantity:section-number"
 
 /// One numeric token extracted from an assistant answer together with its
 /// verification verdict.
@@ -81,15 +154,19 @@ type VerifiedNumber = {
     /// from, each itself in the turn's scope; `None` otherwise. The verdict
     /// names the facts, never the tool that summed them. An option rather
     /// than a list so a message persisted before the field existed reads
-    /// back as `None` instead of a null list.
+    /// back as `None` instead of a null list. A re-derived comparison names
+    /// its two Facts here too.
     DerivedFrom: string list option
+    /// The class that admitted the token, when `NumberVerified`; `None`
+    /// otherwise, and on a message persisted before classes were recorded.
+    AdmittedBy: AdmissionClass option
 }
 
 /// Per-message numeric-fidelity verdict summary. Rides the SSE stream and
 /// the persisted `ConversationMessage`. `Off`-mode turns never produce one
 /// (the field stays `None`).
 type AnswerVerification = {
-    /// Count of tokens with a `NumberVerified` verdict.
+    /// Count of tokens with a `NumberVerified` verdict: admitted by a class.
     Verified: int
     /// Count of tokens with a `NumberUnmatched` verdict (the flagged set).
     Unmatched: int

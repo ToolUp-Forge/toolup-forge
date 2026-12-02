@@ -8,8 +8,11 @@
 module ToolUp.AI.AIAuditEvents
 
 open System
+open System.Text.Json
+open System.Text.Json.Nodes
 open ToolUp.Platform
 open ToolUp.Platform.Audit.AuditLog
+open ToolUp.Remoting.Json.SystemTextJson
 
 /// An AI conversation was exported (markdown / JSON
 /// download) from the chat side panel. Metadata only by design: the
@@ -91,7 +94,7 @@ type ConversationReplayedPayload = {
 /// the answer-verification verdict for one served answer, and
 /// the joins from that runtime row to the provenance the answer stands on.
 ///
-/// **Recorded on the affirmative verdict too**, the Phase 657 discipline:
+/// **Recorded on the affirmative verdict too**, the boot verification's discipline:
 /// a row written only when a figure went unverified cannot distinguish a
 /// clean answer from an answer the gate never saw, and those are the two
 /// states an auditor most needs to tell apart. One row per verified answer,
@@ -150,10 +153,10 @@ type AnswerVerificationPayload = {
 /// family (`_platform.ai.*`), recorded whatever its outcome.
 ///
 /// **Why this is a typed union case rather than an AI-tier
-/// `ModuleEvent`.** Phase 45's `ToolAllowlistDenied` and Phase 36.D's
+/// `ModuleEvent`.** The tool-allowlist `ToolAllowlistDenied` and the consent gate's
 /// `AIConsentGranted` / `AIConsentDenied` write raw `ModuleEvent`s under
 /// their own `SourceModule` (`_platform.ai.*`), which reads like the
-/// precedent to follow. It cannot be followed here: the Phase 9g
+/// precedent to follow. It cannot be followed here: the audit
 /// replicator admits an event only when
 /// `SourceModule = AuditSourceModule.value`, so a row minted that way
 /// never reaches an external sink. This family's whole point is that a
@@ -178,7 +181,7 @@ type AnswerVerificationPayload = {
 type CrossModuleReadPayload = {
     /// The conversation the read belonged to. `None` when the tool was
     /// invoked outside a live turn (a contract-pack call, a probe) — the
-    /// same condition under which Phase 36.D's consent gate abstains.
+    /// same condition under which the consent gate abstains.
     ConversationId: Guid option
     /// The caller the agent loop resolved.
     UserId: UserId
@@ -197,7 +200,7 @@ type CrossModuleReadPayload = {
     /// several module names.
     TargetModule: string option
     /// Every module this read would have touched, resolved the same way
-    /// the Phase 36.C queryability gate and the Phase 36.D consent gate
+    /// the queryability gate and the consent gate
     /// resolve it. Empty when the catalogue attributes the entity type
     /// to no producer — the documented attribution hole both of those
     /// phases record, surfaced here rather than papered over with a
@@ -215,7 +218,7 @@ type CrossModuleReadPayload = {
     /// entity type. `None` for the tools that take neither.
     QueryKey: string option
     /// Wall clock for the WHOLE tool invocation, gates included — not
-    /// just the store call. A read that suspended on a Phase 36.D
+    /// just the store call. A read that suspended on a
     /// consent prompt therefore carries the time the user took to
     /// answer, because from the conversation's point of view that is how
     /// long the read took. Segment on `Outcome` when that distinction
@@ -298,7 +301,7 @@ type AIAuditEvent =
     /// other audited refusal.
     | AnswerVerificationFlagged of AnswerVerificationPayload
     /// one invocation of the built-in cross-module AI tool
-    /// family, allowed or refused. The read-side twin of Phase 36.D's
+    /// family, allowed or refused. The read-side twin of the consent gate's
     /// consent decisions: those record what the user ALLOWED, this
     /// records what was actually reached, and only the two together
     /// answer "what did the agent read out of modules nobody named".
@@ -312,6 +315,23 @@ type AIAuditEvent =
 module AIAuditEvent =
     [<Literal>]
     let Registrant = "ToolUp.AI"
+
+    /// An answer-verification row's JSON. A token row's `AdmittedBy` is
+    /// omitted when `None`, so a row no class admitted a figure on stays
+    /// byte-identical to the rows written before the field existed; decoding
+    /// a row without it yields `None`.
+    let private encodeAnswerVerification (payload: AnswerVerificationPayload) : string =
+        let node = JsonSerializer.SerializeToNode(payload, PlatformJson.options).AsObject()
+
+        match node["Tokens"] with
+        | :? JsonArray as tokens ->
+            for token in tokens do
+                match token with
+                | :? JsonObject as row when isNull row["AdmittedBy"] -> row.Remove "AdmittedBy" |> ignore
+                | _ -> ()
+        | _ -> ()
+
+        node.ToJsonString PlatformJson.options
 
     let private kind name : AuditEventKindInfo = {
         Kind = name
@@ -336,8 +356,8 @@ module AIAuditEvent =
             | ConversationExported p -> "ConversationExported", AuditPayloadJson.write p
             | BeaconRejected p -> "BeaconRejected", AuditPayloadJson.write p
             | ConversationReplayed p -> "ConversationReplayed", AuditPayloadJson.write p
-            | AnswerVerificationPassed p -> "AnswerVerificationPassed", AuditPayloadJson.write p
-            | AnswerVerificationFlagged p -> "AnswerVerificationFlagged", AuditPayloadJson.write p
+            | AnswerVerificationPassed p -> "AnswerVerificationPassed", encodeAnswerVerification p
+            | AnswerVerificationFlagged p -> "AnswerVerificationFlagged", encodeAnswerVerification p
             | CrossModuleRead p -> "CrossModuleRead", AuditPayloadJson.write p
             | ConversationsPurged p -> "ConversationsPurged", AuditPayloadJson.write p
         Decode =
