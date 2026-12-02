@@ -233,6 +233,7 @@ type DataIngestor
         Status = IngestionStatus.Failed
         RowsIngested = None
         ResultObjectId = None
+        ResultVersion = None
         Error = Some err
         JobId = jobId
     }
@@ -580,6 +581,7 @@ type DataIngestor
                                             Status = IngestionStatus.Succeeded
                                             RowsIngested = None
                                             ResultObjectId = Some dataObject.ObjectId
+                                            ResultVersion = Some dataObject.Version
                                             Error = None
                                             JobId = None
                                         }

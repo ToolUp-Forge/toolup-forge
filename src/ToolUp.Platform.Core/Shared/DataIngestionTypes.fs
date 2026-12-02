@@ -222,6 +222,11 @@ type IngestionRun = {
     /// `IDataObjectStore` object id where the result bytes landed.
     /// `None` when the ingestion failed before reaching storage.
     ResultObjectId: string option
+    /// The version of `ResultObjectId` this run wrote, as `Save` returned
+    /// it, so a reader addresses the run's own result exactly instead of
+    /// inferring it from the run's time window. `None` exactly when
+    /// `ResultObjectId` is, and on runs recorded before the field existed.
+    ResultVersion: int option
     /// Set for terminal-Failed runs. Includes the discriminator + a
     /// human-readable message so admin-UI renderers can branch.
     Error: IngestionError option
