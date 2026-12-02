@@ -2645,7 +2645,11 @@ let private sessionCostTests =
 
                 Expect.equal before.Reads 9 "the session is nine interactions, each a server read today"
                 Expect.equal after.Reads 1 "after: one slice read for the table"
-                Expect.isLessThanOrEqual after.Downloads 2 "one surface download per metric, no fact blob"
+
+                Expect.isLessThanOrEqual
+                    after.Downloads
+                    3
+                    "one surface download, and the table's standing (its latest-run pointer and that run's record), no fact blob"
             }
 
         test "a slice at the cap encodes and prepares within the stated budget" {

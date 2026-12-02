@@ -12,7 +12,7 @@ open ToolUp.Platform.Infra
 open ToolUp.Platform.Infra.Metrics
 open ToolUp.Platform.Compose
 
-// ─── IFactTableOrphanSweep contract pack (Phase 977) ─────────────────
+// ─── IFactTableOrphanSweep contract pack ─────────────────────────────
 //
 // Parametrised tests for any writer implementing `IFactTableOrphanSweep`,
 // driven only through the seam a host uses (`FactTableOrphanSweep.sweep`
@@ -135,7 +135,7 @@ let private skuSales: FactTableDefinition = {
 }
 
 /// A second table, so a run of it can stay open beside the first's (a table
-/// takes one open run per scope, Phase 994).
+/// takes one open run per scope).
 let private skuStock: FactTableDefinition = { skuSales with Id = "sku-stock" }
 
 let private september: TemporalExtent =
@@ -206,11 +206,11 @@ let private refusedLeftovers (f: FactTableOrphanSweepFixture) : FactTableRunReco
     |> ignore
 
     f.Storage.Refusing <- false
-    // What the run added while open, less its record and its table's claim,
-    // is what an ended run must not keep. The record is the one blob still
-    // named by the run that the run ledger reads; the claim (Phase 994) is
-    // the table's, kept across runs and ended by the record; every other blob
-    // the run added is a leftover.
+    // What the run added while open, less its record, its table's claim and
+    // its table's latest-run pointer, is what an ended run must not keep. The
+    // record is the one blob still named by the run that the run ledger reads;
+    // the claim and the pointer are the table's, kept across runs; every other
+    // blob the run added is a leftover.
     let added = Set.difference staged before
 
     let kept =
@@ -220,7 +220,9 @@ let private refusedLeftovers (f: FactTableOrphanSweepFixture) : FactTableRunReco
             | Ok bytes ->
                 let text = Text.Encoding.UTF8.GetString bytes
 
-                (text.Contains "\"StagedRows\"" || text.Contains "\"ClaimedAt\"")
+                (text.Contains "\"StagedRows\""
+                 || text.Contains "\"ClaimedAt\""
+                 || text.Contains "\"LatestRunId\"")
                 && text.Contains run.RunId
             | Error _ -> false)
 
@@ -371,7 +373,7 @@ let defaultWriterFactory: FactTableOrphanSweepFactory =
             PlantUnrecordedProvenance = plant blob "_fact-tables/"
         }
 
-/// The delegate writer (Phase 889) holding the table.
+/// The delegate writer holding the table.
 let delegateWriterFactory: FactTableOrphanSweepFactory =
     fun () ->
         let storage = RefusableBlobStorage(InMemoryBlobStorage.InMemoryBlobStorage())

@@ -1,6 +1,6 @@
 module ToolUp.Platform.Tests.Contracts.IFactTableWriterContract
 
-// Phase 994 - one open run per table over every implementer; run inputs
+// One open run per table over every implementer; run inputs
 // and period slices over every writer that takes them, and refused by
 // the delegate writer, which does not.
 
@@ -19,7 +19,7 @@ open ToolUp.Platform.Config
 open ToolUp.Platform.Jobs
 open ToolUp.Platform.Compose
 
-// ─── IFactTableWriter contract pack (Phase 887) ──────────────────────
+// ─── IFactTableWriter contract pack ──────────────────────────────────
 //
 // Parametrised tests for any `IFactTableWriter`. A binding supplies a
 // factory that, given a clock, the declared tables and the metric
@@ -37,11 +37,11 @@ open ToolUp.Platform.Compose
 // staleness through the cadence; undeclared tables; scope isolation.
 //
 // After the pack: the default writer's audit (one run record per run), its
-// binding refusal, where it keeps a run's provenance (Phase 932), a
+// binding refusal, where it keeps a run's provenance, a
 // 10,000-subject run answered by the population read, and the compose-time
 // fact-table preflight.
 //
-// **Run provenance is part of the contract (Phase 938).** `provenanceTests`
+// **Run provenance is part of the contract.** `provenanceTests`
 // binds to every implementer — the default writer, the delegate writer and
 // the notifying decorator over each — and asks only what a producer can see
 // through a point read: a computed run writes exactly what an unmarked run
@@ -50,7 +50,7 @@ open ToolUp.Platform.Compose
 // that the provenance it is handed reaches the writer it decorates
 // untouched, an omitted one staying omitted.
 //
-// **So is the declared method (Phase 1040)**, in the same pack and so bound
+// **So is the declared method**, in the same pack and so bound
 // to the same implementers: a run that declares a method names it on every
 // fact it writes, absences included; a run that declares none writes exactly
 // what an unmarked run writes; and a run by another method supersedes the
@@ -546,13 +546,13 @@ type private DefaultWorld = {
     Storage: IBlobStorage
 }
 
-let private defaultWorld
+let private defaultWorldOver
+    (storage: IBlobStorage)
     (clock: unit -> DateTime)
     (tables: FactTableDefinition list)
     (metrics: IMetricRegistry)
     (bindings: FactTableBinding list)
     : DefaultWorld =
-    let storage = InMemoryBlobStorage.InMemoryBlobStorage()
     let events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
     let facts = BlobFactStore.createWithRegistry storage events (Some metrics)
 
@@ -576,7 +576,14 @@ let private defaultWorld
         Storage = storage
     }
 
+let private defaultWorld (clock: unit -> DateTime) (tables: FactTableDefinition list) (metrics: IMetricRegistry) =
+    defaultWorldOver (InMemoryBlobStorage.InMemoryBlobStorage()) clock tables metrics
+
 let private bindAll = [ BindAllFactTables DefaultFactTableWriter.Destination ]
+
+/// The default writer over `storage`, binding every declared table.
+let defaultWriterOn (storage: IBlobStorage) : FactTableWriterFactory =
+    fun clock tables metrics -> (defaultWorldOver storage clock tables metrics bindAll).Fixture
 
 /// The default writer as a contract-pack factory, binding every declared table.
 /// The pack itself is bound from the test runner, by its qualified name.
@@ -584,7 +591,7 @@ let defaultWriterFactory: FactTableWriterFactory =
     fun clock tables metrics -> (defaultWorld clock tables metrics bindAll).Fixture
 
 /// The default writer over a fact store the binding builds — how a fact
-/// store companion binds the writer packs (Phase 994): `store` takes the
+/// store companion binds the writer packs: `store` takes the
 /// metric registry and the clock, and the writer keeps its runs in a fresh
 /// in-memory blob store beside it.
 let defaultWriterOver (store: IMetricRegistry -> (unit -> DateTime) -> IFactStore) : FactTableWriterFactory =
@@ -696,7 +703,7 @@ let defaultWriterObligationTests =
             | other -> failtestf "expected FactTableNotBoundHere, got %A" other
         }
 
-        // ── Where the default writer keeps a run's provenance (Phases 932, 938) ──
+        // ── Where the default writer keeps a run's provenance ──
 
         test "provenance: a computed run keeps nothing beside the run (GP 11)" {
             let table =
@@ -847,7 +854,7 @@ let defaultWriterObligationTests =
         }
     ]
 
-// ─── Run provenance, bound to every implementer (Phase 938) ──────────
+// ─── Run provenance, bound to every implementer ──────────────────────
 
 /// The current facts of one cell, asked by a point read — the read every
 /// implementer answers, whether it wrote facts or holds rows.
@@ -1035,7 +1042,7 @@ let provenanceTests (name: string) (factory: FactTableWriterFactory) =
             Expect.equal b1.Method (Imported "cert:beta") "in the origin's own lineage"
         }
 
-        // ── The declared method (Phase 1040) ─────────────────────────
+        // ── The declared method ─────────────────────────
 
         test "a run that declares a method names it on every fact it writes, absences included" {
             let table =
@@ -1188,7 +1195,7 @@ let provenanceTests (name: string) (factory: FactTableWriterFactory) =
         }
     ]
 
-// ─── Run options and exclusivity, bound to every implementer (Phase 994) ─
+// ─── Run options and exclusivity, bound to every implementer ─────────────
 
 /// An input hash in the content-hash form: `sha256:` + 64 copies of `c`.
 let private inputHash (c: char) : string = "sha256:" + String(c, 64)
@@ -1818,11 +1825,10 @@ let notifyingWriterFactory: FactTableWriterFactory =
                 Writer = notifying fixture.Writer
         }
 
-/// The delegate writer (Phase 889) holding every declared table, read
+/// The delegate writer holding every declared table over `storage`, read
 /// through the delegated store over a `BlobFactStore`.
-let delegateWriterFactory: FactTableWriterFactory =
+let delegateWriterOn (storage: IBlobStorage) : FactTableWriterFactory =
     fun clock tables metrics ->
-        let storage = InMemoryBlobStorage.InMemoryBlobStorage() :> IBlobStorage
         let events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
         let inner = BlobFactStore.createWithRegistry storage events (Some metrics)
 
@@ -1859,6 +1865,11 @@ let delegateWriterFactory: FactTableWriterFactory =
             ScopeB = newScope ()
         }
 
+/// The delegate writer holding every declared table, read through the
+/// delegated store over a `BlobFactStore`.
+let delegateWriterFactory: FactTableWriterFactory =
+    fun clock tables metrics -> delegateWriterOn (InMemoryBlobStorage.InMemoryBlobStorage()) clock tables metrics
+
 /// The notifying decorator over the delegate writer, as a factory.
 let notifyingDelegateWriterFactory: FactTableWriterFactory =
     fun clock tables metrics ->
@@ -1881,6 +1892,194 @@ let delegatePassThrough (inner: IFactTableWriter) : IFactTableWriter =
         []
         (fun () -> None)
         (fun () -> t0)
+
+// ─── A table's standing costs a fixed number of reads ────────────────
+//
+// `Status` reaches a table's latest run through its latest-run pointer, so
+// the store reads it costs grow neither with the table's own run history nor
+// with another table's. A scope written before the pointer existed is
+// indexed by its first standing read, once. Bound to each writer over the
+// storage it keeps its runs in, and the layout root it keeps them under.
+
+/// An `IBlobStorage` decorator counting the store reads under `prefix`: a
+/// blob read, an existence probe and a listing each count one.
+type private ReadCountingStorage(inner: IBlobStorage, prefix: string) =
+    let gate = obj ()
+    let mutable reads = 0
+    let mutable lists = 0
+
+    let under (name: string) =
+        name.StartsWith(prefix, StringComparison.Ordinal)
+
+    let read (name: string) =
+        if under name then
+            lock gate (fun () -> reads <- reads + 1)
+
+    /// Reads under the prefix since the last reset, listings included.
+    member _.Reads = lock gate (fun () -> reads)
+
+    /// Listings under the prefix since the last reset.
+    member _.Lists = lock gate (fun () -> lists)
+
+    member _.Reset() =
+        lock gate (fun () ->
+            reads <- 0
+            lists <- 0)
+
+    interface IBlobStorage with
+        member _.CanComposeFrom = inner.CanComposeFrom
+
+        member _.ComposeFrom(container, blobName, parts) =
+            inner.ComposeFrom(container, blobName, parts)
+
+        member _.Upload(container, blobName, content) =
+            inner.Upload(container, blobName, content)
+
+        member _.Download(container, blobName) =
+            read blobName
+            inner.Download(container, blobName)
+
+        member _.Delete(container, blobName) = inner.Delete(container, blobName)
+
+        member _.List(container, listPrefix) =
+            if under listPrefix then
+                lock gate (fun () ->
+                    reads <- reads + 1
+                    lists <- lists + 1)
+
+            inner.List(container, listPrefix)
+
+        member _.Exists(container, blobName) =
+            read blobName
+            inner.Exists(container, blobName)
+
+        member _.GetMetadata(container, blobName) = inner.GetMetadata(container, blobName)
+
+        member _.DownloadRange(container, blobName, offset, length) =
+            read blobName
+            inner.DownloadRange(container, blobName, offset, length)
+
+        member _.Erase(container, erasePrefix, policy, dryRun) =
+            inner.Erase(container, erasePrefix, policy, dryRun)
+
+/// The standing-read pack: `writerOn` builds the writer over a given
+/// storage, and `root` is the layout root its run records sit under.
+let latestRunReadTests (name: string) (root: string) (writerOn: IBlobStorage -> FactTableWriterFactory) =
+    let tableA =
+        skuTable "sku-a" FactTableHistoryMode.Replace FactTableRequirement.Optional
+
+    let tableB =
+        skuTable "sku-b" FactTableHistoryMode.Replace FactTableRequirement.Optional
+
+    let world () =
+        let counting = ReadCountingStorage(InMemoryBlobStorage.InMemoryBlobStorage(), root)
+
+        counting, writerOn counting (fun () -> t0) [ tableA; tableB ] registry
+
+    let publish (f: FactTableWriterFixture) (tableId: string) (times: int) =
+        for i in 1..times do
+            runOf f.Writer f.ScopeA tableId [ [ row "acme" "s1" (decimal i) "core" ] ]
+            |> committed (sprintf "%s run %d" tableId i)
+            |> ignore
+
+    /// A standing read with the reads and listings it cost.
+    let standing (counting: ReadCountingStorage) (f: FactTableWriterFixture) (tableId: string) =
+        counting.Reset()
+        let status = ok "status" (f.Writer.Status(TestScope.resolved f.ScopeA, tableId))
+        status, counting.Reads, counting.Lists
+
+    let newest (f: FactTableWriterFixture) (tableId: string) =
+        ok "runs" (f.Writer.Runs(TestScope.resolved f.ScopeA, tableId))
+        |> List.tryHead
+        |> Option.map _.RunId
+
+    testList $"IFactTableWriter standing reads — {name}" [
+        test "a table's standing costs the same reads after one run as after forty, beside a longer ledger" {
+            let counting, f = world ()
+            publish f tableA.Id 1
+            let _, short, _ = standing counting f tableA.Id
+
+            publish f tableA.Id 39
+            publish f tableB.Id 60
+            let status, long, lists = standing counting f tableA.Id
+
+            Expect.equal long short "the reads do not grow with the ledger"
+            Expect.equal lists 0 "and the ledger is never listed"
+
+            Expect.equal
+                (status.LatestRun |> Option.map _.RunId)
+                (newest f tableA.Id)
+                "the latest run is the ledger's newest"
+        }
+
+        test "a table that has never run costs no ledger read once its scope is indexed" {
+            let counting, f = world ()
+            publish f tableA.Id 20
+            let first, _, _ = standing counting f tableB.Id
+            publish f tableA.Id 20
+            let status, _, lists = standing counting f tableB.Id
+
+            Expect.isNone first.LatestRun "no run"
+            Expect.isNone status.LatestRun "still none"
+            Expect.equal lists 0 "and, the scope indexed by its first standing read, the ledger is not listed again"
+        }
+
+        test "an open and then an abandoned run read as the latest, in the ledger's order" {
+            let _, f = world ()
+            publish f tableA.Id 3
+            let scope = TestScope.resolved f.ScopeA
+            let opened = ok "open" (f.Writer.OpenRun(scope, tableA.Id))
+            let whileOpen = ok "status" (f.Writer.Status(scope, tableA.Id))
+
+            Expect.equal (whileOpen.LatestRun |> Option.map _.RunId) (Some opened.RunId) "the open run is the latest"
+            Expect.equal (whileOpen.LatestRun |> Option.map _.RunId) (newest f tableA.Id) "as the ledger orders it"
+
+            ok "abandon" (f.Writer.Abandon(scope, opened.RunId, "stopped")) |> ignore
+            let after = ok "status" (f.Writer.Status(scope, tableA.Id))
+
+            Expect.equal
+                (after.LatestRun |> Option.map _.RunId)
+                (Some opened.RunId)
+                "the abandoned run is still the latest"
+
+            Expect.equal
+                after.LatestRun
+                (ok "runs" (f.Writer.Runs(scope, tableA.Id)) |> List.tryHead)
+                "and reads as its record"
+        }
+
+        test "a ledger written before the pointer is indexed by its first standing read, once" {
+            let counting, f = world ()
+            publish f tableA.Id 5
+            publish f tableB.Id 3
+            let storage = counting :> IBlobStorage
+
+            // The scope as an earlier release left it: run records, no index.
+            let index = (storage.List(f.ScopeA, root + "latest") |> Async.RunSynchronously)
+
+            Expect.isNonEmpty index "the writer keeps an index under the root"
+
+            for blob in index do
+                match storage.Delete(f.ScopeA, blob) |> Async.RunSynchronously with
+                | Ok() -> ()
+                | Error e -> failtestf "delete %s: %s" blob e
+
+            let first, _, firstLists = standing counting f tableA.Id
+            let again, _, againLists = standing counting f tableA.Id
+            let other, _, otherLists = standing counting f tableB.Id
+
+            Expect.equal
+                (first.LatestRun |> Option.map _.RunId)
+                (newest f tableA.Id)
+                "the first read answers from the ledger"
+
+            Expect.isGreaterThan firstLists 0 "reading it once"
+            Expect.equal again.LatestRun first.LatestRun "the next read answers the same"
+            Expect.equal againLists 0 "through the index"
+            Expect.equal (other.LatestRun |> Option.map _.RunId) (newest f tableB.Id) "every table was indexed"
+            Expect.equal otherLists 0 "by that one read"
+        }
+    ]
 
 // ─── The compose-time preflight (FactTablePreflight) ─────────────────
 

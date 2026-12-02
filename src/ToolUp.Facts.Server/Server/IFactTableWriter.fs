@@ -16,7 +16,7 @@ open ToolUp.Platform.Infra
 open ToolUp.Platform.Infra.Metrics
 open ToolUp.Platform.Compose
 
-// ─── IFactTableWriter (Phase 887) ────────────────────────────────────
+// ─── IFactTableWriter ────────────────────────────────────────────────
 //
 // The seam a module writes a declared fact table through: open a run,
 // write rows in batches, commit. The module names the table's LOGICAL
@@ -29,7 +29,7 @@ open ToolUp.Platform.Compose
 // the declaration (the subject path sits at the declared level, no
 // subject-and-period key twice, every value the column's shape) and on
 // ANY failure rejects the whole run and writes nothing, naming the rows —
-// the `AssertBatch` all-or-nothing posture (Phase 704). On success it
+// the `AssertBatch` all-or-nothing posture. On success it
 // swaps the table's current run, mints the run's watermark, computes the
 // change summary against the previous run, and writes ONE audit record
 // for the run.
@@ -95,11 +95,11 @@ type FactTableWriteError =
     /// The backing store failed. The run is left open and the commit may
     /// be retried: facts are content-addressed, so a retry is exact.
     | FactTableStorageFailure of detail: string
-    /// Another run of the table is open in the scope (Phase 994): a table
+    /// Another run of the table is open in the scope: a table
     /// takes one run at a time per scope. End that run (commit or abandon
     /// it) or let it pass the table's refresh cadence, then open again.
     | FactTableRunInProgress of tableId: string * openRunId: string
-    /// The options a run was opened with cannot be honoured (Phase 994): an
+    /// The options a run was opened with cannot be honoured: an
     /// input hash not in the content-hash form, a slice that is not a
     /// half-open extent or that splits a committed row, or an option the
     /// writer does not support. Nothing was written.
@@ -162,11 +162,11 @@ module FactTableWriteError =
         | FactTableRunOptionsRefused(tableId, reason) ->
             sprintf "a run of fact table '%s' cannot be opened with these options: %s" tableId reason
 
-// ─── Run provenance (Phases 932, 938) ────────────────────────────────
+// ─── Run provenance ──────────────────────────────────────────────────
 //
 // A run's facts are `Computed` by the table's producing operation — the
 // table's own lineage — unless the run was OPENED with an imported
-// provenance (`IFactTableWriter.OpenRun`'s `provenance`, Phase 938). An
+// provenance (`IFactTableWriter.OpenRun`'s `provenance`). An
 // importing producer therefore writes through the COMPOSED writer, whatever
 // store the table is bound to, and every decoration of it (the per-run
 // browse notice, audit, budgets) reaches imported runs exactly as it
@@ -202,8 +202,8 @@ type FactTableImportOrigin = {
     Cells: FactTableImportedCell list
 }
 
-/// Where a run's facts come from. Part of the `IFactTableWriter` contract
-/// since Phase 938: every writer, and every decorator of one, honours it.
+/// Where a run's facts come from. Part of the `IFactTableWriter` contract:
+/// every writer, and every decorator of one, honours it.
 type FactTableRunProvenance =
     /// Computed by the table's producing operation — the default.
     | ComputedRun
@@ -214,7 +214,7 @@ type FactTableRunProvenance =
     /// the origin did not place. A row under no origin stays `Computed`.
     | ImportedRun of origins: FactTableImportOrigin list
 
-// ─── Run options: inputs and the period slice (Phase 994) ────────────
+// ─── Run options: inputs and the period slice ────────────────────────
 //
 // A daily producer publishes one day per run. Two declarations make that
 // cheap and auditable, and both are made when the run is OPENED, so any
@@ -232,7 +232,7 @@ type FactTableRunProvenance =
 // A run opened with no options, or with `FactTableRunOptions.none`, writes
 // byte-for-byte what it wrote before.
 //
-// **Method (Phase 1040).** A third declaration names the derivation that
+// **Method.** A third declaration names the derivation that
 // produced the run — its id and version (`DeclaredMethod`). Every fact the run
 // writes carries it in its evidence (`DeclaredMethod.ofEvidence`), so a fact
 // names the method as well as the inputs. The method enters each fact's
@@ -241,7 +241,7 @@ type FactTableRunProvenance =
 // "v<schemaVersion>", tableId)`), so a run by method M2 supersedes the facts M1
 // wrote for the same subject and period exactly as a same-method run does.
 
-/// What a run declares beyond its table and provenance (Phase 994). Part of
+/// What a run declares beyond its table and provenance. Part of
 /// the `IFactTableWriter` contract: every writer honours it or refuses the
 /// run with `FactTableRunOptionsRefused`, and every decorator passes it on
 /// untouched.
@@ -254,7 +254,7 @@ type FactTableRunOptions = {
     /// The period slice the run replaces — usually one period at the
     /// table's `PeriodGrain`. `None` replaces the whole table.
     Slice: TemporalExtent option
-    /// The method that produced the run (Phase 1040). Every fact the run
+    /// The method that produced the run. Every fact the run
     /// commits, absences included, names it in its evidence. `None`
     /// declares nothing.
     Method: DeclaredMethod option
@@ -282,7 +282,7 @@ module FactTableRunOptions =
             Slice = Some slice
     }
 
-    /// Name the method that produced the run (Phase 1040).
+    /// Name the method that produced the run.
     let withMethod (method: DeclaredMethod) (options: FactTableRunOptions) : FactTableRunOptions = {
         options with
             Method = Some method
@@ -393,20 +393,20 @@ type IFactTableWriter =
     /// Open a run of a declared table in a scope. The run stages rows and
     /// makes nothing visible until it commits.
     ///
-    /// `provenance` (Phase 938) says where the run's facts come from, and the
+    /// `provenance` says where the run's facts come from, and the
     /// writer keeps it with the run until the run ends: omitted, or
     /// `ComputedRun`, the run writes the table's own lineage exactly as
     /// before; `ImportedRun` writes each origin's rows `Imported`, per
     /// `FactTableRunProvenance.rewrite`. A decorator hands it to the writer
     /// it decorates untouched — an omitted provenance stays omitted.
     ///
-    /// `options` (Phase 994) names the inputs the run was computed from and
+    /// `options` names the inputs the run was computed from and
     /// the period slice it replaces (`FactTableRunOptions`); omitted, or
     /// `FactTableRunOptions.none`, the run replaces the whole table as
     /// before. A writer that cannot honour them refuses the run with
     /// `FactTableRunOptionsRefused`; a decorator passes them on untouched.
     ///
-    /// A table takes ONE open run per scope (Phase 994): while another run
+    /// A table takes ONE open run per scope: while another run
     /// of it is open, and within the table's refresh cadence, the open is
     /// refused with `FactTableRunInProgress` naming that run.
     abstract OpenRun:
@@ -545,7 +545,7 @@ module FactTableValidation =
         perRow @ duplicateKeys |> List.sortBy _.Position
 
     /// The rows of a run whose period lies outside the slice it was opened
-    /// to replace (Phase 994). Empty when the run replaces the whole table.
+    /// to replace. Empty when the run replaces the whole table.
     let outsideSlice
         (table: FactTableDefinition)
         (slice: TemporalExtent option)
@@ -644,7 +644,7 @@ module FactTableSnapshot =
     /// SHA-256 over the snapshot's canonical content — the watermark's
     /// content digest. Two runs committing the same rows digest the same.
     ///
-    /// Phase 1089: framed by `CanonicalFrame` — the label and table, then
+    /// Framed by `CanonicalFrame` — the label and table, then
     /// per row its subject path (count first), its period endpoints and its
     /// cells (count first, each metric and value hash).
     let digest (snapshot: FactTableSnapshot) : string =
@@ -865,7 +865,7 @@ type FactTableHead = {
     Commit: FactTableCommit
 }
 
-/// The claim a table's open run holds in its scope (Phase 994).
+/// The claim a table's open run holds in its scope.
 type internal FactTableRunClaimRecord = {
     /// The run that claimed the table.
     RunId: string
@@ -873,7 +873,7 @@ type internal FactTableRunClaimRecord = {
     ClaimedAt: DateTime
 }
 
-/// One open run per table and scope (Phase 994), shared by both platform
+/// One open run per table and scope, shared by both platform
 /// writers. A run claims its table by writing a claim blob naming it BEFORE
 /// its record exists; the claim is live while the run it names is open and
 /// within the table's refresh cadence (the window `FactTableRun.outcome`
@@ -1023,6 +1023,164 @@ module internal FactTableRunClaim =
         | _ -> ()
     }
 
+/// A table's latest run, kept as a pointer beside its head, so a table's
+/// standing costs a fixed number of reads whatever the length of the run
+/// ledger. The ledger names a record by its run id alone, so without the
+/// pointer the latest run of one table is found only by reading every run
+/// record in the scope. Shared by both platform writers, each over its own
+/// layout root.
+///
+/// **The pointer names the run the ledger's own order puts first** (opened
+/// at, then base sequence, then run id, the order `Runs` answers in) and only
+/// ever moves forward. A writer records a run when it opens it, and again
+/// when it commits or abandons it, so a run an earlier release opened is
+/// indexed by the replica that ends it. The record is read through the
+/// pointer, so the standing is always the record's own.
+///
+/// **A scope written before the pointer existed is indexed once**, by the
+/// first standing read that finds neither a pointer nor the scope's index
+/// marker: it reads the ledger once (what every standing read cost before),
+/// records each table's latest run and writes the marker. From then on an
+/// absent pointer is a table that has never run, which costs no ledger read.
+/// This holds within the precision of the backing store's read-then-write,
+/// as the run claim and the base-sequence check do: no compare-and-swap is
+/// assumed of it.
+module internal FactTableLatestRun =
+
+    /// The pointer: the latest run's id and the keys that order it.
+    type Pointer = {
+        LatestRunId: string
+        OpenedAt: DateTime
+        BaseSequence: int64
+    }
+
+    /// The scope's index marker: every table's pointer is recorded.
+    type Marker = { Version: int }
+
+    let private orderOf (run: FactTableRunRecord) =
+        run.OpenedAt, run.BaseSequence, run.RunId
+
+    let private pointerName (root: string) (tableId: string) = sprintf "%slatest/%s.json" root tableId
+
+    let private markerName (root: string) = sprintf "%slatest-index.json" root
+
+    /// Every run record under `recordsPrefix`, whichever table it is of.
+    let ledger
+        (storage: IBlobStorage)
+        (scopeId: string)
+        (recordsPrefix: string)
+        : Async<Result<FactTableRunRecord list, FactTableWriteError>> =
+        async {
+            let! names = storage.List(scopeId, recordsPrefix)
+
+            let rec load (remaining: string list) (acc: FactTableRunRecord list) = async {
+                match remaining with
+                | [] -> return Ok acc
+                | name :: rest ->
+                    match! FactTableRunRecordIo.tryGet storage scopeId name with
+                    | Ok(Some run) -> return! load rest (run :: acc)
+                    | Ok None -> return! load rest acc
+                    | Error e -> return Error e
+            }
+
+            return! load names []
+        }
+
+    /// Runs, newest first, in the ledger's order.
+    let newestFirst (runs: FactTableRunRecord list) : FactTableRunRecord list = runs |> List.sortByDescending orderOf
+
+    /// Record `run` as its table's latest when it orders after the run the
+    /// pointer names; otherwise nothing is written.
+    let record
+        (storage: IBlobStorage)
+        (scopeId: string)
+        (root: string)
+        (run: FactTableRunRecord)
+        : Async<Result<unit, FactTableWriteError>> =
+        async {
+            let name = pointerName root run.TableId
+
+            match! FactTableBlobIo.tryGet<Pointer> storage scopeId name with
+            | Error e -> return Error e
+            | Ok(Some p) when (p.OpenedAt, p.BaseSequence, p.LatestRunId) >= orderOf run -> return Ok()
+            | Ok _ ->
+                return!
+                    FactTableBlobIo.put storage scopeId name {
+                        LatestRunId = run.RunId
+                        OpenedAt = run.OpenedAt
+                        BaseSequence = run.BaseSequence
+                    }
+        }
+
+    /// Index a scope written before the pointer existed: one ledger read,
+    /// every table's latest run recorded, then the marker, written only once
+    /// every pointer is. Answers the ledger it read.
+    let private index
+        (storage: IBlobStorage)
+        (scopeId: string)
+        (root: string)
+        (recordsPrefix: string)
+        : Async<Result<FactTableRunRecord list, FactTableWriteError>> =
+        async {
+            match! ledger storage scopeId recordsPrefix with
+            | Error e -> return Error e
+            | Ok runs ->
+                let latest =
+                    runs |> List.groupBy _.TableId |> List.map (snd >> newestFirst >> List.head)
+
+                let rec recordAll (remaining: FactTableRunRecord list) = async {
+                    match remaining with
+                    | [] -> return! FactTableBlobIo.put storage scopeId (markerName root) { Version = 1 }
+                    | run :: rest ->
+                        match! record storage scopeId root run with
+                        | Error e -> return Error e
+                        | Ok() -> return! recordAll rest
+                }
+
+                // The read answers from the ledger it read either way; an index
+                // that could not be written (no marker) is attempted again by
+                // the next read that needs it.
+                let! _ = recordAll latest // best-effort-write: the answer is the ledger's; an unwritten index is retried by the next standing read
+                return Ok runs
+        }
+
+    /// The latest run of `tableId`: the record the pointer names; `None` for
+    /// a table that has never run in an indexed scope; and, in a scope not yet
+    /// indexed, the ledger's answer after indexing it.
+    let read
+        (storage: IBlobStorage)
+        (scopeId: string)
+        (root: string)
+        (recordsPrefix: string)
+        (recordName: string -> string)
+        (tableId: string)
+        : Async<Result<FactTableRunRecord option, FactTableWriteError>> =
+        async {
+            let ofTable (runs: FactTableRunRecord list) =
+                runs
+                |> List.filter (fun r -> r.TableId = tableId)
+                |> newestFirst
+                |> List.tryHead
+
+            match! FactTableBlobIo.tryGet<Pointer> storage scopeId (pointerName root tableId) with
+            | Error e -> return Error e
+            | Ok(Some pointer) ->
+                match! FactTableRunRecordIo.tryGet storage scopeId (recordName pointer.LatestRunId) with
+                | Error e -> return Error e
+                | Ok(Some run) -> return Ok(Some run)
+                | Ok None ->
+                    // A pointer naming no record: the ledger answers.
+                    let! runs = ledger storage scopeId recordsPrefix
+                    return runs |> Result.map ofTable
+            | Ok None ->
+                match! FactTableBlobIo.tryGet<Marker> storage scopeId (markerName root) with
+                | Error e -> return Error e
+                | Ok(Some _) -> return Ok None
+                | Ok None ->
+                    let! runs = index storage scopeId root recordsPrefix
+                    return runs |> Result.map ofTable
+        }
+
 /// Keeping and applying a run's provenance.
 module FactTableRunProvenance =
 
@@ -1125,7 +1283,7 @@ module FactTableRunProvenance =
                         }
                 | [] -> draft
 
-/// What one orphan sweep reclaimed (Phase 977): the leftovers of runs the
+/// What one orphan sweep reclaimed: the leftovers of runs the
 /// run ledger records as ended — staged rows, and kept provenance the
 /// writer does not keep past the run's end.
 type FactTableOrphanSweepReport = {
@@ -1164,8 +1322,8 @@ module FactTableOrphanSweepReport =
         Unreadable = a.Unreadable @ b.Unreadable
     }
 
-/// A fact-table writer that reclaims the leftovers of its ended runs
-/// (Phase 977). A writer stages a run's rows, and keeps an imported run's
+/// A fact-table writer that reclaims the leftovers of its ended runs.
+/// A writer stages a run's rows, and keeps an imported run's
 /// provenance, as blobs it deletes when the run ends; a refused delete
 /// there leaves bytes nothing reads again. The sweep finds them by the
 /// record that proves them leftovers — the run's terminal record — so a run
@@ -1202,8 +1360,8 @@ module FactTableOrphanSweep =
         /// The prefix every run's staged rows sit under, as `<root><runId>/…`.
         StagedRoot: string
         /// The prefixes a run's kept provenance sits under, each as
-        /// `<root><runId>.json` — its provenance, and (the delegate writer,
-        /// Phase 1040) the method it declared.
+        /// `<root><runId>.json` — its provenance, and (the delegate writer)
+        /// the method it declared.
         ProvenanceRoots: string list
         /// The blob a run's record is kept in.
         RecordName: string -> string
@@ -1345,13 +1503,13 @@ module FactTableOrphanSweep =
 /// table's facts are their own lineage and never merge with another
 /// producer's — evidence naming the run's watermark, and the column's
 /// disclosure — unless the run was opened with an imported provenance
-/// (`FactTableRunProvenance`, Phases 932 and 938), when the rows under each
+/// (`FactTableRunProvenance`), when the rows under each
 /// origin are written `Imported`. `AppendByRun` puts the watermark in each fact's content
 /// address, so every run is a complete attributable snapshot; `Replace`
 /// leaves it out, so an unchanged cell is an idempotent skip. A row the new
 /// run no longer carries is superseded by an `Absent` fact per cell, so the
 /// table's current population is exactly the latest run — or, for a run
-/// opened with a period slice (Phase 994), the latest run inside the slice
+/// opened with a period slice, the latest run inside the slice
 /// and every committed row outside it, unrewritten. A run's declared inputs
 /// join every fact's input hashes.
 ///
@@ -1361,7 +1519,7 @@ module FactTableOrphanSweep =
 /// its head pointer, snapshot and change summary — moves in one write after
 /// that batch succeeds. A storage failure part-way through the batch leaves
 /// the head where it was and the run open; the facts already written are
-/// content-addressed, so re-committing is exact (the Phase 704 posture).
+/// content-addressed, so re-committing is exact (the batch write's posture).
 /// A deployment wanting a single physical transaction composes a table
 /// store behind this seam.
 ///
@@ -1372,7 +1530,7 @@ module FactTableOrphanSweep =
 ///
 /// **Distributed-ready**, single producer per table: all state lives in the
 /// backing stores (rule 4). A table takes one open run per scope
-/// (`FactTableRunClaim`, Phase 994). Two runs of one table committing
+/// (`FactTableRunClaim`). Two runs of one table committing
 /// concurrently — possible only once one has outlived the table's cadence —
 /// are serialised by the base-sequence check: the later one is refused as
 /// `FactTableCommitConflict`, within the precision of the backing blob
@@ -1401,7 +1559,7 @@ type DefaultFactTableWriter
     let snapshotName (tableId: string) (sequence: int64) =
         sprintf "%ssnapshots/%s/%020d.json" root tableId sequence
 
-    // Phase 994 — the claim a table's open run holds, and the options a run
+    // The claim a table's open run holds, and the options a run
     // was opened with. The options are staged with the run's rows: only the
     // commit reads them, and the orphan sweep reclaims them with the rows.
     let claimName (tableId: string) = sprintf "%sopen/%s.json" root tableId
@@ -1429,6 +1587,20 @@ type DefaultFactTableWriter
         | Ok(Some run) -> return Ok run
         | Ok None -> return Error(FactTableRunUnknown runId)
         | Error e -> return Error e
+    }
+
+    // A record that opens or ends a run, written with the table's latest-run
+    // pointer moved to it when it is the newest (`FactTableLatestRun`). The
+    // record is the run and the pointer follows it: failing an open or a
+    // commit whose record is already durable would misreport it, so a
+    // pointer write that fails leaves the pointer on an earlier run until the
+    // table's next record write moves it.
+    let putRecord (scopeId: string) (run: FactTableRunRecord) : Async<Result<unit, FactTableWriteError>> = async {
+        match! FactTableBlobIo.put storage scopeId (recordName run.RunId) run with
+        | Error e -> return Error e
+        | Ok() ->
+            let! _ = FactTableLatestRun.record storage scopeId root run // best-effort-write: the record is durable; a missed pointer write is made good by the table's next record write
+            return Ok()
     }
 
     let openRun (scopeId: string) (runId: string) : Async<Result<OpenFactTableRun, FactTableWriteError>> = async {
@@ -1493,7 +1665,7 @@ type DefaultFactTableWriter
             Payload = FactTableBlobIo.serialize payload
         }
 
-    // Phase 977 — the orphan sweep over this writer's layout. A run's staged
+    // The orphan sweep over this writer's layout. A run's staged
     // rows and its kept provenance are read by nothing once its record is
     // terminal (`stagedRows` reads an open run only, and the facts a commit
     // writes carry their provenance), so an ended run keeps neither.
@@ -1616,7 +1788,7 @@ type DefaultFactTableWriter
             let reason = FactTableWriteError.describe error
             let closed = FactTableRun.reject reason run
 
-            match! FactTableBlobIo.put storage scopeId (recordName closed.RunId) closed with
+            match! putRecord scopeId closed with
             | Error e -> return Error e
             | Ok() ->
                 do! endRun scopeId
@@ -1638,7 +1810,7 @@ type DefaultFactTableWriter
                     let runId = Guid.NewGuid().ToString("N")
                     let openedAt = now ()
 
-                    // The claim first (Phase 994): one open run per table and
+                    // The claim first: one open run per table and
                     // scope, and the base sequence is read once it is held.
                     match!
                         FactTableRunClaim.acquire
@@ -1693,7 +1865,7 @@ type DefaultFactTableWriter
                                     match kept with
                                     | Error e -> return Error e
                                     | Ok() ->
-                                        match! FactTableBlobIo.put storage scopeId (recordName run.RunId) run with
+                                        match! putRecord scopeId run with
                                         | Error e -> return Error e
                                         | Ok() -> return Ok run
                         }
@@ -1798,7 +1970,7 @@ type DefaultFactTableWriter
                                         let next = sequence + 1L
                                         let written = FactTableSnapshot.ofRows table next rows
 
-                                        // Phase 994 — the rows the run replaces: the
+                                        // The rows the run replaces: the
                                         // whole table, or the committed rows inside its
                                         // slice. A committed row the slice would split
                                         // refuses the run.
@@ -1918,16 +2090,10 @@ type DefaultFactTableWriter
                                                     with
                                                     | Error e -> return Error e
                                                     | Ok() ->
-                                                        match!
-                                                            FactTableBlobIo.put
-                                                                storage
-                                                                scopeId
-                                                                (recordName runId)
-                                                                committed
-                                                        with
+                                                        match! putRecord scopeId committed with
                                                         | Error e -> return Error e
                                                         | Ok() ->
-                                                            // Phase 994 — the superseded snapshot is
+                                                            // The superseded snapshot is
                                                             // read by nothing once the head moved, so
                                                             // a table keeps one snapshot, not one per
                                                             // commit. A refused delete leaves bytes
@@ -1964,7 +2130,7 @@ type DefaultFactTableWriter
                 let run = opened.Record
                 let closed = FactTableRun.abandon reason opened
 
-                match! FactTableBlobIo.put storage scopeId (recordName runId) closed with
+                match! putRecord scopeId closed with
                 | Error e -> return Error e
                 | Ok() ->
                     do! endRun scopeId
@@ -1983,24 +2149,14 @@ type DefaultFactTableWriter
             match declared tableId with
             | Error e -> return Error e
             | Ok table ->
-                let! names = storage.List(scopeId, recordsPrefix)
+                let! runs = FactTableLatestRun.ledger storage scopeId recordsPrefix
 
-                let rec load (remaining: string list) (acc: FactTableRunRecord list) = async {
-                    match remaining with
-                    | [] -> return Ok acc
-                    | name :: rest ->
-                        match! FactTableRunRecordIo.tryGet storage scopeId name with
-                        | Ok(Some run) when run.TableId = table.Id -> return! load rest (run :: acc)
-                        | Ok _ -> return! load rest acc
-                        | Error e -> return Error e
-                }
-
-                match! load names [] with
-                | Error e -> return Error e
-                | Ok runs -> return Ok(runs |> List.sortByDescending (fun r -> r.OpenedAt, r.BaseSequence, r.RunId))
+                return
+                    runs
+                    |> Result.map (List.filter (fun r -> r.TableId = table.Id) >> FactTableLatestRun.newestFirst)
         }
 
-        member this.Status(scope: ResolvedScope, tableId) = async {
+        member _.Status(scope: ResolvedScope, tableId) = async {
             let scopeId = scope.ScopeId
 
             match declared tableId with
@@ -2009,12 +2165,11 @@ type DefaultFactTableWriter
                 match! currentSequence scopeId tableId with
                 | Error e -> return Error e
                 | Ok(_, head) ->
-                    match! (this :> IFactTableWriter).Runs(scope, tableId) with
+                    match! FactTableLatestRun.read storage scopeId root recordsPrefix recordName table.Id with
                     | Error e -> return Error e
-                    | Ok runs ->
+                    | Ok latest ->
                         let at = now ()
                         let lastCommit = head |> Option.map _.Commit
-                        let latest = runs |> List.tryHead
 
                         let status: FactTableStatus = {
                             TableId = table.Id
