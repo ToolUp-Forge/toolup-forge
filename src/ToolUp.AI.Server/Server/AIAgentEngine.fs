@@ -356,6 +356,9 @@ type TurnServices = {
     /// The audit log and provenance anchors the answer gate's row joins.
     AuditLog: IAuditLog
     AnswerAnchors: IAnswerProvenanceAnchors option
+    /// The citable reference kinds the deployment registered: the answer
+    /// gate resolves the references a turn's tools return through them.
+    ReferenceKinds: ICitableReferenceKind list
 }
 
 /// Resolving a turn's services.
@@ -388,6 +391,10 @@ module TurnServices =
             optional<IAuditLog> services
             |> Option.defaultWith (fun () -> NoOpAuditLog() :> IAuditLog)
         AnswerAnchors = optional<IAnswerProvenanceAnchors> services
+        ReferenceKinds =
+            optional<seq<ICitableReferenceKind>> services
+            |> Option.map List.ofSeq
+            |> Option.defaultValue []
     }
 
     /// The services the request's scope composed, or resolved from it.

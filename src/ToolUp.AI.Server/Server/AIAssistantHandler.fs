@@ -1838,8 +1838,7 @@ let aiAssistantApi
 
             let! references =
                 AnswerVerifier.resolveReferences
-                    (context.Request.RequestServices.GetServices<ICitableReferenceKind>()
-                     |> List.ofSeq)
+                    context.Services.ReferenceKinds
                     scope.ScopeId
                     userId
                     (contents |> List.collect AnswerVerifier.toolResultReferences)

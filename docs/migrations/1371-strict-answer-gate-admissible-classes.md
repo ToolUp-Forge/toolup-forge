@@ -1,11 +1,11 @@
 # The answer gate admits numbers by declared classes
 
 **Ships in:** ToolUp.Platform.Core, ToolUp.Platform.Server, ToolUp.Facts.Server, ToolUp.AI.Core and ToolUp.AI.Server,
-next release. Two records gain a field and one type moves assembly, which breaks a full record literal of either
-record and a reference to the moved type by its old name; everything else is additive.
+next release. Three records gain a field and one type moves assembly, which breaks a full record literal of any of
+those records and a reference to the moved type by its old name; everything else is additive.
 
-**Affected:** code that builds a `VerifiedNumber` or an `AnswerVerificationTokenAudit` with a full record literal adds
-one field. Code that names `ToolUp.Facts.NarrativeGrounding.NumberMention` by its full .NET name moves to
+**Affected:** code that builds a `VerifiedNumber`, an `AnswerVerificationTokenAudit` or an `AIAgentEngine.TurnServices`
+with a full record literal adds one field. Code that names `ToolUp.Facts.NarrativeGrounding.NumberMention` by its full .NET name moves to
 `ToolUp.Platform.Compose.GroundingGrammar.NumberMention`; F# code that writes `NarrativeGrounding.NumberMention` still
 compiles, since the name stays as an abbreviation. A deployment that composes the numeric-fidelity gate in `Strict`
 sees fewer sentences withheld, and a quantity claim made with no Facts in scope withheld where it used to pass. One in
@@ -24,7 +24,8 @@ sees fewer sentences withheld, and a quantity claim made with no Facts in scope 
    `runVerificationStageForTurn` is the stage over a turn. `runVerificationStageWithScope` and the older entry points
    delegate to it with `AnswerTurn.ofFacts`. The assistant handler assembles the turn from its tool results with
    `toolResultFacts`, `toolResultSubjects`, `toolResultReferences` and `toolResultCounts`, and resolves references
-   with `resolveReferences`.
+   with `resolveReferences` through the kinds `TurnServices.ReferenceKinds` holds, which `TurnServices.resolve` reads
+   from the container when the turn's services are registered.
 3. **No Facts in scope.** Under `Strict` a number no class admits is withheld whether or not Facts were in scope; it
    used to pass when none were. `Annotate` is unchanged there.
 4. **A withheld decimal is withheld whole.** A `.` between two digits no longer ends a sentence, so `Strict` withholds
