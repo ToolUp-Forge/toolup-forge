@@ -1248,6 +1248,25 @@ let private specificationTests =
                 ("sha256:" + sampleView.PipelineHash)
                 "the view binds its pipeline's hash, as a content address"
         }
+
+        test "a view's tool text reads its description once, then what it answers" {
+            let profile = registered (ViewRegistry.bindings [ sampleView ])
+            let d = (toolOf profile "view_net_by_site").Definition
+            let description = sampleView.Definition.Description
+            let first = d.Description.IndexOf description
+
+            Expect.isGreaterThanOrEqual first 0 "the view's description is the meaning"
+
+            Expect.equal
+                (d.Description.IndexOf(description, first + description.Length))
+                -1
+                "and it is read once, not again as what the view answers"
+
+            Expect.stringContains
+                d.Description
+                "It answers: the columns 'net', over fact table 'daily-trade'."
+                "what it answers names the view's columns and its table"
+        }
     ]
 
 // ─── 9. A card registers from its wire text ─────────────────────────

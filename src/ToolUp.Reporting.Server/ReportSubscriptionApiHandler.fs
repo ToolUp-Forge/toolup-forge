@@ -453,8 +453,9 @@ let createUnder
 
 /// Build a per-scope `IReportSubscriptionApi` whose subscriptions' jobs are
 /// scheduled under NO resolved scope and run anonymous on `JobContext.Scope`
-/// — the explicit opt-out from `createUnder`, which is what
-/// `ReportingCompose.withReportSubscriptions` mounts. Use it only
+/// — the explicit opt-out from `createUnder`, the factory
+/// `ReportingCompose.withReportSubscriptions` mounts; it never hands this
+/// one out. Use it only
 /// for subscriptions whose producers read nothing scoped; a grounded
 /// narrative scheduled through it refuses on every run (`ScopeNotReMinted`).
 /// Saving through it never re-stamps a job's carried scope.

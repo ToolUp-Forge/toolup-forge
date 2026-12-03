@@ -333,7 +333,16 @@ module ViewRegistry =
             }
             Meaning = {
                 Summary = v.Description
-                Answers = v.Description
+                // The tool text reads the summary and then what it answers, so
+                // the answer names the view's outputs rather than repeating it.
+                Answers =
+                    match v.Columns with
+                    | [] -> sprintf "view '%s', over fact table '%s'." v.Id v.Table
+                    | columns ->
+                        sprintf
+                            "the columns %s, over fact table '%s'."
+                            (columns |> List.map (fun c -> "'" + c.Name + "'") |> String.concat ", ")
+                            v.Table
                 Assumes = [ sprintf "The slice reads fact table '%s', the view's own table." v.Table ]
             }
             Applicability = {
