@@ -33,14 +33,14 @@ New test file
 
 ### Regeneration path (acknowledging an intended change)
 
-Mirrors the Phase 175 `TOOLUP_APPROVE_API` approve flow. When the reference composition changes on
+Mirrors the Phase 175 `TOOLUP_APPROVE=api` approve flow. When the reference composition changes on
 purpose, regenerate the golden file and commit it in the same PR so the composition change is
 reviewed:
 
 ```powershell
-$env:TOOLUP_APPROVE_COMPOSITION = "1"
+$env:TOOLUP_APPROVE = "composition"
 dotnet run --project src/ToolUp.Platform.Tests/ToolUp.Platform.Tests.fsproj
-$env:TOOLUP_APPROVE_COMPOSITION = $null
+$env:TOOLUP_APPROVE = $null
 ```
 
 ### CI wiring

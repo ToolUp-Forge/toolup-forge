@@ -55,9 +55,9 @@ Only entries still at the default-deny floor are refined; an entry that already 
 A fourth sidecar baseline beside the composition / topology / footprint ones — `composition-baselines/authorization-surface-baseline.json`, keyed by `ComponentId` rather than grown as a field on a shipped record (growing an F# record breaks its constructor). Approved by the same flag:
 
 ```powershell
-$env:TOOLUP_APPROVE_COMPOSITION = "1"
+$env:TOOLUP_APPROVE = "composition"
 dotnet run --project src/ToolUp.Platform.Tests/ToolUp.Platform.Tests.fsproj
-$env:TOOLUP_APPROVE_COMPOSITION = $null
+$env:TOOLUP_APPROVE = $null
 ```
 
 `AuthorizationSurface.diff` is keyed by `(Component, ExposedKind, Endpoint)`, so re-ordering registrations diffs to empty, and `severity` classifies the result:
