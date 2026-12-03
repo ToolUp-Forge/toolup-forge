@@ -123,12 +123,65 @@ let persistNew
             return Error(ScheduleError.StorageFailure ex.Message)
     }
 
+/// Does a trigger fire on its own? A job carrying one stands, running
+/// occurrence after occurrence, until it is cancelled; a `Manual` job runs
+/// only when asked.
+let private recurring (trigger: Trigger) : bool =
+    match trigger with
+    | Manual -> false
+    | CronTrigger _
+    | ZonedCronTrigger _
+    | OnEvent _ -> true
+
+/// The job already holding `key` in the registration's scope: one the store
+/// finds within the key's TTL, or, when the registration recurs, a recurring
+/// job carrying the key that is not `Cancelled`, however long ago it was
+/// created. A recurring job's key outlives its TTL while the job is live, so
+/// a restart a year on recovers the job instead of minting a second one that
+/// runs every occurrence again.
+let private holderOf (store: IJobStore) (registration: JobRegistration) (key: IdempotencyKey) : Async<JobId option> = async {
+    let now = DateTime.UtcNow
+
+    match! store.FindByIdempotencyKey(registration.ScopeId, key.Key, key.TtlSeconds, now) with
+    | Some existing -> return Some existing
+    | None when not (recurring registration.Trigger) -> return None
+    | None ->
+        // Only a key the store has indexed at all can have a holder past its
+        // TTL, so a key seen for the first time costs no listing.
+        match! store.FindByIdempotencyKey(registration.ScopeId, key.Key, Int32.MaxValue, now) with
+        | None -> return None
+        | Some _ ->
+            let! jobs = store.ListJobs registration.ScopeId
+
+            return
+                jobs
+                |> List.tryFind (fun job ->
+                    job.Status <> Cancelled
+                    && recurring job.Trigger
+                    && job.Idempotency |> Option.exists (fun held -> held.Key = key.Key))
+                |> Option.map _.JobId
+}
+
+/// The lease a key's claim is taken for. The claim spans one lookup and one
+/// save, never a run; a holder that dies mid-claim frees the key when it lapses.
+let private claimLease = TimeSpan.FromSeconds 30.0
+
+/// The lock id an idempotency key is claimed under: one per scope and key,
+/// namespaced so it cannot collide with another subsystem's ids in a shared
+/// store.
+let private claimLockId (scopeId: string) (key: string) =
+    $"toolup:job-schedule:%s{scopeId}:%s{JobStore.hashKey key}"
+
 /// Both `Schedule` overloads, once each has settled the registration's scope:
-/// validate, honour idempotency, persist. A live job recovered by its key is
-/// `Coalesced` and keeps the token it was issued; otherwise a fresh id is
-/// minted and `tagsFor` settles the persisted tags for it (the typed overload
-/// seals its scope token for that id).
-let scheduleValidated
+/// validate, honour idempotency, persist. An idempotency key is CLAIMED on
+/// `claim` across the lookup and the save, so two callers presenting one key
+/// at once (two instances booting together, when `claim` is shared between
+/// them) leave one job. A live job recovered by its key is `Coalesced` and
+/// keeps the token it was issued; otherwise a fresh id is minted and `tagsFor`
+/// settles the persisted tags for it (the typed overload seals its scope token
+/// for that id).
+let scheduleClaimed
+    (claim: IDistributedLock)
     (store: IJobStore)
     (isRegistered: string -> bool)
     (announce: JobDefinition -> Async<unit>)
@@ -149,11 +202,28 @@ let scheduleValidated
 
             match registration.Idempotency with
             | Some key ->
-                match! store.FindByIdempotencyKey(registration.ScopeId, key.Key, key.TtlSeconds, DateTime.UtcNow) with
-                | Some existing -> return Ok(Coalesced existing)
-                | None -> return! createNew ()
+                let! lease = DistributedLock.acquireBlocking claim (claimLockId registration.ScopeId key.Key) claimLease
+
+                try
+                    match! holderOf store registration key with
+                    | Some existing -> return Ok(Coalesced existing)
+                    | None -> return! createNew ()
+                finally
+                    // A release that fails costs only the lease's remaining TTL.
+                    DistributedLock.releaseDetached ignore claim lease
             | None -> return! createNew ()
     }
+
+/// `scheduleClaimed` on the process-wide in-process lock, which excludes
+/// concurrent callers within this process and nothing across replicas.
+let scheduleValidated
+    (store: IJobStore)
+    (isRegistered: string -> bool)
+    (announce: JobDefinition -> Async<unit>)
+    (tagsFor: JobId -> Result<Map<string, string>, string>)
+    (registration: JobRegistration)
+    : Async<Result<ScheduleOutcome, ScheduleError>> =
+    scheduleClaimed InProcessDistributedLock.shared store isRegistered announce tagsFor registration
 
 /// A status transition's read-decide-write: nothing for an unknown job or one
 /// already in `status`; otherwise the job in `status`, with `NextRunAt`
