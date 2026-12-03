@@ -2724,6 +2724,202 @@ let sharedLockTests =
         }
     ]
 
+// ─── One idempotency key, one job ────────────────────────────────────
+//
+// `Schedule` claims the key on the scheduler's lock across the lookup and
+// the save, so concurrent callers (or two instances sharing a lock) leave one
+// job; and a recurring job's key outlives its TTL while the job is live, so a
+// restart a year on recovers the job rather than minting a second one.
+
+/// A job store whose idempotency lookup is slow, so concurrent `Schedule`
+/// calls all reach the lookup before any of them saves.
+type private SlowLookupStore(inner: IJobStore) =
+    interface IJobStore with
+        member _.Save d = inner.Save d
+        member _.Get(scope, jobId) = inner.Get(scope, jobId)
+        member _.ListJobs scope = inner.ListJobs scope
+        member _.Update d = inner.Update d
+
+        member _.FindByIdempotencyKey(scope, key, ttl, now) = async {
+            do! Async.Sleep 50
+            return! inner.FindByIdempotencyKey(scope, key, ttl, now)
+        }
+
+        member _.RecordRun run = inner.RecordRun run
+
+        member _.GetRecentRuns(scope, jobId, count) =
+            inner.GetRecentRuns(scope, jobId, count)
+
+        member _.DueJobs(scope, now) = inner.DueJobs(scope, now)
+
+        member _.AwaitingExternalRuns(scope, limit) =
+            inner.AwaitingExternalRuns(scope, limit)
+
+        member _.ListScopesWithJobs() = inner.ListScopesWithJobs()
+
+/// A scheduler over `store`, with `lock` as its lease primitive, and the
+/// `keyed` handler registered.
+let private keyedScheduler (store: IJobStore) (lock: IDistributedLock option) : IJobScheduler =
+    let scheduler =
+        JobScheduler.create
+            ({
+                Store = store
+                EventStore = InMemoryEventStore.InMemoryEventStore() :> IEventStore
+                NotificationChannel = silentChannel
+                Config = ServerConfig.defaults
+                Logger = Logger.silent
+                ActivitySink = (NoOpActivitySink() :> IActivitySink)
+            }
+            : JobScheduler.SchedulerDeps)
+            {
+                JobScheduler.SchedulerOptions.defaults with
+                    DistributedLock = lock
+            }
+        :> IJobScheduler
+
+    scheduler.RegisterHandler(
+        "keyed",
+        { new IJobHandler with
+            member _.Execute(_) = async { return JobResult.Success }
+        }
+    )
+
+    scheduler
+
+let private OneYear = 60 * 60 * 24 * 365
+
+let private keyedRegistration (scope: string) (trigger: Trigger) : JobRegistration = {
+    zonedRegistration scope trigger with
+        Handler = "keyed"
+        Idempotency =
+            Some {
+                Key = "daily-report"
+                TtlSeconds = OneYear
+            }
+}
+
+/// A job carrying `registration`'s key, created two years ago, in `status`.
+let private agedJob (registration: JobRegistration) (status: JobStatus) : JobDefinition = {
+    SchedulerPolicy.definitionFor (Guid.NewGuid()) registration (DateTime.UtcNow.AddYears -2) with
+        Status = status
+}
+
+let private blobStore (dir: TempDir) =
+    JobStore.create
+        (LocalFileStorage.LocalFileStorage(dir.Path) :> IBlobStorage)
+        (InMemoryEventStore.InMemoryEventStore() :> IEventStore)
+
+let private scheduleAll (schedulers: IJobScheduler list) (registration: JobRegistration) =
+    schedulers
+    |> List.map (fun scheduler -> scheduler.Schedule registration)
+    |> Async.Parallel
+    |> Async.RunSynchronously
+
+let private jobId (result: Result<ScheduleOutcome, ScheduleError>) =
+    match result with
+    | Ok outcome -> ScheduleOutcome.jobId outcome
+    | Error e -> failtestf "Schedule refused: %A" e
+
+let private idempotencyClaimTests =
+    testList "InProcessJobScheduler — one idempotency key, one job" [
+        test "concurrent Schedule calls with one key leave one job" {
+            let dir = TempDir.forRun "jobsched-tests"
+            let store = SlowLookupStore(blobStore dir) :> IJobStore
+            let scheduler = keyedScheduler store None
+            let scope = "team-" + Guid.NewGuid().ToString("N").Substring(0, 8)
+            let registration = keyedRegistration scope (CronTrigger "0 7 * * *")
+
+            let results = scheduleAll (List.replicate 8 scheduler) registration
+            let ids = results |> Array.map jobId |> Array.distinct
+            let jobs = store.ListJobs scope |> Async.RunSynchronously
+
+            Expect.equal jobs.Length 1 "eight concurrent calls with one key persist one job"
+            Expect.equal ids [| jobs.Head.JobId |] "every caller is answered with that job"
+        }
+
+        test "two schedulers sharing a lock leave one job" {
+            let dir = TempDir.forRun "jobsched-tests"
+            let store = SlowLookupStore(blobStore dir) :> IJobStore
+            let shared = InProcessDistributedLock.create ()
+            let first = keyedScheduler store (Some shared)
+            let second = keyedScheduler store (Some shared)
+            let scope = "team-" + Guid.NewGuid().ToString("N").Substring(0, 8)
+            let registration = keyedRegistration scope (CronTrigger "0 7 * * *")
+
+            scheduleAll [ first; second; first; second ] registration |> ignore
+            let jobs = store.ListJobs scope |> Async.RunSynchronously
+
+            Expect.equal jobs.Length 1 "two instances booting together persist one job"
+        }
+
+        test "a recurring job past its key's TTL is found, not re-minted" {
+            let dir = TempDir.forRun "jobsched-tests"
+            let store = blobStore dir
+            let scheduler = keyedScheduler store None
+            let scope = "team-" + Guid.NewGuid().ToString("N").Substring(0, 8)
+            let registration = keyedRegistration scope (CronTrigger "0 7 * * *")
+            let live = agedJob registration Active
+            store.Save live |> Async.RunSynchronously |> Result.defaultWith (failtestf "%A")
+
+            let result = scheduler.Schedule registration |> Async.RunSynchronously
+            let jobs = store.ListJobs scope |> Async.RunSynchronously
+
+            Expect.equal result (Ok(Coalesced live.JobId)) "the live job is recovered by its key"
+            Expect.equal jobs.Length 1 "no second cron job beside the live one"
+        }
+
+        test "a disabled recurring job past its key's TTL is found, not re-minted" {
+            let dir = TempDir.forRun "jobsched-tests"
+            let store = blobStore dir
+            let scheduler = keyedScheduler store None
+            let scope = "team-" + Guid.NewGuid().ToString("N").Substring(0, 8)
+
+            let registration =
+                keyedRegistration scope (ZonedCronTrigger("0 7 * * *", "Europe/London"))
+
+            let disabled = agedJob registration Disabled
+
+            store.Save disabled
+            |> Async.RunSynchronously
+            |> Result.defaultWith (failtestf "%A")
+
+            let result = scheduler.Schedule registration |> Async.RunSynchronously
+
+            Expect.equal result (Ok(Coalesced disabled.JobId)) "a disable is not undone by a re-registration"
+        }
+
+        test "a cancelled recurring job past its key's TTL is replaced" {
+            let dir = TempDir.forRun "jobsched-tests"
+            let store = blobStore dir
+            let scheduler = keyedScheduler store None
+            let scope = "team-" + Guid.NewGuid().ToString("N").Substring(0, 8)
+            let registration = keyedRegistration scope (CronTrigger "0 7 * * *")
+            let cancelled = agedJob registration Cancelled
+
+            store.Save cancelled
+            |> Async.RunSynchronously
+            |> Result.defaultWith (failtestf "%A")
+
+            match scheduler.Schedule registration |> Async.RunSynchronously with
+            | Ok(Scheduled fresh) -> Expect.notEqual fresh cancelled.JobId "a fresh job, not the cancelled one"
+            | other -> failtestf "expected a fresh job, got %A" other
+        }
+
+        test "a one-off job's key still lapses at its TTL" {
+            let dir = TempDir.forRun "jobsched-tests"
+            let store = blobStore dir
+            let scheduler = keyedScheduler store None
+            let scope = "team-" + Guid.NewGuid().ToString("N").Substring(0, 8)
+            let registration = keyedRegistration scope Manual
+            let aged = agedJob registration Active
+            store.Save aged |> Async.RunSynchronously |> Result.defaultWith (failtestf "%A")
+
+            match scheduler.Schedule registration |> Async.RunSynchronously with
+            | Ok(Scheduled fresh) -> Expect.notEqual fresh aged.JobId "past its TTL the key admits a new job"
+            | other -> failtestf "expected a fresh job, got %A" other
+        }
+    ]
+
 let tests =
     let factory () =
         let scheduler = buildScheduler (TempDir.forRun "jobsched-tests") :> IJobScheduler
@@ -2771,4 +2967,5 @@ let tests =
         lifecycleTests
         zonedTests
         sharedLockTests
+        idempotencyClaimTests
     ]

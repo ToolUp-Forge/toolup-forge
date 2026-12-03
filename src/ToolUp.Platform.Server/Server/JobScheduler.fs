@@ -859,9 +859,11 @@ type InProcessJobScheduler internal (deps: SchedulerDeps, options: SchedulerOpti
         }
 
     /// Both `Schedule` overloads, once each has settled the registration's
-    /// scope and how its tags are persisted.
+    /// scope and how its tags are persisted. An idempotency key is claimed on
+    /// the same lock the dispatch leases are taken on, so a shared lock makes
+    /// one key one job across replicas.
     let scheduleValidated (tagsFor: JobId -> Result<Map<string, string>, string>) (registration: JobRegistration) =
-        SchedulerPolicy.scheduleValidated store handlers.ContainsKey announce tagsFor registration
+        SchedulerPolicy.scheduleClaimed jobLock store handlers.ContainsKey announce tagsFor registration
 
     // ─── the exactly-once terminal claim ─────────────────────────
     //

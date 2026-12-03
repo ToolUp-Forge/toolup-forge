@@ -69,7 +69,8 @@ type QuartzJobScheduler
         quartzConfig: QuartzConfig,
         config: ServerConfig,
         logger: ILogger,
-        scopeCarrier: ScopeCarrier ref
+        scopeCarrier: ScopeCarrier ref,
+        claim: IDistributedLock
     ) =
 
     let jobStore = store :> IJobStore
@@ -80,10 +81,18 @@ type QuartzJobScheduler
     let mutable stopping = false
 
     /// Both `Schedule` overloads, once each has settled the registration's
-    /// scope and how its tags are persisted. This companion has no event
-    /// store, so a new job is announced to nobody.
+    /// scope and how its tags are persisted. An idempotency key is claimed on
+    /// `claim`, so a lock shared between replicas makes one key one job across
+    /// them. This companion has no event store, so a new job is announced to
+    /// nobody.
     let scheduleValidated (tagsFor: JobId -> Result<Map<string, string>, string>) (registration: JobRegistration) =
-        SchedulerPolicy.scheduleValidated jobStore handlers.IsRegistered (fun _ -> async.Return()) tagsFor registration
+        SchedulerPolicy.scheduleClaimed
+            claim
+            jobStore
+            handlers.IsRegistered
+            (fun _ -> async.Return())
+            tagsFor
+            registration
 
     /// Fire a job now, whatever its trigger says. Re-projects the
     /// definition first when Quartz has no job to fire — which is what a
@@ -308,16 +317,12 @@ module QuartzJobScheduler =
             return! await (builder.BuildScheduler())
         }
 
-    /// Compose the whole companion over a Quartz scheduler this function
-    /// builds: the projecting store over `inner`, and the
-    /// `IJobScheduler` that drives both.
-    ///
-    /// `configure` is the seam for a deployment that needs more of
-    /// Quartz than the defaults — a persistent or clustered ADO store
-    /// (`UsePersistentStore`), listeners, plugins. In Quartz those are
-    /// CONFIGURATION, not a second implementation, which is why this
-    /// companion ships one scheduler type rather than one per store.
-    let createWith
+    /// `createWith`, claiming each idempotency key `Schedule` is handed on
+    /// `distributedLock`. A deployment running replicas over a shared job
+    /// store passes its shared lock (the one `ServerApp.withDistributedLock`
+    /// composes), so two replicas presenting one key at once leave one job.
+    let createWithLock
+        (distributedLock: IDistributedLock)
         (configure: IQuartzBuilder -> unit)
         (inner: IJobStore)
         (notificationChannel: INotificationChannel)
@@ -343,8 +348,31 @@ module QuartzJobScheduler =
 
             let! quartz = buildSchedulerWith context quartzConfig configure
             let store = QuartzJobStore.create inner quartz logger
-            return QuartzJobScheduler(quartz, store, handlers, quartzConfig, config, logger, scopeCarrier)
+
+            return
+                QuartzJobScheduler(quartz, store, handlers, quartzConfig, config, logger, scopeCarrier, distributedLock)
         }
+
+    /// Compose the whole companion over a Quartz scheduler this function
+    /// builds: the projecting store over `inner`, and the
+    /// `IJobScheduler` that drives both. An idempotency key is claimed on the
+    /// process-wide in-process lock, which excludes nothing across replicas;
+    /// `createWithLock` takes a shared one.
+    ///
+    /// `configure` is the seam for a deployment that needs more of
+    /// Quartz than the defaults — a persistent or clustered ADO store
+    /// (`UsePersistentStore`), listeners, plugins. In Quartz those are
+    /// CONFIGURATION, not a second implementation, which is why this
+    /// companion ships one scheduler type rather than one per store.
+    let createWith
+        (configure: IQuartzBuilder -> unit)
+        (inner: IJobStore)
+        (notificationChannel: INotificationChannel)
+        (config: ServerConfig)
+        (quartzConfig: QuartzConfig)
+        (logger: ILogger)
+        : Async<QuartzJobScheduler> =
+        createWithLock InProcessDistributedLock.shared configure inner notificationChannel config quartzConfig logger
 
     /// Compose the companion with Quartz's defaults — the in-memory job
     /// store, the configured thread pool, nothing else. The call a

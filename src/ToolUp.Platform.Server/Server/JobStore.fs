@@ -71,7 +71,9 @@ let private runBlob (run: JobRun) =
 
 let private runsPrefix (scopeId: string) (jobId: JobId) = $"jobs/{scopeId}/runs/{jobId:N}/"
 
-let private hashKey (key: string) =
+/// The SHA-256 of an idempotency key, lowercase hex: the key's segment in the
+/// idempotency index, and in the lock id `Schedule` claims the key under.
+let internal hashKey (key: string) =
     use sha = SHA256.Create()
     let bytes = sha.ComputeHash(Encoding.UTF8.GetBytes key)
     Convert.ToHexString(bytes).ToLowerInvariant()
