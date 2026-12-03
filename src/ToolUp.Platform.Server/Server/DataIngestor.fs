@@ -71,6 +71,55 @@ let private downloadAll<'T> (storage: IBlobStorage) (blobNames: string list) : A
 /// Mirrors the `ResultObjectId.make` pattern.
 let private resultObjectId (sourceId: DataSourceId) (table: string) = $"_dataingestion__{sourceId}__{table}"
 
+/// How many times a payload write claims a version before it gives up. A
+/// refused claim means another writer took the version this one read as
+/// next, so the bound is on writers landing inside one another's round
+/// trip, never on the number of runs.
+let private maxVersionClaims = 8
+
+/// Save `content` as the next version of `objectId` by claiming that
+/// version, so two runs writing the same object each get a version of
+/// their own. Two unconditional saves that read the same head would both
+/// write it, and each run would then name a version the other also wrote.
+/// The first claim states no head: a refusal names the head, which costs
+/// less than reading every version to learn it. Through a store that does
+/// not claim atomically the window stays as wide as
+/// `ConditionalDataObjectStore.saveIfVersion` documents.
+let private saveNextVersion
+    (store: IDataObjectStore)
+    (scopeId: string)
+    (objectId: string)
+    (content: byte[])
+    (dataType: string)
+    (metadata: Map<string, string>)
+    : Async<Result<DataObject, DataObjectError>> =
+    let rec claim expected attempt = async {
+        match!
+            ConditionalDataObjectStore.saveIfVersion
+                store
+                scopeId
+                objectId
+                content
+                dataType
+                "_system"
+                metadata
+                Versioned
+                expected
+        with
+        | Ok saved -> return Ok saved
+        | Error(ConditionalSaveError.SaveFailed e) -> return Error e
+        | Error(ConditionalSaveError.VersionConflict(_, actual)) when attempt < maxVersionClaims ->
+            return! claim actual (attempt + 1)
+        | Error(ConditionalSaveError.VersionConflict(_, actual)) ->
+            return
+                Error(
+                    DataObjectError.StorageFailure
+                        $"the next version of '{objectId}' was taken by another writer {maxVersionClaims} times running (head {actual})"
+                )
+    }
+
+    claim 0 1
+
 /// The longest result object id this ingestor derives: one
 /// path component on a file-backed or hierarchical blob store.
 [<Literal>]
@@ -553,15 +602,7 @@ type DataIngestor
                                         )
 
                                     let! saveResult =
-                                        objectStore.Save(
-                                            scopeId,
-                                            objectId,
-                                            bytes,
-                                            "data-ingestion",
-                                            "_system",
-                                            metadata,
-                                            Versioned
-                                        )
+                                        saveNextVersion objectStore scopeId objectId bytes "data-ingestion" metadata
 
                                     match saveResult with
                                     | Error e ->
