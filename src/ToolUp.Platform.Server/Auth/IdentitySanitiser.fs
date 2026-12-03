@@ -11,8 +11,8 @@ open System
 //   1. `StorageScope.Container` — used as a path segment in
 //      `LocalFileStorage` (`{baseDir}/{container}/{blob}`) and as a
 //      blob/container name in cloud backends (Azure / S3 / GCS).
-//   2. `FileSecretStore.writePathFor` — used to construct
-//      `secrets-{scopeId}.json`.
+//   2. `FileSecretStore` — the scope id names the file it reads and
+//      writes, `secrets-{scopeId}.json`.
 // A request carrying `X-User-Id: ../../etc/passwd` would let those
 // path concatenations resolve outside the intended root. Cloud
 // backends mostly tolerate odd characters but the local backend is
