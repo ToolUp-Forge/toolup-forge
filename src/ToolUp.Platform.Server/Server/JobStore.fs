@@ -15,7 +15,7 @@ open ToolUp.Platform.Infra.SecondaryIndex
 // Container: always `_platform`.
 // Definition blob: `jobs/{scopeId}/definitions/{jobId:N}.json`
 // Run blob:        `jobs/{scopeId}/runs/{jobId:N}/{ts}-{runId:N}.json`
-// Secondary indexes (Phase 9f):
+// Secondary indexes:
 //   `jobs/{scopeId}/_idempotency/{sha256(key)}/{jobId:N}.ref` — payload = (jobId, createdAt) JSON
 //   `jobs/{scopeId}/_next-run/{yyyyMMddHHmm}/{jobId:N}.ref`   — empty payload
 //
@@ -27,7 +27,7 @@ open ToolUp.Platform.Infra.SecondaryIndex
 // cheap `List(container, "jobs/{scopeId}/...")` call and cross-scope
 // leakage is structurally impossible — the store never widens the
 // prefix during a scoped operation. The index prefixes
-// (`_idempotency/`, `_next-run/` in Phase 9f Step 4) live under
+// (`_idempotency/`, `_next-run/`) live under
 // `jobs/{scopeId}/` so the same isolation property holds for them.
 // Cross-scope listing isn't needed (the in-process scheduler ticks
 // per scope).
@@ -50,7 +50,7 @@ let private idempotencyPrefix (scopeId: string) = $"jobs/{scopeId}/_idempotency"
 
 let private nextRunPrefix (scopeId: string) = $"jobs/{scopeId}/_next-run"
 
-/// Phase 319 — index of runs sitting in `JobRunStatus.AwaitingExternal`.
+/// The index of runs sitting in `JobRunStatus.AwaitingExternal`.
 /// One flat bucket (`awaiting`) rather than a time bucket: the awaiting
 /// set is small by nature (it is bounded by concurrently-outstanding
 /// external work, not by history) and the reconciliation query wants the
@@ -81,7 +81,7 @@ let internal hashKey (key: string) =
 // ─── JSON ────────────────────────────────────────────────────────
 //
 // `JobDefinition` and `JobRun` both round-trip to the Fable admin UI
-// (Phase 9b's `JobApi`), so use `FableConverters` (DU-aware shape
+// (`JobApi`), so use `FableConverters` (DU-aware shape
 // compatible with `Fable.SimpleJson` on the client). Same pattern as
 // `WebhookRegistry`, `ConfigStore`, `LineageStore`.
 
@@ -109,7 +109,7 @@ module private Json =
 /// hides it and the converter cannot round-trip.
 type IdempotencyEntry = { JobId: JobId; CreatedAt: DateTime }
 
-/// Phase 319 — payload stored inside an `_awaiting-external` index
+/// The payload stored inside an `_awaiting-external` index
 /// `.ref` blob. Carries exactly the coordinates needed to rebuild the
 /// canonical run blob's name (`jobs/{scope}/runs/{jobId}/{ts}-{runId}`)
 /// so the reconciliation query can resolve the authoritative `JobRun`
@@ -159,12 +159,13 @@ let private downloadAll<'T> (storage: IBlobStorage) (blobNames: string list) : A
 ///
 /// **Concurrency.** Updates are read-modify-write — no atomic
 /// compare-and-swap. The in-process scheduler serialises updates per
-/// `JobId` via a per-job semaphore (set up at the scheduler layer in
-/// `InProcessJobScheduler`), so concurrent ticks for the same job
-/// cannot interleave. Distributed implementations adding ETag-based
-/// CAS drop in without changing the interface (Phase 9c follow-up).
+/// `JobId` with a lease on its `IDistributedLock`, so concurrent ticks
+/// for the same job cannot interleave, and claims an idempotency key on
+/// the same lock across `FindByIdempotencyKey` and `Save`. Distributed
+/// implementations adding ETag-based CAS drop in without changing the
+/// interface.
 ///
-/// **Idempotency-key index (Phase 9f).** `Save` writes a
+/// **Idempotency-key index.** `Save` writes a
 /// `_idempotency/{sha256(key)}/{jobId}.ref` per definition that has
 /// `Idempotency = Some k`. `FindByIdempotencyKey` lists the index
 /// prefix for the keyed segment and filters by TTL — no full scan
@@ -192,7 +193,7 @@ type BlobJobStore(storage: IBlobStorage, eventStore: IEventStore) =
                 | true, g -> Some g
                 | false, _ -> None)
 
-    /// Phase 319 — the awaiting-external index for a scope. Keyed by the
+    /// The awaiting-external index for a scope. Keyed by the
     /// single `AwaitingExternalBucket`; values are `RunId`s.
     let awaitingExternalIndexFor (scopeId: string) : BlobIndex<string, Guid> =
         BlobIndex.create
@@ -206,7 +207,7 @@ type BlobJobStore(storage: IBlobStorage, eventStore: IEventStore) =
                 | true, g -> Some g
                 | false, _ -> None)
 
-    /// Phase 319 — keep the awaiting-external index in step with a run
+    /// Keep the awaiting-external index in step with a run
     /// row's status. Called on every `RecordRun`, so the index tracks
     /// entry into AND exit from the state with no separate sweep.
     ///
@@ -532,7 +533,7 @@ type BlobJobStore(storage: IBlobStorage, eventStore: IEventStore) =
 
             match result with
             | Ok _ ->
-                // Phase 319 — index maintenance AFTER the canonical
+                // Index maintenance AFTER the canonical
                 // write succeeds, matching `saveDefinition`. Indexing
                 // first would publish a run into the reconciliation
                 // batch that no canonical blob backs.
