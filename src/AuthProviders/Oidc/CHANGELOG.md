@@ -11,6 +11,10 @@ patch bump stays non-breaking.
 
 ### Added
 
+- Phase 1263: a refused credential stamps the class of its refusal (`CredentialRefusal`)
+  on the request, from `GetUser` and `ValidateRequest`, so the gate's `AuthorizationDenied`
+  row says why it fell back to anonymous; a missing token stamps nothing, and no token or
+  claim value is recorded. Additive.
 - Phase 1254: `OidcAdmission.layered` reads allowed tenants, required roles, group aliases
   and publication readers from settings an application names, and lays them onto the
   `AuthConfig` claim mapping. It refuses publication readers with no member rule and a

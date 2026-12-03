@@ -1379,6 +1379,37 @@ section eliminates structurally.
 > `src/ToolUp.Platform.Server/Server/AuditReplicatorTypes.fs` ·
 > `docs/platform/events.md`
 
+> **AU-8 — A refused credential is audited with the class of its refusal, and
+> with nothing the credential asserted.**
+> *Enablement:* Always on (wherever the OIDC provider is composed).
+> A credential the OIDC provider refuses falls back to the anonymous principal.
+> The provider stamps the refusal's class on the request: one of a closed
+> vocabulary (`credential_expired`, `credential_signature_invalid`,
+> `credential_malformed`, `credential_unknown_key`,
+> `credential_algorithm_refused`, `credential_wrong_issuer`,
+> `credential_wrong_audience`, `credential_not_yet_valid`,
+> `credential_too_old`, `credential_no_expiry`, `credential_keys_unavailable`,
+> `credential_claim_unusable`, `credential_not_admitted`). A request that
+> presented no credential stamps nothing. When the `/api` gate refuses that
+> anonymous principal, its `AuthorizationDenied` row carries the class as its
+> verdict, in place of the plain denial code; when a gated page answers `401`,
+> as a bare `401` or a sign-in redirect, it writes the same row. Both go through
+> the default `IAuthAuditHook`, whose flood guard keys on route, subject and
+> verdict, so an expired and a forged credential on one route are counted
+> apart and a probe still yields bounded volume. Only a member of the
+> vocabulary is read back from the request, so no token, claim value, key id or
+> unverified subject reaches the row. A failed audit write never changes the
+> response.
+> **Evidence:** `src/ToolUp.Platform.Core/Shared/Audit/AccessAuditPayloads.fs`
+> (`CredentialRefusal`) · `src/AuthProviders/Oidc/OidcAuthProvider.fs`
+> (`refusalClass`, `stampRefusal`) ·
+> `src/ToolUp.Platform.Server/Server/SurfaceEnforcementMiddleware.fs`
+> (`emitAuthDenial`, `recordRefusedCredential`) ·
+> `src/ToolUp.PublicRendering/Server/PublicPageHandler.fs` (the page `401`) ·
+> `src/ToolUp.Platform.Server/Server/AuthAuditHook.fs` (the flood guard) ·
+> `src/ToolUp.Platform.Tests/InProcess/GatedSsrTests.fs`
+> (Phase 1263)
+
 ---
 
 ## 6. Data-subject rights
