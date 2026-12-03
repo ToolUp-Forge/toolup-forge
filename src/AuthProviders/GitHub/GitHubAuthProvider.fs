@@ -42,7 +42,7 @@ open ToolUp.Platform.Compose
 // `fromConfigWith` (tests + advanced callers) injects a client backed by
 // a stub `HttpMessageHandler`, so the /user + membership calls go through
 // the injected client and no real GitHub credentials are needed in CI.
-// Phase 772 — built through the platform client factory (egress policy
+// Built through the platform client factory (egress policy
 // handler in front of the same primary handler); byte-identical under
 // the default permit-all policy. `fromConfigWith` callers are unaffected:
 // an injected client is theirs to build.
@@ -150,17 +150,24 @@ let private userFromGitHub (ghUser: GitHubUser) (resolvedEmail: string option) :
 
 /// Full validation: extract → cache lookup → `GET /user` → optional
 /// email resolution → optional org gate → map → cache. Shared by
-/// `GetUser` (lenient) and `ValidateRequest` (strict). Returns a
-/// caller-facing message on failure (suitable for a 401 body — carries
-/// no token or secret material).
+/// `GetUser` (lenient) and `ValidateRequest` (strict). On failure returns
+/// the refusal's `CredentialRefusal` class (`None` when the request
+/// presented no token, which is not a refusal) and a caller-facing message
+/// (suitable for a 401 body — carries no token or secret material).
 let private validate
     (httpClient: HttpClient)
     (cache: ConcurrentDictionary<string, DateTimeOffset * AuthenticatedUser>)
     (metrics: IMetricsSink)
     (config: GitHubAuthConfig)
     (ctx: HttpContext)
-    : Async<Result<AuthenticatedUser, string>> =
+    : Async<Result<AuthenticatedUser, string option * string>> =
     let incr (counter: string) : unit = metrics.Increment(counter, githubTags)
+
+    // Only GitHub's `401` is a verdict on the token; every other failure
+    // means GitHub gave no usable answer, so the issuer was unavailable.
+    let refuse (counter: string) (reasonClass: string) (message: string) =
+        incr counter
+        Error(Some reasonClass, message)
 
     // Any active membership across the allow-list admits the user. A
     // network error mid-check fails closed (returns the upstream error),
@@ -189,7 +196,7 @@ let private validate
         match extractToken config.TokenLocation ctx with
         | None ->
             incr AuthMetrics.ValidateNoToken
-            return Error "no GitHub token in request"
+            return Error(None, "no GitHub token in request")
         | Some token ->
             let cacheKey = hashToken token
 
@@ -208,17 +215,26 @@ let private validate
             | None ->
                 match! getUser httpClient config.UserAgent config.ApiBaseUrl token with
                 | Error GitHubApiError.Unauthorized ->
-                    incr ValidateInvalidToken
-                    return Error "GitHub rejected the access token"
+                    return
+                        refuse ValidateInvalidToken CredentialRefusal.NotRecognised "GitHub rejected the access token"
                 | Error(GitHubApiError.Forbidden msg) ->
-                    incr ValidateForbidden
-                    return Error(sprintf "GitHub API forbade the request: %s" msg)
+                    return
+                        refuse
+                            ValidateForbidden
+                            CredentialRefusal.IssuerUnavailable
+                            (sprintf "GitHub API forbade the request: %s" msg)
                 | Error(GitHubApiError.NetworkError msg) ->
-                    incr ValidateUpstreamError
-                    return Error(sprintf "could not reach the GitHub API: %s" msg)
+                    return
+                        refuse
+                            ValidateUpstreamError
+                            CredentialRefusal.IssuerUnavailable
+                            (sprintf "could not reach the GitHub API: %s" msg)
                 | Error(MalformedResponse msg) ->
-                    incr AuthMetrics.ValidateMalformed
-                    return Error(sprintf "unexpected GitHub API response: %s" msg)
+                    return
+                        refuse
+                            AuthMetrics.ValidateMalformed
+                            CredentialRefusal.IssuerUnavailable
+                            (sprintf "unexpected GitHub API response: %s" msg)
                 | Ok ghUser ->
                     // Identity is proven. Apply the org gate (if any)
                     // before admitting, then resolve the email.
@@ -230,20 +246,35 @@ let private validate
 
                     match orgResult with
                     | Error GitHubApiError.Unauthorized ->
-                        incr ValidateInvalidToken
-                        return Error "GitHub rejected the access token"
+                        return
+                            refuse
+                                ValidateInvalidToken
+                                CredentialRefusal.NotRecognised
+                                "GitHub rejected the access token"
                     | Error(GitHubApiError.Forbidden msg) ->
-                        incr ValidateForbidden
-                        return Error(sprintf "GitHub API forbade the org-membership check: %s" msg)
+                        return
+                            refuse
+                                ValidateForbidden
+                                CredentialRefusal.IssuerUnavailable
+                                (sprintf "GitHub API forbade the org-membership check: %s" msg)
                     | Error(GitHubApiError.NetworkError msg) ->
-                        incr ValidateUpstreamError
-                        return Error(sprintf "could not verify GitHub org membership: %s" msg)
+                        return
+                            refuse
+                                ValidateUpstreamError
+                                CredentialRefusal.IssuerUnavailable
+                                (sprintf "could not verify GitHub org membership: %s" msg)
                     | Error(MalformedResponse msg) ->
-                        incr AuthMetrics.ValidateMalformed
-                        return Error(sprintf "unexpected GitHub membership response: %s" msg)
+                        return
+                            refuse
+                                AuthMetrics.ValidateMalformed
+                                CredentialRefusal.IssuerUnavailable
+                                (sprintf "unexpected GitHub membership response: %s" msg)
                     | Ok false ->
-                        incr ValidateOrgDenied
-                        return Error "GitHub user is not an active member of an allowed organisation"
+                        return
+                            refuse
+                                ValidateOrgDenied
+                                CredentialRefusal.NotAdmitted
+                                "GitHub user is not an active member of an allowed organisation"
                     | Ok true ->
                         let! resolvedEmail = resolveEmail token ghUser
                         let user = userFromGitHub ghUser resolvedEmail
@@ -255,6 +286,14 @@ let private validate
                         incr AuthMetrics.ValidateSuccess
                         return Ok user
     }
+
+/// Stamp a refused token's class on the request, so the gate that then
+/// refuses the anonymous principal can say why. A request that presented
+/// no token stamps nothing.
+let private stampRefusal (httpCtx: HttpContext) (reasonClass: string option) : unit =
+    match reasonClass with
+    | Some refused when not (isNull httpCtx) -> CredentialRefusal.stamp httpCtx.Items refused
+    | _ -> ()
 
 // ─── No-op logger fallback (mirrors OidcAuthProvider.noOpLogger) ─────
 
@@ -311,14 +350,15 @@ let private buildProvider
             | Ok user ->
                 log.Debug $"GitHub auth ok: user={user.UserId}"
                 return user
-            | Error msg ->
+            | Error(reasonClass, msg) ->
+                stampRefusal httpCtx reasonClass
+
                 // Lenient path: the missing-token case is the expected,
                 // high-volume shape for unauthenticated endpoints and
                 // stays at Debug; genuine validation failures log at Warn.
-                if msg = "no GitHub token in request" then
-                    log.Debug "GitHub auth (lenient): no token in request → anonymous"
-                else
-                    log.Warn $"GitHub auth failed (lenient): {msg}"
+                match reasonClass with
+                | None -> log.Debug "GitHub auth (lenient): no token in request → anonymous"
+                | Some _ -> log.Warn $"GitHub auth failed (lenient): {msg}"
 
                 return AuthenticatedUser.anonymous
         }
@@ -331,7 +371,8 @@ let private buildProvider
             | Ok user ->
                 log.Debug $"GitHub validate ok: user={user.UserId}"
                 return Ok user
-            | Error msg ->
+            | Error(reasonClass, msg) ->
+                stampRefusal httpCtx reasonClass
                 log.Warn $"GitHub validate failed: {msg}"
                 return Error msg
         }

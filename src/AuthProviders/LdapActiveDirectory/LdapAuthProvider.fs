@@ -69,7 +69,15 @@ let private ValidateCacheHit = "toolup.auth.validate.cache_hit_total"
 
 // ─── Credential extraction (HTTP Basic) ──────────────────────────────
 
-let private extractBasicCredentials (ctx: HttpContext) : (string * string) option =
+/// What a request's `Authorization` header holds for this provider.
+type private BasicCredentials =
+    /// No `Basic` credential: not a refusal.
+    | Absent
+    /// A `Basic` credential that does not decode to `username:password`.
+    | Undecodable
+    | Presented of username: string * password: string
+
+let private extractBasicCredentials (ctx: HttpContext) : BasicCredentials =
     match ctx.Request.Headers.TryGetValue "Authorization" with
     | true, values when values.Count > 0 ->
         let value = string values[0]
@@ -80,14 +88,14 @@ let private extractBasicCredentials (ctx: HttpContext) : (string * string) optio
                 let idx = decoded.IndexOf ':'
 
                 if idx < 0 then
-                    None
+                    Undecodable
                 else
-                    Some(decoded.Substring(0, idx), decoded.Substring(idx + 1))
+                    Presented(decoded.Substring(0, idx), decoded.Substring(idx + 1))
             with _ ->
-                None
+                Undecodable
         else
-            None
-    | _ -> None
+            Absent
+    | _ -> Absent
 
 // ─── Identity cache ──────────────────────────────────────────────────
 //
@@ -194,22 +202,38 @@ let private validate
     (metrics: IMetricsSink)
     (log: ILogger)
     (ctx: HttpContext)
-    : Async<Result<AuthenticatedUser, string>> =
+    : Async<Result<AuthenticatedUser, string option * string>> =
     let incr (counter: string) : unit = metrics.Increment(counter, ldapTags)
+
+    // A refusal names its `CredentialRefusal` class. An unknown login
+    // name, a name two entries answer to and a wrong password share one
+    // class, so the trail does not say which login names exist.
+    let refuse (counter: string) (reasonClass: string) (message: string) =
+        incr counter
+        Error(Some reasonClass, message)
 
     async {
         match extractBasicCredentials ctx with
-        | None ->
+        | Absent ->
             incr AuthMetrics.ValidateNoToken
-            return Error "no LDAP credentials in request"
-        | Some(username, password) ->
+            return Error(None, "no LDAP credentials in request")
+        | Undecodable ->
+            return
+                refuse
+                    ValidateInvalidCredentials
+                    CredentialRefusal.Malformed
+                    "the LDAP credentials are not well-formed HTTP Basic"
+        | Presented(username, password) ->
             // Reject an empty username or password before any bind. An
             // empty password would trigger an unauthenticated bind that
             // succeeds anonymously on many directories — a definitive
             // auth bypass, not a directory quirk to tolerate.
             if String.IsNullOrWhiteSpace username || password = "" then
-                incr ValidateInvalidCredentials
-                return Error "LDAP credentials must carry a non-empty username and password"
+                return
+                    refuse
+                        ValidateInvalidCredentials
+                        CredentialRefusal.Malformed
+                        "LDAP credentials must carry a non-empty username and password"
             else
                 let cacheKey = hashCredentials username password
 
@@ -228,8 +252,11 @@ let private validate
                 | None ->
                     match! factory.OpenServiceBound() with
                     | Error msg ->
-                        incr ValidateUpstreamError
-                        return Error(sprintf "could not reach the directory: %s" msg)
+                        return
+                            refuse
+                                ValidateUpstreamError
+                                CredentialRefusal.IssuerUnavailable
+                                (sprintf "could not reach the directory: %s" msg)
                     | Ok connection ->
                         use connection = connection
 
@@ -256,31 +283,45 @@ let private validate
 
                         match searchResult with
                         | Error msg ->
-                            incr ValidateUpstreamError
-                            return Error(sprintf "directory search failed: %s" msg)
+                            return
+                                refuse
+                                    ValidateUpstreamError
+                                    CredentialRefusal.IssuerUnavailable
+                                    (sprintf "directory search failed: %s" msg)
                         | Ok [] ->
-                            incr ValidateUserNotFound
-                            return Error "no directory user matches the presented username"
+                            return
+                                refuse
+                                    ValidateUserNotFound
+                                    CredentialRefusal.NotRecognised
+                                    "no directory user matches the presented username"
                         | Ok(_ :: _ :: _) ->
                             // More than one match — an ambiguous login
                             // attribute. Fail closed rather than guess.
-                            incr ValidateAmbiguous
-                            return Error "the presented username matches more than one directory entry"
+                            return
+                                refuse
+                                    ValidateAmbiguous
+                                    CredentialRefusal.NotRecognised
+                                    "the presented username matches more than one directory entry"
                         | Ok [ userEntry ] ->
                             let userDn = userEntry.Dn
 
                             match! factory.VerifyCredentials(userDn, password) with
                             | Error msg ->
-                                incr ValidateUpstreamError
-                                return Error(sprintf "could not verify credentials: %s" msg)
+                                return
+                                    refuse
+                                        ValidateUpstreamError
+                                        CredentialRefusal.IssuerUnavailable
+                                        (sprintf "could not verify credentials: %s" msg)
                             | Ok false ->
-                                incr ValidateInvalidCredentials
-                                return Error "the directory rejected the presented credentials"
+                                return
+                                    refuse
+                                        ValidateInvalidCredentials
+                                        CredentialRefusal.NotRecognised
+                                        "the directory rejected the presented credentials"
                             | Ok true ->
                                 match deriveUserId config username userEntry with
                                 | Result.Error reason ->
-                                    incr ValidateUpstreamError
-                                    return Error reason
+                                    return refuse ValidateUpstreamError CredentialRefusal.ClaimUnusable reason
                                 | Result.Ok userId ->
                                     let! groups = resolveGroups connection config log userDn userEntry
                                     let roles = GroupRoleMap.resolveRoles groupMap groups
@@ -313,6 +354,14 @@ let private validate
                                     return Ok user
     }
 
+/// Stamp a refused credential's class on the request, so the gate that
+/// then refuses the anonymous principal can say why. A request that
+/// presented no credential stamps nothing.
+let private stampRefusal (httpCtx: HttpContext) (reasonClass: string option) : unit =
+    match reasonClass with
+    | Some refused when not (isNull httpCtx) -> CredentialRefusal.stamp httpCtx.Items refused
+    | _ -> ()
+
 // ─── Construction ────────────────────────────────────────────────────
 
 let private buildProvider
@@ -338,11 +387,12 @@ let private buildProvider
             | Ok user ->
                 log.Debug $"LDAP auth ok: user={user.UserId}"
                 return user
-            | Error msg ->
-                if msg = "no LDAP credentials in request" then
-                    log.Debug "LDAP auth (lenient): no credentials in request → anonymous"
-                else
-                    log.Warn $"LDAP auth failed (lenient): {msg}"
+            | Error(reasonClass, msg) ->
+                stampRefusal httpCtx reasonClass
+
+                match reasonClass with
+                | None -> log.Debug "LDAP auth (lenient): no credentials in request → anonymous"
+                | Some _ -> log.Warn $"LDAP auth failed (lenient): {msg}"
 
                 return AuthenticatedUser.anonymous
         }
@@ -355,7 +405,8 @@ let private buildProvider
             | Ok user ->
                 log.Debug $"LDAP validate ok: user={user.UserId}"
                 return Ok user
-            | Error msg ->
+            | Error(reasonClass, msg) ->
+                stampRefusal httpCtx reasonClass
                 log.Warn $"LDAP validate failed: {msg}"
                 return Error msg
         }
