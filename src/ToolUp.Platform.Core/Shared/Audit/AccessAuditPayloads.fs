@@ -309,6 +309,17 @@ module CredentialRefusal =
     [<Literal>]
     let NotAdmitted = "credential_not_admitted"
 
+    /// An opaque credential, one only its issuer can check, was refused by
+    /// that issuer: it never issued it, has revoked it, or the password does
+    /// not match the one identity the credential names.
+    [<Literal>]
+    let NotRecognised = "credential_not_recognised"
+
+    /// The issuer of an opaque credential could not be asked about it, or
+    /// gave no usable answer, so the credential could not be verified.
+    [<Literal>]
+    let IssuerUnavailable = "credential_issuer_unavailable"
+
     /// Every class, in declaration order.
     let all = [
         Expired
@@ -324,6 +335,8 @@ module CredentialRefusal =
         KeysUnavailable
         ClaimUnusable
         NotAdmitted
+        NotRecognised
+        IssuerUnavailable
     ]
 
     /// The request-items key a refusal is stamped under.

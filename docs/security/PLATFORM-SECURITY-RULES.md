@@ -1381,16 +1381,26 @@ section eliminates structurally.
 
 > **AU-8 — A refused credential is audited with the class of its refusal, and
 > with nothing the credential asserted.**
-> *Enablement:* Always on (wherever the OIDC provider is composed).
-> A credential the OIDC provider refuses falls back to the anonymous principal.
-> The provider stamps the refusal's class on the request: one of a closed
-> vocabulary (`credential_expired`, `credential_signature_invalid`,
+> *Enablement:* Always on (wherever the OIDC, GitHub, LDAP or static-JWT
+> provider is composed).
+> A credential any of the four bearer providers refuses falls back to the
+> anonymous principal. The provider stamps the refusal's class on the request,
+> on its lenient and its strict path alike: one of a closed vocabulary
+> (`credential_expired`, `credential_signature_invalid`,
 > `credential_malformed`, `credential_unknown_key`,
 > `credential_algorithm_refused`, `credential_wrong_issuer`,
 > `credential_wrong_audience`, `credential_not_yet_valid`,
 > `credential_too_old`, `credential_no_expiry`, `credential_keys_unavailable`,
-> `credential_claim_unusable`, `credential_not_admitted`). A request that
-> presented no credential stamps nothing. When the `/api` gate refuses that
+> `credential_claim_unusable`, `credential_not_admitted`,
+> `credential_not_recognised`, `credential_issuer_unavailable`). The last two
+> belong to an opaque credential only its issuer can check: GitHub refusing an
+> access token, or the directory refusing a password, an unknown login name or
+> one two entries answer to, is `credential_not_recognised`, one class for all
+> of them, so the trail does not say which login names exist; an issuer that
+> cannot be reached, or gives no usable answer, is
+> `credential_issuer_unavailable`. An LDAP `Basic` header that does not decode,
+> or carries an empty name or password, is `credential_malformed`. A request
+> that presented no credential stamps nothing. When the `/api` gate refuses that
 > anonymous principal, its `AuthorizationDenied` row carries the class as its
 > verdict, in place of the plain denial code; when a gated page answers `401`,
 > as a bare `401` or a sign-in redirect, it writes the same row. Both go through
@@ -1403,12 +1413,19 @@ section eliminates structurally.
 > **Evidence:** `src/ToolUp.Platform.Core/Shared/Audit/AccessAuditPayloads.fs`
 > (`CredentialRefusal`) · `src/AuthProviders/Oidc/OidcAuthProvider.fs`
 > (`refusalClass`, `stampRefusal`) ·
+> `src/AuthProviders/GitHub/GitHubAuthProvider.fs` (`validate`) ·
+> `src/AuthProviders/LdapActiveDirectory/LdapAuthProvider.fs` (`validate`) ·
+> `src/ToolUp.Platform.Server/Auth/StaticJwtAuthProvider.fs`
+> (`validateToken`) ·
 > `src/ToolUp.Platform.Server/Server/SurfaceEnforcementMiddleware.fs`
 > (`emitAuthDenial`, `recordRefusedCredential`) ·
 > `src/ToolUp.PublicRendering/Server/PublicPageHandler.fs` (the page `401`) ·
 > `src/ToolUp.Platform.Server/Server/AuthAuditHook.fs` (the flood guard) ·
-> `src/ToolUp.Platform.Tests/InProcess/GatedSsrTests.fs`
-> (Phase 1263)
+> `src/ToolUp.Platform.Tests/InProcess/GatedSsrTests.fs` ·
+> `src/ToolUp.Platform.Tests/InProcess/GitHubAuthProviderTests.fs`,
+> `LdapAuthProviderTests.fs` and `AuthProviderTests.fs` (`RefusalAudit`, a
+> row per class per provider)
+> (Phase 1263, Phase 1465)
 
 ---
 
