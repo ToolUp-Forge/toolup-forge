@@ -112,6 +112,44 @@ let private testConfig (handler: StubGitHub) allowedOrgs cacheTtl =
 
     GitHubAuthProvider.fromConfigWith httpClient None config
 
+let private refusalTests =
+    let token = "gho_refused-credential-value"
+
+    let refused (name: string) (expected: string option) (handler: StubGitHub) (allowedOrgs: string list) =
+        testCaseAsync name
+        <| async {
+            let prepare (ctx: HttpContext) =
+                if expected.IsSome then
+                    ctx.Request.Headers["Authorization"] <- StringValues("Bearer " + token)
+
+            let! rows = AuthProviderTests.RefusalAudit.rowsFor (testConfig handler allowedOrgs 0) prepare
+            AuthProviderTests.RefusalAudit.expectRows expected [ token; "octocat"; "583231" ] rows
+        }
+
+    testList "a refused credential is audited with its class" [
+        refused "a request with no credential writes no row" None (new StubGitHub()) []
+        refused
+            "a token GitHub rejects is not recognised"
+            (Some CredentialRefusal.NotRecognised)
+            (new StubGitHub(userStatus = HttpStatusCode.Unauthorized, userJson = """{"message":"Bad credentials"}"""))
+            []
+        refused
+            "a forbidden or rate-limited identity call leaves the issuer unavailable"
+            (Some CredentialRefusal.IssuerUnavailable)
+            (new StubGitHub(userStatus = HttpStatusCode.Forbidden, userJson = """{"message":"rate limited"}"""))
+            []
+        refused
+            "an identity answer that cannot be read leaves the issuer unavailable"
+            (Some CredentialRefusal.IssuerUnavailable)
+            (new StubGitHub(userJson = "not json"))
+            []
+        refused
+            "a user outside every allowed organisation is not admitted"
+            (Some CredentialRefusal.NotAdmitted)
+            (new StubGitHub(membershipActive = false))
+            [ "acme" ]
+    ]
+
 let tests =
     testList "GitHubAuthProvider" [
         test "valid token resolves the GitHub identity" {
@@ -279,4 +317,6 @@ let tests =
             | Error _ -> ()
             | Ok _ -> failtest "expected Error when the client secret is missing"
         }
+
+        refusalTests
     ]

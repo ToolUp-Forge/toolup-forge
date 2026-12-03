@@ -283,6 +283,88 @@ let private providerTests =
         }
     ]
 
+// ─── A refused credential is audited with its class ──────────────────
+
+let private refusalTests =
+    let password = "pw-never-in-the-trail"
+
+    let basicHeader (value: string) (ctx: HttpContext) =
+        ctx.Request.Headers["Authorization"] <- StringValues("Basic " + value)
+
+    let basic (username: string) (pw: string) =
+        basicHeader (Convert.ToBase64String(Encoding.UTF8.GetBytes(username + ":" + pw)))
+
+    let refused (name: string) (expected: string option) (factory: FakeFactory) (prepare: HttpContext -> unit) =
+        testCaseAsync name
+        <| async {
+            let ldap = LdapAuthProvider.fromParts factory testConfig groupMap None
+            let! rows = AuthProviderTests.RefusalAudit.rowsFor ldap prepare
+
+            AuthProviderTests.RefusalAudit.expectRows
+                expected
+                [ password; "s3cret"; "alice"; "mallory"; "../etc"; "CN=" ]
+                rows
+        }
+
+    /// A second directory entry answering to Alice's login name.
+    let aliceTwin = {
+        alice with
+            Entry = {
+                aliceEntry with
+                    Dn = "CN=Alice Twin,OU=Users,DC=example,DC=test"
+            }
+    }
+
+    /// An entry from which no safe user id can be derived.
+    let unsafeUser = {
+        Username = "../etc"
+        Password = password
+        Entry = {
+            Dn = "CN=Unsafe,OU=Users,DC=example,DC=test"
+            Attributes = Map.ofList [ "objectGUID", [ "../etc" ] ]
+        }
+        NestedGroups = []
+    }
+
+    testList "LdapAuthProvider — a refused credential is audited with its class" [
+        refused "a request with no credential writes no row" None (FakeFactory [ alice ]) ignore
+        refused
+            "a Basic header that does not decode is malformed"
+            (Some CredentialRefusal.Malformed)
+            (FakeFactory [ alice ])
+            (basicHeader "%%not-base64%%")
+        refused
+            "an empty password is malformed"
+            (Some CredentialRefusal.Malformed)
+            (FakeFactory [ alice ])
+            (basic "alice" "")
+        refused
+            "a wrong password is not recognised"
+            (Some CredentialRefusal.NotRecognised)
+            (FakeFactory [ alice ])
+            (basic "alice" password)
+        refused
+            "an unknown user is not recognised, exactly as a wrong password is"
+            (Some CredentialRefusal.NotRecognised)
+            (FakeFactory [ alice ])
+            (basic "mallory" password)
+        refused
+            "a login name two entries answer to is not recognised"
+            (Some CredentialRefusal.NotRecognised)
+            (FakeFactory [ alice; aliceTwin ])
+            (basic "alice" "s3cret")
+        refused
+            "a directory that cannot be reached leaves the issuer unavailable"
+            (Some CredentialRefusal.IssuerUnavailable)
+            (FakeFactory([ alice ], openResult = Error "connection refused"))
+            (basic "alice" "s3cret")
+        refused
+            "an entry with no safe user id leaves a claim unusable"
+            (Some CredentialRefusal.ClaimUnusable)
+            (FakeFactory [ unsafeUser ])
+            (basic unsafeUser.Username password)
+    ]
+
 // ─── IAuthProviderContract conformance ───────────────────────────────
 
 let private contractTests =
@@ -401,6 +483,7 @@ let tests =
         groupMapperTests
         escapingTests
         providerTests
+        refusalTests
         contractTests
         healthCheckTests
         validatorTests

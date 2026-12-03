@@ -9,6 +9,7 @@ open System.Text.Json
 open System.Threading
 open System.Threading.Tasks
 open Microsoft.AspNetCore.Http
+open Microsoft.Extensions.DependencyInjection
 open Microsoft.Extensions.Primitives
 open Expecto
 open ToolUp.Platform
@@ -40,13 +41,62 @@ let private withHeader (name: string) (value: string) (ctx: HttpContext) =
     ctx.Request.Headers[name] <- StringValues value
     ctx
 
-// Phase 11.C.5 Tier 3 — wrap an `HttpContext` for the IAuthProvider
-// boundary. `bearerCtx` applies this at construction time so most
+// Wrap an `HttpContext` for the IAuthProvider boundary. `bearerCtx` applies this at construction time so most
 // callsites pass `bearerCtx token` directly to `provider.GetUser` /
 // `provider.ValidateRequest`. Callers building a custom context via
 // `mkContext () |> withHeader …` pipe through `toReq` at the end.
 let private toReq (ctx: HttpContext) =
     ToolUp.Platform.Scope.RequestContextBuilder.ofHttpContext ctx
+
+/// What a refused credential leaves in the audit trail, read through the
+/// page gate's own writer (`SurfaceEnforcement.recordRefusedCredential`) with
+/// a hook that keeps each denial it is handed. Shared by the bearer
+/// providers' tests.
+module RefusalAudit =
+    type private RecordingHook() =
+        let rows = Collections.Concurrent.ConcurrentQueue<AuthDenial>()
+        member _.Rows = List.ofSeq rows
+
+        interface IAuthAuditHook with
+            member _.RecordDenial denial =
+                rows.Enqueue denial
+                async.Return()
+
+    /// Present the request `prepare` shapes to `provider` on the lenient path
+    /// and then on the strict one, and return the denials the page gate
+    /// writes after each.
+    let rowsFor (provider: IAuthProvider) (prepare: HttpContext -> unit) : Async<AuthDenial list> = async {
+        let hook = RecordingHook()
+
+        let services =
+            ServiceCollection().AddSingleton<IAuthAuditHook>(hook).BuildServiceProvider()
+
+        let fresh () =
+            let ctx = DefaultHttpContext(RequestServices = services) :> HttpContext
+            prepare ctx
+            ctx
+
+        let lenient = fresh ()
+        let! _ = provider.GetUser(toReq lenient)
+        SurfaceEnforcement.recordRefusedCredential lenient
+        let strict = fresh ()
+        let! _ = provider.ValidateRequest(toReq strict)
+        SurfaceEnforcement.recordRefusedCredential strict
+        return hook.Rows
+    }
+
+    /// Both paths wrote one row whose verdict is `expected`, or, with `None`,
+    /// neither wrote any; and no row carries any of `secrets`.
+    let expectRows (expected: string option) (secrets: string list) (rows: AuthDenial list) : unit =
+        match expected with
+        | None -> Expect.isEmpty rows "a request with no credential writes no row"
+        | Some reasonClass ->
+            Expect.equal (rows |> List.map _.Verdict) [ reasonClass; reasonClass ] $"one {reasonClass} row per path"
+
+        let written = rows |> List.map (sprintf "%A") |> String.concat "\n"
+
+        for secret in secrets do
+            Expect.isFalse (written.Contains secret) "no credential or claim content reaches the row"
 
 // ─── HS256 JWT minter (tests only) ──────────────────────────────────
 
@@ -343,6 +393,87 @@ let private staticJwtTests =
             | Ok _ -> failtest "Expected Error for path-traversal sub claim"
             | Error _ -> ()
         }
+    ]
+
+let private staticJwtRefusalTests =
+    let provider (config: StaticJwtAuthProvider.StaticJwtConfig) =
+        StaticJwtAuthProvider.StaticJwtAuthProvider(config) :> IAuthProvider
+
+    let config: StaticJwtAuthProvider.StaticJwtConfig = {
+        Secret = testSecret
+        Issuer = Some "https://issuer.example.com"
+        Audience = Some "my-app"
+    }
+
+    /// A token the configured issuer and audience would accept; a claim in
+    /// `claims` replaces the default of the same name.
+    let mint (claims: (string * obj) list) =
+        JwtMinter.mint testSecret ([ "iss", box "https://issuer.example.com"; "aud", box "my-app" ] @ claims)
+
+    /// `token` re-headed to name an algorithm the provider does not accept.
+    let reheaded (token: string) =
+        let header =
+            Convert
+                .ToBase64String(Encoding.UTF8.GetBytes """{"alg":"HS512","typ":"JWT"}""")
+                .Replace('+', '-')
+                .Replace('/', '_')
+                .TrimEnd('=')
+
+        header + token.Substring(token.IndexOf '.')
+
+    let refused (reasonClass: string) (token: string) (secrets: string list) =
+        testCaseAsync reasonClass
+        <| async {
+            let! rows =
+                RefusalAudit.rowsFor (provider config) (fun ctx ->
+                    withHeader "Authorization" ("Bearer " + token) ctx |> ignore)
+
+            let tokenParts =
+                token.Split '.' |> Array.filter (fun p -> p.Length > 8) |> List.ofArray
+
+            RefusalAudit.expectRows (Some reasonClass) (tokenParts @ secrets) rows
+        }
+
+    testList "StaticJwtAuthProvider — a refused credential is audited with its class" [
+        testCaseAsync "a request with no credential writes no row"
+        <| async {
+            let! rows = RefusalAudit.rowsFor (provider config) ignore
+            RefusalAudit.expectRows None [] rows
+        }
+
+        refused CredentialRefusal.Malformed "not-even-a-jwt" []
+        refused CredentialRefusal.AlgorithmRefused (reheaded (mint [ "sub", box "mallory"; "exp", futureExp () ])) [
+            "mallory"
+        ]
+        refused
+            CredentialRefusal.SignatureInvalid
+            (JwtMinter.mint "wrong-secret-used-to-sign-this-token" [ "sub", box "attacker"; "exp", futureExp () ])
+            [ "attacker" ]
+        refused CredentialRefusal.Expired (mint [ "sub", box "mallory"; "exp", pastExp () ]) [ "mallory" ]
+        refused CredentialRefusal.NoExpiry (mint [ "sub", box "mallory" ]) [ "mallory" ]
+        refused
+            CredentialRefusal.NotYetValid
+            (mint [
+                "sub", box "mallory"
+                "exp", futureExp ()
+                "nbf", box (DateTimeOffset.UtcNow.AddHours(1.0).ToUnixTimeSeconds())
+            ])
+            [ "mallory" ]
+        refused
+            CredentialRefusal.WrongIssuer
+            (mint [
+                "sub", box "mallory"
+                "iss", box "https://rogue.example.com"
+                "exp", futureExp ()
+            ])
+            [ "mallory"; "rogue.example.com" ]
+        refused
+            CredentialRefusal.WrongAudience
+            (mint [ "sub", box "mallory"; "aud", box "rogue-aud"; "exp", futureExp () ])
+            [ "mallory"; "rogue-aud" ]
+        refused CredentialRefusal.ClaimUnusable (mint [ "sub", box "../etc/passwd"; "exp", futureExp () ]) [
+            "etc/passwd"
+        ]
     ]
 
 // ─── OidcAuthProvider ───────────────────────────────────────────────
@@ -2333,6 +2464,7 @@ let tests =
     testList "AuthProviders" [
         headerAuthTests
         staticJwtTests
+        staticJwtRefusalTests
         oidcTests
         oidcConstructionTests
         fromEnvTests

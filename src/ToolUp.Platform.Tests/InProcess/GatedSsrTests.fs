@@ -3261,8 +3261,10 @@ let private refusedCredentialTests =
 
             Expect.equal
                 (cases |> List.choose snd |> List.sort)
-                (List.sort CredentialRefusal.all)
-                "the mapping reaches every class"
+                (CredentialRefusal.all
+                 |> List.except [ CredentialRefusal.NotRecognised; CredentialRefusal.IssuerUnavailable ]
+                 |> List.sort)
+                "the mapping reaches every class but the two only an opaque credential's issuer can answer"
 
         testCaseAsync "each refused class is told apart on the API path and the page path, with no credential material"
         <| async {

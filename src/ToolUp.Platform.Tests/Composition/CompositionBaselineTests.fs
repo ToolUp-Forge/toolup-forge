@@ -16,30 +16,34 @@ open ToolUp.Platform.Audit
 open ToolUp.Platform.Compose
 open ToolUp.Platform.Testing
 
-// ─── Phase 287 — composition golden-file CI gate ──────────────────────
+// ─── The composition golden-file CI gate ──────────────────────────────
 //
-// Mirrors the Phase 175 public-API baseline guard for the *composed
-// surface*: build a reference composition's Phase 280 `CompositionManifest`,
-// serialise it to a checked-in `composition-baselines/composition-baseline.json`
-// golden file, and fail CI when a PR silently drops a module / companion,
-// swaps an impl, or changes a datatype — until the change is acknowledged by
-// regenerating the baseline. The failure is rendered through the Phase 286
-// `CompositionDiff` so the operator sees exactly what moved, not just "the
-// JSON differs".
+// Mirrors the public-API baseline guard for the *composed surface*: build a
+// reference composition's `CompositionManifest`, serialise it to a checked-in
+// `composition-baselines/composition-baseline.json` golden file, and fail CI
+// when a PR silently drops a module / companion, swaps an impl, or changes a
+// datatype — until the change is acknowledged by regenerating the baseline.
 //
 // ── Additive-vs-acknowledged policy (the human checkpoint) ──
-// The gate compares the live reference manifest against the committed
-// baseline via `CompositionDiff.diff`. A non-empty delta — a module /
-// companion / datatype / tool added, removed, or changed, or a config knob
-// value moved — fails the gate and prints the readable delta. Accepting the
+// The gate holds the committed baseline to exactly what the renderer writes
+// today. A structural change — a module / companion / datatype / tool added,
+// removed, or changed, or a config knob value moved — fails with the readable
+// `CompositionDiff` delta; any other difference (a schema step, a recorded
+// field the diff does not cover) fails as a stale baseline. Accepting the
 // change is a deliberate, reviewed edit of the golden file in the SAME PR
-// (regenerate with the env flag below), so the composition change is visible
+// (regenerate with the switch below), so the composition change is visible
 // in review.
 //
+// ── Machine independence ──
+// The reference composition states no configuration of its own, so its
+// seal-relevant config keys render from their typed defaults, never from the
+// process environment, an installed manifest or a selected profile: the
+// approval writes the same file on every machine.
+//
 // ── Regeneration path ──
-//   $env:TOOLUP_APPROVE_COMPOSITION = "1"
-//   dotnet run --project src/ToolUp.Platform.Tests/ToolUp.Platform.Tests.fsproj
-//   $env:TOOLUP_APPROVE_COMPOSITION = $null
+//   $env:TOOLUP_APPROVE = "composition"
+//   dotnet run --project src/ToolUp.Platform.Tests/ToolUp.Platform.Tests.fsproj -- --filter-test-list CompositionBaseline
+//   Remove-Item Env:TOOLUP_APPROVE
 //
 // This is test-tier + repo-baseline only — zero shipped code, a consumer
 // deployment is byte-for-byte unchanged (GP 11 / GP 13). Wired into
@@ -54,7 +58,7 @@ let private jsonOptions =
     o
 
 /// Repo root (toolup-forge) derived from the running test assembly, the same
-/// way the Phase 175 guard derives it: bin/<Config>/net10.0/…Tests.dll → up 5.
+/// way the public-API guard derives it: bin/<Config>/net10.0/…Tests.dll → up 5.
 let private repoRoot () =
     let assemblyDir = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location)
     Path.GetFullPath(Path.Combine(assemblyDir, "..", "..", "..", "..", ".."))
@@ -64,7 +68,7 @@ let private repoRoot () =
 let private baselinePath () =
     Path.Combine(repoRoot (), "composition-baselines", "composition-baseline.json")
 
-/// Phase 431 — the event-topology half of the same gate, in its own
+/// The event-topology half of the same gate, in its own
 /// golden file beside the manifest one. A separate file rather than a
 /// field grown onto `CompositionManifest`: growing a shipped F# record
 /// breaks its constructor (the reason recorded on `SlotRequirementSet`
@@ -75,7 +79,7 @@ let private baselinePath () =
 let private topologyBaselinePath () =
     Path.Combine(repoRoot (), "composition-baselines", "event-topology-baseline.json")
 
-/// Phase 433 — the data-footprint half of the same gate, in its own golden
+/// The data-footprint half of the same gate, in its own golden
 /// file beside the other two, for the same reason: a sidecar keyed by
 /// `ComponentId` rather than a field grown onto a shipped record. This is
 /// the baseline that makes "a component started persisting personal data" a
@@ -84,7 +88,7 @@ let private topologyBaselinePath () =
 let private footprintBaselinePath () =
     Path.Combine(repoRoot (), "composition-baselines", "data-footprint-baseline.json")
 
-/// Phase 438 — the authorization-surface half of the same gate, in its own
+/// The authorization-surface half of the same gate, in its own
 /// golden file beside the other three, for the same sidecar reason. This is
 /// the baseline that makes "an endpoint became reachable without
 /// authentication" or "a requirement was weakened" a CI failure rather than
@@ -93,9 +97,9 @@ let private footprintBaselinePath () =
 let private authorizationBaselinePath () =
     Path.Combine(repoRoot (), "composition-baselines", "authorization-surface-baseline.json")
 
-// Phase 688 deliberately adds NO sixth baseline here. Its
+// There is deliberately NO seam-authority baseline here. Its
 // `SeamAuthoritySurface` is derived from a composed `SeamGrantSignature`,
-// which — exactly like Phase 434's `ScaleDeclarations` — is
+// which — exactly like `ScaleDeclarations` — is
 // composition-call-site data with no `ServerApp` field to read it from,
 // so the reference composition declares no grants and never can until a
 // later phase gives it somewhere to declare them. A golden file over an
@@ -105,7 +109,7 @@ let private authorizationBaselinePath () =
 // `InProcess/SeamAuthorityTests.fs`, and the consumer-side golden file
 // is the five lines in `docs/migrations/688-seam-authority-grants.md`.
 
-/// Phase 597 — the rule-manifest half of the same gate. Unlike the other
+/// The rule-manifest half of the same gate. Unlike the other
 /// four this one is not derived from the reference *composition* at all:
 /// it pins the **prover**, not the proven. A rule added, removed,
 /// tightened (a minor bump), or reworded (a patch bump) changes what
@@ -173,10 +177,10 @@ type private StubJobHandler() =
 /// regenerates both baselines.
 ///
 /// The job declaration and the tool's `EmitsActions` are read by the
-/// Phase 431 topology gate and by nothing in the Phase 280 manifest — the
+/// topology gate and by nothing in the manifest — the
 /// manifest enumerates modules / companions / datatypes / tools, so the
-/// composition baseline is unaffected by them. The Phase 66 route
-/// declarations are the same story for the Phase 438 authorization gate:
+/// composition baseline is unaffected by them. The route
+/// declarations are the same story for the authorization gate:
 /// a route prefix under the strict default and one deliberately public
 /// endpoint, so the baseline carries at least one entry of each
 /// classification — including the anonymous-reachable headline class.
@@ -214,13 +218,34 @@ let private referenceApp () : ServerApp =
     |> ServerApp.addModules (referenceModules ())
     |> ServerApp.withAuditSink (InMemoryAuditSink "primary-archive")
 
+/// The reference composition's own configuration: it states none, so every
+/// key resolves as unset and seals as its typed default.
+let private referenceConfiguration (_: string) : string option = None
+
+/// The reference manifest with its sealed config keys rendered from
+/// `referenceConfiguration`. `ServerApp.compositionManifest` reads the keys
+/// through the ambient resolution seam, so the key SET is kept from it and
+/// only each key's value is re-rendered: a key joining or leaving the seal
+/// still moves the baseline, a machine's environment never does.
 let private referenceManifest () : CompositionManifest =
-    ServerApp.compositionManifest (referenceApp ())
+    let manifest = ServerApp.compositionManifest (referenceApp ())
+
+    let fixedKeys =
+        CompositionManifest.sealedConfigKeys manifest
+        |> List.map (fun recorded ->
+            ConfigKeys.keys
+            |> List.tryFind (fun key -> key.EnvVar = recorded.Name)
+            |> Option.bind (fun key -> ConfigKeys.ConfigKeySeal.render key (referenceConfiguration key.EnvVar))
+            |> Option.map (CompositionManifest.knob recorded.Name)
+            |> Option.defaultWith (fun () ->
+                failwithf "sealed config key %s is not a registered seal-relevant key" recorded.Name))
+
+    manifest |> CompositionManifest.withConfigKeys fixedKeys
 
 let private serialise (m: CompositionManifest) : string =
     JsonSerializer.Serialize(m, jsonOptions).Replace("\r\n", "\n")
 
-/// Phase 431 — the reference composition's derived event topology. Same
+/// The reference composition's derived event topology. Same
 /// modules, second lens.
 let private referenceTopology () : EventTopology =
     EventTopology.ofModules (referenceModules ())
@@ -231,7 +256,7 @@ let private referenceTopology () : EventTopology =
 let private serialiseTopology (topology: EventTopology) : string =
     JsonSerializer.Serialize(EventTopology.toWire topology, jsonOptions).Replace("\r\n", "\n")
 
-/// Phase 433 — the reference composition's derived data footprint. Same
+/// The reference composition's derived data footprint. Same
 /// modules + audit sink, third lens: what each component leaves at rest and
 /// behind which store seam.
 let private referenceFootprint () : FootprintSignature =
@@ -243,7 +268,7 @@ let private referenceFootprint () : FootprintSignature =
 let private serialiseFootprint (signature: FootprintSignature) : string =
     JsonSerializer.Serialize(DataFootprint.toWire signature, jsonOptions).Replace("\r\n", "\n")
 
-/// Phase 438 — the reference composition's derived authorization surface.
+/// The reference composition's derived authorization surface.
 /// Same modules, fourth lens: what each component exposes, and what each
 /// exposed entry requires.
 let private referenceAuthorizationSurface () : AuthorizationSurface =
@@ -255,7 +280,7 @@ let private referenceAuthorizationSurface () : AuthorizationSurface =
 let private serialiseAuthorizationSurface (surface: AuthorizationSurface) : string =
     JsonSerializer.Serialize(AuthorizationSurface.toWire surface, jsonOptions).Replace("\r\n", "\n")
 
-/// Phase 597 — the shipped rule manifest with versions, as its published
+/// The shipped rule manifest with versions, as its published
 /// wire document. Composition-independent: this is the prover, so the
 /// reference app does not enter into it.
 let private ruleManifestDocument () : RuleManifestWireDocument =
@@ -330,9 +355,49 @@ let private renderRuleManifestDelta (baseline: RuleManifestWireDocument) (curren
 
 // ── The gate ──
 
+/// Why the committed composition baseline is not what the renderer writes,
+/// or `None` when it is. The committed text must equal the render: a
+/// structural difference is reported through `CompositionDiff`, and any
+/// other difference (a schema step, or a recorded field the diff does not
+/// cover) as a stale baseline naming its first differing line.
+let private baselineVerdict (committed: string) (rendered: string) : string option =
+    let committed = committed.Replace("\r\n", "\n")
+
+    if committed = rendered then
+        None
+    else
+        let delta =
+            CompositionDiff.diff
+                (JsonSerializer.Deserialize<CompositionManifest>(committed, jsonOptions))
+                (JsonSerializer.Deserialize<CompositionManifest>(rendered, jsonOptions))
+
+        if not (CompositionDiff.isEmpty delta) then
+            Some(
+                sprintf
+                    "Composition drift vs the committed baseline:\n%s\n\nIf this change is intentional, regenerate the baseline (TOOLUP_APPROVE=composition) and commit the composition-baseline.json edit in the same PR so the change is reviewed."
+                    (CompositionDiff.render delta)
+            )
+        else
+            let before = committed.Split '\n'
+            let after = rendered.Split '\n'
+
+            let at (lines: string array) i =
+                if i < lines.Length then lines[i] else "(end of file)"
+
+            let line =
+                Seq.initInfinite id
+                |> Seq.find (fun i -> i >= before.Length && i >= after.Length || at before i <> at after i)
+
+            Some(
+                sprintf
+                    "The committed composition baseline is not what the renderer writes (first difference at line %d: committed `%s`, rendered `%s`). The structural diff is empty, so a schema step or a recorded field it does not cover moved. Regenerate the baseline (TOOLUP_APPROVE=composition) and commit the composition-baseline.json edit in the same PR."
+                    (line + 1)
+                    ((at before line).Trim())
+                    ((at after line).Trim())
+            )
+
 let private gate = test "reference composition matches the committed baseline" {
-    let manifest = referenceManifest ()
-    let rendered = serialise manifest
+    let rendered = serialise (referenceManifest ())
     let path = baselinePath ()
 
     if approveModeOn () then
@@ -343,18 +408,12 @@ let private gate = test "reference composition matches the committed baseline" {
             "no committed composition baseline at %s. Generate it with TOOLUP_APPROVE=composition and commit composition-baselines/composition-baseline.json in the same PR."
             path
     else
-        let baseline =
-            JsonSerializer.Deserialize<CompositionManifest>(File.ReadAllText path, jsonOptions)
-
-        let delta = CompositionDiff.diff baseline manifest
-
-        if not (CompositionDiff.isEmpty delta) then
-            failtestf
-                "Composition drift vs the committed baseline:\n%s\n\nIf this change is intentional, regenerate the baseline (TOOLUP_APPROVE=composition) and commit the composition-baseline.json edit in the same PR so the change is reviewed."
-                (CompositionDiff.render delta)
+        match baselineVerdict (File.ReadAllText path) rendered with
+        | Some failure -> failtest failure
+        | None -> ()
 }
 
-/// Phase 431 — the same gate over the derived event topology: a new edge,
+/// The same gate over the derived event topology: a new edge,
 /// a removed subscriber, or a dropped emitter fails CI until the change is
 /// acknowledged by regenerating the golden file in the same PR. The
 /// failure is rendered through `EventTopology.renderDelta`, so an operator
@@ -384,7 +443,7 @@ let private topologyGate = test "reference event topology matches the committed 
                 (EventTopology.renderDelta delta)
 }
 
-/// Phase 433 — the same gate over the derived data footprint: a component
+/// The same gate over the derived data footprint: a component
 /// that starts persisting a class, stops persisting one, or has its class
 /// re-classified as personal data fails CI until the change is acknowledged
 /// by regenerating the golden file in the same PR. The failure is rendered
@@ -415,7 +474,7 @@ let private footprintGate = test "reference data footprint matches the committed
                 (DataFootprint.renderDelta delta)
 }
 
-/// Phase 438 — the same gate over the derived authorization surface: an
+/// The same gate over the derived authorization surface: an
 /// endpoint that becomes reachable without authentication, a requirement
 /// that is weakened, or a newly-exposed surface fails CI until the change
 /// is acknowledged by regenerating the golden file in the same PR. The
@@ -447,7 +506,7 @@ let private authorizationGate = test "reference authorization surface matches th
                 (AuthorizationSurface.renderDelta delta)
 }
 
-/// Phase 597 — the same gate over the versioned rule manifest: a rule
+/// The same gate over the versioned rule manifest: a rule
 /// added, removed, tightened, or reworded fails CI until the change is
 /// acknowledged by regenerating the golden file in the same PR. The
 /// failure classifies the bump, so the reviewer is told whether prior
@@ -474,7 +533,7 @@ let private ruleManifestGate = test "shipped rule manifest matches the committed
                 (renderRuleManifestDelta baseline document)
 }
 
-/// Phase 1052 — the default deployment's DI descriptor list, in order.
+/// The default deployment's DI descriptor list, in order.
 /// Moving the companions' registrations from closures folded into
 /// `Extensions.ServiceConfig` onto `ServerApp.Contributions` must change
 /// the SHAPE of composition, never its membership or order (GP 11 / GP 13),
@@ -775,7 +834,72 @@ let private mechanism =
             Expect.isNonEmpty delta.CompanionSlotsRemoved "the drop surfaces as a removed companion slot"
         }
 
-        // Phase 431 — the same two properties for the topology gate.
+        // A committed file the renderer would rewrite must fail even when
+        // every field the structural diff reads agrees: a baseline written
+        // before the config-key and pipeline schema steps is stale.
+        test "a baseline behind the renderer fails the gate" {
+            let current = referenceManifest ()
+
+            let behind = {
+                current with
+                    SchemaVersion = CompositionManifest.PlanSchemaVersion
+                    SealedConfigKeys = []
+                    Pipeline = []
+            }
+
+            Expect.isTrue
+                (CompositionDiff.isEmpty (CompositionDiff.diff behind current))
+                "the fixture differs only in what the structural diff does not read"
+
+            match baselineVerdict (serialise behind) (serialise current) with
+            | Some failure ->
+                Expect.stringContains failure "not what the renderer writes" "the failure names a stale baseline"
+            | None -> failtest "a baseline two schema steps behind the renderer passed the gate"
+        }
+
+        test "a baseline equal to the render passes the gate, whatever its line endings" {
+            let rendered = serialise (referenceManifest ())
+
+            Expect.isNone (baselineVerdict rendered rendered) "the render is its own baseline"
+
+            Expect.isNone
+                (baselineVerdict (rendered.Replace("\n", "\r\n")) rendered)
+                "a checkout with CRLF line endings is the same baseline"
+        }
+
+        // The approval must write the same file on every machine: a value
+        // set in the process environment never reaches the reference
+        // manifest. The key is one the seal records by value, so a leak here
+        // is a machine's value written into the golden file.
+        test "no environment value reaches the reference manifest" {
+            let key =
+                ConfigKeys.keys
+                |> List.find (fun k ->
+                    k.EnvVar = ConfigKeys.Names.initialPlatformAdmin
+                    && k.Seal = ConfigKeys.SealPosture.SealValue)
+
+            let sentinel = Guid.NewGuid().ToString()
+            let prior = Environment.GetEnvironmentVariable key.EnvVar
+
+            let withValue, withoutValue =
+                try
+                    Environment.SetEnvironmentVariable(key.EnvVar, sentinel)
+                    let withValue = serialise (referenceManifest ())
+                    Environment.SetEnvironmentVariable(key.EnvVar, null)
+                    withValue, serialise (referenceManifest ())
+                finally
+                    Environment.SetEnvironmentVariable(key.EnvVar, prior)
+
+            Expect.isFalse (withValue.Contains sentinel) "the environment's value is not written into the manifest"
+            Expect.equal withValue withoutValue "the render is the same with and without the variable set"
+
+            Expect.isTrue
+                ((referenceManifest ()).SealedConfigKeys
+                 |> List.exists (fun k -> k.Name = key.EnvVar))
+                "the key is still recorded by name, so the fixture exercises a sealed key"
+        }
+
+        // The same two properties for the topology gate.
         test "the reference topology diffs clean against itself" {
             let t = referenceTopology ()
 
@@ -810,7 +934,7 @@ let private mechanism =
                 "the readable failure names the Subscriptions section"
         }
 
-        // Phase 433 — the same two properties for the footprint gate.
+        // The same two properties for the footprint gate.
         test "the reference footprint diffs clean against itself" {
             let f = referenceFootprint ()
 
@@ -845,7 +969,7 @@ let private mechanism =
                 "the readable failure says the class now carries personal data"
         }
 
-        // Phase 438 — the same two properties for the authorization gate.
+        // The same two properties for the authorization gate.
         test "the reference authorization surface diffs clean against itself" {
             let s = referenceAuthorizationSurface ()
 
@@ -897,7 +1021,7 @@ let private mechanism =
             Expect.stringContains rendered "/api/orders/admin/" "and names the endpoint that became reachable"
         }
 
-        // Phase 597 — the same two properties for the rule-manifest gate.
+        // The same two properties for the rule-manifest gate.
         test "the rule manifest round-trips through the baseline JSON format" {
             let document = ruleManifestDocument ()
 
