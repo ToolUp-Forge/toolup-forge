@@ -1473,7 +1473,7 @@ module PlatformClientProxies =
 
     /// Generated JSON decoder for `IngestionRun` — members by name, cases by case name, read off the type's own shape.
     let decodeIngestionRun: JsonDecoder<IngestionRun> =
-        JsonDecode.succeed (fun runId dataSourceId scopeId table startedAt completedAt status rowsIngested resultObjectId error jobId -> ({
+        JsonDecode.succeed (fun runId dataSourceId scopeId table startedAt completedAt status rowsIngested resultObjectId resultVersion error jobId -> ({
             RunId = runId
             DataSourceId = dataSourceId
             ScopeId = scopeId
@@ -1483,6 +1483,7 @@ module PlatformClientProxies =
             Status = status
             RowsIngested = rowsIngested
             ResultObjectId = resultObjectId
+            ResultVersion = resultVersion
             Error = error
             JobId = jobId
         }: IngestionRun))
@@ -1495,6 +1496,7 @@ module PlatformClientProxies =
         |> JsonDecode.apply (JsonDecode.field "Status" decodeIngestionStatus)
         |> JsonDecode.apply (JsonDecode.optionalField "RowsIngested" JsonDecode.asInt64)
         |> JsonDecode.apply (JsonDecode.optionalField "ResultObjectId" JsonDecode.asString)
+        |> JsonDecode.apply (JsonDecode.optionalField "ResultVersion" JsonDecode.asInt32)
         |> JsonDecode.apply (JsonDecode.optionalField "Error" decodeIngestionError)
         |> JsonDecode.apply (JsonDecode.optionalField "JobId" JsonDecode.asGuid)
 

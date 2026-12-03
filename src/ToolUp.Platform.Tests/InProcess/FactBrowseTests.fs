@@ -3,7 +3,7 @@
 
 module ToolUp.Platform.Tests.InProcess.FactBrowseTests
 
-// ─── Phase 895 — the fact browse surface, server side ────────────────
+// ─── The fact browse surface, server side ────────────────────────────
 //
 // What this pack pins, one list each:
 //
@@ -23,7 +23,7 @@ module ToolUp.Platform.Tests.InProcess.FactBrowseTests
 //      companions use match their producers, and a composition without
 //      the fact store is unchanged by `withFactBrowse`.
 //
-// ─── Phase 1018 — the composed demo ──────────────────────────────────
+// ─── The composed demo ───────────────────────────────────────────────
 //
 //   7. **All four at once.** One composed app holds the whole
 //      `grounding-scale-fact-tables` criterion as a single scenario, so
@@ -139,8 +139,8 @@ let private rowIn (period: TemporalExtent) (brand: string) (sku: string) (revenu
 
 let private row (brand: string) (sku: string) (revenue: decimal) : FactTableRow = rowIn september brand sku revenue
 
-/// A gate that consults the real one, in its held form (Phase 1125) and its
-/// row form (Phase 1126), and additionally denies the ids a test names,
+/// A gate that consults the real one, in its held form and its
+/// row form, and additionally denies the ids a test names,
 /// recording every surface it was asked at.
 type private RecordingGate(inner: FactDisclosureGate, denied: Set<string>) =
     let surfaces = ResizeArray<FactEgressSurface>()
@@ -173,7 +173,7 @@ type private RecordingGate(inner: FactDisclosureGate, denied: Set<string>) =
         }
 
 /// The same gate offered in its held form only, so a series read through it
-/// reads facts — the fact path the row path must agree with (Phase 1126).
+/// reads facts — the fact path the row path must agree with.
 let private heldOnly (gate: IHeldFactDisclosureGate) : IHeldFactDisclosureGate =
     { new IHeldFactDisclosureGate with
         member _.CheckHeld(scope, principal, surface, factIds, held) =
@@ -188,8 +188,8 @@ type private World = {
     Scope: ResolvedScope
 }
 
-/// A world over the given storage and surface policy — Phase 1122 passes a
-/// counting probe, Phase 1126 a surface at every size.
+/// A world over the given storage and surface policy: a counting probe, or a
+/// surface at every size.
 let private worldOver
     (storage: IBlobStorage)
     (surface: FactSurfaceOptions)
@@ -241,7 +241,7 @@ let private tickingClock () : unit -> DateTime =
 let private world () =
     worldWith Set.empty (tickingClock ()) |> fst
 
-/// A run opened with options — Phase 1113's series cases open a run over
+/// A run opened with options — the series cases open a run over
 /// one period slice so an earlier run's other periods stand.
 let private runWith (w: World) (options: FactTableRunOptions) (rows: FactTableRow list) : string * FactTableCommit =
     let opened =
@@ -289,7 +289,7 @@ let private query (metric: string) (direction: FactRowDirection) (page: int) (si
     AsOfDay = None
 }
 
-/// Phase 1113 — a series request over the whole table at its own level,
+/// A series request over the whole table at its own level,
 /// under the contract's cap.
 let private series (metric: string) (from: DateTime) (``to``: DateTime) : FactSeriesQuery = {
     TableId = skuTable.Id
@@ -893,7 +893,7 @@ let private compositionTests =
         }
     ]
 
-// ─── Phase 1018 — the composed demo ──────────────────────────────────
+// ─── The composed demo ───────────────────────────────────────────────
 //
 // `grounding-scale-fact-tables` is a CONJUNCTIVE criterion: in a composed
 // app with a module that declares a fact table over a seeded large
@@ -928,7 +928,7 @@ let private demoSubject (i: int) : string = sprintf "sku-%06d" i
 let private demoRow (i: int) : FactTableRow =
     row (sprintf "brand-%02d" (i % 10)) (demoSubject i) (demoValue i)
 
-/// Phase 889 — the declaring module's table bound to the DELEGATE
+/// The declaring module's table bound to the DELEGATE
 /// destination, so the population is held as rows and only a quoted row
 /// becomes a fact.
 let private demoTables: IFactTableRegistry =
@@ -1267,7 +1267,7 @@ let private composedDemoTests =
                     Inputs = []
                 })
 
-            // Phase 889's numeric-fidelity gate, over the delegated mints.
+            // The numeric-fidelity gate, over the delegated mints.
             let verdict = NumericFidelity.verify answer scoped (Some registry) "Annotate"
 
             Expect.equal verdict.Verified demoTopK "every number the answer states is verified against a minted fact"
@@ -1347,7 +1347,7 @@ let private composedDemoTests =
         }
     ]
 
-// ─── Phase 1113 — the series read ────────────────────────────────────
+// ─── The series read ─────────────────────────────────────────────────
 
 let private seriesTests =
     testList "Phase 1113 — a series serves numbers over a period, under the gate" [
@@ -1601,7 +1601,7 @@ let private seriesTests =
         }
     ]
 
-// ─── Phase 1122 — a chart and a point read cost their answer ─────────
+// ─── A chart and a point read cost their answer ──────────────────────
 //
 // The handler-level twin of the store pins in `FactStoreTests`: one table
 // run of 2,400 facts into an empty scope (the shape a consumer
@@ -1626,7 +1626,7 @@ let private costTests =
             ]
             |> ignore
 
-            // Phase 1124 — the run's one batch held the whole (empty) scope,
+            // The run's one batch held the whole (empty) scope,
             // so it built the revenue surface as it wrote: the table's first
             // read is as cheap as every later one. Until 1124 it enumerated
             // the scope once to build that surface (2,421 downloads here).
@@ -1686,12 +1686,12 @@ let private costTests =
             Expect.isLessThanOrEqual factReads 5 "a point read reads its fact and its one-fact chain — never the scope"
 
             // The chart is answered from the brand's surface rows in range and
-            // judged as rows (Phase 1126): no fact blob downloads, at any size.
+            // judged as rows: no fact blob downloads, at any size.
             Expect.equal chartReads 0 "a chart reads its branch's surface rows, never a fact blob"
         }
     ]
 
-// ─── Phase 1123 / 1126 — a chart of one branch is one surface download ─
+// ─── A chart of one branch is one surface download ───────────────────
 //
 // The same browse at two sizes: `skus` SKUs over two months and two
 // columns (4 x `skus` facts), twenty brands, one brand charted. Before 1123
@@ -1703,7 +1703,7 @@ let private costTests =
 // and no fact blob, whatever the branch's size.
 
 /// The browse's gate rebuilt over the world's store with a taint
-/// configuration composed (Phase 1134); `None` keeps the world's own gate.
+/// configuration composed; `None` keeps the world's own gate.
 let private gatedBy (taint: DisclosureTaintConfig option) (w: World) : FactBrowseHandler.FactBrowseDeps =
     match taint with
     | None -> w.Deps
@@ -1734,7 +1734,7 @@ let private brandChart (brand: string) : FactSeriesQuery = {
 /// `taint`: its fact-blob downloads, its surface-snapshot downloads, its
 /// points and its wall time. `warm` charts once first; otherwise this is the
 /// first read after the upload, over the surface the run's batch built as it
-/// wrote (Phase 1124).
+/// wrote.
 let private oneBrandChartUnder
     (taint: DisclosureTaintConfig option)
     (skus: int)
@@ -1784,7 +1784,7 @@ let private branchCostTests =
                 }
     ]
 
-// ─── Phase 1134 — a taint config that cannot taint costs a chart nothing ─
+// ─── A taint config that cannot taint costs a chart nothing ──────────
 //
 // Every chart read is also a disclosure check, and the gate built the
 // derivation graph — a whole-scope listing and download — whenever a taint
@@ -1993,7 +1993,7 @@ let private inertTaintTests =
             }
     ]
 
-// ─── Phase 1126 — the row path answers what the fact path answers ────
+// ─── The row path answers what the fact path answers ─────────────────
 //
 // The oracle is the same series read through the same gate offered in its
 // held form only (`heldOnly`), which makes the handler read facts — the
@@ -2166,7 +2166,7 @@ let private parityTests =
         }
     ]
 
-// ─── Phase 1125 — the gate judges the facts the read already holds ──
+// ─── The gate judges the facts the read already holds ───────────────
 //
 // The oracle for "downloaded once" is the same read through a gate that
 // reads nothing (it admits every id it is handed): what that read
@@ -2186,9 +2186,9 @@ let private heldTests =
                 "the fact tier composes the held form over its own gate, so the two cannot disagree"
         }
 
-        // The chart read is not in this list: since Phase 1126 it is answered
-        // and judged from surface rows, so it reads no fact at all (the 1126
-        // list pins that) and has no fact reads for the gate to repeat.
+        // The chart read is not in this list: it is answered and judged from
+        // surface rows, so it reads no fact at all (the row-path list pins
+        // that) and has no fact reads for the gate to repeat.
         test "a warm row page, movers page and fact detail cost only their store reads" {
             let counting = FactStoreTests.CountingBlobStorage(InMemoryBlobStorage())
             let w, _ = worldOn counting Set.empty (tickingClock ())
@@ -2268,8 +2268,7 @@ let private heldTests =
         }
     ]
 
-/// Every Phase 895 server case, and Phase 1113's series cases.
-// ─── Phase 1127 — a view reads once and refines locally ──────────────
+// ─── A view reads once and refines locally ───────────────────────────
 //
 // The oracle is the server: for every drill-down page and every series the
 // existing reads serve over a corpus with revisions, a slice-scoped run,
@@ -2520,7 +2519,7 @@ let private sliceTests =
         }
     ]
 
-// ─── Phase 1127 — what a browsing session costs, before and after ────
+// ─── What a browsing session costs, before and after ─────────────────
 //
 // One representative session over a table of `skus` SKUs (two months, two
 // columns, twenty brands): open the table, change metric twice, sort, filter
@@ -2646,7 +2645,11 @@ let private sessionCostTests =
 
                 Expect.equal before.Reads 9 "the session is nine interactions, each a server read today"
                 Expect.equal after.Reads 1 "after: one slice read for the table"
-                Expect.isLessThanOrEqual after.Downloads 2 "one surface download per metric, no fact blob"
+
+                Expect.isLessThanOrEqual
+                    after.Downloads
+                    3
+                    "one surface download, and the table's standing (its latest-run pointer and that run's record), no fact blob"
             }
 
         test "a slice at the cap encodes and prepares within the stated budget" {
@@ -2688,6 +2691,7 @@ let private sessionCostTests =
                     {
                         Metric = "revenue"
                         DisplayFormat = ""
+                        RollUp = ""
                     }
                 ]
                 Table = encoded
@@ -3525,6 +3529,102 @@ let private dayTests =
         }
     ]
 
+// ─── A metric's declared roll-up rides the wire ─────────────────────
+//
+// A client totals a series or a slice column only where the registry says
+// the metric adds up, so it holds no copy of the declaration. These pin
+// that the series and the slice carry the declaration, that both survive
+// the JSON a client decodes, and that the series a client derives from a
+// held slice carries what the server's series carries.
+
+/// The fixture registry with `revenue` declaring `rollUp`.
+let private registryWith (rollUp: RollUp option) : IMetricRegistry =
+    MetricRegistry.build [
+        {
+            MetricRegistration.Module = "sales"
+            Definition = {
+                metric "revenue" with
+                    RollUp = rollUp
+            }
+        }
+        {
+            MetricRegistration.Module = "sales"
+            Definition = metric "segment"
+        }
+    ] [
+        {
+            SubjectRegistration.Module = "sales"
+            Definition = products
+        }
+    ]
+
+/// The roll-up a series and a slice serve for `revenue` under `rollUp`, each
+/// read back from the JSON a client decodes.
+let private servedRollUps (rollUp: RollUp option) : string * string * string =
+    let w = world ()
+    run w [ row "acme" "a1" 10m; row "acme" "a2" 20m ] |> ignore
+
+    let deps = {
+        w.Deps with
+            Registry = Some(registryWith rollUp)
+    }
+
+    let decoded (value: 'T) : 'T =
+        JsonSerializer.Deserialize<'T>(wire value, jsonOptions)
+
+    let s =
+        ok "series" (FactBrowseHandler.querySeries deps w.Scope "u" (series "revenue" septemberStart novemberStart))
+        |> decoded
+
+    let slice =
+        ok "slice" (FactBrowseHandler.querySlice deps w.Scope "u" (allPeriods [ "revenue" ]))
+        |> decoded
+
+    let column = slice.Metrics |> List.find (fun m -> m.Metric = "revenue") |> _.RollUp
+
+    let derived =
+        match FactBrowseSlice.hold slice with
+        | Ok held ->
+            localOk "derived" (FactBrowseSlice.series held (series "revenue" septemberStart novemberStart))
+            |> _.RollUp
+        | Error e -> failtestf "the slice holds: %s" e
+
+    s.RollUp, column, derived
+
+let private rollUpTests =
+    testList "a metric's declared roll-up rides the browse wire" [
+        test "a metric declared non-additive reads as non-additive on the series, the slice and the derived series" {
+            let s, column, derived = servedRollUps (Some RollUp.NonAdditive)
+
+            Expect.equal s FactRollUp.NonAdditive "the series says the metric does not add up"
+            Expect.equal column FactRollUp.NonAdditive "so does the slice's column"
+            Expect.equal derived FactRollUp.NonAdditive "and the series a client derives from the slice"
+            Expect.isFalse (FactRollUp.isAdditive s) "a client totals nothing"
+        }
+
+        test "a metric declared additive reads as additive, and a client may total it" {
+            let s, column, derived =
+                servedRollUps (Some(RollUp.Additive(DecimalText.ofDecimal 0m)))
+
+            Expect.equal [ s; column; derived ] (List.replicate 3 FactRollUp.Additive) "additive everywhere"
+            Expect.isTrue (FactRollUp.isAdditive s) "a client may total it"
+        }
+
+        test "a metric with no declaration reads as undeclared, which totals nothing" {
+            let s, column, derived = servedRollUps None
+
+            Expect.equal [ s; column; derived ] (List.replicate 3 FactRollUp.Undeclared) "undeclared everywhere"
+            Expect.isFalse (FactRollUp.isAdditive s) "no total is implied"
+        }
+
+        test "the roll-up kinds are spelled as the fact definition wire spells them" {
+            Expect.equal
+                [ FactRollUp.Additive; FactRollUp.NonAdditive ]
+                [ "additive"; "nonAdditive" ]
+                "one spelling for a roll-up, on every wire that carries one"
+        }
+    ]
+
 let tests =
     testList "Phase 895 — fact browse surface" [
         boundedTests
@@ -3545,4 +3645,5 @@ let tests =
         descriptionTests
         viewSeriesTests
         dayTests
+        rollUpTests
     ]

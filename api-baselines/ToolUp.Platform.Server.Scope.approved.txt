@@ -674,6 +674,7 @@ ToolUp.Platform.Scope.StoreIdSanitising+SanitisingShareTokenStore..ctor(ToolUp.P
 ToolUp.Platform.Scope.StoreIdSanitising+SanitisingTeamStore (class)
 ToolUp.Platform.Scope.StoreIdSanitising+SanitisingTeamStore..ctor(ToolUp.Platform.Config.TeamManagement+ITeamStore)
 ToolUp.Platform.Scope.SurfaceEnforcement (class)
+ToolUp.Platform.Scope.SurfaceEnforcement.recordRefusedCredential(Microsoft.AspNetCore.Http.HttpContext) : System.Void
 ToolUp.Platform.Scope.SurfaceEnforcement+ReaderRouteClass (class)
 ToolUp.Platform.Scope.SurfaceEnforcement+ReaderRouteClass.AnonymousOpen : System.String (literal)
 ToolUp.Platform.Scope.SurfaceEnforcement+ReaderRouteClass.Api : System.String (literal)

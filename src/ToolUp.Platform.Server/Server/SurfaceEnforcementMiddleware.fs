@@ -6,10 +6,10 @@ open ToolUp.Platform
 open ToolUp.Platform.Config
 open ToolUp.Platform.Infra
 
-// ─── SurfaceEnforcementMiddleware — Phase 66 Stream A.5 + A.6 ────────
+// ─── SurfaceEnforcementMiddleware ────────────────────────────────────
 //
 // Canonical authentication / authorisation gate for `/api/*` paths
-// after Phase 66 Stream A.6 (the pipeline cut-over). Replaces the
+// after the pipeline cut-over. Replaces the
 // retired `AuthEnforcementMiddleware`. Reads the resolved `Subject`
 // (stashed on `HttpContext.Items` by `ScopeResolutionMiddleware`,
 // which calls `ISubjectResolver` per request) and the per-route
@@ -69,10 +69,10 @@ open ToolUp.Platform.Infra
 // contract, same audit rows, no new response shape. The synthetic
 // session id is a fresh GUID, never a caller-supplied value:
 // honouring an unverified claimed id on a path reached only because
-// something already went wrong is the Phase 337 hazard.
+// something already went wrong is the hazard this closes.
 
 /// Per-process route → `SurfaceRequirement` registry, populated at
-/// composition time by `addModules` (Phase 66 Stream B.3 wiring).
+/// composition time by `addModules`.
 /// Two layers, consulted in order:
 ///
 ///   - `Exact` — exact `(method, path)` overrides for handler-level
@@ -473,7 +473,7 @@ module SurfaceEnforcement =
     ///
     /// The reader is its own subject (`PublicationReader`)
     /// whatever the deployment's Surfaces, and it is refused on EVERY `/api`
-    /// route under every Surfaces list. Phase 996 let it through a route
+    /// route under every Surfaces list. It was once let through a route
     /// that admits anonymous callers; that is closed, because its subject
     /// holds no scope and such a handler (the anonymous-deployment `/api/`
     /// bridge, the query-param SSE routes) would fall back to deriving one
@@ -564,14 +564,21 @@ let private emitDenialAudit
 
 /// Emit the uniform `AuthorizationDenied` row via
 /// `IAuthAuditHook` alongside the legacy `SurfaceDenied` row. The hook
-/// coalesces probing bursts (the per-`(route, subject)` flood guard) and
-/// feeds the generic `/dev/auth-denials` rollup. Best-effort: a missing
-/// hook or a hook failure never stalls the response.
+/// coalesces probing bursts (the per-`(route, subject, verdict)` flood
+/// guard) and feeds the generic `/dev/auth-denials` rollup. Best-effort: a
+/// missing hook or a hook failure never stalls the response.
+///
+/// An anonymous principal whose request presented a credential the identity
+/// provider refused is denied under the refusal's class
+/// (`CredentialRefusal`), not under `errorCode`: an expired and a forged
+/// credential are then told apart in the trail, and neither reads like a
+/// request that presented none. The class is all that is written.
 let private emitAuthDenial
     (ctx: HttpContext)
     (warn: string -> exn -> unit)
     (subject: Subject)
     (errorCode: string)
+    (gate: string)
     : unit =
     try
         match ctx.RequestServices.GetService(typeof<IAuthAuditHook>) with
@@ -584,12 +591,20 @@ let private emitAuthDenial
                 | Some s -> Some s.ScopeId
                 | _ -> None
 
+            let denied = sprintf "%s denied %s" gate (string ctx.Request.Path)
+
+            let verdict, reason =
+                match subject, CredentialRefusal.ofItems ctx.Items with
+                | AnonymousSession _, Some reasonClass ->
+                    reasonClass, sprintf "%s: %s" denied (CredentialRefusal.describe reasonClass)
+                | _ -> errorCode, denied
+
             hook.RecordDenial {
                 Route = sprintf "%s %s" ctx.Request.Method (string ctx.Request.Path)
                 Subject = subject
                 Requirement = SurfaceDenialRequirement
-                Verdict = errorCode
-                Reason = sprintf "surface-enforcement denied %s" (string ctx.Request.Path)
+                Verdict = verdict
+                Reason = reason
                 ScopeId = scopeId
                 CorrelationId = ToolUp.Remoting.Server.CallContext.correlationId ()
             }
@@ -613,7 +628,7 @@ let private writeRejection
         let warn = auditFailureWarner ctx
         emitDenialAudit ctx warn subject errorCode hint readerEnrichment
         // Uniform structured denial row alongside SurfaceDenied.
-        emitAuthDenial ctx warn subject errorCode
+        emitAuthDenial ctx warn subject errorCode "surface-enforcement"
 
         ctx.Response.StatusCode <- statusCode
         ctx.Response.ContentType <- "application/json"
@@ -625,6 +640,20 @@ let private writeRejection
 
         do! ctx.Response.WriteAsync body
     }
+
+/// A page gate's `401`: when the request presented a credential the identity
+/// provider refused, write its `AuthorizationDenied` row under the refusal's
+/// class, through the same flood guard the `/api` gate uses. A request that
+/// presented no credential writes nothing, as before. Best-effort.
+let recordRefusedCredential (ctx: HttpContext) : unit =
+    match CredentialRefusal.ofItems ctx.Items with
+    | Some reasonClass ->
+        let subject =
+            AccessContext.subjectOf ctx.Items
+            |> Option.defaultValue (AnonymousSession "anonymous")
+
+        emitAuthDenial ctx (auditFailureWarner ctx) subject reasonClass "page-gate"
+    | None -> ()
 
 /// Best-effort operator signal when an `/api/*` request
 /// reaches the gate with no stashed `Subject`. The request is still
@@ -652,7 +681,7 @@ let private warnUnresolvedSubject (ctx: HttpContext) : unit =
 
 /// ASP.NET Core middleware enforcing per-route `SurfaceRequirement`
 /// against the resolved `Subject`. The canonical authentication /
-/// authorisation gate for `/api/*` paths post Phase 66 Stream A.6;
+/// authorisation gate for `/api/*` paths;
 /// the retired `AuthEnforcementMiddleware`'s replacement.
 ///
 /// Path-scoped to `/api/*` — see module preamble for the rationale

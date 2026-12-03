@@ -3392,6 +3392,7 @@ ToolUp.Platform.ConfigKeys+Names.componentConfigPrefix : System.String (literal)
 ToolUp.Platform.ConfigKeys+Names.computeBudget : System.String (literal)
 ToolUp.Platform.ConfigKeys+Names.configDriftDetection : System.String (literal)
 ToolUp.Platform.ConfigKeys+Names.configFile : System.String (literal)
+ToolUp.Platform.ConfigKeys+Names.configPlaceholderMarkers : System.String (literal)
 ToolUp.Platform.ConfigKeys+Names.consentAudit : System.String (literal)
 ToolUp.Platform.ConfigKeys+Names.consentStateStore : System.String (literal)
 ToolUp.Platform.ConfigKeys+Names.conversationStore : System.String (literal)
@@ -4248,6 +4249,25 @@ ToolUp.Platform.CredentialOrigin.Tag : System.Int32 { get }
 ToolUp.Platform.CredentialOrigin+Tags (class)
 ToolUp.Platform.CredentialOrigin+Tags.OAuthConnected : System.Int32 (literal)
 ToolUp.Platform.CredentialOrigin+Tags.PastedKey : System.Int32 (literal)
+ToolUp.Platform.CredentialRefusal (class)
+ToolUp.Platform.CredentialRefusal.AlgorithmRefused : System.String (literal)
+ToolUp.Platform.CredentialRefusal.ClaimUnusable : System.String (literal)
+ToolUp.Platform.CredentialRefusal.Expired : System.String (literal)
+ToolUp.Platform.CredentialRefusal.ItemsKey : System.String (literal)
+ToolUp.Platform.CredentialRefusal.KeysUnavailable : System.String (literal)
+ToolUp.Platform.CredentialRefusal.Malformed : System.String (literal)
+ToolUp.Platform.CredentialRefusal.NoExpiry : System.String (literal)
+ToolUp.Platform.CredentialRefusal.NotAdmitted : System.String (literal)
+ToolUp.Platform.CredentialRefusal.NotYetValid : System.String (literal)
+ToolUp.Platform.CredentialRefusal.SignatureInvalid : System.String (literal)
+ToolUp.Platform.CredentialRefusal.TooOld : System.String (literal)
+ToolUp.Platform.CredentialRefusal.UnknownKey : System.String (literal)
+ToolUp.Platform.CredentialRefusal.WrongAudience : System.String (literal)
+ToolUp.Platform.CredentialRefusal.WrongIssuer : System.String (literal)
+ToolUp.Platform.CredentialRefusal.all : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
+ToolUp.Platform.CredentialRefusal.describe(System.String) : System.String
+ToolUp.Platform.CredentialRefusal.ofItems(System.Collections.Generic.IDictionary`2[System.Object, System.Object]) : Microsoft.FSharp.Core.FSharpOption`1[System.String]
+ToolUp.Platform.CredentialRefusal.stamp(System.Collections.Generic.IDictionary`2[System.Object, System.Object], System.String) : System.Void
 ToolUp.Platform.CredentialStatus (class)
 ToolUp.Platform.CredentialStatus.IsConnected : System.Boolean { get }
 ToolUp.Platform.CredentialStatus.IsNeedsAuthorization : System.Boolean { get }
@@ -8219,12 +8239,13 @@ ToolUp.Platform.IngestionError+Tags.UnexpectedFailure : System.Int32 (literal)
 ToolUp.Platform.IngestionError+UnexpectedFailure (class)
 ToolUp.Platform.IngestionError+UnexpectedFailure.message : System.String { get }
 ToolUp.Platform.IngestionRun (class)
-ToolUp.Platform.IngestionRun..ctor(System.Guid, System.String, System.String, System.String, System.DateTime, Microsoft.FSharp.Core.FSharpOption`1[System.DateTime], ToolUp.Platform.IngestionStatus, Microsoft.FSharp.Core.FSharpOption`1[System.Int64], Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.IngestionError], Microsoft.FSharp.Core.FSharpOption`1[System.Guid])
+ToolUp.Platform.IngestionRun..ctor(System.Guid, System.String, System.String, System.String, System.DateTime, Microsoft.FSharp.Core.FSharpOption`1[System.DateTime], ToolUp.Platform.IngestionStatus, Microsoft.FSharp.Core.FSharpOption`1[System.Int64], Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[System.Int32], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.IngestionError], Microsoft.FSharp.Core.FSharpOption`1[System.Guid])
 ToolUp.Platform.IngestionRun.CompletedAt : Microsoft.FSharp.Core.FSharpOption`1[System.DateTime] { get }
 ToolUp.Platform.IngestionRun.DataSourceId : System.String { get }
 ToolUp.Platform.IngestionRun.Error : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.IngestionError] { get }
 ToolUp.Platform.IngestionRun.JobId : Microsoft.FSharp.Core.FSharpOption`1[System.Guid] { get }
 ToolUp.Platform.IngestionRun.ResultObjectId : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
+ToolUp.Platform.IngestionRun.ResultVersion : Microsoft.FSharp.Core.FSharpOption`1[System.Int32] { get }
 ToolUp.Platform.IngestionRun.RowsIngested : Microsoft.FSharp.Core.FSharpOption`1[System.Int64] { get }
 ToolUp.Platform.IngestionRun.RunId : System.Guid { get }
 ToolUp.Platform.IngestionRun.ScopeId : System.String { get }

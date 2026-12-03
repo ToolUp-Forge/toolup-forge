@@ -369,6 +369,11 @@ module PublicPageHandler =
             match ctx.RequestServices with
             | null -> None
             | services ->
+                // A refused credential is recorded with its class, whether the 401 is
+                // answered as a sign-in redirect or as a bare 401.
+                if code = 401 then
+                    ToolUp.Platform.Scope.SurfaceEnforcement.recordRefusedCredential ctx
+
                 match services.GetService(typeof<InteractiveSignIn>) with
                 | :? InteractiveSignIn as s -> Some s
                 | _ -> None

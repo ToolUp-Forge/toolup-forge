@@ -789,7 +789,7 @@ module PlatformDecoders =
 
     /// Generated decoder for `IngestionRun` — one combinator per field or case, read off the type's own shape.
     let ingestionRun: Decoder<IngestionRun> =
-        Decode.succeed (fun runId dataSourceId scopeId table startedAt completedAt status rowsIngested resultObjectId error jobId -> ({
+        Decode.succeed (fun runId dataSourceId scopeId table startedAt completedAt status rowsIngested resultObjectId resultVersion error jobId -> ({
             RunId = runId
             DataSourceId = dataSourceId
             ScopeId = scopeId
@@ -799,6 +799,7 @@ module PlatformDecoders =
             Status = status
             RowsIngested = rowsIngested
             ResultObjectId = resultObjectId
+            ResultVersion = resultVersion
             Error = error
             JobId = jobId
         }: IngestionRun))
@@ -811,8 +812,9 @@ module PlatformDecoders =
         |> Decode.apply (Decode.field "Status" 6 ingestionStatus)
         |> Decode.apply (Decode.field "RowsIngested" 7 (Decode.option Decode.asInt64))
         |> Decode.apply (Decode.field "ResultObjectId" 8 (Decode.option Decode.asString))
-        |> Decode.apply (Decode.field "Error" 9 (Decode.option ingestionError))
-        |> Decode.apply (Decode.field "JobId" 10 (Decode.option Decode.asGuid))
+        |> Decode.apply (Decode.field "ResultVersion" 9 (Decode.option Decode.asInt32))
+        |> Decode.apply (Decode.field "Error" 10 (Decode.option ingestionError))
+        |> Decode.apply (Decode.field "JobId" 11 (Decode.option Decode.asGuid))
 
     /// Generated decoder for `CredentialStatus` — one combinator per field or case, read off the type's own shape.
     let credentialStatus: Decoder<CredentialStatus> =

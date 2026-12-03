@@ -130,6 +130,7 @@
              anywhere before Compose/ComposeConfigValidators.fs, which
              registers them. -->
         <Compile Include="..\ToolUp.Platform.Server\Server\IntConfigKeyValidator.fs" />
+        <Compile Include="..\ToolUp.Platform.Server\Server\ConfigPlaceholderValidator.fs" />
         <Compile Include="..\ToolUp.Platform.Server\Server\EventStoreRetentionValidator.fs" />
         <Compile Include="..\ToolUp.Platform.Server\Server\CorsConfigValidator.fs" />
         <Compile Include="..\ToolUp.Platform.Server\Server\LocalSecretFilePermissionsValidator.fs" />

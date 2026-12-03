@@ -266,7 +266,7 @@ module AuditRow =
 //
 // The default implementation (`AuthAuditHook`, Server tier) writes an
 // `AuthorizationDenied` event through the registered `IAuditLog` and
-// coalesces probing bursts via a per-`(route, subject)` dedup window, so
+// coalesces probing bursts via a per-`(route, subject, verdict)` dedup window, so
 // a scripted enumeration produces bounded audit volume with an accurate
 // count (GP 6 + GP 13 — no new infrastructure; the hook's backing store
 // is the existing audit log).
@@ -355,7 +355,7 @@ type AuthDenial = {
 type IAuthAuditHook =
     /// Record an authorization denial. Best-effort; failures are swallowed
     /// by the implementation. The default impl coalesces probing bursts on
-    /// the same `(route, subject)` key within its dedup window.
+    /// the same `(route, subject, verdict)` key within its dedup window.
     abstract RecordDenial: denial: AuthDenial -> Async<unit>
 // ─── Phase 2c — cloud-storage credential-rejection trail ─────────────
 //

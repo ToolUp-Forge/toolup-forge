@@ -598,6 +598,7 @@ module PlatformJsonEncoders =
                 "Status", encodeIngestionStatus value.Status
                 "RowsIngested", (JsonEncode.option JsonEncode.int64) value.RowsIngested
                 "ResultObjectId", (JsonEncode.option JsonEncode.string) value.ResultObjectId
+                "ResultVersion", (JsonEncode.option JsonEncode.int32) value.ResultVersion
                 "Error", (JsonEncode.option encodeIngestionError) value.Error
                 "JobId", (JsonEncode.option JsonEncode.guid) value.JobId
             ]

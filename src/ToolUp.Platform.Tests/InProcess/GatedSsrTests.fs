@@ -3177,6 +3177,216 @@ let private teamAdmissionTests =
             Expect.isOk (ClaimMapping.validateAdmitTeamMembers (mapping true)) "accepted with it"
     ]
 
+// ─── a refused credential reaches the audit trail with its reason ────
+
+let private fromBase64Url (segment: string) =
+    let padded = segment.Replace('-', '+').Replace('_', '/')
+    Encoding.UTF8.GetString(Convert.FromBase64String(padded + String('=', (4 - padded.Length % 4) % 4)))
+
+/// `token` with `sub` rewritten to `spoofed`, keeping the issuer's signature:
+/// a claim set the signature no longer covers.
+let private spoof (token: string) (sub: string) (spoofed: string) =
+    let parts = token.Split '.'
+    let payload = (fromBase64Url parts[1]).Replace($"\"{sub}\"", $"\"{spoofed}\"")
+    parts[0] + "." + base64Url (Encoding.UTF8.GetBytes payload) + "." + parts[2]
+
+/// `token` naming a signing key the issuer never published.
+let private rekeyed (token: string) =
+    let parts = token.Split '.'
+
+    base64Url (Encoding.UTF8.GetBytes """{"alg":"RS256","typ":"JWT","kid":"rogue-key"}""")
+    + "."
+    + parts[1]
+    + "."
+    + parts[2]
+
+let private credentialDenials (snapshot: (string * AuditEvent) list) =
+    authorizationDenials snapshot
+    |> List.filter (fun p -> List.contains p.Verdict CredentialRefusal.all)
+
+/// A host on the mock issuer whose denials go through the SDK's flood guard.
+let private startRefusalHost (auditLog: TestAuditLog) (hook: IAuthAuditHook) =
+    let register (services: IServiceCollection) =
+        services.AddSingleton<IAuditLog>(auditLog) |> ignore
+        services.AddSingleton<IAuthAuditHook>(hook) |> ignore
+
+    startHostWith authenticatedSurface (oidcProviderWith directoryMapping) register []
+
+let private refusalPaths = [ "/api/x"; "/members" ]
+
+let private refusedCredentialTests =
+    testList "a refused credential reaches the audit trail with its reason" [
+        testCase "only a member of the vocabulary is read back off a request"
+        <| fun _ ->
+            let items =
+                Collections.Generic.Dictionary<obj, obj>() :> Collections.Generic.IDictionary<obj, obj>
+
+            Expect.isNone (CredentialRefusal.ofItems items) "nothing stamped"
+
+            for reasonClass in CredentialRefusal.all do
+                CredentialRefusal.stamp items reasonClass
+                Expect.equal (CredentialRefusal.ofItems items) (Some reasonClass) reasonClass
+
+            CredentialRefusal.stamp items "eyJhbGciOiJSUzI1NiJ9.payload.signature"
+            Expect.isNone (CredentialRefusal.ofItems items) "a stamped token is never read back as a class"
+
+            Expect.equal
+                (List.distinct CredentialRefusal.all).Length
+                CredentialRefusal.all.Length
+                "every class is distinct"
+
+        testCase "every validation failure maps to a class; a missing token is not a refusal"
+        <| fun _ ->
+            let cases = [
+                ToolUp.AuthProviders.OidcAuthProviderJwt.NoToken, None
+                ToolUp.AuthProviders.OidcAuthProviderJwt.MalformedToken "detail", Some CredentialRefusal.Malformed
+                ToolUp.AuthProviders.OidcAuthProviderJwt.UnsupportedAlgorithm "none",
+                Some CredentialRefusal.AlgorithmRefused
+                ToolUp.AuthProviders.OidcAuthProviderJwt.UnknownKid "kid", Some CredentialRefusal.UnknownKey
+                ToolUp.AuthProviders.OidcAuthProviderJwt.InvalidSignature, Some CredentialRefusal.SignatureInvalid
+                ToolUp.AuthProviders.OidcAuthProviderJwt.InvalidIssuer("a", "b"), Some CredentialRefusal.WrongIssuer
+                ToolUp.AuthProviders.OidcAuthProviderJwt.InvalidAudience("a", "b"), Some CredentialRefusal.WrongAudience
+                ToolUp.AuthProviders.OidcAuthProviderJwt.TokenExpired, Some CredentialRefusal.Expired
+                ToolUp.AuthProviders.OidcAuthProviderJwt.TokenTooOld 60L, Some CredentialRefusal.TooOld
+                ToolUp.AuthProviders.OidcAuthProviderJwt.TokenNotYetValid, Some CredentialRefusal.NotYetValid
+                ToolUp.AuthProviders.OidcAuthProviderJwt.MissingExpiry, Some CredentialRefusal.NoExpiry
+                ToolUp.AuthProviders.OidcAuthProviderJwt.JwksUnavailable "down", Some CredentialRefusal.KeysUnavailable
+                ToolUp.AuthProviders.OidcAuthProviderJwt.MappedClaimUnusable("tid", "absent"),
+                Some CredentialRefusal.ClaimUnusable
+                ToolUp.AuthProviders.OidcAuthProviderJwt.AdmissionRefused "tenant", Some CredentialRefusal.NotAdmitted
+            ]
+
+            for error, expected in cases do
+                Expect.equal (ToolUp.AuthProviders.OidcAuthProvider.refusalClass error) expected $"%A{error}"
+
+            Expect.equal
+                (cases |> List.choose snd |> List.sort)
+                (List.sort CredentialRefusal.all)
+                "the mapping reaches every class"
+
+        testCaseAsync "each refused class is told apart on the API path and the page path, with no credential material"
+        <| async {
+            let s = issuer.Force()
+            let auditLog = TestAuditLog()
+            use! host = startRefusalHost auditLog (AuthAuditHook.AuthAuditHook(auditLog, Logger.silent))
+            use client = host.GetTestClient()
+            let valid = s.MintTokenFor("mallory", [])
+
+            let cases = [
+                CredentialRefusal.Expired, s.MintExpiredToken()
+                CredentialRefusal.SignatureInvalid, spoof valid "mallory" "spoofed-admin"
+                CredentialRefusal.Malformed, "not.a.token"
+                CredentialRefusal.UnknownKey, rekeyed valid
+            ]
+
+            for path in refusalPaths do
+                for reasonClass, token in cases do
+                    let! status, _, _ = sendToken client (Some token) false path
+                    Expect.equal status 401 $"{reasonClass} on {path} is refused"
+
+                let! status, _, _ = sendToken client None false path
+                Expect.equal status 401 $"no credential on {path} is refused"
+
+            let expected = [
+                for path in refusalPaths do
+                    for reasonClass, _ in cases -> "GET " + path, reasonClass
+            ]
+
+            let! snapshot = settleRows auditLog (fun snapshot -> (credentialDenials snapshot).Length >= expected.Length)
+
+            do! host.StopAsync() |> Async.AwaitTask
+
+            let denials = authorizationDenials snapshot
+
+            Expect.equal
+                (credentialDenials snapshot
+                 |> List.map (fun p -> p.Route, p.Verdict)
+                 |> List.sort)
+                (List.sort expected)
+                $"one row per class per path; the trail holds %A{denials |> List.map (fun p -> p.Route, p.Verdict)}"
+
+            Expect.equal
+                (denials
+                 |> List.filter (fun p -> not (List.contains p.Verdict CredentialRefusal.all))
+                 |> List.map (fun p -> p.Route, p.Verdict))
+                [ "GET /api/x", "authentication_required" ]
+                "a request with no credential is the anonymous refusal it was, on the API path only"
+
+            for p in credentialDenials snapshot do
+                Expect.equal p.SubjectKind "anonymous" $"{p.Verdict}: the refused principal is anonymous"
+                Expect.isNone p.SubjectId $"{p.Verdict}: no unverified subject"
+                Expect.stringContains p.Reason p.Verdict $"{p.Verdict}: the reason names the class"
+
+            let trail =
+                snapshot
+                |> List.map (fun (_, e) -> AuditLog.serialiseAuditEvent e)
+                |> String.concat "\n"
+
+            for reasonClass, token in cases do
+                for part in token.Split '.' |> Array.filter (fun p -> p.Length > 8) do
+                    Expect.isFalse (trail.Contains part) $"{reasonClass}: no part of the token reaches the trail"
+
+            Expect.isFalse (trail.Contains "spoofed-admin") "the subject a forged token asserts is never recorded"
+            Expect.isFalse (trail.Contains "mallory") "nor the subject of the token it was forged from"
+            Expect.isFalse (trail.Contains "rogue-key") "nor the key id a token named"
+        }
+
+        testCaseAsync "a flood of refused credentials is bounded: one leading row per route and class, the rest counted"
+        <| async {
+            let s = issuer.Force()
+            let auditLog = TestAuditLog()
+            let hook = AuthAuditHook.AuthAuditHook(auditLog, Logger.silent)
+            use! host = startRefusalHost auditLog hook
+            use client = host.GetTestClient()
+            let expired = s.MintExpiredToken()
+            let forged = spoof (s.MintTokenFor("mallory", [])) "mallory" "spoofed-admin"
+            let probes = 25
+
+            // Interleaved, so each class arrives inside the other's window.
+            for _ in 1..probes do
+                for path in refusalPaths do
+                    let! _ = sendToken client (Some expired) false path
+                    let! _ = sendToken client (Some forged) false path
+                    ()
+
+            let expected = [
+                for path in refusalPaths do
+                    for reasonClass in [ CredentialRefusal.Expired; CredentialRefusal.SignatureInvalid ] ->
+                        "GET " + path, reasonClass
+            ]
+
+            let! leading = settleRows auditLog (fun snapshot -> (credentialDenials snapshot).Length >= expected.Length)
+
+            Expect.equal
+                (credentialDenials leading
+                 |> List.map (fun p -> p.Route, p.Verdict, p.DedupCount)
+                 |> List.sort)
+                (expected |> List.map (fun (route, verdict) -> route, verdict, 1) |> List.sort)
+                "inside the window, one leading row per route and class, and no more"
+
+            do! hook.FlushPending()
+
+            let! flushed =
+                settleRows auditLog (fun snapshot -> (credentialDenials snapshot).Length >= 2 * expected.Length)
+
+            do! host.StopAsync() |> Async.AwaitTask
+
+            let rows = credentialDenials flushed
+            Expect.equal rows.Length (2 * expected.Length) "a leading row and one summary per route and class"
+
+            let totals =
+                rows
+                |> List.groupBy (fun p -> p.Route, p.Verdict)
+                |> List.map (fun (key, group) -> key, group |> List.sumBy _.DedupCount)
+                |> List.sort
+
+            Expect.equal
+                totals
+                (expected |> List.map (fun key -> key, probes) |> List.sort)
+                "every refusal is counted, under its own class"
+        }
+    ]
+
 let tests =
     testList "GatedSsr (Phase 86)" [
         parseTests
@@ -3194,4 +3404,5 @@ let tests =
         readerRefusalAuditTests
         publicationPipelineTests
         inPlatformGrantTests
+        refusedCredentialTests
     ]

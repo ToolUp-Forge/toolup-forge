@@ -101,6 +101,11 @@ ToolUp.Facts.FactPopulationView.PeriodTo : Microsoft.FSharp.Core.FSharpOption`1[
 ToolUp.Facts.FactPopulationView.StaleCount : System.Int32 { get }
 ToolUp.Facts.FactPopulationView.SubjectCount : System.Int32 { get }
 ToolUp.Facts.FactPopulationView.ValueStatisticsWithheld : System.Boolean { get }
+ToolUp.Facts.FactRollUp (class)
+ToolUp.Facts.FactRollUp.Additive : System.String (literal)
+ToolUp.Facts.FactRollUp.NonAdditive : System.String (literal)
+ToolUp.Facts.FactRollUp.Undeclared : System.String (literal)
+ToolUp.Facts.FactRollUp.isAdditive(System.String) : System.Boolean
 ToolUp.Facts.FactRowDirection (class)
 ToolUp.Facts.FactRowDirection.BottomOfRanking : ToolUp.Facts.FactRowDirection { get }
 ToolUp.Facts.FactRowDirection.IsBottomOfRanking : System.Boolean { get }
@@ -170,13 +175,14 @@ ToolUp.Facts.FactRunPage.Runs : Microsoft.FSharp.Collections.FSharpList`1[ToolUp
 ToolUp.Facts.FactRunPage.TableId : System.String { get }
 ToolUp.Facts.FactRunPage.TotalRuns : System.Int32 { get }
 ToolUp.Facts.FactSeries (class)
-ToolUp.Facts.FactSeries..ctor(System.String, System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String], System.String, System.DateTime, System.DateTime, System.String, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.FactSeriesPoint], System.Int32, System.Int32, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.FactWithheldCount], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.FactSeriesViewIdentity])
+ToolUp.Facts.FactSeries..ctor(System.String, System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String], System.String, System.DateTime, System.DateTime, System.String, System.String, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.FactSeriesPoint], System.Int32, System.Int32, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.FactWithheldCount], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.FactSeriesViewIdentity])
 ToolUp.Facts.FactSeries.DisplayFormat : System.String { get }
 ToolUp.Facts.FactSeries.MaxPoints : System.Int32 { get }
 ToolUp.Facts.FactSeries.Metric : System.String { get }
 ToolUp.Facts.FactSeries.PeriodFrom : System.DateTime { get }
 ToolUp.Facts.FactSeries.PeriodTo : System.DateTime { get }
 ToolUp.Facts.FactSeries.Points : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.FactSeriesPoint] { get }
+ToolUp.Facts.FactSeries.RollUp : System.String { get }
 ToolUp.Facts.FactSeries.SubjectLevel : System.String { get }
 ToolUp.Facts.FactSeries.SubjectPrefix : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
 ToolUp.Facts.FactSeries.TableId : System.String { get }
@@ -250,9 +256,10 @@ ToolUp.Facts.FactSliceCell.SubjectPath : Microsoft.FSharp.Collections.FSharpList
 ToolUp.Facts.FactSliceCell.Value : Microsoft.FSharp.Core.FSharpOption`1[System.Decimal] { get }
 ToolUp.Facts.FactSliceCell.WithheldPolicy : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
 ToolUp.Facts.FactSliceMetric (class)
-ToolUp.Facts.FactSliceMetric..ctor(System.String, System.String)
+ToolUp.Facts.FactSliceMetric..ctor(System.String, System.String, System.String)
 ToolUp.Facts.FactSliceMetric.DisplayFormat : System.String { get }
 ToolUp.Facts.FactSliceMetric.Metric : System.String { get }
+ToolUp.Facts.FactSliceMetric.RollUp : System.String { get }
 ToolUp.Facts.FactSliceQuery (class)
 ToolUp.Facts.FactSliceQuery..ctor(System.String, System.DateTime, System.DateTime, Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[System.String])
 ToolUp.Facts.FactSliceQuery.Metrics : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }

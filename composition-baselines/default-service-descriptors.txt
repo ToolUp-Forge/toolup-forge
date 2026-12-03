@@ -224,6 +224,7 @@ ToolUp.Platform.ConfigValidation+IConfigValidator	Singleton
 ToolUp.Platform.ConfigValidation+IConfigValidator	Singleton
 ToolUp.Platform.ConfigValidation+IConfigValidator	Singleton
 ToolUp.Platform.ConfigValidation+IConfigValidator	Singleton
+ToolUp.Platform.ConfigValidation+IConfigValidator	Singleton
 ToolUp.Platform.Files.FileManagement+FileManagementRuntime	Singleton
 ToolUp.Platform.Files.FileManagement+ISessionFileStores	Singleton
 ToolUp.Platform.IPendingInviteStore	Singleton
