@@ -71,6 +71,11 @@ type DeliveredRun = {
     /// Where the committed payload landed (`IDataObjectStore` object id).
     /// `None` for a table that did not commit.
     ResultObjectId: string option
+    /// The version of `ResultObjectId` the run wrote, as `Save` returned it,
+    /// so a hook addresses the run's own result exactly. `None` wherever
+    /// `ResultObjectId` is `None`, and on runs recorded before the field
+    /// existed.
+    ResultVersion: int option
     /// When the table settled.
     SettledAt: DateTime
     Outcome: DeliveredOutcome
@@ -383,6 +388,7 @@ let private deliveredRun (sourceId: DataSourceId) (table: string) (result: Resul
         Table = run.Table
         RunId = Some run.RunId
         ResultObjectId = run.ResultObjectId
+        ResultVersion = run.ResultVersion
         SettledAt = run.CompletedAt |> Option.defaultValue DateTime.UtcNow
         Outcome =
             match run.Status, run.Error with
@@ -395,6 +401,7 @@ let private deliveredRun (sourceId: DataSourceId) (table: string) (result: Resul
         Table = table
         RunId = None
         ResultObjectId = None
+        ResultVersion = None
         SettledAt = DateTime.UtcNow
         Outcome = DeliveredOutcome.Failed err
       }

@@ -141,10 +141,11 @@ ToolUp.Platform.Jobs.DeliveryCompleted+DeliveredOutcome+Tags (class)
 ToolUp.Platform.Jobs.DeliveryCompleted+DeliveredOutcome+Tags.Committed : System.Int32 (literal)
 ToolUp.Platform.Jobs.DeliveryCompleted+DeliveredOutcome+Tags.Failed : System.Int32 (literal)
 ToolUp.Platform.Jobs.DeliveryCompleted+DeliveredRun (class)
-ToolUp.Platform.Jobs.DeliveryCompleted+DeliveredRun..ctor(System.String, System.String, Microsoft.FSharp.Core.FSharpOption`1[System.Guid], Microsoft.FSharp.Core.FSharpOption`1[System.String], System.DateTime, ToolUp.Platform.Jobs.DeliveryCompleted+DeliveredOutcome)
+ToolUp.Platform.Jobs.DeliveryCompleted+DeliveredRun..ctor(System.String, System.String, Microsoft.FSharp.Core.FSharpOption`1[System.Guid], Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[System.Int32], System.DateTime, ToolUp.Platform.Jobs.DeliveryCompleted+DeliveredOutcome)
 ToolUp.Platform.Jobs.DeliveryCompleted+DeliveredRun.DataSourceId : System.String { get }
 ToolUp.Platform.Jobs.DeliveryCompleted+DeliveredRun.Outcome : ToolUp.Platform.Jobs.DeliveryCompleted+DeliveredOutcome { get }
 ToolUp.Platform.Jobs.DeliveryCompleted+DeliveredRun.ResultObjectId : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
+ToolUp.Platform.Jobs.DeliveryCompleted+DeliveredRun.ResultVersion : Microsoft.FSharp.Core.FSharpOption`1[System.Int32] { get }
 ToolUp.Platform.Jobs.DeliveryCompleted+DeliveredRun.RunId : Microsoft.FSharp.Core.FSharpOption`1[System.Guid] { get }
 ToolUp.Platform.Jobs.DeliveryCompleted+DeliveredRun.SettledAt : System.DateTime { get }
 ToolUp.Platform.Jobs.DeliveryCompleted+DeliveredRun.Table : System.String { get }
