@@ -85,9 +85,9 @@ The Phase 287 golden-file gate gains a second, sibling baseline: `composition-ba
 Both baselines are approved by the same flag, so accepting a composition change accepts its topology consequence in the same act:
 
 ```powershell
-$env:TOOLUP_APPROVE_COMPOSITION = "1"
+$env:TOOLUP_APPROVE = "composition"
 dotnet run --project src/ToolUp.Platform.Tests/ToolUp.Platform.Tests.fsproj
-$env:TOOLUP_APPROVE_COMPOSITION = $null
+$env:TOOLUP_APPROVE = $null
 ```
 
 ## Rollback

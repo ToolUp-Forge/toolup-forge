@@ -85,9 +85,9 @@ Pass `DefectError` to `serviceRegistration` to make DSR completeness a boot gate
 `composition-baselines/data-footprint-baseline.json` is a third golden file beside the composition and event-topology baselines, approved by the same flag:
 
 ```powershell
-$env:TOOLUP_APPROVE_COMPOSITION = "1"
+$env:TOOLUP_APPROVE = "composition"
 dotnet run --project src/ToolUp.Platform.Tests/ToolUp.Platform.Tests.fsproj
-$env:TOOLUP_APPROVE_COMPOSITION = $null
+$env:TOOLUP_APPROVE = $null
 ```
 
 The failure renders through `DataFootprint.renderDelta`, which prints each class with its `PII` marker — so "a component started persisting personal data" is legible in the failure itself.

@@ -109,20 +109,12 @@ module private JwtMinter =
     /// / `iat` / `nbf` which are emitted as numbers. Keep the test
     /// fixture format narrow; the provider parses the payload with
     /// System.Text.Json and reads the specific claims it cares about.
-    let mint (secret: string) (claims: (string * obj) list) =
+    /// Mint an HS256 JWT whose payload is `payloadJson` verbatim, so a test
+    /// can sign a payload no claim list produces.
+    let mintRaw (secret: string) (payloadJson: string) =
         let header = """{"alg":"HS256","typ":"JWT"}"""
         let headerB64 = base64UrlEncode (Encoding.UTF8.GetBytes header)
-
-        let payloadObj =
-            let opts = JsonSerializerOptions()
-            let dict = System.Collections.Generic.Dictionary<string, obj>()
-
-            for k, v in claims do
-                dict[k] <- v
-
-            JsonSerializer.Serialize(dict, opts)
-
-        let payloadB64 = base64UrlEncode (Encoding.UTF8.GetBytes payloadObj)
+        let payloadB64 = base64UrlEncode (Encoding.UTF8.GetBytes payloadJson)
 
         let message = Encoding.UTF8.GetBytes $"{headerB64}.{payloadB64}"
         use hmac = new HMACSHA256(Encoding.UTF8.GetBytes secret)
@@ -130,6 +122,14 @@ module private JwtMinter =
         let sigB64 = base64UrlEncode signature
 
         $"{headerB64}.{payloadB64}.{sigB64}"
+
+    let mint (secret: string) (claims: (string * obj) list) =
+        let dict = System.Collections.Generic.Dictionary<string, obj>()
+
+        for k, v in claims do
+            dict[k] <- v
+
+        mintRaw secret (JsonSerializer.Serialize(dict, JsonSerializerOptions()))
 
 // ─── HeaderAuthProvider ─────────────────────────────────────────────
 
@@ -421,8 +421,8 @@ let private staticJwtRefusalTests =
 
         header + token.Substring(token.IndexOf '.')
 
-    let refused (reasonClass: string) (token: string) (secrets: string list) =
-        testCaseAsync reasonClass
+    let refusedAs (name: string) (reasonClass: string) (token: string) (secrets: string list) =
+        testCaseAsync name
         <| async {
             let! rows =
                 RefusalAudit.rowsFor (provider config) (fun ctx ->
@@ -433,6 +433,8 @@ let private staticJwtRefusalTests =
 
             RefusalAudit.expectRows (Some reasonClass) (tokenParts @ secrets) rows
         }
+
+    let refused (reasonClass: string) = refusedAs reasonClass reasonClass
 
     testList "StaticJwtAuthProvider — a refused credential is audited with its class" [
         testCaseAsync "a request with no credential writes no row"
@@ -474,6 +476,21 @@ let private staticJwtRefusalTests =
         refused CredentialRefusal.ClaimUnusable (mint [ "sub", box "../etc/passwd"; "exp", futureExp () ]) [
             "etc/passwd"
         ]
+        refusedAs
+            "a signed token whose exp is not a number is malformed"
+            CredentialRefusal.Malformed
+            (mint [ "sub", box "mallory"; "exp", box "tomorrow" ])
+            [ "mallory" ]
+        refusedAs
+            "a signed token whose nbf is not a number is malformed"
+            CredentialRefusal.Malformed
+            (mint [ "sub", box "mallory"; "exp", futureExp (); "nbf", box "yesterday" ])
+            [ "mallory" ]
+        refusedAs
+            "a signed token whose payload is not a JSON object is malformed"
+            CredentialRefusal.Malformed
+            (JwtMinter.mintRaw testSecret """["mallory"]""")
+            [ "mallory" ]
     ]
 
 // ─── OidcAuthProvider ───────────────────────────────────────────────
