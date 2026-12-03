@@ -182,9 +182,9 @@ let private nativeEmission (readers: IPayloadReader list) (connector: IDataSourc
 // matching connector + the credential (via `ISecretStore` thunk
 // pattern, only when the connector's declared `CredentialNeed` says it
 // takes one), runs `Connect → GetSchema → Query`, persists the schema as its own
-// content-addressed object, writes the resulting bytes
-// through `IDataObjectStore.Save` with `Versioned` policy so each
-// refresh creates a new version while preserving history (the store's
+// content-addressed object, and writes the resulting bytes as a claimed
+// next version (`saveNextVersion`, `Versioned` policy) so each refresh
+// creates a version of its own while preserving history (the store's
 // immutability guarantee).
 //
 // Persistence: one `IngestionRun` blob per attempt under
@@ -316,25 +316,26 @@ type DataIngestor
     // Answers `(schemaRef, drift)`; `drift` is `None` when there is no
     // earlier recorded schema to compare with. `None` overall when the
     // schema could not be persisted — the payload then carries no ref.
+    // The version is claimed, as the payload's is: two runs that read
+    // different schemas each keep a version, where two unconditional saves
+    // would write the same one and drop a schema from the history. Two runs
+    // that both see the same new schema may each record a version of it.
     let persistSchema scopeId (sourceId: DataSourceId) (table: string) (schema: TableSchema) = async {
         let schemaId = IngestedPayload.schemaObjectId sourceId table
         let bytes = IngestedPayload.serializeSchema schema
 
         let! previous = objectStore.Get(scopeId, schemaId)
 
-        let save () =
-            objectStore.Save(
-                scopeId,
-                schemaId,
-                bytes,
-                IngestedPayload.SchemaDataType,
-                "_system",
-                Map.ofList [ "source-id", sourceId; "table", table ],
-                Versioned
-            )
-
         let saved drift = async {
-            match! save () with
+            match!
+                saveNextVersion
+                    objectStore
+                    scopeId
+                    schemaId
+                    bytes
+                    IngestedPayload.SchemaDataType
+                    (Map.ofList [ "source-id", sourceId; "table", table ])
+            with
             | Ok schemaObject -> return Some(schemaObject.ContentHash, drift)
             | Error e ->
                 logger.Warn

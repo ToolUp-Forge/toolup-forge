@@ -102,6 +102,25 @@ let private recording (handed: ResizeArray<string>) (inner: IDataSource) =
             inner.Query(ctx, sql)
     }
 
+/// A delegating connector whose `GetSchema` answers each of `schemas` in
+/// turn, one per call, so runs in flight together read different schemas.
+let private schemaPerCall (schemas: TableSchema array) (inner: IDataSource) =
+    let calls = ref -1
+
+    { new IDataSource with
+        member _.Kind = inner.Kind
+        member _.Capabilities = inner.Capabilities
+        member _.Connect ctx = inner.Connect ctx
+        member _.ListTables ctx = inner.ListTables ctx
+
+        member _.GetSchema(_, _) = async {
+            let call = System.Threading.Interlocked.Increment calls
+            return Ok schemas[call % schemas.Length]
+        }
+
+        member _.Query(ctx, sql) = inner.Query(ctx, sql)
+    }
+
 type private Rig = {
     Ingestor: IDataIngestor
     Store: IDataObjectStore
@@ -897,6 +916,57 @@ let tests =
                     stored
                     (named |> Array.sort |> List.ofArray)
                     "the named versions are exactly the versions stored"
+            }
+
+            test "two concurrent runs reading different schemas each keep a schema version" {
+                let retyped =
+                    schemaOf [ "id", "INT64", false; "amount", "STRING", true; "region", "STRING", true ]
+
+                let r = rigWith (schemaPerCall [| baseSchema; retyped |])
+                seed r "id,amount,region\n1,10.5,EU\n" baseSchema
+
+                let runs =
+                    [ 1..2 ]
+                    |> List.map (fun _ -> r.Ingestor.RunIngestion(scopeId, sourceId, table))
+                    |> Async.Parallel
+                    |> Async.RunSynchronously
+                    |> Array.map (function
+                        | Ok run -> run
+                        | Error e -> failtest $"ingestion refused: {e}")
+
+                // Each run's own payload version, not the head: the head is
+                // whichever run wrote last.
+                let refs =
+                    runs
+                    |> Array.map (fun run ->
+                        let payload =
+                            match
+                                r.Store.GetVersion(scopeId, run.ResultObjectId.Value, run.ResultVersion.Value)
+                                |> Async.RunSynchronously
+                            with
+                            | Ok(payload, _) -> payload
+                            | Error e -> failtest $"the named version is unreadable: {e}"
+
+                        IngestedPayload.schemaRef payload
+                        |> Option.defaultWith (fun () -> failtest "a run wrote no schema-ref"))
+                    |> Array.sort
+                    |> List.ofArray
+
+                Expect.equal (List.distinct refs).Length 2 "the two runs read different schemas"
+
+                let versions =
+                    r.Store.ListVersions(scopeId, IngestedPayload.schemaObjectId sourceId table)
+                    |> Async.RunSynchronously
+
+                Expect.equal
+                    (versions |> List.map _.Version |> List.distinct |> List.length)
+                    versions.Length
+                    $"no version was written twice: {versions |> List.map _.Version}"
+
+                Expect.equal
+                    (versions |> List.map _.ContentHash |> List.sort)
+                    refs
+                    "each schema a payload references is a version of the schema object"
             }
 
             test "a failed run names no version" {
