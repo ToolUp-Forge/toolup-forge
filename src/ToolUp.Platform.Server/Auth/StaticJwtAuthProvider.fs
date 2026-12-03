@@ -40,45 +40,59 @@ module private Jwt =
         else
             refuse CredentialRefusal.SignatureInvalid "Invalid signature"
 
-    /// Decode the payload and return it as a JsonDocument.
+    /// Decode the payload and return it as a JsonDocument. A payload that
+    /// is not a JSON object is malformed: every claim read below assumes one.
     let decodePayload (payload: string) =
         try
             let bytes = Base64Url.decode payload
             let json = Encoding.UTF8.GetString(bytes)
-            Ok(JsonDocument.Parse(json))
+            let doc = JsonDocument.Parse(json)
+
+            if doc.RootElement.ValueKind = JsonValueKind.Object then
+                Ok doc
+            else
+                doc.Dispose()
+                refuse CredentialRefusal.Malformed "JWT payload is not a JSON object"
         with ex ->
             refuse CredentialRefusal.Malformed $"Failed to decode JWT payload: {ex.Message}"
+
+    /// A time claim as whole seconds since the epoch: `None` when absent,
+    /// and a malformed refusal when present but not an integral number.
+    let private timeClaim (name: string) (doc: JsonDocument) =
+        match doc.RootElement.TryGetProperty(name) with
+        | true, elem when elem.ValueKind = JsonValueKind.Number ->
+            match elem.TryGetInt64() with
+            | true, seconds -> Ok(Some seconds)
+            | false, _ -> refuse CredentialRefusal.Malformed $"'{name}' claim is not a whole number of seconds"
+        | true, _ -> refuse CredentialRefusal.Malformed $"'{name}' claim is not a number"
+        | false, _ -> Ok None
 
     /// Check the 'exp' claim. A token with no `exp` is rejected —
     /// "no expiry" is never a safe default for a bearer credential
     /// (matches `OidcAuthProvider.validateExpiry`, which returns
     /// `MissingExpiry`).
     let checkExpiry (doc: JsonDocument) =
-        match doc.RootElement.TryGetProperty("exp") with
-        | true, expElem ->
-            let exp = expElem.GetInt64()
-            let now = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
-
-            if exp + JwtCrypto.clockSkewSeconds < now then
+        match timeClaim "exp" doc with
+        | Ok(Some exp) ->
+            if exp + JwtCrypto.clockSkewSeconds < DateTimeOffset.UtcNow.ToUnixTimeSeconds() then
                 refuse CredentialRefusal.Expired "Token expired"
             else
                 Ok()
-        | false, _ -> refuse CredentialRefusal.NoExpiry "Missing 'exp' claim"
+        | Ok None -> refuse CredentialRefusal.NoExpiry "Missing 'exp' claim"
+        | Error refusal -> Error refusal
 
     /// Check the optional 'nbf' (not-before) claim. Absent `nbf` is
     /// fine (the claim is optional per RFC 7519); a present `nbf` in
     /// the future rejects the token (matches `OidcAuthProvider`).
     let checkNotBefore (doc: JsonDocument) =
-        match doc.RootElement.TryGetProperty("nbf") with
-        | true, nbfElem ->
-            let nbf = nbfElem.GetInt64()
-            let now = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
-
-            if nbf - JwtCrypto.clockSkewSeconds > now then
+        match timeClaim "nbf" doc with
+        | Ok(Some nbf) ->
+            if nbf - JwtCrypto.clockSkewSeconds > DateTimeOffset.UtcNow.ToUnixTimeSeconds() then
                 refuse CredentialRefusal.NotYetValid "Token not yet valid (nbf)"
             else
                 Ok()
-        | false, _ -> Ok()
+        | Ok None -> Ok()
+        | Error refusal -> Error refusal
 
     /// Extract a string claim, returning None if missing.
     let getClaim (name: string) (doc: JsonDocument) =
