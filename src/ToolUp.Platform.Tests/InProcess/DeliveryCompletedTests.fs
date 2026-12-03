@@ -363,6 +363,10 @@ let private requestTests =
                 (delivery.Runs |> List.forall (fun r -> r.ResultObjectId.IsSome))
                 "and where its payload landed"
 
+            Expect.isTrue
+                (delivery.Runs |> List.forall (fun r -> r.ResultVersion.IsSome))
+                "and the version it wrote there"
+
             match delivery.Origin with
             | DeliveryOrigin.Request(m, p) ->
                 Expect.equal m "POST" "the request's method"
@@ -390,6 +394,7 @@ let private requestTests =
                 Expect.equal unseeded.Table "never-seeded" "the table the source had no content for"
                 Expect.isSome unseeded.RunId "its run was recorded"
                 Expect.isNone unseeded.ResultObjectId "and landed nowhere"
+                Expect.isNone unseeded.ResultVersion "so it names no version"
 
                 match unseeded.Outcome with
                 | DeliveredOutcome.Failed(SchemaMismatch _) -> ()
@@ -397,6 +402,7 @@ let private requestTests =
 
                 Expect.equal unconfigured.DataSourceId "unconfigured" "the unconfigured source"
                 Expect.isNone unconfigured.RunId "refused before any run was recorded"
+                Expect.isNone unconfigured.ResultVersion "and wrote no version"
 
                 match unconfigured.Outcome with
                 | DeliveredOutcome.Failed(UnexpectedFailure _) -> ()
