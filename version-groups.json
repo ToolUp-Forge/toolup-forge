@@ -5,7 +5,7 @@
     {
       "id": "core",
       "property": "ToolUpSdkVersion",
-      "version": "0.46.0",
+      "version": "0.46.1",
       "lockstep": true,
       "projects": [
         "src/ToolUp.Platform.*/**",
