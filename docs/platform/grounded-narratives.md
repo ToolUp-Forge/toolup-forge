@@ -424,12 +424,23 @@ longer approved, and a line taken off the allowlist; a forecast valid at its as-
 moved to another artifact, or whose input was revised, is superseded, naming the reference it has now.
 The stored coefficients carry no covariance, so a model-backed forecast states no interval and a published
 report refuses it: it belongs to chat and internal reports. The certificate's `forecast` admission names
-the line, the artifact's composite key and the as-of.
+the line, the artifact's composite key, the as-of and the support its inputs lay inside (`support`).
 
-An input is in the artifact's declared support only if the artifact declares one, and the Compute fit
-provider's artifact declares none, so no input is flagged as out of support yet.
+**A model is never extrapolated.** A Compute fit records its **support** in the artifact
+(`fuaran.compute.fit/v2`): for every dataset column its score reads, the least and greatest value the
+training vintage held of a number, the levels it held of a category (a categorical, text or boolean
+column, the series' `subject` among them when the pipeline reads it), and no bound on a timestamp, since a
+forecast reaches past the training periods by its nature. The values are exact, never rounded, and a
+column with no non-missing training value is a fit refusal by name. `forecast_with_model` refuses a value
+outside the support, naming the line, the input, its value and the bound it crossed (`below the minimum 7`,
+`above the maximum 14`, or a level never trained); a value on a bound is served. An artifact in the earlier
+format (`fuaran.compute.fit/v1`) declares no support: it still loads and scores through the provider, and
+the tool refuses its line by name, saying it needs a refit. The gate's re-score goes through the same
+check, so a quoted forecast whose inputs have since left the support, or whose line now names an artifact
+that declares none, is refused with the same case.
 
-Recipe: [`docs/migrations/1222-forecast-with-model.md`](../migrations/1222-forecast-with-model.md).
+Recipe: [`docs/migrations/1222-forecast-with-model.md`](../migrations/1222-forecast-with-model.md); the
+refit of an existing line: [`docs/migrations/1450-model-fit-support.md`](../migrations/1450-model-fit-support.md).
 
 ### A model line monitored, and suspended when it stops working
 

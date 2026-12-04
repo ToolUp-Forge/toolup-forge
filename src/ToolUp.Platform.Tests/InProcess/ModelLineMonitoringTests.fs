@@ -180,6 +180,8 @@ let private schema: DatasetSchema = {
 let private month (m: int) =
     DateTimeOffset(2025, 1, 1, 0, 0, 0, TimeSpan.Zero).AddMonths(m - 1)
 
+/// Spend from 8 to 15, so the support covers every planned spend the tests
+/// forecast from.
 let private rows (slope: float) : DatasetRow list = [
     for m in 1..8 ->
         {
@@ -187,8 +189,8 @@ let private rows (slope: float) : DatasetRow list = [
                 DatasetValue.Categorical "north"
                 DatasetValue.Timestamp(month m)
                 DatasetValue.Timestamp(month (m + 1))
-                DatasetValue.Decimal(DatasetDecimal.tryParse (string m) |> Option.get)
-                DatasetValue.Float(5.0 + slope * float m + (if m % 2 = 0 then 0.5 else -0.5))
+                DatasetValue.Decimal(DatasetDecimal.tryParse (string (m + 7)) |> Option.get)
+                DatasetValue.Float(5.0 + slope * float (m + 7) + (if m % 2 = 0 then 0.5 else -0.5))
             ]
         }
 ]
