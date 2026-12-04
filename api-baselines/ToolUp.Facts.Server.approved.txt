@@ -711,6 +711,7 @@ ToolUp.Facts.DatasetModelRefusalModule (class)
 ToolUp.Facts.DatasetModelRefusalModule.code(ToolUp.Facts.DatasetModelRefusal) : System.String
 ToolUp.Facts.DatasetModelRefusalModule.describe(ToolUp.Facts.DatasetModelRefusal) : System.String
 ToolUp.Facts.DatasetModelRegistry (class)
+ToolUp.Facts.DatasetModelRegistry.LevelsOf(System.String) : Microsoft.FSharp.Collections.FSharpList`1[System.String]
 ToolUp.Facts.DatasetModelRegistry.Models : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.RegisteredDatasetModel] { get }
 ToolUp.Facts.DatasetModelRegistry.TryDescription(System.String) : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Grounding.FactTableDescription]
 ToolUp.Facts.DatasetModelRegistry.TryModelOf(System.String) : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.RegisteredDatasetModel]
@@ -1438,6 +1439,20 @@ ToolUp.Facts.FactTableImportedCell.From : System.DateTime { get }
 ToolUp.Facts.FactTableImportedCell.Metric : System.String { get }
 ToolUp.Facts.FactTableImportedCell.Subject : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
 ToolUp.Facts.FactTableImportedCell.To : System.DateTime { get }
+ToolUp.Facts.FactTableLevelCollision (class)
+ToolUp.Facts.FactTableLevelCollision..ctor(System.String, System.String, ToolUp.Facts.FactSliceLevelCollision)
+ToolUp.Facts.FactTableLevelCollision.Collision : ToolUp.Facts.FactSliceLevelCollision { get }
+ToolUp.Facts.FactTableLevelCollision.ModuleName : System.String { get }
+ToolUp.Facts.FactTableLevelCollision.Table : System.String { get }
+ToolUp.Facts.FactTableLevelColumns (class)
+ToolUp.Facts.FactTableLevelColumns.CollisionRule : System.String (literal)
+ToolUp.Facts.FactTableLevelColumns.ValidatorName : System.String (literal)
+ToolUp.Facts.FactTableLevelColumns.collisions(Microsoft.FSharp.Collections.FSharpList`1[Fuaran.Facts.SubjectDefinition], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Grounding.FactTableRegistration]) : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.FactTableLevelCollision]
+ToolUp.Facts.FactTableLevelColumns.describe(ToolUp.Facts.FactTableLevelCollision) : System.String
+ToolUp.Facts.FactTableLevelColumns.levelsOf(Microsoft.FSharp.Collections.FSharpList`1[Fuaran.Facts.SubjectDefinition], ToolUp.Platform.Grounding.FactTableDefinition) : Microsoft.FSharp.Collections.FSharpList`1[System.String]
+ToolUp.Facts.FactTableLevelColumns.validationResult(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.FactTableLevelCollision]) : ToolUp.Platform.ConfigValidation+ValidationResult
+ToolUp.Facts.FactTableLevelColumnsValidator (class)
+ToolUp.Facts.FactTableLevelColumnsValidator..ctor(Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Grounding.IMetricRegistry]], Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Grounding.IFactTableRegistry]])
 ToolUp.Facts.FactTableLevelView (class)
 ToolUp.Facts.FactTableLevelView..ctor(System.String, Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.FactLevelMembers])
 ToolUp.Facts.FactTableLevelView.Description : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }

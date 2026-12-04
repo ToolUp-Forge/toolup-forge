@@ -1303,10 +1303,17 @@ module FactBrowseHandler =
                 | None when request.PeriodFrom >= request.PeriodTo ->
                     return Error(FactBrowseApi.periodRangeRefusal request.PeriodFrom request.PeriodTo)
                 | None ->
+                    let subject =
+                        deps.Registry |> Option.bind (fun r -> r.TryGetSubject table.Hierarchy)
+
                     let depth =
-                        deps.Registry
-                        |> Option.bind (fun r -> r.TryGetSubject table.Hierarchy)
+                        subject
                         |> Option.bind (fun subject -> FactTableDefinition.levelDepth subject table.Level)
+
+                    let levels =
+                        subject
+                        |> Option.map (fun subject -> FactBrowseSlice.tableLevels subject.Levels table.Level)
+                        |> Option.defaultValue []
 
                     let! listingRow = listing deps scope table
 
@@ -1386,7 +1393,10 @@ module FactBrowseHandler =
                         let cells = perMetric |> Seq.collect cellsOf |> List.ofSeq
                         let withheld = cells |> List.choose _.WithheldPolicy
 
-                        match FactBrowseSlice.build metrics cells |> Result.bind FactBrowseSlice.encode with
+                        match
+                            FactBrowseSlice.buildWithLevels levels metrics cells
+                            |> Result.bind FactBrowseSlice.encode
+                        with
                         | Error e -> return Error e
                         | Ok encoded ->
                             return
