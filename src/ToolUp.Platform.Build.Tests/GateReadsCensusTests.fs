@@ -524,6 +524,7 @@ let tests =
                         Packs = packs |> List.map fst
                         Family = TestLane.Selection.familyOf packs
                         Graph = None
+                        Map = None
                         Read = fun p -> tryRead p
                         ListsFile = ""
                         Command = "census"

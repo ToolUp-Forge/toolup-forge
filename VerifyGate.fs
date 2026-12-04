@@ -168,6 +168,7 @@ let driverFlags: FlagSpec =
             "--run"
             "--since"
             "--map"
+            "--jobs"
         ]
     }
 

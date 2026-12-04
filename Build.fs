@@ -500,6 +500,9 @@ let main args =
     // closure (the pack's project and every project it references) owns a
     // changed path, with their last recorded case counts, and names the rest
     // as skipped; `declared` (the default) is the list-level selection.
+    // `--map <file>` names the coverage map the derived source reads
+    // (default `test-coverage-map.json`, when it exists; `--map none` reads
+    // none). A map whose digest does not match its content is refused.
     Target.create "Select" (fun _ ->
         let root = Path.getFullName "."
 
@@ -572,6 +575,45 @@ let main args =
             | other ->
                 failwithf "Select: `--source %s` is not a source; give `declared` (the default) or `graph`." other
 
+        let family = TestLane.Selection.familyOf packProjects
+
+        let map =
+            match Flags.value "--map" flags |> Option.defaultValue CoverageMap.FileName with
+            | "none" -> None
+            | path when not (File.Exists(Path.Combine(root, path))) ->
+                Trace.tracefn "Select: no coverage map at %s, so the derived source is empty." path
+                None
+            | path ->
+                match CoverageMap.parse (File.ReadAllText(Path.Combine(root, path))) with
+                | Error why -> failwithf "Select: %s: %s" path why
+                | Ok(m, digest) ->
+                    let head = headSha |> Option.defaultValue "HEAD"
+
+                    let inHistory =
+                        (Git.run root [ "merge-base"; "--is-ancestor"; m.Tree; head ]).ExitCode = 0
+
+                    let age =
+                        if inHistory then
+                            let headTime =
+                                System.DateTimeOffset.Parse(
+                                    (Git.read root [ "show"; "-s"; "--format=%cI"; head ]).Trim()
+                                )
+
+                            Some(headTime - m.TreeTime)
+                        else
+                            None
+
+                    let familyRows = family |> List.map fst |> set
+
+                    Some {
+                        TestLane.Selection.MapInputs.Map = m
+                        TestLane.Selection.MapInputs.Digest = digest
+                        TestLane.Selection.MapInputs.Path = TestLane.Selection.normalise path
+                        TestLane.Selection.MapInputs.Age = age
+                        TestLane.Selection.MapInputs.FamilyProjects =
+                            packProjects |> List.filter (fst >> familyRows.Contains) |> List.map snd
+                    }
+
         let manifest =
             TestLane.Selection.select {
                 Base = baseSha
@@ -579,8 +621,9 @@ let main args =
                 Paths = paths
                 Declared = Flags.value "--declared" flags |> Option.map lines |> Option.defaultValue []
                 Packs = config.TestPacks |> List.map _.Name
-                Family = TestLane.Selection.familyOf packProjects
+                Family = family
                 Graph = graph
+                Map = map
                 Read =
                     fun relative ->
                         let full = Path.Combine(root, relative)
@@ -598,7 +641,14 @@ let main args =
         Directory.CreateDirectory(Path.GetDirectoryName out) |> ignore
         File.WriteAllText(out, TestLane.Selection.toJson manifest)
 
-        File.WriteAllText(listsFile, TestLane.Lists.render (Some out) manifest.Forced manifest.Lists)
+        File.WriteAllText(
+            listsFile,
+            TestLane.Lists.render
+                (Some out)
+                (manifest.Map |> Option.map (fun _ -> TestLane.Selection.mapLine manifest))
+                manifest.Forced
+                manifest.Lists
+        )
 
         TestLane.Selection.summaryLines manifest |> List.iter (Trace.tracefn "%s")
 
@@ -608,6 +658,210 @@ let main args =
             listsFile
             TestLane.ListsVariableName
             listsFile)
+
+    // The coverage map the `affected` lane derives lists from (`CoverageMap`):
+    // each registered list of each Platform-family pack run alone, in its own
+    // process, with the runtime's method-compilation events recorded from
+    // before `main` through the startup hook.
+    //
+    // Usage: `dotnet run --project Build.fsproj -- Coverage [--run <row>,...]
+    //   [--jobs <n>] [--out <map>]`
+    //
+    // Builds the family's packs, runs every list (`--jobs` processes at a
+    // time, one by default), re-runs alone each list that failed or wrote no
+    // record, and writes the map (default `test-coverage-map.json`) over
+    // HEAD. A list still without a record fails the target: the map would
+    // otherwise be silent about it. A tree with tracked changes is refused,
+    // because the map names the commit it was recorded over. `--run` records
+    // only the named rows, for a trial; the full map needs every member.
+    Target.create "Coverage" (fun _ ->
+        let root = Path.getFullName "."
+
+        let out =
+            Flags.value "--out" flags
+            |> Option.defaultValue CoverageMap.FileName
+            |> Path.GetFullPath
+
+        let jobs =
+            match Flags.value "--jobs" flags |> Option.map System.Int32.TryParse with
+            | Some(true, n) when n > 0 -> n
+            | Some _ -> failwith "Coverage: `--jobs` takes a positive whole number."
+            | None -> 1
+
+        let dirty =
+            Git.read root [ "status"; "--porcelain"; "--untracked-files=no" ]
+            |> Lines.ofOutput
+            |> List.filter (fun l -> not (l.EndsWith CoverageMap.FileName))
+
+        if not dirty.IsEmpty then
+            failwithf
+                "Coverage: the tree has tracked changes, so the map could not name the commit it was recorded over:\n%s"
+                (String.concat "\n" dirty)
+
+        let tree = (Git.read root [ "rev-parse"; "HEAD" ]).Trim()
+
+        let treeTime =
+            System.DateTimeOffset.Parse((Git.read root [ "show"; "-s"; "--format=%cI"; "HEAD" ]).Trim())
+
+        let packProjects =
+            config.TestPacks
+            |> List.map (fun p -> p.Name, TestLane.Selection.normalise p.Project)
+
+        let wanted =
+            Flags.value "--run" flags
+            |> Option.map (fun s -> s.Split(',') |> Array.map _.Trim() |> set)
+
+        let rows =
+            TestLane.Selection.familyOf packProjects
+            |> List.map fst
+            |> List.filter (fun row -> wanted |> Option.forall (fun w -> w.Contains row))
+            |> List.map (fun row -> row, packProjects |> List.find (fst >> (=) row) |> snd)
+
+        if rows.IsEmpty then
+            failwith "Coverage: no Platform-family pack to record."
+
+        // One scratch directory per checkout, so two worktrees never share one.
+        let scratch =
+            Scratch.root (
+                "toolup-coverage-"
+                + System.Convert
+                    .ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes root))
+                    .Substring(0, 8)
+            )
+
+        if Directory.Exists scratch then
+            Directory.Delete(scratch, true)
+
+        let clock = System.Diagnostics.Stopwatch.StartNew()
+
+        let packs =
+            rows
+            |> List.map (fun (row, project) ->
+                Proc.exec "dotnet" [ "build"; project; "--nologo"; "-v"; "q" ] root
+                |> Proc.ensure
+                |> ignore
+
+                let dll =
+                    match TestPackHost.resolveTargetPath project with
+                    | Ok dll -> dll
+                    | Error why -> failwithf "Coverage: %s" why
+
+                let hook =
+                    Path.Combine(Path.GetDirectoryName dll, "ToolUp.Platform.Tests.Support.dll")
+
+                let dir = Path.Combine(scratch, row)
+
+                let recordOne (index: int) : Result<CoverageMap.Recorded, string> =
+                    let file = Path.Combine(dir, sprintf "%s-%d.json" row index)
+                    let log = Path.Combine(scratch, sprintf "%s-%d.log" row index)
+
+                    if File.Exists file then
+                        File.Delete file
+
+                    let result =
+                        try
+                            let r =
+                                Proc.execWith
+                                    {
+                                        Proc.options with
+                                            Redirect = true
+                                            TraceCommand = false
+                                            Timeout = Some(System.TimeSpan.FromMinutes 30.)
+                                            Environment = [
+                                                CoverageMap.OutVariableName, dir
+                                                CoverageMap.ListVariableName, string index
+                                                CoverageMap.RootVariableName, root
+                                                CoverageMap.StartupHooksVariableName, hook
+                                                TestLane.VariableName, ""
+                                            ]
+                                    }
+                                    "dotnet"
+                                    [ dll ]
+                                    root
+
+                            Directory.CreateDirectory scratch |> ignore
+                            File.WriteAllText(log, r.StdOut + "\n" + r.StdErr)
+                            Ok r.ExitCode
+                        with ex ->
+                            Error ex.Message
+
+                    match result with
+                    | Error why -> Error(sprintf "%s list %d: %s" row index why)
+                    | Ok _ when File.Exists file -> CoverageMap.parseRecorded (File.ReadAllText file)
+                    | Ok code ->
+                        Error(sprintf "%s list %d wrote no record (exit %d); its output is in %s" row index code log)
+
+                let first =
+                    match recordOne 0 with
+                    | Ok r -> r
+                    | Error why -> failwithf "Coverage: %s" why
+
+                Trace.tracefn "▶ Coverage: %s, %d list(s), %d at a time" row first.Count jobs
+
+                let results = Array.create first.Count (Ok first)
+
+                System.Threading.Tasks.Parallel.For(
+                    1,
+                    first.Count,
+                    System.Threading.Tasks.ParallelOptions(MaxDegreeOfParallelism = jobs),
+                    fun i -> results[i] <- recordOne i
+                )
+                |> ignore
+
+                // A list that failed beside others may have failed for want of
+                // something they held; it is run again alone before its record
+                // stands, so a parallel collision never shrinks a list's files.
+                for i in 0 .. first.Count - 1 do
+                    match results[i] with
+                    | Ok r when r.List |> Option.forall (fun l -> not l.Failed) -> ()
+                    | _ -> results[i] <- recordOne i
+
+                let records =
+                    results
+                    |> Array.toList
+                    |> List.map (function
+                        | Ok r -> r
+                        | Error why -> failwithf "Coverage: %s" why)
+
+                for r in records do
+                    match r.List with
+                    | Some l when l.Failed ->
+                        Trace.traceImportant (
+                            sprintf
+                                "Coverage: %s list %d (%s) failed when run alone; its record stands"
+                                row
+                                r.Index
+                                l.Label
+                        )
+                    | _ -> ()
+
+                CoverageMap.packOf row records)
+
+        let map: CoverageMap.Map = {
+            Tree = tree
+            TreeTime = treeTime
+            MaxAgeDays = CoverageMap.MaxAgeDays
+            Packs = packs
+        }
+
+        File.WriteAllText(out, CoverageMap.render map)
+
+        for p in packs do
+            Trace.tracefn
+                "  %s: %d list(s), %d start-up file(s), %d file(s) executed by a list, %d failed"
+                p.Row
+                p.Lists.Length
+                p.Startup.Length
+                (p.Lists |> List.collect _.Files |> List.distinct |> List.length)
+                (p.Lists |> List.filter _.Failed |> List.length)
+
+        Trace.tracefn
+            "▶ Coverage: wrote %s over %s (%s), %d file(s) seen, in %s"
+            out
+            tree
+            (CoverageMap.digestOf map)
+            (CoverageMap.seen map).Count
+            (clock.Elapsed.ToString @"hh\:mm\:ss"))
 
     // The Fable-tier test gate as ONE invocation.
     //

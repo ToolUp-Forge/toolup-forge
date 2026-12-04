@@ -170,6 +170,10 @@ module Lists =
     [<Literal>]
     let ManifestHeader = "# manifest: "
 
+    /// The coverage map the selection read, as the manifest summarises it.
+    [<Literal>]
+    let MapHeader = "# map: "
+
     [<Literal>]
     let Everything = "*"
 
@@ -177,6 +181,8 @@ module Lists =
     type File = {
         /// The manifest the file was written beside, when it says so.
         Manifest: string option
+        /// The coverage map the selection read, when it says so.
+        Map: string option
         /// `*` was given: keep every list.
         Everything: bool
         /// The names, in file order, without duplicates.
@@ -186,11 +192,11 @@ module Lists =
     let parse (text: string) : File =
         let all = text.Replace("\r\n", "\n").Split('\n') |> Array.map (fun l -> l.Trim())
 
-        let manifest =
+        let header (prefix: string) =
             all
             |> Array.tryPick (fun l ->
-                if l.StartsWith(ManifestHeader.Trim(), StringComparison.Ordinal) then
-                    Some(l.Substring(ManifestHeader.Trim().Length).Trim())
+                if l.StartsWith(prefix.Trim(), StringComparison.Ordinal) then
+                    Some(l.Substring(prefix.Trim().Length).Trim())
                 else
                     None)
 
@@ -200,16 +206,20 @@ module Lists =
             |> List.ofArray
 
         {
-            Manifest = manifest
+            Manifest = header ManifestHeader
+            Map = header MapHeader
             Everything = List.contains Everything entries
             Names = entries |> List.filter ((<>) Everything) |> List.distinct
         }
 
-    let render (manifest: string option) (everything: bool) (names: string list) : string =
+    let render (manifest: string option) (map: string option) (everything: bool) (names: string list) : string =
         let header = [
             yield "# The Platform lists the affected lane keeps, one per line."
             match manifest with
             | Some m -> yield ManifestHeader + m
+            | None -> ()
+            match map with
+            | Some m -> yield MapHeader + m
             | None -> ()
         ]
 
@@ -308,6 +318,7 @@ module Lists =
                     "the prose lane's declared lists",
                     {
                         Manifest = None
+                        Map = None
                         Everything = false
                         Names = proseNames
                     }
@@ -324,8 +335,9 @@ module Lists =
 /// selected-lane gate record a gate runner can cite. Pure over the paths
 /// and a file reader, so the Build pack decides every rule without git.
 ///
-/// There is no coverage map yet, so the derived source is
-/// always empty and every manifest says `map: none`. The Platform pack is
+/// With a coverage map (`CoverageMap`, written by the `Coverage` target) the
+/// derived source adds the lists whose recorded run executed a changed file;
+/// without one every manifest says `map: none`. The Platform pack is
 /// partitioned by server part, so the declared and diffed sources read every
 /// family member's registration, and the graph source (`--source graph`)
 /// selects whole packs by the project graph instead.
@@ -379,6 +391,8 @@ module Selection =
     type Source =
         | Declared
         | Diffed
+        /// A list whose recorded run executed a changed file (the map).
+        | Derived
         | Always
         /// A whole pack whose project closure meets the diff.
         | Graph
@@ -387,6 +401,7 @@ module Selection =
         match source with
         | Source.Declared -> "declared"
         | Source.Diffed -> "diffed"
+        | Source.Derived -> "derived"
         | Source.Always -> "always"
         | Source.Graph -> "graph"
 
@@ -394,6 +409,7 @@ module Selection =
         match raw with
         | "declared" -> Some Source.Declared
         | "diffed" -> Some Source.Diffed
+        | "derived" -> Some Source.Derived
         | "always" -> Some Source.Always
         | "graph" -> Some Source.Graph
         | _ -> None
@@ -440,6 +456,29 @@ module Selection =
         Unowned: string list
     }
 
+    /// The coverage map a selection reads, with what `Select` measured of it.
+    type MapInputs = {
+        Map: CoverageMap.Map
+        Digest: string
+        /// Where it was read from, repository-relative.
+        Path: string
+        /// The selection head's commit time less the map tree's; `None` when
+        /// the map's tree is not in the head's history.
+        Age: TimeSpan option
+        /// The Platform family's pack projects: their closure is everything
+        /// the map's lists can reach.
+        FamilyProjects: string list
+    }
+
+    /// The map as a manifest records it.
+    type MapSummary = {
+        Path: string
+        Digest: string
+        Tree: string
+        AgeDays: float option
+        MaxAgeDays: int
+    }
+
     /// What `Select` was asked.
     type Inputs = {
         Base: string option
@@ -456,6 +495,8 @@ module Selection =
         Family: (string * string) list
         /// `Some` selects whole packs by the project graph (`--source graph`).
         Graph: GraphInputs option
+        /// The coverage map, when one is read; the graph source ignores it.
+        Map: MapInputs option
         /// A repository-relative path to its text, `None` when absent.
         Read: string -> string option
         ListsFile: string
@@ -474,12 +515,17 @@ module Selection =
         /// registration by binding (a label, or a typo). The pack resolves
         /// them by label at run time and is red on one matching nothing.
         UnresolvedDeclared: string list
+        /// Derived lists the map names only by label (an entry applied to
+        /// arguments): the pack resolves them, as it does a declared label.
+        UnresolvedDerived: string list
         Skipped: string list
         Checked: (string * string) list
         Fired: Firing list
         ClientTierMoved: bool
         /// The graph source's selection, when it was the source asked for.
         Graph: GraphSelection option
+        /// The coverage map the selection read; `None` is `map: none`.
+        Map: MapSummary option
         /// What the lists file names (`*` aside).
         Lists: string list
         ListsFile: string
@@ -581,6 +627,41 @@ module Selection =
 
     let private unpinnedCovers =
         "a Platform test file whose lists cannot be named — registered only through an applied (argument-taking) entry, or defining no registered list (a helper other lists share)"
+
+    /// The rules a selection that reads a coverage map adds, none of them a
+    /// path pattern: each asks the map or the file.
+    [<Literal>]
+    let StaleMapRule = "stale-map"
+
+    [<Literal>]
+    let UnmappedRule = "unmapped-path"
+
+    [<Literal>]
+    let InlineRule = "inline-definition"
+
+    let private mapRules = [
+        StaleMapRule,
+        "a coverage map older than its bound, recorded over a tree not in the head's history, or missing a Platform-family pack"
+        UnmappedRule,
+        "a changed path the Platform family's projects compile or hold that no recorded run executed (a new file, a project file, a resource, a file of only literals)"
+        InlineRule,
+        "a changed source in the Platform family's projects that defines an F# inline member, whose body the compiler copies into callers no run attributes to it"
+    ]
+
+    let private inlineDefinition =
+        Regex(
+            @"^\s*(?:static\s+)?(?:let|member|override|default)\s+(?:rec\s+)?(?:private\s+|internal\s+|public\s+)?inline\b",
+            RegexOptions.Multiline
+        )
+
+    /// Does `text` define an F# `inline` member?
+    let definesInline (text: string) = inlineDefinition.IsMatch text
+
+    /// A path in a test project: its own pack runs it, or the family's
+    /// diffed source and the test rules answer for it.
+    let private inTestProject (path: string) =
+        path.Split('/')
+        |> Array.exists (fun seg -> seg.EndsWith(".Tests", StringComparison.Ordinal) || seg.Contains ".Tests.")
 
     let private projectSuffixesWithNoClientTier = [
         ".Server"
@@ -971,6 +1052,32 @@ module Selection =
 
         let graphMode = inputs.Graph.IsSome
 
+        // The coverage map, which the graph source does not read.
+        let map = if graphMode then None else inputs.Map
+
+        // Per family pack in the map: its start-up set and each list's files.
+        let mapped =
+            map
+            |> Option.map (fun mi ->
+                mi.Map.Packs
+                |> List.filter (fun p -> familyRows.Contains p.Row)
+                |> List.map (fun p -> p.Row, set p.Startup, p.Lists |> List.map (fun l -> l, set l.Files)))
+            |> Option.defaultValue []
+
+        let seen =
+            map
+            |> Option.map (fun mi -> CoverageMap.seen mi.Map)
+            |> Option.defaultValue Set.empty
+
+        // What the family's projects compile or hold: a path outside it is one
+        // no family list can execute.
+        let reachable =
+            match map with
+            | None -> fun (_: string) -> false
+            | Some mi ->
+                let graph = projectGraph inputs.Read mi.FamilyProjects
+                fun (p: string) -> not (Set.isEmpty (ownersOf graph p))
+
         let fired = [
             for p in paths do
                 for rule in forcingRules do
@@ -978,8 +1085,83 @@ module Selection =
                         yield { Rule = rule.Name; Path = p }
             if not graphMode then
                 for p in unpinned do
-                    yield { Rule = UnpinnedRule; Path = p }
+                    // A shared helper the map saw is derived, not forced.
+                    if not (seen.Contains p) then
+                        yield { Rule = UnpinnedRule; Path = p }
+            match map with
+            | None -> ()
+            | Some mi ->
+                let tooOld =
+                    match mi.Age with
+                    | Some age -> age.TotalDays > float mi.Map.MaxAgeDays
+                    | None -> true
+
+                let missing =
+                    familyRows
+                    |> Set.exists (fun row -> not (mi.Map.Packs |> List.exists (fun p -> p.Row = row)))
+
+                if tooOld || missing then
+                    yield { Rule = StaleMapRule; Path = mi.Path }
+
+                for p in paths do
+                    if reachable p && ext p <> ".md" then
+                        // A residue test source is the diffed source's, and a
+                        // path a rule above names has fired already.
+                        if
+                            not (seen.Contains p)
+                            && not (forcingRules |> List.exists (fun r -> r.Matches p))
+                            && not (familyPrograms.Contains p)
+                            && not (List.contains p testSources)
+                        then
+                            yield { Rule = UnmappedRule; Path = p }
+
+                        if ext p = ".fs" && not (inTestProject p) then
+                            match inputs.Read p with
+                            | Some text when definesInline text -> yield { Rule = InlineRule; Path = p }
+                            | _ -> ()
         ]
+
+        // The derived source: each family list whose recorded run executed a
+        // changed path, and the whole pack when its start-up did.
+        let derived =
+            [
+                for p in paths do
+                    for row, startup, lists in mapped do
+                        if startup.Contains p then
+                            yield row, Lists.Everything
+                        else
+                            for l, files in lists do
+                                if files.Contains p then
+                                    yield row, (l.Binding |> Option.defaultValue l.Label)
+            ]
+            |> List.distinct
+
+        // A derived binding the registration no longer spells (a module
+        // compiled with a `Module` suffix, a renamed binding) is kept by its
+        // label, which the pack resolves and is red on when it names nothing.
+        let derivedNamed =
+            let labelOf (row: string) (name: string) =
+                mapped
+                |> List.tryPick (fun (r, _, lists) ->
+                    if r = row then
+                        lists
+                        |> List.tryPick (fun (l, _) -> if l.Binding = Some name then Some l.Label else None)
+                    else
+                        None)
+
+            let unsuffixed (b: string) =
+                Regex.Replace(b, @"Module\.([^.]+)$", ".$1")
+
+            derived
+            |> List.map (fun (row, name) ->
+                if name = Lists.Everything then
+                    row, name, true
+                elif not (byBindingIn row name).IsEmpty then
+                    row, name, true
+                elif not (byBindingIn row (unsuffixed name)).IsEmpty then
+                    row, unsuffixed name, true
+                else
+                    row, (labelOf row name |> Option.defaultValue name), false)
 
         let packs = set inputs.Packs
 
@@ -1023,6 +1205,11 @@ module Selection =
                 yield! familyDeclared |> List.collect (fun (row, name) -> byBindingIn row name)
                 yield! diffed |> List.map fst
                 yield! alwaysOn |> List.collect (fun (row, b) -> byBindingIn row b)
+                for row, name, resolved in derivedNamed do
+                    if name = Lists.Everything then
+                        yield! regs |> List.filter (fst >> (=) row)
+                    elif resolved then
+                        yield! byBindingIn row name
             ]
 
         let diffedUnits = diffed |> List.map (fun ((row, r), q) -> row, q + "." + r.Binding)
@@ -1083,6 +1270,11 @@ module Selection =
                         Unit = unitOf row name
                         Source = Source.Diffed
                     }
+                for row, name, _ in derivedNamed do
+                    yield {
+                        Unit = unitOf row name
+                        Source = Source.Derived
+                    }
                 match graph with
                 | Some g ->
                     for pack, _ in g.Selected do
@@ -1136,6 +1328,10 @@ module Selection =
                 familyDeclared
                 |> List.filter (fun (row, name) -> (byBindingIn row name).IsEmpty)
                 |> List.map (fun (row, name) -> listOf row name)
+            UnresolvedDerived =
+                derivedNamed
+                |> List.filter (fun (_, _, resolved) -> not resolved)
+                |> List.map (fun (row, name, _) -> listOf row name)
             Skipped =
                 if forced then
                     []
@@ -1149,12 +1345,28 @@ module Selection =
             Checked =
                 [ for r in forcingRules -> r.Name, r.Covers ]
                 @ [ (UnpinnedRule, unpinnedCovers) ]
+                @ (if map.IsSome then mapRules else [])
             Fired = fired
             ClientTierMoved = forced || List.exists clientTier paths
             Graph = graph
+            Map =
+                map
+                |> Option.map (fun mi -> {
+                    Path = mi.Path
+                    Digest = mi.Digest
+                    Tree = mi.Map.Tree
+                    AgeDays = mi.Age |> Option.map (fun a -> Math.Round(a.TotalDays, 1))
+                    MaxAgeDays = mi.Map.MaxAgeDays
+                })
             Lists =
                 (familyDeclared |> List.map (fun (row, name) -> listOf row name))
                 @ (diffedUnits |> List.map (fun (row, name) -> listOf row name))
+                @ (derivedNamed
+                   |> List.map (fun (row, name, _) ->
+                       if name = Lists.Everything then
+                           row + "/" + name
+                       else
+                           listOf row name))
                 @ graphLists
                 @ (alwaysOn |> List.map (fun (row, b) -> listOf row b))
                 |> List.distinct
@@ -1202,10 +1414,17 @@ module Selection =
             strings "paths" m.Paths
             w.WriteString("lane", (if m.Forced then "full" else "affected"))
             pairs "units" "unit" "source" [ for u in m.Units -> u.Unit, sourceName u.Source ]
-            strings "derived" []
+
+            strings "derived" [
+                for u in m.Units do
+                    if u.Source = Source.Derived then
+                        yield u.Unit
+            ]
+
             strings "unresolvedDeclared" m.UnresolvedDeclared
+            strings "unresolvedDerived" m.UnresolvedDerived
             strings "skipped" m.Skipped
-            w.WriteBoolean("skippedExact", m.UnresolvedDeclared.IsEmpty)
+            w.WriteBoolean("skippedExact", m.UnresolvedDeclared.IsEmpty && m.UnresolvedDerived.IsEmpty)
             w.WriteStartObject "forcing"
             pairs "checked" "rule" "covers" m.Checked
             pairs "fired" "rule" "path" [ for f in m.Fired -> f.Rule, f.Path ]
@@ -1216,7 +1435,22 @@ module Selection =
             w.WriteBoolean("samplesTranspile", m.ClientTierMoved)
             w.WriteBoolean("analyzers", true)
             w.WriteEndObject()
-            w.WriteString("map", "none")
+
+            match m.Map with
+            | None -> w.WriteString("map", "none")
+            | Some s ->
+                w.WriteStartObject "map"
+                w.WriteString("path", s.Path)
+                w.WriteString("digest", s.Digest)
+                w.WriteString("tree", s.Tree)
+
+                match s.AgeDays with
+                | Some d -> w.WriteNumber("ageDays", d)
+                | None -> w.WriteNull "ageDays"
+
+                w.WriteNumber("maxAgeDays", s.MaxAgeDays)
+                w.WriteEndObject()
+
             w.WriteString("source", (if m.Graph.IsSome then "graph" else "declared"))
 
             match m.Graph with
@@ -1287,6 +1521,10 @@ module Selection =
                     Forced = field root "lane" = "full"
                     Units = units
                     UnresolvedDeclared = strings (prop "unresolvedDeclared")
+                    UnresolvedDerived =
+                        match root.TryGetProperty "unresolvedDerived" with
+                        | true, e -> strings e
+                        | _ -> []
                     Skipped = strings (prop "skipped")
                     Checked = pairs (forcing.GetProperty "checked") "rule" "covers"
                     Fired = [
@@ -1314,6 +1552,20 @@ module Selection =
                                 Unowned = strings (g.GetProperty "unowned")
                             }
                         | _ -> None
+                    Map =
+                        match prop "map" with
+                        | e when e.ValueKind = Text.Json.JsonValueKind.Object ->
+                            Some {
+                                Path = field e "path"
+                                Digest = field e "digest"
+                                Tree = field e "tree"
+                                AgeDays =
+                                    match e.GetProperty "ageDays" with
+                                    | a when a.ValueKind = Text.Json.JsonValueKind.Null -> None
+                                    | a -> Some(a.GetDouble())
+                                MaxAgeDays = e.GetProperty("maxAgeDays").GetInt32()
+                            }
+                        | _ -> None
                     Lists = strings (prop "lists")
                     ListsFile = field root "listsFile"
                     Command = field root "command"
@@ -1321,9 +1573,25 @@ module Selection =
         with ex ->
             Error(sprintf "unreadable selection manifest: %s" ex.Message)
 
+    /// The map line of a summary and of the lists file's header.
+    let mapLine (m: Manifest) =
+        match m.Map with
+        | None -> "none (no coverage map, so the derived source is empty)"
+        | Some s ->
+            sprintf
+                "%s, %s over %s, %s (bound %d days)"
+                s.Path
+                s.Digest
+                (s.Tree.Substring(0, min 12 s.Tree.Length))
+                (match s.AgeDays with
+                 | Some d -> sprintf "%.1f days old" d
+                 | None -> "its tree is not in the head's history")
+                s.MaxAgeDays
+
     /// The manifest as lines for a log: what ran by source, what was
-    /// skipped, which forcing rule fired, the legs, and `map: none` — so a
-    /// selected run's output cannot be mistaken for a full one.
+    /// skipped, which forcing rule fired, the legs, and the map read (or
+    /// `map: none`) — so a selected run's output cannot be mistaken for a
+    /// full one.
     let summaryLines (m: Manifest) : string list =
         let bySource source =
             m.Units |> List.filter (fun u -> u.Source = source)
@@ -1335,7 +1603,7 @@ module Selection =
                 "Fable leg skipped and Samples builds every sample without transpiling (no client-tier path moved)"
 
         [
-            yield "Selection manifest — map: none (no coverage map, so the derived source is empty)"
+            yield "Selection manifest — map: " + mapLine m
             match m.Base, m.Head with
             | Some b, Some h -> yield sprintf "  diff: %s..%s, %d path(s)" b h m.Paths.Length
             | _ -> yield sprintf "  paths: %d given (a prediction, not a diff)" m.Paths.Length
@@ -1348,18 +1616,24 @@ module Selection =
                 yield sprintf "  lane: affected — %d forcing rule(s) checked, none fired" m.Checked.Length
             yield
                 sprintf
-                    "  units: %d declared, %d diffed, %d graph, %d always"
+                    "  units: %d declared, %d diffed, %d derived, %d graph, %d always"
                     (bySource Source.Declared).Length
                     (bySource Source.Diffed).Length
+                    (bySource Source.Derived).Length
                     (bySource Source.Graph).Length
                     (bySource Source.Always).Length
-            for source in [ Source.Declared; Source.Diffed; Source.Graph; Source.Always ] do
+            for source in [ Source.Declared; Source.Diffed; Source.Derived; Source.Graph; Source.Always ] do
                 for u in bySource source do
                     yield sprintf "    %-8s %s" (sourceName source) u.Unit
             for d in m.UnresolvedDeclared do
                 yield
                     sprintf
                         "    declared %s is not a registered binding: the pack resolves it by label, and is red if it names no list"
+                        d
+            for d in m.UnresolvedDerived do
+                yield
+                    sprintf
+                        "    derived %s is named by its label: the pack resolves it, and is red if it names no list"
                         d
             match m.Graph with
             | Some g ->
@@ -1388,10 +1662,10 @@ module Selection =
                     sprintf
                         "  skipped: %d registered Platform list(s)%s"
                         m.Skipped.Length
-                        (if m.UnresolvedDeclared.IsEmpty then
+                        (if m.UnresolvedDeclared.IsEmpty && m.UnresolvedDerived.IsEmpty then
                              ""
                          else
-                             " (an upper bound: a declared label may keep one, and the pack prints the exact account)")
+                             " (an upper bound: a label may keep one, and the pack prints the exact account)")
 
                 for s in m.Skipped do
                     yield "    skipped  " + s

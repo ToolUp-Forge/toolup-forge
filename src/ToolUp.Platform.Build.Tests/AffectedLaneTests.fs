@@ -135,6 +135,7 @@ let private selectOver (paths: string list) (declared: string list) =
         Packs = [ PlatformPack; "Forms"; "Voice" ]
         Family = []
         Graph = None
+        Map = None
         Read = fun p -> Map.tryFind p files
         ListsFile = "out/selection.lists"
         Command = "dotnet run --project Build.fsproj -- Select --base base0 --head head0 --out out/selection.json"
@@ -200,6 +201,7 @@ let private graphOver (paths: string list) =
                 PackProjects = graphPacks
                 Cases = Map [ "PB", 7 ]
             }
+        Map = None
         Read = fun p -> Map.tryFind p graphFiles
         ListsFile = "out/selection.lists"
         Command = "Select --source graph"
@@ -315,7 +317,7 @@ let tests =
                 Expect.isTrue m.ClientTierMoved "a full lane skipped a leg"
 
                 Expect.stringContains
-                    (TestLane.Lists.render (Some "m.json") m.Forced m.Lists)
+                    (TestLane.Lists.render (Some "m.json") None m.Forced m.Lists)
                     "\n*\n"
                     "the lists file does not keep everything"
 
@@ -528,6 +530,7 @@ let tests =
                         Packs = (family |> List.map fst) @ [ "Forms" ]
                         Family = family
                         Graph = None
+                        Map = None
                         Read = read
                         ListsFile = "selection.lists"
                         Command = "Select --paths p"
@@ -692,6 +695,7 @@ let tests =
                                 PackProjects = realPackProjects ()
                                 Cases = Map.empty
                             }
+                        Map = None
                         Read = realRead
                         ListsFile = "selection.lists"
                         Command = "Select --source graph"

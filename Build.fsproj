@@ -85,6 +85,7 @@
          LISTS by lane, in assemblies that cannot reference each other,
          and two independent parsers of one variable drift. The file
          takes no dependency beyond System for exactly this reason. -->
+    <Compile Include="src\ToolUp.Platform.Tests\Support\CoverageMap.fs" Link="CoverageMap.fs" />
     <Compile Include="src\ToolUp.Platform.Tests\Support\TestLane.fs" Link="TestLane.fs" />
     <!-- The gate manifest: the one list of what the gate runs, FAKE-free and
          source-linked into ToolUp.Platform.Build.Tests, so the driver and
