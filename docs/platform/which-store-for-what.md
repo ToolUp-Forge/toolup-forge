@@ -158,6 +158,16 @@ so a rollback is a promotion of an earlier artifact. `ModelLines.retire` drives 
 resolution, never handed out. The durable store is `BlobModelLineStore` over `IDataObjectStore`; the
 process-local one is `InMemoryModelLineStore`. Nothing composes either (GP 13).
 
+**The line's history is the record; the audit row is the notice.** Every change to a line, from
+`ModelLines.promote`, `ModelLines.promoteByPolicy` and `ModelLines.retire` and so from every caller
+including the refresh loop, writes one `ModelLineChanged` audit row once its entry lands: the line and its
+scope, the act (`promoted`, `retired` through the line, or `vacated` for an artifact retired elsewhere),
+the artifact, the artifact the line named before it, the author as the transition seam records it, the
+reason, and for a policy's promotion the policy and who declared it. The row is what an operator reads in
+the audit trail; it is never read back to resolve a line. It follows the composed audit failure policy as
+the registry's own transitions do, and a refused act writes none. The full description is
+[`docs/migrations/1449-model-line-audit.md`](../migrations/1449-model-line-audit.md).
+
 ## A line that refreshes itself keeps its evidence beside the artifacts
 
 A line declared with a refresh policy (`FactsComposeOptions.ModelLineRefresh`) is refitted on each new

@@ -203,13 +203,17 @@ let private companionRegistrants: Registrant list = [
     registrant ToolUp.AI.AIAuditEvents.AIAuditEvent.family
     registrant ToolUp.InterPlatform.PeerAuditEvents.PeerAuditEvent.family
     registrant ToolUp.Platform.Infra.DataSourceQueryAudit.family
+    registrant ToolUp.Platform.Infra.ModelLineAudit.family
 ]
 
 /// The kinds declared after the registry replaced the closed union. Each has
 /// its own fixture beside the frozen 206, written from its codec when the
 /// kind was added and held byte-for-byte from then on, exactly as they are.
 let private kindsSinceTheRegistry =
-    set [ DataSourceAuditEvent.DataSourceQueriedKind ]
+    set [
+        DataSourceAuditEvent.DataSourceQueriedKind
+        ToolUp.Platform.Infra.ModelLineAudit.ModelLineChangedKind
+    ]
 
 /// Phase 625 — the wire discriminators that deliberately differ from
 /// their F# case identifier, pinned so a future "tidy the strings to

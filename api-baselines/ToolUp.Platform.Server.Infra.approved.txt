@@ -2509,6 +2509,16 @@ ToolUp.Platform.Infra.ModelLine..ctor(System.String, System.String, Microsoft.FS
 ToolUp.Platform.Infra.ModelLine.History : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Infra.ModelLineEntry] { get }
 ToolUp.Platform.Infra.ModelLine.Name : System.String { get }
 ToolUp.Platform.Infra.ModelLine.ScopeId : System.String { get }
+ToolUp.Platform.Infra.ModelLineAudit (class)
+ToolUp.Platform.Infra.ModelLineAudit.ModelLineChangedKind : System.String (literal)
+ToolUp.Platform.Infra.ModelLineAudit.Promoted : System.String (literal)
+ToolUp.Platform.Infra.ModelLineAudit.Retired : System.String (literal)
+ToolUp.Platform.Infra.ModelLineAudit.Vacated : System.String (literal)
+ToolUp.Platform.Infra.ModelLineAudit.event(ToolUp.Platform.ModelLineChangedPayload) : ToolUp.Platform.AuditEvent
+ToolUp.Platform.Infra.ModelLineAudit.family : ToolUp.Platform.AuditEventFamily`1[ToolUp.Platform.ModelLineAuditEvent] { get }
+ToolUp.Platform.Infra.ModelLineAudit.kinds : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.AuditEventKindInfo] { get }
+ToolUp.Platform.Infra.ModelLineAudit.payload(System.String, System.String, System.String, Microsoft.FSharp.Core.FSharpOption`1[System.String], ToolUp.Platform.Infra.ModelTransitionAuthor, Microsoft.FSharp.Core.FSharpOption`1[System.String], ToolUp.Platform.Infra.ModelLineEntry) : ToolUp.Platform.ModelLineChangedPayload
+ToolUp.Platform.Infra.ModelLineAudit.tryRead(ToolUp.Platform.AuditEvent) : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.ModelLineChangedPayload]
 ToolUp.Platform.Infra.ModelLineDeps (class)
 ToolUp.Platform.Infra.ModelLineDeps..ctor(ToolUp.Platform.Infra.IModelRegistry, ToolUp.Platform.Infra.IModelLineStore, ToolUp.Platform.IAuditLog, Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, System.DateTimeOffset])
 ToolUp.Platform.Infra.ModelLineDeps.Audit : ToolUp.Platform.IAuditLog { get }
@@ -2651,6 +2661,7 @@ ToolUp.Platform.Infra.ModelLineVacancyModule.describe(ToolUp.Platform.Infra.Mode
 ToolUp.Platform.Infra.ModelLines (class)
 ToolUp.Platform.Infra.ModelLines.MaxAppendAttempts : System.Int32 (literal)
 ToolUp.Platform.Infra.ModelLines.promote(ToolUp.Platform.Infra.ModelLineDeps, System.String, ToolUp.Platform.Infra.ModelTransitionAuthority, ToolUp.Platform.Infra.ModelLinePromotion) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Platform.Infra.ModelLine, ToolUp.Platform.Infra.ModelLineRefusal]]
+ToolUp.Platform.Infra.ModelLines.promoteByPolicy(ToolUp.Platform.Infra.ModelLineDeps, System.String, ToolUp.Platform.Infra.ModelTransitionAuthority, System.String, ToolUp.Platform.Infra.ModelLinePromotion) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Platform.Infra.ModelLine, ToolUp.Platform.Infra.ModelLineRefusal]]
 ToolUp.Platform.Infra.ModelLines.resolve(ToolUp.Platform.Infra.ModelLineDeps, System.String, System.String, System.DateTimeOffset) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Platform.Infra.ModelLineResolution, ToolUp.Platform.Infra.ModelLineRefusal]]
 ToolUp.Platform.Infra.ModelLines.retire(ToolUp.Platform.Infra.ModelLineDeps, System.String, ToolUp.Platform.Infra.ModelTransitionAuthority, ToolUp.Platform.Infra.ModelLineRetirement) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Platform.Infra.ModelLine, ToolUp.Platform.Infra.ModelLineRefusal]]
 ToolUp.Platform.Infra.ModelPromotion (class)
