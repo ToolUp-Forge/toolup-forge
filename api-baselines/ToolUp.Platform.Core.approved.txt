@@ -9903,6 +9903,23 @@ ToolUp.Platform.ModelFitStartedPayload.ProviderVersion : System.String { get }
 ToolUp.Platform.ModelFitStartedPayload.ScopeId : System.String { get }
 ToolUp.Platform.ModelFitStartedPayload.Seed : System.Int64 { get }
 ToolUp.Platform.ModelFitStartedPayload.SpecHash : System.String { get }
+ToolUp.Platform.ModelLineAuditEvent (class)
+ToolUp.Platform.ModelLineAuditEvent.Item : ToolUp.Platform.ModelLineChangedPayload { get }
+ToolUp.Platform.ModelLineAuditEvent.Tag : System.Int32 { get }
+ToolUp.Platform.ModelLineChangedPayload (class)
+ToolUp.Platform.ModelLineChangedPayload..ctor(System.String, System.String, System.String, System.String, Microsoft.FSharp.Core.FSharpOption`1[System.String], System.Int32, System.String, System.String, System.String, Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[System.String], System.String)
+ToolUp.Platform.ModelLineChangedPayload.Act : System.String { get }
+ToolUp.Platform.ModelLineChangedPayload.ArtifactKey : System.String { get }
+ToolUp.Platform.ModelLineChangedPayload.AuthorId : System.String { get }
+ToolUp.Platform.ModelLineChangedPayload.AuthorKind : System.String { get }
+ToolUp.Platform.ModelLineChangedPayload.Channel : System.String { get }
+ToolUp.Platform.ModelLineChangedPayload.DeclaredBy : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
+ToolUp.Platform.ModelLineChangedPayload.Line : System.String { get }
+ToolUp.Platform.ModelLineChangedPayload.PolicyId : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
+ToolUp.Platform.ModelLineChangedPayload.PreviousArtifactKey : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
+ToolUp.Platform.ModelLineChangedPayload.Reason : System.String { get }
+ToolUp.Platform.ModelLineChangedPayload.ScopeId : System.String { get }
+ToolUp.Platform.ModelLineChangedPayload.Sequence : System.Int32 { get }
 ToolUp.Platform.ModelPromotionPolicyEvaluatedPayload (class)
 ToolUp.Platform.ModelPromotionPolicyEvaluatedPayload..ctor(System.String, System.String, System.Int32, System.String, System.String, System.String, System.String, System.Int32, System.Boolean, System.String)
 ToolUp.Platform.ModelPromotionPolicyEvaluatedPayload.CompositeKeyHash : System.String { get }
