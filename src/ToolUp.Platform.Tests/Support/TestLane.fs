@@ -1122,17 +1122,25 @@ module Selection =
         ]
 
         // The derived source: each family list whose recorded run executed a
-        // changed path, and the whole pack when its start-up did.
+        // changed path, and the whole pack when its start-up did. A test
+        // source the start-up executed is the exception: every test file of
+        // a pack is initialised at start-up, so it keeps the lists whose run
+        // executed it (its own cases run in its own closures), and the whole
+        // pack only when no list's run did.
         let derived =
             [
                 for p in paths do
                     for row, startup, lists in mapped do
-                        if startup.Contains p then
-                            yield row, Lists.Everything
-                        else
+                        let ran = [
                             for l, files in lists do
                                 if files.Contains p then
                                     yield row, (l.Binding |> Option.defaultValue l.Label)
+                        ]
+
+                        if startup.Contains p && (ran.IsEmpty || not (inTestProject p)) then
+                            yield row, Lists.Everything
+                        else
+                            yield! ran
             ]
             |> List.distinct
 

@@ -530,7 +530,9 @@ selection policy for this repository, and until then nothing reads its manifest 
   registrations and the module the file defines. A new test file's lists are in by construction. An edited test file
   re-runs whole.
 - **derived** — every Platform-family list whose recorded run executed a changed source, read off the coverage map
-  (below). A change to a source a pack's start-up executed keeps that pack whole (`<row>/*`).
+  (below). A change to a source a pack's start-up executed keeps that pack whole (`<row>/*`), except a test source:
+  every test file of a pack is initialised at start-up, so a test source keeps the lists whose run executed it, and
+  the whole pack only when no list's run did.
 - **always** — each member's registration guard, `Phase 175 — Public-API approval baseline` (in `Platform.PublicApi`),
   every other pack (the `pure` packs among them) and the Analyzers leg.
 
@@ -550,7 +552,11 @@ alone, in its own process, with `TOOLUP_COVERAGE_OUT` set; `PackEntry.run` then 
 The process is started with `DOTNET_STARTUP_HOOKS` naming `ToolUp.Platform.Tests.Support.dll`, whose hook starts an
 in-process listener on the runtime's method-compilation events before `main`. Each method compiled is mapped to its
 source documents through the assembly's portable PDB. What compiled before the list started is the pack's start-up,
-attributed to every list of the pack; what compiled during the list is the list's. A list that fails, or fails beside
+attributed to every list of the pack; what compiled during the list is the list's. A method compiles once per process,
+so a method the start-up compiled is not seen again by the list that later calls it; that is why a start-up source
+keeps its pack whole. A pack's start-up is wide, because an F# executable initialises every file's top-level values
+before `main`, and module-level fixtures in test files call into the SDK: the residue's start-up is about 900 files,
+about 375 of them SDK sources. A list that fails, or fails beside
 others, is run again alone before its record stands, and a list with no record fails the target. The map names the
 commit it was recorded over (`tree`, `treeTime`), so `Coverage` refuses a tree with tracked changes, and it carries a
 digest of its own content: a hand-edited map fails to parse, and `Select` fails rather than reading it.
@@ -578,7 +584,10 @@ A runtime-read file outside the family's projects (a baseline, a fixture, a docu
 job, as under the graph source. A list that executes a changed source only through a background timer another list
 started may be attributed to that other list as well: an over-selection, never a skip.
 
-A shared test helper the map saw is no longer `unpinned-test-source`: the lists that ran it are derived instead.
+A shared test helper the map saw is no longer `unpinned-test-source`: the lists that ran it are derived instead. The
+test-source exception above has the one gap `diffed` already had: a test helper method compiled during start-up (because
+some file's module-level value called it) and then called by another file's list at run time is not attributed to that
+list.
 
 **Forcing paths run the full lane, and the manifest names the rule that fired:**
 

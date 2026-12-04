@@ -918,6 +918,40 @@ let tests =
                 Expect.contains m.Lists "Platform/*" "the lists file does not keep the residue whole"
                 Expect.isEmpty m.Skipped "a pack kept whole named a skipped list"
 
+            testCase "a start-up test source keeps the lists whose run executed it, and the whole pack when none did"
+            <| fun () ->
+                // A helper Alpha's run executed, initialised at start-up.
+                let helper = "src/ToolUp.Platform.Tests/InProcess/SharedFixtures.fs"
+                let gamma = "src/ToolUp.Platform.Tests/InProcess/GammaTests.fs"
+
+                let booted = {
+                    syntheticMap with
+                        Packs = [
+                            {
+                                syntheticMap.Packs.Head with
+                                    Startup = List.sort [ bootFile; helper; gamma ]
+                            }
+                        ]
+                }
+
+                let m = mapOver booted (Some 1.0) [ helper ]
+                let derived = unitsFrom Source.Derived m
+
+                Expect.contains
+                    derived
+                    "Platform/ToolUp.Platform.Tests.InProcess.AlphaTests.tests"
+                    "the list whose run executed it is not derived"
+
+                Expect.isFalse (List.contains "Platform/*" derived) "a test source kept its pack whole"
+                Expect.contains m.Skipped "BetaTests.tests" "Beta is not skipped"
+
+                let only = mapOver booted (Some 1.0) [ gamma ]
+
+                Expect.contains
+                    (unitsFrom Source.Derived only)
+                    "Platform/*"
+                    "a start-up test source no run executed did not keep its pack whole"
+
             testCase "a shared test helper the map saw is derived, not forced; unseen, it still forces"
             <| fun () ->
                 let helper = "src/ToolUp.Platform.Tests/InProcess/SharedFixtures.fs"
