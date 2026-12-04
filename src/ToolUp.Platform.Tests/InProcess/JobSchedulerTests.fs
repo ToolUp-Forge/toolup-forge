@@ -2920,6 +2920,19 @@ let private idempotencyClaimTests =
         }
     ]
 
+/// The external compute hand-off arms, bound to this scheduler: a pass is
+/// `ReconcileAwaitingExternal` with the arm's cap.
+let private handOffContractTests =
+    IJobSchedulerContract.handOffTests "InProcessJobScheduler" (fun dispatcher ->
+        let fixture = buildHandoff dispatcher
+
+        {
+            Scheduler = fixture.Scheduler :> IJobScheduler
+            ScopeId = "handoff-" + Guid.NewGuid().ToString("N").Substring(0, 8)
+            Reconcile = fun perScopeCap -> fixture.Scheduler.ReconcileAwaitingExternal perScopeCap
+            Close = fun () -> (fixture :> IDisposable).Dispose()
+        })
+
 let tests =
     let factory () =
         let scheduler = buildScheduler (TempDir.forRun "jobsched-tests") :> IJobScheduler
@@ -2962,6 +2975,7 @@ let tests =
         telemetryTests
         catchUpTests
         handoffTests
+        handOffContractTests
         defect1064Tests
         pinTests
         lifecycleTests

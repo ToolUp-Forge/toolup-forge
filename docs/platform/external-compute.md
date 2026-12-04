@@ -264,7 +264,7 @@ Distinct from **`IModelFitProvider`**, which executes a fit in-process through a
 
 ## The hand-off state machine
 
-A handler may return **`JobResult.HandedOff handle`** instead of a result: "I did not do the work, I arranged for it to be done elsewhere, here is the receipt." The scheduler records the run as `AwaitingExternal` with the handle persisted, **releases its dispatch slot immediately**, and reconciles the handle on subsequent ticks until the backend reports a terminal outcome.
+A handler may return **`JobResult.HandedOff handle`** instead of a result: "I did not do the work, I arranged for it to be done elsewhere, here is the receipt." The scheduler records the run as `AwaitingExternal` with the handle persisted, **releases its dispatch slot immediately**, and reconciles the handle on each later pass until the backend reports a terminal outcome. Both shipped schedulers do this, through the same pass ([under the Quartz companion](#under-the-quartz-companion)).
 
 ```fsharp
 // The whole handler. It submits and returns — no loop, no sleep, no slot held.
@@ -349,7 +349,21 @@ services.AddSingleton<IExternalComputeDispatcher>(myDispatcher)
 
 If compose cannot find it, it logs a warning naming both remedies rather than silently leaving reconciliation off — the alternative being a deployment that hands off successfully and then waits forever. The other remedy is to construct the scheduler directly: `JobScheduler.create deps { JobScheduler.SchedulerOptions.defaults with ExternalDispatcher = Some myDispatcher }`.
 
-Two operational notes. Reconciliation is batched per scope (`AwaitingExternalRuns`' `limit`) so one saturated scope cannot starve another's reconciliation; a scope with more outstanding hand-offs than the batch size gets the remainder on the next tick, and nothing is dropped. And each run is reconciled under its job's dispatch lease, so a deployment that composed a store-backed [`IDistributedLock`](../platform/jobs.md) gets multi-instance double-poll protection for free.
+Two operational notes. Reconciliation is batched per scope (`AwaitingExternalRuns`' `limit`, `ReconciliationPolicy.PerScopeCap`, 200 by default) so one saturated scope cannot starve another's reconciliation; a scope with more outstanding hand-offs than the cap gets the remainder on the next pass, and nothing is dropped. And each run is reconciled under its job's dispatch lease, so a deployment that composed a store-backed [`IDistributedLock`](../platform/jobs.md) gets multi-instance double-poll protection for free.
+
+### Under the Quartz companion
+
+The reconciliation pass is the platform's, written once (`JobScheduler.ExternalReconciliation.pass`), and both shipped schedulers run it: the in-process scheduler on its minute tick, the Quartz companion from an internal repeating Quartz job. A Quartz deployment composes its backend by building the companion with it:
+
+```fsharp skip=fragment
+QuartzJobScheduler.createWithExternalCompute
+    dispatcher ReconciliationPolicy.defaults sharedLock
+    ignore jobStore notificationChannel serverConfig quartzConfig logger
+```
+
+The internal job runs the pass every `ReconciliationPolicy.Cadence`, resolving at most `PerScopeCap` runs per scope each time. It lives in the reserved `_platform.jobs` Quartz group, so it cannot collide with a deployment's job, and `ListJobs` never shows it. Two passes never overlap. Under a clustered persistent Quartz store the job fires on one node per interval, and the per-run lease on the shared lock covers the acknowledged-risk case of replicas over the in-memory store. A companion built with no dispatcher registers no job and pays nothing (GP 13); a handler that hands off under it is warned about, because nothing will poll that run.
+
+A retriable external failure continues the same retry sequence on both: the in-process scheduler dispatches the job at the next attempt, and the companion fires it at the next attempt. The completion callback (`IExternalCompletionSink`) is the in-process scheduler's alone; under the companion a hand-off resolves by poll.
 
 ### What a store implementation owes
 

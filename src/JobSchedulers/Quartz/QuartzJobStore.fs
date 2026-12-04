@@ -62,6 +62,9 @@ module QuartzDataKeys =
     let EventId = "toolup.eventId"
     /// For a manual fire, the user id that asked for it.
     let UserId = "toolup.userId"
+    /// The attempt a fire begins at, when it is not the first: an external
+    /// failure's retry continues the retry sequence its hand-off began.
+    let Attempt = "toolup.attempt"
 
 /// Translation between the forge job vocabulary and Quartz's. Every
 /// function here is total on its input except `cronSchedule`, which
@@ -208,6 +211,9 @@ type internal QuartzDispatchContext = {
     /// through. A cell, so composition's binding reaches the dispatch the
     /// scheduler's own container resolves.
     ScopeCarrier: ScopeCarrier ref
+    /// Whether the companion was composed with an external compute
+    /// dispatcher, so a handed-off run is reconciled.
+    Reconciles: bool
 }
 
 /// The system user id a scheduler-driven run is attributed to. Mirrors
@@ -231,6 +237,49 @@ let internal systemContext (config: ServerConfig) (scopeId: string) : AccessCont
             AnonymousSession SystemUserId
 
     AccessContext.carrying "scheduled job" subject
+
+/// Where a run-ending transition under this companion goes: the canonical
+/// store, logged and swallowed on failure (a store blip must not turn into a
+/// Quartz misfire), and the notification channel. This companion has no event
+/// store, so the lifecycle events are written nowhere. A fired run and the
+/// reconciliation pass end runs through the same effects.
+let internal dispatchEffects (context: QuartzDispatchContext) : JobLifecycle.LifecycleEffects = {
+    RecordRun =
+        fun run -> async {
+            let failed (reason: string) =
+                context.Logger.Warn
+                    $"[QuartzJobScheduler] event=run_record_failed jobId={run.JobId} runId={run.RunId} attempt={run.Attempt}: {reason}"
+
+            try
+                match! context.Store.RecordRun run with
+                | Ok() -> ()
+                | Error error -> failed (JobStoreError.describe error)
+            with ex ->
+                failed ex.Message
+        }
+    Emit = fun _ _ -> async.Return()
+    Notify =
+        fun scopeId text -> async {
+            try
+                do! context.NotificationChannel.Publish(scopeId, SystemMessage(SystemMessageLevel.Warning, text))
+            with ex ->
+                context.Logger.Warn
+                    $"[QuartzJobScheduler] event=dead_letter_notify_failed scope=%s{scopeId} notification=%s{text}: {ex.Message}"
+        }
+    Update =
+        fun job -> async {
+            let failed (reason: string) =
+                context.Logger.Warn
+                    $"[QuartzJobScheduler] event=definition_update_failed jobId={job.JobId} status=%A{job.LastRunStatus}: {reason}"
+
+            try
+                match! context.Store.Update job with
+                | Ok() -> ()
+                | Error error -> failed (JobStoreError.describe error)
+            with ex ->
+                failed ex.Message
+        }
+}
 
 /// The Quartz `IJob` every forge job fires through: a thin, stateless
 /// adapter that re-reads the definition from the store on every
@@ -280,47 +329,7 @@ type internal QuartzDispatchJob(context: QuartzDispatchContext) =
             ScheduledByEvent(eventType, eventId)
         | _ -> ScheduledByCron
 
-    /// Where a fired run's transition goes: the canonical store, logged and
-    /// swallowed on failure (a store blip must not turn into a Quartz
-    /// misfire), and the notification channel. This companion has no event
-    /// store, so the lifecycle events are written nowhere.
-    let effects: JobLifecycle.LifecycleEffects = {
-        RecordRun =
-            fun run -> async {
-                let failed (reason: string) =
-                    context.Logger.Warn
-                        $"[QuartzJobScheduler] event=run_record_failed jobId={run.JobId} runId={run.RunId} attempt={run.Attempt}: {reason}"
-
-                try
-                    match! context.Store.RecordRun run with
-                    | Ok() -> ()
-                    | Error error -> failed (JobStoreError.describe error)
-                with ex ->
-                    failed ex.Message
-            }
-        Emit = fun _ _ -> async.Return()
-        Notify =
-            fun scopeId text -> async {
-                try
-                    do! context.NotificationChannel.Publish(scopeId, SystemMessage(SystemMessageLevel.Warning, text))
-                with ex ->
-                    context.Logger.Warn
-                        $"[QuartzJobScheduler] event=dead_letter_notify_failed scope=%s{scopeId} notification=%s{text}: {ex.Message}"
-            }
-        Update =
-            fun job -> async {
-                let failed (reason: string) =
-                    context.Logger.Warn
-                        $"[QuartzJobScheduler] event=definition_update_failed jobId={job.JobId} status=%A{job.LastRunStatus}: {reason}"
-
-                try
-                    match! context.Store.Update job with
-                    | Ok() -> ()
-                    | Error error -> failed (JobStoreError.describe error)
-                with ex ->
-                    failed ex.Message
-            }
-    }
+    let effects = dispatchEffects context
 
     let execute (ctx: IJobExecutionContext) = async {
         let map = ctx.MergedJobDataMap
@@ -367,7 +376,15 @@ type internal QuartzDispatchJob(context: QuartzDispatchContext) =
                     context.Logger.Debug
                         $"[QuartzJobScheduler] event=fire_skipped jobId={jobId} reason=repeated_local_time scheduledAt=%O{ctx.ScheduledFireTimeUtc.Value.UtcDateTime}"
                 else
-                    let attempt = ctx.RetryAttempt + 1
+                    let firstAttempt =
+                        readKey map QuartzDataKeys.Attempt
+                        |> Option.bind (fun raw ->
+                            match Int32.TryParse raw with
+                            | true, attempt when attempt >= 1 -> Some attempt
+                            | _ -> None)
+                        |> Option.defaultValue 1
+
+                    let attempt = firstAttempt + ctx.RetryAttempt
                     let startedAt = DateTime.UtcNow
 
                     let runningRow: JobRun = {
@@ -442,13 +459,12 @@ type internal QuartzDispatchJob(context: QuartzDispatchContext) =
                     let! _ = JobLifecycle.apply effects JobLifecycle.ungated transition
 
                     match transition.Continue, outcome with
-                    | JobLifecycle.Await handle, _ ->
-                        // The handle is persisted so nothing is lost, but this
-                        // companion runs NO reconciliation pass (that lives in
-                        // the in-process scheduler), so the run stays awaiting
-                        // until something drives it. Said once, loudly.
+                    | JobLifecycle.Await handle, _ when not context.Reconciles ->
+                        // The handle is persisted so nothing is lost, but with
+                        // no dispatcher composed nothing polls it. Said once,
+                        // loudly, rather than left to a run that never ends.
                         context.Logger.Warn
-                            $"[QuartzJobScheduler] event=external_handoff_unreconciled jobId={jobId} handle={handle.HandleId} — the Quartz companion persists the handle but runs no external-compute reconciliation pass, so this run stays AwaitingExternal. Use JobScheduler = InProcessJobScheduler for external-compute hand-off, or drive IExternalCompletionSink yourself."
+                            $"[QuartzJobScheduler] event=external_handoff_unreconciled jobId={jobId} handle={handle.HandleId} — this companion was composed with no external compute dispatcher, so nothing reconciles this run and it stays AwaitingExternal. Compose it with QuartzJobScheduler.createWithExternalCompute."
                     | JobLifecycle.RetryAt _, JobLifecycle.Retriable error ->
                         // Hand the retry to the trigger's own policy: Quartz
                         // re-fires.

@@ -113,7 +113,7 @@ ToolUp.Hosts.DeliveredEgress 26/38
 ToolUp.Hosts.EdgeCache 35/76
 ToolUp.Hosts.GoogleCloudFunctions 2/4
 ToolUp.IngestionQueues.Redis 27/39
-ToolUp.JobSchedulers.Quartz 27/36
+ToolUp.JobSchedulers.Quartz 33/42
 ToolUp.KnowledgeBase.Client 58/396
 ToolUp.KnowledgeBase.Core 198/472
 ToolUp.KnowledgeBase.Server 326/570
@@ -144,7 +144,7 @@ ToolUp.Platform.Server 3144/5625
 ToolUp.Platform.Server.Audit 384/705
 ToolUp.Platform.Server.Config 400/668
 ToolUp.Platform.Server.Infra 2354/4092
-ToolUp.Platform.Server.Jobs 973/1804
+ToolUp.Platform.Server.Jobs 987/1823
 ToolUp.Platform.Server.Remoting 360/1027
 ToolUp.Platform.Server.Scope 461/831
 ToolUp.Platform.Testing 185/377
