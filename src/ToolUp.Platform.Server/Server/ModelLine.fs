@@ -6,6 +6,8 @@ namespace ToolUp.Platform.Infra
 open ToolUp.Platform
 
 open System
+open System.Text.Json
+open ToolUp.Remoting.Json.SystemTextJson
 
 // ─── Model lines — a stable name for the current promoted artifact ──────
 //
@@ -44,6 +46,15 @@ open System
 // artifact key, author labels); async at every boundary; refusals are typed
 // data; stateless between calls (every read comes from the store); ordering
 // only within one line; the instants are the caller's clock, recorded.
+//
+// **The history is the record; the audit row is the notice.** Every act that
+// changes a line writes one `ModelLineChanged` row after its entry lands,
+// from `ModelLines.promote` and `ModelLines.retire`, so every caller is
+// covered, a policy's promotion included. The row follows the composed audit
+// failure policy exactly as the registry's own transition row does: under
+// `RefuseAction` a row that cannot be written refuses the act to its caller
+// (`AuditWriteRefusedException`), and the entry, already in the history,
+// stands as the record. A refused act writes no row.
 
 /// One recorded act on a line: a promotion of an artifact, or the vacancy
 /// left by retiring the current one.
@@ -452,6 +463,102 @@ type ModelLineDeps = {
     Now: unit -> DateTimeOffset
 }
 
+/// The model-line audit family: the kind the platform declares in the open
+/// audit-event registry beside its own, and its codec.
+[<RequireQualifiedAccess>]
+module ModelLineAudit =
+
+    /// The wire kind of `ModelLineChanged`.
+    [<Literal>]
+    let ModelLineChangedKind = "ModelLineChanged"
+
+    /// `ModelLineChangedPayload.Act` of a promotion onto the line.
+    [<Literal>]
+    let Promoted = "promoted"
+
+    /// `ModelLineChangedPayload.Act` of a retirement the line drove through
+    /// the transition seam, vacating the line.
+    [<Literal>]
+    let Retired = "retired"
+
+    /// `ModelLineChangedPayload.Act` of a vacancy recorded for an artifact
+    /// already retired by another route.
+    [<Literal>]
+    let Vacated = "vacated"
+
+    /// Every kind the family declares, registered under the platform.
+    let kinds: AuditEventKindInfo list = [
+        {
+            Kind = ModelLineChangedKind
+            Registrant = AuditEventRegistry.PlatformRegistrant
+            Severity = Some AuditMedium
+        }
+    ]
+
+    let private write (payload: ModelLineChangedPayload) : string =
+        JsonSerializer.Serialize(payload, PlatformJson.options)
+
+    let private read (json: string) : ModelLineChangedPayload =
+        JsonSerializer.Deserialize<ModelLineChangedPayload>(json, PlatformJson.options)
+
+    /// The family the platform registers in the composed audit-event
+    /// registry beside its own kinds.
+    let family: AuditEventFamily<ModelLineAuditEvent> = {
+        Registrant = AuditEventRegistry.PlatformRegistrant
+        Kinds = kinds
+        Encode =
+            function
+            | ModelLineChanged p -> ModelLineChangedKind, write p
+        Decode =
+            fun kind payload ->
+                match kind with
+                | ModelLineChangedKind -> ModelLineChanged(read payload)
+                | other -> failwithf "not a model-line audit kind: %s" other
+    }
+
+    /// The `AuditEvent` a line change is recorded as.
+    let event (payload: ModelLineChangedPayload) : AuditEvent =
+        AuditEventFamily.event family (ModelLineChanged payload)
+
+    /// The line change an `AuditEvent` carries, if it carries one.
+    let tryRead (audit: AuditEvent) : ModelLineChangedPayload option =
+        AuditEventFamily.tryRead family audit
+        |> Option.map (function
+            | ModelLineChanged p -> p)
+
+    /// The row for `entry`, which `act` appended to `line` in `scopeId` while
+    /// the line named `previous` as current. `declaredBy` names who declared
+    /// the policy when the author is one.
+    let payload
+        (scopeId: string)
+        (line: string)
+        (act: string)
+        (previous: string option)
+        (author: ModelTransitionAuthor)
+        (declaredBy: string option)
+        (entry: ModelLineEntry)
+        : ModelLineChangedPayload =
+        let policyId =
+            match author with
+            | ModelTransitionAuthor.PolicyVerdict policyId -> Some policyId
+            | ModelTransitionAuthor.LocalUser _
+            | ModelTransitionAuthor.PeerActor _ -> None
+
+        {
+            ScopeId = scopeId
+            Line = line
+            Act = act
+            ArtifactKey = entry.ArtifactKey
+            PreviousArtifactKey = previous
+            Sequence = entry.Sequence
+            AuthorKind = entry.AuthorKind
+            AuthorId = entry.AuthorId
+            Channel = entry.Channel
+            PolicyId = policyId
+            DeclaredBy = if policyId.IsSome then declaredBy else None
+            Reason = entry.Reason
+        }
+
 /// Promote, retire and resolve.
 [<RequireQualifiedAccess>]
 module ModelLines =
@@ -486,12 +593,16 @@ module ModelLines =
     }
 
     /// Judge against the history as read, append, and re-judge when another
-    /// entry landed first.
+    /// entry landed first. The judge answers the act (`ModelLineAudit.Promoted`
+    /// and the rest) beside the entry; once the entry lands, its audit row is
+    /// written under the composed audit failure policy.
     let private appendJudged
         (deps: ModelLineDeps)
         (scopeId: string)
         (name: string)
-        (judge: ModelLine option -> Async<Result<int -> ModelLineEntry, ModelLineRefusal>>)
+        (author: ModelTransitionAuthor)
+        (declaredBy: string option)
+        (judge: ModelLine option -> Async<Result<string * (int -> ModelLineEntry), ModelLineRefusal>>)
         : Async<Result<ModelLine, ModelLineRefusal>> =
         let rec attempt remaining = async {
             match! read deps scopeId name with
@@ -499,11 +610,25 @@ module ModelLines =
             | Ok line ->
                 match! judge line with
                 | Error refusal -> return Error refusal
-                | Ok makeEntry ->
+                | Ok(act, makeEntry) ->
                     let length = line |> Option.map (_.History >> List.length) |> Option.defaultValue 0
+                    let appended = makeEntry (length + 1)
 
-                    match! deps.Lines.Append(scopeId, name, length, makeEntry (length + 1)) with
-                    | Ok stored -> return Ok stored
+                    match! deps.Lines.Append(scopeId, name, length, appended) with
+                    | Ok stored ->
+                        let previous = line |> Option.bind ModelLine.current
+
+                        do!
+                            deps.Audit.Record(
+                                AuditScope.shard scopeId,
+                                AuditSubject.system "ModelLine",
+                                ModelLineAudit.event (
+                                    ModelLineAudit.payload scopeId name act previous author declaredBy appended
+                                )
+                            )
+                            |> AuditRow.orRefuse
+
+                        return Ok stored
                     | Error(ModelLineStoreError.HistoryMoved _) when remaining > 1 -> return! attempt (remaining - 1)
                     | Error(ModelLineStoreError.HistoryMoved _) -> return Error(ModelLineRefusal.Contended name)
                     | Error e -> return Error(ModelLineRefusal.StoreFailure(ModelLineStoreError.describe e))
@@ -513,18 +638,14 @@ module ModelLines =
         | Some reason -> async { return Error(ModelLineRefusal.InvalidLineName(name, reason)) }
         | None -> attempt MaxAppendAttempts
 
-    /// Promote an approved artifact onto a line, creating the line on its
-    /// first promotion. `authority` is the author's declared grant, resolved
-    /// by the caller exactly as for `ModelTransition.invoke`; it must admit
-    /// `Approved`. Promoting an artifact the line named before is a rollback,
-    /// recorded like any other promotion.
-    let promote
+    let private promoteDeclared
         (deps: ModelLineDeps)
         (scopeId: string)
         (authority: ModelTransitionAuthority)
+        (declaredBy: string option)
         (request: ModelLinePromotion)
         : Async<Result<ModelLine, ModelLineRefusal>> =
-        appendJudged deps scopeId request.Line (fun line -> async {
+        appendJudged deps scopeId request.Line request.Author declaredBy (fun line -> async {
             if not (ModelTransitionAuthority.admits ModelArtifactStatus.Approved authority) then
                 return
                     Error(
@@ -547,15 +668,43 @@ module ModelLines =
                     return Error(ModelLineRefusal.AlreadyCurrent(request.Line, request.ArtifactKey))
                 | Ok _ ->
                     return
-                        Ok(fun sequence ->
-                            entry
-                                deps
-                                sequence
-                                ModelLineEntry.Promoted
-                                request.ArtifactKey
-                                request.Author
-                                request.Reason)
+                        Ok(
+                            ModelLineAudit.Promoted,
+                            fun sequence ->
+                                entry
+                                    deps
+                                    sequence
+                                    ModelLineEntry.Promoted
+                                    request.ArtifactKey
+                                    request.Author
+                                    request.Reason
+                        )
         })
+
+    /// Promote an approved artifact onto a line, creating the line on its
+    /// first promotion. `authority` is the author's declared grant, resolved
+    /// by the caller exactly as for `ModelTransition.invoke`; it must admit
+    /// `Approved`. Promoting an artifact the line named before is a rollback,
+    /// recorded like any other promotion.
+    let promote
+        (deps: ModelLineDeps)
+        (scopeId: string)
+        (authority: ModelTransitionAuthority)
+        (request: ModelLinePromotion)
+        : Async<Result<ModelLine, ModelLineRefusal>> =
+        promoteDeclared deps scopeId authority None request
+
+    /// `promote`, for a promotion a policy makes: `request.Author` is the
+    /// policy's `PolicyVerdict`, and `declaredBy` names who declared the
+    /// policy, so the line's audit row names both.
+    let promoteByPolicy
+        (deps: ModelLineDeps)
+        (scopeId: string)
+        (authority: ModelTransitionAuthority)
+        (declaredBy: string)
+        (request: ModelLinePromotion)
+        : Async<Result<ModelLine, ModelLineRefusal>> =
+        promoteDeclared deps scopeId authority (Some declaredBy) request
 
     /// Retire the line's current artifact through the transition seam and
     /// record the vacancy, so the line states it has no current artifact.
@@ -573,7 +722,12 @@ module ModelLines =
             Now = deps.Now
         }
 
-        appendJudged deps scopeId request.Line (fun line -> async {
+        // Whether this call drove the retirement, so an attempt that retired
+        // the artifact and then lost the append race is still recorded as a
+        // retirement, not as a vacancy for an artifact retired elsewhere.
+        let retiredHere = ref false
+
+        appendJudged deps scopeId request.Line request.Author None (fun line -> async {
             match line with
             | None -> return Error(ModelLineRefusal.UnknownLine request.Line)
             | Some line ->
@@ -587,7 +741,13 @@ module ModelLines =
                     | Ok artifact when artifact.Status = ModelArtifactStatus.Retired ->
                         // Already retired (by another route, or by an attempt
                         // whose append lost a race): only the vacancy is owed.
-                        return Ok vacancy
+                        let act =
+                            if retiredHere.Value then
+                                ModelLineAudit.Retired
+                            else
+                                ModelLineAudit.Vacated
+
+                        return Ok(act, vacancy)
                     | _ ->
                         match!
                             ModelTransition.invoke transitionDeps scopeId authority {
@@ -598,7 +758,9 @@ module ModelLines =
                             }
                         with
                         | Error refusal -> return Error(ModelLineRefusal.TransitionRefused refusal)
-                        | Ok _ -> return Ok vacancy
+                        | Ok _ ->
+                            retiredHere.Value <- true
+                            return Ok(ModelLineAudit.Retired, vacancy)
         })
 
     /// What `name` resolved to at `asOf`. The history answers; when the

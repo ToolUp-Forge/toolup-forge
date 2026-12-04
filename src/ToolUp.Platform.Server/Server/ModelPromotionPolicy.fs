@@ -1066,19 +1066,14 @@ type ModelPromotionPolicyEvaluator(policies: PromotionPolicy list, deps: Promoti
         (artifact: ModelArtifact)
         (reason: string)
         : Async<Result<ModelLine, ModelLineRefusal>> =
-        ModelLines.promote (lineDeps lines) scopeId policy.Grant {
+        let declaredBy = policy.DeclaredBy |> Option.defaultValue ""
+
+        ModelLines.promoteByPolicy (lineDeps lines) scopeId policy.Grant declaredBy {
             Line = line
             ArtifactKey = artifact.CompositeKey.Hash
             Author = ModelTransitionAuthor.PolicyVerdict policy.PolicyId
             Reason =
-                Some(
-                    sprintf
-                        "policy '%s' v%d, declared by %s: %s"
-                        policy.PolicyId
-                        policy.Version
-                        (policy.DeclaredBy |> Option.defaultValue "")
-                        reason
-                )
+                Some(sprintf "policy '%s' v%d, declared by %s: %s" policy.PolicyId policy.Version declaredBy reason)
         }
 
     /// Evaluate the declared policies against one artifact and execute the

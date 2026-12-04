@@ -1,0 +1,15 @@
+{
+  "kind": "ModelLineChanged",
+  "samples": [
+    {
+      "row": "{\"ScopeId\":\"\",\"Line\":\"\",\"Act\":\"\",\"ArtifactKey\":\"\",\"PreviousArtifactKey\":null,\"Sequence\":0,\"AuthorKind\":\"\",\"AuthorId\":\"\",\"Channel\":\"\",\"PolicyId\":null,\"DeclaredBy\":null,\"Reason\":\"\"}",
+      "rowWithActor": "{\"ScopeId\":\"\",\"Line\":\"\",\"Act\":\"\",\"ArtifactKey\":\"\",\"PreviousArtifactKey\":null,\"Sequence\":0,\"AuthorKind\":\"\",\"AuthorId\":\"\",\"Channel\":\"\",\"PolicyId\":null,\"DeclaredBy\":null,\"Reason\":\"\",\"_actor\":{\"TeamAudit\":[\"corpus-user\",\"corpus-team\"]}}",
+      "archive": "{\"ModelLineChanged\":{\"ScopeId\":\"\",\"Line\":\"\",\"Act\":\"\",\"ArtifactKey\":\"\",\"PreviousArtifactKey\":null,\"Sequence\":0,\"AuthorKind\":\"\",\"AuthorId\":\"\",\"Channel\":\"\",\"PolicyId\":null,\"DeclaredBy\":null,\"Reason\":\"\"}}"
+    },
+    {
+      "row": "{\"ScopeId\":\"s\",\"Line\":\"s\",\"Act\":\"s\",\"ArtifactKey\":\"s\",\"PreviousArtifactKey\":\"s\",\"Sequence\":7,\"AuthorKind\":\"s\",\"AuthorId\":\"s\",\"Channel\":\"s\",\"PolicyId\":\"s\",\"DeclaredBy\":\"s\",\"Reason\":\"s\"}",
+      "rowWithActor": "{\"ScopeId\":\"s\",\"Line\":\"s\",\"Act\":\"s\",\"ArtifactKey\":\"s\",\"PreviousArtifactKey\":\"s\",\"Sequence\":7,\"AuthorKind\":\"s\",\"AuthorId\":\"s\",\"Channel\":\"s\",\"PolicyId\":\"s\",\"DeclaredBy\":\"s\",\"Reason\":\"s\",\"_actor\":{\"TeamAudit\":[\"corpus-user\",\"corpus-team\"]}}",
+      "archive": "{\"ModelLineChanged\":{\"ScopeId\":\"s\",\"Line\":\"s\",\"Act\":\"s\",\"ArtifactKey\":\"s\",\"PreviousArtifactKey\":\"s\",\"Sequence\":7,\"AuthorKind\":\"s\",\"AuthorId\":\"s\",\"Channel\":\"s\",\"PolicyId\":\"s\",\"DeclaredBy\":\"s\",\"Reason\":\"s\"}}"
+    }
+  ]
+}
