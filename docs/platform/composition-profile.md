@@ -9,7 +9,7 @@ layers, companion slots and settings forge composes, registered as found on forg
 
 ## Which profile version this release satisfies
 
-**This release of forge satisfies `server-app-host` 7.17**, the version in `spec/composition-profile.md`, its
+**This release of forge satisfies `server-app-host` 7.18**, the version in `spec/composition-profile.md`, its
 registry and its fixture manifest. The profile is versioned with the surface it describes, so the version a forge
 release satisfies is the one in that release's own `spec/` folder. Pin a profile version, not a forge commit; a
 profile version moves only when its vocabulary does (§P1 of the profile).
@@ -146,6 +146,22 @@ deployment composing no directory; operational recipients anywhere but beside an
 `subscription-operational-recipients-unfit`. A composition naming no audience keeps its verdict and every subscription
 it starts. What it asks of a deployment:
 [`docs/migrations/1249-subscription-audience.md`](../migrations/1249-subscription-audience.md).
+
+7.18 lets a composition declare its forecasts (§P2.29, §P3.23, §P4.106 to §P4.109): the node kind `forecasts`, at most
+one, whose `declarations` are the forecasts a grounded report and the assistant may state, each fitted by the host from
+a series of facts and never computed by a model, beside an OPTIONAL `calendar` naming the `referenceData` dataset whose
+rows are the calendar features a fitted method reads, and an OPTIONAL `keepAsFacts`. The node reduces to two fields of
+the `FactsComposeOptions` record `FactsCompose.withOptions` composes the fact tier with, in `ToolUp.Facts.Server`:
+`NarrativeForecasts`, what `NarrativeForecasts.declareWithCalendar` returns over the calendar and the declarations (or
+`NarrativeForecasts.declare` without a calendar), and `ForecastFacts`, which `keepAsFacts` sets. Each declaration object
+is a `ForecastDeclaration` member for field, its counts and decimals written as strings because the core's numbers are
+integers. A metric no declared fact table carries is `forecast-metric-undeclared`, which also holds a composition with
+forecasts to a fact tier; a fitted method without a calendar, or a calendar over a dataset that is not one, is
+`forecast-calendar-unresolved`; a name declared twice is `forecast-name-duplicate`; and anything forge's own declaration
+refuses is `forecast-malformed`, decided by the composition before a host starts. A calendar's rows are the dataset's
+bytes, so a fault in one is refused when the host starts. A forecast scored from a model line is not declarable and has
+no token. It is additive: a composition without the node encodes byte for byte as before, declares no forecast as
+before, and no `ToolUp.*` package surface moves.
 
 ## How the check works
 

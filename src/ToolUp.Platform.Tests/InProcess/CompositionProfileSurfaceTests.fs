@@ -34,8 +34,9 @@ open ToolUp.Platform.Compose
 //      admit, or refuse, a setting value, and the content a vector
 //      declares against the files it carries under its contentRoot, and
 //      a principal's user, a narrative's template, a subscription's
-//      digest, a stored page, a knowledge collection and an answer gate
-//      against the rules (and the environment, and the templates) that
+//      digest, a stored page, a knowledge collection, an answer gate and a
+//      composition's declared forecasts against the rules (and the
+//      environment, and the templates, and forge's own declaration) that
 //      refuse them;
 //   4. §P8's facet declaration against the core's facet-family vectors for
 //      this profile, pinned by digest in `spec/fixtures/core/`;
@@ -281,6 +282,13 @@ let private tokenSections = [
     "§P2.8.6 A staleness object's `policy`", "moduleRef.metricDefinitions.staleness.policy"
     "§P2.8.7 A metric definition's `recomputePolicy`", "moduleRef.metricDefinitions.recomputePolicy"
     "§P2.8.8 A roll-up object's `kind`", "moduleRef.metricDefinitions.rollUp.kind"
+    "§P2.29.1 A declaration's `method`", "forecasts.declarations.method"
+    "§P2.29.2 A declaration's `period` and a calendar's `period`", "forecasts.declarations.period"
+    "§P2.29.2 A declaration's `period` and a calendar's `period`", "forecasts.calendar.period"
+    "§P2.29.3 A declaration's `errorMeasure`", "forecasts.declarations.errorMeasure"
+    "§P2.29.4 A rounding object's `mode`", "forecasts.declarations.rounding.mode"
+    "§P2.29.5 A format object's `kind`", "forecasts.declarations.format.kind"
+    "§P2.29.6 A format object's `scale`", "forecasts.declarations.format.scale"
 ]
 
 let documentFindings (p: Profile) : string list = [
@@ -503,6 +511,77 @@ let documentFindings (p: Profile) : string list = [
 
         if inDoc <> inReg then
             sprintf "%s: §P3 lists the members %A, the registry %A" kind inDoc inReg
+
+    // §P2.29.1 and §P3.23 — the fitted methods, a forecasts node's objects and its calendar's columns, each in
+    // the registry's order.
+    yield!
+        both
+            "fitted forecast methods"
+            ("§P2.29.1",
+             [
+                 for m in
+                     Regex.Matches(
+                         sectionOf doc "#### §P2.29.1 A declaration's `method`" |> Option.defaultValue "",
+                         @"(?m)^\|\s*`([^`]+)`\s*\|[^|]*\|\s*yes\s*\|"
+                     ) -> m.Groups[1].Value
+             ])
+            ("the registry",
+             tokensOf p "forecasts.declarations.method"
+             |> Option.bind (prop "fitted")
+             |> strings)
+
+    let forecastKind = p.Registry |> prop "nodeKinds" |> Option.bind (prop "forecasts")
+
+    let forecastObject name =
+        forecastKind
+        |> Option.bind (prop "objects")
+        |> Option.bind (prop name)
+        |> memberNames
+
+    match sectionOf doc "### §P3.23 `forecasts`" with
+    | None -> ()
+    | Some section ->
+        let tables = [
+            for m in Regex.Matches(section, @"(?m)(?:^\|.*(?:\n|$))+") -> firstColumnTokens m.Value
+        ]
+
+        let declaration = forecastObject "declaration"
+
+        if declaration.IsEmpty || List.tryItem 1 tables <> Some declaration then
+            sprintf
+                "forecasts: §P3.23's declaration table lists %A, the registry %A"
+                (List.tryItem 1 tables)
+                declaration
+
+        let flat = Regex.Replace(section, @"\s+", " ")
+
+        for name in [ "rounding"; "format"; "calendar" ] do
+            let written =
+                forecastObject name
+                |> List.map (sprintf "\"%s\"")
+                |> String.concat ", "
+                |> sprintf "`{ %s }`"
+
+            if written = "`{  }`" || not (flat.Contains written) then
+                sprintf "forecasts: §P3.23 does not write the %s object as the registry orders it, %s" name written
+
+        let columns =
+            match forecastKind |> Option.bind (prop "calendarColumns") with
+            | Some a when a.ValueKind = JsonValueKind.Array -> [
+                for c in a.EnumerateArray() ->
+                    sprintf
+                        "`%s` of type `%s`"
+                        (str "name" c |> Option.defaultValue "?")
+                        (str "type" c |> Option.defaultValue "?")
+              ]
+            | _ -> []
+
+        if columns.IsEmpty || not (flat.Contains(String.concat ", " columns)) then
+            sprintf "forecasts: §P3.23 does not give the calendar's columns as the registry orders them, %A" columns
+
+        match forecastKind |> Option.bind (str "calendarEventColumnType") with
+        | Some t when flat.Contains(sprintf "one column of type `%s` per event" t) -> ()
+        | other -> sprintf "forecasts: §P3.23 does not type an event column as the registry does (%A)" other
 
     // §P3.18 — the content entry, its inline forms and its serve prefix.
     let declared = prop "declaredContent" p.Registry
@@ -2248,6 +2327,463 @@ let audienceFindings (p: Profile) (read: string -> JsonElement) : string list = 
         "no accepted vector addresses a subscription to an audience with an operational recipient, so §P3.14's audience went untested"
 ]
 
+// ── 3l. a composition's declared forecasts ───────────────────────────
+
+/// The classes a `forecasts` node is refused under (§P4.106 to §P4.109).
+let private forecastRules = [
+    "forecast-metric-undeclared"
+    "forecast-calendar-unresolved"
+    "forecast-name-duplicate"
+    "forecast-malformed"
+]
+
+/// §P3.23's count string: a whole number with no sign and no leading zero, no larger than an int.
+let private countString (s: string option) : int option =
+    match s with
+    | Some s when Regex.IsMatch(s, @"^(0|[1-9][0-9]*)$") ->
+        match Int32.TryParse(s, Globalization.NumberStyles.None, Globalization.CultureInfo.InvariantCulture) with
+        | true, n -> Some n
+        | _ -> None
+    | _ -> None
+
+/// §P3.23's decimal string: ASCII digits, then optionally `.` and ASCII digits.
+let private decimalString (s: string option) : decimal option =
+    match s with
+    | Some s when Regex.IsMatch(s, @"^[0-9]+(\.[0-9]+)?$") ->
+        match
+            Decimal.TryParse(
+                s,
+                Globalization.NumberStyles.AllowDecimalPoint,
+                Globalization.CultureInfo.InvariantCulture
+            )
+        with
+        | true, d -> Some d
+        | _ -> None
+    | _ -> None
+
+/// A forecast's name and an event's: one or more ASCII letters, digits, `-` and `_`.
+let private isForecastName (s: string) =
+    s <> ""
+    && s |> Seq.forall (fun c -> Char.IsAsciiLetterOrDigit c || c = '-' || c = '_')
+
+/// Each token a `forecasts` node carries, with the slot registering it (§P2.29).
+let private forecastTokens (node: JsonElement) : (string * string) list = [
+    for d in elements "declarations" node do
+        for slot, value in
+            [
+                "forecasts.declarations.method", str "method" d
+                "forecasts.declarations.period", str "period" d
+                "forecasts.declarations.errorMeasure", str "errorMeasure" d
+                "forecasts.declarations.rounding.mode", prop "rounding" d |> Option.bind (str "mode")
+                "forecasts.declarations.format.kind", prop "format" d |> Option.bind (str "kind")
+                "forecasts.declarations.format.scale", prop "format" d |> Option.bind (str "scale")
+            ] do
+            match value with
+            | Some token -> slot, token
+            | None -> ()
+
+    match prop "calendar" node |> Option.bind (str "period") with
+    | Some token -> "forecasts.calendar.period", token
+    | None -> ()
+]
+
+/// The metric of every column of every fact table's definition the composition declares (§P4.106).
+let private tableMetrics (doc: JsonElement) : Set<string> =
+    set [
+        for m in nodesOfKind "moduleRef" doc do
+            for table in elements "factTables" m do
+                for column in
+                    prop "definition" table
+                    |> Option.map (elements "columns")
+                    |> Option.defaultValue [] do
+                    match str "metric" column with
+                    | Some metric -> metric
+                    | None -> ()
+    ]
+
+/// The event columns of the dataset a node's calendar names, when §P4.107 admits it as a calendar's: the
+/// registry's fixed columns in order, then only event columns of the registry's type with a name.
+let private calendarEvents (p: Profile) (doc: JsonElement) (node: JsonElement) : string list option =
+    let kind = p.Registry |> prop "nodeKinds" |> Option.bind (prop "forecasts")
+
+    let fixedColumns = [
+        for c in kind |> Option.map (elements "calendarColumns") |> Option.defaultValue [] -> str "name" c, str "type" c
+    ]
+
+    let eventType = kind |> Option.bind (str "calendarEventColumnType")
+
+    match prop "calendar" node |> Option.bind (str "dataset") with
+    | None -> None
+    | Some dataset ->
+        nodesOfKind "referenceData" doc
+        |> List.tryFind (fun r -> str "id" r = Some dataset)
+        |> Option.bind (fun r ->
+            let columns = [ for c in elements "columns" r -> str "name" c, str "type" c ]
+
+            match List.splitAt (min fixedColumns.Length columns.Length) columns with
+            | head, events when
+                not fixedColumns.IsEmpty
+                && eventType.IsSome
+                && head = fixedColumns
+                && events
+                   |> List.forall (fun (name, t) -> t = eventType && name |> Option.exists isForecastName)
+                ->
+                Some(events |> List.choose fst)
+            | _ -> None)
+
+/// The case of a token's union the surface binding reduces it to, made with `args`; none when the binding
+/// names no case for the token or the case takes other arguments.
+let private forecastCase<'T> (p: Profile) (binding: string) (token: string) (args: obj array) : 'T option =
+    p.Binding
+    |> prop "forecasts"
+    |> Option.bind (prop "tokens")
+    |> Option.bind (prop binding)
+    |> Option.bind (prop "tokens")
+    |> Option.bind (str token)
+    |> Option.bind (fun case -> FSharpType.GetUnionCases typeof<'T> |> Array.tryFind (fun c -> c.Name = case))
+    |> Option.filter (fun c -> c.GetFields().Length = args.Length)
+    |> Option.map (fun c -> FSharpValue.MakeUnion(c, args) :?> 'T)
+
+/// A declaration object reduced, as §P3.23 states, to the `ForecastDeclaration` forge holds; none when a
+/// member is missing or outside its grammar, which is the composition's own refusal and not forge's.
+let private reduceDeclaration (p: Profile) (d: JsonElement) : ToolUp.Facts.ForecastDeclaration option =
+    let format =
+        prop "format" d
+        |> Option.bind (fun f ->
+            match str "kind" f with
+            | Some "currency" ->
+                str "code" f
+                |> Option.bind (fun code ->
+                    forecastCase<ToolUp.Facts.CalculationFormat> p "formatKind" "currency" [| box code |])
+            | Some "scaled" ->
+                str "scale" f
+                |> Option.bind (fun s -> forecastCase<ToolUp.Facts.CalculationScale> p "scale" s [||])
+                |> Option.bind (fun scale ->
+                    forecastCase<ToolUp.Facts.CalculationFormat> p "formatKind" "scaled" [| box scale |])
+            | Some kind -> forecastCase<ToolUp.Facts.CalculationFormat> p "formatKind" kind [||]
+            | None -> None)
+
+    let rounding = prop "rounding" d
+
+    match
+        str "name" d,
+        countString (str "version" d),
+        str "method" d
+        |> Option.bind (fun m -> forecastCase<ToolUp.Facts.ForecastMethod> p "method" m [||]),
+        stringArray "metrics" d,
+        str "period" d
+        |> Option.bind (fun t -> forecastCase<ToolUp.Facts.ForecastPeriod> p "period" t [||]),
+        countString (str "minimumHistory" d),
+        countString (str "maximumHorizon" d),
+        decimalString (str "maximumHorizonFraction" d),
+        str "errorMeasure" d
+        |> Option.bind (fun t -> forecastCase<ToolUp.Facts.ForecastErrorMeasure> p "errorMeasure" t [||]),
+        str "label" d,
+        rounding |> Option.bind (str "places" >> countString),
+        rounding
+        |> Option.bind (str "mode")
+        |> Option.bind (fun t -> forecastCase<ToolUp.Facts.CalculationRoundingMode> p "roundingMode" t [||]),
+        format
+    with
+    | Some name,
+      Some version,
+      Some method,
+      Some metrics,
+      Some period,
+      Some minimum,
+      Some horizon,
+      Some fraction,
+      Some measure,
+      Some label,
+      Some places,
+      Some mode,
+      Some format ->
+        Some {
+            ToolUp.Facts.ForecastDeclaration.Name = name
+            Version = version
+            Method = method
+            Metrics = metrics
+            Period = period
+            MinimumHistory = minimum
+            MaximumHorizon = horizon
+            MaximumHorizonFraction = fraction
+            StructuralBreaks = stringArray "structuralBreaks" d |> Option.defaultValue []
+            ErrorMeasure = measure
+            Label = label
+            Rounding = {
+                ToolUp.Facts.CalculationRounding.Places = places
+                Mode = mode
+            }
+            Format = format
+            Events = stringArray "events" d |> Option.defaultValue []
+            IntervalLevel = decimalString (str "intervalLevel" d)
+        }
+    | _ -> None
+
+/// §P4.109's clauses the composition's grammar decides before anything reaches forge: presence, the count
+/// and decimal strings, the arrays that are never empty, `keepAsFacts`, and a format's argument member.
+let private forecastShapeFaults (node: JsonElement) : string list = [
+    let declarations = elements "declarations" node
+
+    if declarations.IsEmpty then
+        "it declares no forecast"
+
+    match str "keepAsFacts" node with
+    | Some "true" -> ()
+    | Some other -> sprintf "keepAsFacts is %s, and it is written only as true" other
+    | None when (prop "keepAsFacts" node).IsSome -> "keepAsFacts is not a string"
+    | None -> ()
+
+    for d in declarations do
+        let name = str "name" d |> Option.defaultValue "?"
+
+        if not (str "name" d |> Option.exists isForecastName) then
+            sprintf "a declaration's name %A is not one" (str "name" d)
+
+        for memberName in [ "method"; "period"; "errorMeasure"; "label" ] do
+            if (str memberName d).IsNone then
+                sprintf "%s carries no %s" name memberName
+
+        for memberName in [ "version"; "minimumHistory"; "maximumHorizon" ] do
+            if (countString (str memberName d)).IsNone then
+                sprintf "%s: %s is not a count string" name memberName
+
+        for memberName, required in [ "maximumHorizonFraction", true; "intervalLevel", false ] do
+            match prop memberName d with
+            | None when not required -> ()
+            | _ when (decimalString (str memberName d)).IsSome -> ()
+            | _ -> sprintf "%s: %s is not a decimal string" name memberName
+
+        match stringArray "metrics" d with
+        | Some(_ :: _) -> ()
+        | _ -> sprintf "%s names no metric" name
+
+        for memberName in [ "structuralBreaks"; "events" ] do
+            match prop memberName d, stringArray memberName d with
+            | None, _ -> ()
+            | Some _, Some(_ :: _) -> ()
+            | Some _, _ -> sprintf "%s: %s is present and empty" name memberName
+
+        match stringArray "events" d with
+        | Some events when List.length (List.distinct events) <> List.length events ->
+            sprintf "%s names an event twice" name
+        | _ -> ()
+
+        match prop "rounding" d with
+        | Some r when (countString (str "places" r)).IsSome && (str "mode" r).IsSome -> ()
+        | _ -> sprintf "%s: its rounding is not { places, mode }" name
+
+        match prop "format" d with
+        | None -> sprintf "%s carries no format" name
+        | Some f ->
+            let kind = str "kind" f
+
+            if (prop "code" f).IsSome <> (kind = Some "currency") then
+                sprintf "%s: its format carries code, and is not currency, or is currency and carries none" name
+
+            if (prop "scale" f).IsSome <> (kind = Some "scaled") then
+                sprintf "%s: its format carries scale, and is not scaled, or is scaled and carries none" name
+
+            match str "code" f with
+            | Some code when not (code.Length = 3 && code |> Seq.forall Char.IsAsciiLetter) ->
+                sprintf "%s: its currency %s is not three ASCII letters" name code
+            | _ -> ()
+
+    match prop "calendar" node with
+    | Some c when (countString (str "cycleLength" c)).IsNone -> "its calendar's cycleLength is not a count string"
+    | _ -> ()
+]
+
+/// One period of a grain's own form, which stands in for the calendar's rows: they are the dataset's
+/// bytes, which no vector carries, and a fault in one is a `runtime` refusal (§P4.109).
+let private standInPeriod (grain: ToolUp.Facts.ForecastPeriod) =
+    match grain with
+    | ToolUp.Facts.ForecastPeriod.Day -> "2026-01-05"
+    | ToolUp.Facts.ForecastPeriod.IsoWeek -> "2026-W02"
+    | ToolUp.Facts.ForecastPeriod.Month -> "2026-01"
+    | ToolUp.Facts.ForecastPeriod.Quarter -> "2026-Q1"
+    | ToolUp.Facts.ForecastPeriod.Year -> "2026"
+
+/// What forge's own declaration refuses of a node's reduction (§P4.109): `NarrativeForecasts.declareWithCalendar`
+/// over the calendar §P4.107 admits, else `NarrativeForecasts.declare`. A declaration that does not reduce,
+/// a name after its first, and a fitted declaration with no admitted calendar are another rule's, so none of
+/// them is declared here.
+let private forecastDeclareRefusals (p: Profile) (doc: JsonElement) (node: JsonElement) : string list =
+    let fitted =
+        tokensOf p "forecasts.declarations.method"
+        |> Option.bind (prop "fitted")
+        |> strings
+
+    let calendar =
+        match prop "calendar" node, calendarEvents p doc node with
+        | Some c, Some events ->
+            match
+                str "period" c
+                |> Option.bind (fun t -> forecastCase<ToolUp.Facts.ForecastPeriod> p "calendarPeriod" t [||]),
+                countString (str "cycleLength" c)
+            with
+            | Some period, Some cycle ->
+                let features: ToolUp.Facts.ForecastCalendarFeatures = {
+                    Period = period
+                    CycleLength = cycle
+                    Events = events
+                    Periods = [
+                        {
+                            ToolUp.Facts.ForecastCalendarPeriod.Period = standInPeriod period
+                            PeriodIndex = 1
+                            LongCycle = false
+                            Events = []
+                        }
+                    ]
+                }
+
+                Some features
+            | _ -> None
+        | _ -> None
+
+    let declarations =
+        elements "declarations" node
+        |> List.filter (fun d ->
+            calendar.IsSome
+            || not (str "method" d |> Option.exists (fun m -> List.contains m fitted)))
+        |> List.choose (reduceDeclaration p)
+        |> List.distinctBy _.Name
+
+    let result =
+        match calendar with
+        | Some c -> ToolUp.Facts.NarrativeForecasts.declareWithCalendar c declarations
+        | None -> ToolUp.Facts.NarrativeForecasts.declare declarations
+
+    match result with
+    | Ok _ -> []
+    | Error refusals -> refusals
+
+/// §P2.29 and §P4.106 to §P4.109, as the class refusing each fault of a composition's `forecasts` nodes.
+let private forecastFaults (p: Profile) (doc: JsonElement) : (string * string) list = [
+    let fitted =
+        tokensOf p "forecasts.declarations.method"
+        |> Option.bind (prop "fitted")
+        |> strings
+
+    let metrics = tableMetrics doc
+
+    for node in nodesOfKind "forecasts" doc do
+        let nodeId = str "id" node |> Option.defaultValue "?"
+        let declarations = elements "declarations" node
+
+        for slot, token in forecastTokens node do
+            if not (tokensOf p slot |> Option.bind (prop "tokens") |> strings |> List.contains token) then
+                "token-unregistered", sprintf "%s: %s is not a registered %s" nodeId token slot
+
+        for d in declarations do
+            let undeclared =
+                stringArray "metrics" d
+                |> Option.defaultValue []
+                |> List.filter (fun m -> not (String.IsNullOrWhiteSpace m || metrics.Contains m))
+
+            if not undeclared.IsEmpty then
+                "forecast-metric-undeclared", sprintf "%s: no declared table carries %A" nodeId undeclared
+
+            if
+                (prop "calendar" node).IsNone
+                && str "method" d |> Option.exists (fun m -> List.contains m fitted)
+            then
+                "forecast-calendar-unresolved", sprintf "%s: %A is fitted, beside no calendar" nodeId (str "name" d)
+
+        if (prop "calendar" node).IsSome && (calendarEvents p doc node).IsNone then
+            "forecast-calendar-unresolved", sprintf "%s: its calendar names no dataset that is a calendar's" nodeId
+
+        for name, count in declarations |> List.choose (str "name") |> List.countBy id do
+            if count > 1 then
+                "forecast-name-duplicate", sprintf "%s: %s is declared %d times" nodeId name count
+
+        for fault in forecastShapeFaults node do
+            "forecast-malformed", sprintf "%s: %s" nodeId fault
+
+        for refusal in forecastDeclareRefusals p doc node do
+            "forecast-malformed", sprintf "%s: forge refuses it: %s" nodeId refusal
+]
+
+/// §P2.29 and §P4.106 to §P4.109, executed over every vector with `read` supplying each composition, forge's
+/// own declaration deciding what it refuses. A vector refused under one of the classes must fail it and no
+/// other; every other vector's forecasts must pass all of them, and an accepted vector carrying forecasts
+/// composes the fact tier. Each class must be refused by a vector and listed by the registry, and the accepted
+/// vectors must carry a plain declaration, a fitted one over a calendar and a kept forecast, so a vector
+/// accepted or refused for the wrong reason goes red.
+let forecastFindings (p: Profile) (read: string -> JsonElement) : string list = [
+    let fitted =
+        tokensOf p "forecasts.declarations.method"
+        |> Option.bind (prop "fitted")
+        |> strings
+
+    let refused = Collections.Generic.HashSet<string>()
+    let carried = Collections.Generic.HashSet<string>()
+
+    if fitted.IsEmpty then
+        "the registry names no fitted forecast method"
+
+    for e in vectorEntries p do
+        let id = str "id" e |> Option.defaultValue "?"
+        let doc = read (str "file" e |> Option.defaultValue "")
+        let nodes = nodesOfKind "forecasts" doc
+        let faults = forecastFaults p doc
+        let failed = faults |> List.map fst |> List.distinct
+
+        match str "reject" e with
+        | Some rule when
+            List.contains rule forecastRules
+            || rule = "token-unregistered" && not nodes.IsEmpty
+            ->
+            refused.Add rule |> ignore
+
+            if not (List.contains rule failed) then
+                sprintf "%s: refused as %s, and its forecasts meet that rule" id rule
+
+            for cls, detail in faults do
+                if cls <> rule then
+                    sprintf "%s: refused as %s, and its forecasts also fail %s (%s)" id rule cls detail
+        | _ ->
+            for cls, detail in faults do
+                sprintf "%s: %s refuses its forecasts (%s), and the vector does not say so" id cls detail
+
+            let accepted = str "kind" e = Some "round-trip" || str "kind" e = Some "accept"
+
+            if accepted && not nodes.IsEmpty then
+                if not (factTierComposed doc) then
+                    sprintf "%s: it carries forecasts and composes no fact tier, which §P4.106 and §P4.7 refuse" id
+
+                for node in nodes do
+                    if str "keepAsFacts" node = Some "true" then
+                        carried.Add "a kept forecast" |> ignore
+
+                    for d in elements "declarations" node do
+                        match str "method" d with
+                        | Some m when List.contains m fitted ->
+                            if (prop "calendar" node).IsSome then
+                                carried.Add "a fitted declaration over a calendar" |> ignore
+                        | Some _ -> carried.Add "a plain declaration" |> ignore
+                        | None -> ()
+
+    let registered = strings (prop "refusalClasses" p.Registry)
+
+    for rule in "token-unregistered" :: forecastRules do
+        if not (refused.Contains rule) then
+            sprintf "no forecasts vector is refused as %s, so that rule went untested" rule
+
+    for rule in forecastRules do
+        if not (List.contains rule registered) then
+            sprintf "the registry does not list %s, which the document refuses a forecasts node under" rule
+
+    for what in
+        [
+            "a plain declaration"
+            "a fitted declaration over a calendar"
+            "a kept forecast"
+        ] do
+        if not (carried.Contains what) then
+            sprintf "no accepted vector carries %s, so §P3.23 went untested for it" what
+]
+
 let private readVector (p: Profile) (file: string) =
     readJson (Path.Combine(p.Dir, "fixtures", file))
 
@@ -2419,8 +2955,8 @@ let reflectedSurface () : Surface = {
 }
 
 /// The values a setting's field admits: the knob tokens for a `FeatureMode`
-/// field (the spelling the profile registers and the manifest seals, Phase
-/// 877), else the union's case names.
+/// field (the spelling the profile registers and the manifest seals), else
+/// the union's case names.
 let private casesOf (field: string) (t: Type) : string list =
     if t = typeof<FeatureMode> then
         FeatureModeKnob.values field
@@ -2900,6 +3436,155 @@ let surfaceFindings (p: Profile) (surface: Surface) : string list = [
 
                 if not takesMode then
                     sprintf "answerGate compose step %A: it is not a builder taking %s first" (str "member" step) t.Name
+
+    // Declared forecasts: every registered member, object member and calendar column is bound, every field of
+    // the records they reduce to is bound, every token reduces to a case of its union and every case is a token
+    // or named unregistered, and the builders and the compose step resolve and are ones §P3.23 names.
+    let forecasts = prop "forecasts" b
+    let forecastKind = p.Registry |> prop "nodeKinds" |> Option.bind (prop "forecasts")
+    let forecastMembers = forecasts |> Option.bind (prop "members") |> members
+
+    yield!
+        both
+            "forecasts members"
+            ("the registry", forecastKind |> Option.bind (prop "members") |> memberNames)
+            ("the surface binding", forecastMembers |> List.map fst)
+
+    for name, target in forecastMembers do
+        if (str "reducesTo" target |> Option.defaultValue "").Trim() = "" then
+            sprintf "forecasts.%s: the binding states nothing it reduces to" name
+
+        yield! resolveTarget ("forecasts." + name) target
+
+    let objectNames name =
+        forecastKind
+        |> Option.bind (prop "objects")
+        |> Option.bind (prop name)
+        |> memberNames
+
+    for key, registered, fieldsKey in
+        [
+            "declaration", objectNames "declaration", "fields"
+            "rounding", objectNames "rounding", "fields"
+            "calendar", objectNames "calendar", "fields"
+            "calendarRow", forecastKind |> Option.bind (prop "calendarColumns") |> memberNames, "columns"
+        ] do
+        let what = "forecasts " + key
+        let entry = forecasts |> Option.bind (prop key)
+
+        let bound =
+            entry
+            |> Option.bind (prop fieldsKey)
+            |> members
+            |> List.map (fun (k, v) -> k, v.GetString())
+
+        let fromDataset =
+            entry |> Option.bind (prop "fromDataset") |> members |> List.map fst
+
+        if registered.IsEmpty then
+            sprintf "%s: the registry declares no member" what
+
+        yield! both what ("the registry", registered) ("the surface binding", bound |> List.map fst)
+
+        match entry with
+        | None -> sprintf "%s: the surface binding binds nothing" what
+        | Some target ->
+            match
+                resolveType
+                    (str "assembly" target |> Option.defaultValue "?")
+                    (str "type" target |> Option.defaultValue "?")
+            with
+            | Error msg -> sprintf "%s: %s" what msg
+            | Ok t when not (FSharpType.IsRecord t) -> sprintf "%s: %s is not a record" what t.FullName
+            | Ok t ->
+                yield!
+                    both
+                        (what + " fields")
+                        (t.Name, FSharpType.GetRecordFields t |> Array.map _.Name |> List.ofArray)
+                        ("the surface binding", (bound |> List.map snd) @ fromDataset)
+
+    let tokenBindings = forecasts |> Option.bind (prop "tokens") |> members
+
+    yield!
+        both
+            "forecast token slots"
+            ("the registry",
+             members (prop "tokens" p.Registry)
+             |> List.map fst
+             |> List.filter _.StartsWith("forecasts."))
+            ("the surface binding", tokenBindings |> List.choose (snd >> str "slot"))
+
+    for key, binding in tokenBindings do
+        let what = "forecasts token " + key
+
+        let boundTokens =
+            prop "tokens" binding |> members |> List.map (fun (k, v) -> k, v.GetString())
+
+        let unregistered = prop "unregistered" binding |> members
+
+        yield!
+            both
+                what
+                ("the registry", registryTokens (str "slot" binding |> Option.defaultValue "?"))
+                ("the surface binding", boundTokens |> List.map fst)
+
+        for case, reason in unregistered do
+            if (reason.GetString() |> Option.ofObj |> Option.defaultValue "").Trim() = "" then
+                sprintf "%s: %s is named unregistered with no reason" what case
+
+        match
+            resolveType
+                (str "assembly" binding |> Option.defaultValue "?")
+                (str "type" binding |> Option.defaultValue "?")
+        with
+        | Error msg -> sprintf "%s: %s" what msg
+        | Ok t when not (FSharpType.IsUnion t) -> sprintf "%s: %s is not a union" what t.FullName
+        | Ok t ->
+            yield!
+                both
+                    (what + " values")
+                    (t.Name, FSharpType.GetUnionCases t |> Array.map _.Name |> List.ofArray)
+                    ("the profile (bound or named unregistered)",
+                     (boundTokens |> List.map snd) @ (unregistered |> List.map fst))
+
+    let forecastText =
+        sectionOf p.Document "### §P3.23 `forecasts`" |> Option.defaultValue ""
+
+    let builders =
+        match forecasts |> Option.bind (prop "builders") with
+        | Some steps when steps.ValueKind = JsonValueKind.Array -> List.ofSeq (steps.EnumerateArray())
+        | _ -> []
+
+    if builders.IsEmpty then
+        "forecasts: the surface binding names no builder"
+
+    for builder in builders do
+        yield! resolveTarget "forecasts builder" builder
+
+        let typeName = str "type" builder |> Option.defaultValue "?"
+        let shortName = typeName.Substring(typeName.LastIndexOf '.' + 1)
+
+        let name =
+            sprintf
+                "%s.%s"
+                (if shortName.EndsWith "Module" then
+                     shortName.Substring(0, shortName.Length - "Module".Length)
+                 else
+                     shortName)
+                (str "member" builder |> Option.defaultValue "?")
+
+        if not (forecastText.Contains(sprintf "`%s`" name, StringComparison.Ordinal)) then
+            sprintf "forecasts builder %s: §P3.23 does not name it among what the kind reduces to" name
+
+    let forecastSteps = forecasts |> Option.bind (prop "compose")
+
+    match forecastSteps with
+    | Some steps when steps.ValueKind = JsonValueKind.Array && steps.GetArrayLength() > 0 ->
+        for step in steps.EnumerateArray() do
+            yield! resolveTarget "forecasts compose step" step
+    | _ -> "forecasts: the surface binding names no compose step"
+
+    yield! composeStepFindings p "forecasts" "§P3.23" forecastSteps
 ]
 
 // ── the suite ─────────────────────────────────────────────────────────
@@ -2975,6 +3660,11 @@ let tests =
             expectNone (audienceFindings p (readVector p))
         }
 
+        test "a forecast names a declared table's metric, a fitted one a declared calendar, and forge declares them all" {
+            let p = load ()
+            expectNone (forecastFindings p (readVector p))
+        }
+
         test "§P8's facet declaration is certified against the core's facet-family vectors" {
             expectNone (facetFindings (load ()))
         }
@@ -2999,16 +3689,35 @@ let tests =
                         Binding = JsonDocument.Parse(edit (File.ReadAllText path)).RootElement
                 }
 
-            // One vector's composition, edited as text; the edit must land or the plant proves nothing.
-            let principalWith (vector: string) (from: string) (into: string) =
-                principalFindings p (fun file ->
+            // One vector's composition, edited as text in each place `edits` names, through `check`; every edit
+            // must land or the plant proves nothing.
+            let vectorWith (check: Profile -> (string -> JsonElement) -> string list) (vector: string) edits =
+                check p (fun file ->
                     let source = (readVector p file).GetRawText()
 
-                    if file.EndsWith(vector + ".json") then
-                        Expect.stringContains source from (sprintf "the plant must land in %s" vector)
-                        JsonDocument.Parse(source.Replace(from, into)).RootElement
+                    if file.EndsWith("/" + vector + ".json") then
+                        edits
+                        |> List.fold
+                            (fun (text: string) (from: string, into: string) ->
+                                Expect.stringContains text from (sprintf "the plant must land in %s" vector)
+                                text.Replace(from, into))
+                            source
+                        |> fun text -> JsonDocument.Parse(text).RootElement
                     else
                         JsonDocument.Parse(source).RootElement)
+
+            let edited check vector (from: string) (into: string) = vectorWith check vector [ from, into ]
+            let principalWith = edited principalFindings
+            let digestWith = edited digestFindings
+            let storedPageWith = edited storedPageFindings
+            let collectionWith = edited knowledgeCollectionFindings
+            let templateWith = edited narrativeTemplateFindings
+            let knowledgeWith = vectorWith narrativeKnowledgeFindings
+            let addressWith = vectorWith narrativeAddressFindings
+            let gateWith = edited answerGateFindings
+            let zoneWith = edited scheduleZoneFindings
+            let addresseeWith = edited audienceFindings
+            let forecastWith = edited forecastFindings
 
             // One vector's environment, edited as the manifest's text, through the rules a start answers.
             let environmentWith check (from: string) (into: string) =
@@ -3024,121 +3733,124 @@ let tests =
                     }
                     (readVector p)
 
-            // One vector's composition, edited as text, through the digest rules.
-            let digestWith (vector: string) (from: string) (into: string) =
-                digestFindings p (fun file ->
-                    let source = (readVector p file).GetRawText()
-
-                    if file.EndsWith("/" + vector + ".json") then
-                        Expect.stringContains source from (sprintf "the plant must land in %s" vector)
-                        JsonDocument.Parse(source.Replace(from, into)).RootElement
-                    else
-                        JsonDocument.Parse(source).RootElement)
-
-            // One vector's composition, edited as text, through the stored-page rules.
-            let storedPageWith (vector: string) (from: string) (into: string) =
-                storedPageFindings p (fun file ->
-                    let source = (readVector p file).GetRawText()
-
-                    if file.EndsWith("/" + vector + ".json") then
-                        Expect.stringContains source from (sprintf "the plant must land in %s" vector)
-                        JsonDocument.Parse(source.Replace(from, into)).RootElement
-                    else
-                        JsonDocument.Parse(source).RootElement)
-
-            // One vector's composition, edited as text, through the knowledge-collection rules.
-            let collectionWith (vector: string) (from: string) (into: string) =
-                knowledgeCollectionFindings p (fun file ->
-                    let source = (readVector p file).GetRawText()
-
-                    if file.EndsWith("/" + vector + ".json") then
-                        Expect.stringContains source from (sprintf "the plant must land in %s" vector)
-                        JsonDocument.Parse(source.Replace(from, into)).RootElement
-                    else
-                        JsonDocument.Parse(source).RootElement)
-
-            // One vector's composition, edited as text, through the template rules.
-            let templateWith (vector: string) (from: string) (into: string) =
-                narrativeTemplateFindings p (fun file ->
-                    let source = (readVector p file).GetRawText()
-
-                    if file.EndsWith("/" + vector + ".json") then
-                        Expect.stringContains source from (sprintf "the plant must land in %s" vector)
-                        JsonDocument.Parse(source.Replace(from, into)).RootElement
-                    else
-                        JsonDocument.Parse(source).RootElement)
-
-            // One vector's composition, edited as text in several places, through the knowledge rules.
-            let knowledgeWith (vector: string) (edits: (string * string) list) =
-                narrativeKnowledgeFindings p (fun file ->
-                    let source = (readVector p file).GetRawText()
-
-                    if file.EndsWith("/" + vector + ".json") then
-                        edits
-                        |> List.fold
-                            (fun (text: string) (from, into) ->
-                                Expect.stringContains text from (sprintf "the plant must land in %s" vector)
-                                text.Replace(from, into))
-                            source
-                        |> fun text -> JsonDocument.Parse(text).RootElement
-                    else
-                        JsonDocument.Parse(source).RootElement)
-
-            // One vector's composition, edited as text, through the address rules.
-            let addressWith (vector: string) (edits: (string * string) list) =
-                narrativeAddressFindings p (fun file ->
-                    let source = (readVector p file).GetRawText()
-
-                    if file.EndsWith("/" + vector + ".json") then
-                        edits
-                        |> List.fold
-                            (fun (text: string) (from, into) ->
-                                Expect.stringContains text from (sprintf "the plant must land in %s" vector)
-                                text.Replace(from, into))
-                            source
-                        |> fun text -> JsonDocument.Parse(text).RootElement
-                    else
-                        JsonDocument.Parse(source).RootElement)
-
-            // One vector's composition, edited as text, through the answer-gate rules.
-            let gateWith (vector: string) (from: string) (into: string) =
-                answerGateFindings p (fun file ->
-                    let source = (readVector p file).GetRawText()
-
-                    if file.EndsWith("/" + vector + ".json") then
-                        Expect.stringContains source from (sprintf "the plant must land in %s" vector)
-                        JsonDocument.Parse(source.Replace(from, into)).RootElement
-                    else
-                        JsonDocument.Parse(source).RootElement)
-
-            // One vector's composition, edited as text, through the zone rules.
-            let zoneWith (vector: string) (from: string) (into: string) =
-                scheduleZoneFindings p (fun file ->
-                    let source = (readVector p file).GetRawText()
-
-                    if file.EndsWith("/" + vector + ".json") then
-                        Expect.stringContains source from (sprintf "the plant must land in %s" vector)
-                        JsonDocument.Parse(source.Replace(from, into)).RootElement
-                    else
-                        JsonDocument.Parse(source).RootElement)
-
-            // One vector's composition, edited as text, through the addressing rules.
-            let addresseeWith (vector: string) (from: string) (into: string) =
-                audienceFindings p (fun file ->
-                    let source = (readVector p file).GetRawText()
-
-                    if file.EndsWith("/" + vector + ".json") then
-                        Expect.stringContains source from (sprintf "the plant must land in %s" vector)
-                        JsonDocument.Parse(source.Replace(from, into)).RootElement
-                    else
-                        JsonDocument.Parse(source).RootElement)
-
             let knowledgeVector = "grounded-narrative-knowledge"
 
             let dailyInsights =
                 "{\"kind\":\"groundedNarrative\",\"displayName\":\"Daily insights\""
 
             let planted = [
+                // a forecasts vector refused, or accepted, for the wrong reason.
+                "an accepted forecast of a metric no declared table carries",
+                forecastWith "forecasts" "\"metrics\":[\"units\"]" "\"metrics\":[\"footfall\"]"
+                "the accepted forecasts' calendar dropped",
+                forecastWith
+                    "forecasts"
+                    ",\"calendar\":{\"period\":\"isoWeek\",\"cycleLength\":\"52\",\"dataset\":\"retail-weeks\"}"
+                    ""
+                "an accepted forecast named twice",
+                forecastWith "forecasts" "\"name\":\"revenue-events\"" "\"name\":\"units-trend\""
+                "an accepted seasonal forecast whose history is no larger than its design",
+                forecastWith "forecasts" "\"minimumHistory\":\"104\"" "\"minimumHistory\":\"40\""
+                "an accepted forecast whose label forge refuses",
+                forecastWith "forecasts" "\"label\":\"Forecast\"" "\"label\":\"Forecast 2\""
+                "an accepted currency format with no code", forecastWith "forecasts" ",\"code\":\"GBP\"" ""
+                "an accepted forecast method the profile does not register",
+                forecastWith "forecasts" "\"linearTrend\"" "\"modelLine\""
+                "an accepted forecast kept as facts written false",
+                forecastWith "forecasts" "\"keepAsFacts\":\"true\"" "\"keepAsFacts\":\"false\""
+                "the accepted forecasts without a fact tier",
+                forecastWith "forecasts" "\"EnabledFactStore\"" "\"NoFactStore\""
+                "the accepted forecasts' event the calendar has no column for",
+                forecastWith
+                    "forecasts"
+                    "{\"name\":\"holiday\",\"type\":\"integer\"}"
+                    "{\"name\":\"bank\",\"type\":\"integer\"}"
+                "the metric-undeclared vector's metric declared",
+                forecastWith "reject-forecast-metric-undeclared" "\"footfall\"" "\"revenue\""
+                "the calendar-unresolved vector given a calendar",
+                forecastWith
+                    "reject-forecast-calendar-unresolved"
+                    "\"id\":\"forecasts\""
+                    "\"calendar\":{\"period\":\"isoWeek\",\"cycleLength\":\"52\",\"dataset\":\"retail-weeks\"},\"id\":\"forecasts\""
+                "the calendar-unresolved dataset vector's dataset made a calendar's",
+                forecastWith "reject-forecast-calendar-unresolved-dataset" "\"name\":\"week\"" "\"name\":\"period\""
+                "the duplicate vector's names made distinct",
+                forecastWith
+                    "reject-forecast-name-duplicate"
+                    "\"name\":\"units-trend\",\"version\":\"2\""
+                    "\"name\":\"units-weekly\",\"version\":\"2\""
+                "the unknown-method vector given a registered method",
+                forecastWith "reject-forecast-unknown-method" "\"modelLine\"" "\"linearTrend\""
+                "a forecast class dropped from the registry",
+                forecastFindings
+                    {
+                        p with
+                            Registry =
+                                JsonDocument
+                                    .Parse(
+                                        p.Registry
+                                            .GetRawText()
+                                            .Replace("\"forecast-name-duplicate\"", "\"planted-class\"")
+                                    )
+                                    .RootElement
+                    }
+                    (readVector p)
+                // the forecasts node in the document and the registry, apart.
+                "a forecasts node the registry does not carry",
+                documentFindings {
+                    p with
+                        Document = p.Document.Replace("### §P3.23 `forecasts`", "### §P3.23 `plantedForecasts`")
+                }
+                "a declaration member the document's table does not carry",
+                documentFindings {
+                    p with
+                        Document =
+                            p.Document.Replace(
+                                "| `intervalLevel` | decimal string | OPTIONAL; absent when the forecast states no interval |\n",
+                                ""
+                            )
+                }
+                "a rounding object written out of the registry's order",
+                documentFindings {
+                    p with
+                        Document = p.Document.Replace("`{ \"places\", \"mode\" }`", "`{ \"mode\", \"places\" }`")
+                }
+                "a fitted method the document says reads no calendar",
+                documentFindings {
+                    p with
+                        Document =
+                            p.Document.Replace(
+                                "It may state a prediction interval. | yes |",
+                                "It may state a prediction interval. | no |"
+                            )
+                }
+                // a forecasts member, object, token or step reduces to nothing forge has.
+                "a declaration member bound to no field",
+                surfaceFindings
+                    (withBinding (fun t ->
+                        t.Replace("\"intervalLevel\": \"IntervalLevel\"", "\"intervalLevel\": \"PlantedLevel\"")))
+                    surface
+                "a forecast method's case nobody registered or declined",
+                surfaceFindings
+                    (withBinding (fun t ->
+                        t.Replace("\"ModelLine\": \"Never declared", "\"PlantedLine\": \"Never declared")))
+                    surface
+                "a forecast token slot the registry does not have",
+                surfaceFindings
+                    (withBinding (fun t ->
+                        t.Replace(
+                            "\"slot\": \"forecasts.declarations.errorMeasure\"",
+                            "\"slot\": \"forecasts.declarations.plantedMeasure\""
+                        )))
+                    surface
+                "a forecasts builder that is not there",
+                surfaceFindings
+                    (withBinding (fun t -> t.Replace("\"declareWithCalendar\"", "\"plantedDeclare\"")))
+                    surface
+                "a forecasts compose step brought by a later profile",
+                surfaceFindings
+                    (withBinding (fun t -> t.Replace("\"since\": \"profile 7.18;", "\"since\": \"profile 7.99;")))
+                    surface
                 // a zone vector refused, or accepted, for the wrong reason.
                 "an accepted subscription naming a zone the database does not",
                 zoneWith "zoned-subscription" "\"Europe/London\"" "\"Europe/Londres\""

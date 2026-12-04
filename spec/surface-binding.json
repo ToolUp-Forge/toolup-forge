@@ -1,6 +1,6 @@
 {
   "profile": "server-app-host",
-  "profileVersion": "7.17",
+  "profileVersion": "7.18",
   "note": "forge's binding of the profile's registered tokens to its own composable surface. Not part of the wire format and not normative for any other evaluator: a token is a wire spelling, and this file says which forge type, field or builder each one reduces to. It also names the parts of forge's reflected surface the profile deliberately does not register, each with its reason, so a forge release that grows its surface fails the surface check until the profile either registers the addition or says here why it does not.",
   "bases": {
     "serverApp": { "assembly": "ToolUp.Platform.Server", "type": "ToolUp.Platform.Compose.ServerApp" },
@@ -291,6 +291,127 @@
         "member": "withNumericFidelityGate",
         "since": "profile 7.15; first carried by the forge release after 0.45.0",
         "reducesTo": "The answer gate (profile section P3.22) with forge's default verifier, composed after the model-inference tier and given the mode's case. AnswerGateOff returns the application unchanged."
+      }
+    ]
+  },
+  "forecasts": {
+    "note": "What each member of the node kind of profile section P3.23 reduces to in forge, the objects it holds, the cases each of its tokens reduces to and the compose step the kind reduces to. None is a ServerConfig field, so each is bound here and not under settings. Every field of ForecastDeclaration, CalculationRounding, ForecastCalendarFeatures and ForecastCalendarPeriod is named here, from a member or from the calendar's dataset, so a field forge adds fails the surface check until the profile registers it or says here why it does not; every case of each token's union is a token or is named unregistered with its reason.",
+    "members": {
+      "declarations": {
+        "reducesTo": "The declarations of the NarrativeForecasts value the reduction sets on FactsComposeOptions.NarrativeForecasts: one ForecastDeclaration per declaration object, in order, validated by NarrativeForecasts.declare, or by NarrativeForecasts.declareWithCalendar when the node carries a calendar.",
+        "assembly": "ToolUp.Facts.Server",
+        "type": "ToolUp.Facts.NarrativeForecasts",
+        "member": "Declarations"
+      },
+      "calendar": {
+        "reducesTo": "The ForecastCalendarFeatures the reduction passes to NarrativeForecasts.declareWithCalendar. Absent, the reduction calls NarrativeForecasts.declare and the value holds no calendar.",
+        "assembly": "ToolUp.Facts.Server",
+        "type": "ToolUp.Facts.NarrativeForecasts",
+        "member": "CalendarFeatures"
+      },
+      "keepAsFacts": {
+        "reducesTo": "FactsComposeOptions.ForecastFacts: true exactly when the member is the string true, which composes the asserting forecast tool (ForecastFacts.tools) in place of the plain one. Absent, it is false.",
+        "assembly": "ToolUp.Facts.Server",
+        "type": "ToolUp.Facts.FactsComposeOptions",
+        "member": "ForecastFacts"
+      }
+    },
+    "declaration": {
+      "assembly": "ToolUp.Facts.Server",
+      "type": "ToolUp.Facts.ForecastDeclaration",
+      "fields": {
+        "name": "Name",
+        "version": "Version",
+        "method": "Method",
+        "metrics": "Metrics",
+        "period": "Period",
+        "minimumHistory": "MinimumHistory",
+        "maximumHorizon": "MaximumHorizon",
+        "maximumHorizonFraction": "MaximumHorizonFraction",
+        "structuralBreaks": "StructuralBreaks",
+        "errorMeasure": "ErrorMeasure",
+        "label": "Label",
+        "rounding": "Rounding",
+        "format": "Format",
+        "events": "Events",
+        "intervalLevel": "IntervalLevel"
+      }
+    },
+    "rounding": {
+      "assembly": "ToolUp.Facts.Server",
+      "type": "ToolUp.Facts.CalculationRounding",
+      "fields": { "places": "Places", "mode": "Mode" }
+    },
+    "calendar": {
+      "assembly": "ToolUp.Facts.Server",
+      "type": "ToolUp.Facts.ForecastCalendarFeatures",
+      "fields": { "period": "Period", "cycleLength": "CycleLength", "dataset": "Periods" },
+      "fromDataset": { "Events": "The names of the dataset's columns after longCycle, in column order." }
+    },
+    "calendarRow": {
+      "assembly": "ToolUp.Facts.Server",
+      "type": "ToolUp.Facts.ForecastCalendarPeriod",
+      "columns": { "period": "Period", "periodIndex": "PeriodIndex", "longCycle": "LongCycle" },
+      "fromDataset": { "Events": "The names of the event columns whose cell in the row is 1, in column order." }
+    },
+    "tokens": {
+      "method": {
+        "slot": "forecasts.declarations.method",
+        "assembly": "ToolUp.Facts.Server",
+        "type": "ToolUp.Facts.ForecastMethod",
+        "tokens": { "linearTrend": "LinearTrend", "linearTrendSeasonal": "LinearTrendSeasonal", "linearTrendWithEvents": "LinearTrendWithEvents" },
+        "unregistered": {
+          "ModelLine": "Never declared: NarrativeForecasts.declare refuses it, and a deployment allowlists the model lines its assistant forecasts with on FactsComposeOptions.ModelForecasts, which the profile does not register."
+        }
+      },
+      "period": {
+        "slot": "forecasts.declarations.period",
+        "assembly": "ToolUp.Facts.Server",
+        "type": "ToolUp.Facts.ForecastPeriod",
+        "tokens": { "day": "Day", "isoWeek": "IsoWeek", "month": "Month", "quarter": "Quarter", "year": "Year" }
+      },
+      "calendarPeriod": {
+        "slot": "forecasts.calendar.period",
+        "assembly": "ToolUp.Facts.Server",
+        "type": "ToolUp.Facts.ForecastPeriod",
+        "tokens": { "day": "Day", "isoWeek": "IsoWeek", "month": "Month", "quarter": "Quarter", "year": "Year" }
+      },
+      "errorMeasure": {
+        "slot": "forecasts.declarations.errorMeasure",
+        "assembly": "ToolUp.Facts.Server",
+        "type": "ToolUp.Facts.ForecastErrorMeasure",
+        "tokens": { "mae": "Mae", "mape": "Mape" }
+      },
+      "roundingMode": {
+        "slot": "forecasts.declarations.rounding.mode",
+        "assembly": "ToolUp.Facts.Server",
+        "type": "ToolUp.Facts.CalculationRoundingMode",
+        "tokens": { "halfEven": "HalfEven", "halfAwayFromZero": "HalfAwayFromZero" }
+      },
+      "formatKind": {
+        "slot": "forecasts.declarations.format.kind",
+        "assembly": "ToolUp.Facts.Server",
+        "type": "ToolUp.Facts.CalculationFormat",
+        "tokens": { "number": "Number", "percent": "Percent", "currency": "Currency", "scaled": "Scaled" }
+      },
+      "scale": {
+        "slot": "forecasts.declarations.format.scale",
+        "assembly": "ToolUp.Facts.Server",
+        "type": "ToolUp.Facts.CalculationScale",
+        "tokens": { "thousand": "Thousand", "million": "Million", "billion": "Billion" }
+      }
+    },
+    "builders": [
+      { "assembly": "ToolUp.Facts.Server", "type": "ToolUp.Facts.NarrativeForecastsModule", "member": "declare" },
+      { "assembly": "ToolUp.Facts.Server", "type": "ToolUp.Facts.NarrativeForecastsModule", "member": "declareWithCalendar" }
+    ],
+    "compose": [
+      {
+        "assembly": "ToolUp.Facts.Server",
+        "type": "ToolUp.Facts.FactsCompose",
+        "member": "withOptions",
+        "since": "profile 7.18; first carried by forge 0.44.0",
+        "reducesTo": "The fact tier, composed with one FactsComposeOptions record whose NarrativeForecasts is the node's declared forecasts and whose ForecastFacts is its keepAsFacts, beside every other field the composition sets on the tier. It composes the forecast tool beside the fact tools and registers the forecasts the grounding check fits every forecast reference against, over an enabled fact store only."
       }
     ]
   },

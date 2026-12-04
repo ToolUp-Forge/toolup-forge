@@ -1,6 +1,6 @@
 # forge composition profile — `server-app-host`
 
-**Profile version 7.17.** forge's evaluator profile of the **App-composition wire specification, format version 1**
+**Profile version 7.18.** forge's evaluator profile of the **App-composition wire specification, format version 1**
 (<https://github.com/Fuaran-Build/fuaran-app-composition-specification>, cited throughout as *core*). Sections §P1–§P8 are **normative** within this profile. §P0 and Appendix P-A
 are not.
 
@@ -47,7 +47,7 @@ Each shape this profile fills in is the core's, cited by its section: the root (
 | | |
 |---|---|
 | Profile identifier | `server-app-host` |
-| Profile version | 7.17 |
+| Profile version | 7.18 |
 | Profile kind | vocabulary (core §8.6) |
 | Core | App-composition wire specification, format version 1 — <https://github.com/Fuaran-Build/fuaran-app-composition-specification> |
 | Core version | 1 |
@@ -559,6 +559,24 @@ each named once (§P4.105, `subscription-operational-recipients-unfit`). Every 7
 so it encodes byte for byte as before and is valid at 7.17 with the same verdict; the one verdict that moves is a
 subscription with no `recipients` member at all, a malformed node at 7.16, which 7.17 refuses as
 `subscription-recipients-empty`.
+
+**7.17 → 7.18 registers declared forecasts and the calendar features a fitted forecast reads, additively.** Until 7.18 a
+composition could not say which forecasts its grounded reports may state: a host's declared forecasts were built in an
+application's root by hand, where no composition showed them, so an application whose composition is a document could
+declare none. 7.18 adds the node kind `forecasts` (§P3.23), at most one per composition (§P4.1). Its `declarations` are
+the forecasts, each member of a declaration one field of the host's forecast declaration; its OPTIONAL `calendar` is the
+one set of calendar features the fitted methods read, whose periods are the rows of a declared `referenceData` dataset
+(§P3.6); and its OPTIONAL `keepAsFacts` says whether a forecast may be kept as facts, which it may not when the member is
+absent. Six closed vocabularies are added (§P2.29): a declaration's method, the period grain a declaration and a calendar
+are read in, the error measure, the rounding mode, the format and the scale; a token outside one is
+`token-unregistered`. Four rules and their classes are added: every metric a declaration names is one a declared fact
+table carries (§P4.106, `forecast-metric-undeclared`); a fitted declaration reads a calendar the node declares, over a
+dataset that is one (§P4.107, `forecast-calendar-unresolved`); a name is declared once (§P4.108,
+`forecast-name-duplicate`); and the node is one a host can declare (§P4.109, `forecast-malformed`). The forecasts are one
+node, not one node per forecast, because a host holds one set of declared forecasts over at most one calendar, and a
+calendar's periods are a dataset rather than node members, because weekly periods over several years are data a host
+verifies by its hash as it verifies any other reference dataset. Every 7.17 composition carries no `forecasts`, so it
+encodes byte for byte as before and is valid at 7.18 with the same verdict.
 
 ## §P2. Token vocabularies
 
@@ -1154,6 +1172,68 @@ What a host does with the figures its assistant's answers state (7.15, §P3.22).
 | `strict` | Checks as `annotate` does, and withholds each sentence carrying a figure it could not verify behind a flag that says why. |
 
 A token outside this set is `token-unregistered`.
+
+### §P2.29 A forecast declaration's vocabularies — **closed**
+
+The vocabularies a `forecasts` node's declarations and its calendar range over (7.18, §P3.23). Every slot below is
+closed: a token outside it is `token-unregistered`.
+
+#### §P2.29.1 A declaration's `method`
+
+| Token | The forecast is fitted as | Reads the calendar |
+|---|---|---|
+| `linearTrend` | `y = a + b·t` over the period index `t`, by least squares in closed form. It states no prediction interval and reads no event. | no |
+| `linearTrendSeasonal` | The trend, a period-of-cycle indicator, the long-cycle flag and each event the declaration names, by least squares. It may state a prediction interval. | yes |
+| `linearTrendWithEvents` | The trend and each event the declaration names, at least one, by least squares. It may state a prediction interval. | yes |
+
+A method that reads the calendar is **fitted**. A forecast a host scores from a model it keeps elsewhere is not a
+declaration, and no token names it.
+
+#### §P2.29.2 A declaration's `period` and a calendar's `period`
+
+| Token | One period is | Its label |
+|---|---|---|
+| `day` | A UTC calendar day. | `YYYY-MM-DD`, a day that exists, such as `2026-08-03`. |
+| `isoWeek` | An ISO 8601 week, from its Monday. | `YYYY-Www`: the ISO week-numbering year, `-W`, and the week, `01` to the year's last, `52` or `53`, such as `2026-W32`. |
+| `month` | A calendar month. | `YYYY-MM`, the month `01` to `12`, such as `2026-08`. |
+| `quarter` | A calendar quarter. | `YYYY-Qn`, `n` from `1` to `4`, such as `2026-Q3`. |
+| `year` | A calendar year. | `YYYY`, such as `2026`. |
+
+A label's year is from 1900 to 2199, and a label is written in its grain's own form only. A point of a forecast's series
+is a fact whose period is exactly one period of the declaration's grain. This is not §P2.6's vocabulary: a fact table's
+grain says which period a row describes in its hierarchy's calendar, and a forecast's says which periods its series is
+read in.
+
+#### §P2.29.3 A declaration's `errorMeasure`
+
+| Token | The backtest error is | Stated as |
+|---|---|---|
+| `mae` | The mean absolute error of the rolling one-period-ahead backtest, in the forecast's own format. | `MAE` |
+| `mape` | The mean absolute percentage error of that backtest, as a percentage. A history holding a zero actual has none, and the forecast is refused when it runs. | `MAPE` |
+
+#### §P2.29.4 A rounding object's `mode`
+
+| Token | A value exactly halfway between two at the declared places goes to |
+|---|---|
+| `halfEven` | The one whose last digit is even. |
+| `halfAwayFromZero` | The one further from zero. |
+
+#### §P2.29.5 A format object's `kind`
+
+| Token | A point is shown | Argument member |
+|---|---|---|
+| `number` | As a plain number. | none |
+| `percent` | Multiplied by 100, with `%`. | none |
+| `currency` | As an amount in the ISO 4217 currency its argument names. | `code` |
+| `scaled` | Divided by its scale and shown with the scale's word, such as `1.2 million`. | `scale` |
+
+#### §P2.29.6 A format object's `scale`
+
+| Token | A point is shown in |
+|---|---|
+| `thousand` | Thousands. |
+| `million` | Millions. |
+| `billion` | Billions. |
 
 ## §P3. Profile-only node kinds
 
@@ -2138,6 +2218,109 @@ after the model-inference tier and given the `AnswerGateMode` case its `mode` na
 `AnswerGateAnnotate` and `strict` `AnswerGateStrict`. `AnswerGateOff` composes nothing, so a composition stating `off`
 and one carrying no node reduce alike.
 
+### §P3.23 `forecasts`
+
+| Member | Type | Presence |
+|---|---|---|
+| `declarations` | array of declaration objects | REQUIRED (7.18); never empty |
+| `calendar` | calendar object | OPTIONAL (7.18); present beside a fitted declaration (§P4.107) |
+| `keepAsFacts` | boolean string | OPTIONAL (7.18); omitted when false |
+
+**The declared forecasts** (7.18): the forecasts a host's grounded reports and its assistant may state, each fitted by
+the host from a series of facts and never computed by a model, and the calendar features the fitted ones read. A child
+of `appRoot` and a leaf; a composition carries at most one (§P4.1). A composition carrying none declares no forecast, and
+a forecast its reports state is refused as undeclared. `keepAsFacts`, `"true"`, lets the host's forecast tool keep a
+forecast as computed facts of its series' metric, one per period ahead, with the write declared beside the read; a series
+never reads a kept forecast back as history, and never fills a gap with one. Omitted, no forecast is kept, which
+`"false"` would say again and is therefore not written.
+
+A **declaration object** is one forecast. Its members are these, in this order:
+
+| Member | Type | Presence |
+|---|---|---|
+| `name` | string | REQUIRED |
+| `version` | count string | REQUIRED; from 1 |
+| `method` | profile token (§P2.29.1) | REQUIRED |
+| `metrics` | array of string | REQUIRED; never empty |
+| `period` | profile token (§P2.29.2) | REQUIRED |
+| `minimumHistory` | count string | REQUIRED; from 3 to 366 |
+| `maximumHorizon` | count string | REQUIRED; from 1 |
+| `maximumHorizonFraction` | decimal string | REQUIRED; above 0 and at most 1 |
+| `structuralBreaks` | array of string | OPTIONAL; absent when the series declares no break, never empty |
+| `errorMeasure` | profile token (§P2.29.3) | REQUIRED |
+| `label` | string | REQUIRED |
+| `rounding` | rounding object | REQUIRED |
+| `format` | format object | REQUIRED |
+| `events` | array of string | OPTIONAL; absent when the forecast reads no event, never empty |
+| `intervalLevel` | decimal string | OPTIONAL; absent when the forecast states no interval |
+
+- `name` names the forecast, unique in the node (§P4.108): one or more ASCII letters, digits, `-` and `_`. `version` is
+  the declaration's version, which the author raises whenever another member changes; every forecast stated under the
+  old version is then refused as superseded.
+- `method` is how the forecast is fitted (§P2.29.1), and `period` the grain its series is read in (§P2.29.2).
+- `metrics` are the ids of the metrics a series may carry, each one a declared fact table carries (§P4.106). A series is
+  one metric of one subject, named when the forecast is asked for.
+- `minimumHistory` is the fewest periods of history a forecast is fitted over, every one of them present;
+  `maximumHorizon` is the most periods ahead it reaches; and `maximumHorizonFraction` the most periods ahead as a fraction
+  of the history's length. A horizon over either cap is refused when the forecast runs.
+- `structuralBreaks` are the periods, labelled in the declaration's grain, at which the series is declared to break; a
+  history whose window spans one is refused when the forecast runs.
+- `errorMeasure` is how the backtest error every statement of the forecast carries is measured (§P2.29.3), and `label`
+  the word every statement of it begins with, such as `Forecast`: one or more letters and spaces, at least one a letter.
+- `rounding` is `{ "places", "mode" }`, both REQUIRED, in that order: the decimal places every point and the backtest
+  error are rounded to, a count string from 0 to 10, and how a tie is broken (§P2.29.4).
+- `format` is `{ "kind", "code", "scale" }`, in that order: `kind` REQUIRED (§P2.29.5); `code` REQUIRED when `kind` is
+  `currency` and absent otherwise, three ASCII letters naming an ISO 4217 currency; `scale` REQUIRED when `kind` is
+  `scaled` and absent otherwise (§P2.29.6).
+- `events` are the calendar events a fitted method adds as terms, each one an event the calendar declares. A
+  `linearTrend` declaration names none, and a `linearTrendWithEvents` one at least one.
+- `intervalLevel` is the coverage of the prediction interval a fitted method states with every point, strictly between 0
+  and 1 (`0.8` for an 80% interval). Without it a forecast states its backtest error and no interval, and so may be
+  stated in a tool result or retrieved context only. A `linearTrend` declaration states none.
+
+A **count string** is a whole number with no sign and no leading zero, such as `0`, `3` or `52`, no larger than
+2147483647; a **decimal string** is one or more ASCII digits, then optionally `.` and one or more ASCII digits, with no
+sign and no exponent, such as `0.8` or `1`. Each is a string because the core's numbers are integers (core §4.4) and a
+host reads both forms as one.
+
+A **calendar object** is `{ "period", "cycleLength", "dataset" }`, all REQUIRED, in that order: the grain every period
+of the calendar is labelled in (§P2.29.2), which is the grain its fitted declarations are read in; the periods of one
+cycle, a long cycle's extra period aside, as a count string from 2 (52 for a weekly year, 12 for a monthly one); and the
+`id` of the `referenceData` node (§P3.6) whose rows are the calendar's periods. A node carries at most one calendar,
+because a host reads every fitted forecast against one.
+
+**The calendar's dataset.** Its `columns` are, in this order, `period` of type `text`, `periodIndex` of type `integer`,
+`longCycle` of type `integer`, and then one column of type `integer` per event the calendar declares, named by the event:
+one or more ASCII letters, digits, `-` and `_` (§P4.107). Each row is one period: its label in the calendar's grain,
+given once; its position in its cycle, from 1 to `cycleLength`, which a seasonal forecast's period-of-cycle indicator
+reads; `1` in `longCycle` when it is a long cycle's extra period (the 53rd week of a 53-week year), which keeps the
+position the author maps it to and has a coefficient of its own, else `0`; and `1` in each event's column when the period
+sets that event, else `0`. Calendar features are data, so a moveable event and a long cycle's extra period are declared
+rows, and the years of a seasonal fit stay aligned.
+
+**What it obliges.** A host offers its assistant one tool over the declarations, which takes a declaration's name, a
+series and a horizon and never a number: the host reads the series through its disclosure check, fits, predicts and
+backtests, and answers with a forecast reference. Its grounding check fits every forecast a narrative cites again, from
+the facts the reference names as they are now, and refuses one stated otherwise, stated without its label, its period
+and its backtest error, or, at a surface that publishes beyond the conversation, stated without an interval. A forecast
+is always shown as a forecast. A `currency` declaration's metric is checked against the currency when the forecast runs,
+because a metric's unit is a fact of the registry the host composes. What a host checks when the forecast runs, rather
+than when it starts, is the host's to state and is not a refusal of the composition.
+
+**What it reduces to.** On forge the node reduces to two fields of the one `FactsComposeOptions` record the
+composition's fact tier is composed with, `FactsCompose.withOptions`, which composes them only over an enabled fact
+store; §P4.106 and §P4.7 together hold a composition carrying the node to one. `NarrativeForecasts` is `Some` of what
+`NarrativeForecasts.declareWithCalendar` returns over the calendar and the declarations when the node carries a
+calendar, and of what `NarrativeForecasts.declare` returns over the declarations when it does not. `ForecastFacts` is
+`true` exactly when `keepAsFacts` is `"true"`. Each declaration object reduces to one `ForecastDeclaration`, member for
+field in the order above, the count strings and decimal strings read as numbers, an absent array as the empty list and an
+absent `intervalLevel` as `None`; `rounding` to a `CalculationRounding` and `format` to the `CalculationFormat` case its
+`kind` names, carrying its argument. The calendar reduces to one `ForecastCalendarFeatures`: `period` and `cycleLength`
+to the fields of those names, the dataset's event columns, in column order, to `Events`, and each row, in row order, to
+one `ForecastCalendarPeriod` whose `Events` are the event columns holding `1`. Nothing else enters either record, and a
+host invents nothing for a member the composition does not carry. A refusal of either builder fails the start
+(§P4.109).
+
 ## §P4. Composition rules
 
 Each rule names the class it is refused under. All are profile classes (core §9.2) and none is
@@ -2147,7 +2330,7 @@ numbered into the core set.
 
 | Parent | Admissible children |
 |---|---|
-| `appRoot` (root) | `serverConfig`, `dataType`, `moduleRef`, `clientShell`, `portAllocation`, `layoutRef`, `pageRef`, `groundedNarrative`, `referenceData`, `dataDelivery`, `reportTemplate`, `reportProducer`, `subscriptionPrincipal`, `standingSubscription`, `factBrowse`, `theme`, `uiControl`, `datasetModel`, `storedPage`, `knowledgeCollection`, `answerGate`, `extensionRef` |
+| `appRoot` (root) | `serverConfig`, `dataType`, `moduleRef`, `clientShell`, `portAllocation`, `layoutRef`, `pageRef`, `groundedNarrative`, `referenceData`, `dataDelivery`, `reportTemplate`, `reportProducer`, `subscriptionPrincipal`, `standingSubscription`, `factBrowse`, `theme`, `uiControl`, `datasetModel`, `storedPage`, `knowledgeCollection`, `answerGate`, `forecasts`, `extensionRef` |
 | `serverConfig` | `companionSelection`, `connectorRef`, `configKnob` |
 | `companionSelection` whose `slot` is `aiProvider` | `aiFunding` |
 | `companionSelection` whose `slot` is `vectorStore` or `embeddingProvider` | `entityReads` |
@@ -2155,7 +2338,7 @@ numbered into the core set.
 | everything else | none — every other kind is a leaf |
 
 At most one `serverConfig`, at most one `clientShell`, at most one `portAllocation`, at most one
-`factBrowse`, at most one `theme`, at most one `uiControl` and at most one `answerGate` per composition, at most one `aiFunding` per `companionSelection`, and at most one `entityReads` per
+`factBrowse`, at most one `theme`, at most one `uiControl`, at most one `answerGate` and at most one `forecasts` per composition, at most one `aiFunding` per `companionSelection`, and at most one `entityReads` per
 surface.
 
 ### §P4.2 Layers — `layer-duplicate`
@@ -3040,6 +3223,60 @@ subscription to named recipients tells them its failures; an empty list is "no o
 way, and the absent member already says it. A subscription §P4.48 refuses for carrying both `recipients` and `audience`
 is not also refused here.
 
+### §P4.106 A forecast's metrics are a declared table's — `forecast-metric-undeclared`
+
+Every entry of a `forecasts` declaration's `metrics` is the `metric` of a column of the `definition` of a fact table
+some `moduleRef` in the composition declares (core §5.4) (7.18). A forecast is fitted over a series of facts of its
+metric, and a metric no declared table carries has no facts the host writes for the series to be read from: the host's
+forecast tool would refuse every request for it, while a reader of the composition would believe it forecasts something.
+Because a declared table stands only over a fact tier (§P4.7), a composition meeting this rule composes the tier its
+forecasts are composed over. A blank entry is §P4.109's, not this rule's. Refused once per declaration.
+
+### §P4.107 A fitted forecast reads a declared calendar — `forecast-calendar-unresolved`
+
+A declaration whose `method` is fitted (§P2.29.1) stands only in a `forecasts` node carrying a `calendar` (7.18). A
+node's `calendar` names in `dataset` the `id` of a `referenceData` node of the same composition whose `columns` are a
+calendar's (§P3.23): `period` of type `text`, `periodIndex` of type `integer` and `longCycle` of type `integer`, in that
+order, and after them only columns of type `integer`, each named one or more ASCII letters, digits, `-` and `_`. A fitted
+forecast with no calendar has no period-of-cycle or event to fit, and a calendar over a dataset that is not one gives a
+host nothing to build the calendar's periods from; either way the evaluator would have to invent the calendar, and an
+invented calendar is a worse outcome than a refusal. A `linearTrend` declaration reads no calendar and is not judged
+here. Refused once per fitted declaration in a node with no calendar, and once per node whose calendar names a dataset
+that is not one.
+
+### §P4.108 A forecast is named once — `forecast-name-duplicate`
+
+No two declarations of a `forecasts` node share a `name` (7.18). A forecast reference names its declaration, and a
+statement of a forecast is checked against the declaration its name resolves to; two declarations under one name would
+leave the check two forecasts with nothing to choose between them. Refused once for each declaration after the first
+that repeats a name.
+
+### §P4.109 A forecasts node is one a host can declare — `forecast-malformed`
+
+A `forecasts` node's `declarations` is non-empty, and its `keepAsFacts`, when present, is `"true"` (7.18). In each
+declaration: `name` is one or more ASCII letters, digits, `-` and `_`; `version` is a count string from 1; `metrics` names
+no blank metric; `minimumHistory` is a count string from 3 to 366 and `maximumHorizon` one from 1;
+`maximumHorizonFraction` is a decimal string above 0 and at most 1; `structuralBreaks` is non-empty and each entry is a
+label of the declaration's `period` (§P2.29.2); `label` is one or more letters and spaces, at least one a letter;
+`rounding`'s `places` is a count string from 0 to 10; `format` carries `code` exactly when its `kind` is `currency` and
+`scale` exactly when its `kind` is `scaled`, and `code` is three ASCII letters; and `events` is non-empty and names no
+event twice. A `linearTrend` declaration carries neither `events` nor `intervalLevel`, a `linearTrendWithEvents` one
+carries `events`, and a fitted declaration's `intervalLevel` is a decimal string strictly between 0 and 1. A fitted
+declaration in a node whose calendar §P4.107 admits is read in the calendar's `period`, names only events the
+calendar's dataset has a column for, and has a `minimumHistory` larger than its design, so that the fit has a residual:
+the calendar's `cycleLength` plus 2 plus its events for `linearTrendSeasonal`, and 2 plus its events for
+`linearTrendWithEvents`. A calendar's `cycleLength` is a count string from 2. Each is a refusal forge's own declaration
+makes (`NarrativeForecasts.declare` and `NarrativeForecasts.declareWithCalendar`), made by the composition first, so a
+host meets none of them at start. A token outside §P2.29 is `token-unregistered`; a fitted declaration §P4.107 refuses
+for having no calendar is not judged against one here. Refused once per node.
+
+A calendar's rows are its dataset's bytes, which the composition pins by hash and does not carry, so a fault in a row is
+detected at the `runtime` layer (core §12.4): a host builds the calendar from the dataset when it starts, after verifying
+it as §P3.6 obliges, and refuses to start under this class, naming the node and the row, when the dataset has no row, a
+`period` cell is not a label of the calendar's `period` or labels a period another row labels, a `periodIndex` cell is
+outside 1 to the calendar's `cycleLength`, or a `longCycle` or event cell is other than `0` and `1`. No vector exhibits
+these faults, because none carries a dataset's bytes.
+
 ## §P5. Extension
 
 This profile registers no extension declaration of its own. The core registry (core §7.4) applies
@@ -3059,9 +3296,10 @@ the profile by name. It carries every `core` obligation (core §2.1) and additio
 - reads and writes `clientShell`, `layoutRef`, `pageRef`, `groundedNarrative`, `aiFunding`,
   `referenceData`, `dataDelivery`, `entityReads`, `reportTemplate`, `reportProducer`,
   `subscriptionPrincipal`, `standingSubscription`, `factBrowse`, `theme`, `uiControl`, `datasetModel`,
-  `storedPage`, `knowledgeCollection` and `answerGate` (§P3), and the `content` member of `layoutRef` and `pageRef` (§P3.18);
-- enforces §P4.1–§P4.3, §P4.5, §P4.7–§P4.55 and §P4.57–§P4.105, builds each project the root declares as §P4.56 obliges,
+  `storedPage`, `knowledgeCollection`, `answerGate` and `forecasts` (§P3), and the `content` member of `layoutRef` and `pageRef` (§P3.18);
+- enforces §P4.1–§P4.3, §P4.5, §P4.7–§P4.55 and §P4.57–§P4.109, builds each project the root declares as §P4.56 obliges,
   checks an assistant's answers in the mode a declared answer gate names as §P3.22 obliges,
+  declares a composition's forecasts and builds their calendar from its dataset as §P3.23 obliges,
   serves a page as §P3.3 obliges, a fact browse as §P3.15 obliges and a client shell's home entries and browser history as §P3.1 obliges,
   seeds and serves a stored page and declares its signing-key setting as §P3.20 obliges,
   verifies, ingests and scopes retrieval to each knowledge collection as §P3.21 obliges, gives a narrative the

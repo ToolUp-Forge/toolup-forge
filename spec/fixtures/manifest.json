@@ -3,7 +3,7 @@
   "formatVersion": 1,
   "profile": "server-app-host",
   "profileKind": "vocabulary",
-  "profileVersion": "7.17",
+  "profileVersion": "7.18",
   "registry": "../registry.json",
   "conformanceFamilies": [
     "document",
@@ -3024,6 +3024,88 @@
       "reject": "subscription-operational-recipients-unfit",
       "detect": "profile",
       "description": "A subscription to named recipients carrying operationalRecipients, which stands only beside an audience (section P4.105). Its recipients are non-empty and it names no audience, so section P4.48 is met."
+    },
+    {
+      "id": "profile-server-app-host/forecasts",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "round-trip",
+      "file": "profile-server-app-host/forecasts.json",
+      "sha256": "a054ae95a8b56dbbb7e4a0dae5f9afd90405d10b053f8bde49351ca7143a9431",
+      "description": "Three declared forecasts (7.18, section P3.23) over two weekly fact tables: a plain linearTrend forecast of units, a linearTrendSeasonal forecast of revenue in GBP with a break, the promo event and an 80% interval, and a linearTrendWithEvents forecast in thousands naming two events, beside a calendar of 52-week cycles whose periods are a declared reference dataset with the period, periodIndex and longCycle columns and one integer column per event, and keepAsFacts. Every metric is a declared table's (section P4.106), the fitted declarations read the calendar (section P4.107), no name repeats (section P4.108), and each seasonal design is smaller than its minimum history (section P4.109). Synthetic: no application's composition is copied. An emitter that writes a count or a decimal as a number, writes an absent optional member as null, or moves a member out of section P3.23's order fails it."
+    },
+    {
+      "id": "profile-server-app-host/reject-forecast-metric-undeclared",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-forecast-metric-undeclared.json",
+      "sha256": "6e557dc07ae2b7cb86e757f682f44822d9a063ba7f76949b9a9bc78600e6f6c7",
+      "reject": "forecast-metric-undeclared",
+      "detect": "profile",
+      "description": "A plain forecast naming units and footfall, where no declared fact table carries footfall (section P4.106): the forecast tool would refuse every series of it. The declaration is otherwise well formed and reads no calendar, so the vector exhibits this class and no other."
+    },
+    {
+      "id": "profile-server-app-host/reject-forecast-calendar-unresolved",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-forecast-calendar-unresolved.json",
+      "sha256": "77f77aac11f0a8ac4743d6e53074de2876b92469be9a1336b16ae135beae8902",
+      "reject": "forecast-calendar-unresolved",
+      "detect": "profile",
+      "description": "The forecasts vector's plain and seasonal declarations in a node with no calendar (section P4.107): the seasonal forecast has no period-of-cycle or event to fit. The plain one reads no calendar and the seasonal one is otherwise well formed, so the vector exhibits this class and no other."
+    },
+    {
+      "id": "profile-server-app-host/reject-forecast-calendar-unresolved-dataset",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-forecast-calendar-unresolved-dataset.json",
+      "sha256": "758e63629da99fe98abfdf760544bf68d658a21c308685fe526a2a007d2d1f4c",
+      "reject": "forecast-calendar-unresolved",
+      "detect": "profile",
+      "description": "The forecasts vector's calendar naming a reference dataset whose first column is week, not period (section P4.107): the dataset is not a calendar, so a host has nothing to build the calendar's periods from. The dataset is itself well formed (section P4.32), so the vector exhibits this class and no other."
+    },
+    {
+      "id": "profile-server-app-host/reject-forecast-name-duplicate",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-forecast-name-duplicate.json",
+      "sha256": "7baf399a2cf518920a34e76b4d84c5f44c9c2c40042a0c46d9040d837d65130c",
+      "reject": "forecast-name-duplicate",
+      "detect": "profile",
+      "description": "Two plain declarations both named units-trend (section P4.108): a forecast reference would resolve to either. Each is well formed on its own, so the vector exhibits this class and no other."
+    },
+    {
+      "id": "profile-server-app-host/reject-forecast-malformed",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-forecast-malformed.json",
+      "sha256": "5104c8a8815823a4637d2cbd7d6077af1adf035a67aa08fc6706c9786f6afcc0",
+      "reject": "forecast-malformed",
+      "detect": "profile",
+      "description": "A forecasts node outside section P4.109's grammar: the plain declaration has version 0, a horizon fraction of 1.5 and an interval on linearTrend, and the seasonal one has a label carrying a digit and a minimum history of 40, no larger than its design of 55 terms over the 52-week calendar. The tokens are registered, the metrics declared, the calendar resolved and the names distinct, so the vector exhibits this class and no other."
+    },
+    {
+      "id": "profile-server-app-host/reject-forecast-unknown-method",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-forecast-unknown-method.json",
+      "sha256": "59aabab9b5f8770a8789ce92e1f0455c1fe8a56e875e09f9f327c3202e970f3c",
+      "reject": "token-unregistered",
+      "detect": "profile",
+      "description": "A declaration whose method is modelLine, outside section P2.29.1's closed vocabulary: a forecast scored from a model a host keeps elsewhere is not a declaration. Every other rule is met, so the vector exhibits this class and no other."
     }
   ]
 }
