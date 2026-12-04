@@ -1,6 +1,6 @@
 # forge composition profile
 
-This folder publishes **forge's composition profile**, `server-app-host` 7.17: the vocabulary a composition carries when
+This folder publishes **forge's composition profile**, `server-app-host` 7.18: the vocabulary a composition carries when
 forge is the evaluator it reduces to. It is a profile of the
 [App-composition wire specification](https://github.com/Fuaran-Build/fuaran-app-composition-specification), format
 version 1, which registers it in its §8.5 and names this folder as its home. forge is the evaluator Fuaran app
@@ -47,6 +47,8 @@ turn read, in one of the modes `off`, `annotate` and `strict`.
 wall clock it is read on, and refuses a zone the time-zone database does not name.
 7.17 lets a subscription be addressed to an audience, a reader role a publication names, whose members a host reads
 from its directory at each send, and to operational recipients told of a failed run in its place.
+7.18 lets a composition declare the forecasts its reports and its assistant may state, each fitted from a series of
+facts, and the calendar features a fitted forecast reads, from a reference dataset the composition declares.
 
 ## Licence
 

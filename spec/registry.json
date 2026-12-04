@@ -2,7 +2,7 @@
   "specification": "app-composition-wire",
   "coreVersion": 1,
   "profile": "server-app-host",
-  "profileVersion": "7.17",
+  "profileVersion": "7.18",
   "note": "The machine-readable rendering of composition-profile.md sections P2, P3 and P8. Normative; the composition-profile surface check in this repository compares the two renderings and fails when they disagree. Counts appear nowhere: this file is the enumeration.",
   "tokens": {
     "appRoot.base": {
@@ -218,6 +218,35 @@
     "answerGate.mode": {
       "closure": "closed",
       "tokens": ["off", "annotate", "strict"]
+    },
+    "forecasts.declarations.method": {
+      "closure": "closed",
+      "tokens": ["linearTrend", "linearTrendSeasonal", "linearTrendWithEvents"],
+      "fitted": ["linearTrendSeasonal", "linearTrendWithEvents"]
+    },
+    "forecasts.declarations.period": {
+      "closure": "closed",
+      "tokens": ["day", "isoWeek", "month", "quarter", "year"]
+    },
+    "forecasts.calendar.period": {
+      "closure": "closed",
+      "tokens": ["day", "isoWeek", "month", "quarter", "year"]
+    },
+    "forecasts.declarations.errorMeasure": {
+      "closure": "closed",
+      "tokens": ["mae", "mape"]
+    },
+    "forecasts.declarations.rounding.mode": {
+      "closure": "closed",
+      "tokens": ["halfEven", "halfAwayFromZero"]
+    },
+    "forecasts.declarations.format.kind": {
+      "closure": "closed",
+      "tokens": ["number", "percent", "currency", "scaled"]
+    },
+    "forecasts.declarations.format.scale": {
+      "closure": "closed",
+      "tokens": ["thousand", "million", "billion"]
     }
   },
   "nodeKinds": {
@@ -424,6 +453,53 @@
         { "name": "mode", "type": "profile token", "presence": "required" }
       ],
       "leaf": true
+    },
+    "forecasts": {
+      "members": [
+        { "name": "declarations", "type": "array of declaration objects", "presence": "required; never empty" },
+        { "name": "calendar", "type": "calendar object", "presence": "optional; present beside a fitted declaration" },
+        { "name": "keepAsFacts", "type": "boolean string", "presence": "optional; omitted when false" }
+      ],
+      "objects": {
+        "declaration": [
+          { "name": "name", "type": "string", "presence": "required" },
+          { "name": "version", "type": "count string", "presence": "required; from 1" },
+          { "name": "method", "type": "profile token", "presence": "required" },
+          { "name": "metrics", "type": "array of string", "presence": "required; never empty" },
+          { "name": "period", "type": "profile token", "presence": "required" },
+          { "name": "minimumHistory", "type": "count string", "presence": "required; from 3 to 366" },
+          { "name": "maximumHorizon", "type": "count string", "presence": "required; from 1" },
+          { "name": "maximumHorizonFraction", "type": "decimal string", "presence": "required; above 0 and at most 1" },
+          { "name": "structuralBreaks", "type": "array of string", "presence": "optional; absent when the series declares no break, never empty" },
+          { "name": "errorMeasure", "type": "profile token", "presence": "required" },
+          { "name": "label", "type": "string", "presence": "required" },
+          { "name": "rounding", "type": "rounding object", "presence": "required" },
+          { "name": "format", "type": "format object", "presence": "required" },
+          { "name": "events", "type": "array of string", "presence": "optional; absent when the forecast reads no event, never empty" },
+          { "name": "intervalLevel", "type": "decimal string", "presence": "optional; absent when the forecast states no interval" }
+        ],
+        "rounding": [
+          { "name": "places", "type": "count string", "presence": "required; from 0 to 10" },
+          { "name": "mode", "type": "profile token", "presence": "required" }
+        ],
+        "format": [
+          { "name": "kind", "type": "profile token", "presence": "required" },
+          { "name": "code", "type": "string", "presence": "required when kind is currency; absent otherwise" },
+          { "name": "scale", "type": "profile token", "presence": "required when kind is scaled; absent otherwise" }
+        ],
+        "calendar": [
+          { "name": "period", "type": "profile token", "presence": "required" },
+          { "name": "cycleLength", "type": "count string", "presence": "required; from 2" },
+          { "name": "dataset", "type": "string", "presence": "required" }
+        ]
+      },
+      "calendarColumns": [
+        { "name": "period", "type": "text" },
+        { "name": "periodIndex", "type": "integer" },
+        { "name": "longCycle", "type": "integer" }
+      ],
+      "calendarEventColumnType": "integer",
+      "leaf": true
     }
   },
   "containment": {
@@ -449,6 +525,7 @@
       "storedPage",
       "knowledgeCollection",
       "answerGate",
+      "forecasts",
       "extensionRef"
     ],
     "serverConfig": ["companionSelection", "connectorRef", "configKnob"],
@@ -467,7 +544,7 @@
     "servePrefix": "_declared",
     "inlineForms": { ".css": "style", ".js": "script" }
   },
-  "atMostOne": ["serverConfig", "clientShell", "portAllocation", "factBrowse", "theme", "uiControl", "answerGate"],
+  "atMostOne": ["serverConfig", "clientShell", "portAllocation", "factBrowse", "theme", "uiControl", "answerGate", "forecasts"],
   "clientBearingBases": ["serverApp"],
   "undeclaredSurfaceKind": "view",
   "facets": {
@@ -592,6 +669,10 @@
     "schedule-zone-unknown",
     "subscription-addressed-twice",
     "subscription-audience-undeclared",
-    "subscription-operational-recipients-unfit"
+    "subscription-operational-recipients-unfit",
+    "forecast-metric-undeclared",
+    "forecast-calendar-unresolved",
+    "forecast-name-duplicate",
+    "forecast-malformed"
   ]
 }
