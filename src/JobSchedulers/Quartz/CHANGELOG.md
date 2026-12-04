@@ -9,6 +9,13 @@ patch bump stays non-breaking.
 
 ## [Unreleased]
 
+- Phase 1392 — external-compute hand-off is reconciled under this companion. A handler returning
+  `JobResult.HandedOff` reaches `Succeeded`, `Failed`, `DeadLettered` or `ExternallyCancelled` exactly as
+  under the in-process scheduler, through the platform's own reconciliation pass, which an internal
+  repeating Quartz job in the reserved `_platform.jobs` group runs. Build the companion with
+  `QuartzJobScheduler.createWithExternalCompute` (the backend and a `ReconciliationPolicy`); a companion
+  built without one registers no internal job. `ReconcileAwaitingExternal` runs one pass on demand. The
+  declared limit, and its advice to use `InProcessJobScheduler` for external compute, are removed.
 - Phase 935 — handlers receive the resolved scope. A job scheduled through the typed
   `Schedule(scope, registration)` now runs with that scope on `JobContext.Scope`, across a restart,
   instead of the anonymous scope. The typed `Schedule` stores the token the platform's `ScopeCarrier`

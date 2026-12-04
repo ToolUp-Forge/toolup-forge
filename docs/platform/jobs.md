@@ -108,6 +108,8 @@ and JobResult =
 
 The handler *name* is not on the interface — it is the string the scheduler registers an implementation under, so one implementation can serve several names.
 
+A `HandedOff` run is reconciled by one pass the platform owns, `JobScheduler.ExternalReconciliation.pass`, which both shipped schedulers run: the in-process scheduler once per tick, the Quartz companion from an internal repeating job (`QuartzJobScheduler.createWithExternalCompute`). Its per-scope cap and cadence are a `ReconciliationPolicy`. `IJobSchedulerContract.handOffTests` holds every scheduler to the same outcomes. The state machine is in [`external-compute.md`](external-compute.md#the-hand-off-state-machine).
+
 Handlers receive all run state through `JobContext` (rule 4 — stateless between invocations). Constructor-captured *dependencies* are fine; anything a handler *caches* in an instance field between runs evaporates, because a distributed implementation is free to deactivate or restart the host. If a handler needs durable state, it persists through `IBlobStorage` / `IEntityStore` / etc.
 
 ## Default in-process scheduler
