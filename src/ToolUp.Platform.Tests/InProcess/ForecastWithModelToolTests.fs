@@ -152,64 +152,86 @@ let private schema: DatasetSchema = {
 let private month (m: int) =
     DateTimeOffset(2025, 1, 1, 0, 0, 0, TimeSpan.Zero).AddMonths(m - 1)
 
-/// `units = 5 + 3·spend`, with a residual alternating in sign.
-let private rows (slope: float) : DatasetRow list = [
+/// `units = 5 + slope·spend`, with a residual alternating in sign, for
+/// `subject`; spend runs from 7 to 14.
+let private rowsOf (subject: string) (slope: float) : DatasetRow list = [
     for m in 1..8 ->
         {
             Cells = [
-                DatasetValue.Categorical "north"
+                DatasetValue.Categorical subject
                 DatasetValue.Timestamp(month m)
                 DatasetValue.Timestamp(month (m + 1))
-                DatasetValue.Decimal(DatasetDecimal.tryParse (string m) |> Option.get)
-                DatasetValue.Float(5.0 + slope * float m + (if m % 2 = 0 then 0.5 else -0.5))
+                DatasetValue.Decimal(DatasetDecimal.tryParse (string (m + 6)) |> Option.get)
+                DatasetValue.Float(5.0 + slope * float (m + 6) + (if m % 2 = 0 then 0.5 else -0.5))
             ]
         }
 ]
 
+let private rows (slope: float) = rowsOf "north" slope
+
 let private pipeline: Transform list = [ Fit(FitSpec.ols "units" [ "spend", Col "spend" ]) ]
 
-/// An artifact fitted on a vintage of `rows slope`, registered and approved;
-/// `provider` re-keys it as another provider's.
-let private approvedArtifact (w: World) (slope: float) (provider: string option) = async {
-    match! w.Datasets.Create(w.Scope.ScopeId, "demand-slice", schema, rows slope, "u1", Map.empty, Versioned) with
+/// A vintage of `training`.
+let private vintageOf (w: World) (training: DatasetRow list) = async {
+    match! w.Datasets.Create(w.Scope.ScopeId, "demand-slice", schema, training, "u1", Map.empty, Versioned) with
     | Error e -> return failtestf "vintage failed: %s" (DatasetError.describe e)
     | Ok version ->
-        let vintage: DatasetVersionRef = {
+        return {
             ScopeId = version.ScopeId
             DatasetId = version.DatasetId
             Version = version.Version
         }
+}
 
-        let request =
-            ok (ComputeFitModelProvider.request vintage pipeline [] SubmitterClass.Human)
+/// `pipeline` fitted on `vintage`, as the fit envelope answers it.
+let private fitOver (w: World) (pipeline: Transform list) (vintage: DatasetVersionRef) = async {
+    let request =
+        ok (ComputeFitModelProvider.request vintage pipeline [] SubmitterClass.Human)
 
-        let! outcome = ModelFitEnvelope.runFit w.Fits w.Audit request
-        let outcome = ok outcome
+    let! outcome = ModelFitEnvelope.runFit w.Fits w.Audit request
+    return ok outcome
+}
 
-        let outcome =
-            match provider with
-            | None -> outcome
-            | Some id ->
-                let k = outcome.CompositeKey
+/// `pipeline` fitted on a new vintage of `training`.
+let private fitOn (w: World) (pipeline: Transform list) (training: DatasetRow list) = async {
+    let! vintage = vintageOf w training
+    return! fitOver w pipeline vintage
+}
 
-                {
-                    outcome with
-                        CompositeKey = FitCompositeKey.compute k.SpecHash k.DatasetVersion k.Seed id "1.0"
-                }
+/// `outcome` registered and approved.
+let private approvedFrom (w: World) (outcome: FitOutcome) = async {
+    let! artifact = w.Registry.Register(w.Scope.ScopeId, outcome, "owner-1", Map.empty, "")
+    let artifact = ok artifact
 
-        let! artifact = w.Registry.Register(w.Scope.ScopeId, outcome, "owner-1", Map.empty, "")
-        let artifact = ok artifact
+    let! approved =
+        w.Registry.TransitionStatus(
+            w.Scope.ScopeId,
+            artifact.CompositeKey.Hash,
+            ModelArtifactStatus.Approved,
+            Owner,
+            UserId "owner-1"
+        )
 
-        let! approved =
-            w.Registry.TransitionStatus(
-                w.Scope.ScopeId,
-                artifact.CompositeKey.Hash,
-                ModelArtifactStatus.Approved,
-                Owner,
-                UserId "owner-1"
-            )
+    return ok approved
+}
 
-        return ok approved
+/// An artifact fitted on a vintage of `rows slope`, registered and approved;
+/// `provider` re-keys it as another provider's.
+let private approvedArtifact (w: World) (slope: float) (provider: string option) = async {
+    let! outcome = fitOn w pipeline (rows slope)
+
+    let outcome =
+        match provider with
+        | None -> outcome
+        | Some id ->
+            let k = outcome.CompositeKey
+
+            {
+                outcome with
+                    CompositeKey = FitCompositeKey.compute k.SpecHash k.DatasetVersion k.Seed id "1.0"
+            }
+
+    return! approvedFrom w outcome
 }
 
 let private promote (w: World) (line: string) (artifact: ModelArtifact) = async {
@@ -258,14 +280,21 @@ let private spend (w: World) (label: string) (value: decimal) (disclosure: Discl
 let private series: ForecastSeries = { Metric = "units"; Subject = acme }
 
 /// A line `demand` naming an approved artifact, promoted at t0, and the
-/// planned spend for 2026-03 and 2026-04 asserted a day later.
-let private seeded () =
+/// planned spend from 2026-03 on, `values`, asserted a day later.
+let private seededWith (values: decimal list) =
     let w = world ()
     let artifact = approvedArtifact w 3.0 None |> Async.RunSynchronously
     promote w lineName artifact |> Async.RunSynchronously
     w.Clock.Value <- t0.AddDays 1.0
-    let inputs = [ spend w "2026-03" 10m Surfaceable; spend w "2026-04" 12m Surfaceable ]
+
+    let inputs =
+        values
+        |> List.mapi (fun k value -> spend w (sprintf "2026-%02d" (k + 3)) value Surfaceable)
+
     w, artifact, inputs
+
+/// The line with the planned spend for 2026-03 (10) and 2026-04 (12).
+let private seeded () = seededWith [ 10m; 12m ]
 
 let private compute (w: World) (allow: ModelForecastLine list) (line: string) (horizon: int) =
     ModelForecasts.compute (bound w allow) w.Store w.Disclosure w.Scope "analyst" line series "2026-02" horizon
@@ -470,6 +499,109 @@ let toolTests =
                 Expect.stringContains (ModelForecastRefusal.describe refusal) "is vacant" "said so"
             | other -> failtestf "must be vacant, got %A" other
 
+        testCase "an input outside the declared support is refused, naming the input, the bound it crossed and the line"
+        <| fun () ->
+            let w, _, _ = seededWith [ 6m ]
+
+            let below = compute w [ entry ] lineName 1 |> refusalOf
+
+            Expect.equal
+                below
+                (ModelForecastRefusal.OutsideSupport(lineName, FitSupportBreach.BelowMinimum("spend", "6", "7")))
+                "below the least spend the training vintage held"
+
+            Expect.stringContains
+                (ModelForecastRefusal.describe below)
+                "model line 'demand' is not forecast outside its training: input 'spend' is 6, below the minimum 7"
+                "the wording names the line, the input, its value and the bound"
+
+            let w, _, _ = seededWith [ 15m ]
+
+            Expect.equal
+                (compute w [ entry ] lineName 1 |> refusalOf)
+                (ModelForecastRefusal.OutsideSupport(lineName, FitSupportBreach.AboveMaximum("spend", "15", "14")))
+                "above the greatest"
+
+        testCase "an input on a bound is served"
+        <| fun () ->
+            let w, _, inputs = seededWith [ 7m; 14m ]
+            let record = compute w [ entry ] lineName 2 |> ok
+
+            Expect.equal record.Record.Inputs (inputs |> List.map _.FactId) "both inputs, each on a bound"
+
+            Expect.equal
+                record.Support
+                [
+                    {
+                        Input = "spend"
+                        Range = FitInputRange.Numeric(DatasetValue.Decimal "7", DatasetValue.Decimal "14")
+                    }
+                ]
+                "the support it was served inside"
+
+        testCase "a level the training vintage never held is refused by name; a held one is served"
+        <| fun () ->
+            let grouped = [
+                Fit {
+                    FitSpec.ols "units" [ "spend", Col "spend" ] with
+                        GroupBy = [ "subject" ]
+                }
+            ]
+
+            let w = world ()
+            let elsewhere = fitOn w grouped (rows 3.0) |> Async.RunSynchronously
+            let artifact = approvedFrom w elsewhere |> Async.RunSynchronously
+            promote w lineName artifact |> Async.RunSynchronously
+            w.Clock.Value <- t0.AddDays 1.0
+            spend w "2026-03" 10m Surfaceable |> ignore
+            let subject = Fact.subjectRendering acme
+
+            Expect.equal
+                (compute w [ entry ] lineName 1 |> refusalOf)
+                (ModelForecastRefusal.OutsideSupport(lineName, FitSupportBreach.UnseenLevel("subject", subject)))
+                "the subject reaches the score as a category, and this one was never trained"
+
+            let here = fitOn w grouped (rowsOf subject 3.0) |> Async.RunSynchronously
+            let artifact = approvedFrom w here |> Async.RunSynchronously
+            promote w lineName artifact |> Async.RunSynchronously
+            let record = compute w [ entry ] lineName 1 |> ok
+            Expect.equal record.Artifact here.CompositeKey "served from the artifact trained on the subject"
+
+        testCase "an artifact in the earlier format is refused as declaring no support, and a refit of the line serves"
+        <| fun () ->
+            let w = world ()
+            let vintage = vintageOf w (rows 3.0) |> Async.RunSynchronously
+            let current = fitOver w pipeline vintage |> Async.RunSynchronously
+
+            let earlier =
+                ComputeFitModelProviderTests.earlierFormatOf w.Artifacts w.Scope.ScopeId current
+                |> Async.RunSynchronously
+
+            let artifact = approvedFrom w earlier |> Async.RunSynchronously
+            promote w lineName artifact |> Async.RunSynchronously
+            w.Clock.Value <- t0.AddDays 1.0
+            spend w "2026-03" 10m Surfaceable |> ignore
+
+            let refusal = compute w [ entry ] lineName 1 |> refusalOf
+
+            Expect.equal
+                refusal
+                (ModelForecastRefusal.NoSupport(lineName, earlier.CompositeKey.Hash))
+                "an earlier-format artifact declares no support"
+
+            Expect.stringContains (ModelForecastRefusal.describe refusal) "the line needs a refit" "said so"
+
+            // The refit: the same pipeline over the same vintage, keyed under
+            // the current provider version, so it is a new artifact.
+            let refit = fitOver w pipeline vintage |> Async.RunSynchronously
+
+            Expect.notEqual refit.CompositeKey.Hash earlier.CompositeKey.Hash "the refit is a new key"
+            Expect.equal refit.CompositeKey.DatasetVersion earlier.CompositeKey.DatasetVersion "of the same vintage"
+            let artifact = approvedFrom w refit |> Async.RunSynchronously
+            promote w lineName artifact |> Async.RunSynchronously
+            let record = compute w [ entry ] lineName 1 |> ok
+            Expect.equal record.Artifact refit.CompositeKey "the refitted line serves"
+
         testCase "an external provider's artifact is refused even when approved and allowlisted"
         <| fun () ->
             let w, _, _ = seeded ()
@@ -570,6 +702,45 @@ let gateTests =
             | Grounded _ -> failtest "a retired model's forecast is never admitted"
             | _ -> ()
 
+        testCase
+            "the gate refuses an input outside the support, and an artifact that declares none, with the same cases"
+        <| fun () ->
+            let w, _, _ = seeded ()
+            let tool = compute w [ entry ] lineName 1 |> ok
+            w.Clock.Value <- t0.AddDays 2.0
+            // The plan for March is revised past the training's greatest spend.
+            spend w "2026-03" 20m Surfaceable |> ignore
+
+            Expect.equal
+                (rederive w [ entry ] FactToolResult tool.Record.Reference)
+                (ModelForecastRefused(
+                    ModelForecastRefusal.OutsideSupport(lineName, FitSupportBreach.AboveMaximum("spend", "20", "14"))
+                ))
+                "the re-score is refused as the tool would refuse it"
+
+            let gate = gateOver w [ entry ]
+
+            match checkAt w gate FactToolResult (stating tool.Record.Points[0].Rendering tool.Record.Reference) with
+            | Grounded _ -> failtest "a forecast outside its model's support is never admitted"
+            | _ -> ()
+
+            let w, _, _ = seeded ()
+            let tool = compute w [ entry ] lineName 1 |> ok
+            w.Clock.Value <- t0.AddDays 2.0
+            let current = fitOn w pipeline (rows 4.0) |> Async.RunSynchronously
+
+            let earlier =
+                ComputeFitModelProviderTests.earlierFormatOf w.Artifacts w.Scope.ScopeId current
+                |> Async.RunSynchronously
+
+            promote w lineName (approvedFrom w earlier |> Async.RunSynchronously)
+            |> Async.RunSynchronously
+
+            Expect.equal
+                (rederive w [ entry ] FactToolResult tool.Record.Reference)
+                (ModelForecastRefused(ModelForecastRefusal.NoSupport(lineName, earlier.CompositeKey.Hash)))
+                "a line now naming an artifact that declares no support"
+
         testCase "a forecast from an artifact the line has since moved off is superseded, naming the line's current one"
         <| fun () ->
             let w, _, _ = seeded ()
@@ -657,6 +828,11 @@ let gateTests =
                     (attribute CertificateAdmission.FitSigmaAttribute)
                     [ ForecastDeclaration.fixedText tool.Record.Declaration tool.Record.Error ]
                     "its fit sigma"
+
+                Expect.equal
+                    (attribute CertificateAdmission.SupportAttribute)
+                    [ "spend=[7,14]" ]
+                    "the support its inputs lay inside"
     ]
 
 let composeTests =
