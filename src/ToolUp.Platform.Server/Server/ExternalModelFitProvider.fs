@@ -14,9 +14,9 @@ open System.Text
 open System.Text.Json
 open System.Threading.Tasks
 
-// ─── Phase 450 — the external execution binding of the fit envelope ──────
+// ─── the external execution binding of the fit envelope ──────
 //
-// Phase 449 gave the platform a neutral fit contract
+// The platform has a neutral fit contract
 // (`IModelFitProvider`): `(vintage, opaque spec, seed, gates)` →
 // `(artifact, diagnostics, gate verdicts)`. Its only shipped
 // implementation is the in-tree reference fitter, which runs in this
@@ -28,24 +28,24 @@ open System.Threading.Tasks
 // package versioned here.
 //
 // **So the worker is an HTTP contract, not an SDK port.** The whole
-// binding is: submit a versioned JSON envelope through the Phase 318
+// binding is: submit a versioned JSON envelope through the external-compute
 // dispatcher, let the worker read the dataset as a blob reference it was
-// handed (Phase 448 `GetContentRef`), surface progress through the Phase
-// 321 sink, accept completion through the Phase 320 callback ingress, and
+// handed (`GetContentRef`), surface progress through the progress
+// sink, accept completion through the callback ingress, and
 // read the artifact back out of the opaque result reference. Every one of
 // those is a shipped seam; this file adds no transport of its own and
 // mounts no route.
 //
 // **Three postures worth stating before the code.**
 //
-//   * *Forge evaluates the gates, not the worker* (449.C, plan D10). A
+//   * *Forge evaluates the gates, not the worker* (plan D10). A
 //     worker reports diagnostics; `Gate.evaluateAll` turns them into
 //     verdicts here, against the gates the REQUEST asked for. A worker
 //     that returned its own verdicts would be grading its own homework,
 //     and a worker that omitted a diagnostic a gate names fails that gate
 //     closed rather than silently passing it.
-//   * *The envelope is versioned from day one* (450.A, plan risk #5,
-//     mirroring the Phase 69j posture). The `Kind` carries the version
+//   * *The envelope is versioned from day one* (plan risk #5).
+//     The `Kind` carries the version
 //     (`modelfit/v1`), the payload repeats it so a persisted payload is
 //     self-describing, and a worker declares which envelope versions it
 //     accepts. A mismatch is a typed refusal computed BEFORE the payload
@@ -70,7 +70,7 @@ open System.Threading.Tasks
 // `Timeout` are `TimeSpan`s the backend's own scheduling granularity
 // floors, exactly as `ExternalWorkSpec.Timeout` is.
 
-// ─── 450.A — the `modelfit/v1` work-spec convention ──────────────────────
+// ─── the `modelfit/v1` work-spec convention ──────────────────────
 
 /// One diagnostic gate, in its **wire** form.
 ///
@@ -94,7 +94,7 @@ type ModelFitWireGate = {
     /// report a diagnostic under this name; it evaluates nothing.
     Name: string
     Threshold: float
-    /// Phase 1011 — the unit `Threshold` is stated in, as unit text, or
+    /// The unit `Threshold` is stated in, as unit text, or
     /// `None` where the gate states none. Written as `"unit"` only when the
     /// gate states one, so a unit-free payload keeps exactly its bytes. The
     /// worker evaluates nothing with it; it is carried so the worker can
@@ -145,8 +145,8 @@ type ModelFitWorkPayload = {
     Gates: ModelFitWireGate list
     /// Advisory resource requests, mirrored from
     /// `ExternalWorkSpec.ResourceHints`. Present in both places on
-    /// purpose: the spec-level field is what a routing dispatcher (Phase
-    /// 484) selects a backend on, and this copy is what the worker reads
+    /// purpose: the spec-level field is what a routing dispatcher
+    /// selects a backend on, and this copy is what the worker reads
     /// once a backend has been chosen.
     ResourceHints: Map<string, string>
 }
@@ -156,7 +156,7 @@ type ModelFitWorkPayload = {
 ///
 /// **This travels as the `resultRef` string of
 /// `ExternalOutcome.Succeeded`, and that is a deliberate reading of an
-/// opaque field rather than a widening of it.** Phase 318 says a
+/// opaque field rather than a widening of it.** The dispatcher says a
 /// `resultRef` is "a blob key, an artefact URI, a content hash" that the
 /// platform echoes and never dereferences — and it is still never
 /// dereferenced here. What `modelfit/v1` adds is that, for this `Kind`
@@ -188,7 +188,7 @@ type ModelFitArtifactDescriptor = {
     /// Diagnostics the worker measured, name → value. Forge stores and
     /// compares them; it never interprets them (plan D10).
     Diagnostics: Map<string, float>
-    /// Phase 1011 — the unit each diagnostic is stated in, name → unit
+    /// The unit each diagnostic is stated in, name → unit
     /// text, as `"diagnosticUnits"`. Optional on the wire and written only
     /// when non-empty, so a worker that states no units, and every
     /// descriptor written before units could be stated, reads as stating
@@ -620,7 +620,7 @@ module ModelFitWorkSpec =
             ResourceHints = resourceHints
         }
 
-// ─── 450.B — typed failures of the external binding ──────────────────────
+// ─── typed failures of the external binding ──────────────────────
 
 /// Why an external fit did not produce an outcome.
 ///
@@ -632,11 +632,13 @@ module ModelFitWorkSpec =
 /// programmatically — decide whether to re-submit — a matter of parsing
 /// prose forge never promised to keep stable.
 ///
-/// `ModelFitError` (Phase 449) is deliberately not extended: it is the
+/// `ModelFitError` is deliberately not extended: it is the
 /// ENVELOPE's failure vocabulary, shared by every provider, and widening
 /// it for one binding's causes would retype a public union for a
 /// deployment shape most consumers never compose. The fit-run job handler
-/// still sees `ModelFitError.ProviderFailed` carrying `describe` below.
+/// sees `ModelFitError.ProviderRefused` for a failure `isRetriable` rules
+/// out, and `ModelFitError.ProviderFailed` for any other, each carrying
+/// `describe` below.
 [<RequireQualifiedAccess>]
 type ExternalFitFailure =
     /// The worker does not accept the envelope version this platform
@@ -666,7 +668,7 @@ type ExternalFitFailure =
     /// The worker succeeded and returned a result reference that is not a
     /// readable `modelfit/v1` artifact descriptor.
     | MalformedArtifact of reason: string
-    /// Phase 1011 — the worker reported a requested gate's diagnostic in
+    /// The worker reported a requested gate's diagnostic in
     /// another unit than the gate was stated in (or one side stated none),
     /// so the gate was not evaluated and no outcome is produced. Terminal —
     /// the worker reports the units it reports.
@@ -675,7 +677,7 @@ type ExternalFitFailure =
 [<RequireQualifiedAccess>]
 module ExternalFitFailure =
     /// One-line description for logs, job-result messages, and the
-    /// `ModelFitError.ProviderFailed` the envelope surfaces.
+    /// `ModelFitError` the envelope surfaces.
     let describe =
         function
         | ExternalFitFailure.EnvelopeUnsupported(requested, accepted) ->
@@ -724,17 +726,20 @@ module ExternalFitFailure =
         | ExternalFitFailure.MalformedArtifact _
         | ExternalFitFailure.GateUnitMismatch _ -> false
 
-/// The exception `IModelFitProvider.Fit` raises when an external fit
-/// fails.
+/// The exception that carries an external fit's failure across
+/// `IModelFitProvider.Fit`.
 ///
 /// `Fit` returns `Async<FitOutcome>` with no failure channel — the
-/// envelope catches and maps to `ModelFitError.ProviderFailed` — so a
-/// provider that wants to report a typed cause has exactly two options:
-/// carry it on an exception, or offer a second entry point. This does
-/// both. `FitExternally` is the typed surface a caller composing the
-/// provider directly should use; this exception is how the same cause
-/// survives the `IModelFitProvider` boundary rather than being flattened
-/// to a string at the throw site.
+/// envelope catches and maps to a `ModelFitError` — so a provider that
+/// wants to report a typed cause has exactly two options: carry it on an
+/// exception, or offer a second entry point. This does both.
+/// `FitExternally` is the typed surface a caller composing the provider
+/// directly should use; this exception is how the same cause survives the
+/// `IModelFitProvider` boundary rather than being flattened to a string at
+/// the throw site. `Fit` raises it as is for a failure a retry may clear,
+/// and as the cause of a `ModelProviderRefusedException` for one
+/// `ExternalFitFailure.isRetriable` rules out, so the job fails that one
+/// once.
 type ExternalModelFitException(failure: ExternalFitFailure) =
     inherit exn(ExternalFitFailure.describe failure)
 
@@ -744,7 +749,7 @@ type ExternalModelFitException(failure: ExternalFitFailure) =
 // ─── The completion rendezvous ───────────────────────────────────────────
 
 /// In-flight external fits, keyed by `ExternalHandle.HandleId`, so a
-/// Phase 320 completion callback can hand its outcome to the `Fit` call
+/// completion callback can hand its outcome to the `Fit` call
 /// that is waiting for it.
 ///
 /// **Process-local by construction, and that is a limit rather than an
@@ -754,7 +759,7 @@ type ExternalModelFitException(failure: ExternalFitFailure) =
 /// exactly what happens when no callback ever arrives: the waiting call's
 /// poll loop reads the terminal outcome from the backend on its next
 /// tick. So the registry buys latency, never correctness — the same
-/// framing Phase 320 puts on the push path as a whole.
+/// framing the callback ingress puts on the push path as a whole.
 ///
 /// **Completed entries are retained for a window, on purpose.** A
 /// duplicate callback for a fit that has already resolved must be
@@ -853,7 +858,7 @@ type ExternalFitCompletionRegistry(retention: TimeSpan, clock: unit -> DateTime)
     member _.Tracked = waiters.Count
 
 /// The `IExternalCompletionSink` an external-fit deployment composes, so
-/// the shipped Phase 320 ingress resolves a fit's completion.
+/// the shipped callback ingress resolves a fit's completion.
 ///
 /// **It delegates rather than replaces.** Exactly one
 /// `IExternalCompletionSink` resolves from DI, and in a deployment that
@@ -888,7 +893,7 @@ type ExternalFitCompletionSink(registry: ExternalFitCompletionRegistry, inner: I
                 | None -> return ExternalResolution.NoAwaitingRun
         }
 
-// ─── 450.B — the provider ────────────────────────────────────────────────
+// ─── the provider ────────────────────────────────────────────────
 
 /// How one composed external fit worker behaves. Everything that varies
 /// between one worker and the next, as data.
@@ -911,7 +916,7 @@ type ExternalFitOptions = {
     DeclaredGates: string list
     /// How often the poll fallback reads the backend. Also the maximum
     /// latency the push path can save, and the granularity at which
-    /// progress reaches the Phase 321 sink.
+    /// progress reaches the progress sink.
     PollInterval: TimeSpan
     /// Wall-clock budget for one fit. `None` waits as long as the backend
     /// does. On expiry a cancel is lodged and `TimedOut` is returned.
@@ -982,20 +987,20 @@ module ExternalFitOptions =
 /// The whole loop, in order:
 ///
 ///   1. **Refuse an unspeakable envelope**, before anything leaves.
-///   2. **Resolve the vintage** to a `DatasetContentRef` (Phase 448) and
+///   2. **Resolve the vintage** to a `DatasetContentRef` and
 ///      check it against the fit's own scope (GP 4).
 ///   3. **Submit** the `modelfit/v1` payload through the dispatcher.
 ///   4. **Register the rendezvous**, then — when the deployment composed a
 ///      handle store and the backend can call back — register the handle
-///      and hand over a freshly minted per-handle credential (Phase 320).
+///      and hand over a freshly minted per-handle credential.
 ///   5. **Wait**, racing the callback rendezvous against a poll tick.
-///      Every `Running` observation becomes a Phase 321 checkpoint on the
+///      Every `Running` observation becomes a checkpoint on the
 ///      ambient reporter.
 ///   6. **Read the artifact descriptor** out of the result reference, and
 ///      **evaluate the gates here** against the diagnostics the worker
-///      reported (449.C).
+///      reported.
 ///
-/// Step 4 is best-effort throughout, exactly as Phase 320 specifies: a
+/// Step 4 is best-effort throughout, exactly as the callback ingress specifies: a
 /// credential that could not be delivered costs latency, never the fit,
 /// because step 5 polls regardless.
 type ExternalModelFitProvider
@@ -1077,7 +1082,7 @@ type ExternalModelFitProvider
         match landed with
         | Some outcome ->
             // The push path. Nothing is polled at all — which is the whole
-            // latency argument for Phase 320, and is asserted as such.
+            // latency argument for the push path, and is asserted as such.
             return Ok outcome
         | None ->
             let! polled = dispatcher.Poll handle
@@ -1108,7 +1113,7 @@ type ExternalModelFitProvider
     }
 
     /// The outcome a worker's descriptor describes. With `evaluateGates`,
-    /// the request's gates are evaluated here (449.C) and a unit mismatch is
+    /// the request's gates are evaluated here and a unit mismatch is
     /// refused; without it the verdicts are left empty for the fit envelope,
     /// which owns them and evaluates them itself — evaluating twice on that
     /// path would decide one question in two places.
@@ -1144,7 +1149,7 @@ type ExternalModelFitProvider
                     }
                     Diagnostics = descriptor.Diagnostics
                     DiagnosticUnits = descriptor.DiagnosticUnits
-                    // 449.C — evaluated against the request's gates, from the
+                    // evaluated against the request's gates, from the
                     // worker's diagnostics. A gate whose diagnostic the worker
                     // did not report fails closed.
                     GateVerdicts = verdicts
@@ -1204,7 +1209,7 @@ type ExternalModelFitProvider
                             Timeout = options.Timeout
                     }
                     // The submitter class rides through unchanged, so
-                    // compute-budget policy (Phase 451) can hold an agent's
+                    // compute-budget policy can hold an agent's
                     // exploratory fits to a tighter ceiling without this
                     // binding learning what an agent is.
                     |> ExternalWorkSpec.withSubmitterClass request.SubmitterClass
@@ -1233,7 +1238,7 @@ type ExternalModelFitProvider
                             warn
                                 $"[external-model-fit] event=fit_cancelled handle=%O{handle.HandleId} — lodging a cancellation with backend '%s{handle.Backend}'."
 
-                            // Phase 1026 — observed: a backend whose Cancel throws
+                            // Observed: a backend whose Cancel throws
                             // is a Warning, never an unhandled exception.
                             let warn =
                                 Background.writeFailureLogger "ExternalModelFitProvider" logger "" "the cancelled fit"
@@ -1278,5 +1283,14 @@ type ExternalModelFitProvider
 
             match result with
             | Ok outcome -> return outcome
-            | Error failure -> return raise (ExternalModelFitException failure)
+            | Error failure when ExternalFitFailure.isRetriable failure ->
+                return raise (ExternalModelFitException failure)
+            | Error failure ->
+                return
+                    raise (
+                        ModelProviderRefusedException(
+                            ExternalFitFailure.describe failure,
+                            ExternalModelFitException failure
+                        )
+                    )
         }

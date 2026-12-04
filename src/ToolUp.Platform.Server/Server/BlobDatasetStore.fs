@@ -9,7 +9,7 @@ open System
 open System.Text.Json
 open ToolUp.Remoting.Json.SystemTextJson
 
-// ─── Phase 448 — BlobDatasetStore (default IDatasetStore) ───────────────
+// ─── BlobDatasetStore (the default IDatasetStore) ───────────────────────
 //
 // The default `IDatasetStore`, layered over `IDataObjectStore`: each dataset
 // version is one data object (content blob = encoded rows; metadata sidecar =
@@ -85,7 +85,7 @@ type BlobDatasetStore(dataObjects: IDataObjectStore, codec: IDatasetCodec) =
     let buildMetadata (userMeta: Map<string, string>) (schema: DatasetSchema) (rowCount: int64) (format: string) =
         let schemaJson = JsonSerializer.Serialize(schema, jsonOptions)
 
-        // Phase 482 — the privacy-provenance label sidecar shares the
+        // The privacy-provenance label sidecar shares the
         // `dataset.` reserved prefix, so the reserved-key filter would strip
         // it. Preserve it explicitly: a producing executor propagates labels
         // by stamping this key into the metadata it hands `Create`, and the
@@ -142,7 +142,7 @@ type BlobDatasetStore(dataObjects: IDataObjectStore, codec: IDatasetCodec) =
                     CreatedAt = DateTimeOffset(DateTime.SpecifyKind(dobj.CreatedAt, DateTimeKind.Utc))
                     CreatedBy = dobj.CreatedBy
                     Metadata = userMeta
-                    // Phase 482 — surface the carried privacy-provenance labels
+                    // Surface the carried privacy-provenance labels
                     // (read from the full stored metadata, which still holds the
                     // reserved sidecar; `[]` for an unlabelled version).
                     Labels = DataProvenanceLabels.readFrom dobj.Metadata
@@ -160,70 +160,6 @@ type BlobDatasetStore(dataObjects: IDataObjectStore, codec: IDatasetCodec) =
         | None when List.isEmpty versions -> return Error DatasetError.NotFound
         | None -> return Error(DatasetError.VersionNotFound version)
     }
-
-    /// Whether a comparison `sign` satisfies a filter op. `Null`-literal
-    /// equality is handled by the caller before this is reached.
-    let opHolds (op: DatasetFilterOp) (sign: int) : bool =
-        match op with
-        | DatasetFilterOp.Eq -> sign = 0
-        | DatasetFilterOp.Ne -> sign <> 0
-        | DatasetFilterOp.Lt -> sign < 0
-        | DatasetFilterOp.Lte -> sign <= 0
-        | DatasetFilterOp.Gt -> sign > 0
-        | DatasetFilterOp.Gte -> sign >= 0
-
-    /// Validate the filters against the schema, then apply them (AND-combined)
-    /// preserving row order. `Error` on a filter whose column is absent or
-    /// whose literal dtype does not match its column (→ `SchemaMismatch`).
-    let applyFilters
-        (schema: DatasetSchema)
-        (filters: DatasetFilter list)
-        (rows: DatasetRow list)
-        : Result<DatasetRow list, string> =
-        // Resolve + validate each filter to a (columnIndex, op, literal).
-        let resolved =
-            filters
-            |> List.map (fun f ->
-                match DatasetSchema.indexOf f.Column schema with
-                | None -> Error $"filter column '{f.Column}' is not in the schema"
-                | Some idx ->
-                    let col = List.item idx schema.Columns
-
-                    match f.Value with
-                    | DatasetValue.Null -> Ok(idx, f.Op, f.Value)
-                    | _ when DatasetValue.dtypeOf f.Value = Some col.DType -> Ok(idx, f.Op, f.Value)
-                    | _ -> Error $"filter literal for column '{f.Column}' does not match its dtype")
-
-        match
-            resolved
-            |> List.tryPick (fun r ->
-                match r with
-                | Error e -> Some e
-                | Ok _ -> None)
-        with
-        | Some reason -> Error reason
-        | None ->
-            let preds =
-                resolved
-                |> List.choose (fun r ->
-                    match r with
-                    | Ok v -> Some v
-                    | Error _ -> None)
-
-            let rowPasses (row: DatasetRow) =
-                preds
-                |> List.forall (fun (idx, op, literal) ->
-                    let cell = List.item idx row.Cells
-
-                    match op, literal with
-                    | DatasetFilterOp.Eq, DatasetValue.Null -> cell = DatasetValue.Null
-                    | DatasetFilterOp.Ne, DatasetValue.Null -> cell <> DatasetValue.Null
-                    | _ ->
-                        match DatasetValue.compare cell literal with
-                        | Some sign -> opHolds op sign
-                        | None -> false)
-
-            Ok(rows |> List.filter rowPasses)
 
     let save
         (scopeId: string)
@@ -260,33 +196,24 @@ type BlobDatasetStore(dataObjects: IDataObjectStore, codec: IDatasetCodec) =
             | Ok bytes ->
                 match codec.Decode bytes with
                 | Error reason -> return Error(DatasetError.StorageFailure reason)
-                | Ok(schema, rows) ->
-                    match applyFilters schema query.Filters rows with
-                    | Error reason -> return Error(DatasetError.SchemaMismatch reason)
-                    | Ok filtered ->
-                        let total = int64 (List.length filtered)
-                        let count = List.length filtered
-
-                        let skipN =
-                            if query.Offset >= int64 count then
-                                count
-                            else
-                                int query.Offset
-
-                        let pageRows =
-                            filtered |> List.skip skipN |> List.truncate (min query.Limit MaxPageLimit)
-
-                        return
-                            Ok {
-                                Schema = schema
-                                Rows = pageRows
-                                Offset = query.Offset
-                                TotalRows = total
-                            }
+                | Ok(schema, rows) -> return DatasetRows.page schema MaxPageLimit query rows
         }
 
-    /// Streamed page over bounded ranged reads (448.D verdict #3, unblocked
-    /// by Phase 455): pull codec-sized chunks, filter + collect the
+    /// A byte-window reader over one content blob, its failures as text: the
+    /// accessor a ranged codec decodes through.
+    let rangeReader (ranged: IContentRangeReader) (scopeId: string) (contentHash: string) =
+        fun (offset: int64) (length: int) -> async {
+            let! result = ranged.ReadContentRange(scopeId, contentHash, offset, length)
+
+            return
+                result
+                |> Result.mapError (fun e ->
+                    match e with
+                    | DataObjectError.StorageFailure m -> m
+                    | other -> $"%A{other}")
+        }
+
+    /// Streamed page over bounded ranged reads: pull codec-sized chunks, filter + collect the
     /// requested window, and never hold more than one chunk plus one page
     /// in memory. Filtered queries still scan every chunk (`TotalRows` is
     /// the exact filtered count, matching the whole-blob path) — bounded
@@ -323,22 +250,13 @@ type BlobDatasetStore(dataObjects: IDataObjectStore, codec: IDatasetCodec) =
             match! ranged.GetContentSize(scopeId, dobj.ContentHash) with
             | Error _ -> return None // no ranged infrastructure — whole-blob fallback
             | Ok size ->
-                let readRange (offset: int64) (length: int) = async {
-                    let! result = ranged.ReadContentRange(scopeId, dobj.ContentHash, offset, length)
-
-                    return
-                        result
-                        |> Result.mapError (fun e ->
-                            match e with
-                            | DataObjectError.StorageFailure m -> m
-                            | other -> $"%A{other}")
-                }
+                let readRange = rangeReader ranged scopeId dobj.ContentHash
 
                 let rec loop (cursor: string option) (matched: int64) (collected: int) (pageRev: DatasetRow list) = async {
                     match! streaming.DecodeChunk(readRange, size, cursor) with
                     | Error _ -> return None // refused / malformed — whole-blob fallback
                     | Ok(schema, rows, next) ->
-                        match applyFilters schema query.Filters rows with
+                        match DatasetRows.applyFilters schema query.Filters rows with
                         | Error reason -> return Some(Error(DatasetError.SchemaMismatch reason))
                         | Ok passing ->
                             let mutable m = matched
@@ -371,9 +289,73 @@ type BlobDatasetStore(dataObjects: IDataObjectStore, codec: IDatasetCodec) =
                 return! loop None 0L 0 []
         }
 
+    /// Column read over bounded ranged reads of the columns' own bytes.
+    /// `None` when the ranged infrastructure or the codec's column decode is
+    /// unavailable at runtime, signalling the whole-decode fallback.
+    let readColumnsRanged
+        (ranged: IContentRangeReader)
+        (columnar: IColumnarDatasetCodec)
+        (scopeId: string)
+        (dobj: DataObject)
+        (names: string list)
+        (offset: int64)
+        (count: int)
+        : Async<DatasetColumns option> =
+        async {
+            match! ranged.GetContentSize(scopeId, dobj.ContentHash) with
+            | Error _ -> return None
+            | Ok size ->
+                match!
+                    columnar.DecodeColumns(rangeReader ranged scopeId dobj.ContentHash, size, names, offset, count)
+                with
+                | Error _ -> return None
+                | Ok columns ->
+                    return
+                        Some {
+                            Columns = columns
+                            Offset = offset
+                            RowCount =
+                                match columns with
+                                | first :: _ -> first.Present.Length
+                                | [] -> 0
+                            ContentHash = Some dobj.ContentHash
+                        }
+        }
+
+    /// Column read by decoding the whole version and projecting: correct for
+    /// every codec.
+    let readColumnsWhole
+        (scopeId: string)
+        (dobj: DataObject)
+        (names: string list)
+        (offset: int64)
+        (count: int)
+        : Async<Result<DatasetColumns, DatasetError>> =
+        async {
+            match! dataObjects.GetContent(scopeId, dobj.ContentHash) with
+            | Error e -> return Error(mapDataObjectError e)
+            | Ok bytes ->
+                match codec.Decode bytes with
+                | Error reason -> return Error(DatasetError.StorageFailure reason)
+                | Ok(schema, rows) ->
+                    // The decoded schema is the one `ReadPage` answers with, so
+                    // the columns are found in it by name.
+                    match names |> List.map (fun n -> DatasetSchema.indexOf n schema) with
+                    | indices when List.forall Option.isSome indices ->
+                        let indices = List.choose id indices
+
+                        return Ok(DatasetColumnRead.project schema indices offset count (Some dobj.ContentHash) rows)
+                    | _ ->
+                        return
+                            Error(
+                                DatasetError.StorageFailure
+                                    "the content does not hold every column its schema sidecar names"
+                            )
+        }
+
     interface IDatasetStore with
         member _.Create(scopeId, datasetId, schema, rows, createdBy, metadata, policy) = async {
-            // Schema-mismatch rejection (448.E): every row must fit the schema.
+            // Schema-mismatch rejection: every row must fit the schema.
             let firstBad =
                 rows
                 |> List.tryPick (fun r ->
@@ -436,7 +418,7 @@ type BlobDatasetStore(dataObjects: IDataObjectStore, codec: IDatasetCodec) =
                     if storedFormat <> codec.Format then
                         return Error(DatasetError.UnreadableFormat storedFormat)
                     else
-                        // Streaming fast path (448.D verdict #3): taken only
+                        // Streaming fast path: taken only
                         // when BOTH the data-object store serves bounded
                         // content ranges AND the composed codec decodes
                         // incrementally. Absent either — the default
@@ -449,6 +431,37 @@ type BlobDatasetStore(dataObjects: IDataObjectStore, codec: IDatasetCodec) =
                             | Some result -> return result
                             | None -> return! readPageWholeBlob scopeId dobj query
                         | _ -> return! readPageWholeBlob scopeId dobj query
+        }
+
+        member _.ReadColumns(scopeId, datasetId, version, query) = async {
+            match! findVersion scopeId datasetId version with
+            | Error e -> return Error e
+            | Ok dobj ->
+                match toVersion dobj with
+                | Error e -> return Error e
+                | Ok v when v.Format <> codec.Format -> return Error(DatasetError.UnreadableFormat v.Format)
+                | Ok v ->
+                    match DatasetColumnRead.resolve v.Schema query with
+                    | Error e -> return Error e
+                    | Ok indices ->
+                        match DatasetColumnRead.window v.RowCount indices.Length query with
+                        | Error e -> return Error e
+                        | Ok(offset, count) ->
+                            // Columnar fast path: taken only when the data-object
+                            // store serves content ranges AND the codec decodes
+                            // single columns; otherwise, or when either refuses
+                            // at runtime, decode whole and project.
+                            let names = indices |> List.map (fun i -> (List.item i v.Schema.Columns).Name)
+
+                            let whole () =
+                                readColumnsWhole scopeId dobj names offset count
+
+                            match box dataObjects, box codec with
+                            | (:? IContentRangeReader as ranged), (:? IColumnarDatasetCodec as columnar) ->
+                                match! readColumnsRanged ranged columnar scopeId dobj names offset count with
+                                | Some columns -> return Ok columns
+                                | None -> return! whole ()
+                            | _ -> return! whole ()
         }
 
         member _.GetContentRef(scopeId, datasetId, version) = async {

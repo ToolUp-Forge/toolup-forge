@@ -731,6 +731,7 @@ let private registeredTests =
         ForecastAccuracyTests.tests
         FactSliceVintageTests.tests
         ComputeFitModelProviderTests.tests
+        ModelProviderRefusalTests.tests
         ModelLineRefreshTests.tests
         ForecastWithModelToolTests.tests
         ModelLineMonitoringTests.tests

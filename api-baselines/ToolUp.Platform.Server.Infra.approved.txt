@@ -805,6 +805,70 @@ ToolUp.Platform.Infra.DatasetAssemblySpec.Policy : ToolUp.Platform.VersioningPol
 ToolUp.Platform.Infra.DatasetAssemblySpec.Scope : System.String { get }
 ToolUp.Platform.Infra.DatasetAssemblySpec.Split : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Infra.AssemblySplit] { get }
 ToolUp.Platform.Infra.DatasetAssemblySpec.Transforms : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Infra.AssemblyTransform] { get }
+ToolUp.Platform.Infra.DatasetColumnData (class)
+ToolUp.Platform.Infra.DatasetColumnData..ctor(ToolUp.Platform.DatasetColumn, ToolUp.Platform.Infra.DatasetColumnValues, System.Boolean[])
+ToolUp.Platform.Infra.DatasetColumnData.Column : ToolUp.Platform.DatasetColumn { get }
+ToolUp.Platform.Infra.DatasetColumnData.Present : System.Boolean[] { get }
+ToolUp.Platform.Infra.DatasetColumnData.Values : ToolUp.Platform.Infra.DatasetColumnValues { get }
+ToolUp.Platform.Infra.DatasetColumnQuery (class)
+ToolUp.Platform.Infra.DatasetColumnQuery..ctor(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Infra.DatasetColumnSelector], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Infra.DatasetRowRange])
+ToolUp.Platform.Infra.DatasetColumnQuery.Columns : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Infra.DatasetColumnSelector] { get }
+ToolUp.Platform.Infra.DatasetColumnQuery.Rows : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Infra.DatasetRowRange] { get }
+ToolUp.Platform.Infra.DatasetColumnRead (class)
+ToolUp.Platform.Infra.DatasetColumnRead.MaxCells : System.Int64 (literal)
+ToolUp.Platform.Infra.DatasetColumnRead.cell(ToolUp.Platform.Infra.DatasetColumnData, System.Int32) : ToolUp.Platform.DatasetValue
+ToolUp.Platform.Infra.DatasetColumnRead.ofCells(ToolUp.Platform.DatasetColumn, ToolUp.Platform.DatasetValue[]) : ToolUp.Platform.Infra.DatasetColumnData
+ToolUp.Platform.Infra.DatasetColumnRead.project(ToolUp.Platform.DatasetSchema, Microsoft.FSharp.Collections.FSharpList`1[System.Int32], System.Int64, System.Int32, Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.DatasetRow]) : ToolUp.Platform.Infra.DatasetColumns
+ToolUp.Platform.Infra.DatasetColumnRead.resolve(ToolUp.Platform.DatasetSchema, ToolUp.Platform.Infra.DatasetColumnQuery) : Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Collections.FSharpList`1[System.Int32], ToolUp.Platform.DatasetError]
+ToolUp.Platform.Infra.DatasetColumnRead.window(System.Int64, System.Int32, ToolUp.Platform.Infra.DatasetColumnQuery) : Microsoft.FSharp.Core.FSharpResult`2[System.Tuple`2[System.Int64, System.Int32], ToolUp.Platform.DatasetError]
+ToolUp.Platform.Infra.DatasetColumnSelector (class)
+ToolUp.Platform.Infra.DatasetColumnSelector.IsNamed : System.Boolean { get }
+ToolUp.Platform.Infra.DatasetColumnSelector.IsWithRole : System.Boolean { get }
+ToolUp.Platform.Infra.DatasetColumnSelector.Tag : System.Int32 { get }
+ToolUp.Platform.Infra.DatasetColumnSelector+Named (class)
+ToolUp.Platform.Infra.DatasetColumnSelector+Named.name : System.String { get }
+ToolUp.Platform.Infra.DatasetColumnSelector+Tags (class)
+ToolUp.Platform.Infra.DatasetColumnSelector+Tags.Named : System.Int32 (literal)
+ToolUp.Platform.Infra.DatasetColumnSelector+Tags.WithRole : System.Int32 (literal)
+ToolUp.Platform.Infra.DatasetColumnSelector+WithRole (class)
+ToolUp.Platform.Infra.DatasetColumnSelector+WithRole.role : ToolUp.Platform.DatasetColumnRole { get }
+ToolUp.Platform.Infra.DatasetColumnValues (class)
+ToolUp.Platform.Infra.DatasetColumnValues.IsBool : System.Boolean { get }
+ToolUp.Platform.Infra.DatasetColumnValues.IsCategorical : System.Boolean { get }
+ToolUp.Platform.Infra.DatasetColumnValues.IsDecimal : System.Boolean { get }
+ToolUp.Platform.Infra.DatasetColumnValues.IsFloat : System.Boolean { get }
+ToolUp.Platform.Infra.DatasetColumnValues.IsInt : System.Boolean { get }
+ToolUp.Platform.Infra.DatasetColumnValues.IsText : System.Boolean { get }
+ToolUp.Platform.Infra.DatasetColumnValues.IsTimestamp : System.Boolean { get }
+ToolUp.Platform.Infra.DatasetColumnValues.Tag : System.Int32 { get }
+ToolUp.Platform.Infra.DatasetColumnValues+Bool (class)
+ToolUp.Platform.Infra.DatasetColumnValues+Bool.Item : System.Boolean[] { get }
+ToolUp.Platform.Infra.DatasetColumnValues+Categorical (class)
+ToolUp.Platform.Infra.DatasetColumnValues+Categorical.Item : System.String[] { get }
+ToolUp.Platform.Infra.DatasetColumnValues+Decimal (class)
+ToolUp.Platform.Infra.DatasetColumnValues+Decimal.digits : System.String[] { get }
+ToolUp.Platform.Infra.DatasetColumnValues+Float (class)
+ToolUp.Platform.Infra.DatasetColumnValues+Float.Item : System.Double[] { get }
+ToolUp.Platform.Infra.DatasetColumnValues+Int (class)
+ToolUp.Platform.Infra.DatasetColumnValues+Int.Item : System.Int64[] { get }
+ToolUp.Platform.Infra.DatasetColumnValues+Tags (class)
+ToolUp.Platform.Infra.DatasetColumnValues+Tags.Bool : System.Int32 (literal)
+ToolUp.Platform.Infra.DatasetColumnValues+Tags.Categorical : System.Int32 (literal)
+ToolUp.Platform.Infra.DatasetColumnValues+Tags.Decimal : System.Int32 (literal)
+ToolUp.Platform.Infra.DatasetColumnValues+Tags.Float : System.Int32 (literal)
+ToolUp.Platform.Infra.DatasetColumnValues+Tags.Int : System.Int32 (literal)
+ToolUp.Platform.Infra.DatasetColumnValues+Tags.Text : System.Int32 (literal)
+ToolUp.Platform.Infra.DatasetColumnValues+Tags.Timestamp : System.Int32 (literal)
+ToolUp.Platform.Infra.DatasetColumnValues+Text (class)
+ToolUp.Platform.Infra.DatasetColumnValues+Text.Item : System.String[] { get }
+ToolUp.Platform.Infra.DatasetColumnValues+Timestamp (class)
+ToolUp.Platform.Infra.DatasetColumnValues+Timestamp.Item : System.DateTimeOffset[] { get }
+ToolUp.Platform.Infra.DatasetColumns (class)
+ToolUp.Platform.Infra.DatasetColumns..ctor(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Infra.DatasetColumnData], System.Int64, System.Int32, Microsoft.FSharp.Core.FSharpOption`1[System.String])
+ToolUp.Platform.Infra.DatasetColumns.Columns : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Infra.DatasetColumnData] { get }
+ToolUp.Platform.Infra.DatasetColumns.ContentHash : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
+ToolUp.Platform.Infra.DatasetColumns.Offset : System.Int64 { get }
+ToolUp.Platform.Infra.DatasetColumns.RowCount : System.Int32 { get }
 ToolUp.Platform.Infra.DatasetContentRef (class)
 ToolUp.Platform.Infra.DatasetContentRef..ctor(System.String, System.String, System.Int32, System.String, System.String, System.Int64)
 ToolUp.Platform.Infra.DatasetContentRef.ContentHash : System.String { get }
@@ -815,6 +879,10 @@ ToolUp.Platform.Infra.DatasetContentRef.ScopeId : System.String { get }
 ToolUp.Platform.Infra.DatasetContentRef.Version : System.Int32 { get }
 ToolUp.Platform.Infra.DatasetProvenance (class)
 ToolUp.Platform.Infra.DatasetProvenance.declassify(ToolUp.Platform.Infra.IDatasetStore, ToolUp.Platform.IAuditLog, System.String, System.String, System.Int32, System.String, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Platform.Infra.DatasetVersionRef, ToolUp.Platform.DatasetError]]
+ToolUp.Platform.Infra.DatasetRowRange (class)
+ToolUp.Platform.Infra.DatasetRowRange..ctor(System.Int64, System.Int32)
+ToolUp.Platform.Infra.DatasetRowRange.Count : System.Int32 { get }
+ToolUp.Platform.Infra.DatasetRowRange.Offset : System.Int64 { get }
 ToolUp.Platform.Infra.DatasetStore (class)
 ToolUp.Platform.Infra.DatasetStore.PageSize : System.Int32 (literal)
 ToolUp.Platform.Infra.DatasetStore.readAll(ToolUp.Platform.Infra.IDatasetStore, System.String, System.String, System.Int32) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[System.Tuple`2[ToolUp.Platform.DatasetSchema, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.DatasetRow]], ToolUp.Platform.DatasetError]]
@@ -1471,6 +1539,8 @@ ToolUp.Platform.Infra.IBuildOrchestrator.GetQueueDepth() : Microsoft.FSharp.Cont
 ToolUp.Platform.Infra.IBuildOrchestrator.ListActiveBuilds(Microsoft.FSharp.Core.FSharpOption`1[System.String]) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.BuildSummary]]
 ToolUp.Platform.Infra.ICallerLabelledIngestor (interface)
 ToolUp.Platform.Infra.ICallerLabelledIngestor.RunLabelledIngestion(System.String, System.String, System.String, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Infra.IngestionLabel]) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Platform.IngestionRun, ToolUp.Platform.IngestionError]]
+ToolUp.Platform.Infra.IColumnarDatasetCodec (interface)
+ToolUp.Platform.Infra.IColumnarDatasetCodec.DecodeColumns(Microsoft.FSharp.Core.FSharpFunc`2[System.Int64, Microsoft.FSharp.Core.FSharpFunc`2[System.Int32, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[System.Byte[], System.String]]]], System.Int64, Microsoft.FSharp.Collections.FSharpList`1[System.String], System.Int64, System.Int32) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Infra.DatasetColumnData], System.String]]
 ToolUp.Platform.Infra.IComputeBudgetStore (interface)
 ToolUp.Platform.Infra.IComputeBudgetStore.Admit(System.String, System.String, System.Decimal, Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Platform.BudgetUsage, Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.Unit, ToolUp.Platform.BudgetDenial]]) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Platform.BudgetUsage, ToolUp.Platform.BudgetDenial]]
 ToolUp.Platform.Infra.IComputeBudgetStore.GetBudget(System.String) : Microsoft.FSharp.Control.FSharpAsync`1[ToolUp.Platform.ComputeBudget]
@@ -1561,6 +1631,7 @@ ToolUp.Platform.Infra.IDatasetStore.GetContentRef(System.String, System.String, 
 ToolUp.Platform.Infra.IDatasetStore.GetLatest(System.String, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Platform.DatasetVersion, ToolUp.Platform.DatasetError]]
 ToolUp.Platform.Infra.IDatasetStore.GetVersion(System.String, System.String, System.Int32) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Platform.DatasetVersion, ToolUp.Platform.DatasetError]]
 ToolUp.Platform.Infra.IDatasetStore.ListVersions(System.String, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.DatasetVersion]]
+ToolUp.Platform.Infra.IDatasetStore.ReadColumns(System.String, System.String, System.Int32, ToolUp.Platform.Infra.DatasetColumnQuery) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Platform.Infra.DatasetColumns, ToolUp.Platform.DatasetError]]
 ToolUp.Platform.Infra.IDatasetStore.ReadPage(System.String, System.String, System.Int32, ToolUp.Platform.DatasetPageQuery) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Platform.DatasetPage, ToolUp.Platform.DatasetError]]
 ToolUp.Platform.Infra.IDeclaredDeliveryLedger (interface)
 ToolUp.Platform.Infra.IDeclaredDeliveryLedger.ReadSeeded() : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Collections.FSharpSet`1[System.Tuple`2[System.String, System.String]], System.String]]
@@ -2476,6 +2547,7 @@ ToolUp.Platform.Infra.ModelFitError (class)
 ToolUp.Platform.Infra.ModelFitError.IsGateUnitMismatch : System.Boolean { get }
 ToolUp.Platform.Infra.ModelFitError.IsProviderFailed : System.Boolean { get }
 ToolUp.Platform.Infra.ModelFitError.IsProviderNotFound : System.Boolean { get }
+ToolUp.Platform.Infra.ModelFitError.IsProviderRefused : System.Boolean { get }
 ToolUp.Platform.Infra.ModelFitError.Tag : System.Int32 { get }
 ToolUp.Platform.Infra.ModelFitError+GateUnitMismatch (class)
 ToolUp.Platform.Infra.ModelFitError+GateUnitMismatch.Item : ToolUp.Platform.Infra.GateUnitMismatch { get }
@@ -2484,10 +2556,14 @@ ToolUp.Platform.Infra.ModelFitError+ProviderFailed.kind : System.String { get }
 ToolUp.Platform.Infra.ModelFitError+ProviderFailed.message : System.String { get }
 ToolUp.Platform.Infra.ModelFitError+ProviderNotFound (class)
 ToolUp.Platform.Infra.ModelFitError+ProviderNotFound.kind : System.String { get }
+ToolUp.Platform.Infra.ModelFitError+ProviderRefused (class)
+ToolUp.Platform.Infra.ModelFitError+ProviderRefused.kind : System.String { get }
+ToolUp.Platform.Infra.ModelFitError+ProviderRefused.reason : System.String { get }
 ToolUp.Platform.Infra.ModelFitError+Tags (class)
 ToolUp.Platform.Infra.ModelFitError+Tags.GateUnitMismatch : System.Int32 (literal)
 ToolUp.Platform.Infra.ModelFitError+Tags.ProviderFailed : System.Int32 (literal)
 ToolUp.Platform.Infra.ModelFitError+Tags.ProviderNotFound : System.Int32 (literal)
+ToolUp.Platform.Infra.ModelFitError+Tags.ProviderRefused : System.Int32 (literal)
 ToolUp.Platform.Infra.ModelFitErrorModule (class)
 ToolUp.Platform.Infra.ModelFitErrorModule.describe(ToolUp.Platform.Infra.ModelFitError) : System.String
 ToolUp.Platform.Infra.ModelFitProviderCapabilities (class)
@@ -2509,6 +2585,16 @@ ToolUp.Platform.Infra.ModelLine..ctor(System.String, System.String, Microsoft.FS
 ToolUp.Platform.Infra.ModelLine.History : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Infra.ModelLineEntry] { get }
 ToolUp.Platform.Infra.ModelLine.Name : System.String { get }
 ToolUp.Platform.Infra.ModelLine.ScopeId : System.String { get }
+ToolUp.Platform.Infra.ModelLineAudit (class)
+ToolUp.Platform.Infra.ModelLineAudit.ModelLineChangedKind : System.String (literal)
+ToolUp.Platform.Infra.ModelLineAudit.Promoted : System.String (literal)
+ToolUp.Platform.Infra.ModelLineAudit.Retired : System.String (literal)
+ToolUp.Platform.Infra.ModelLineAudit.Vacated : System.String (literal)
+ToolUp.Platform.Infra.ModelLineAudit.event(ToolUp.Platform.ModelLineChangedPayload) : ToolUp.Platform.AuditEvent
+ToolUp.Platform.Infra.ModelLineAudit.family : ToolUp.Platform.AuditEventFamily`1[ToolUp.Platform.ModelLineAuditEvent] { get }
+ToolUp.Platform.Infra.ModelLineAudit.kinds : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.AuditEventKindInfo] { get }
+ToolUp.Platform.Infra.ModelLineAudit.payload(System.String, System.String, System.String, Microsoft.FSharp.Core.FSharpOption`1[System.String], ToolUp.Platform.Infra.ModelTransitionAuthor, Microsoft.FSharp.Core.FSharpOption`1[System.String], ToolUp.Platform.Infra.ModelLineEntry) : ToolUp.Platform.ModelLineChangedPayload
+ToolUp.Platform.Infra.ModelLineAudit.tryRead(ToolUp.Platform.AuditEvent) : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.ModelLineChangedPayload]
 ToolUp.Platform.Infra.ModelLineDeps (class)
 ToolUp.Platform.Infra.ModelLineDeps..ctor(ToolUp.Platform.Infra.IModelRegistry, ToolUp.Platform.Infra.IModelLineStore, ToolUp.Platform.IAuditLog, Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, System.DateTimeOffset])
 ToolUp.Platform.Infra.ModelLineDeps.Audit : ToolUp.Platform.IAuditLog { get }
@@ -2651,6 +2737,7 @@ ToolUp.Platform.Infra.ModelLineVacancyModule.describe(ToolUp.Platform.Infra.Mode
 ToolUp.Platform.Infra.ModelLines (class)
 ToolUp.Platform.Infra.ModelLines.MaxAppendAttempts : System.Int32 (literal)
 ToolUp.Platform.Infra.ModelLines.promote(ToolUp.Platform.Infra.ModelLineDeps, System.String, ToolUp.Platform.Infra.ModelTransitionAuthority, ToolUp.Platform.Infra.ModelLinePromotion) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Platform.Infra.ModelLine, ToolUp.Platform.Infra.ModelLineRefusal]]
+ToolUp.Platform.Infra.ModelLines.promoteByPolicy(ToolUp.Platform.Infra.ModelLineDeps, System.String, ToolUp.Platform.Infra.ModelTransitionAuthority, System.String, ToolUp.Platform.Infra.ModelLinePromotion) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Platform.Infra.ModelLine, ToolUp.Platform.Infra.ModelLineRefusal]]
 ToolUp.Platform.Infra.ModelLines.resolve(ToolUp.Platform.Infra.ModelLineDeps, System.String, System.String, System.DateTimeOffset) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Platform.Infra.ModelLineResolution, ToolUp.Platform.Infra.ModelLineRefusal]]
 ToolUp.Platform.Infra.ModelLines.retire(ToolUp.Platform.Infra.ModelLineDeps, System.String, ToolUp.Platform.Infra.ModelTransitionAuthority, ToolUp.Platform.Infra.ModelLineRetirement) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Platform.Infra.ModelLine, ToolUp.Platform.Infra.ModelLineRefusal]]
 ToolUp.Platform.Infra.ModelPromotion (class)
@@ -2708,6 +2795,10 @@ ToolUp.Platform.Infra.ModelPromotionSigningInput (class)
 ToolUp.Platform.Infra.ModelPromotionSigningInput.bytes(ToolUp.Platform.Infra.FitCompositeKey, ToolUp.Platform.Infra.ModelArtifactStatus, System.Collections.Generic.IEnumerable`1[System.String]) : System.Byte[]
 ToolUp.Platform.Infra.ModelPromotionSigningInput.canonical(ToolUp.Platform.Infra.FitCompositeKey, ToolUp.Platform.Infra.ModelArtifactStatus, System.Collections.Generic.IEnumerable`1[System.String]) : System.String
 ToolUp.Platform.Infra.ModelPromotionSigningInput.domain : System.String { get }
+ToolUp.Platform.Infra.ModelProviderRefusedException (class)
+ToolUp.Platform.Infra.ModelProviderRefusedException..ctor(System.String)
+ToolUp.Platform.Infra.ModelProviderRefusedException..ctor(System.String, System.Exception)
+ToolUp.Platform.Infra.ModelProviderRefusedException.Reason : System.String { get }
 ToolUp.Platform.Infra.ModelRegistration (class)
 ToolUp.Platform.Infra.ModelRegistration..ctor(ToolUp.Platform.Infra.ModelArtifact, ToolUp.Platform.Infra.ModelRegistrationNovelty)
 ToolUp.Platform.Infra.ModelRegistration.Artifact : ToolUp.Platform.Infra.ModelArtifact { get }
@@ -3526,6 +3617,7 @@ ToolUp.Platform.Infra.ScoreError.IsInputUnavailable : System.Boolean { get }
 ToolUp.Platform.Infra.ScoreError.IsNotApproved : System.Boolean { get }
 ToolUp.Platform.Infra.ScoreError.IsProviderFailed : System.Boolean { get }
 ToolUp.Platform.Infra.ScoreError.IsProviderNotFound : System.Boolean { get }
+ToolUp.Platform.Infra.ScoreError.IsProviderRefused : System.Boolean { get }
 ToolUp.Platform.Infra.ScoreError.IsStorageFailure : System.Boolean { get }
 ToolUp.Platform.Infra.ScoreError.Tag : System.Int32 { get }
 ToolUp.Platform.Infra.ScoreError+InputSchemaMismatch (class)
@@ -3539,6 +3631,9 @@ ToolUp.Platform.Infra.ScoreError+ProviderFailed.message : System.String { get }
 ToolUp.Platform.Infra.ScoreError+ProviderFailed.providerId : System.String { get }
 ToolUp.Platform.Infra.ScoreError+ProviderNotFound (class)
 ToolUp.Platform.Infra.ScoreError+ProviderNotFound.providerId : System.String { get }
+ToolUp.Platform.Infra.ScoreError+ProviderRefused (class)
+ToolUp.Platform.Infra.ScoreError+ProviderRefused.providerId : System.String { get }
+ToolUp.Platform.Infra.ScoreError+ProviderRefused.reason : System.String { get }
 ToolUp.Platform.Infra.ScoreError+StorageFailure (class)
 ToolUp.Platform.Infra.ScoreError+StorageFailure.reason : System.String { get }
 ToolUp.Platform.Infra.ScoreError+Tags (class)
@@ -3547,6 +3642,7 @@ ToolUp.Platform.Infra.ScoreError+Tags.InputUnavailable : System.Int32 (literal)
 ToolUp.Platform.Infra.ScoreError+Tags.NotApproved : System.Int32 (literal)
 ToolUp.Platform.Infra.ScoreError+Tags.ProviderFailed : System.Int32 (literal)
 ToolUp.Platform.Infra.ScoreError+Tags.ProviderNotFound : System.Int32 (literal)
+ToolUp.Platform.Infra.ScoreError+Tags.ProviderRefused : System.Int32 (literal)
 ToolUp.Platform.Infra.ScoreError+Tags.StorageFailure : System.Int32 (literal)
 ToolUp.Platform.Infra.ScoreErrorModule (class)
 ToolUp.Platform.Infra.ScoreErrorModule.describe(ToolUp.Platform.Infra.ScoreError) : System.String
@@ -3994,6 +4090,8 @@ ToolUp.Platform.Infra.VirtualDatasetReader.Define(ToolUp.Platform.VirtualBinding
 ToolUp.Platform.Infra.VirtualDatasetReader.DeleteSpill(System.String, System.String, ToolUp.Platform.Infra.IDataObjectStore, ToolUp.Platform.IAuditLog, System.String, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.Unit, ToolUp.Platform.DatasetError]]
 ToolUp.Platform.Infra.VirtualDatasetReader.MaterialiseForHandoff(System.String, ToolUp.Platform.BoundVirtualBinding, ToolUp.Platform.Infra.IDataObjectStore, System.String, System.TimeSpan, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.DataProvenanceLabel], ToolUp.Platform.IAuditLog, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Platform.Infra.DatasetContentRef, ToolUp.Platform.DatasetError]]
 ToolUp.Platform.Infra.VirtualDatasetReader.MaterialiseForHandoff(System.String, ToolUp.Platform.VirtualBinding, ToolUp.Platform.Infra.IDataObjectStore, System.String, System.TimeSpan, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.DataProvenanceLabel], ToolUp.Platform.IAuditLog, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Platform.Infra.DatasetContentRef, ToolUp.Platform.DatasetError]]
+ToolUp.Platform.Infra.VirtualDatasetReader.ReadColumns(System.String, ToolUp.Platform.BoundVirtualBinding, ToolUp.Platform.Infra.DatasetColumnQuery) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Platform.Infra.DatasetColumns, ToolUp.Platform.DatasetError]]
+ToolUp.Platform.Infra.VirtualDatasetReader.ReadColumns(System.String, ToolUp.Platform.VirtualBinding, ToolUp.Platform.Infra.DatasetColumnQuery) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Platform.Infra.DatasetColumns, ToolUp.Platform.DatasetError]]
 ToolUp.Platform.Infra.VirtualDatasetReader.ReadPage(System.String, ToolUp.Platform.BoundVirtualBinding, ToolUp.Platform.DatasetPageQuery) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Platform.DatasetPage, ToolUp.Platform.DatasetError]]
 ToolUp.Platform.Infra.VirtualDatasetReader.ReadPage(System.String, ToolUp.Platform.VirtualBinding, ToolUp.Platform.DatasetPageQuery) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Platform.DatasetPage, ToolUp.Platform.DatasetError]]
 ToolUp.Platform.Infra.VirtualDatasetReader.Schema : ToolUp.Platform.DatasetSchema { get }

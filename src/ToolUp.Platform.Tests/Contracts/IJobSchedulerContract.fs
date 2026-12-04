@@ -25,8 +25,8 @@ open ToolUp.Platform.Testing
 // binding's smoke tests where the BackgroundService can be driven
 // against a fast clock — that's not a portable contract concern.
 
-// Phase 9c.F added the two registration-side assertions Phase 9c deferred
-// "until a second implementation exists" (`JobRetryPolicy`, `ShardKey`).
+// The two registration-side assertions (`JobRetryPolicy`, `ShardKey`) wait
+// for a second implementation to disagree, and have one.
 // The rule-4 RESTART arm lives in `restartTests` below rather than here,
 // because it is the one portability rule that cannot be asked of a single
 // live object: statelessness between invocations only means something
@@ -314,7 +314,7 @@ let tests (name: string) (factory: unit -> IJobScheduler * string * string) =
             | other -> failtestf "expected Error JobCancelled when triggering a cancelled job, got %A" other
         }
 
-        // Phase 1064 — ruling 12: `Disable` stops dispatch, and a manual
+        // `Disable` stops dispatch, and a manual
         // fire is a dispatch. The in-process scheduler used to answer
         // `Ok()` and then skip the run silently; Quartz used to RUN it.
         testCaseAsync "TriggerOnce on disabled job returns Error and writes no run row"
@@ -433,12 +433,11 @@ let tests (name: string) (factory: unit -> IJobScheduler * string * string) =
             Expect.isEmpty bJobs "scope B sees no scope A jobs"
         }
 
-        // ─── Phase 9c.F — the deferred registration-side assertions ──
+        // ─── the registration-side assertions ──────────────────────
         //
-        // `mkRegistration` above has always written
-        // `JobRetryPolicy.defaults` and `ShardKey = None` and asserted
-        // nothing about either — Phase 9c deferred that until a second
-        // implementation existed to disagree. One does now (Phase 9c.E).
+        // `mkRegistration` above writes `JobRetryPolicy.defaults` and
+        // `ShardKey = None` and asserts nothing about either; these do,
+        // against every implementation the pack binds.
         // Both fields are ones the SCHEDULER never reads on the paths
         // this pack exercises, which is exactly why an implementation
         // can drop them and pass everything above.
@@ -702,12 +701,11 @@ let restartTests (name: string) (factory: unit -> RestartableScheduler) =
         }
     ]
 
-/// Phase 818 / 935 — the carried mint. What scope does a job's handler
+/// The carried mint. What scope does a job's handler
 /// receive on `JobContext.Scope`, and through which store members does a
 /// job that reads the fact base read it?
 ///
-/// Every binding RE-MINTS (Phase 935 retired the `remints` parameter once
-/// both shipped schedulers answered `true`): a job scheduled with a
+/// Every binding RE-MINTS: a job scheduled with a
 /// resolver-minted scope runs under that same scope, on every dispatch and
 /// across a persistence round-trip, because the typed `Schedule` persists a
 /// token the platform's `ScopeCarrier` issued and the dispatch asks the
@@ -753,7 +751,7 @@ let carriedScopeTests (name: string) (factory: unit -> RestartableScheduler) =
 
     // The test pack sits inside the platform's trust boundary
     // (`InternalsVisibleTo`), so it stands in for the scope-resolution
-    // middleware exactly as the Phase 797 pack does.
+    // middleware, as the other packs inside that boundary do.
     let mint (scopeId: string) : ResolvedScope =
         StorageScopeResolver.ScopeResolution.ofStorageScope (storageFor scopeId)
 
@@ -1137,5 +1135,244 @@ let failingStoreTests (name: string) (bind: (IJobStore -> IJobStore) -> string -
 
             let! job = scheduler.Get(scopeId, jobId)
             Expect.equal (job |> Option.map _.Status) (Some Active) "a refused transition changed nothing"
+        }
+    ]
+
+/// What `handOffTests` binds: a scheduler composed with the pack's external
+/// compute dispatcher and ready to dispatch, and how to run one of its
+/// reconciliation passes on demand.
+type HandOffBinding = {
+    Scheduler: IJobScheduler
+    /// A scope id unique to this binding.
+    ScopeId: string
+    /// Run one reconciliation pass, resolving at most this many runs per
+    /// scope, and return when it is over.
+    Reconcile: int -> Async<unit>
+    /// Shut the scheduler down.
+    Close: unit -> unit
+}
+
+/// An external compute backend the hand-off arms script: every `Submit`
+/// accepts and mints a handle, and `Poll` answers what the test set for that
+/// handle, `Pending` until it does.
+type ScriptedExternalDispatcher() =
+    let outcomes =
+        System.Collections.Concurrent.ConcurrentDictionary<Guid, ExternalOutcome>()
+
+    /// What the next `Poll` of this handle answers.
+    member _.Resolve(handleId: Guid, outcome: ExternalOutcome) = outcomes[handleId] <- outcome
+
+    interface IExternalComputeDispatcher with
+        member _.Capabilities = BackendCapabilities.none
+        member _.Backend = "scripted"
+
+        member _.Submit(scopeId, _spec) = async {
+            return
+                Ok {
+                    HandleId = Guid.NewGuid()
+                    Backend = "scripted"
+                    ScopeId = scopeId
+                    NativeRef = Guid.NewGuid().ToString("N")
+                    SubmittedAt = DateTime.UtcNow
+                }
+        }
+
+        member _.Poll handle = async {
+            match outcomes.TryGetValue handle.HandleId with
+            | true, outcome -> return outcome
+            | _ -> return ExternalOutcome.Pending
+        }
+
+        member _.Cancel _ = async { return () }
+
+/// External compute hand-off, the same arms for every scheduler: a run a
+/// handler hands off with `JobResult.HandedOff` reaches the status its
+/// external work ends in, whichever scheduler drives the reconciliation, and
+/// a pass resolves at most its per-scope cap and drops no run.
+let handOffTests (name: string) (factory: IExternalComputeDispatcher -> HandOffBinding) =
+
+    /// A handler that submits to the dispatcher and hands off, recording the
+    /// attempt of every invocation.
+    let handingOff (dispatcher: IExternalComputeDispatcher) =
+        let attempts = System.Collections.Concurrent.ConcurrentQueue<int>()
+
+        let handler =
+            { new IJobHandler with
+                member _.Execute ctx = async {
+                    attempts.Enqueue ctx.Attempt
+
+                    match! dispatcher.Submit(ctx.ScopeId, ExternalWorkSpec.create "contract-work" ctx.Payload) with
+                    | Ok handle -> return HandedOff handle
+                    | Error e -> return PermanentFailure e.Message
+                }
+            }
+
+        attempts, handler
+
+    let waitFor (timeoutMs: int) (predicate: unit -> bool) : bool =
+        let deadline = DateTime.UtcNow.AddMilliseconds(float timeoutMs)
+        let mutable ok = predicate ()
+
+        while not ok && DateTime.UtcNow < deadline do
+            System.Threading.Thread.Sleep 25
+            ok <- predicate ()
+
+        ok
+
+    let schedule (binding: HandOffBinding) (maxAttempts: int) =
+        let registration: JobRegistration = {
+            ScopeId = binding.ScopeId
+            Handler = "handing-off"
+            Payload = """{"model":"forecast"}"""
+            Trigger = Manual
+            Idempotency = None
+            RetryPolicy = {
+                JobRetryPolicy.defaults with
+                    MaxAttempts = maxAttempts
+                    InitialBackoff = TimeSpan.Zero
+                    MaxBackoff = TimeSpan.Zero
+            }
+            ShardKey = None
+            Precision = Minute
+            CreatedBy = "alice"
+            Tags = Map.empty
+        }
+
+        match binding.Scheduler.Schedule registration |> Async.RunSynchronously with
+        | Ok outcome -> ScheduleOutcome.jobId outcome
+        | Error e -> failtestf "Schedule: %A" e
+
+    let runs (binding: HandOffBinding) (jobId: JobId) =
+        binding.Scheduler.GetRecentRuns(binding.ScopeId, jobId, 20)
+        |> Async.RunSynchronously
+
+    /// Fire the job and wait until the hand-off has settled: the awaiting run
+    /// is recorded and the definition says so, which is the dispatch's last
+    /// write. Answers the awaiting run.
+    let handOff (binding: HandOffBinding) (jobId: JobId) : JobRun =
+        match
+            binding.Scheduler.TriggerOnce(binding.ScopeId, jobId, UserId "alice")
+            |> Async.RunSynchronously
+        with
+        | Ok() -> ()
+        | Error e -> failtestf "TriggerOnce: %A" e
+
+        let settled () =
+            binding.Scheduler.Get(binding.ScopeId, jobId)
+            |> Async.RunSynchronously
+            |> Option.exists (fun job -> job.LastRunStatus = Some AwaitingExternal)
+
+        Expect.isTrue (waitFor 30_000 settled) "the hand-off settled: the definition records AwaitingExternal"
+
+        match runs binding jobId |> List.filter (fun run -> run.Status = AwaitingExternal) with
+        | [ run ] ->
+            Expect.isSome run.ExternalHandle "the awaiting run carries its handle"
+            run
+        | other -> failtestf "expected one awaiting run, got %A" (other |> List.map _.Status)
+
+    let statusOf (binding: HandOffBinding) (jobId: JobId) (runId: Guid) =
+        runs binding jobId
+        |> List.tryFind (fun run -> run.RunId = runId)
+        |> Option.map _.Status
+
+    /// Hand one run off, script its external outcome, reconcile, and wait for
+    /// the run to read `expected`.
+    let resolvesTo (outcome: ExternalOutcome) (expected: JobRunStatus) = async {
+        let dispatcher = ScriptedExternalDispatcher()
+        let binding = factory dispatcher
+
+        try
+            let _, handler = handingOff dispatcher
+            binding.Scheduler.RegisterHandler("handing-off", handler)
+            let jobId = schedule binding 1
+            let awaiting = handOff binding jobId
+            dispatcher.Resolve(awaiting.ExternalHandle.Value.HandleId, outcome)
+
+            do! binding.Reconcile 200
+
+            Expect.isTrue
+                (waitFor 30_000 (fun () -> statusOf binding jobId awaiting.RunId = Some expected))
+                $"the handed-off run reached {expected} (it reads %A{statusOf binding jobId awaiting.RunId})"
+        finally
+            binding.Close()
+    }
+
+    testList $"{name} — IJobScheduler external compute hand-off" [
+
+        testCaseAsync "a handed-off run reaches Succeeded when its external work succeeds"
+        <| resolvesTo (ExternalOutcome.Succeeded "result-ref") Succeeded
+
+        testCaseAsync "a handed-off run reaches DeadLettered when its external work fails terminally"
+        <| resolvesTo (ExternalOutcome.Failed(ExternalComputeError.terminal "the backend refused it")) DeadLettered
+
+        testCaseAsync "a handed-off run reaches ExternallyCancelled when its external work is cancelled"
+        <| resolvesTo ExternalOutcome.Cancelled JobRunStatus.ExternallyCancelled
+
+        testCaseAsync
+            "a handed-off run reaches Failed when its external work fails retriably, and the retry continues at the next attempt"
+        <| async {
+            let dispatcher = ScriptedExternalDispatcher()
+            let binding = factory dispatcher
+
+            try
+                let attempts, handler = handingOff dispatcher
+                binding.Scheduler.RegisterHandler("handing-off", handler)
+                let jobId = schedule binding 2
+                let awaiting = handOff binding jobId
+
+                dispatcher.Resolve(
+                    awaiting.ExternalHandle.Value.HandleId,
+                    ExternalOutcome.Failed(ExternalComputeError.retriable "the pool was pre-empted")
+                )
+
+                do! binding.Reconcile 200
+
+                Expect.isTrue
+                    (waitFor 30_000 (fun () -> statusOf binding jobId awaiting.RunId = Some Failed))
+                    "the handed-off run reached Failed"
+
+                Expect.isTrue (waitFor 30_000 (fun () -> attempts.Count >= 2)) "the retry ran the handler again"
+
+                Expect.equal
+                    (List.ofSeq attempts)
+                    [ 1; 2 ]
+                    "the retry is attempt 2 of the same sequence, never a fresh attempt 1"
+            finally
+                binding.Close()
+        }
+
+        testCaseAsync "a pass resolves at most its per-scope cap, and the passes after it drop no run"
+        <| async {
+            let dispatcher = ScriptedExternalDispatcher()
+            let binding = factory dispatcher
+
+            try
+                let _, handler = handingOff dispatcher
+                binding.Scheduler.RegisterHandler("handing-off", handler)
+
+                let awaiting = [
+                    for _ in 1..5 do
+                        let jobId = schedule binding 1
+                        jobId, handOff binding jobId
+                ]
+
+                for _, run in awaiting do
+                    dispatcher.Resolve(run.ExternalHandle.Value.HandleId, ExternalOutcome.Succeeded "result-ref")
+
+                let succeeded () =
+                    awaiting
+                    |> List.filter (fun (jobId, run) -> statusOf binding jobId run.RunId = Some Succeeded)
+                    |> List.length
+
+                do! binding.Reconcile 2
+                Expect.equal (succeeded ()) 2 "one pass resolved exactly its cap of two"
+
+                do! binding.Reconcile 2
+                Expect.equal (succeeded ()) 4 "the next pass resolved two more, none it had already resolved"
+
+                do! binding.Reconcile 2
+                Expect.equal (succeeded ()) 5 "and the last pass resolved the one left: no run was dropped"
+            finally
+                binding.Close()
         }
     ]

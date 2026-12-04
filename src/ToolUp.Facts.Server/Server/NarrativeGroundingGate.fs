@@ -1215,7 +1215,8 @@ type FactNarrativeGroundingGate
                 // A calculation the gate derived is sealed with its operator,
                 // inputs, rounding, format and result; a forecast it fitted,
                 // with its method, inputs, as-of, horizon, points and backtest;
-                // a model-backed one, with its line, artifact and as-of.
+                // a model-backed one, with its line, artifact, as-of and the support
+                // its inputs lay inside.
                 let admissions =
                     admissions
                     |> List.map (fun admission ->

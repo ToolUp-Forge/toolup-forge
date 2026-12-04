@@ -150,6 +150,9 @@
         <Compile Include="InProcess\ReportingComposeTests.fs" />
         <Compile Include="InProcess\ReportingAuthorizationTests.fs" />
         <Compile Include="InProcess\DataSubjectRequestTests.fs" />
+        <!-- The dataset store's column-read contract, run here over the Parquet
+             codec; the Infra pack runs this file's own lists. -->
+        <Compile Include="InProcess\DatasetStoreTests.fs" />
         <Compile Include="InProcess\ParquetDatasetCodecTests.fs" />
         <Compile Include="InProcess\ModelFitBatchTests.fs" />
         <Compile Include="InProcess\ModelExecutionApiTests.fs" />
@@ -588,6 +591,7 @@
         <Compile Include="InProcess\ForecastAccuracyTests.fs" />
         <Compile Include="InProcess\FactSliceVintageTests.fs" />
         <Compile Include="InProcess\ComputeFitModelProviderTests.fs" />
+        <Compile Include="InProcess\ModelProviderRefusalTests.fs" />
         <Compile Include="InProcess\ModelLineRefreshTests.fs" />
         <Compile Include="InProcess\ForecastWithModelToolTests.fs" />
         <Compile Include="InProcess\ModelLineMonitoringTests.fs" />

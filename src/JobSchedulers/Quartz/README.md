@@ -66,6 +66,18 @@ QuartzJobScheduler.createWith
     jobStore notificationChannel serverConfig quartzConfig logger
 ```
 
+### External-compute hand-off
+
+A handler returning `JobResult.HandedOff` is reconciled here exactly as under the in-process scheduler, by the same pass: the platform's `JobScheduler.ExternalReconciliation.pass`, which this companion runs from an internal repeating Quartz job. Build the companion with the deployment's backend:
+
+```fsharp skip=fragment
+QuartzJobScheduler.createWithExternalCompute
+    dispatcher ReconciliationPolicy.defaults sharedLock
+    ignore jobStore notificationChannel serverConfig quartzConfig logger
+```
+
+The job runs every `ReconciliationPolicy.Cadence` (a minute by default) and resolves at most `PerScopeCap` runs per scope each time; `ReconcileAwaitingExternal()` runs one pass on demand. It sits in the reserved `_platform.jobs` group, never appears in `ListJobs`, and never runs twice at once. Under a clustered persistent Quartz store it fires on one node per interval. A retriable external failure fires the job again at the next attempt of the same sequence. A companion built without a dispatcher registers no job and pays nothing; a handler that hands off under it is warned about, because nothing will poll that run. The completion callback (`IExternalCompletionSink`) is the in-process scheduler's alone, so under this companion a hand-off resolves by poll.
+
 ## How the vocabularies map
 
 Three translations are the substance of this package, and each was worth writing down because each has an off-by-one waiting in it.
@@ -78,13 +90,12 @@ Three translations are the substance of this package, and each was worth writing
 
 ## Declared limits
 
-- **External-compute hand-off is not reconciled here.** A handler returning `JobResult.HandedOff` has its `ExternalHandle` persisted — nothing is lost — but this companion runs no reconciliation pass, so the run stays `AwaitingExternal` until something drives it. The adapter says so in a warning naming the remedy rather than leaving it to be inferred from a run that never finishes. Deployments using external compute want `InProcessJobScheduler`.
 - **The in-memory Quartz store is not clustered.** N replicas over it each fire every cron job independently. The companion's own `IConfigValidator` asks Quartz (`SchedulerMetadata.JobStoreClustered` / `JobStorePersistent`) and refuses a multi-replica deployment over a non-persistent store, naming both remedies — a persistent clustered store, or `ServerConfig.RiskAcknowledgements.AcceptInProcessSchedulerInMultiInstance` if the jobs are idempotent and the duplication is accepted.
 - **No `IJobSchedulerTelemetry`.** The tick-drift telemetry the in-process default reports is about *its own* tick loop; Quartz has no equivalent tick to miss. `/dev/inspect`'s job-scheduler panel is therefore absent under this mode.
 
 ## Conformance
 
-`src/ToolUp.Platform.Tests/InProcess/QuartzJobSchedulerTests.fs` binds `IJobSchedulerContract` and `IJobStoreContract` unmodified, and needs no external service — Quartz's in-memory store runs in-process, so the second binding is a standing gate rather than an occasional one. Beyond the packs it pins what a contract pack structurally cannot see: that a `Schedule` really produced a Quartz job and trigger, that `Cancel` really removed it, that a manual fire really reaches the registered handler and leaves a run row behind, and that the retry map preserves the count and the backoff.
+`src/JobSchedulers/ToolUp.JobSchedulers.Tests/QuartzJobSchedulerTests.fs` binds `IJobSchedulerContract` (its hand-off arms included) and `IJobStoreContract` unmodified, and needs no external service — Quartz's in-memory store runs in-process, so the second binding is a standing gate rather than an occasional one. Beyond the packs it pins what a contract pack structurally cannot see: that a `Schedule` really produced a Quartz job and trigger, that `Cancel` really removed it, that a manual fire really reaches the registered handler and leaves a run row behind, and that the retry map preserves the count and the backoff.
 
 Licensed under Apache-2.0.
 

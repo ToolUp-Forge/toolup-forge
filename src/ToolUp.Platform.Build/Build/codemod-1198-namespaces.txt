@@ -38,6 +38,7 @@ case ToolUp.Platform BeatsChampion ToolUp.Platform.Infra
 case ToolUp.Platform BelowVerificationFloor ToolUp.Platform.Compose
 case ToolUp.Platform Binds ToolUp.Platform.Infra
 case ToolUp.Platform Block ToolUp.Platform.Audit
+case ToolUp.Platform Bool ToolUp.Platform.Infra
 case ToolUp.Platform BootSealRejected ToolUp.Platform.Compose
 case ToolUp.Platform BootSealUnsealed ToolUp.Platform.Compose
 case ToolUp.Platform BootSealVerified ToolUp.Platform.Compose
@@ -62,6 +63,7 @@ case ToolUp.Platform CanonicalMethodWithdrawn ToolUp.Platform.Compose
 case ToolUp.Platform CapExceeded ToolUp.Platform.Infra
 case ToolUp.Platform CapabilityGateUndeclared ToolUp.Platform.Compose
 case ToolUp.Platform CapabilityInvoked ToolUp.Platform.Compose
+case ToolUp.Platform Categorical ToolUp.Platform.Infra
 case ToolUp.Platform ChainBreak ToolUp.Platform.Compose
 case ToolUp.Platform ChallengerMetricMissing ToolUp.Platform.Infra
 case ToolUp.Platform ChallengerNotCompared ToolUp.Platform.Infra
@@ -135,6 +137,7 @@ case ToolUp.Platform DataTypeComponent ToolUp.Platform.Compose
 case ToolUp.Platform DatasetUnavailable ToolUp.Platform.Jobs
 case ToolUp.Platform DatasetVersion ToolUp.Platform.Infra
 case ToolUp.Platform Date ToolUp.Platform.Compose
+case ToolUp.Platform Decimal ToolUp.Platform.Infra
 case ToolUp.Platform DecisiveWinner ToolUp.Platform.Infra
 case ToolUp.Platform Declared ToolUp.Platform.Infra
 case ToolUp.Platform DeclaredOffline ToolUp.Platform.Compose
@@ -216,6 +219,7 @@ case ToolUp.Platform Failed ToolUp.Platform.Jobs
 case ToolUp.Platform FilledSlot ToolUp.Platform.Compose
 case ToolUp.Platform Filter ToolUp.Platform.Infra
 case ToolUp.Platform Fitted ToolUp.Platform.Infra
+case ToolUp.Platform Float ToolUp.Platform.Infra
 case ToolUp.Platform FontSrc ToolUp.Platform.Scope
 case ToolUp.Platform Forbidden ToolUp.Platform.Infra
 case ToolUp.Platform ForwardedSecureCookie ToolUp.Platform.Compose
@@ -259,6 +263,7 @@ case ToolUp.Platform Inner ToolUp.Platform.Infra
 case ToolUp.Platform InputSchemaMismatch ToolUp.Platform.Infra
 case ToolUp.Platform InputUnavailable ToolUp.Platform.Infra
 case ToolUp.Platform InsufficientAuthority ToolUp.Platform.Infra
+case ToolUp.Platform Int ToolUp.Platform.Infra
 case ToolUp.Platform Integer ToolUp.Platform.Compose
 case ToolUp.Platform InvalidDeclaration ToolUp.Platform.Compose
 case ToolUp.Platform InvalidEntry ToolUp.Platform.Infra
@@ -333,6 +338,7 @@ case ToolUp.Platform MultiInstanceSafe ToolUp.Platform.Compose
 case ToolUp.Platform MultiInstanceWith ToolUp.Platform.Compose
 case ToolUp.Platform MutationMovesNothing ToolUp.Platform.Compose
 case ToolUp.Platform MutationSubjectMismatch ToolUp.Platform.Compose
+case ToolUp.Platform Named ToolUp.Platform.Infra
 case ToolUp.Platform NarrativeDocument ToolUp.Platform.Infra
 case ToolUp.Platform NarrativeIngestFailed ToolUp.Platform.Infra
 case ToolUp.Platform NarrativeIngestRefused ToolUp.Platform.Infra
@@ -570,9 +576,11 @@ case ToolUp.Platform TenantNotRegistered ToolUp.Platform.Compose
 case ToolUp.Platform Terminal ToolUp.Platform.Infra
 case ToolUp.Platform Terminal ToolUp.Platform.Jobs
 case ToolUp.Platform Text ToolUp.Platform.Compose
+case ToolUp.Platform Text ToolUp.Platform.Infra
 case ToolUp.Platform TiedAtBest ToolUp.Platform.Infra
 case ToolUp.Platform TimeSeriesRange ToolUp.Platform.Infra
 case ToolUp.Platform TimedOut ToolUp.Platform.Jobs
+case ToolUp.Platform Timestamp ToolUp.Platform.Infra
 case ToolUp.Platform TokenMalformed ToolUp.Platform.Jobs
 case ToolUp.Platform TokenNotIssuedHere ToolUp.Platform.Jobs
 case ToolUp.Platform ToolComponent ToolUp.Platform.Compose
@@ -631,6 +639,7 @@ case ToolUp.Platform Watched ToolUp.Platform.Infra
 case ToolUp.Platform WellFormednessDefect ToolUp.Platform.Compose
 case ToolUp.Platform WholeHoldout ToolUp.Platform.Infra
 case ToolUp.Platform Window ToolUp.Platform.Infra
+case ToolUp.Platform WithRole ToolUp.Platform.Infra
 case ToolUp.Platform WithholdCharged ToolUp.Platform.Compose
 case ToolUp.Platform WithholdFree ToolUp.Platform.Compose
 case ToolUp.Platform WithinBudget ToolUp.Platform.Compose
@@ -1016,11 +1025,19 @@ type ToolUp.Platform DatadogReadbackHandlers ToolUp.Platform.Infra
 type ToolUp.Platform DatadogReadbackMetrics ToolUp.Platform.Infra
 type ToolUp.Platform DatasetAssemblyExecutor ToolUp.Platform.Jobs
 type ToolUp.Platform DatasetAssemblySpec ToolUp.Platform.Infra
+type ToolUp.Platform DatasetColumnData ToolUp.Platform.Infra
+type ToolUp.Platform DatasetColumnQuery ToolUp.Platform.Infra
+type ToolUp.Platform DatasetColumnRead ToolUp.Platform.Infra
+type ToolUp.Platform DatasetColumnSelector ToolUp.Platform.Infra
+type ToolUp.Platform DatasetColumnValues ToolUp.Platform.Infra
+type ToolUp.Platform DatasetColumns ToolUp.Platform.Infra
 type ToolUp.Platform DatasetContentRef ToolUp.Platform.Infra
 type ToolUp.Platform DatasetProvenance ToolUp.Platform.Infra
 type ToolUp.Platform DatasetRevintage ToolUp.Platform.Jobs
 type ToolUp.Platform DatasetRevintageJobHandler ToolUp.Platform.Jobs
 type ToolUp.Platform DatasetRevintageJobPayload ToolUp.Platform.Jobs
+type ToolUp.Platform DatasetRowRange ToolUp.Platform.Infra
+type ToolUp.Platform DatasetRows ToolUp.Platform.Infra
 type ToolUp.Platform DatasetStore ToolUp.Platform.Infra
 type ToolUp.Platform DatasetVersionRef ToolUp.Platform.Infra
 type ToolUp.Platform DeadTopic ToolUp.Platform.Compose
@@ -1296,6 +1313,7 @@ type ToolUp.Platform IBudgetLedger ToolUp.Platform.Infra
 type ToolUp.Platform IBuildOrchestrator ToolUp.Platform.Infra
 type ToolUp.Platform ICallerLabelledIngestor ToolUp.Platform.Infra
 type ToolUp.Platform ICitableReferenceKind ToolUp.Platform.Compose
+type ToolUp.Platform IColumnarDatasetCodec ToolUp.Platform.Infra
 type ToolUp.Platform ICompositionCapabilityGate ToolUp.Platform.Compose
 type ToolUp.Platform IComputeBudgetStore ToolUp.Platform.Infra
 type ToolUp.Platform IConditionalDataObjectStore ToolUp.Platform.Infra
@@ -1603,6 +1621,7 @@ type ToolUp.Platform ModelFitWireGate ToolUp.Platform.Jobs
 type ToolUp.Platform ModelFitWorkPayload ToolUp.Platform.Jobs
 type ToolUp.Platform ModelFitWorkSpec ToolUp.Platform.Jobs
 type ToolUp.Platform ModelLine ToolUp.Platform.Infra
+type ToolUp.Platform ModelLineAudit ToolUp.Platform.Infra
 type ToolUp.Platform ModelLineDeps ToolUp.Platform.Infra
 type ToolUp.Platform ModelLineEntry ToolUp.Platform.Infra
 type ToolUp.Platform ModelLinePromotion ToolUp.Platform.Infra
@@ -1621,6 +1640,7 @@ type ToolUp.Platform ModelPromotionPolicyObserver ToolUp.Platform.Jobs
 type ToolUp.Platform ModelPromotionRecord ToolUp.Platform.Infra
 type ToolUp.Platform ModelPromotionRefusal ToolUp.Platform.Infra
 type ToolUp.Platform ModelPromotionSigningInput ToolUp.Platform.Infra
+type ToolUp.Platform ModelProviderRefusedException ToolUp.Platform.Infra
 type ToolUp.Platform ModelRegistration ToolUp.Platform.Infra
 type ToolUp.Platform ModelRegistrationNovelty ToolUp.Platform.Infra
 type ToolUp.Platform ModelRegistrationObserverDeps ToolUp.Platform.Infra

@@ -5,6 +5,7 @@ namespace ToolUp.Facts
 
 open System
 open System.Globalization
+open System.Numerics
 open System.Reflection
 open System.Security.Cryptography
 open System.Text
@@ -30,12 +31,27 @@ open ToolUp.Platform.Infra
 // under `Pipeline.hashAlgorithm`. `Seed` is `NoSeed`: the fit is
 // deterministic, so a seed would split one model into many keys, and any
 // other seed is refused. `ProviderVersion` is the loaded Compute release,
-// read from its assembly, so a Compute pin raise re-keys every fit.
+// read from its assembly, joined to the artifact format, so a Compute pin
+// raise re-keys every fit and so does a new artifact format: an artifact of
+// one format never shares a key with an artifact of another.
+//
+// **The support.** The artifact records, for every dataset column its score
+// reads, what the training vintage held of it: the least and greatest value
+// of a number, the levels of a category, and no bound on a timestamp. A
+// column with no non-missing training value is refused by name. An artifact
+// in the earlier format records none and still loads and scores; it states
+// that it declares no support (`FitSupport.Undeclared`).
 //
 // **Only exactly classified pipelines.** A column whose bytes are not the
 // same on every host (a host function the pipeline does not define, or an
 // input declared host-rounded) is refused by name: a model whose scores the
 // gate cannot reproduce is not one this provider registers.
+//
+// **A refusal is final.** The fit and the score are deterministic, so a
+// refusal of the request, of the vintage's content or by the kernel is the
+// same refusal on every retry: it reaches the job layer as the provider's
+// refusal and fails the job once. Only an unreadable vintage or artifact is
+// reported as a failure a retry may clear.
 //
 // **An unchanged refit is not refitted.** The artifact is stored under its
 // composite key; a fit whose key is already stored returns the stored
@@ -63,6 +79,9 @@ type ComputeFitRefusal =
     | ValueOutOfRange of column: string
     /// The dataset vintage could not be read.
     | DatasetUnavailable of reason: string
+    /// An input the score reads has no non-missing value in the training
+    /// vintage, so the fit could not declare its support.
+    | NoTrainingValues of input: string
     /// The kernel refused the pipeline.
     | EvaluationFailed of reason: string
     /// The design is rank deficient: these terms are aliased.
@@ -91,16 +110,205 @@ module ComputeFitRefusal =
         | ComputeFitRefusal.ValueOutOfRange column ->
             sprintf "a value of column '%s' is out of the kernel's range" column
         | ComputeFitRefusal.DatasetUnavailable reason -> sprintf "the dataset vintage is unavailable: %s" reason
+        | ComputeFitRefusal.NoTrainingValues input ->
+            sprintf
+                "input '%s' has no non-missing value in the training vintage, so the fit could not declare its support"
+                input
         | ComputeFitRefusal.EvaluationFailed reason -> sprintf "the Compute kernel refused the pipeline: %s" reason
         | ComputeFitRefusal.RankDeficient terms ->
             sprintf "the design is rank deficient; aliased terms: %s" (String.concat ", " terms)
         | ComputeFitRefusal.NotConverged -> "the fit did not converge"
         | ComputeFitRefusal.ArtifactUnavailable reason -> sprintf "the fitted artifact is unavailable: %s" reason
 
-/// The refusal, raised where a seam's signature has no `Result` (`IModelFitProvider.Fit`):
-/// the fit envelope reports it as the provider's failure, naming it.
+    /// `true` when the same request may succeed later: the dataset vintage or
+    /// the stored artifact could not be read. Every other refusal is a
+    /// property of the request, the vintage's content or the kernel, which a
+    /// retry does not move.
+    let isRetriable (refusal: ComputeFitRefusal) : bool =
+        match refusal with
+        | ComputeFitRefusal.DatasetUnavailable _
+        | ComputeFitRefusal.ArtifactUnavailable _ -> true
+        | ComputeFitRefusal.SeedNotNone _
+        | ComputeFitRefusal.SpecUnreadable _
+        | ComputeFitRefusal.SpecHashMismatch _
+        | ComputeFitRefusal.NotAFit _
+        | ComputeFitRefusal.NotExact _
+        | ComputeFitRefusal.ColumnUnsupported _
+        | ComputeFitRefusal.ValueOutOfRange _
+        | ComputeFitRefusal.NoTrainingValues _
+        | ComputeFitRefusal.EvaluationFailed _
+        | ComputeFitRefusal.RankDeficient _
+        | ComputeFitRefusal.NotConverged -> false
+
+/// The refusal, raised where a seam's signature has no `Result` (`IModelFitProvider.Fit`).
+/// One a retry may clear is raised as is, and the fit envelope reports it as the
+/// provider's failure; any other is raised as the cause of a
+/// `ModelProviderRefusedException`, which the envelope reports as the provider's
+/// refusal, failing the job once.
 exception ComputeFitRefused of ComputeFitRefusal with
     override this.Message = ComputeFitRefusal.describe this.Data0
+
+/// What a fit's training vintage held of one input its score reads, stated
+/// exactly as the vintage held it, never rounded.
+[<RequireQualifiedAccess>]
+type FitInputRange =
+    /// A number (an int, float or decimal column): its least and its
+    /// greatest non-missing training value.
+    | Numeric of minimum: DatasetValue * maximum: DatasetValue
+    /// A category (a categorical, text or boolean column): every level the
+    /// training rows held, in ordinal order.
+    | Levels of levels: string list
+    /// A timestamp: a forecast reaches past the training periods by its
+    /// nature, so the support states no bound on it.
+    | Unbounded
+
+/// One input's support: the input, by its column name, and its range.
+type FitInputSupport = { Input: string; Range: FitInputRange }
+
+/// The support an artifact declares: the range of every input its score
+/// reads, over the training vintage its composite key names.
+[<RequireQualifiedAccess>]
+type FitSupport =
+    /// Every input the score reads, in the order the pipeline reads them.
+    | Declared of inputs: FitInputSupport list
+    /// An artifact in an earlier format, named: it records nothing of the
+    /// inputs it was trained on, so it declares no support. A refit records one.
+    | Undeclared of format: string
+
+/// The first value a scored frame holds outside a declared support: input
+/// by input in the support's order, then row by row.
+[<RequireQualifiedAccess>]
+type FitSupportBreach =
+    /// The value is below the least the training vintage held.
+    | BelowMinimum of input: string * value: string * minimum: string
+    /// The value is above the greatest the training vintage held.
+    | AboveMaximum of input: string * value: string * maximum: string
+    /// The level is one the training vintage never held.
+    | UnseenLevel of input: string * level: string
+    /// The value is not of the kind the training values were (a number where
+    /// levels were trained, or the reverse).
+    | Incomparable of input: string * value: string
+
+[<RequireQualifiedAccess>]
+[<CompilationRepresentation(CompilationRepresentationFlags.ModuleSuffix)>]
+module FitSupport =
+
+    let private exactOf (value: DatasetValue) : (BigInteger * int) option =
+        match value with
+        | DatasetValue.Int i -> Some(BigInteger i, 0)
+        | DatasetValue.Decimal digits ->
+            let body = digits.TrimStart('-', '+')
+            let point = body.IndexOf '.'
+
+            let whole, fraction =
+                if point < 0 then
+                    body, ""
+                else
+                    body.Substring(0, point), body.Substring(point + 1)
+
+            match BigInteger.TryParse("0" + whole + fraction, NumberStyles.None, CultureInfo.InvariantCulture) with
+            | true, magnitude -> Some((if digits.StartsWith "-" then -magnitude else magnitude), fraction.Length)
+            | _ -> None
+        | _ -> None
+
+    let private floatOf (value: DatasetValue) : float option =
+        match value with
+        | DatasetValue.Float f -> Some f
+        | DatasetValue.Int i -> Some(float i)
+        | DatasetValue.Decimal digits ->
+            match Double.TryParse(digits, NumberStyles.Float, CultureInfo.InvariantCulture) with
+            | true, f -> Some f
+            | _ -> None
+        | _ -> None
+
+    /// The order of two numbers, `None` when either is not one. Exact over
+    /// ints and decimals; where either side is a float, both are compared as
+    /// the floats the kernel computes with.
+    let internal compareNumbers (a: DatasetValue) (b: DatasetValue) : int option =
+        match a, b with
+        | DatasetValue.Float _, _
+        | _, DatasetValue.Float _ -> Option.map2 compare (floatOf a) (floatOf b)
+        | _ ->
+            match exactOf a, exactOf b with
+            | Some(x, s), Some(y, t) -> Some(compare (x * BigInteger.Pow(10I, t)) (y * BigInteger.Pow(10I, s)))
+            | _ -> None
+
+    /// A category's level, `None` for a value that is not one.
+    let internal levelOf (value: DatasetValue) : string option =
+        match value with
+        | DatasetValue.Categorical s
+        | DatasetValue.Text s -> Some s
+        | DatasetValue.Bool b -> Some(if b then "true" else "false")
+        | _ -> None
+
+    /// A value as its exact text: a float in its round-trip form, a decimal
+    /// as its digits.
+    let internal text (value: DatasetValue) : string =
+        match value with
+        | DatasetValue.Float f -> f.ToString("R", CultureInfo.InvariantCulture)
+        | DatasetValue.Int i -> string i
+        | DatasetValue.Decimal digits -> digits
+        | DatasetValue.Bool b -> if b then "true" else "false"
+        | DatasetValue.Text s
+        | DatasetValue.Categorical s -> s
+        | DatasetValue.Timestamp t -> t.UtcDateTime.ToString("o", CultureInfo.InvariantCulture)
+        | DatasetValue.Null -> "null"
+
+    /// One input's support as a certificate states it:
+    /// `spend=[7,14]`, `region={north,south}` or `period_from=unbounded`.
+    let statement (support: FitInputSupport) : string =
+        match support.Range with
+        | FitInputRange.Numeric(minimum, maximum) -> sprintf "%s=[%s,%s]" support.Input (text minimum) (text maximum)
+        | FitInputRange.Levels levels -> sprintf "%s={%s}" support.Input (String.concat "," levels)
+        | FitInputRange.Unbounded -> sprintf "%s=unbounded" support.Input
+
+    /// The first value of `rows` outside `inputs`, input by input, then row
+    /// by row; `None` when every value lies inside. A missing value, and an
+    /// input the frame does not carry, are the scorer's to answer, not the
+    /// support's.
+    let breach
+        (inputs: FitInputSupport list)
+        (schema: DatasetSchema)
+        (rows: DatasetRow list)
+        : FitSupportBreach option =
+        inputs
+        |> List.tryPick (fun support ->
+            schema.Columns
+            |> List.tryFindIndex (fun c -> c.Name = support.Input)
+            |> Option.bind (fun at ->
+                rows
+                |> List.map (fun row -> List.item at row.Cells)
+                |> List.filter ((<>) DatasetValue.Null)
+                |> List.tryPick (fun value ->
+                    let name = support.Input
+
+                    match support.Range with
+                    | FitInputRange.Unbounded -> None
+                    | FitInputRange.Levels levels ->
+                        match levelOf value with
+                        | Some level when List.contains level levels -> None
+                        | Some level -> Some(FitSupportBreach.UnseenLevel(name, level))
+                        | None -> Some(FitSupportBreach.Incomparable(name, text value))
+                    | FitInputRange.Numeric(minimum, maximum) ->
+                        match compareNumbers value minimum, compareNumbers value maximum with
+                        | Some below, _ when below < 0 ->
+                            Some(FitSupportBreach.BelowMinimum(name, text value, text minimum))
+                        | _, Some above when above > 0 ->
+                            Some(FitSupportBreach.AboveMaximum(name, text value, text maximum))
+                        | Some _, Some _ -> None
+                        | _ -> Some(FitSupportBreach.Incomparable(name, text value)))))
+
+    /// One line naming the breach.
+    let describe (breach: FitSupportBreach) : string =
+        match breach with
+        | FitSupportBreach.BelowMinimum(input, value, minimum) ->
+            sprintf "input '%s' is %s, below the minimum %s its training vintage held" input value minimum
+        | FitSupportBreach.AboveMaximum(input, value, maximum) ->
+            sprintf "input '%s' is %s, above the maximum %s its training vintage held" input value maximum
+        | FitSupportBreach.UnseenLevel(input, level) ->
+            sprintf "input '%s' is '%s', a level its training vintage never held" input level
+        | FitSupportBreach.Incomparable(input, value) ->
+            sprintf "input '%s' is %s, which is not of the kind its training values were" input value
 
 [<RequireQualifiedAccess>]
 [<CompilationRepresentation(CompilationRepresentationFlags.ModuleSuffix)>]
@@ -119,9 +327,15 @@ module ComputeFitModelProvider =
     [<Literal>]
     let PredictedColumn = "predicted"
 
-    /// The format the stored artifact declares.
+    /// The format the stored artifact declares: the pipeline, the
+    /// coefficients, the summary and the support.
     [<Literal>]
-    let ArtifactFormat = "fuaran.compute.fit/v1"
+    let ArtifactFormat = "fuaran.compute.fit/v2"
+
+    /// The earlier format, which records no support. Its artifacts still
+    /// load and score; they declare no support.
+    [<Literal>]
+    let EarlierArtifactFormat = "fuaran.compute.fit/v1"
 
     /// The data type the artifact is stored under.
     [<Literal>]
@@ -133,17 +347,21 @@ module ComputeFitModelProvider =
     /// The metrics an evaluation reports.
     let DeclaredMetrics = [ "mae"; "mse"; "rmse"; "n" ]
 
-    /// The loaded Compute release: the provider version every key carries.
+    /// The provider version every key carries: the loaded Compute release
+    /// and the artifact format, `<release>+<format>`.
     let ProviderVersion: string =
         let attribute =
             typeof<FitSpec>.Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()
 
-        match attribute with
-        | null -> typeof<FitSpec>.Assembly.GetName().Version.ToString(3)
-        | a ->
-            match a.InformationalVersion.IndexOf '+' with
-            | -1 -> a.InformationalVersion
-            | at -> a.InformationalVersion.Substring(0, at)
+        let release =
+            match attribute with
+            | null -> typeof<FitSpec>.Assembly.GetName().Version.ToString(3)
+            | a ->
+                match a.InformationalVersion.IndexOf '+' with
+                | -1 -> a.InformationalVersion
+                | at -> a.InformationalVersion.Substring(0, at)
+
+        release + "+" + ArtifactFormat
 
     let private sequence (results: Result<'a, 'e> list) : Result<'a list, 'e> =
         let folded =
@@ -325,11 +543,209 @@ module ComputeFitModelProvider =
         |> Option.map Column.toCells
         |> Option.defaultValue []
 
+    // ---- the support ----
+
+    /// The prediction of `fit` from the coefficient table `model`.
+    let private predictStep (fit: FitSpec) (model: Table) : Transform =
+        Predict {
+            Fit = fit
+            Model = PredictModel.Coefficients(Embedded model)
+            Scale = PredictScale.Response
+            Interval = None
+        }
+
+    /// The columns of `schema` the score of `prefix` and `fit` reads, in the
+    /// order the steps read them: a column a step reads before any earlier
+    /// step made a column of that name.
+    let private scoredInputs (schema: Schema) (prefix: Transform list) (fit: FitSpec) : string list =
+        let given = schema |> List.map _.Name |> set
+        let steps = prefix @ [ predictStep fit { Schema = []; Columns = [] } ]
+
+        let expanded =
+            match FnDef.expand steps with
+            | Ok expanded -> expanded
+            | Error _ -> steps
+
+        let _, _, read =
+            expanded
+            |> List.fold
+                (fun (knowledge, made: Set<string>, read: string list) step ->
+                    let fresh =
+                        SchemaWalk.readsOf step
+                        |> List.filter (fun name ->
+                            given.Contains name && not (made.Contains name) && not (List.contains name read))
+
+                    let before = SchemaWalk.names knowledge |> set
+                    let after = SchemaWalk.ofTransform SchemaWalk.noSources knowledge step
+
+                    let named =
+                        match step with
+                        | Derive(name, _) -> [ name ]
+                        | Window spec -> [ spec.As ]
+                        | _ -> []
+
+                    let made' =
+                        SchemaWalk.names after
+                        |> List.filter (before.Contains >> not)
+                        |> List.append named
+                        |> set
+                        |> Set.union made
+
+                    after, made', read @ fresh)
+                (SchemaWalk.ofSchema schema, Set.empty, [])
+
+        read
+
+    /// What the training rows held of every input the score reads; an input
+    /// with no non-missing value is refused by name.
+    let private supportOf
+        (schema: DatasetSchema)
+        (rows: DatasetRow list)
+        (table: Table)
+        (prefix: Transform list)
+        (fit: FitSpec)
+        : Result<FitInputSupport list, ComputeFitRefusal> =
+        scoredInputs table.Schema prefix fit
+        |> List.map (fun input ->
+            let at = schema.Columns |> List.findIndex (fun c -> c.Name = input)
+
+            let values =
+                rows
+                |> List.map (fun row -> List.item at row.Cells)
+                |> List.filter ((<>) DatasetValue.Null)
+
+            let extreme keep =
+                values
+                |> List.reduce (fun a b ->
+                    match FitSupport.compareNumbers b a with
+                    | Some c when keep c -> b
+                    | _ -> a)
+
+            match values, (List.item at schema.Columns).DType with
+            | [], _ -> Error(ComputeFitRefusal.NoTrainingValues input)
+            | _, DatasetDType.Int
+            | _, DatasetDType.Float
+            | _, DatasetDType.Decimal ->
+                Ok {
+                    Input = input
+                    Range = FitInputRange.Numeric(extreme (fun c -> c < 0), extreme (fun c -> c > 0))
+                }
+            | _, DatasetDType.Categorical
+            | _, DatasetDType.Text
+            | _, DatasetDType.Bool ->
+                Ok {
+                    Input = input
+                    Range =
+                        FitInputRange.Levels(
+                            values
+                            |> List.choose FitSupport.levelOf
+                            |> List.distinct
+                            |> List.sortWith (fun a b -> String.CompareOrdinal(a, b))
+                        )
+                }
+            | _, DatasetDType.Timestamp ->
+                Ok {
+                    Input = input
+                    Range = FitInputRange.Unbounded
+                })
+        |> sequence
+
+    let private supportJson (inputs: FitInputSupport list) : JVal =
+        inputs
+        |> List.map (fun support ->
+            let input = "input", JStr support.Input
+
+            match support.Range with
+            | FitInputRange.Numeric(minimum, maximum) ->
+                let dtype =
+                    DatasetValue.dtypeOf minimum
+                    |> Option.map DatasetDType.name
+                    |> Option.defaultValue ""
+
+                JObj [
+                    input
+                    "kind", JStr "numeric"
+                    "dtype", JStr dtype
+                    "minimum", JStr(FitSupport.text minimum)
+                    "maximum", JStr(FitSupport.text maximum)
+                ]
+            | FitInputRange.Levels levels ->
+                JObj [ input; "kind", JStr "levels"; "levels", JArr(levels |> List.map JStr) ]
+            | FitInputRange.Unbounded -> JObj [ input; "kind", JStr "unbounded" ])
+        |> JArr
+
+    let private supportFrom (value: JVal) : FitInputSupport list option =
+        let field (members: (string * JVal) list) name =
+            List.tryFind (fst >> (=) name) members |> Option.map snd
+
+        let text members name =
+            match field members name with
+            | Some(JStr s) -> Some s
+            | _ -> None
+
+        let number (dtype: string) (s: string) =
+            match DatasetDType.parse dtype with
+            | Some DatasetDType.Float ->
+                match Double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture) with
+                | true, f -> Some(DatasetValue.Float f)
+                | _ -> None
+            | Some DatasetDType.Int ->
+                match Int64.TryParse(s, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture) with
+                | true, i -> Some(DatasetValue.Int i)
+                | _ -> None
+            | Some DatasetDType.Decimal -> DatasetDecimal.tryParse s |> Option.map DatasetValue.Decimal
+            | _ -> None
+
+        let one (value: JVal) =
+            match value with
+            | JObj members ->
+                let range =
+                    match text members "kind" with
+                    | Some "numeric" ->
+                        match text members "dtype", text members "minimum", text members "maximum" with
+                        | Some dtype, Some minimum, Some maximum ->
+                            Option.map2
+                                (fun a b -> FitInputRange.Numeric(a, b))
+                                (number dtype minimum)
+                                (number dtype maximum)
+                        | _ -> None
+                    | Some "levels" ->
+                        match field members "levels" with
+                        | Some(JArr levels) ->
+                            let read =
+                                levels
+                                |> List.choose (function
+                                    | JStr s -> Some s
+                                    | _ -> None)
+
+                            if read.Length = levels.Length then
+                                Some(FitInputRange.Levels read)
+                            else
+                                None
+                        | _ -> None
+                    | Some "unbounded" -> Some FitInputRange.Unbounded
+                    | _ -> None
+
+                Option.map2 (fun input range -> { Input = input; Range = range }) (text members "input") range
+            | _ -> None
+
+        match value with
+        | JArr inputs ->
+            let read = inputs |> List.choose one
+
+            if read.Length = inputs.Length then Some read else None
+        | _ -> None
+
     // ---- the artifact ----
 
-    /// The artifact's bytes: the pipeline, the coefficients and the summary,
-    /// in the canonical cross-host encoding.
-    let private artifactBytes (pipelineText: string) (coefficients: Table) (summary: Table) =
+    /// The artifact's bytes: the pipeline, the coefficients, the summary and
+    /// the support, in the canonical cross-host encoding.
+    let private artifactBytes
+        (pipelineText: string)
+        (coefficients: Table)
+        (summary: Table)
+        (support: FitInputSupport list)
+        =
         let encoded (table: Table) =
             ColumnCodec.tryEncode (Embedded table)
             |> Result.map (fun _ -> ColumnCodec.encodeJson (Embedded table))
@@ -342,6 +758,7 @@ module ComputeFitModelProvider =
                 "pipeline", JStr pipelineText
                 "coefficients", c
                 "summary", s
+                "support", supportJson support
             ]
             |> Canonical.tryWrite Rendering.CrossHost
             |> Result.map Encoding.UTF8.GetBytes
@@ -352,7 +769,8 @@ module ComputeFitModelProvider =
     let private sha256Hex (bytes: byte[]) =
         SHA256.HashData bytes |> Convert.ToHexStringLower
 
-    /// The stored artifact read back: its pipeline, coefficients and summary.
+    /// The stored artifact read back, in either format: its pipeline,
+    /// coefficients, summary and support.
     let private readArtifact (bytes: byte[]) =
         let unavailable reason =
             Error(ComputeFitRefusal.ArtifactUnavailable reason)
@@ -369,11 +787,18 @@ module ComputeFitModelProvider =
         match Json.parse (Encoding.UTF8.GetString bytes) with
         | Error e -> unavailable e
         | Ok(JObj members) ->
+            let tables pipeline support =
+                table members "coefficients"
+                |> Result.bind (fun c -> table members "summary" |> Result.map (fun s -> pipeline, c, s, support))
+
             match List.tryFind (fst >> (=) "format") members, List.tryFind (fst >> (=) "pipeline") members with
             | Some(_, JStr ArtifactFormat), Some(_, JStr pipeline) ->
-                table members "coefficients"
-                |> Result.bind (fun c -> table members "summary" |> Result.map (fun s -> pipeline, c, s))
-            | _ -> unavailable (sprintf "it is not a %s artifact" ArtifactFormat)
+                match List.tryFind (fst >> (=) "support") members |> Option.bind (snd >> supportFrom) with
+                | Some inputs -> tables pipeline (FitSupport.Declared inputs)
+                | None -> unavailable "its support is unreadable"
+            | Some(_, JStr EarlierArtifactFormat), Some(_, JStr pipeline) ->
+                tables pipeline (FitSupport.Undeclared EarlierArtifactFormat)
+            | _ -> unavailable (sprintf "it is not a %s or %s artifact" ArtifactFormat EarlierArtifactFormat)
         | Ok _ -> unavailable "it is not an object"
 
     let private number (cell: Cell) : float option =
@@ -470,7 +895,7 @@ module ComputeFitModelProvider =
                     | Ok(_, bytes) ->
                         return
                             readArtifact bytes
-                            |> Result.map (fun (_, _, summary) -> outcomeOf key objectId bytes summary)
+                            |> Result.map (fun (_, _, summary, _) -> outcomeOf key objectId bytes summary)
                     | Error _ ->
                         let vintage = request.DatasetVersion
 
@@ -482,9 +907,14 @@ module ComputeFitModelProvider =
                                 |> Result.bind (fun table ->
                                     match inexact table.Schema prefix fit with
                                     | Some column -> Error(ComputeFitRefusal.NotExact column)
-                                    | None -> fitTables prefix fit table)
-                                |> Result.bind (fun (coefficients, summary) ->
-                                    artifactBytes request.SpecRef.Payload coefficients summary
+                                    | None ->
+                                        supportOf schema rows table prefix fit
+                                        |> Result.bind (fun support ->
+                                            fitTables prefix fit table
+                                            |> Result.map (fun (coefficients, summary) ->
+                                                coefficients, summary, support)))
+                                |> Result.bind (fun (coefficients, summary, support) ->
+                                    artifactBytes request.SpecRef.Payload coefficients summary support
                                     |> Result.map (fun bytes -> bytes, summary))
 
                             match fitted with
@@ -567,7 +997,32 @@ module ComputeFitModelProvider =
                     })
             })
 
-    /// Score `rows` with the stored coefficients of the artifact `context` names.
+    /// The stored bytes of `artifact`, checked against its content hash.
+    let private contentOf (artifacts: IDataObjectStore) (scopeId: string) (artifact: ArtifactRef) = async {
+        match! artifacts.GetContent(scopeId, artifact.ContentHash) with
+        | Error e -> return Error(ComputeFitRefusal.ArtifactUnavailable(sprintf "%A" e))
+        | Ok bytes when sha256Hex bytes <> artifact.ContentHash ->
+            return Error(ComputeFitRefusal.ArtifactUnavailable "its bytes do not hash to the artifact's content hash")
+        | Ok bytes -> return Ok bytes
+    }
+
+    /// The support the stored `artifact` declares, or that it declares none.
+    let support
+        (artifacts: IDataObjectStore)
+        (scopeId: string)
+        (artifact: ArtifactRef)
+        : Async<Result<FitSupport, ComputeFitRefusal>> =
+        async {
+            let! bytes = contentOf artifacts scopeId artifact
+
+            return
+                bytes
+                |> Result.bind readArtifact
+                |> Result.map (fun (_, _, _, declared) -> declared)
+        }
+
+    /// Score `rows` with the stored coefficients of the artifact `context`
+    /// names, in either format; the scorer reads no support.
     let predictWith
         (artifacts: IDataObjectStore)
         (context: ScoreContext)
@@ -575,15 +1030,12 @@ module ComputeFitModelProvider =
         (rows: DatasetRow list)
         : Async<Result<ScorePrediction, ComputeFitRefusal>> =
         async {
-            match! artifacts.GetContent(context.ScopeId, context.Artifact.ContentHash) with
-            | Error e -> return Error(ComputeFitRefusal.ArtifactUnavailable(sprintf "%A" e))
-            | Ok bytes when sha256Hex bytes <> context.Artifact.ContentHash ->
-                return
-                    Error(ComputeFitRefusal.ArtifactUnavailable "its bytes do not hash to the artifact's content hash")
+            match! contentOf artifacts context.ScopeId context.Artifact with
+            | Error e -> return Error e
             | Ok bytes ->
                 return
                     readArtifact bytes
-                    |> Result.bind (fun (pipelineText, coefficients, _) ->
+                    |> Result.bind (fun (pipelineText, coefficients, _, _) ->
                         readSpec context.CompositeKey.SpecHash pipelineText
                         |> Result.map (fun (_, prefix, fit) -> prefix, fit, coefficients))
                     |> Result.bind (fun (prefix, fit, coefficients) ->
@@ -591,16 +1043,7 @@ module ComputeFitModelProvider =
                         |> Result.bind (fun table ->
                             match inexact table.Schema prefix fit with
                             | Some column -> Error(ComputeFitRefusal.NotExact column)
-                            | None ->
-                                let predict =
-                                    Predict {
-                                        Fit = fit
-                                        Model = PredictModel.Coefficients(Embedded coefficients)
-                                        Scale = PredictScale.Response
-                                        Interval = None
-                                    }
-
-                                eval (prefix @ [ predict ]) table))
+                            | None -> eval (prefix @ [ predictStep fit coefficients ]) table))
                     |> Result.bind (scored schema)
         }
 
@@ -695,7 +1138,10 @@ type ComputeFitModelProvider(datasets: IDatasetStore, artifacts: IDataObjectStor
         member _.Fit(request) = async {
             match! ComputeFitModelProvider.fitWith datasets artifacts request with
             | Ok outcome -> return outcome
-            | Error refusal -> return raise (ComputeFitRefused refusal)
+            | Error refusal when ComputeFitRefusal.isRetriable refusal -> return raise (ComputeFitRefused refusal)
+            | Error refusal ->
+                return
+                    raise (ModelProviderRefusedException(ComputeFitRefusal.describe refusal, ComputeFitRefused refusal))
         }
 
     interface IModelScoreProvider with
@@ -707,9 +1153,12 @@ type ComputeFitModelProvider(datasets: IDatasetStore, artifacts: IDataObjectStor
             match! ComputeFitModelProvider.predictWith artifacts context schema rows with
             | Ok prediction -> return Ok prediction
             | Error(ComputeFitRefusal.EvaluationFailed reason) -> return Error(ScoreError.InputSchemaMismatch reason)
-            | Error refusal ->
+            | Error refusal when ComputeFitRefusal.isRetriable refusal ->
                 return
                     Error(ScoreError.ProviderFailed(ComputeFitModelProvider.Kind, ComputeFitRefusal.describe refusal))
+            | Error refusal ->
+                return
+                    Error(ScoreError.ProviderRefused(ComputeFitModelProvider.Kind, ComputeFitRefusal.describe refusal))
         }
 
     interface IModelEvaluationMetrics with
