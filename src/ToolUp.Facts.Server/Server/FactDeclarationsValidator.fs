@@ -185,6 +185,115 @@ type FactDeclarationsValidator
             return ConfigValidation.ValidationResult.Ok
         }
 
+// ─── A subject level named like another column of its table ──────────
+//
+// Each subject level a fact table sits under is a column of its slice and
+// of its dataset model, named by the level (`FactBrowseSlice.tableLevels`).
+// A level whose name another column of the table already takes would read
+// as that column, so the declaration is refused at startup, naming the
+// table, the level and what it collides with. It is never renamed: a key a
+// relation or a view names must mean one thing.
+
+/// A declared fact table one of whose subject levels would name a column its
+/// slice already gives another column.
+type FactTableLevelCollision = {
+    /// The declaring module; `FactDeclarationsAudit.Unattributed` when the
+    /// registry does not record it.
+    ModuleName: string
+    /// The table's id.
+    Table: string
+    /// The level and what its column collides with.
+    Collision: FactSliceLevelCollision
+}
+
+[<RequireQualifiedAccess>]
+module FactTableLevelColumns =
+
+    /// Stable `IConfigValidator.Name` of the check.
+    [<Literal>]
+    let ValidatorName = "fact-table-level-columns"
+
+    /// The rule a collision is refused under.
+    [<Literal>]
+    let CollisionRule = "fact-table-level-column-collision"
+
+    /// The subject levels `table`'s slice and model carry as columns, read off
+    /// its hierarchy among `subjects`; none when its hierarchy is not among
+    /// them or its level is not one of the hierarchy's.
+    let levelsOf (subjects: SubjectDefinition list) (table: FactTableDefinition) : string list =
+        subjects
+        |> List.tryFind (fun s -> s.Id = table.Hierarchy)
+        |> Option.map (fun s -> FactBrowseSlice.tableLevels s.Levels table.Level)
+        |> Option.defaultValue []
+
+    /// Every collision among `tables`, in table then level order.
+    let collisions
+        (subjects: SubjectDefinition list)
+        (tables: FactTableRegistration list)
+        : FactTableLevelCollision list =
+        [
+            for r in tables do
+                for collision in
+                    FactBrowseSlice.levelCollisions
+                        (levelsOf subjects r.Definition)
+                        (FactTableDefinition.metrics r.Definition) do
+                    {
+                        ModuleName = r.Module
+                        Table = r.Definition.Id
+                        Collision = collision
+                    }
+        ]
+
+    /// One sentence naming the collision and its remedy.
+    let describe (c: FactTableLevelCollision) : string =
+        sprintf
+            "module '%s', fact table '%s': %s. A level's column is named by the level and never renamed; rename the level or the metric."
+            c.ModuleName
+            c.Table
+            (FactBrowseSlice.describeCollision c.Collision)
+
+    /// The startup verdict: `Ok` with no collision, else an `Error` naming each.
+    let validationResult (found: FactTableLevelCollision list) : ConfigValidation.ValidationResult =
+        match found with
+        | [] -> ConfigValidation.ValidationResult.Ok
+        | found ->
+            found
+            |> List.map (fun c -> sprintf "[%s] %s" CollisionRule (describe c))
+            |> String.concat "\n"
+            |> ConfigValidation.ValidationResult.Error
+
+/// Preflight validator refusing a start whose fact tables carry a subject
+/// level named like another of the table's columns (`FactTableLevelColumns`).
+/// Structural: an in-memory join over the composed registries, so it runs
+/// under `SkipPreflight` too.
+type FactTableLevelColumnsValidator(metrics: unit -> IMetricRegistry option, tables: unit -> IFactTableRegistry option)
+    =
+
+    interface ConfigValidation.IStructuralClassValidator
+
+    interface ConfigValidation.IConfigValidator with
+        member _.Name = FactTableLevelColumns.ValidatorName
+        member _.Timeout = ConfigValidation.IConfigValidator.defaultTimeout
+
+        member _.Validate() = async {
+            match metrics (), tables () with
+            | Some metrics, Some tables ->
+                let registrations = [
+                    for t in tables.Tables do
+                        {
+                            FactTableRegistration.Module =
+                                tables.DeclaringModule t.Id
+                                |> Option.defaultValue FactDeclarationsAudit.Unattributed
+                            Definition = t
+                        }
+                ]
+
+                return
+                    FactTableLevelColumns.collisions metrics.Subjects registrations
+                    |> FactTableLevelColumns.validationResult
+            | _ -> return ConfigValidation.ValidationResult.Ok
+        }
+
 module internal FactDeclarationsValidatorRegistration =
 
     // The last instance registered for `'T`, as a built provider would
@@ -199,22 +308,34 @@ module internal FactDeclarationsValidatorRegistration =
             | :? 'T as instance -> Some instance
             | _ -> None)
 
-    /// Add the audit to `services` once.
-    let register (services: IServiceCollection) : IServiceCollection =
-        let present =
-            services
-            |> Seq.exists (fun d -> not d.IsKeyedService && (d.ImplementationInstance :? FactDeclarationsValidator))
+    let private present<'V> (services: IServiceCollection) : bool =
+        services
+        |> Seq.exists (fun d -> not d.IsKeyedService && (d.ImplementationInstance :? 'V))
 
-        if present then
+    /// Add the audit and the level-column check to `services`, each once.
+    let register (services: IServiceCollection) : IServiceCollection =
+        let services =
+            if present<FactDeclarationsValidator> services then
+                services
+            else
+                services.AddSingleton<ConfigValidation.IConfigValidator>(
+                    FactDeclarationsValidator(
+                        (fun () -> lastInstance<IMetricRegistry> services),
+                        (fun () -> lastInstance<IFactTableRegistry> services),
+                        (fun message ->
+                            lastInstance<ILogger> services
+                            |> Option.iter (fun logger -> logger.Info message))
+                    )
+                    :> ConfigValidation.IConfigValidator
+                )
+
+        if present<FactTableLevelColumnsValidator> services then
             services
         else
             services.AddSingleton<ConfigValidation.IConfigValidator>(
-                FactDeclarationsValidator(
+                FactTableLevelColumnsValidator(
                     (fun () -> lastInstance<IMetricRegistry> services),
-                    (fun () -> lastInstance<IFactTableRegistry> services),
-                    (fun message ->
-                        lastInstance<ILogger> services
-                        |> Option.iter (fun logger -> logger.Info message))
+                    (fun () -> lastInstance<IFactTableRegistry> services)
                 )
                 :> ConfigValidation.IConfigValidator
             )

@@ -11,7 +11,7 @@ open Fuaran.DB
 open ToolUp.Platform
 open ToolUp.Platform.VectorKnowledgeTypes
 
-// ─── describe_dataset_model (Phase 1348) ─────────────────────────────
+// ─── describe_dataset_model ──────────────────────────────────────────
 //
 // The assistant reads the dataset models through `Fuaran.DB`'s AI-tools
 // surface (`AiTools.readTools`: the outline, the tables and the relations),
@@ -19,7 +19,8 @@ open ToolUp.Platform.VectorKnowledgeTypes
 // and never the model itself, so a table the gate would withhold entirely is
 // not named. Beside them forge serves what the read tools do not carry: each
 // table's own description (its `FactTableDescription`, never restated in
-// the model) and the measures with the metrics they publish. The model's op
+// the model), the subject levels it carries as key columns, and the measures
+// with the metrics they publish. The model's op
 // catalogue and write policy are not offered: the assistant reads a module's
 // model and never amends it, and a pipeline it writes is refused by the
 // relation check with `Fuaran.DB`'s own guidance when it leaves the model.
@@ -39,7 +40,7 @@ module DatasetModelTools =
     let definition: AIToolDefinition = {
         Name = Name
         Description =
-            "Describe THE DATASET MODELS over this deployment's fact tables: which tables a module models, their columns (name, type and what each holds), the relations a pipeline may join them along, and the measures with the metrics they publish. Call it before you write a pipeline that joins two tables: a join is admitted only along a relation listed here. Pass `part` (outline, tables, relations or measures) to read one part, and `table` to read only the model holding that table. It reports declarations only, never a value, and lists only what you may be shown."
+            "Describe THE DATASET MODELS over this deployment's fact tables: which tables a module models, their columns (name, type and what each holds), the subject levels each table carries as key columns (one column per level, named by it, holding that level's member id), the relations a pipeline may join them along, and the measures with the metrics they publish. Two tables that share a level may be related on that column, and a view may filter or group by it without reading subject_path. Call it before you write a pipeline that joins two tables: a join is admitted only along a relation listed here. Pass `part` (outline, tables, relations or measures) to read one part, and `table` to read only the model holding that table. It reports declarations only, never a value, and lists only what you may be shown."
         Parameters = [
             {
                 Name = "part"
@@ -72,6 +73,8 @@ module DatasetModelTools =
         |> Option.map (fun t -> t.Run state)
         |> Option.defaultValue (JArr [])
 
+    /// Each table row of the read tool's answer with the table's own
+    /// description and the subject levels it carries as columns.
     let private withDescriptions (registry: DatasetModelRegistry) (tables: JVal) : JVal =
         match tables with
         | JArr rows ->
@@ -86,9 +89,17 @@ module DatasetModelTools =
                             | "name", JStr n -> Some n
                             | _ -> None)
 
-                    match name |> Option.bind registry.TryDescription with
-                    | Some d -> JObj(members @ [ "description", JStr d.Description ])
-                    | None -> JObj members
+                    let described =
+                        match name |> Option.bind registry.TryDescription with
+                        | Some d -> [ "description", JStr d.Description ]
+                        | None -> []
+
+                    let levels =
+                        match name |> Option.map registry.LevelsOf with
+                        | Some(_ :: _ as levels) -> [ "levels", JArr(levels |> List.map JStr) ]
+                        | _ -> []
+
+                    JObj(members @ described @ levels)
                 | other -> other)
             |> JArr
         | other -> other

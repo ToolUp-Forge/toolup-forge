@@ -676,4 +676,550 @@ let private tests4 =
         }
     ]
 
-let tests = testList "Dataset model and views" [ tests1; tests2; tests3; tests4 ]
+// ─── Subject levels as columns ──────────────────────────────────────
+
+/// The sites hierarchy the fixtures' tables sit in: a region, then a site.
+let private sites: SubjectDefinition = {
+    Id = "sites"
+    Name = "Sites"
+    Levels = [ "region"; "site" ]
+    Calendar = None
+}
+
+/// A daily target per region: one level above the trade table's sites.
+let private regionalTargets: FactTableDefinition = {
+    trade with
+        Id = "regional-target"
+        Level = "region"
+        Columns = [ FactTableDefinition.column "target" FactTableValueShape.Scalar ]
+}
+
+/// The trade table and the regional targets, related on the region they
+/// share and the day.
+let private levelModel (on: (string * string) list) : DatasetModelDeclaration = {
+    Tables = [ trade.Id; regionalTargets.Id ]
+    Relations = [
+        {
+            Name = "site-region"
+            Left = trade.Id
+            Right = regionalTargets.Id
+            On = on
+        }
+    ]
+    Measures = []
+}
+
+let private sharedLevel = [ "region", "region"; FactBrowseSlice.FromColumn, FactBrowseSlice.FromColumn ]
+
+/// A composition over the two tables, with the sites hierarchy registered.
+let private levelComposition (model: DatasetModelDeclaration) (views: FactViewDefinition list) : FactTableComposition = {
+    composition model [ describe trade "revenue"; describe regionalTargets "target" ] views with
+        Tables = [
+            for t in [ trade; regionalTargets ] do
+                {
+                    FactTableRegistration.Module = "trade"
+                    Definition = t
+                }
+        ]
+        Metrics = [
+            for id in [ "revenue"; "target" ] do
+                {
+                    MetricRegistration.Module = "trade"
+                    Definition = metric id
+                }
+        ]
+        Subjects = [
+            {
+                SubjectRegistration.Module = "trade"
+                Definition = sites
+            }
+        ]
+}
+
+/// The target a region holds on `day` (0-based).
+let private targetOn (day: int) : decimal = decimal (5000 + 10 * day)
+
+let private awaited label (r: Async<Result<'T, 'E>>) : 'T =
+    match Async.RunSynchronously r with
+    | Ok v -> v
+    | Error e -> failtestf "%s: %A" label e
+
+/// A world with the trade table written per site and the regional targets
+/// per region, for three days, over a registry holding the sites hierarchy.
+let private levelWorld () : World =
+    let registry =
+        MetricRegistry.build [
+            for id in [ "revenue"; "target" ] do
+                {
+                    MetricRegistration.Module = "trade"
+                    Definition = metric id
+                }
+        ] [
+            {
+                SubjectRegistration.Module = "trade"
+                Definition = sites
+            }
+        ]
+
+    let storage =
+        ToolUp.Platform.Tests.Contracts.InMemoryBlobStorage.InMemoryBlobStorage()
+
+    let events =
+        ToolUp.Platform.Infra.InMemoryEventStore.InMemoryEventStore() :> IEventStore
+
+    let ticks = ref 0
+
+    let clock () =
+        ticks.Value <- ticks.Value + 1
+        day1.AddDays(10.0).AddSeconds(float ticks.Value)
+
+    let tables =
+        FactTableRegistry.build [
+            for t in [ trade; regionalTargets ] do
+                {
+                    FactTableRegistration.Module = "trade"
+                    Definition = t
+                }
+        ] [ BindAllFactTables DefaultFactTableWriter.Destination ]
+
+    let store =
+        BlobFactStore.createWithRegistryAndClock storage events (Some registry) clock
+
+    let writer =
+        DefaultFactTableWriter.createWithClock store storage events tables (Some registry) clock
+
+    let gate = OverlayGate(FactDisclosureGate(store, events))
+    let scopeId = "team-" + Guid.NewGuid().ToString "N"
+
+    let w = {
+        Deps = {
+            Tables = tables
+            Writer = Some writer
+            Store = store
+            Gate = gate
+            Registry = Some registry
+            Clock = clock
+            Views = None
+        }
+        Gate = gate
+        Scope =
+            ScopeResolution.ofStorageScope {
+                ScopeId = scopeId
+                Container = "container-" + scopeId
+                Persist = true
+            }
+    }
+
+    seed writer w.Scope trade "revenue"
+
+    let targets: FactTableRow list = [
+        for day in 0..2 do
+            let from = day1.AddDays(float day)
+
+            {
+                Subject = [ "north" ]
+                Period = ToolUp.Platform.Tests.KernelFixtures.period from (from.AddDays 1.0) None
+                Values = Map.ofList [ "target", ToolUp.Platform.Tests.KernelFixtures.scalar (targetOn day) ]
+            }
+    ]
+
+    let opened = awaited "open" (writer.OpenRun(w.Scope, regionalTargets.Id))
+    awaited "write" (writer.WriteRows(w.Scope, opened.RunId, targets)) |> ignore
+    awaited "commit" (writer.Commit(w.Scope, opened.RunId)) |> ignore
+    w
+
+/// The slice of `table` over the fixtures' three days, as `w` serves it.
+let private sliceIn (w: World) (table: string) : FactSlice =
+    FactBrowseHandler.querySlice w.Deps w.Scope "u" {
+        TableId = table
+        PeriodFrom = day1
+        PeriodTo = day1.AddDays 3.0
+        SubjectPrefix = []
+        Metrics = []
+    }
+    |> awaited "slice"
+
+/// `view` evaluated over the trade table's slice and the slices it joins.
+let private evaluated (w: World) (view: RegisteredView) : ViewResult =
+    let request = {
+        TableId = trade.Id
+        PeriodFrom = day1
+        PeriodTo = day1.AddDays 3.0
+        PathPrefix = []
+        Metrics = []
+        Pipeline = view.Definition.Pipeline
+    }
+
+    match
+        ViewRegistry.evaluate
+            view
+            Map.empty
+            request
+            (sliceIn w trade.Id)
+            (view.Joins |> List.map (fun t -> t, sliceIn w t))
+            DateTime.UtcNow
+    with
+    | Ok result -> result
+    | Error refusal -> failtestf "expected a result, got %s" (PipelineRefusal.describe refusal)
+
+/// One column of a view's result, as cells.
+let private resultCells (result: ViewResult) (name: string) : Cell list =
+    match ColumnCodec.decode result.Result.Table with
+    | Ok(Embedded table) ->
+        match Table.tryColumn name table with
+        | Some c -> Column.toCells c
+        | None -> failtestf "no column '%s' in %A" name (Table.columnNames table)
+    | other -> failtestf "the result did not decode: %A" other
+
+/// A parameterless view over the trade table.
+let private keyView (id: string) (pipeline: Transform list) (columns: string list) : FactViewDefinition = {
+    view id trade.Id pipeline with
+        Parameters = []
+        Columns = columns |> List.map column
+}
+
+let private sliceCell (path: string list) (day: int) : FactSliceCell = {
+    Metric = "revenue"
+    FactId = sprintf "f-%s-%d" (String.concat "-" path) day
+    Subject = "sites/" + String.concat ">" path
+    SubjectPath = path
+    PeriodFrom = day1.AddDays(float day)
+    PeriodTo = day1.AddDays(float day + 1.0)
+    PeriodLabel = None
+    Value = Some 1M
+    Rendering = Some "1"
+    AsOf = day1
+    Freshness = "fresh"
+    WithheldPolicy = None
+    RankDescending = None
+    RankAscending = None
+}
+
+let private builtOk (r: Result<Table, string>) : Table =
+    match r with
+    | Ok t -> t
+    | Error e -> failtestf "the slice was refused: %s" e
+
+/// A metric registry over one hierarchy with `levels`, and a table at its
+/// last level carrying `metrics`, for the collision checks.
+let private clashing (levels: string list) (metrics: string list) =
+    let hierarchy: SubjectDefinition = {
+        Id = "clash"
+        Name = "Clash"
+        Levels = levels
+        Calendar = None
+    }
+
+    let table: FactTableDefinition = {
+        trade with
+            Id = "clashing"
+            Hierarchy = hierarchy.Id
+            Level = List.last levels
+            Columns =
+                metrics
+                |> List.map (fun m -> FactTableDefinition.column m FactTableValueShape.Scalar)
+    }
+
+    let registration = {
+        FactTableRegistration.Module = "trade"
+        Definition = table
+    }
+
+    hierarchy, registration
+
+let private validatorVerdict (hierarchy: SubjectDefinition) (registration: FactTableRegistration) =
+    let metrics =
+        MetricRegistry.build [
+            for c in registration.Definition.Columns do
+                {
+                    MetricRegistration.Module = "trade"
+                    Definition = metric c.Metric
+                }
+        ] [
+            {
+                SubjectRegistration.Module = "trade"
+                Definition = hierarchy
+            }
+        ]
+
+    let tables =
+        FactTableRegistry.build [ registration ] [ BindAllFactTables DefaultFactTableWriter.Destination ]
+
+    let validator =
+        FactTableLevelColumnsValidator((fun () -> Some metrics), (fun () -> Some tables))
+        :> ToolUp.Platform.ConfigValidation.IConfigValidator
+
+    validator.Validate() |> Async.RunSynchronously
+
+let private tests5 =
+    testList "Subject levels as columns" [
+
+        test "a slice carries one column per level after subject_path, and every existing column as it was" {
+            let cells = [ sliceCell [ "north"; "s1" ] 0; sliceCell [ "north"; "s2" ] 1 ]
+
+            let leveled =
+                builtOk (FactBrowseSlice.buildWithLevels [ "region"; "site" ] [ "revenue" ] cells)
+
+            let plain = builtOk (FactBrowseSlice.build [ "revenue" ] cells)
+
+            let names (t: Table) = t.Schema |> List.map _.Name
+
+            Expect.equal
+                (names leveled |> List.take 5)
+                [
+                    FactBrowseSlice.RowColumn
+                    FactBrowseSlice.SubjectColumn
+                    FactBrowseSlice.PathColumn
+                    "region"
+                    "site"
+                ]
+                "the level columns follow subject_path, root first"
+
+            Expect.equal
+                (names leveled |> List.filter (fun n -> n <> "region" && n <> "site"))
+                (names plain)
+                "every other column keeps its name and order"
+
+            for field in plain.Schema do
+                Expect.equal
+                    (leveled.Schema |> List.find (fun f -> f.Name = field.Name))
+                    field
+                    (sprintf "column '%s' keeps its type" field.Name)
+
+                Expect.equal
+                    (Table.tryColumn field.Name leveled |> Option.map Column.toCells)
+                    (Table.tryColumn field.Name plain |> Option.map Column.toCells)
+                    (sprintf "column '%s' keeps its values" field.Name)
+
+            Expect.equal
+                (Table.tryColumn "site" leveled |> Option.map Column.toCells)
+                (Some [ Str "s1"; Str "s2" ])
+                "each row's member id at the level"
+        }
+
+        test "a row above a level carries null in that level's column" {
+            let t =
+                builtOk (FactBrowseSlice.buildWithLevels [ "region"; "site" ] [ "revenue" ] [ sliceCell [ "north" ] 0 ])
+
+            Expect.equal (Table.tryColumn "region" t |> Option.map Column.toCells) (Some [ Str "north" ]) "its region"
+            Expect.equal (Table.tryColumn "site" t |> Option.map Column.toCells) (Some [ Null ]) "no site"
+        }
+
+        test "a table's levels run from its hierarchy's root down to its own" {
+            Expect.equal
+                (FactBrowseSlice.tableLevels [ "region"; "site"; "till" ] "site")
+                [ "region"; "site" ]
+                "root first"
+
+            Expect.equal (FactBrowseSlice.tableLevels [ "region"; "site" ] "till") [] "a level not in the hierarchy"
+        }
+
+        test "each kind of collision is named, and a slice built over one is refused" {
+            let cases = [
+                [ "region"; "subject" ], [ "revenue" ], FactSliceLevelCollision.FixedColumn "subject"
+                [ "region"; "revenue" ], [ "revenue" ], FactSliceLevelCollision.MetricColumn("revenue", "revenue")
+                [ "region"; "revenue/fact_id" ],
+                [ "revenue" ],
+                FactSliceLevelCollision.MetricColumn("revenue/fact_id", "revenue")
+                [ "region"; "region"; "site" ], [ "revenue" ], FactSliceLevelCollision.RepeatedLevel "region"
+            ]
+
+            for levels, metrics, expected in cases do
+                Expect.equal (FactBrowseSlice.levelCollisions levels metrics) [ expected ] (sprintf "%A" expected)
+
+                match FactBrowseSlice.buildWithLevels levels metrics [] with
+                | Error reason ->
+                    Expect.stringContains reason (FactBrowseSlice.describeCollision expected) "names the collision"
+                | Ok _ -> failtestf "a slice over %A was built" expected
+        }
+
+        test "the startup check refuses each collision by its rule, naming the table" {
+            let cases = [
+                [ "region"; "subject" ], [ "revenue" ]
+                [ "region"; "revenue" ], [ "revenue" ]
+                [ "region"; "revenue/fact_id" ], [ "revenue" ]
+                [ "region"; "region"; "site" ], [ "revenue" ]
+            ]
+
+            for levels, metrics in cases do
+                let hierarchy, registration = clashing levels metrics
+
+                match validatorVerdict hierarchy registration with
+                | ToolUp.Platform.ConfigValidation.ValidationResult.Error message ->
+                    Expect.stringContains message FactTableLevelColumns.CollisionRule (sprintf "%A: the rule" levels)
+                    Expect.stringContains message "clashing" (sprintf "%A: the table" levels)
+                | other -> failtestf "expected %A to be refused, got %A" levels other
+
+            let hierarchy, registration = clashing [ "region"; "site" ] [ "revenue" ]
+
+            Expect.equal
+                (validatorVerdict hierarchy registration)
+                ToolUp.Platform.ConfigValidation.ValidationResult.Ok
+                "a table with no collision starts"
+        }
+
+        test "a modelled table whose level collides is refused by the registry by the same rule" {
+            let hierarchy, registration = clashing [ "region"; "revenue" ] [ "revenue" ]
+
+            let c = {
+                composition
+                    {
+                        Tables = [ registration.Definition.Id ]
+                        Relations = []
+                        Measures = []
+                    } [ describe registration.Definition "revenue" ] [] with
+                    Tables = [ registration ]
+                    Subjects = [
+                        {
+                            SubjectRegistration.Module = "trade"
+                            Definition = hierarchy
+                        }
+                    ]
+            }
+
+            Expect.equal (codesOf c) [ FactTableLevelColumns.CollisionRule ] "the one rule"
+        }
+
+        test "a relation between two tables on a level they share is admitted" {
+            let registry = registryOf (levelComposition (levelModel sharedLevel) [])
+
+            Expect.isSome
+                (registry.TryModelOf regionalTargets.Id)
+                "the regional targets are modelled beside the trade table"
+
+            Expect.equal (registry.LevelsOf trade.Id) [ "region"; "site" ] "the trade table's levels"
+            Expect.equal (registry.LevelsOf regionalTargets.Id) [ "region" ] "the regional table's level"
+        }
+
+        test "a relation on a level only one table declares is still refused" {
+            let c = levelComposition (levelModel [ "site", "site" ]) []
+
+            Expect.contains (codesOf c) "DB-JOIN-DANGLING" "the regional table has no site"
+        }
+
+        test "a view joined on a shared level evaluates to the joined rows" {
+            let w = levelWorld ()
+
+            let joined = [
+                Join(Ref regionalTargets.Id, sharedLevel, Left)
+                Project [
+                    "site", "site"
+                    FactBrowseSlice.FromColumn, FactBrowseSlice.FromColumn
+                    "revenue", "revenue"
+                    "target", "target"
+                ]
+                Transform.sortBy [ "site", Asc; FactBrowseSlice.FromColumn, Asc ]
+            ]
+
+            let c =
+                levelComposition (levelModel sharedLevel) [
+                    keyView "site_targets" joined [ "site"; FactBrowseSlice.FromColumn; "revenue"; "target" ]
+                ]
+
+            let result = evaluated w (List.exactlyOne (viewsOf c))
+
+            Expect.equal result.Result.Rows 6 "one row per site and day"
+
+            Expect.equal
+                (resultCells result "site")
+                ([ "s1"; "s1"; "s1"; "s2"; "s2"; "s2" ] |> List.map Str)
+                "each site, read from its own column"
+
+            Expect.equal
+                (resultCells result "target"
+                 |> List.map (function
+                     | Decimal d -> FactBrowseSlice.parseDecimal d
+                     | other -> failtestf "a target cell %A" other))
+                [
+                    for _ in 1..2 do
+                        for day in 0..2 -> targetOn day
+                ]
+                "each site's row carries its region's target for the day"
+
+            Expect.isEmpty result.Result.Withheld "nothing withheld"
+        }
+
+        test "a view filters and groups on a level with no path parsing" {
+            let w = levelWorld ()
+
+            let byRegion = [
+                Filter(Binary(Eq, Col "site", Lit(Str "s2")))
+                GroupBy(
+                    [ "region" ],
+                    [
+                        {
+                            Name = "total"
+                            Fn = Sum
+                            Of = "revenue"
+                        }
+                    ]
+                )
+            ]
+
+            let c =
+                levelComposition (levelModel sharedLevel) [ keyView "s2_by_region" byRegion [ "region"; "total" ] ]
+
+            let result = evaluated w (List.exactlyOne (viewsOf c))
+
+            Expect.equal (resultCells result "region") [ Str "north" ] "the region key, read as a column"
+
+            Expect.equal
+                (resultCells result "total"
+                 |> List.map (function
+                     | Decimal d -> FactBrowseSlice.parseDecimal d
+                     | other -> failtestf "a total cell %A" other))
+                [ revenueOn 0 "s2" + revenueOn 1 "s2" + revenueOn 2 "s2" ]
+                "site s2's revenue over the three days"
+        }
+
+        test "a withheld value stays withheld through a join on a level" {
+            let w = levelWorld ()
+            w.Gate.Deny [ factIdOf w regionalTargets.Id "target" "north" 1 ]
+
+            let joined = [
+                Join(Ref regionalTargets.Id, sharedLevel, Left)
+                Project [ "site", "site"; "revenue", "revenue"; "target", "target" ]
+            ]
+
+            let c =
+                levelComposition (levelModel sharedLevel) [
+                    keyView "withheld_targets" joined [ "site"; "revenue"; "target" ]
+                ]
+
+            let result = evaluated w (List.exactlyOne (viewsOf c))
+
+            Expect.equal (result.Result.Withheld |> List.map _.Column) [ "target" ] "the joined target is withheld"
+
+            Expect.isTrue
+                (resultCells result "target" |> List.forall (fun c -> c = Null))
+                "no target value reaches the result"
+
+            Expect.isNonEmpty (resultCells result "site" |> List.filter (fun c -> c <> Null)) "the key still reads"
+        }
+
+        test "describe_dataset_model lists each table's level columns" {
+            let registry = registryOf (levelComposition (levelModel sharedLevel) [])
+
+            let text =
+                DatasetModelTools.answer registry DisclosurePolicyResolver.denyUnknown """{"part":"tables"}"""
+
+            use doc = System.Text.Json.JsonDocument.Parse text
+
+            let levels = [
+                for m in doc.RootElement.GetProperty("models").EnumerateArray() do
+                    for t in m.GetProperty("tables").EnumerateArray() do
+                        t.GetProperty("name").GetString(),
+                        [ for l in t.GetProperty("levels").EnumerateArray() -> l.GetString() ]
+            ]
+
+            Expect.equal
+                levels
+                [ trade.Id, [ "region"; "site" ]; regionalTargets.Id, [ "region" ] ]
+                "each table's levels"
+
+            Expect.stringContains text "level 'region' of hierarchy 'sites'" "the level column's description"
+        }
+    ]
+
+let tests =
+    testList "Dataset model and views" [ tests1; tests2; tests3; tests4; tests5 ]
