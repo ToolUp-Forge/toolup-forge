@@ -393,16 +393,21 @@ module FitOutcome =
 /// `ModelFitError` — it is a `GateVerdict` carried in the outcome
 /// (acceptance: a failed gate is a typed, audited verdict, not an
 /// exception, not a judgement). This DU covers only envelope-level
-/// failures: no provider for the kind, the provider raised, or a requested
-/// gate could not be evaluated because its unit is not its diagnostic's.
+/// failures: no provider for the kind, the provider refused or raised, or a
+/// requested gate could not be evaluated because its unit is not its
+/// diagnostic's.
 [<RequireQualifiedAccess>]
 type ModelFitError =
     /// No provider is registered for the request's `ProviderKind`. Terminal
     /// — retrying will not register the provider.
     | ProviderNotFound of kind: string
-    /// The provider's `Fit` raised. The message is the exception's; the job
-    /// layer treats this as retryable (transient).
+    /// The provider's `Fit` raised any other exception. The message is the
+    /// exception's; the job layer treats this as retryable (transient).
     | ProviderFailed of kind: string * message: string
+    /// The provider's `Fit` raised `ModelProviderRefusedException`: the
+    /// request cannot succeed on any retry. Terminal — the job fails once,
+    /// with the provider's reason.
+    | ProviderRefused of kind: string * reason: string
     /// A requested gate's unit is not the unit the provider
     /// reports its diagnostic in, so the gate was not evaluated and no
     /// outcome is recorded. Terminal — the same request against the same
@@ -415,6 +420,7 @@ module ModelFitError =
         function
         | ModelFitError.ProviderNotFound k -> sprintf "no IModelFitProvider registered for kind '%s'" k
         | ModelFitError.ProviderFailed(k, m) -> sprintf "provider '%s' failed: %s" k m
+        | ModelFitError.ProviderRefused(k, r) -> sprintf "provider '%s' refused the fit: %s" k r
         | ModelFitError.GateUnitMismatch m ->
             sprintf
                 "gate '%s' is stated in %s but its diagnostic is reported in %s"
@@ -612,14 +618,14 @@ type RollingOriginPlan = {
     Expanding: bool
 }
 
-/// The closed evaluation-plan family (phase 652), carried on the evaluation
+/// The closed evaluation-plan family, carried on the evaluation
 /// run. Closed deliberately: a provider declares which kinds it evaluates by
 /// name, and an unrecognised kind is a typed refusal — never a silent
 /// tail-holdout fallback.
 [<RequireQualifiedAccess>]
 type EvaluationPlan =
     /// Today's shape and the degenerate case: the whole holdout vintage
-    /// evaluated as one tail split. The plan a stored pre-652 run reads as.
+    /// evaluated as one tail split. The plan a stored run written before plans existed reads as.
     | TailHoldout
     /// Declared / seeded masked-observation folds.
     | MaskedObservations of MaskedObservationsPlan
@@ -771,7 +777,7 @@ module EvaluationPlan =
     /// plan's declared parameters are the only inputs.
     ///
     /// `TailHoldout` returns an EMPTY family: its aggregate row *is* its
-    /// single fold, which is why a pre-652 run needs no migration and stores
+    /// single fold, which is why a run written before plans existed needs no migration and stores
     /// no fold outcome. `Error` is a typed plan-validity refusal, surfaced by
     /// the runner as `EvaluationError.PlanInvalid` — never a silent
     /// truncation of the family.
@@ -837,7 +843,7 @@ module EvaluationPlan =
                     |> Ok
 
 /// The provider-side metric computation an evaluation run dispatches to —
-/// the "provider seam" half of `IModelFitProvider.Evaluate` (task 456.A). A
+/// the "provider seam" half of `IModelFitProvider.Evaluate`. A
 /// fit provider that supports holdout evaluation implements this interface
 /// **on the same object** as its `IModelFitProvider`; predictions + actuals
 /// go in, a metric map comes out. Forge never implements it (plan D10) — a
@@ -859,7 +865,7 @@ type IModelEvaluationMetrics =
         actuals: DatasetRow list ->
             Async<Result<Map<string, float>, string>>
 
-/// Everything one fold's metric computation receives (phase 652). The frames
+/// Everything one fold's metric computation receives. The frames
 /// are the **whole** predictions + holdout, not a slice: forge subsets
 /// nothing, so a provider whose feature construction needs contiguity keeps
 /// the series intact and applies `Fold.Window` itself.
@@ -880,7 +886,7 @@ type EvaluationFoldContext = {
     Actuals: DatasetRow list
 }
 
-/// The **plan-aware** provider-side metric computation (phase 652) — the
+/// The **plan-aware** provider-side metric computation — the
 /// widened half of the evaluation seam. A provider that evaluates fold
 /// families implements this alongside (or instead of)
 /// `IModelEvaluationMetrics`; the envelope prefers it whenever the provider

@@ -5,15 +5,15 @@ namespace ToolUp.Platform.Infra
 
 open ToolUp.Platform
 
-// ─── Phase 454 — IModelScorer scoring seam ──────────────────────────────
+// ─── IModelScorer scoring seam ──────────────────────────────
 //
 // Artifact + new data → predictions, landing as a NEW dataset version
 // (statistical-modelling substrate plan, Stage 5). The scored output is an
-// ordinary dataset vintage (Phase 448), so it is immediately queryable,
+// ordinary dataset vintage, so it is immediately queryable,
 // joinable, assemblable, and chartable through the existing surfaces with
 // zero new machinery.
 //
-// **Provider-symmetric with Phase 449.** The provider that fitted an
+// **Provider-symmetric with the fit envelope.** The provider that fitted an
 // artifact scores it: an `IModelScoreProvider` is resolved by the
 // artifact's `ProviderId` (== the fit provider's `Kind`), exactly as the
 // fit envelope resolves an `IModelFitProvider` by `ProviderKind`. The
@@ -45,8 +45,8 @@ type ScoreError =
     /// No `IModelScoreProvider` is registered for the artifact's
     /// `ProviderId`. Terminal — retrying will not register the provider.
     | ProviderNotFound of providerId: string
-    /// The approved-only guard (task C) rejected an artifact whose lifecycle
-    /// status is not `Approved` (Phase 453). Terminal under the current
+    /// The approved-only guard rejected an artifact whose lifecycle
+    /// status is not `Approved`. Terminal under the current
     /// policy — the artifact must be promoted first. Carries the observed
     /// status name.
     | NotApproved of status: string
@@ -59,9 +59,13 @@ type ScoreError =
     /// codec, transient storage failure). May recover — the job layer treats
     /// it as retryable.
     | InputUnavailable of reason: string
-    /// The provider's `Predict` raised. Retryable (transient) — the message
-    /// is the exception's.
+    /// The provider's `Predict` raised, or reported a failure a retry may
+    /// clear. Retryable (transient) — the message is the provider's.
     | ProviderFailed of providerId: string * message: string
+    /// The provider refused the score: it returned this case, or its
+    /// `Predict` raised `ModelProviderRefusedException`. Terminal — the same
+    /// artifact and input are refused again on any retry.
+    | ProviderRefused of providerId: string * reason: string
     /// Writing the predictions as a new dataset version failed. Retryable.
     | StorageFailure of reason: string
 
@@ -74,6 +78,7 @@ module ScoreError =
         | ScoreError.InputSchemaMismatch r -> sprintf "input schema mismatch: %s" r
         | ScoreError.InputUnavailable r -> sprintf "input dataset version unavailable: %s" r
         | ScoreError.ProviderFailed(k, m) -> sprintf "score provider '%s' failed: %s" k m
+        | ScoreError.ProviderRefused(k, r) -> sprintf "score provider '%s' refused the score: %s" k r
         | ScoreError.StorageFailure r -> sprintf "scored-output storage failure: %s" r
 
 /// The predictions a score provider produced for an input frame: an output
@@ -87,7 +92,7 @@ type ScorePrediction = {
     Rows: DatasetRow list
 }
 
-/// Phase 641 — an optional source for the opaque model specification a fit
+/// An optional source for the opaque model specification a fit
 /// read, keyed by its content hash. Forge never parses the payload (GP 1);
 /// it hands the stored bytes back to the provider family that wrote them, so
 /// a provider whose `Predict` needs the model's *definition* (not just its
@@ -108,11 +113,11 @@ type IModelSpecStore =
     /// not need the spec at all.
     abstract TryGet: scopeId: string * specHash: string -> Async<ModelSpecRef option>
 
-/// Phase 641 — the scoped resolution context a score provider receives with
+/// The scoped resolution context a score provider receives with
 /// every `Predict` call: everything needed to *resolve the model being asked
 /// for*, as values.
 ///
-/// **Why this record exists.** Until Phase 641, `Predict` received a bare
+/// **Why this record exists.** `Predict` once received a bare
 /// `ArtifactRef` — an id + content hash + byte length — with no scope and no
 /// specification. `ArtifactRef` is deliberately opaque to forge (GP 1), but
 /// it is opaque to the *provider* too unless the provider can say which
@@ -146,20 +151,20 @@ type ScoreContext = {
     /// `Hash`. `Hash` is the artifact's id within `ScopeId`, which is what a
     /// provider keys its own stored fit results on.
     CompositeKey: FitCompositeKey
-    /// The opaque fitted-parameter reference — what `Predict` received
-    /// alone before Phase 641. Still opaque to forge (GP 1).
+    /// The opaque fitted-parameter reference — what `Predict` once received
+    /// alone. Still opaque to forge (GP 1).
     Artifact: ArtifactRef
-    /// The artifact's lifecycle status at score time (Phase 453). The
+    /// The artifact's lifecycle status at score time. The
     /// envelope has already applied the approved-only policy; this is here
     /// so a provider can *report* what it scored with, not re-gate it.
     Status: ModelArtifactStatus
     /// The opaque model specification the fit read, when the deployment
     /// composed an `IModelSpecStore` that holds it. `None` otherwise — a
     /// provider that needs the spec and finds `None` refuses with
-    /// `ScoreError.ProviderFailed` rather than guessing, and a provider that
+    /// `ScoreError.ProviderRefused` rather than guessing, and a provider that
     /// stores its own spec keyed on `CompositeKey.Hash` never needs it.
     Spec: ModelSpecRef option
-    /// The registrar's structured annotations (Phase 453), carried verbatim.
+    /// The registrar's structured annotations, carried verbatim.
     /// Forge assigns no meaning to them; a provider family that stamped its
     /// own coordinates at registration reads them back here.
     Annotations: Map<string, string>
@@ -172,15 +177,14 @@ type ScoreContext = {
 module ScoreContext =
     /// The training vintage this artifact was fitted against, recovered from
     /// the composite key's vintage token. `None` when the token is not a
-    /// dataset-version key (an artifact minted outside the Phase 449
-    /// envelope). This is the read that made a provider hand-roll a parser
-    /// before Phase 641.
+    /// dataset-version key (an artifact minted outside the fit envelope).
+    /// Without it, a provider would hand-roll a parser.
     let trainingVintage (context: ScoreContext) : DatasetVersionRef option =
         DatasetVersionRef.tryParseKey context.CompositeKey.DatasetVersion
 
 /// A model-score provider — the execution binding that turns a fitted
 /// artifact + a new vintage into predictions (plan Stage 5). Symmetric with
-/// `IModelFitProvider` (Phase 449): implemented by the same companion family
+/// `IModelFitProvider`: implemented by the same companion family
 /// under `src/ModelProviders/`, keyed by the same stable `Kind`, and
 /// resolved by an artifact's `ProviderId`. The reference provider is a
 /// trivial deterministic scorer — explicitly **not** statistics — that binds
@@ -203,18 +207,20 @@ type IModelScoreProvider =
     abstract RequiredInputColumns: unit -> string list
 
     /// Produce predictions for the decoded input frame using the fitted
-    /// artifact. `context` is the Phase 641 scoped resolution context —
+    /// artifact. `context` is the scoped resolution context —
     /// scope, the full composite identity, the opaque artifact reference,
     /// lifecycle status, annotations, the resolved spec (when a spec store is
     /// composed) and the input vintage; `schema` + `rows` are that vintage's
     /// decoded content. `Error` is a typed refusal (e.g. the artifact is
-    /// incompatible with the frame, or its parameters could not be resolved).
+    /// incompatible with the frame, or its parameters could not be resolved):
+    /// `ScoreError.ProviderRefused` for one no retry clears,
+    /// `ScoreError.ProviderFailed` for one a retry may.
     ///
     /// **Determinism (plan D4).** A deterministic provider MUST return
     /// identical predictions for an identical `(context, schema, rows)` — no
     /// wall-clock, no RNG. The reference provider is fully deterministic.
     ///
-    /// **Phase 641 changed this signature** from `artifact: ArtifactRef` to
+    /// **This signature changed** from `artifact: ArtifactRef` to
     /// `context: ScoreContext`, which carries that reference as
     /// `context.Artifact`. See `docs/migrations/641-scope-carrying-predict.md`
     /// — a provider migrates by taking `context.Artifact` where it took
@@ -238,7 +244,7 @@ type ModelScoreProviderRegistry(providers: IModelScoreProvider list) =
 
         if not (List.isEmpty duplicates) then
             failwithf
-                "Multiple IModelScoreProvider implementations registered for kind(s): %s. Phase 454 permits one provider per kind."
+                "Multiple IModelScoreProvider implementations registered for kind(s): %s. One provider per kind is permitted."
                 (String.concat ", " duplicates)
 
     let byKind = providers |> List.map (fun p -> p.Kind, p) |> Map.ofList
@@ -255,14 +261,14 @@ type ModelScoreProviderRegistry(providers: IModelScoreProvider list) =
     /// `ScoreError.ProviderNotFound`.
     member _.TryResolve(kind: string) : IModelScoreProvider option = Map.tryFind kind byKind
 
-/// Opt-in scoring governance policy (task C). Default off (GP 13): any
+/// Opt-in scoring governance policy. Default off (GP 13): any
 /// registered artifact scores. On for governed deployments: scoring an
-/// artifact whose lifecycle status is not `Approved` (Phase 453) is refused
+/// artifact whose lifecycle status is not `Approved` is refused
 /// with `ScoreError.NotApproved`. Kept as a record so the gate is one
 /// predicate a deployment configures, not a scattered role match.
 type ModelScorePolicy = {
     /// When `true`, `Score` requires the artifact's `Status` to be
-    /// `Approved` (Phase 453). Default `false`.
+    /// `Approved`. Default `false`.
     RequireApproved: bool
 }
 
@@ -271,7 +277,7 @@ module ModelScorePolicy =
     /// unconfigured deployment gets.
     let permissive: ModelScorePolicy = { RequireApproved = false }
 
-    /// Governed — scoring requires `Approved` status (Phase 453 / GP 4).
+    /// Governed — scoring requires `Approved` status (GP 4).
     let approvedOnly: ModelScorePolicy = { RequireApproved = true }
 
 /// Metadata keys stamped into the output dataset version's `Metadata` map so
@@ -310,16 +316,16 @@ module ScoreProvenance =
 /// predictions under `OutputDatasetId` in `ScopeId`. The artifact carries its
 /// own composite key (`ProviderId` + `Status`), so the scorer resolves the
 /// provider and applies the approved-guard without a registry round-trip —
-/// the caller fetched the artifact from `IModelRegistry` (Phase 453). All
+/// the caller fetched the artifact from `IModelRegistry`. All
 /// three scopes (artifact, input, output) are the caller's team scope (GP 4).
 type ScoreRequest = {
     /// Scope the score runs + writes under (GP 4 — structural isolation).
     ScopeId: string
-    /// The governed artifact to score with (Phase 453). Its
+    /// The governed artifact to score with. Its
     /// `CompositeKey.ProviderId` resolves the provider; its `Status` gates
     /// the approved-only policy.
     Artifact: ModelArtifact
-    /// The immutable input vintage to score (Phase 448).
+    /// The immutable input vintage to score.
     Input: DatasetVersionRef
     /// Dataset id the predictions land under. A new version is created (or
     /// appended) under this id; provenance names the artifact + input.
@@ -328,7 +334,7 @@ type ScoreRequest = {
     ScoredBy: string
 }
 
-/// The forge-facing scoring seam (task A). Scores a governed artifact against
+/// The forge-facing scoring seam. Scores a governed artifact against
 /// a new dataset vintage, landing the predictions as a **new dataset version**
 /// whose provenance names the artifact + input version. Provider resolved by
 /// `artifact.CompositeKey.ProviderId`; forge routes + stores + audits, never
@@ -343,7 +349,7 @@ type IModelScorer =
 /// — success and every refusal — emits exactly one audit row (GP 6):
 /// `ModelScored` on success, `ModelScoreRefused` on any `Error`.
 ///
-/// This is the "small-frame synchronous path for interactive use" (task B);
+/// This is the "small-frame synchronous path for interactive use";
 /// `ModelScoringJobHandler` fuses the same envelope onto `IJobScheduler` for
 /// batch scoring.
 type ModelScorer
@@ -375,7 +381,7 @@ type ModelScorer
         return Error error
     }
 
-    /// Phase 641 — the scoped resolution context handed to the provider.
+    /// The scoped resolution context handed to the provider.
     /// **`ScopeId` is `request.ScopeId`**, the caller's own scope, never
     /// `request.Artifact.ScopeId`: an artifact record naming another tenant
     /// cannot widen the scope a provider then reads under (GP 4). The spec
@@ -397,7 +403,7 @@ type ModelScorer
         }
     }
 
-    /// Phase 641 — the pre-641 construction shape, preserved so a deployment
+    /// The construction shape without a spec store, preserved so a deployment
     /// that composes no spec store keeps its exact call site (GP 11).
     /// Equivalent to passing `None`.
     new(registry: ModelScoreProviderRegistry, datasets: IDatasetStore, audit: IAuditLog, policy: ModelScorePolicy) =
@@ -447,7 +453,7 @@ type ModelScorer
                             match! DatasetStore.readAll datasets input.ScopeId input.DatasetId input.Version with
                             | Error e -> return! refuse request (ScoreError.InputUnavailable(DatasetError.describe e))
                             | Ok(_, rows) ->
-                                // Phase 641 — the provider is handed the
+                                // The provider is handed the
                                 // scoped resolution context, not a naked
                                 // `ArtifactRef`, so it can resolve the model
                                 // it is being asked to score.
@@ -457,8 +463,10 @@ type ModelScorer
                                     try
                                         let! r = provider.Predict(context, inputVersion.Schema, rows)
                                         return r
-                                    with ex ->
-                                        return Error(ScoreError.ProviderFailed(providerId, ex.Message))
+                                    with
+                                    | :? ModelProviderRefusedException as refused ->
+                                        return Error(ScoreError.ProviderRefused(providerId, refused.Reason))
+                                    | ex -> return Error(ScoreError.ProviderFailed(providerId, ex.Message))
                                 }
 
                                 match predicted with
@@ -468,7 +476,7 @@ type ModelScorer
                                     // dataset version — an ordinary vintage,
                                     // queryable/joinable with zero new
                                     // machinery — carrying provenance metadata.
-                                    // Phase 482 — the predictions inherit the
+                                    // The predictions inherit the
                                     // input vintage's privacy-provenance labels
                                     // automatically (propagation enforced here
                                     // in the producing executor, not left to
@@ -522,7 +530,7 @@ module ModelScorer =
     /// Construct the default scorer over a provider registry, dataset store,
     /// audit log, and governance policy. Pass `ModelScorePolicy.permissive`
     /// for the ungoverned default (GP 13). No spec store is composed, so
-    /// `ScoreContext.Spec` is `None` — unchanged from before Phase 641.
+    /// `ScoreContext.Spec` is `None`.
     let create
         (registry: ModelScoreProviderRegistry)
         (datasets: IDatasetStore)
@@ -531,7 +539,7 @@ module ModelScorer =
         : IModelScorer =
         ModelScorer(registry, datasets, audit, policy) :> IModelScorer
 
-    /// Phase 641 — the same scorer with a composed `IModelSpecStore`, so
+    /// The same scorer with a composed `IModelSpecStore`, so
     /// every `Predict` receives the artifact's opaque specification as
     /// `ScoreContext.Spec` alongside its scope + composite identity. Additive:
     /// deployments that do not hold specs keep `create` and pay nothing

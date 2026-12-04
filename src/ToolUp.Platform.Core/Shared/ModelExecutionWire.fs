@@ -136,6 +136,9 @@ type ModelExecutionScoreRefusal =
     | NotApproved of status: string
     | InputSchemaMismatch of reason: string
     | InputUnavailable of reason: string
+    /// The provider failed, or refused: the wire vocabulary has no refused
+    /// case, so a provider's refusal (`ScoreError.ProviderRefused`) crosses
+    /// as this case, carrying its reason as the message.
     | ProviderFailed of kind: string * message: string
     | StorageFailure of reason: string
 

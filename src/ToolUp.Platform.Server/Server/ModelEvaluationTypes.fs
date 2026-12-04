@@ -7,12 +7,12 @@ open ToolUp.Platform
 
 open System
 
-// ─── Phase 456 — model evaluation & champion-challenger core types ──────
+// ─── model evaluation & champion-challenger core types ──────
 //
 // Holdout evaluation runs and model comparison as **stored, queryable
-// outcomes**, with a promotion gate over the Phase 453 registry statuses
-// (statistical-modelling substrate plan, Stage 6) — the Phase 14j
-// eval-harness shape generalised from RAG to modelling. The deliberate tail
+// outcomes**, with a promotion gate over the registry statuses
+// (statistical-modelling substrate plan, Stage 6) — the RAG
+// eval-harness shape generalised to modelling. The deliberate tail
 // of the substrate: it composes Stages 0–5 and adds **no new storage
 // concept** (records ride `IDataObjectStore`, exactly as the registry does).
 //
@@ -26,16 +26,16 @@ open System
 // Fable-compilable) and the surfaces compose server-side stores; there is no
 // client view in this phase (the phase key-files named a `Server/Shared/`
 // folder that does not exist — the nearest correct home is `Server/`,
-// mirroring Phase 449/453). The audit payload that crosses into persisted
+// mirroring the fit envelope and the registry). The audit payload that crosses into persisted
 // `ModuleEvent`s stays in `Core/Shared/Audit/ModelAuditPayloads.fs`.
 
-/// Typed failure of the evaluation *envelope* (task 456.A). A refused or
+/// Typed failure of the evaluation *envelope*. A refused or
 /// failed evaluation is data, never an exception — distinct cases so the job
 /// handler maps each to the right `JobResult` (terminal vs retryable).
 [<RequireQualifiedAccess>]
 type EvaluationError =
-    /// No artifact with the given composite-key hash exists in the scope
-    /// (Phase 453). Terminal.
+    /// No artifact with the given composite-key hash exists in the scope.
+    /// Terminal.
     | ArtifactNotFound
     /// The registry read failed for a non-`NotFound` reason. Retryable.
     | RegistryFailure of reason: string
@@ -45,22 +45,24 @@ type EvaluationError =
     /// The resolved provider declares no evaluation capability
     /// (`ModelFitProviderCapabilities`; plan D10 — forge never computes a fallback metric). Terminal.
     | EvaluationUnsupported of providerId: string
-    /// The resolved provider does not declare the run's plan kind (phase
-    /// 652). Terminal — and deliberately NOT a tail-holdout fallback: a fold
+    /// The resolved provider does not declare the run's plan kind.
+    /// Terminal — and deliberately NOT a tail-holdout fallback: a fold
     /// family the provider cannot honour must not be reported as if it had
     /// been.
     | PlanUnsupported of providerId: string * planKind: string
     /// The declared evaluation plan cannot generate a fold family over this
-    /// holdout frame (phase 652) — e.g. a rolling-origin window family
+    /// holdout frame — e.g. a rolling-origin window family
     /// longer than the frame, or a mask ordinal outside it. Terminal: the
     /// same plan and frame will not become valid on retry.
     | PlanInvalid of reason: string
-    /// The provider's `EvaluateMetrics` returned a typed refusal. Terminal
-    /// — the same frames will not satisfy the provider on retry.
+    /// The provider's `EvaluateMetrics` returned a typed refusal, or raised
+    /// `ModelProviderRefusedException`. Terminal — the same frames will not
+    /// satisfy the provider on retry.
     | ProviderRefused of providerId: string * reason: string
-    /// The provider's `EvaluateMetrics` raised. Retryable (transient).
+    /// The provider's `EvaluateMetrics` raised any other exception.
+    /// Retryable (transient).
     | ProviderFailed of providerId: string * message: string
-    /// The Phase 454 scoring leg failed. Carries the typed `ScoreError`; the
+    /// The scoring leg failed. Carries the typed `ScoreError`; the
     /// job layer maps terminal/retryable by its case.
     | ScoreFailed of ScoreError
     /// A dataset version (holdout or predictions) could not be read.
@@ -91,11 +93,11 @@ module EvaluationError =
         | EvaluationError.NotFound -> "evaluation record not found"
         | EvaluationError.StorageFailure r -> sprintf "evaluation storage failure: %s" r
 
-/// One stored holdout-evaluation outcome (task 456.A): which artifact, which
+/// One stored holdout-evaluation outcome: which artifact, which
 /// holdout vintage, the predictions vintage the scoring leg wrote, and the
 /// **provider-computed** metric map stored verbatim (plan D10 — forge stores,
 /// never interprets). The per-artifact list of these — one per holdout
-/// vintage — is the out-of-time track record (task 456.D).
+/// vintage — is the out-of-time track record.
 type EvaluationRun = {
     /// Deterministic identity: SHA-256 over `(artifact, holdout vintage)` —
     /// one evaluation outcome per pair, so a standing re-evaluation is
@@ -103,23 +105,23 @@ type EvaluationRun = {
     RunId: string
     /// Scope the evaluation ran under (GP 4 — structural isolation).
     ScopeId: string
-    /// Composite-key hash of the evaluated artifact (Phase 453, plan D5).
+    /// Composite-key hash of the evaluated artifact (plan D5).
     ArtifactKeyHash: string
     /// Resolved provider `Kind` that computed the metrics.
     ProviderId: string
     /// Resolved provider version.
     ProviderVersion: string
-    /// The immutable holdout vintage evaluated (Phase 448).
+    /// The immutable holdout vintage evaluated.
     Holdout: DatasetVersionRef
-    /// The predictions vintage the Phase 454 scoring leg wrote.
+    /// The predictions vintage the scoring leg wrote.
     Predictions: DatasetVersionRef
     /// Provider-computed metrics for the **whole** holdout frame — the
-    /// aggregate row. Stored verbatim (plan D10) and unchanged by phase 652:
+    /// aggregate row. Stored verbatim (plan D10) and unchanged by fold families:
     /// under every plan the aggregate is the provider's evaluation of the
     /// whole frame, exactly as before fold families existed.
     Metrics: Map<string, float>
-    /// The evaluation plan the run was executed under (phase 652). `None` on
-    /// a record written before that phase — read it through
+    /// The evaluation plan the run was executed under. `None` on
+    /// a record written before evaluation plans existed — read it through
     /// `EvaluationPlan.resolve`, which yields `TailHoldout`. No migration:
     /// the absent field IS the degenerate plan.
     Plan: EvaluationPlan option
@@ -139,7 +141,7 @@ module EvaluationRun =
     let id (artifactKeyHash: string) (holdout: DatasetVersionRef) : string =
         Sha256.hexOfUtf8 (canonical artifactKeyHash holdout)
 
-    /// The run's plan, with a pre-652 record reading as `TailHoldout`.
+    /// The run's plan, with a record written before plans existed reading as `TailHoldout`.
     let plan (run: EvaluationRun) : EvaluationPlan = EvaluationPlan.resolve run.Plan
 
     /// The evaluation as the plane's one run envelope, in the scope the reader
@@ -159,7 +161,7 @@ module EvaluationRun =
             Outcome = RunOutcome.Succeeded(DatasetVersionRef.key run.Predictions)
         })
 
-/// One stored **per-fold** metric outcome of a run (phase 652): which fold of
+/// One stored **per-fold** metric outcome of a run: which fold of
 /// which run, the window/mask it evaluated, and the provider-computed metric
 /// map for that fold, stored verbatim (plan D10).
 ///
@@ -218,7 +220,7 @@ module EvaluationFoldOutcome =
             Outcome = RunOutcome.Succeeded fold.OutcomeId
         })
 
-/// Which way a metric improves. Declared by the comparer (task 456.B) — the
+/// Which way a metric improves. Declared by the comparer — the
 /// declaration is data; forge applies a float comparison in the declared
 /// direction and assigns no meaning to the metric itself (plan D10).
 [<RequireQualifiedAccess>]
@@ -253,7 +255,7 @@ module MetricDirection =
         | MetricDirection.LowerIsBetter -> challenger < champion - margin
 
 /// How a comparison reduces an entrant's stored metric evidence to the one
-/// float it ranks on (phase 652). **Declared on the comparison, no default**
+/// float it ranks on. **Declared on the comparison, no default**
 /// — a fold family only means something once the comparer says which number
 /// it is being judged by, and inferring one would be forge assigning
 /// meaning it has no standing to assign (plan D10).
@@ -265,7 +267,7 @@ module MetricDirection =
 [<RequireQualifiedAccess>]
 type FoldAggregation =
     /// Rank on the run's aggregate row — the whole-frame metric. The
-    /// pre-phase-652 behaviour, and the only one a `TailHoldout` run can
+    /// behaviour from before fold aggregations, and the only one a `TailHoldout` run can
     /// satisfy (it stores no folds).
     | AggregateMetric
     /// Rank on the arithmetic mean of the metric across the run's stored
@@ -293,7 +295,7 @@ module FoldAggregation =
         | _ -> None
 
     /// The aggregation of a stored comparison: `None` — a record written
-    /// before phase 652 — reads as `AggregateMetric`, which is exactly what
+    /// before fold aggregations existed — reads as `AggregateMetric`, which is exactly what
     /// it ranked on. No migration.
     let resolveStored (stored: FoldAggregation option) : FoldAggregation =
         defaultArg stored FoldAggregation.AggregateMetric
@@ -337,13 +339,13 @@ module FoldAggregation =
 /// One ranked entrant in a comparison: an artifact and the primary-metric
 /// value its evaluation reported. Only entrants whose metric exists (and is
 /// not NaN) are ranked — a missing metric is a typed outcome on the
-/// comparison, never a silent ordering position (task 456.B).
+/// comparison, never a silent ordering position.
 type ComparisonStanding = {
     ArtifactKeyHash: string
     Metric: float
 }
 
-/// The typed verdict of a comparison (task 456.B). Ties and empty fields are
+/// The typed verdict of a comparison. Ties and empty fields are
 /// explicit cases, not arbitrary orderings.
 [<RequireQualifiedAccess>]
 type ComparisonResult =
@@ -364,7 +366,7 @@ module ComparisonResult =
         | ComparisonResult.NoComparableMetrics -> "no comparable metrics"
 
 /// A stored, ordered comparison of N artifacts on one holdout vintage under
-/// one declared primary metric + direction (task 456.B). The standings are a
+/// one declared primary metric + direction. The standings are a
 /// pure float ordering over the entrants' stored evaluation metrics; every
 /// entrant that could not be ranked (no evaluation, metric absent, or NaN)
 /// is listed in `MissingMetric` — a typed outcome, never a silent ordering.
@@ -383,8 +385,8 @@ type ModelComparison = {
     PrimaryMetric: string
     /// Which way `PrimaryMetric` improves.
     Direction: MetricDirection
-    /// How each entrant's metric evidence was reduced to the ranked value
-    /// (phase 652). `None` on a record written before that phase — read it
+    /// How each entrant's metric evidence was reduced to the ranked value.
+    /// `None` on a record written before fold aggregations existed — read it
     /// through `FoldAggregation.resolveStored`, which yields
     /// `AggregateMetric`, exactly what such a record ranked on.
     Aggregation: FoldAggregation option
@@ -448,9 +450,10 @@ module ModelComparison =
             Outcome = RunOutcome.Succeeded comparison.ComparisonId
         })
 
-    /// Canonical identity string including the declared fold aggregation
-    /// (phase 652). `AggregateMetric` appends nothing, so a comparison
-    /// declaring it keeps **exactly** the pre-652 identity — an existing
+    /// Canonical identity string including the declared fold aggregation.
+    /// `AggregateMetric` appends nothing, so a comparison
+    /// declaring it keeps **exactly** the identity it had before fold
+    /// aggregations existed — an existing
     /// stored comparison stays reachable at the id it was written under.
     /// Any other aggregation ranks differently and therefore gets its own
     /// id rather than overwriting a differently-ranked verdict.
@@ -480,7 +483,7 @@ module ModelComparison =
         : string =
         Sha256.hexOfUtf8 (canonicalFor scopeId entrants holdout primaryMetric direction aggregation)
 
-    /// Order entrants by their primary-metric value (task 456.B): a pure
+    /// Order entrants by their primary-metric value: a pure
     /// float sort in the declared direction (plan D10 — the only judgment is
     /// `>`/`<`). Entrants with `None` or NaN metrics land in the missing
     /// list, in declared order — a typed outcome, never a silent ordering.
@@ -524,10 +527,10 @@ module ModelComparison =
 
         standings, missingKeys, result
 
-/// Opt-in champion/challenger promotion policy (task 456.C). Default off by
+/// Opt-in champion/challenger promotion policy. Default off by
 /// construction (GP 13): the gate is a separate service a governed
 /// deployment composes — a deployment that never constructs it is
-/// byte-for-byte unchanged, and Phase 453 transitions work exactly as
+/// byte-for-byte unchanged, and registry transitions work exactly as
 /// before.
 type ChampionChallengerPolicy = {
     /// How much the challenger must beat the champion by on the comparison's
@@ -543,10 +546,10 @@ module ChampionChallengerPolicy =
     /// The challenger must beat the champion by at least `margin`.
     let withMargin (margin: float) : ChampionChallengerPolicy = { Margin = margin }
 
-/// The typed verdict of the promotion gate (task 456.C). Every non-beating
+/// The typed verdict of the promotion gate. Every non-beating
 /// case is explicit — the gate fails closed on anything it cannot compare —
 /// and no case promotes anything: promotion remains the human Owner/Admin
-/// `TransitionStatus` (Phase 453), which the gate merely narrows.
+/// `TransitionStatus`, which the gate merely narrows.
 [<RequireQualifiedAccess>]
 type PromotionVerdict =
     /// The challenger beat the current champion by at least the policy
@@ -603,7 +606,7 @@ module PromotionGate =
         |> Option.map _.Metric
 
     /// Check whether `challenger` may be promoted over `champion` given the
-    /// stored comparison (task 456.C). Pure — a float comparison in the
+    /// stored comparison. Pure — a float comparison in the
     /// comparison's declared direction with the policy margin (plan D10);
     /// every uncomparable case is a typed fail-closed verdict. `champion` is
     /// `None` when no compared artifact is currently `Approved`.
@@ -631,7 +634,7 @@ module PromotionGate =
                             PromotionVerdict.DoesNotBeatChampion(championKey, challengerMetric, championMetric)
 
 /// A standing declaration that an artifact should be re-evaluated whenever a
-/// new vintage of a holdout dataset lands (task 456.D). The registration
+/// new vintage of a holdout dataset lands. The registration
 /// names the dataset by *id*, not version — the re-evaluation job resolves
 /// the latest vintage each sweep and evaluates it exactly once (the
 /// deterministic `EvaluationRun.id` makes the sweep idempotent).
@@ -672,7 +675,9 @@ module ModelFitProviderEvaluationExtensions =
         /// Compute provider-owned evaluation metrics for a scored holdout —
         /// predictions + actuals in, metric map out. `Error` is the typed
         /// envelope refusal (`EvaluationUnsupported` / `ProviderRefused`);
-        /// a raising provider surfaces as `ProviderFailed` at the runner.
+        /// at the runner a provider raising `ModelProviderRefusedException`
+        /// surfaces as `ProviderRefused`, and any other raise as
+        /// `ProviderFailed`.
         member this.Evaluate
             (
                 predictionsSchema: DatasetSchema,
@@ -689,12 +694,12 @@ module ModelFitProviderEvaluationExtensions =
             | None -> async { return Error(EvaluationError.EvaluationUnsupported this.Kind) }
 
         /// `IModelFitProvider.EvaluateFold` — the **plan-aware** evaluation
-        /// dispatch (phase 652). Routes one fold of one plan to the right
+        /// dispatch. Routes one fold of one plan to the right
         /// provider surface, and computes nothing itself (plan D10):
         ///
         /// 1. a provider whose `Capabilities.PlanMetrics` **declares this
         ///    plan kind** gets the fold context;
-        /// 2. otherwise, a `TailHoldout` plan falls to the Phase 456
+        /// 2. otherwise, a `TailHoldout` plan falls to the holdout
         ///    `Evaluate` path — byte-for-byte the behaviour every existing
         ///    provider and every existing stored run already has;
         /// 3. otherwise the plan kind is refused BY NAME

@@ -58,6 +58,7 @@ let private mapScoreError (e: ScoreError) : ModelExecutionScoreRefusal =
     | ScoreError.InputSchemaMismatch r -> ModelExecutionScoreRefusal.InputSchemaMismatch r
     | ScoreError.InputUnavailable r -> ModelExecutionScoreRefusal.InputUnavailable r
     | ScoreError.ProviderFailed(k, m) -> ModelExecutionScoreRefusal.ProviderFailed(k, m)
+    | ScoreError.ProviderRefused(k, r) -> ModelExecutionScoreRefusal.ProviderFailed(k, r)
     | ScoreError.StorageFailure r -> ModelExecutionScoreRefusal.StorageFailure r
 
 /// Total refusal mapping for a per-item enqueue failure (Phase 640).

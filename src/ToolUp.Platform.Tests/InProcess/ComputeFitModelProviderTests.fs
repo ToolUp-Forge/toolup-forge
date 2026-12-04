@@ -519,8 +519,8 @@ let tests =
             let fits = ModelFitProviderRegistry [ host.Provider :> IModelFitProvider ]
 
             match! ModelFitEnvelope.runFit fits host.Audit (requestFor training opaque) with
-            | Error(ModelFitError.ProviderFailed(_, message)) ->
-                Expect.stringContains message "column 'z'" "the envelope reports the refusal by name"
+            | Error(ModelFitError.ProviderRefused(_, reason)) ->
+                Expect.stringContains reason "column 'z'" "the envelope reports the refusal by name"
             | other -> failtestf "expected the provider's refusal; got %A" other
         }
 
