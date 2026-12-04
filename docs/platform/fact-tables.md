@@ -430,10 +430,41 @@ ServerModule.create "trade"
 ```
 
 **The model adds relations, measures and views, and restates nothing.** Its tables are the module's fact tables, each
-column is the column a pipeline reads the table's slice under (`subject`, `subject_path`, `period_from`, a metric id,
-…), and every description is the table's own `FactTableDescription`. A table read with no model in mind is described
+column is the column a pipeline reads the table's slice under (`subject`, `subject_path`, a subject level,
+`period_from`, a metric id, …), and every description is the table's own `FactTableDescription`. A table read with no model in mind is described
 exactly as one read through it: `list_fact_tables`, the fact browse, a slice read and `evaluate_pipeline` serve the
 description as before, modelled or not.
+
+**Each subject level is a column.** A table's slice, and so its model, carries one string column per level of its
+subject hierarchy, from the root down to the table's own level, named by the level and holding that level's member id
+(null when a row sits above the level). They follow `subject_path`, root first; every other column keeps its name, type
+and order. For a `stores` hierarchy with levels `region`, `site`, `department`, a table at `department` carries `region`,
+`site` and `department`, and a table at `site` carries `region` and `site`. The level columns are existence columns,
+classified `existence:<table>` like `subject` and the period columns, so two tables that share a level can be related on
+it, and a view filters, groups or joins on a key without parsing `subject_path`:
+
+```fsharp skip=fragment
+Relations = [
+    { Name = "department-site"; Left = "daily-department"; Right = "daily-site"
+      On = [ "site", "site"; "period_from", "period_from" ] }
+]
+```
+
+A relation on a level only one of the two tables carries is still refused (`DB-JOIN-DANGLING`): a table above that level
+has no column for it. `describe_dataset_model` lists each table's levels beside its description, and each level column's
+description says which level and hierarchy it reads.
+
+**Decision — a level column is named by its level, and a collision is refused, never renamed.** The level names come
+from the table's subject definition (`SubjectDefinition.Levels`, down to the table's `Level`); nothing on the table
+restates them. A level whose name another column of the table already takes would read as that column, so the facts
+companion's structural preflight (validator `fact-table-level-columns`, rule `fact-table-level-column-collision`) refuses
+the start, naming the module, the table and the collision, and `DatasetModelRegistry.register` refuses a modelled table
+by the same rule. A collision is a level named like a fixed column (`row`, `subject`, `subject_path`, `period_from`,
+`period_to`, `period_label`), like a metric the table carries or a column under it (`m`, `m/…`), or like an earlier level
+of the same hierarchy (`FactBrowseSlice.levelCollisions`). A prefixed or suffixed name would have avoided some of these,
+but every key a relation or a view names would then differ from the level the author declared, and a metric named like
+the prefix would still collide; one rule with a named refusal is the smaller surface. The remedy is to rename the level
+or the metric.
 
 **What the composition checks.** The fact-table preflight (`FactTablePreflight`) refuses, by rule:
 

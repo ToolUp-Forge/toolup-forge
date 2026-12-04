@@ -33,11 +33,15 @@ ToolUp.Facts.FactBrowseSlice.SubjectColumn : System.String (literal)
 ToolUp.Facts.FactBrowseSlice.ToColumn : System.String (literal)
 ToolUp.Facts.FactBrowseSlice.branchFilter(Microsoft.FSharp.Collections.FSharpList`1[System.String]) : Microsoft.FSharp.Collections.FSharpList`1[Fuaran.Compute.Transform]
 ToolUp.Facts.FactBrowseSlice.build(Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.FactSliceCell]) : Microsoft.FSharp.Core.FSharpResult`2[Fuaran.Core.Table, System.String]
+ToolUp.Facts.FactBrowseSlice.buildWithLevels(Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.FactSliceCell]) : Microsoft.FSharp.Core.FSharpResult`2[Fuaran.Core.Table, System.String]
 ToolUp.Facts.FactBrowseSlice.coversRows(ToolUp.Facts.FactSlice, ToolUp.Facts.FactRowQuery) : System.Boolean
 ToolUp.Facts.FactBrowseSlice.coversSeries(ToolUp.Facts.FactSlice, ToolUp.Facts.FactSeriesQuery) : System.Boolean
 ToolUp.Facts.FactBrowseSlice.decode(ToolUp.Facts.FactSlice) : Microsoft.FSharp.Core.FSharpResult`2[Fuaran.Core.Table, System.String]
+ToolUp.Facts.FactBrowseSlice.describeCollision(ToolUp.Facts.FactSliceLevelCollision) : System.String
 ToolUp.Facts.FactBrowseSlice.encode(Fuaran.Core.Table) : Microsoft.FSharp.Core.FSharpResult`2[System.String, System.String]
+ToolUp.Facts.FactBrowseSlice.fixedColumns : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
 ToolUp.Facts.FactBrowseSlice.hold(ToolUp.Facts.FactSlice) : Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.FactBrowseSlice+Held, System.String]
+ToolUp.Facts.FactBrowseSlice.levelCollisions(Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[System.String]) : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.FactSliceLevelCollision]
 ToolUp.Facts.FactBrowseSlice.metricColumn(System.String, System.String) : System.String
 ToolUp.Facts.FactBrowseSlice.parseDecimal(System.String) : System.Decimal
 ToolUp.Facts.FactBrowseSlice.parseTimestamp(System.String) : System.DateTime
@@ -49,6 +53,7 @@ ToolUp.Facts.FactBrowseSlice.rowPage(ToolUp.Facts.FactBrowseSlice+Held, ToolUp.F
 ToolUp.Facts.FactBrowseSlice.series(ToolUp.Facts.FactBrowseSlice+Held, ToolUp.Facts.FactSeriesQuery) : Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.FactSeries, System.String]
 ToolUp.Facts.FactBrowseSlice.seriesPoints(ToolUp.Facts.FactSeriesQuery) : Microsoft.FSharp.Collections.FSharpList`1[Fuaran.Compute.Transform]
 ToolUp.Facts.FactBrowseSlice.summaryAggregate(System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String]) : Microsoft.FSharp.Collections.FSharpList`1[Fuaran.Compute.Transform]
+ToolUp.Facts.FactBrowseSlice.tableLevels(Microsoft.FSharp.Collections.FSharpList`1[System.String], System.String) : Microsoft.FSharp.Collections.FSharpList`1[System.String]
 ToolUp.Facts.FactBrowseSlice.timestampText(System.DateTime) : System.String
 ToolUp.Facts.FactBrowseSlice+Held (class)
 ToolUp.Facts.FactBrowseSlice+Held..ctor(ToolUp.Facts.FactSlice, Fuaran.Compute.Prepared)
@@ -255,6 +260,22 @@ ToolUp.Facts.FactSliceCell.Subject : System.String { get }
 ToolUp.Facts.FactSliceCell.SubjectPath : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
 ToolUp.Facts.FactSliceCell.Value : Microsoft.FSharp.Core.FSharpOption`1[System.Decimal] { get }
 ToolUp.Facts.FactSliceCell.WithheldPolicy : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
+ToolUp.Facts.FactSliceLevelCollision (class)
+ToolUp.Facts.FactSliceLevelCollision.IsFixedColumn : System.Boolean { get }
+ToolUp.Facts.FactSliceLevelCollision.IsMetricColumn : System.Boolean { get }
+ToolUp.Facts.FactSliceLevelCollision.IsRepeatedLevel : System.Boolean { get }
+ToolUp.Facts.FactSliceLevelCollision.Tag : System.Int32 { get }
+ToolUp.Facts.FactSliceLevelCollision+FixedColumn (class)
+ToolUp.Facts.FactSliceLevelCollision+FixedColumn.level : System.String { get }
+ToolUp.Facts.FactSliceLevelCollision+MetricColumn (class)
+ToolUp.Facts.FactSliceLevelCollision+MetricColumn.level : System.String { get }
+ToolUp.Facts.FactSliceLevelCollision+MetricColumn.metric : System.String { get }
+ToolUp.Facts.FactSliceLevelCollision+RepeatedLevel (class)
+ToolUp.Facts.FactSliceLevelCollision+RepeatedLevel.level : System.String { get }
+ToolUp.Facts.FactSliceLevelCollision+Tags (class)
+ToolUp.Facts.FactSliceLevelCollision+Tags.FixedColumn : System.Int32 (literal)
+ToolUp.Facts.FactSliceLevelCollision+Tags.MetricColumn : System.Int32 (literal)
+ToolUp.Facts.FactSliceLevelCollision+Tags.RepeatedLevel : System.Int32 (literal)
 ToolUp.Facts.FactSliceMetric (class)
 ToolUp.Facts.FactSliceMetric..ctor(System.String, System.String, System.String)
 ToolUp.Facts.FactSliceMetric.DisplayFormat : System.String { get }

@@ -20,18 +20,20 @@ open ToolUp.Platform.VectorKnowledgeTypes
 // here to a `Fuaran.DB` model and checked:
 //
 //   - its tables are the module's fact tables, and each table's columns are
-//     the columns a pipeline reads its slice under (`FactBrowseSlice.build`'s
-//     layout), typed as the slice types them. Nothing is restated: a column's
-//     description is its `FactTableDescription` column's, and a table's own
-//     description stays the description's, served beside the model by its
-//     tools;
+//     the columns a pipeline reads its slice under (`FactBrowseSlice.buildWithLevels`'s
+//     layout, one column per subject level among them), typed as the slice
+//     types them. Nothing is restated: a column's description is its
+//     `FactTableDescription` column's, and a table's own description stays the
+//     description's, served beside the model by its tools;
 //   - its relations are the model's joins and its measures the model's
 //     measures; the declaration checks (`FactTablePreflight.datasetModelDefects`)
 //     run first, then the model's own rules (`ModelRules.check`);
 //   - a column's classification is its disclosure: `surfaceable`, `internal`
 //     or `restricted:<policy>` for a metric's value and rendering, and
-//     `existence:<table>` for the row, subject, period and per-metric
-//     existence columns every slice read already serves.
+//     `existence:<table>` for the row, subject, subject level, period and
+//     per-metric existence columns every slice read already serves. A
+//     relation between two tables on a level both sit under is therefore a
+//     join between two columns the model holds.
 //
 // **Shape and cost, never disclosure.** The model declares no grant, row
 // policy or group floor. What one caller may know of it is its projection
@@ -82,7 +84,12 @@ module DatasetModelRefusal =
 /// `DatasetModelRegistry.register` makes one.
 [<Sealed>]
 type DatasetModelRegistry
-    internal (models: RegisteredDatasetModel list, descriptions: Map<string, FactTableDescription>) =
+    internal
+    (
+        models: RegisteredDatasetModel list,
+        descriptions: Map<string, FactTableDescription>,
+        levels: Map<string, string list>
+    ) =
     /// Every registered model, in module order.
     member _.Models = models
 
@@ -94,12 +101,17 @@ type DatasetModelRegistry
     /// composition described it.
     member _.TryDescription(table: string) : FactTableDescription option = descriptions.TryFind table
 
+    /// The subject levels a modelled table carries as columns, root first;
+    /// none for a table no model holds.
+    member _.LevelsOf(table: string) : string list =
+        levels.TryFind table |> Option.defaultValue []
+
 /// Lowering, checking and projecting dataset models.
 [<RequireQualifiedAccess>]
 module DatasetModelRegistry =
 
-    /// The classification the row, subject, period and per-metric existence
-    /// columns of `table` carry.
+    /// The classification the row, subject, subject level, period and
+    /// per-metric existence columns of `table` carry.
     let existenceClass (table: string) : string = "existence:" + table
 
     /// The classification a metric's value and rendering carry.
@@ -121,10 +133,12 @@ module DatasetModelRegistry =
         let bytes = SHA256.HashData(Encoding.UTF8.GetBytes(ModelWire.encodeNode model))
         "sha256:" + Convert.ToHexString(bytes).ToLowerInvariant()
 
-    /// The columns of `table` as a pipeline reads its slice, each with its
-    /// classification and, for a metric's value, its description.
+    /// The columns of `table` as a pipeline reads its slice, its subject
+    /// levels' among them, each with its classification and, for a metric's
+    /// value or a level, its description.
     let private columnsOf
         (table: FactTableDefinition)
+        (levels: string list)
         (description: FactTableDescription option)
         : Result<(Field * string) list, string> =
         let metrics = FactTableDefinition.metrics table
@@ -139,7 +153,13 @@ module DatasetModelRegistry =
             |> List.map (fun c -> c.Metric, disclosureClass (FactTableDefinition.columnDisclosure table c))
             |> Map.ofList
 
-        FactBrowseSlice.build metrics []
+        let levelDescription (level: string) =
+            sprintf
+                "The member id of the row's subject at level '%s' of hierarchy '%s'; null when the row sits above that level. A key: a relation may join on it, and a view may filter or group by it."
+                level
+                table.Hierarchy
+
+        FactBrowseSlice.buildWithLevels levels metrics []
         |> Result.map (fun slice ->
             slice.Schema
             |> List.map (fun field ->
@@ -158,20 +178,24 @@ module DatasetModelRegistry =
 
                     match rendering with
                     | Some m -> field, valueClass[m]
+                    | None when List.contains field.Name levels ->
+                        Field.withDescription (levelDescription field.Name) field, existenceClass table.Id
                     | None -> field, existenceClass table.Id))
 
     /// Lower one declaration to a `Fuaran.DB` model. Assumes the declaration
-    /// checks passed: every table it names is one its module declares.
+    /// checks passed: every table it names is one its module declares, and
+    /// `levels` holds each one's subject levels.
     let internal lower
         (moduleName: string)
         (declaration: DatasetModelDeclaration)
         (tables: Map<string, FactTableDefinition>)
+        (levels: Map<string, string list>)
         (descriptions: Map<string, FactTableDescription>)
         : Result<ModelNode, string> =
         let tableNodes =
             declaration.Tables
             |> List.map (fun id ->
-                columnsOf tables[id] (descriptions.TryFind id)
+                columnsOf tables[id] (levels.TryFind id |> Option.defaultValue []) (descriptions.TryFind id)
                 |> Result.map (fun columns -> id, columns))
 
         match
@@ -260,17 +284,38 @@ module DatasetModelRegistry =
             }
 
     /// Check and lower every dataset model the composition declares: the
-    /// declaration checks first, each refused by its rule, then each lowered
-    /// model's own rules. `Ok` holds every model; `Error` every refusal found.
+    /// declaration checks first, each refused by its rule, a modelled table
+    /// whose subject level collides with another of its columns among them
+    /// (`FactTableLevelColumns.CollisionRule`), then each lowered model's own
+    /// rules. `Ok` holds every model; `Error` every refusal found.
     let check (composition: FactTableComposition) : Result<DatasetModelRegistry, DatasetModelRefusal list> =
         let descriptions =
             composition.Descriptions
             |> List.map (fun r -> r.Description.TableId, r.Description)
             |> Map.ofList
 
+        let subjects = composition.Subjects |> List.map _.Definition
+
+        let modelled =
+            composition.Tables
+            |> List.filter (fun t ->
+                composition.DatasetModels
+                |> List.exists (fun m -> m.Module = t.Module && List.contains t.Definition.Id m.Model.Tables))
+
+        let levels =
+            modelled
+            |> List.map (fun t -> t.Definition.Id, FactTableLevelColumns.levelsOf subjects t.Definition)
+            |> Map.ofList
+
         let declarationRefusals =
-            FactTablePreflight.datasetModelDefects composition
-            |> List.map (fun d -> DatasetModelRefusal.Declaration(d.RuleCode, d.Message))
+            (FactTablePreflight.datasetModelDefects composition
+             |> List.map (fun d -> DatasetModelRefusal.Declaration(d.RuleCode, d.Message)))
+            @ (FactTableLevelColumns.collisions subjects modelled
+               |> List.map (fun c ->
+                   DatasetModelRefusal.Declaration(
+                       FactTableLevelColumns.CollisionRule,
+                       FactTableLevelColumns.describe c
+                   )))
 
         if not declarationRefusals.IsEmpty then
             Error declarationRefusals
@@ -284,7 +329,7 @@ module DatasetModelRegistry =
                         |> List.map (fun t -> t.Definition.Id, t.Definition)
                         |> Map.ofList
 
-                    match lower r.Module r.Model tables descriptions with
+                    match lower r.Module r.Model tables levels descriptions with
                     | Error e -> Error [ DatasetModelRefusal.ModelRule(r.Module, "DB-LOWER", e) ]
                     | Ok model ->
                         match ModelRules.check model with
@@ -306,7 +351,7 @@ module DatasetModelRegistry =
                     | Error e -> e
                     | Ok _ -> [])
             with
-            | [] -> Ok(DatasetModelRegistry(lowered |> List.choose Result.toOption, descriptions))
+            | [] -> Ok(DatasetModelRegistry(lowered |> List.choose Result.toOption, descriptions, levels))
             | refusals -> Error refusals
 
     /// `check` over a composed app: its declared tables, metrics, descriptions

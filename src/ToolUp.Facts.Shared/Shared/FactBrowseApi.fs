@@ -929,19 +929,34 @@ type FactSliceCell = {
     RankAscending: int option
 }
 
+/// What a subject level's column would collide with in a slice. A level
+/// column is named by its level and never renamed, so a collision refuses
+/// the declaration (`FactBrowseSlice.levelCollisions`).
+[<RequireQualifiedAccess>]
+type FactSliceLevelCollision =
+    /// A column every slice carries (`row`, `subject`, `subject_path`, the
+    /// period columns).
+    | FixedColumn of level: string
+    /// A metric's value column, or a column under it (`m/…`).
+    | MetricColumn of level: string * metric: string
+    /// An earlier level of the same name.
+    | RepeatedLevel of level: string
+
 /// The view slice's layout, its codec, and the local reads
 /// over it: the drill-down page and the series as `Fuaran.Compute`
 /// `Transform` pipelines evaluated over the prepared slice. Fable-safe, so
 /// the client and a .NET test evaluate the same pipelines.
 ///
 /// **Layout.** One row per (subject, period), in subject-path then period
-/// order; the fixed columns, then eight per metric `m`:
+/// order; the fixed columns with one column per subject level after
+/// `subject_path`, then eight per metric `m`:
 ///
 /// | Column | Type | Holds |
 /// |---|---|---|
 /// | `row` | int | the row's position in that order |
 /// | `subject` | string | the readable subject |
 /// | `subject_path` | string | the member ids joined by `>` |
+/// | one per level `l`, root first | string | the subject's member id at `l`, or null when the row sits above `l` |
 /// | `period_from` / `period_to` | timestamp (ns) | the period |
 /// | `period_label` | string | its label, or null |
 /// | `m` | decimal | the value, or null (withheld, non-scalar, absent) |
@@ -983,6 +998,44 @@ module FactBrowseSlice =
     /// The name of one of metric `metric`'s columns (`""` is the value).
     let metricColumn (metric: string) (part: string) : string =
         if part = "" then metric else metric + "/" + part
+
+    /// The columns every slice carries, in layout order.
+    let fixedColumns: string list = [ RowColumn; SubjectColumn; PathColumn; FromColumn; ToColumn; LabelColumn ]
+
+    /// The subject levels a table's slice carries as columns: its
+    /// hierarchy's levels (`hierarchyLevels`, root first) down to and
+    /// including the table's own `level`. Each column is named by its level.
+    /// None when `level` is not one of the hierarchy's.
+    let tableLevels (hierarchyLevels: string list) (level: string) : string list =
+        match List.tryFindIndex (fun l -> l = level) hierarchyLevels with
+        | Some i -> List.truncate (i + 1) hierarchyLevels
+        | None -> []
+
+    /// Each level in `levels` whose column would take a name the slice gives
+    /// another column, in level order: a fixed column, a metric's value or a
+    /// column under it (`m/…`, which every read of the slice attributes to
+    /// metric `m`), or an earlier level of the same name.
+    let levelCollisions (levels: string list) (metrics: string list) : FactSliceLevelCollision list =
+        levels
+        |> List.mapi (fun i level ->
+            if List.contains level fixedColumns then
+                Some(FactSliceLevelCollision.FixedColumn level)
+            elif List.contains level (List.truncate i levels) then
+                Some(FactSliceLevelCollision.RepeatedLevel level)
+            else
+                metrics
+                |> List.tryFind (fun m -> level = m || level.StartsWith(m + "/", System.StringComparison.Ordinal))
+                |> Option.map (fun m -> FactSliceLevelCollision.MetricColumn(level, m)))
+        |> List.choose id
+
+    /// One sentence naming a collision.
+    let describeCollision (collision: FactSliceLevelCollision) : string =
+        match collision with
+        | FactSliceLevelCollision.FixedColumn level ->
+            sprintf "subject level '%s' would name a column every slice already carries" level
+        | FactSliceLevelCollision.MetricColumn(level, metric) ->
+            sprintf "subject level '%s' would name a column of metric '%s'" level metric
+        | FactSliceLevelCollision.RepeatedLevel level -> sprintf "subject level '%s' is declared twice" level
 
     let private instantType = TimestampType TimeUnit.Nanoseconds
 
@@ -1124,11 +1177,17 @@ module FactBrowseSlice =
         | None -> Null
 
     /// Build the slice's table from the gated heads: one row per (subject,
-    /// period), in subject-path then period order, one column group per
+    /// period), in subject-path then period order, one column per subject
+    /// level in `levels` (root first, `tableLevels`), and one column group per
     /// metric in `metrics`' order. A head whose metric is not in `metrics`
     /// is ignored; two heads of one metric on one row keep the later
-    /// `AsOf`.
-    let build (metrics: string list) (cells: FactSliceCell list) : Result<Table, string> =
+    /// `AsOf`. A level whose column collides with another
+    /// (`levelCollisions`) is refused, never renamed.
+    let buildWithLevels
+        (levels: string list)
+        (metrics: string list)
+        (cells: FactSliceCell list)
+        : Result<Table, string> =
         let rows =
             cells
             |> List.filter (fun c -> List.contains c.Metric metrics)
@@ -1174,6 +1233,11 @@ module FactBrowseSlice =
                 column RowColumn IntType (rows |> List.mapi (fun i _ -> Int i))
                 fixedColumn SubjectColumn StringType (fun c -> Str c.Subject)
                 fixedColumn PathColumn StringType (fun c -> Str(String.concat ">" c.SubjectPath))
+                yield!
+                    levels
+                    |> List.mapi (fun depth level ->
+                        fixedColumn level StringType (fun c ->
+                            List.tryItem depth c.SubjectPath |> Option.map Str |> Option.defaultValue Null))
                 fixedColumn FromColumn instantType (fun c -> Timestamp(timestampText c.PeriodFrom))
                 fixedColumn ToColumn instantType (fun c -> Timestamp(timestampText c.PeriodTo))
                 fixedColumn LabelColumn StringType (fun c -> optStr c.PeriodLabel)
@@ -1181,14 +1245,16 @@ module FactBrowseSlice =
             @ List.collect metricColumns metrics
 
         match
+            levelCollisions levels metrics,
             all
             |> List.tryPick (fun r ->
                 match r with
                 | Error e -> Some e
                 | Ok _ -> None)
         with
-        | Some e -> Error(columnError e)
-        | None ->
+        | collision :: _, _ -> Error("The slice could not be built: " + describeCollision collision + ".")
+        | [], Some e -> Error(columnError e)
+        | [], None ->
             let pairs =
                 all
                 |> List.choose (fun r ->
@@ -1204,6 +1270,11 @@ module FactBrowseSlice =
             match Table.validate table with
             | Error e -> Error(columnError e)
             | Ok() -> Ok table
+
+    /// `buildWithLevels` with no subject level columns: the layout of a
+    /// table whose hierarchy is not known to the reader.
+    let build (metrics: string list) (cells: FactSliceCell list) : Result<Table, string> =
+        buildWithLevels [] metrics cells
 
     /// A built table in the canonical codec.
     let encode (table: Table) : Result<string, string> =
