@@ -507,7 +507,8 @@ Which files have moved, and which are still in the Platform pack and why:
 every other pack whole. The file is written by `Select`. A name in it is `<row>/<list>` for a member of the family, or
 an unqualified name for the residue (`Platform`), as before the partition; `<row>/*` keeps a member whole. Each member
 reads its own share, and a member the file names nothing of runs its registration guard alone. The measurement the
-lane was cut from is in [`docs/migrations/1121-affected-lane-v0.md`](../migrations/1121-affected-lane-v0.md).
+lane was cut from is in [`docs/migrations/1121-affected-lane-v0.md`](../migrations/1121-affected-lane-v0.md), and the
+coverage map's figures are in [`docs/migrations/1119-affected-lane.md`](../migrations/1119-affected-lane.md).
 
 ```powershell
 dotnet run --project Build.fsproj -- Select --base origin/main --head HEAD --declared tests.txt --out .affected/selection.json
@@ -520,7 +521,7 @@ folded tree. A selected run becomes citable only once the gate runner accepts a 
 selection policy for this repository, and until then nothing reads its manifest but a person. **A release always runs
 `full`**, whatever any policy says.
 
-**What `Select` selects.** It unions three sources and records which source admitted each unit:
+**What `Select` selects.** It unions four sources and records which source admitted each unit:
 
 - **declared** — the lists the change is known to reach, from `--declared` (one per line: `<pack>/<list>`, or a bare
   Platform list by its label or by the binding a member's `Program.fs` registers; a bare binding is placed in the member
@@ -528,10 +529,56 @@ selection policy for this repository, and until then nothing reads its manifest 
 - **diffed** — every Platform-family list whose defining test file is in the diff, read off the members'
   registrations and the module the file defines. A new test file's lists are in by construction. An edited test file
   re-runs whole.
+- **derived** — every Platform-family list whose recorded run executed a changed source, read off the coverage map
+  (below). A change to a source a pack's start-up executed keeps that pack whole (`<row>/*`).
 - **always** — each member's registration guard, `Phase 175 — Public-API approval baseline` (in `Platform.PublicApi`),
   every other pack (the `pure` packs among them) and the Analyzers leg.
 
-There is no coverage map yet, so there is no derived source, and every manifest says `map: none`.
+### The coverage map: the derived source
+
+`test-coverage-map.json` at the repo root records, for every registered list of every Platform-family pack, the
+sources its run executed. `Select` reads it by default (`--map <file>` names another, `--map none` reads none). Without
+one the derived source is empty and the manifest says `map: none`.
+
+```powershell
+dotnet run --project Build.fsproj -- Coverage --jobs 4     # writes test-coverage-map.json over HEAD
+dotnet run --project Build.fsproj -- Coverage --run Platform.Scope --out .affected/scope-map.json   # one pack, a trial
+```
+
+**How it is recorded.** No coverage tool is involved. `Coverage` builds each family pack and runs each registered list
+alone, in its own process, with `TOOLUP_COVERAGE_OUT` set; `PackEntry.run` then records instead of running the lane.
+The process is started with `DOTNET_STARTUP_HOOKS` naming `ToolUp.Platform.Tests.Support.dll`, whose hook starts an
+in-process listener on the runtime's method-compilation events before `main`. Each method compiled is mapped to its
+source documents through the assembly's portable PDB. What compiled before the list started is the pack's start-up,
+attributed to every list of the pack; what compiled during the list is the list's. A list that fails, or fails beside
+others, is run again alone before its record stands, and a list with no record fails the target. The map names the
+commit it was recorded over (`tree`, `treeTime`), so `Coverage` refuses a tree with tracked changes, and it carries a
+digest of its own content: a hand-edited map fails to parse, and `Select` fails rather than reading it.
+
+**What it costs.** A full recording runs every family list once, each in its own process (about ten seconds of start-up
+apiece). The figure is in the migration note. It is not a gate step: nothing in the gate reads the map
+(`gate-reads.json` names it under `notRead`), so a map-only commit is gate-inert.
+
+**Who keeps it current.** The scheduled `coverage-map` workflow re-records it weekly on `main` and commits it when it
+moved. A map stays usable for `maxAgeDays` (14) after the commit it was recorded over. **A stale map is a finding**, not
+a skipped list: `Select` fires `stale-map` and runs the full lane until the map is re-recorded.
+
+**What the map cannot see, and the rules that cover it.** Method-compilation events see a method the first time it
+runs, so a map is blind to a source whose code runs without being compiled there: an F# `inline` body (copied into its
+callers), a `[<Literal>]` (copied into its users at compile time), a file the run reads rather than executes, and code a
+child process runs. Three rules force the full lane over the first two, and over anything the map has not seen:
+
+| Rule | Fires on |
+|---|---|
+| `stale-map` | a map older than its bound, recorded over a commit not in the head's history, or missing a family pack |
+| `unmapped-path` | a changed path the family's projects compile or hold that no recorded run executed: a new file, a file of only literals or types, a resource. A residue test source, a family `Program.fs` and a path another rule names are left to their own source or rule. |
+| `inline-definition` | a changed non-test source in the family's projects that defines an `inline` member |
+
+A runtime-read file outside the family's projects (a baseline, a fixture, a document) is still the declared source's
+job, as under the graph source. A list that executes a changed source only through a background timer another list
+started may be attributed to that other list as well: an over-selection, never a skip.
+
+A shared test helper the map saw is no longer `unpinned-test-source`: the lists that ran it are derived instead.
 
 **Forcing paths run the full lane, and the manifest names the rule that fired:**
 
@@ -546,7 +593,8 @@ There is no coverage map yet, so there is no derived source, and every manifest 
 | `module-registry` | a module's `*Compose.fs`, the client's `RegisteredModules.fs` |
 | `test-support` | the Platform pack's `Support/`, `ToolUp.Platform.Testing`, a non-source file in the Platform pack |
 | `test-project` | a `*.Tests.fsproj` |
-| `unpinned-test-source` | a Platform test file whose lists cannot be named. Either it is registered only through an applied, argument-taking entry (a contract pack), or it defines no registered list at all (a helper other lists share). |
+| `unpinned-test-source` | a Platform test file whose lists cannot be named. Either it is registered only through an applied, argument-taking entry (a contract pack), or it defines no registered list at all (a helper other lists share), and the coverage map did not see it. |
+| `stale-map`, `unmapped-path`, `inline-definition` | under a coverage map only: the table above |
 
 Under a forcing rule the lists file holds `*`, so the Platform pack keeps every list and every leg runs. Each rule is
 pinned in both directions in `ToolUp.Platform.Build.Tests/AffectedLaneTests.fs`. A rule added without a pinned row
@@ -564,17 +612,18 @@ manifest beside it, runs every leg.
 
 **What the run says about itself.** `Select` writes the manifest (`--out`) and the lists file beside it (`.lists`),
 which points back at the manifest. Under `affected`, `VerifyAll` prints the manifest summary before anything runs:
-units by source, every skipped list, the forcing rules checked and any that fired, the legs, `map: none`. The Platform
-pack then prints each list it kept (with the line that kept it) and each it skipped, with case counts. A log cannot be
-mistaken for a full run.
+units by source, every skipped list, the forcing rules checked and any that fired, the legs, and the map it read: its
+path, its digest, the commit it was recorded over and its age in days against its bound (or `map: none`). The manifest
+carries the same in its `map` block. Each Platform-family pack then prints the map line, each list it kept (with the
+line that kept it) and each it skipped, with case counts. A log cannot be mistaken for a full run.
 
 **The keep is the one name-keyed selection, and it fails closed.** Every other lane selects by physical identity.
 `affected` reads names from a file, so it resolves each line to the registered lists it names: by label, or by
 binding through reflection. A line that names no registered list makes the pack exit non-zero before running
 anything, and so does a missing or empty lists file. This is the `--filter` lesson: a mistyped name must never become
 a green run of nothing. The manifest's skipped list is exact when every declared Platform name is a binding. A declared
-label is resolved only by the pack, so the manifest marks its skipped list `skippedExact: false` and the pack's own
-print is the exact account.
+label, or a derived list whose binding the registration no longer spells (`unresolvedDerived`), is resolved only by the
+pack, so the manifest marks its skipped list `skippedExact: false` and the pack's own print is the exact account.
 
 **The graph source: whole packs by the project graph.** `Select --source graph` selects packs instead of lists. A
 changed path belongs to the projects whose items name it; failing that, the projects whose wildcard items cover it;

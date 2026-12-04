@@ -34,6 +34,11 @@
 #   relies on the operator's local commit-template / `format.signoff`.
 # - `pull_request` against `main` — same, plus `dco`.
 # - `workflow_dispatch` — the same set, on demand.
+# - `schedule`, weekly on `main` — the same set, and `verify-all` first
+#   records the coverage map the `affected` lane derives its lists from;
+#   the `coverage-map` job commits it when it moved. A map older than its
+#   bound makes the lane run everything, so a missed week costs time,
+#   never a skipped list.
 #
 # Phase 614 chose `push` + `pull_request` for `fable-tier` DELIBERATELY,
 # and the reasoning is recorded here because the obvious alternative
@@ -64,8 +69,11 @@
 #
 # ─── Authentication ──────────────────────────────────────────────────
 #
-# No write scope. `contents: read` for checkout; `pull-requests: read`
-# is reserved for future enhancements (e.g. posting check-run summaries).
+# No write scope at the workflow level. `contents: read` for checkout;
+# `pull-requests: read` is reserved for future enhancements (e.g. posting
+# check-run summaries). The one exception is the scheduled `coverage-map`
+# job, which takes `contents: write` for itself to commit the map, runs
+# no code from the tree, and never runs on a push or a pull request.
 
 name: checks
 
@@ -79,9 +87,14 @@ on:
   # confirming a flake against an unchanged tree. Nothing in this
   # workflow deploys or publishes, so making it dispatchable is inert.
   workflow_dispatch:
+  # The weekly coverage-map recording (Mondays, 03:17 UTC).
+  schedule:
+    - cron: "17 3 * * 1"
 
 concurrency:
-  group: checks-${{ github.ref }}
+  # A push to `main` must not cancel the scheduled run, which is on the
+  # same ref and records the map; it gets a group of its own.
+  group: checks-${{ github.ref }}${{ github.event_name == 'schedule' && '-schedule' || '' }}
   cancel-in-progress: true
 
 permissions:
@@ -375,7 +388,8 @@ jobs:
   # Do not arm a leg while it has a red case.
   verify-all:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # The scheduled run records the coverage map before the suite.
+    timeout-minutes: ${{ github.event_name == 'schedule' && 210 || 60 }}
     steps:
       - uses: actions/checkout@v6
 
@@ -629,6 +643,25 @@ jobs:
           dotnet build-server shutdown
           free -m
 
+      # On the weekly schedule only: run each Platform-family list alone and
+      # record the sources it executed (docs/platform/testing-conventions.md,
+      # "The coverage map"). Before the suite, because the target refuses a
+      # tree with tracked changes and the map names the commit it recorded.
+      - name: Record the coverage map (schedule only)
+        if: github.event_name == 'schedule'
+        env:
+          MSBUILDDISABLENODEREUSE: "1"
+          TOOLUP_MODEL_EXECUTION_CORPUS: ${{ github.workspace }}/.model-execution-corpus/wire-fixtures
+        run: dotnet run --project Build.fsproj -- Coverage --jobs 2
+
+      - name: Upload the coverage map (schedule only)
+        if: github.event_name == 'schedule'
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-coverage-map
+          path: test-coverage-map.json
+          if-no-files-found: error
+
       # The count assertion is the point of this step, not decoration.
       # `VerifyAll` is a no-op that EXITS 0 when `BuildConfig.TestPacks`
       # is empty — a documented path, since the target ships in the SDK
@@ -691,6 +724,45 @@ jobs:
             echo "::error::Only ${passed} pack(s) ran; expected at least ${EXPECTED_PACKS}. A short run means the pack list shrank or VerifyAll no-opped, not that the suite got faster. Check GateManifest.rows in GateManifest.fs before lowering EXPECTED_PACKS; `dotnet run -- Gate --render` writes the manifest's count."
             exit 1
           fi
+
+  # ─── The coverage map's commit (schedule only) ───────────────────────
+  #
+  # Commits the map `verify-all` recorded, when it moved. It runs whatever
+  # the suite's verdict, because the map records what each list executed,
+  # failed or not, and a red suite is reported by its own job. The only
+  # job with write scope; it runs no code from the tree. A push rejected
+  # because `main` moved fails the job, and next week's run records again;
+  # meanwhile `Select` reports the map's age and fires `stale-map` past
+  # its bound.
+  coverage-map:
+    if: github.event_name == 'schedule' && !cancelled()
+    needs: verify-all
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Download the recorded map
+        uses: actions/download-artifact@v4
+        with:
+          name: test-coverage-map
+          path: .coverage-map
+
+      - name: Commit the map when it moved
+        run: |
+          set -euo pipefail
+          cp .coverage-map/test-coverage-map.json test-coverage-map.json
+          if git diff --quiet -- test-coverage-map.json && git ls-files --error-unmatch test-coverage-map.json >/dev/null 2>&1; then
+            echo "The coverage map did not move."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add test-coverage-map.json
+          git commit -m "test: re-record the coverage map" -m "Signed-off-by: github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>"
+          git push origin HEAD:main
 
   # ─── The armed cloud-parity leg (Phase 733) ─────────────────────────
   #

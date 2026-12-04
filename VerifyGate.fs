@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) Andrew J. Willshire / ToolUp Analytics Ltd (UK)
 
-/// Phase 735 — the `VerifyAll` gate serialises itself, machine-wide, per
+/// The `VerifyAll` gate serialises itself, machine-wide, per
 /// repository.
 ///
 /// **What this is for.** On 2026-08-27 three to four worktrees of this

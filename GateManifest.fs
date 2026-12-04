@@ -622,10 +622,15 @@ let ciOnlyJobs: (string * string) list = [
     "spdx-headers", "a shell lint over the Fable-packed sources' headers; no driver target"
     "fantomas", "the formatter's own `--check`, which `verify.ps1` also runs"
     "dco", "a commit-message lint; PR only, since direct-to-main is this repo's integration path"
+    "coverage-map", "commits the coverage map `verify-all` records on the weekly schedule; no driver target"
 ]
 
 /// What a job's "Gates?" column says when it is not simply `yes`.
-let jobNotes: (string * string) list = [ "dco", "PR only"; "perf-budget", "runs; not yet a required check" ]
+let jobNotes: (string * string) list = [
+    "dco", "PR only"
+    "perf-budget", "runs; not yet a required check"
+    "coverage-map", "schedule only; never a check"
+]
 
 // ─── Reads over the rows ─────────────────────────────────────────────
 
@@ -936,6 +941,8 @@ let notRead: (string * string) list = [
     "**/README.md",
     "file-name literal: AffectedLaneTests, TemplateGateTests and the driver's template gates name README.md for fixtures; the READMEs the gate opens are in reads (the root README, docs/**, samples/**) or a default input (src/**)"
     "THIRD_PARTY_NOTICES.md", "written, not read: the ThirdPartyNotices target emits it and no leg opens it"
+    "test-coverage-map.json",
+    "the coverage map: the Coverage target writes it and Select reads it to derive the affected lane's lists; no leg VerifyAll runs opens it, so a commit of the map alone is gate-inert"
     "gate-timings.json",
     "the gate's measured cost, written by GateTimings --record: GateReconcile reads it only to hold it against the manifest, and --record refuses to write a record that check fails, so committing a fold never flips a verdict; the stale-holder bound reads its budgets, which decide how long a run waits, never whether it passes"
     "docs-snippets/corpus-floor.txt",

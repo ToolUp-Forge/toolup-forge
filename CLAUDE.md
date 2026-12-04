@@ -198,6 +198,7 @@ The lanes, what each runs and what each costs: [`docs/platform/testing-conventio
 | `fable-wire-smoke` | WireTests, WireFable | Tree, Node | yes |
 | `ai-wire-conformance` | WireConformance, WireConformanceFable | Tree, Node | yes |
 | `verify-all` | 61 rows, every `Local` row of the full lane: Platform, Platform.Remoting, Platform.Infra, Platform.Config, Platform.Scope, Platform.Jobs, Platform.Audit, Platform.PublicApi, Forms, Scheduling, AIProviders, Stripe, Build, RemotingAnalyzers, Cli, Voice, AICookbooks, Algorithms, AlgorithmProviders, CloudParity, ArtefactSigning, ReportingDocx, ReportingXlsx, DataSources, OpenXml, OpenXmlSpreadsheet, AssetStore, SvgRasterizerSkia, Reporting, Offline, CompanionsIsolation, AIEvaluation, TriageCalibration, Tabular, Classification, DataSubject, ReportingHtmlPdf, Webhooks, JobSchedulers, NotificationChannels, AuditSinks, Storage, Secrets, EmbeddingProviders, EntityStores, TimeSeriesStores, FeatureFlagProviders, Media, GateReconcile, Fable, Samples, Analyzers, ScopeLiterals, ServiceConfigFold, NavRoleFinding, FuaranCoResolution, FuaranCoBuild, FuaranReferences, MergeDrivers, SourceCitations, UploadResults | Tree, Git, Docker, Network, Browser, Node, 108 env var(s) | yes |
+| `coverage-map` | — (CI-only: commits the coverage map `verify-all` records on the weekly schedule; no driver target) | — | schedule only; never a check |
 | `cloud-parity` | CloudParity | Tree, Docker, 8 env var(s) | yes |
 | `fable-tier` | Fable | Tree, Node | yes |
 | `doc-snippets` | DocSnippets | Tree | yes |
