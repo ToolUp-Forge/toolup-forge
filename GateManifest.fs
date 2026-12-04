@@ -510,6 +510,18 @@ let rows (b: Bodies) : GateLeg<Lane> list = [
     leg "FuaranReferences" b.FuaranReferences (set [ Lane.Full ]) [ Input.Tree; Input.Network ]
     |> seed (seconds 10.)
     leg "MergeDrivers" b.MergeDrivers readingLanes [ Input.Git ]
+    // Two textual checks over `src/**`, seconds each and no compile: every
+    // comment's API citation resolves against `api-baselines/`, and no
+    // production line discards a blob write's or delete's result. CI's
+    // `source-citations` job runs them too, for its early red.
+    leg "SourceCitations" b.SourceCitations readingLanes [ Input.Tree ]
+    |> seed (seconds 8.)
+    |> also (Site.Ci "source-citations")
+    |> preflight
+    leg "UploadResults" b.UploadResults readingLanes [ Input.Tree ]
+    |> seed (seconds 1.)
+    |> also (Site.Ci "source-citations")
+    |> preflight
 
     // ── Rows CI runs and `VerifyAll` does not ──────────────────────────
     // The wire layer on both hosts: the .NET pack and its Fable twin.
@@ -530,8 +542,6 @@ let rows (b: Bodies) : GateLeg<Lane> list = [
     // Every in-scope `fsharp` block compiles; the corpus may only grow.
     elsewhere "DocSnippets" (LegKind.Body b.DocSnippets) [ Site.Ci "doc-snippets" ] [ Input.Tree ]
     |> floor' (Floor.HighWater "docs-snippets/corpus-floor.txt")
-    elsewhere "SourceCitations" (LegKind.Body b.SourceCitations) [ Site.Ci "source-citations" ] [ Input.Tree ]
-    elsewhere "UploadResults" (LegKind.Body b.UploadResults) [ Site.Ci "source-citations" ] [ Input.Tree ]
     // The three template gates pack a closure from source and restore the
     // rest from nuget.org. `Templates` also installs each template client's
     // npm packages and bundles it with Vite.
@@ -915,6 +925,8 @@ let rowReads: (string * string list) list = [
     // The declared Fuaran leads it holds the floors against.
     "FuaranCoResolution", [ "docs/platform/open-core-boundary.md" ]
     "Samples", [ "samples/**" ]
+    // The surface every citation resolves against.
+    "SourceCitations", [ "api-baselines/**" ]
 ]
 
 /// Paths the census flags (a source names them) that the gate does not

@@ -243,7 +243,6 @@ rows and what they read; that trailer is the current list. At the time of writin
 
 | CI job | Rows | Before pushing, run |
 |---|---|---|
-| `source-citations` | `SourceCitations`, `UploadResults` | `dotnet run --project Build.fsproj -- VerifySourceCitations` and `-- VerifyUploadResults` (seconds; no compile) |
 | `doc-snippets` | `DocSnippets` | `dotnet run --project Build.fsproj -- VerifyDocSnippets` (compiles every in-scope doc block; minutes) |
 | `fable-wire-smoke`, `ai-wire-conformance` | `WireTests`, `WireFable`, `WireConformance`, `WireConformanceFable` | `dotnet run --project Build.fsproj -- Gate --run <row>` |
 | `templates` | `Templates`, `PackagedModuleTemplate`, `DataPlatformTemplate` | `-- VerifyTemplates`, `-- VerifyPackagedModuleTemplate`, `-- Gate --run DataPlatformTemplate` (need Node and the network) |
@@ -251,14 +250,12 @@ rows and what they read; that trailer is the current list. At the time of writin
 | `perf-budget`, `proofs` | `PerfBudget`, `Proofs` | `-- Gate --run <row>` |
 
 `spdx-headers` and `dco` have no row: the first lints the Fable-packed sources' headers, the second the commit
-messages of a PR. `fantomas` runs in `verify.ps1` too.
+messages of a PR. `fantomas` runs in `verify.ps1` too. The `source-citations` job's two rows, `SourceCitations` and
+`UploadResults`, are not on this list: they are `Local` rows of every reading lane and of `preflight`, and the job
+runs them again for its early red.
 
-Which of them a change needs is a question about what it touches, not a ritual. The two `source-citations` rows
-read only the tree and cost seconds, so run them on any change under `src/` or `docs/`. `UploadResults` refuses a
-production line that discards the result of a blob write or delete (the rule:
-[`storage-write-results.md`](storage-write-results.md)), which a local gate cannot see, so a discarded `Delete`
-lands green and fails CI on `main`. Run `DocSnippets` when a change moves a public signature a documentation
-block may call or edits a fenced block. Run a `templates` or `browser-smoke` row when a change touches the client
+Which of them a change needs is a question about what it touches, not a ritual. Run `DocSnippets` when a change
+moves a public signature a documentation block may call or edits a fenced block. Run a `templates` or `browser-smoke` row when a change touches the client
 tier, the templates or the package closure they restore.
 
 ## The `preflight` lane: the gate's cheap reds, in minutes
@@ -280,7 +277,9 @@ What it runs, in order:
 2. The rows of `GateManifest.rows` that carry `preflight`: `Platform.PublicApi` (the public-API baseline check, a
    one-list pack over every packable project's built surface), `GateReconcile` (with the temp hygiene check),
    `Fable` (the client tier's Fable compile and its `node:test` run), `Analyzers`, `ScopeLiterals`,
-   `ServiceConfigFold`, `NavRoleFinding` and `FuaranCoResolution`.
+   `ServiceConfigFold`, `NavRoleFinding`, `FuaranCoResolution`, `SourceCitations` (every comment's API citation
+   resolves against `api-baselines/`) and `UploadResults` (no production line discards a blob write's or delete's
+   result; the rule: [`storage-write-results.md`](storage-write-results.md)).
 
 A row joins the lane by `preflight` in the manifest, and only when it is minutes or less on its own, reads nothing
 beyond the tree, git and the Node toolchain, and is a check rather than a behavioural suite. `Samples` stays out
