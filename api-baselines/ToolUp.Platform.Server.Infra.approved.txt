@@ -2547,6 +2547,7 @@ ToolUp.Platform.Infra.ModelFitError (class)
 ToolUp.Platform.Infra.ModelFitError.IsGateUnitMismatch : System.Boolean { get }
 ToolUp.Platform.Infra.ModelFitError.IsProviderFailed : System.Boolean { get }
 ToolUp.Platform.Infra.ModelFitError.IsProviderNotFound : System.Boolean { get }
+ToolUp.Platform.Infra.ModelFitError.IsProviderRefused : System.Boolean { get }
 ToolUp.Platform.Infra.ModelFitError.Tag : System.Int32 { get }
 ToolUp.Platform.Infra.ModelFitError+GateUnitMismatch (class)
 ToolUp.Platform.Infra.ModelFitError+GateUnitMismatch.Item : ToolUp.Platform.Infra.GateUnitMismatch { get }
@@ -2555,10 +2556,14 @@ ToolUp.Platform.Infra.ModelFitError+ProviderFailed.kind : System.String { get }
 ToolUp.Platform.Infra.ModelFitError+ProviderFailed.message : System.String { get }
 ToolUp.Platform.Infra.ModelFitError+ProviderNotFound (class)
 ToolUp.Platform.Infra.ModelFitError+ProviderNotFound.kind : System.String { get }
+ToolUp.Platform.Infra.ModelFitError+ProviderRefused (class)
+ToolUp.Platform.Infra.ModelFitError+ProviderRefused.kind : System.String { get }
+ToolUp.Platform.Infra.ModelFitError+ProviderRefused.reason : System.String { get }
 ToolUp.Platform.Infra.ModelFitError+Tags (class)
 ToolUp.Platform.Infra.ModelFitError+Tags.GateUnitMismatch : System.Int32 (literal)
 ToolUp.Platform.Infra.ModelFitError+Tags.ProviderFailed : System.Int32 (literal)
 ToolUp.Platform.Infra.ModelFitError+Tags.ProviderNotFound : System.Int32 (literal)
+ToolUp.Platform.Infra.ModelFitError+Tags.ProviderRefused : System.Int32 (literal)
 ToolUp.Platform.Infra.ModelFitErrorModule (class)
 ToolUp.Platform.Infra.ModelFitErrorModule.describe(ToolUp.Platform.Infra.ModelFitError) : System.String
 ToolUp.Platform.Infra.ModelFitProviderCapabilities (class)
@@ -2790,6 +2795,10 @@ ToolUp.Platform.Infra.ModelPromotionSigningInput (class)
 ToolUp.Platform.Infra.ModelPromotionSigningInput.bytes(ToolUp.Platform.Infra.FitCompositeKey, ToolUp.Platform.Infra.ModelArtifactStatus, System.Collections.Generic.IEnumerable`1[System.String]) : System.Byte[]
 ToolUp.Platform.Infra.ModelPromotionSigningInput.canonical(ToolUp.Platform.Infra.FitCompositeKey, ToolUp.Platform.Infra.ModelArtifactStatus, System.Collections.Generic.IEnumerable`1[System.String]) : System.String
 ToolUp.Platform.Infra.ModelPromotionSigningInput.domain : System.String { get }
+ToolUp.Platform.Infra.ModelProviderRefusedException (class)
+ToolUp.Platform.Infra.ModelProviderRefusedException..ctor(System.String)
+ToolUp.Platform.Infra.ModelProviderRefusedException..ctor(System.String, System.Exception)
+ToolUp.Platform.Infra.ModelProviderRefusedException.Reason : System.String { get }
 ToolUp.Platform.Infra.ModelRegistration (class)
 ToolUp.Platform.Infra.ModelRegistration..ctor(ToolUp.Platform.Infra.ModelArtifact, ToolUp.Platform.Infra.ModelRegistrationNovelty)
 ToolUp.Platform.Infra.ModelRegistration.Artifact : ToolUp.Platform.Infra.ModelArtifact { get }
@@ -3608,6 +3617,7 @@ ToolUp.Platform.Infra.ScoreError.IsInputUnavailable : System.Boolean { get }
 ToolUp.Platform.Infra.ScoreError.IsNotApproved : System.Boolean { get }
 ToolUp.Platform.Infra.ScoreError.IsProviderFailed : System.Boolean { get }
 ToolUp.Platform.Infra.ScoreError.IsProviderNotFound : System.Boolean { get }
+ToolUp.Platform.Infra.ScoreError.IsProviderRefused : System.Boolean { get }
 ToolUp.Platform.Infra.ScoreError.IsStorageFailure : System.Boolean { get }
 ToolUp.Platform.Infra.ScoreError.Tag : System.Int32 { get }
 ToolUp.Platform.Infra.ScoreError+InputSchemaMismatch (class)
@@ -3621,6 +3631,9 @@ ToolUp.Platform.Infra.ScoreError+ProviderFailed.message : System.String { get }
 ToolUp.Platform.Infra.ScoreError+ProviderFailed.providerId : System.String { get }
 ToolUp.Platform.Infra.ScoreError+ProviderNotFound (class)
 ToolUp.Platform.Infra.ScoreError+ProviderNotFound.providerId : System.String { get }
+ToolUp.Platform.Infra.ScoreError+ProviderRefused (class)
+ToolUp.Platform.Infra.ScoreError+ProviderRefused.providerId : System.String { get }
+ToolUp.Platform.Infra.ScoreError+ProviderRefused.reason : System.String { get }
 ToolUp.Platform.Infra.ScoreError+StorageFailure (class)
 ToolUp.Platform.Infra.ScoreError+StorageFailure.reason : System.String { get }
 ToolUp.Platform.Infra.ScoreError+Tags (class)
@@ -3629,6 +3642,7 @@ ToolUp.Platform.Infra.ScoreError+Tags.InputUnavailable : System.Int32 (literal)
 ToolUp.Platform.Infra.ScoreError+Tags.NotApproved : System.Int32 (literal)
 ToolUp.Platform.Infra.ScoreError+Tags.ProviderFailed : System.Int32 (literal)
 ToolUp.Platform.Infra.ScoreError+Tags.ProviderNotFound : System.Int32 (literal)
+ToolUp.Platform.Infra.ScoreError+Tags.ProviderRefused : System.Int32 (literal)
 ToolUp.Platform.Infra.ScoreError+Tags.StorageFailure : System.Int32 (literal)
 ToolUp.Platform.Infra.ScoreErrorModule (class)
 ToolUp.Platform.Infra.ScoreErrorModule.describe(ToolUp.Platform.Infra.ScoreError) : System.String

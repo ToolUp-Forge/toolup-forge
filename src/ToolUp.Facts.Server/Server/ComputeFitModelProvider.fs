@@ -47,6 +47,12 @@ open ToolUp.Platform.Infra
 // input declared host-rounded) is refused by name: a model whose scores the
 // gate cannot reproduce is not one this provider registers.
 //
+// **A refusal is final.** The fit and the score are deterministic, so a
+// refusal of the request, of the vintage's content or by the kernel is the
+// same refusal on every retry: it reaches the job layer as the provider's
+// refusal and fails the job once. Only an unreadable vintage or artifact is
+// reported as a failure a retry may clear.
+//
 // **An unchanged refit is not refitted.** The artifact is stored under its
 // composite key; a fit whose key is already stored returns the stored
 // outcome, re-derived from the stored bytes after their digest is checked.
@@ -114,8 +120,31 @@ module ComputeFitRefusal =
         | ComputeFitRefusal.NotConverged -> "the fit did not converge"
         | ComputeFitRefusal.ArtifactUnavailable reason -> sprintf "the fitted artifact is unavailable: %s" reason
 
-/// The refusal, raised where a seam's signature has no `Result` (`IModelFitProvider.Fit`):
-/// the fit envelope reports it as the provider's failure, naming it.
+    /// `true` when the same request may succeed later: the dataset vintage or
+    /// the stored artifact could not be read. Every other refusal is a
+    /// property of the request, the vintage's content or the kernel, which a
+    /// retry does not move.
+    let isRetriable (refusal: ComputeFitRefusal) : bool =
+        match refusal with
+        | ComputeFitRefusal.DatasetUnavailable _
+        | ComputeFitRefusal.ArtifactUnavailable _ -> true
+        | ComputeFitRefusal.SeedNotNone _
+        | ComputeFitRefusal.SpecUnreadable _
+        | ComputeFitRefusal.SpecHashMismatch _
+        | ComputeFitRefusal.NotAFit _
+        | ComputeFitRefusal.NotExact _
+        | ComputeFitRefusal.ColumnUnsupported _
+        | ComputeFitRefusal.ValueOutOfRange _
+        | ComputeFitRefusal.NoTrainingValues _
+        | ComputeFitRefusal.EvaluationFailed _
+        | ComputeFitRefusal.RankDeficient _
+        | ComputeFitRefusal.NotConverged -> false
+
+/// The refusal, raised where a seam's signature has no `Result` (`IModelFitProvider.Fit`).
+/// One a retry may clear is raised as is, and the fit envelope reports it as the
+/// provider's failure; any other is raised as the cause of a
+/// `ModelProviderRefusedException`, which the envelope reports as the provider's
+/// refusal, failing the job once.
 exception ComputeFitRefused of ComputeFitRefusal with
     override this.Message = ComputeFitRefusal.describe this.Data0
 
@@ -1109,7 +1138,10 @@ type ComputeFitModelProvider(datasets: IDatasetStore, artifacts: IDataObjectStor
         member _.Fit(request) = async {
             match! ComputeFitModelProvider.fitWith datasets artifacts request with
             | Ok outcome -> return outcome
-            | Error refusal -> return raise (ComputeFitRefused refusal)
+            | Error refusal when ComputeFitRefusal.isRetriable refusal -> return raise (ComputeFitRefused refusal)
+            | Error refusal ->
+                return
+                    raise (ModelProviderRefusedException(ComputeFitRefusal.describe refusal, ComputeFitRefused refusal))
         }
 
     interface IModelScoreProvider with
@@ -1121,9 +1153,12 @@ type ComputeFitModelProvider(datasets: IDatasetStore, artifacts: IDataObjectStor
             match! ComputeFitModelProvider.predictWith artifacts context schema rows with
             | Ok prediction -> return Ok prediction
             | Error(ComputeFitRefusal.EvaluationFailed reason) -> return Error(ScoreError.InputSchemaMismatch reason)
-            | Error refusal ->
+            | Error refusal when ComputeFitRefusal.isRetriable refusal ->
                 return
                     Error(ScoreError.ProviderFailed(ComputeFitModelProvider.Kind, ComputeFitRefusal.describe refusal))
+            | Error refusal ->
+                return
+                    Error(ScoreError.ProviderRefused(ComputeFitModelProvider.Kind, ComputeFitRefusal.describe refusal))
         }
 
     interface IModelEvaluationMetrics with

@@ -191,6 +191,17 @@ Five primitive fields, emittable with `curl`:
 | `error` | Required for `"failed"` — a human-readable description. Never embed a credential in it. |
 | `retriable` | Read only for `"failed"`. Absent means `false`: a worker that does not say is not asserting the work is worth re-running, and the other default re-submits a malformed payload forever. |
 
+### A failure, or a refusal
+
+`retriable` is the one distinction the platform's job layer acts on. A failed fit you mark `"retriable": true` is a
+**failure**: the fit job is attempted again under its retry policy, so send it only for a cause that may clear (a
+store you could not reach, a node that went away). A failed fit you mark `false`, or leave unmarked, is a **refusal**:
+the request cannot succeed however often it is asked, and the fit job fails once, with your `error` text in its
+failure, instead of spending its remaining attempts on the same answer. A model that will not converge on this data,
+a specification you cannot read and a dataset format you do not implement are refusals. The platform's own refusals
+of a fit (an envelope you do not accept, a scope mismatch, an unreadable artifact descriptor) are terminal in the same
+way. See [`../migrations/1447-provider-refusals.md`](../migrations/1447-provider-refusals.md).
+
 The route sits outside the session-auth and CSRF envelope precisely so a service with no browser and no cookie jar can reach it. It is paid for by the per-handle secret, a uniform refusal, a per-source throttle, and an audit row on every outcome.
 
 ### Idempotency: re-delivering the same handle

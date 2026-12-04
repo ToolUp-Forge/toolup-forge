@@ -605,6 +605,7 @@ ToolUp.Facts.ComputeFitRefusal+ValueOutOfRange (class)
 ToolUp.Facts.ComputeFitRefusal+ValueOutOfRange.column : System.String { get }
 ToolUp.Facts.ComputeFitRefusalModule (class)
 ToolUp.Facts.ComputeFitRefusalModule.describe(ToolUp.Facts.ComputeFitRefusal) : System.String
+ToolUp.Facts.ComputeFitRefusalModule.isRetriable(ToolUp.Facts.ComputeFitRefusal) : System.Boolean
 ToolUp.Facts.ComputeFitRefused (class)
 ToolUp.Facts.ComputeFitRefused..ctor()
 ToolUp.Facts.ComputeFitRefused..ctor(ToolUp.Facts.ComputeFitRefusal)
