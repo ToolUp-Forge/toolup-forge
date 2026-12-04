@@ -366,6 +366,12 @@ module CoverageMap =
 
         let private methods = ConcurrentQueue<string * int>()
 
+        /// The flush barriers delivered so far, by name.
+        let private barriers = ConcurrentDictionary<string, unit>()
+
+        [<Literal>]
+        let private BarrierPrefix = "ToolUpCoverageFlush_"
+
         type private Listener() =
             inherit EventListener()
 
@@ -385,8 +391,10 @@ module CoverageMap =
                         | i when i >= 0 -> e.Payload[i]
                         | _ -> null
 
-                    match at "MethodNamespace", at "MethodToken" with
-                    | :? string as ns, token when not (isNull token) -> methods.Enqueue(ns, Convert.ToInt32 token)
+                    match at "MethodNamespace", at "MethodName", at "MethodToken" with
+                    | _, (:? string as name), _ when name.StartsWith(BarrierPrefix, StringComparison.Ordinal) ->
+                        barriers.TryAdd(name, ()) |> ignore
+                    | :? string as ns, _, token when not (isNull token) -> methods.Enqueue(ns, Convert.ToInt32 token)
                     | _ -> ()
 
         let mutable private listener: Listener option = None
@@ -402,20 +410,23 @@ module CoverageMap =
         /// The position the next recorded method will take.
         let mark () = methods.Count
 
-        type private FlushSentinel =
-            [<MethodImpl(MethodImplOptions.NoInlining)>]
-            static member Touch() = Environment.TickCount64
-
         /// Wait until every method compiled so far has been delivered: compile
-        /// a method nothing has called, and wait for its own event.
+        /// a dynamic method of a name never used before, and wait for its own
+        /// event. Raises when it does not arrive, rather than recording less.
         let flush () =
-            let name = typeof<FlushSentinel>.FullName
-            FlushSentinel.Touch() |> ignore
+            let name = BarrierPrefix + Guid.NewGuid().ToString("N")
+            let barrier = Reflection.Emit.DynamicMethod(name, typeof<int>, Type.EmptyTypes)
+            let il = barrier.GetILGenerator()
+            il.Emit(Reflection.Emit.OpCodes.Ldc_I4_1)
+            il.Emit(Reflection.Emit.OpCodes.Ret)
+            barrier.Invoke(null, null) |> ignore
             let deadline = DateTime.UtcNow.AddSeconds 30.
 
-            while not (methods |> Seq.exists (fun (ns, _) -> ns = name))
-                  && DateTime.UtcNow < deadline do
-                Threading.Thread.Sleep 50
+            while not (barriers.ContainsKey name) && DateTime.UtcNow < deadline do
+                Threading.Thread.Sleep 20
+
+            if not (barriers.ContainsKey name) then
+                failwith "the coverage recorder's flush barrier never arrived: the runtime's events are not reaching it"
 
         /// The methods recorded before `mark` and from it on.
         let split (at: int) =

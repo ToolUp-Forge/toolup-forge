@@ -141,6 +141,118 @@ let private selectOver (paths: string list) (declared: string list) =
         Command = "dotnet run --project Build.fsproj -- Select --base base0 --head head0 --out out/selection.json"
     }
 
+// ─── The coverage map ────────────────────────────────────────────────
+
+/// A KnowledgeBase server file Alpha's recorded run executed.
+let private kbFile = "src/ToolUp.KnowledgeBase.Server/Server/Notes.fs"
+
+/// A server file the pack's start-up executed.
+let private bootFile = "src/ToolUp.KnowledgeBase.Server/Server/Boot.fs"
+
+/// A server file the family compiles and no recorded run executed.
+let private unrunFile = "src/ToolUp.KnowledgeBase.Server/Server/Unrun.fs"
+
+/// A server file defining an `inline` member, executed by Alpha.
+let private inlineFile = "src/ToolUp.KnowledgeBase.Server/Server/Inlined.fs"
+
+let private residueProject =
+    "src/ToolUp.Platform.Tests/ToolUp.Platform.Tests.fsproj"
+
+/// The synthetic pack's files, its project over the KnowledgeBase server
+/// project, and a Forms project the family does not reference.
+let private mapFiles =
+    files
+    |> Map.add
+        residueProject
+        "<Project>\n<ItemGroup>\n<Compile Include=\"InProcess\\AlphaTests.fs\" />\n<Compile Include=\"InProcess\\SharedFixtures.fs\" />\n<ProjectReference Include=\"..\\ToolUp.KnowledgeBase.Server\\ToolUp.KnowledgeBase.Server.fsproj\" />\n</ItemGroup>\n</Project>\n"
+    |> Map.add
+        "src/ToolUp.KnowledgeBase.Server/ToolUp.KnowledgeBase.Server.fsproj"
+        "<Project>\n<ItemGroup>\n<Compile Include=\"Server\\Boot.fs\" />\n<Compile Include=\"Server\\Notes.fs\" />\n<Compile Include=\"Server\\Unrun.fs\" />\n<Compile Include=\"Server\\Inlined.fs\" />\n</ItemGroup>\n</Project>\n"
+    |> Map.add bootFile "module ToolUp.KnowledgeBase.Boot\n\nlet started = 1\n"
+    |> Map.add unrunFile "module ToolUp.KnowledgeBase.Unrun\n\n[<Literal>]\nlet Limit = 3\n"
+    |> Map.add inlineFile "module ToolUp.KnowledgeBase.Inlined\n\nlet inline twice x = x + x\n"
+    |> Map.add "src/ToolUp.Forms.Server/Server/Forms.fs" "module ToolUp.Forms.Server.Forms\n"
+
+let private list (label: string) (binding: string option) (files: string list) : CoverageMap.ListRecord = {
+    Label = label
+    Binding = binding
+    Seconds = 1.0
+    Failed = false
+    Files = files
+}
+
+let private syntheticMap: CoverageMap.Map = {
+    Tree = "map0"
+    TreeTime = System.DateTimeOffset(2026, 11, 1, 0, 0, 0, System.TimeSpan.Zero)
+    MaxAgeDays = 14
+    Packs = [
+        {
+            Row = PlatformPack
+            Startup = [ bootFile ]
+            Lists = [
+                // Sorted, as a recorded map's lists are.
+                list "Alpha" (Some "ToolUp.Platform.Tests.InProcess.AlphaTests.tests") [
+                    inlineFile
+                    kbFile
+                    "src/ToolUp.Platform.Tests/InProcess/AlphaTests.fs"
+                    "src/ToolUp.Platform.Tests/InProcess/SharedFixtures.fs"
+                ]
+                list "Beta" (Some "ToolUp.Platform.Tests.InProcess.BetaTests.tests") [
+                    "src/ToolUp.Platform.Tests/InProcess/BetaTests.fs"
+                ]
+                // A contract pack's instance: no binding names it.
+                list "Default" None [ kbFile ]
+            ]
+        }
+    ]
+}
+
+/// The selection over `paths` reading `map`, `age` days old (`None`: its tree
+/// is not in the head's history).
+let private mapOver (map: CoverageMap.Map) (age: float option) (paths: string list) =
+    select {
+        Base = Some "base0"
+        Head = Some "head0"
+        Paths = paths
+        Declared = []
+        Packs = [ PlatformPack; "Forms"; "Voice" ]
+        Family = []
+        Graph = None
+        Map =
+            Some {
+                Map = map
+                Digest = CoverageMap.digestOf map
+                Path = CoverageMap.FileName
+                Age = age |> Option.map System.TimeSpan.FromDays
+                FamilyProjects = [ residueProject ]
+            }
+        Read = fun p -> Map.tryFind p mapFiles
+        ListsFile = "out/selection.lists"
+        Command = "Select --base base0 --head head0"
+    }
+
+let private fresh = mapOver syntheticMap (Some 1.0)
+
+/// Two methods nothing else calls: the recorder's case compiles one before
+/// its window opens and one inside it.
+type private RecorderBefore =
+    [<System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)>]
+    static member Touch() = System.Environment.ProcessId
+
+type private RecorderInside =
+    [<System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)>]
+    static member Touch() = System.Environment.ProcessId
+
+let private firedRules (m: Manifest) = m.Fired |> List.map _.Rule
+
+/// Each rule a map adds, with a selection that must fire it and one that
+/// must not. A rule the map adds without a row here fails the coverage case.
+let private mapRuleTable: (string * (unit -> Manifest) * (unit -> Manifest)) list = [
+    StaleMapRule, (fun () -> mapOver syntheticMap (Some 20.0) [ kbFile ]), (fun () -> fresh [ kbFile ])
+    UnmappedRule, (fun () -> fresh [ unrunFile ]), (fun () -> fresh [ kbFile ])
+    InlineRule, (fun () -> fresh [ inlineFile ]), (fun () -> fresh [ kbFile ])
+]
+
 /// The Platform family on the real tree, read off the gate manifest's rows.
 let private realFamily () =
     familyOf (fst (GateReconcileTests.declared ()) |> List.map (fun p -> p.Name, p.Project))
@@ -738,6 +850,218 @@ let tests =
 
                 for part in parts do
                     Expect.contains (skippedPacks root) (pack part) (sprintf "ServerApp.fs selected %s" (pack part))
+        ]
+
+        testList "the coverage map — the derived source and its rules" [
+            for rule, fires, misses in mapRuleTable do
+                testCase (sprintf "%s fires the full lane on its case and not on its near miss" rule)
+                <| fun () ->
+                    let m = fires ()
+                    Expect.contains (firedRules m) rule (sprintf "%s did not fire" rule)
+                    Expect.isTrue m.Forced "a fired map rule did not force the full lane"
+
+                    Expect.isFalse
+                        (List.contains rule (firedRules (misses ())))
+                        (sprintf "%s fired on its near miss" rule)
+
+            testCase "every rule a map adds has a row in the table, and none is checked without a map"
+            <| fun () ->
+                let pathRules = set ((forcingRules |> List.map _.Name) @ [ UnpinnedRule ])
+
+                let added =
+                    (fresh []).Checked
+                    |> List.map fst
+                    |> List.filter (pathRules.Contains >> not)
+                    |> set
+
+                Expect.equal added (mapRuleTable |> List.map (fun (r, _, _) -> r) |> set) "a map rule without a row"
+
+                Expect.isTrue
+                    ((selectOver [] []).Checked |> List.forall (fst >> pathRules.Contains))
+                    "a selection with no map checked a map rule"
+
+            testCase "acceptance: one KnowledgeBase server file runs a strict subset and names every skipped list"
+            <| fun () ->
+                let m = fresh [ kbFile ]
+                Expect.isFalse m.Forced "a mapped server file forced the full lane"
+
+                Expect.equal
+                    (unitsFrom Source.Derived m)
+                    [
+                        "Platform/ToolUp.Platform.Tests.InProcess.AlphaTests.tests"
+                        "Platform/Default"
+                    ]
+                    "the derived units are the lists whose recorded run executed the file"
+
+                Expect.contains m.Lists "ToolUp.Platform.Tests.InProcess.AlphaTests.tests" "Alpha is not kept"
+                Expect.contains m.Lists "Default" "the contract instance is not kept by its label"
+                Expect.contains m.Skipped "BetaTests.tests" "Beta, which never ran the file, is not named as skipped"
+                Expect.equal m.UnresolvedDerived [ "Default" ] "a label-only list is not marked unresolved"
+
+                Expect.stringContains
+                    (toJson m)
+                    "\"skippedExact\": false"
+                    "a label-only derived list leaves the skipped list exact"
+
+            testCase "acceptance: Directory.Build.props runs the full lane whatever the map says, and says why"
+            <| fun () ->
+                let m = fresh [ kbFile; "Directory.Build.props" ]
+                Expect.isTrue m.Forced "not forced"
+                Expect.contains (firedRules m) "msbuild-import" "the rule is not named"
+                Expect.isEmpty m.Skipped "a full lane skipped lists"
+
+            testCase "a start-up file keeps its pack whole"
+            <| fun () ->
+                let m = fresh [ bootFile ]
+                Expect.isFalse m.Forced "a start-up file forced the full lane"
+                Expect.contains (unitsFrom Source.Derived m) "Platform/*" "the pack is not kept whole"
+                Expect.contains m.Lists "Platform/*" "the lists file does not keep the residue whole"
+                Expect.isEmpty m.Skipped "a pack kept whole named a skipped list"
+
+            testCase "a shared test helper the map saw is derived, not forced; unseen, it still forces"
+            <| fun () ->
+                let helper = "src/ToolUp.Platform.Tests/InProcess/SharedFixtures.fs"
+                Expect.contains (firedRules (selectOver [ helper ] [])) UnpinnedRule "without a map it forces"
+                let m = fresh [ helper ]
+                Expect.isFalse m.Forced "a helper the map saw forced the full lane"
+
+                Expect.contains
+                    (unitsFrom Source.Derived m)
+                    "Platform/ToolUp.Platform.Tests.InProcess.AlphaTests.tests"
+                    "the helper's list is not derived"
+
+                let blind = {
+                    syntheticMap with
+                        Packs = [
+                            {
+                                syntheticMap.Packs.Head with
+                                    Lists = []
+                            }
+                        ]
+                }
+
+                Expect.contains
+                    (firedRules (mapOver blind (Some 1.0) [ helper ]))
+                    UnpinnedRule
+                    "a helper the map never saw did not force"
+
+            testCase "a path the family neither compiles nor holds selects nothing and forces nothing"
+            <| fun () ->
+                let m = fresh [ "src/ToolUp.Forms.Server/Server/Forms.fs"; "docs/x.md" ]
+                Expect.isFalse m.Forced "forced"
+                Expect.isEmpty (unitsFrom Source.Derived m) "derived"
+
+            testCase "a stale map forces, by age, by a tree outside the head's history, or by a missing family pack"
+            <| fun () ->
+                Expect.contains (firedRules (mapOver syntheticMap None [ kbFile ])) StaleMapRule "not in history"
+
+                let missing =
+                    select {
+                        Base = None
+                        Head = None
+                        Paths = [ kbFile ]
+                        Declared = []
+                        Packs = [ PlatformPack; "Platform.Scope" ]
+                        Family = [
+                            PlatformPack, PlatformProgram
+                            "Platform.Scope", "src/ToolUp.Platform.Tests.Scope/Program.fs"
+                        ]
+                        Graph = None
+                        Map =
+                            Some {
+                                Map = syntheticMap
+                                Digest = CoverageMap.digestOf syntheticMap
+                                Path = CoverageMap.FileName
+                                Age = Some(System.TimeSpan.FromDays 1.0)
+                                FamilyProjects = [ residueProject ]
+                            }
+                        Read = fun p -> Map.tryFind p mapFiles
+                        ListsFile = "l"
+                        Command = "c"
+                    }
+
+                Expect.contains (firedRules missing) StaleMapRule "a family pack the map lacks"
+
+            testCase "the manifest names the map, its digest and age, and reads back to itself"
+            <| fun () ->
+                let m = fresh [ kbFile ]
+                let json = toJson m
+                Expect.stringContains json (CoverageMap.digestOf syntheticMap) "digest"
+                Expect.stringContains json "\"ageDays\": 1" "age"
+                Expect.stringContains json "\"maxAgeDays\": 14" "bound"
+                Expect.stringContains json "\"derived\": [" "derived"
+                Expect.equal (ofJson json) (Ok m) "the manifest does not round-trip"
+                let summary = String.concat "\n" (summaryLines m)
+                Expect.stringContains summary (CoverageMap.digestOf syntheticMap) "the summary does not name the map"
+                Expect.stringContains summary "1.0 days old (bound 14 days)" "the summary does not give the age"
+
+                let lists =
+                    TestLane.Lists.parse (TestLane.Lists.render (Some "m.json") (Some(mapLine m)) m.Forced m.Lists)
+
+                Expect.equal lists.Map (Some(mapLine m)) "the lists file does not carry the map line"
+
+            testCase "the map round-trips, its digest is of the content, and a hand edit is refused"
+            <| fun () ->
+                let text = CoverageMap.render syntheticMap
+                Expect.equal (CoverageMap.parse text) (Ok(syntheticMap, CoverageMap.digestOf syntheticMap)) "round trip"
+
+                Expect.isOk (CoverageMap.parse (text.Replace("\n", "\r\n"))) "a re-encoded line ending moved the digest"
+
+                Expect.isError
+                    (CoverageMap.parse (text.Replace("\"Beta\"", "\"Gamma\"")))
+                    "a hand-edited map was accepted"
+
+            testCase "a pack's record unions its processes' start-up sets and keeps list order"
+            <| fun () ->
+                let recorded (i: int) (startup: string list) : CoverageMap.Recorded = {
+                    Row = "P"
+                    Index = i
+                    Count = 2
+                    List = Some(list (sprintf "L%d" i) None [ "b.fs"; "a.fs"; "a.fs" ])
+                    Startup = startup
+                }
+
+                let p =
+                    CoverageMap.packOf "P" [ recorded 1 [ "y.fs" ]; recorded 0 [ "x.fs"; "y.fs" ] ]
+
+                Expect.equal p.Startup [ "x.fs"; "y.fs" ] "start-up"
+                Expect.equal (p.Lists |> List.map _.Label) [ "L0"; "L1" ] "order"
+                Expect.equal p.Lists.Head.Files [ "a.fs"; "b.fs" ] "files"
+
+                Expect.equal
+                    (CoverageMap.parseRecorded (CoverageMap.renderRecorded (recorded 0 [ "x.fs" ])))
+                    (Ok(recorded 0 [ "x.fs" ]))
+                    "a process record does not round-trip"
+
+            testCase "a document path is made repository-relative, and generated or outside paths are dropped"
+            <| fun () ->
+                Expect.equal (CoverageMap.relativeTo @"C:\r\w" @"c:\R\w\src\A\B.fs") (Some "src/A/B.fs") "root"
+                Expect.equal (CoverageMap.relativeTo "/home/r" "/_/src/A/B.fs") (Some "src/A/B.fs") "deterministic"
+                Expect.isNone (CoverageMap.relativeTo @"C:\r" @"C:\r\src\A\obj\Debug\X.fs") "obj"
+                Expect.isNone (CoverageMap.relativeTo @"C:\r" @"D:\other\Y.fs") "outside"
+
+            testCase
+                "the recorder sees a method compiled inside its window, not one compiled before, and names its file"
+            <| fun () ->
+                CoverageMap.Recorder.start ()
+                RecorderBefore.Touch() |> ignore
+                CoverageMap.Recorder.flush ()
+                let mark = CoverageMap.Recorder.mark ()
+                RecorderBefore.Touch() |> ignore
+                RecorderInside.Touch() |> ignore
+                CoverageMap.Recorder.flush ()
+                let before, ran = CoverageMap.Recorder.split mark
+                let types (ms: (string * int) array) = ms |> Array.map fst |> set
+                let inside = typeof<RecorderInside>.FullName
+                let earlier = typeof<RecorderBefore>.FullName
+                Expect.contains (types ran) inside "the method compiled in the window is not recorded in it"
+                Expect.isFalse ((types ran).Contains earlier) "a method compiled before the window is recorded in it"
+                Expect.contains (types before) earlier "a method compiled before the window is not recorded before it"
+
+                Expect.contains
+                    (CoverageMap.Recorder.resolve GateReconcileTests.repoRoot (ran |> Array.filter (fst >> (=) inside)))
+                    "src/ToolUp.Platform.Build.Tests/AffectedLaneTests.fs"
+                    "the recorded method's file is not named"
         ]
 
         testList "the keep — go-red proofs" [

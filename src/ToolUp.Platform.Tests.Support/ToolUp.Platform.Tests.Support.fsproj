@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Project Sdk="Microsoft.NET.Sdk">
-    <!-- The harness every pack of the Platform family references: the lane
-         vocabulary and its Expecto half, the registration guard, the corpus
+    <!-- The harness every pack of the Platform family references: the
+         coverage recorder, the lane vocabulary and its Expecto half, the registration guard, the corpus
          anchor, the fire-and-forget harness, and the shared entry point. It
          holds no cases, so it is no gate-manifest row; GateManifest.exclusions
          names it. It references nothing in the SDK, so a pack's closure is its
