@@ -305,9 +305,9 @@ let private refusalOf result =
     | Error refusal -> refusal
     | Ok(record: ModelForecastRecord) -> failtestf "must be refused, got %s" record.Record.Reference
 
-let private rederive (w: World) (allow: ModelForecastLine list) (surface: FactEgressSurface) (reference: string) =
+let private rederiveWith (models: BoundModelForecasts) (w: World) (surface: FactEgressSurface) (reference: string) =
     ModelForecasts.rederive
-        (bound w allow)
+        models
         w.Store
         w.Disclosure
         w.Scope
@@ -315,6 +315,8 @@ let private rederive (w: World) (allow: ModelForecastLine list) (surface: FactEg
         surface
         (reference.Substring(DeclaredForecast.ReferenceKind.Length + 1))
     |> Async.RunSynchronously
+
+let private rederive (w: World) (allow: ModelForecastLine list) = rederiveWith (bound w allow) w
 
 let private gateOver (w: World) (allow: ModelForecastLine list) =
     FactNarrativeGroundingGate(
@@ -378,15 +380,98 @@ let toolTests =
                 [ ModelForecasts.ToolName ]
                 "an allowed line offers the tool"
 
-        testCase "the tool is read-and-compute, and the plain forecast tool is too"
+        testCase
+            "the tool declares the compute budget's spend beside read-and-compute; the plain forecast tool charges nothing"
         <| fun () ->
-            let classes =
-                ToolEffectDeclaration.classes (ModelForecasts.definition [ entry ]).Effects
+            Expect.equal
+                (ModelForecasts.definition [ entry ]).Effects
+                (ToolEffectDeclaration.declare [ ReadFacts; ComputeFacts; Spend ComputeBudget.Domain ])
+                "forecast_with_model reads facts, computes, and spends the compute budget"
 
             Expect.equal
-                classes
-                (set [ ToolEffectClass.ReadFacts; ToolEffectClass.ComputeFacts ])
-                "forecast_with_model reads facts and computes"
+                (NarrativeForecasts.definition NarrativeForecasts.empty).Effects
+                (ToolEffectDeclaration.declare [ ReadFacts; ComputeFacts ])
+                "the plain forecast tool reads facts and computes, and spends nothing"
+
+        testCase
+            "a policy bounded to the read-only classes neither lists nor dispatches the tool; one admitting the spend does"
+        <| fun () ->
+            let definition = ModelForecasts.definition [ entry ]
+            let caller = AccessContexts.forSubject (AuthenticatedUser "analyst")
+            let everyGrantLive (_: string) = true
+
+            let listedUnder policy =
+                let registry = ToolUp.AI.AIToolRegistry.AIToolRegistry policy
+
+                registry.RegisterAll [
+                    ToolUp.AI.AIToolRegistry.createTool definition (fun _ _ -> async { return "{}" })
+                ]
+
+                registry.ListAccessible(caller, everyGrantLive) |> List.map _.Definition.Name
+
+            let decidedUnder policy =
+                ToolUp.AI.AIToolRegistry.ToolGate.decide caller everyGrantLive policy definition
+
+            let readOnly = ToolUp.AI.AIToolRegistry.ToolPolicy.readOnly
+
+            Expect.isEmpty (listedUnder readOnly) "a read-only policy does not list it"
+
+            Expect.equal
+                (decidedUnder readOnly)
+                (ToolUp.AI.AIToolRegistry.ToolRefusedEffects [ Spend ComputeBudget.Domain ])
+                "and refuses its dispatch, naming the spend"
+
+            let spending =
+                ToolUp.AI.AIToolRegistry.ToolPolicy.bounded (
+                    Set.toList ToolEffectClass.readOnly @ [ ToolEffectClass.Spend ]
+                )
+
+            Expect.equal (listedUnder spending) [ ModelForecasts.ToolName ] "a policy admitting the spend lists it"
+            Expect.equal (decidedUnder spending) ToolUp.AI.AIToolRegistry.ToolAdmitted "and dispatches it"
+
+        testCase "each scoring call is charged to the compute budget, and the gate's re-score is not"
+        <| fun () ->
+            let w, _, _ = seeded ()
+            let budgets = InMemoryComputeBudgetStore() :> IComputeBudgetStore
+
+            budgets.SetBudget(
+                w.Scope.ScopeId,
+                {
+                    Period = BudgetPeriod.Perpetual
+                    Limits = {
+                        ComputeBudgetLimits.unrestricted with
+                            PeriodAllowance = 2M
+                    }
+                    ClassLimits = Map.empty
+                }
+            )
+            |> Async.RunSynchronously
+            |> ignore
+
+            let charged = {
+                bound w [ entry ] with
+                    Deps = {
+                        deps w with
+                            Budget = Some(ComputeBudgetGuard budgets)
+                    }
+            }
+
+            let scored () =
+                ModelForecasts.compute charged w.Store w.Disclosure w.Scope "analyst" lineName series "2026-02" 2
+                |> Async.RunSynchronously
+
+            let tool = scored () |> ok
+
+            for _ in 1..3 do
+                match rederiveWith charged w FactToolResult tool.Record.Reference with
+                | ModelForecastHolds _ -> ()
+                | other -> failtestf "the gate's re-score must hold, got %A" other
+
+            scored () |> ok |> ignore
+
+            match scored () with
+            | Error(ModelForecastRefusal.BudgetDenied _) -> ()
+            | other -> failtestf "the third scoring call must be refused by the budget, got %A" other
 
         testCase "an approved, allowlisted Compute-native artifact forecasts from its inputs"
         <| fun () ->
