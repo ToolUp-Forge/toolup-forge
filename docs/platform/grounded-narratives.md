@@ -416,6 +416,14 @@ the request's as-of, reads the model's inputs as the facts of the series' subjec
 Approval is the authorisation, and only an artifact the gate can score again ever states a number: an
 artifact of any other provider is refused even when approved and allowlisted.
 
+**The tool declares what it does.** Its effects are `ReadFacts`, `ComputeFacts` and `Spend ComputeBudget.Domain`
+(`spend(compute-budget)`): each scoring call is charged to the compute budget where a guard is composed
+(`ModelForecastDeps.Budget`, at the surface `forecast-with-model`), and a budget that refuses it is refused by name.
+The spend is declared whether or not a guard is composed, because a tool that may spend declares it. A tool policy
+bounded to the read-only classes (`ToolPolicy.readOnly`) therefore neither lists nor dispatches it; a bounded policy
+that should offer it names `ToolEffectClass.Spend`. The plain `forecast` tool charges nothing and declares `ReadFacts`
+and `ComputeFacts` only, and the gate's re-score below is never charged.
+
 The answer is a `fcst:` reference naming the line and the promotion that made the artifact current, and
 each point is stated with its label, its period and the fit's residual standard error (`fit sigma`). The
 gate scores the reference again through the same function, from the line and the inputs as they are now,
@@ -440,7 +448,8 @@ check, so a quoted forecast whose inputs have since left the support, or whose l
 that declares none, is refused with the same case.
 
 Recipe: [`docs/migrations/1222-forecast-with-model.md`](../migrations/1222-forecast-with-model.md); the
-refit of an existing line: [`docs/migrations/1450-model-fit-support.md`](../migrations/1450-model-fit-support.md).
+refit of an existing line: [`docs/migrations/1450-model-fit-support.md`](../migrations/1450-model-fit-support.md);
+offering the tool under a bounded policy: [`docs/migrations/1460-forecast-tool-spend.md`](../migrations/1460-forecast-tool-spend.md).
 
 ### A model line monitored, and suspended when it stops working
 

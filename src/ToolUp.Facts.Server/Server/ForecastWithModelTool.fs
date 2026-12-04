@@ -988,8 +988,11 @@ module ModelForecasts =
              | [] -> ""
              | inputs -> sprintf "; reads %s" (String.concat ", " inputs))
 
-    /// The tool's declaration, listing the allowed lines. Read-and-compute:
-    /// it reads facts and scores a model, and writes nothing.
+    /// The tool's declaration, listing the allowed lines. It reads facts,
+    /// scores a model, writes nothing, and spends the compute budget: each
+    /// scoring call is charged to it where a guard is composed. The spend is
+    /// declared always, because the definition is fixed before the
+    /// substrate is bound and a tool that may spend declares it.
     let definition (allow: ModelForecastLine list) : AIToolDefinition = {
         Name = ToolName
         Description =
@@ -1014,7 +1017,7 @@ module ModelForecasts =
         Surface = Both
         IsLiveInterface = false
         ResultBudget = DefaultResultBudget
-        Effects = ToolEffectDeclaration.declare [ ReadFacts; ComputeFacts ]
+        Effects = ToolEffectDeclaration.declare [ ReadFacts; ComputeFacts; Spend ComputeBudget.Domain ]
     }
 
     let private arguments =
