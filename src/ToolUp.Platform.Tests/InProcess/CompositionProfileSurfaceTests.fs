@@ -3689,16 +3689,35 @@ let tests =
                         Binding = JsonDocument.Parse(edit (File.ReadAllText path)).RootElement
                 }
 
-            // One vector's composition, edited as text; the edit must land or the plant proves nothing.
-            let principalWith (vector: string) (from: string) (into: string) =
-                principalFindings p (fun file ->
+            // One vector's composition, edited as text in each place `edits` names, through `check`; every edit
+            // must land or the plant proves nothing.
+            let vectorWith (check: Profile -> (string -> JsonElement) -> string list) (vector: string) edits =
+                check p (fun file ->
                     let source = (readVector p file).GetRawText()
 
-                    if file.EndsWith(vector + ".json") then
-                        Expect.stringContains source from (sprintf "the plant must land in %s" vector)
-                        JsonDocument.Parse(source.Replace(from, into)).RootElement
+                    if file.EndsWith("/" + vector + ".json") then
+                        edits
+                        |> List.fold
+                            (fun (text: string) (from: string, into: string) ->
+                                Expect.stringContains text from (sprintf "the plant must land in %s" vector)
+                                text.Replace(from, into))
+                            source
+                        |> fun text -> JsonDocument.Parse(text).RootElement
                     else
                         JsonDocument.Parse(source).RootElement)
+
+            let edited check vector (from: string) (into: string) = vectorWith check vector [ from, into ]
+            let principalWith = edited principalFindings
+            let digestWith = edited digestFindings
+            let storedPageWith = edited storedPageFindings
+            let collectionWith = edited knowledgeCollectionFindings
+            let templateWith = edited narrativeTemplateFindings
+            let knowledgeWith = vectorWith narrativeKnowledgeFindings
+            let addressWith = vectorWith narrativeAddressFindings
+            let gateWith = edited answerGateFindings
+            let zoneWith = edited scheduleZoneFindings
+            let addresseeWith = edited audienceFindings
+            let forecastWith = edited forecastFindings
 
             // One vector's environment, edited as the manifest's text, through the rules a start answers.
             let environmentWith check (from: string) (into: string) =
@@ -3713,126 +3732,6 @@ let tests =
                             Manifest = JsonDocument.Parse(manifest.Replace(from, into)).RootElement
                     }
                     (readVector p)
-
-            // One vector's composition, edited as text, through the digest rules.
-            let digestWith (vector: string) (from: string) (into: string) =
-                digestFindings p (fun file ->
-                    let source = (readVector p file).GetRawText()
-
-                    if file.EndsWith("/" + vector + ".json") then
-                        Expect.stringContains source from (sprintf "the plant must land in %s" vector)
-                        JsonDocument.Parse(source.Replace(from, into)).RootElement
-                    else
-                        JsonDocument.Parse(source).RootElement)
-
-            // One vector's composition, edited as text, through the stored-page rules.
-            let storedPageWith (vector: string) (from: string) (into: string) =
-                storedPageFindings p (fun file ->
-                    let source = (readVector p file).GetRawText()
-
-                    if file.EndsWith("/" + vector + ".json") then
-                        Expect.stringContains source from (sprintf "the plant must land in %s" vector)
-                        JsonDocument.Parse(source.Replace(from, into)).RootElement
-                    else
-                        JsonDocument.Parse(source).RootElement)
-
-            // One vector's composition, edited as text, through the knowledge-collection rules.
-            let collectionWith (vector: string) (from: string) (into: string) =
-                knowledgeCollectionFindings p (fun file ->
-                    let source = (readVector p file).GetRawText()
-
-                    if file.EndsWith("/" + vector + ".json") then
-                        Expect.stringContains source from (sprintf "the plant must land in %s" vector)
-                        JsonDocument.Parse(source.Replace(from, into)).RootElement
-                    else
-                        JsonDocument.Parse(source).RootElement)
-
-            // One vector's composition, edited as text, through the template rules.
-            let templateWith (vector: string) (from: string) (into: string) =
-                narrativeTemplateFindings p (fun file ->
-                    let source = (readVector p file).GetRawText()
-
-                    if file.EndsWith("/" + vector + ".json") then
-                        Expect.stringContains source from (sprintf "the plant must land in %s" vector)
-                        JsonDocument.Parse(source.Replace(from, into)).RootElement
-                    else
-                        JsonDocument.Parse(source).RootElement)
-
-            // One vector's composition, edited as text in several places, through the knowledge rules.
-            let knowledgeWith (vector: string) (edits: (string * string) list) =
-                narrativeKnowledgeFindings p (fun file ->
-                    let source = (readVector p file).GetRawText()
-
-                    if file.EndsWith("/" + vector + ".json") then
-                        edits
-                        |> List.fold
-                            (fun (text: string) (from, into) ->
-                                Expect.stringContains text from (sprintf "the plant must land in %s" vector)
-                                text.Replace(from, into))
-                            source
-                        |> fun text -> JsonDocument.Parse(text).RootElement
-                    else
-                        JsonDocument.Parse(source).RootElement)
-
-            // One vector's composition, edited as text, through the address rules.
-            let addressWith (vector: string) (edits: (string * string) list) =
-                narrativeAddressFindings p (fun file ->
-                    let source = (readVector p file).GetRawText()
-
-                    if file.EndsWith("/" + vector + ".json") then
-                        edits
-                        |> List.fold
-                            (fun (text: string) (from, into) ->
-                                Expect.stringContains text from (sprintf "the plant must land in %s" vector)
-                                text.Replace(from, into))
-                            source
-                        |> fun text -> JsonDocument.Parse(text).RootElement
-                    else
-                        JsonDocument.Parse(source).RootElement)
-
-            // One vector's composition, edited as text, through the answer-gate rules.
-            let gateWith (vector: string) (from: string) (into: string) =
-                answerGateFindings p (fun file ->
-                    let source = (readVector p file).GetRawText()
-
-                    if file.EndsWith("/" + vector + ".json") then
-                        Expect.stringContains source from (sprintf "the plant must land in %s" vector)
-                        JsonDocument.Parse(source.Replace(from, into)).RootElement
-                    else
-                        JsonDocument.Parse(source).RootElement)
-
-            // One vector's composition, edited as text, through the zone rules.
-            let zoneWith (vector: string) (from: string) (into: string) =
-                scheduleZoneFindings p (fun file ->
-                    let source = (readVector p file).GetRawText()
-
-                    if file.EndsWith("/" + vector + ".json") then
-                        Expect.stringContains source from (sprintf "the plant must land in %s" vector)
-                        JsonDocument.Parse(source.Replace(from, into)).RootElement
-                    else
-                        JsonDocument.Parse(source).RootElement)
-
-            // One vector's composition, edited as text, through the addressing rules.
-            let addresseeWith (vector: string) (from: string) (into: string) =
-                audienceFindings p (fun file ->
-                    let source = (readVector p file).GetRawText()
-
-                    if file.EndsWith("/" + vector + ".json") then
-                        Expect.stringContains source from (sprintf "the plant must land in %s" vector)
-                        JsonDocument.Parse(source.Replace(from, into)).RootElement
-                    else
-                        JsonDocument.Parse(source).RootElement)
-
-            // One vector's composition, edited as text, through the forecast rules.
-            let forecastWith (vector: string) (from: string) (into: string) =
-                forecastFindings p (fun file ->
-                    let source = (readVector p file).GetRawText()
-
-                    if file.EndsWith("/" + vector + ".json") then
-                        Expect.stringContains source from (sprintf "the plant must land in %s" vector)
-                        JsonDocument.Parse(source.Replace(from, into)).RootElement
-                    else
-                        JsonDocument.Parse(source).RootElement)
 
             let knowledgeVector = "grounded-narrative-knowledge"
 
