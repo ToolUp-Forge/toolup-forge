@@ -164,10 +164,10 @@ no token. It is additive: a composition without the node encodes byte for byte a
 before, and no `ToolUp.*` package surface moves.
 
 7.19 registers cross-module navigation and the narrative learning opt-in (§P3.17, §P3.24, §P4.74, §P4.110 to §P4.112).
-`uiControl` gains the OPTIONAL member `navigation`, the units whose pages an assistant may open from anywhere in the
-client: without it a unit entry's `pages` is consulted only while the user is in that unit. It is one list on the node,
-not a per-entry `fromAnywhere` switch, so a unit entry keeps its shape. forge holds no field for an allowlist, which a
-reduction enforces through seams that are given the active module: the client's direct-path resolver
+The assistant-control node gains the OPTIONAL member `navigation`, the units whose pages an assistant may open from
+anywhere in the client: without it a unit entry's `pages` is consulted only while the user is in that unit. It is one
+list on the node, not a per-entry `fromAnywhere` switch, so a unit entry keeps its shape. forge holds no field for an
+allowlist, which a reduction enforces through seams that are given the active module: the client's direct-path resolver
 (`FastPathBridge.setResolver`) and the authorizer of an assistant's client-resident tool calls
 (`IClientToolAuthorizer.Authorize`). forge's triage addresses a navigation to the active module's own targets, so a
 move into another unit is resolved directly or takes the ordinary path. A listed unit no entry grants `pages` is
@@ -261,10 +261,10 @@ case a composition with no gate means, which must be the case `off` is bound to.
 the two, so a new mode fails the check until the profile registers it. The compose step,
 `AICompose.withNumericFidelityGate`, must resolve, be one §P3.22 names, and take that union as its first argument.
 
-**A unit opened from anywhere.** `uiControl.navigation` is bound to the seams its reduction fills: each must resolve, be
-one §P3.17 names, and be given the active module under the parameter the binding names (`IClientToolAuthorizer.Authorize`'s
-`activeModule`). The client's direct-path resolver is named there and in §P3.17 and not resolved, because the check runs
-on the server and does not load the client's assembly.
+**A unit opened from anywhere.** The assistant-control node's `navigation` is bound to the seams its reduction fills:
+each must resolve, be one §P3.17 names, and be given the active module under the parameter the binding names
+(`IClientToolAuthorizer.Authorize`'s `activeModule`). The client's direct-path resolver is named there and in §P3.17 and
+not resolved, because the check runs on the server and does not load the client's assembly.
 
 **A narrative learning loop.** Each member the registry gives `narrativeLearning` is bound to a field of
 `NarrativeLearningPolicy`, and every field of that record is a member's or named unregistered with its reason, so a field
