@@ -402,6 +402,8 @@ ToolUp.Platform.Jobs.IExternalContactStore.RecordInbound(System.String, System.S
 ToolUp.Platform.Jobs.IExternalContactStore.RecordOptIn(System.String, ToolUp.Platform.UserId, System.String, ToolUp.Platform.NotificationKind+SinkKind, ToolUp.Platform.OptInRecord) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Platform.ExternalContact, ToolUp.Platform.ExternalContactError]]
 ToolUp.Platform.Jobs.IExternalContactStore.Update(System.String, ToolUp.Platform.UserId, ToolUp.Platform.UpdateExternalContactRequest) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Platform.ExternalContact, ToolUp.Platform.ExternalContactError]]
 ToolUp.Platform.Jobs.IExternalContactStore.WithdrawOptIn(System.String, ToolUp.Platform.UserId, System.String, ToolUp.Platform.NotificationKind+SinkKind, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Platform.ExternalContact, ToolUp.Platform.ExternalContactError]]
+ToolUp.Platform.Jobs.IExternalHandOffReconciler (interface)
+ToolUp.Platform.Jobs.IExternalHandOffReconciler.ReconcilesExternalHandOffs : System.Boolean { get }
 ToolUp.Platform.Jobs.IJobHandler (interface)
 ToolUp.Platform.Jobs.IJobHandler.Execute(ToolUp.Platform.JobContext) : Microsoft.FSharp.Control.FSharpAsync`1[ToolUp.Platform.JobResult]
 ToolUp.Platform.Jobs.IJobProgressSink (interface)

@@ -470,6 +470,18 @@ module JobScopeReissue =
         | :? IJobScopeReissue as reissuing -> reissuing.ReissueScope(scope, scopeId, jobId)
         | _ -> async { return Error ScopeReissueError.Unsupported }
 
+/// A scheduler that can say whether it reconciles external hand-offs: drives
+/// a run its handler handed off (`JobResult.HandedOff`) to its terminal
+/// status. Composition asks a scheduler it ADOPTED rather than constructed,
+/// under `ServerConfig.ExternalCompute = FeatureMode.Enabled`, and warns at
+/// compose time when the answer is no, since every hand-off would then wait
+/// forever. Implemented by the Quartz companion; a scheduler that does not
+/// implement it is not asked.
+type IExternalHandOffReconciler =
+    /// Whether this scheduler was composed with an external compute
+    /// dispatcher, so it reconciles the runs its handlers hand off.
+    abstract ReconcilesExternalHandOffs: bool
+
 // ─── compose-time scheduled-job declarations ──────────────────────────
 //
 // A `ServerModule` or `ServerApp` carries declarations of recurring /

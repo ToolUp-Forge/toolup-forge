@@ -110,6 +110,12 @@ The handler *name* is not on the interface — it is the string the scheduler re
 
 A `HandedOff` run is reconciled by one pass the platform owns, `JobScheduler.ExternalReconciliation.pass`, which both shipped schedulers run: the in-process scheduler once per tick, the Quartz companion from an internal repeating job (`QuartzJobScheduler.createWithExternalCompute`). Its per-scope cap and cadence are a `ReconciliationPolicy`. `IJobSchedulerContract.handOffTests` holds every scheduler to the same outcomes. The state machine is in [`external-compute.md`](external-compute.md#the-hand-off-state-machine).
 
+Three behaviours both shipped schedulers share around a hand-off, whichever trigger fires the job:
+
+- **A fire while a hand-off is outstanding is skipped, not queued.** A cron occurrence, a manual `TriggerOnce` or an event that lands while a run of the same job is `AwaitingExternal` does not run the handler and writes no run row; the reconciliation pass owns that run, and the next fire after it resolves runs normally. `TriggerOnce` still answers `Ok`, because the job is `Active`. The guard applies only when the scheduler was composed with an external compute dispatcher, since without one nothing would ever resolve the run.
+- **A manual or event fire retries a transient failure by the job's `JobRetryPolicy`**, exactly as a cron fire does: the same attempt count and the same backoff (`JobRetryPolicy.delayFor`).
+- **A hand-off job needs a scheduler that reconciles.** Under `ServerConfig.ExternalCompute = FeatureMode.Enabled`, `ComposeJobs` warns at compose time when the scheduler it composes or adopts cannot reconcile a hand-off: for the in-process scheduler when it finds no instance-registered dispatcher (`event=external_dispatcher_not_introspectable`), and for an adopted companion that reports, through `IExternalHandOffReconciler`, that it was composed without one (`event=quartz_external_handoff_unreconciled`, naming the Quartz scheduler and `QuartzJobScheduler.createWithExternalCompute`).
+
 Handlers receive all run state through `JobContext` (rule 4 — stateless between invocations). Constructor-captured *dependencies* are fine; anything a handler *caches* in an instance field between runs evaporates, because a distributed implementation is free to deactivate or restart the host. If a handler needs durable state, it persists through `IBlobStorage` / `IEntityStore` / etc.
 
 ## Default in-process scheduler

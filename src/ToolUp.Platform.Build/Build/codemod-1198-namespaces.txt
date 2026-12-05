@@ -1365,6 +1365,7 @@ type ToolUp.Platform IExternalCallbackCapableBackend ToolUp.Platform.Infra
 type ToolUp.Platform IExternalCompletionSink ToolUp.Platform.Infra
 type ToolUp.Platform IExternalComputeDispatcher ToolUp.Platform.Infra
 type ToolUp.Platform IExternalContactStore ToolUp.Platform.Jobs
+type ToolUp.Platform IExternalHandOffReconciler ToolUp.Platform.Jobs
 type ToolUp.Platform IExternalHandleStore ToolUp.Platform.Infra
 type ToolUp.Platform IFactEvidenceSource ToolUp.Platform.Infra
 type ToolUp.Platform IFeatureFlagStore ToolUp.Platform.Config

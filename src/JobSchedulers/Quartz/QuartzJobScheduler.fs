@@ -128,12 +128,17 @@ type QuartzJobScheduler
             tagsFor
             registration
 
-    /// Fire a job now, whatever its trigger says. Re-projects the
-    /// definition first when Quartz has no job to fire — which is what a
-    /// restart of an in-memory Quartz store leaves behind, and the one
-    /// case where an otherwise-correct `TriggerOnce` would silently do
-    /// nothing.
-    let fireNow (job: JobDefinition) (data: JobDataMap) = async {
+    /// Fire a job now, whatever its trigger says, its next dispatch being
+    /// `attempt`. Re-projects the definition first when Quartz has no job
+    /// to fire — which is what a restart of an in-memory Quartz store
+    /// leaves behind, and the one case where an otherwise-correct
+    /// `TriggerOnce` would silently do nothing.
+    ///
+    /// The fire is a one-off trigger carrying the job's retry policy from
+    /// `attempt` on, so a transient failure of a manual, event or
+    /// continuation fire is retried as a cron fire's is. Quartz's own
+    /// `TriggerJob` builds its one-off trigger with no retry policy.
+    let fireNow (job: JobDefinition) (data: JobDataMap) (attempt: int) = async {
         let jobKey = QuartzMapping.jobKey job.ScopeId job.JobId
         let! exists = await (quartz.Exists jobKey)
 
@@ -143,7 +148,15 @@ type QuartzJobScheduler
         data.Add(QuartzDataKeys.JobId, job.JobId.ToString("N"))
         data.Add(QuartzDataKeys.ScopeId, job.ScopeId)
 
-        do! awaitVoid (quartz.TriggerJob(jobKey, data))
+        let builder = TriggerBuilder.Create().ForJob(jobKey).UsingJobData(data).StartNow()
+
+        let trigger =
+            match QuartzMapping.retryPolicyAfter job.RetryPolicy attempt with
+            | Some policy -> builder.WithRetryPolicy(policy).Build()
+            | None -> builder.Build()
+
+        let! _ = await (quartz.ScheduleJob trigger)
+        ()
     }
 
     /// The external hand-off reconciliation pass, the platform's own
@@ -170,7 +183,7 @@ type QuartzJobScheduler
                 Async.Start(
                     async {
                         try
-                            do! fireNow job data
+                            do! fireNow job data next
                         with ex ->
                             logger.Warn
                                 $"[QuartzJobScheduler] event=external_retry_fire_failed jobId={job.JobId} runId={run.RunId} attempt=%d{next}: {ex.Message}"
@@ -285,7 +298,7 @@ type QuartzJobScheduler
                              byUserId.Value)
                     )
 
-                    do! fireNow job data
+                    do! fireNow job data 1
                     return Ok()
                 with ex ->
                     return Error(TriggerError.DispatchRefused $"Quartz refused the manual fire: {ex.Message}")
@@ -300,7 +313,7 @@ type QuartzJobScheduler
                     data.Add(QuartzDataKeys.TriggerSource, "event")
                     data.Add(QuartzDataKeys.EventType, eventType)
                     data.Add(QuartzDataKeys.EventId, eventId.ToString())
-                    do! fireNow job data
+                    do! fireNow job data 1
                 with ex ->
                     logger.Warn
                         $"[QuartzJobScheduler] event=event_fire_failed jobId={job.JobId} eventType=%s{eventType}: {ex.Message}"
@@ -310,6 +323,11 @@ type QuartzJobScheduler
     // context holds the same cell, so a fire redeems through it.
     interface IScopeCarrierBinding with
         member _.BindScopeCarrier(carrier) = scopeCarrier.Value <- carrier
+
+    // Composition asks, because it adopts this companion rather than
+    // building it: only `createWithExternalCompute` reconciles.
+    interface IExternalHandOffReconciler with
+        member _.ReconcilesExternalHandOffs = dispatcher.IsSome
 
     // Re-issue a job's token through the platform's one re-issue
     // (`CarriedJobScope.reissue`), written through the projecting store like

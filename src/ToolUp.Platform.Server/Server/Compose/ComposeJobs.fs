@@ -552,6 +552,22 @@ let registerJobScheduler
             // through the deployment's carrier, as the default does.
             bindScopeCarrier services scheduler
 
+            // A deployment that opted into external compute hands work off,
+            // and a companion composed without a dispatcher reconciles none
+            // of it: every hand-off would wait forever, and the companion's
+            // own warning comes only at the first one. Said here, at compose
+            // time, as the in-process arm says it of a missing dispatcher.
+            match config.ExternalCompute, box scheduler with
+            | FeatureMode.Enabled, (:? IExternalHandOffReconciler as reconciler) when
+                not reconciler.ReconcilesExternalHandOffs
+                ->
+                resolvedLogger.Warn(
+                    sprintf
+                        "[ComposeJobs] event=quartz_external_handoff_unreconciled ServerConfig.ExternalCompute = FeatureMode.Enabled, but the adopted Quartz scheduler '%s' was composed without an external compute dispatcher, so it reconciles no hand-off: a handler returning JobResult.HandedOff under it leaves its run AwaitingExternal forever. Build the companion with QuartzJobScheduler.createWithExternalCompute dispatcher policy distributedLock configure inner channel config quartzConfig logger."
+                        quartzConfig.SchedulerName
+                )
+            | _ -> ()
+
             // The store is the companion's projecting decorator, and the
             // Job API, the status board and the maintenance surface all
             // read it. Its absence is recoverable (the scheduler still

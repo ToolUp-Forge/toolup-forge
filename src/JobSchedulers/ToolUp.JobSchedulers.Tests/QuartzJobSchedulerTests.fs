@@ -517,6 +517,33 @@ let projectionTests =
 
             Expect.isNone (QuartzMapping.retryPolicy policy) "no retries asked for, none attached"
         }
+
+        test "a sequence resumed at a later attempt carries the rest of its policy, with forge's waits" {
+            let policy = {
+                MaxAttempts = 4
+                InitialBackoff = TimeSpan.FromSeconds 30.0
+                MaxBackoff = TimeSpan.FromMinutes 30.0
+                DeadLetterDestination = None
+            }
+
+            match QuartzMapping.retryPolicyAfter policy 2 with
+            | None -> failtest "two attempts remain after attempt 2"
+            | Some mapped ->
+                Expect.equal mapped.MaxAttempts 2 "the retries left after attempt 2 of 4"
+
+                for retry in 1..2 do
+                    Expect.equal
+                        (mapped.DelayFor retry)
+                        (JobRetryPolicy.delayFor policy (retry + 2))
+                        $"retry {retry} waits what JobRetryPolicy.delayFor says of attempt {retry + 2}"
+
+            Expect.isNone (QuartzMapping.retryPolicyAfter policy 4) "nothing is left after the last attempt"
+
+            Expect.equal
+                (QuartzMapping.retryPolicyAfter policy 1)
+                (QuartzMapping.retryPolicy policy)
+                "attempt 1 is the whole policy"
+        }
     ]
 
 // ─── A zoned cron trigger, on Quartz ─────────────────────────────────
@@ -689,6 +716,94 @@ let zonedTests =
         }
     ]
 
+/// Fire a job whose handler fails transiently on its first attempt and
+/// succeeds on its second, and assert the fire was retried by the job's own
+/// retry policy: attempt 2 ran, after the backoff, and succeeded. A cron
+/// trigger carries its retry policy; a manual or event fire carries the same
+/// one.
+let private retriesTransientFailure (trigger: Trigger) (fire: IJobScheduler -> string -> JobId -> Async<unit>) = async {
+    let companion = composeOver (LaggingFoldStore(tempJobStore (), foldLag)) true
+    let scheduler = companion :> IJobScheduler
+    let host = companion :> Microsoft.Extensions.Hosting.IHostedService
+    let scope = "team-" + uniqueSuffix ()
+    let attempts = System.Collections.Concurrent.ConcurrentQueue<int * DateTime>()
+
+    let handler =
+        { new IJobHandler with
+            member _.Execute ctx = async {
+                attempts.Enqueue(ctx.Attempt, DateTime.UtcNow)
+
+                if ctx.Attempt = 1 then
+                    return JobResult.TransientFailure "the warehouse was briefly unreachable"
+                else
+                    return JobResult.Success
+            }
+        }
+
+    scheduler.RegisterHandler("flaky", handler)
+    do! host.StartAsync CancellationToken.None |> Async.AwaitTask
+
+    try
+        let backoff = TimeSpan.FromMilliseconds 150.0
+
+        let registration: JobRegistration = {
+            ScopeId = scope
+            Handler = "flaky"
+            Payload = ""
+            Trigger = trigger
+            Idempotency = None
+            RetryPolicy = {
+                JobRetryPolicy.defaults with
+                    MaxAttempts = 3
+                    InitialBackoff = backoff
+                    MaxBackoff = TimeSpan.FromSeconds 5.0
+            }
+            ShardKey = None
+            Precision = Minute
+            CreatedBy = "alice"
+            Tags = Map.empty
+        }
+
+        let! result = scheduler.Schedule registration
+
+        let jobId =
+            match result with
+            | Ok outcome -> ScheduleOutcome.jobId outcome
+            | Error e -> failtestf "Schedule: %A" e
+
+        do! fire scheduler scope jobId
+
+        let succeeded () =
+            scheduler.GetRecentRuns(scope, jobId, 10)
+            |> Async.RunSynchronously
+            |> List.exists (fun run -> run.Status = Succeeded && run.Attempt = 2)
+
+        let deadline = DateTime.UtcNow + fireDeadline
+
+        while not (succeeded ()) && DateTime.UtcNow < deadline do
+            do! Async.Sleep 25
+
+        let seen = List.ofSeq attempts
+
+        Expect.isTrue
+            (succeeded ())
+            $"the transient failure was retried, and attempt 2 succeeded (handler attempts: %A{seen |> List.map fst})"
+
+        Expect.equal (seen |> List.map fst) [ 1; 2 ] "one retry, at the next attempt"
+
+        let waited = snd seen[1] - snd seen[0]
+
+        Expect.isGreaterThanOrEqual
+            waited
+            (JobRetryPolicy.delayFor registration.RetryPolicy 2
+             - TimeSpan.FromMilliseconds 20.0)
+            "the retry waited the policy's backoff for attempt 2"
+    finally
+        host.StopAsync CancellationToken.None
+        |> Async.AwaitTask
+        |> Async.RunSynchronously
+}
+
 let dispatchTests =
     testList "QuartzJobScheduler — dispatch" [
 
@@ -828,6 +943,17 @@ let dispatchTests =
                 |> Async.AwaitTask
                 |> Async.RunSynchronously
         }
+
+        testCaseAsync "a manual fire retries a transient failure by the job's retry policy"
+        <| retriesTransientFailure Manual (fun scheduler scope jobId -> async {
+            match! scheduler.TriggerOnce(scope, jobId, UserId "alice") with
+            | Ok() -> ()
+            | Error e -> failtestf "TriggerOnce: %A" e
+        })
+
+        testCaseAsync "an event fire retries a transient failure by the job's retry policy"
+        <| retriesTransientFailure (OnEvent "invoice.posted") (fun scheduler scope _ ->
+            scheduler.NotifyEventWritten(scope, "invoice.posted", Guid.NewGuid()))
     ]
 
 let probeTests =
@@ -954,6 +1080,52 @@ let private stopCompanion (companion: QuartzJobScheduler) =
     |> Async.AwaitTask
     |> Async.RunSynchronously
 
+/// Adopt `companion` through `ComposeJobs`, as a deployment's `ServerApp`
+/// does, under `externalCompute`, and answer what composition logged.
+let private adoptUnder (companion: QuartzJobScheduler) (externalCompute: FeatureMode) =
+    let services =
+        Microsoft.Extensions.DependencyInjection.ServiceCollection()
+        :> Microsoft.Extensions.DependencyInjection.IServiceCollection
+
+    Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions.AddSingleton<IJobScheduler>(
+        services,
+        companion :> IJobScheduler
+    )
+    |> ignore
+
+    Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions.AddSingleton<IJobStore>(
+        services,
+        companion.JobStore :> IJobStore
+    )
+    |> ignore
+
+    let logger = Logger.recording ()
+
+    let config = {
+        ServerConfig.defaults with
+            JobScheduler = JobSchedulerMode.QuartzJobScheduler companion.Config
+            ExternalCompute = externalCompute
+    }
+
+    ComposeJobs.registerJobScheduler
+        services
+        config
+        (LocalFileStorage.LocalFileStorage(tempRoot ()) :> IBlobStorage)
+        (InMemoryEventStore.InMemoryEventStore() :> IEventStore)
+        silentChannel
+        (logger :> ILogger)
+        (Tracing.NoOpActivitySink() :> Tracing.IActivitySink)
+        None
+        (LateBound<IJobScheduler option>("job scheduler", None))
+        None
+        InProcessDistributedLock.shared
+    |> ignore
+
+    logger
+
+/// The event `ComposeJobs` names a companion that hands off unreconciled by.
+let private unreconciledEvent = "event=quartz_external_handoff_unreconciled"
+
 let handOffTests =
     testList "QuartzJobScheduler — external compute hand-off" [
         // The pack's arms, with a cadence no case outlives: each pass is the
@@ -977,6 +1149,44 @@ let handOffTests =
                 |> Async.AwaitTask
 
             Expect.isFalse exists "a composition with no dispatcher pays for no reconciliation job (GP 13)"
+        }
+
+        testCaseAsync
+            "composing a companion with no dispatcher under ExternalCompute = Enabled warns, naming the scheduler and the remedy"
+        <| async {
+            let companion = compose false
+            let logger = adoptUnder companion FeatureMode.Enabled
+
+            match
+                logger.MessagesAt LogSeverity.Warn
+                |> List.filter (fun message -> message.Contains unreconciledEvent)
+            with
+            | [ warning ] ->
+                Expect.stringContains warning companion.Config.SchedulerName "it names the scheduler"
+
+                Expect.stringContains
+                    warning
+                    "QuartzJobScheduler.createWithExternalCompute"
+                    "and the factory that composes reconciliation"
+            | other -> failtestf "expected one %s warning, got %A" unreconciledEvent other
+        }
+
+        testCaseAsync "composing a companion that reconciles, or one under ExternalCompute = Disabled, does not warn"
+        <| async {
+            let reconciling =
+                composeHandingOff (IJobSchedulerContract.ScriptedExternalDispatcher()) (TimeSpan.FromHours 1.0)
+
+            try
+                let logger = adoptUnder reconciling FeatureMode.Enabled
+                Expect.isFalse (logger.Contains unreconciledEvent) "a companion that reconciles is not warned about"
+            finally
+                stopCompanion reconciling
+
+            let logger = adoptUnder (compose false) FeatureMode.Disabled
+
+            Expect.isFalse
+                (logger.Contains unreconciledEvent)
+                "a deployment that did not opt into external compute hands nothing off, so nothing is said (GP 13)"
         }
 
         testCaseAsync "the internal job sits in the reserved group, repeats at the cadence, and is not a listed job"
