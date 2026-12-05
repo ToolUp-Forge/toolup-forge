@@ -148,8 +148,16 @@ type ModelLineRefreshOutcome =
     | VintageRefused
     /// The compute budget refused the refit.
     | BudgetDenied
-    /// The fit envelope or the registry refused the refit.
+    /// The fit envelope or the registry failed the refit. A later pass on the
+    /// same vintage refits again.
     | FitFailed
+    /// The fit provider refused the refit terminally
+    /// (`ModelProviderRefusedException`); `Detail` carries the provider's
+    /// reason. The same request would be refused again, so the line is not
+    /// refit until a new vintage arrives or the policy's version moves. The
+    /// provider's own version is not part of that key: a provider upgrade
+    /// that would lift the refusal needs a new policy version.
+    | FitRefused
     /// The refit failed a declared gate; it was registered and not compared.
     | GateFailed
     /// Promoted onto the line by the rule.
@@ -168,6 +176,7 @@ module ModelLineRefreshOutcome =
         match outcome with
         | ModelLineRefreshOutcome.UpToDate
         | ModelLineRefreshOutcome.VintageRefused
+        | ModelLineRefreshOutcome.FitRefused
         | ModelLineRefreshOutcome.GateFailed
         | ModelLineRefreshOutcome.Promoted
         | ModelLineRefreshOutcome.Queued
@@ -908,6 +917,8 @@ module ModelLineRefresh =
                     | None, _ -> ()
 
                     match fitted with
+                    | Error(ModelFitError.ProviderRefused _ as e) ->
+                        return! finish record ModelLineRefreshOutcome.FitRefused (ModelFitError.describe e)
                     | Error e -> return! finish record ModelLineRefreshOutcome.FitFailed (ModelFitError.describe e)
                     | Ok outcome ->
                         let annotations =

@@ -262,6 +262,33 @@ type private RefusingEventStore() =
 
         member _.Erase(_, _, _, _) = async { return Ok(Unchecked.defaultof<ErasureSummary>) }
 
+/// The wrapped provider, answering a scheduled refit by `onRefit` while a
+/// person's fit still runs through it.
+type private RefitIntercepting(inner: IModelFitProvider, onRefit: unit -> exn) =
+    interface IModelFitProvider with
+        member _.Kind = inner.Kind
+        member _.ProviderVersion = inner.ProviderVersion
+        member _.DeclareGates() = inner.DeclareGates()
+        member _.Capabilities = inner.Capabilities
+
+        member _.Fit request =
+            if request.SubmitterClass = SubmitterClass.Scheduled then
+                async { return raise (onRefit ()) }
+            else
+                inner.Fit request
+
+/// The world, its refits answered by `onRefit`.
+let private withRefits (w: World) (onRefit: unit -> exn) : World =
+    let inner = List.head w.Deps.Fits.Providers
+
+    {
+        w with
+            Deps = {
+                w.Deps with
+                    Fits = ModelFitProviderRegistry [ RefitIntercepting(inner, onRefit) :> IModelFitProvider ]
+            }
+    }
+
 let private fitsStarted (audit: TestAuditLog) =
     audit.Events
     |> List.filter (function
@@ -629,6 +656,59 @@ let tests =
 
             Expect.equal refused.Outcome ModelLineRefreshOutcome.BudgetDenied refused.Detail
             Expect.equal (fitsStarted w.Audit) fits "nothing was fitted"
+        }
+
+        testCaseAsync
+            "a provider's refusal is recorded as a refusal with its reason, and the vintage is not refit until it changes"
+        <| async {
+            let w = world ()
+            let! first = vintage w (rowsUpTo 8) t0
+            let! incumbent = seedLine w first
+            let! _ = vintage w (rowsUpTo 10) t0
+
+            let w =
+                withRefits w (fun () -> ModelProviderRefusedException "the series is too short for this spec")
+
+            let! record = refreshed w policy
+
+            Expect.equal record.Outcome ModelLineRefreshOutcome.FitRefused record.Detail
+            Expect.stringContains record.Detail "the series is too short for this spec" "the provider's reason"
+            Expect.isTrue (ModelLineRefreshOutcome.isFinal record.Outcome) "a refusal is final"
+            Expect.isNone record.CandidateKeyHash "nothing was registered"
+
+            let fits = fitsStarted w.Audit
+            let! again = refreshed w policy
+
+            Expect.equal again record "the same vintage is answered from the record"
+            Expect.equal (fitsStarted w.Audit) fits "and not refit"
+
+            let! now = current w t0
+            Expect.equal now (Some incumbent.CompositeKey.Hash) "the line is unchanged"
+
+            let! _ = vintage w (rowsUpTo 11) t0
+            let! next = refreshed w policy
+
+            Expect.equal next.Outcome ModelLineRefreshOutcome.FitRefused next.Detail
+            Expect.isGreaterThan (fitsStarted w.Audit) fits "a new vintage is refit"
+        }
+
+        testCaseAsync "a provider's failure is still FitFailed, and the same vintage is refit on the next pass"
+        <| async {
+            let w = world ()
+            let! first = vintage w (rowsUpTo 8) t0
+            let! _ = seedLine w first
+            let! _ = vintage w (rowsUpTo 10) t0
+            let w = withRefits w (fun () -> InvalidOperationException "the worker went away")
+
+            let! record = refreshed w policy
+
+            Expect.equal record.Outcome ModelLineRefreshOutcome.FitFailed record.Detail
+            Expect.stringContains record.Detail "the worker went away" "the failure is described"
+
+            let fits = fitsStarted w.Audit
+            let! _ = refreshed w policy
+
+            Expect.isGreaterThan (fitsStarted w.Audit) fits "a failure is retried"
         }
 
         testCaseAsync "a line is stated stale past its limit, and a policy is checked when the options compose"
