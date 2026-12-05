@@ -210,19 +210,27 @@ let registerEntityStore
             EntityStore.BlobEntityStore(dos, bs, entityRegistry, auditLog, sparseIndex) :> IEntityStore.IEntityStore)
         |> ignore
 
-        // Phase 973 — the entity store's read-time index drift
+        // The entity store's read-time index drift
         // (`BlobEntityStore.IndexDriftSnapshot`) on /dev/inspect, through the
-        // Phase-946 inspector seam: `EntityStore.fs` compiles before
+        // inspector seam: `EntityStore.fs` compiles before
         // `DevDiagnosticsHandler.fs`, so the store cannot implement the
-        // interface itself. A replacement `IEntityStore` (one whose index is
-        // not a set of blob refs) reports nothing here.
+        // interface itself. The classified-write guard the classification
+        // seam wraps the store in is seen through; a replacement
+        // `IEntityStore` (one whose index is not a set of blob refs) reports
+        // nothing here.
         services.AddSingleton<DevDiagnosticsHandler.IIndexConsistencyInspector>(
             System.Func<System.IServiceProvider, DevDiagnosticsHandler.IIndexConsistencyInspector>(fun sp ->
                 { new DevDiagnosticsHandler.IIndexConsistencyInspector with
                     member _.Inspect(scopeId) = async {
-                        match sp.GetService<IEntityStore.IEntityStore>() |> box with
-                        | :? EntityStore.BlobEntityStore as blob -> return blob.IndexDriftSnapshot scopeId
-                        | _ -> return []
+                        let rec blobOf (store: obj) =
+                            match store with
+                            | :? EntityStore.BlobEntityStore as blob -> Some blob
+                            | :? ClassifiedWriteGuard as guard -> blobOf (box guard.Inner)
+                            | _ -> None
+
+                        match blobOf (sp.GetService<IEntityStore.IEntityStore>()) with
+                        | Some blob -> return blob.IndexDriftSnapshot scopeId
+                        | None -> return []
                     }
                 })
         )

@@ -204,7 +204,7 @@ type ServerModule = {
     /// policy cannot drift away from the module it governs.
     GrantPolicy: GrantPolicy
     /// Whether this module's data is reachable from the
-    /// cross-module AI surface (`_platform.ai.*`, Phase 36.B).
+    /// cross-module AI surface (`_platform.ai.*`).
     /// `None` — nothing declared — is the safer-by-default
     /// `ModuleAIExposure.NotQueryable`: the module is reported
     /// `queryable: false`, its data types are filtered out of
@@ -252,16 +252,16 @@ type ServerModule = {
     /// default) — the composition is byte-for-byte unchanged (GP 13).
     /// Register via `ServerModule.describeFactTables`.
     FactTableDescriptions: Grounding.FactTableDescription list
-    /// The dataset model this module declares over its fact tables
-    /// (Phase 1348): the tables it models, the relations a pipeline may
+    /// The dataset model this module declares over its fact tables:
+    /// the tables it models, the relations a pipeline may
     /// join along and its measures with the metrics they publish. `addModule`
     /// fans it into the app; the facts companion's `DatasetModelRegistry`
     /// checks it at compose. `None` (the default) — the composition is
     /// byte-for-byte unchanged (GP 13). Declare via
     /// `ServerModule.declareDatasetModel`.
     DatasetModel: Grounding.DatasetModelDeclaration option
-    /// The views this module declares over its modelled tables
-    /// (Phase 1348): named, versioned pipelines with typed parameters and
+    /// The views this module declares over its modelled tables:
+    /// named, versioned pipelines with typed parameters and
     /// described result columns, checked against the module's model at
     /// compose (`ViewRegistry`). Empty (the default) — nothing changes.
     /// Declare via `ServerModule.declareViews`.
@@ -280,6 +280,14 @@ type ServerModule = {
     /// byte-for-byte as before (GP 13). Declare via
     /// `ServerModule.withClassifications`.
     Classifications: FieldClassification list
+    /// The API record types this module's guarded routes serve, recorded by
+    /// `withGuardedApi`, and the methods among them that narrow the classified
+    /// fields of their own response (`withNarrowedResponses`). The compose
+    /// chain refuses a method that returns a declared field the
+    /// classification policy does not admit on a route response, unless it
+    /// narrows. Under the default policy, which admits every field on a route
+    /// response, nothing is refused.
+    ClassifiedRoutes: ClassifiedRoutes
 }
 
 module ServerModule =
@@ -313,6 +321,7 @@ module ServerModule =
         Views = []
         DeliveryCompletedHooks = []
         Classifications = []
+        ClassifiedRoutes = ClassifiedRoutes.empty
     }
 
     /// Declare the classifications of this module's entity
@@ -331,6 +340,28 @@ module ServerModule =
     let withClassifications (classifications: FieldClassification list) (m: ServerModule) : ServerModule = {
         m with
             Classifications = m.Classifications @ classifications
+    }
+
+    /// Declare that these methods of the module's guarded API narrow the
+    /// classified fields of their own response: the handler holds the type,
+    /// resolves `IEgressGate` and decides each field for the caller before it
+    /// answers. **Adds** to the module's list. A method that returns a declared
+    /// field the classification policy does not admit on a route response, and
+    /// is not named here, refuses the composition; a name no guarded API of the
+    /// module has refuses it too. See `docs/platform/classification.md`.
+    ///
+    /// ```fsharp
+    /// ServerModule.create "Orders"
+    /// |> ServerModule.withClassifications (FieldClassification.attach<Order> [ "CustomerEmail", Pii ])
+    /// |> ServerModule.withNarrowedResponses [ "getOrder" ]
+    /// |> ServerModule.withGuardedApi ordersApi
+    /// ```
+    let withNarrowedResponses (methods: string list) (m: ServerModule) : ServerModule = {
+        m with
+            ClassifiedRoutes = {
+                m.ClassifiedRoutes with
+                    Narrowed = m.ClassifiedRoutes.Narrowed @ methods
+            }
     }
 
     /// Declare the module's grant policy: the precondition
@@ -378,7 +409,7 @@ module ServerModule =
     /// round.
     ///
     /// Opting in widens no authority: RBAC (`canAccessModule` /
-    /// `hasPermission`) and the Phase 730 grant gate are both still
+    /// `hasPermission`) and the grant gate are both still
     /// applied on top, at every one of those sites.
     ///
     /// ```fsharp
@@ -399,9 +430,16 @@ module ServerModule =
     /// module-level RBAC and survives per-method attribute adoption;
     /// the wrapped record's METHODS must each carry an authorisation
     /// attribute or the startup classifier refuses to start (default-on).
+    /// The record's type is recorded on `ClassifiedRoutes`, so the compose
+    /// chain can check what its methods return against the classification
+    /// policy.
     let withGuardedApi<'T> (apiBuilder: HttpContext -> 'T) (m: ServerModule) : ServerModule = {
         m with
             Handlers = m.Handlers @ [ RemotingHelpers.permissionGuardedApiCore m.Name apiBuilder ]
+            ClassifiedRoutes = {
+                m.ClassifiedRoutes with
+                    Apis = m.ClassifiedRoutes.Apis @ [ typeof<'T> ]
+            }
     }
 
     /// Attach un-guarded handlers (advanced — normally prefer `withGuardedApi`).
@@ -415,7 +453,7 @@ module ServerModule =
     /// data-type list: a second call, or a call after `addDataTypes`,
     /// REPLACES every type registered before it. Use `addDataTypes` when
     /// more than one party registers types into one module (a generated
-    /// module plus an authored addition) — Phase 1050.
+    /// module plus an authored addition).
     let withDataTypes (dts: DataType list) (m: ServerModule) : ServerModule = { m with DataTypes = dts }
 
     /// Register more data types on this module. **Adds** to
@@ -528,7 +566,7 @@ module ServerModule =
     ///
     /// **No new registration shape.** The contract lowers immediately
     /// onto the existing `QueryHandlers` list
-    /// (`ModuleQueryContract.handler`), so the registry, the Phase 579
+    /// (`ModuleQueryContract.handler`), so the registry, the
     /// duplicate rejection, `ModuleSurface` and the bus's tracing spans
     /// see exactly what `withQueryHandlers` produces (GP 11). Stringly
     /// registrations and contract registrations coexist on one module:
@@ -643,8 +681,8 @@ module ServerModule =
             FactTableDescriptions = m.FactTableDescriptions @ descriptions
     }
 
-    /// Declare the dataset model this module states over its fact tables
-    /// (Phase 1348): the tables it models (each one it declares, each
+    /// Declare the dataset model this module states over its fact tables:
+    /// the tables it models (each one it declares, each
     /// described), the relations a pipeline may join along and its measures
     /// with the registered metrics they publish. The model's tables, columns
     /// and descriptions are the fact tables' own, so nothing is restated. A
@@ -656,7 +694,7 @@ module ServerModule =
             DatasetModel = Some model
     }
 
-    /// Declare views over this module's modelled tables (Phase 1348): each a
+    /// Declare views over this module's modelled tables: each a
     /// named, versioned `Fuaran.Compute` pipeline with typed parameters and
     /// described result columns. **Adds**. Each is checked at compose against
     /// the module's model (`ViewRegistry.register`), and a view reading a
@@ -749,7 +787,7 @@ module ServerModule =
 
     /// Declare what one `(method, path)` route of this module
     /// may do: an effect envelope (a host-capability invocation beyond it
-    /// is refused by the Phase 300 gate, with a `Pure` envelope refusing
+    /// is refused by the effect gate, with a `Pure` envelope refusing
     /// every invocation and every outbound call) and/or an egress grant
     /// (an outbound call through a platform client to any other origin is
     /// refused). Containment holds what the route reaches THROUGH THE
@@ -866,7 +904,7 @@ module ServerModule =
             ComponentId = Some(ComponentId.ofModule declaredId)
     }
 
-// ─── Phase 169 — module-load startup observability ───────────────────
+// ─── Module-load startup observability ───────────────────────────────
 //
 // `addModule` resolves each module to exactly one outcome. The outcome is
 // accumulated by value on `ServerApp` during the (pure) composition pass
@@ -890,7 +928,7 @@ type ModuleLoadOutcome =
     /// the verifier admitted it under its unbound policy.
     | ModuleUnboundAllowed
     /// Dropped by the binding gate; carries the neutral rejection reason
-    /// (from the Phase 165 `BindingOutcome`).
+    /// (from the `BindingOutcome`).
     | ModuleBindingRejected of reason: string
 
 // ─── What a builder writes into the configuration ─────────────────────
@@ -941,11 +979,11 @@ type ServerApp = {
     /// the module's `Name` as the `ModuleConfigEntry.ModuleKey`.
     ModuleConfigs: ModuleConfigEntry list
     /// Accumulated `(moduleName, handler) list` across every registered
-    /// `ServerModule`. Phase 6b — handed to `InMemoryModuleQueryBus` at
+    /// `ServerModule`, handed to `InMemoryModuleQueryBus` at
     /// `run` time to build the cross-module query registry.
     QueryHandlerRegistrations: (string * ModuleQueryHandler) list
     /// Accumulated `(moduleName, DataType) list` across every
-    /// registered `ServerModule`. Phase 7a — handed to `DataCatalog`
+    /// registered `ServerModule`, handed to `DataCatalog`
     /// at `run` time so admin UIs and AI tools can enumerate
     /// available data types and their producer modules.
     DataTypeRegistrations: (string * DataType) list
@@ -1018,9 +1056,9 @@ type ServerApp = {
     /// than fixed thresholds) supply their own `ITeamQuotaPolicy`
     /// here.
     QuotaPolicy: ITeamQuotaPolicy option
-    /// Phase 42.B / 43.A — optional canonical platform-wide BYOK
-    /// provider-profile store. The deferred 42.B composition seam: the
-    /// AI cutover is its first real caller. When `Some`,
+    /// Optional canonical platform-wide BYOK
+    /// provider-profile store. The AI assistant is its first real
+    /// caller. When `Some`,
     /// `run` registers it as the `IProviderProfile` DI singleton so any
     /// BYOK consumer (the AI assistant via `AIOptions`, a rental
     /// gateway, any future app) resolves "which provider / which key"
@@ -1096,11 +1134,11 @@ type ServerApp = {
     RegisteredFactTableDescriptions: Grounding.FactTableDescriptionRegistration list
     /// Accumulated dataset models across every registered `ServerModule`
     /// (`ServerModule.declareDatasetModel`), each paired with its declaring
-    /// module (Phase 1348). Empty (the default) — nothing changes.
+    /// module. Empty (the default) — nothing changes.
     RegisteredDatasetModels: Grounding.DatasetModelRegistration list
     /// Accumulated views across every registered `ServerModule`
-    /// (`ServerModule.declareViews`), each paired with its declaring module
-    /// (Phase 1348). Empty (the default) — nothing changes.
+    /// (`ServerModule.declareViews`), each paired with its declaring module.
+    /// Empty (the default) — nothing changes.
     RegisteredViews: Grounding.FactViewRegistration list
     /// Where the composition binds declared tables
     /// (`ServerApp.bindFactTables`). The physical half of the logical
@@ -1190,9 +1228,9 @@ type ServerApp = {
     /// Optional override for the email-keyed pending-invitation
     /// store (`IPendingInviteStore`). When `None` (default), `compose`
     /// registers `InMemoryPendingInviteStore` over the resolved
-    /// `IBlobStorage` — the single-instance blob+lock+cache impl
-    /// carried forward from Phase 3d — for a single replica, and the
-    /// ETag-based `BlobPendingInviteStore` (over the Phase 600
+    /// `IBlobStorage` — the single-instance blob+lock+cache impl —
+    /// for a single replica, and the
+    /// ETag-based `BlobPendingInviteStore` (over the
     /// `IConditionalBlobStorage` seam) for `ReplicaCount > 1` when the
     /// resolved storage supports conditional writes. An optional
     /// `RedisPendingInviteCache` decorator may also bind here for
@@ -1211,7 +1249,7 @@ type ServerApp = {
     /// `ServerApp.withSubjectMigrator`; compose multiple per-module
     /// migrators with `AnonymousSessionMigrator.compose`.
     SubjectMigrator: IAnonymousSessionMigrator option
-    /// Phase 66 Stream A.7 / C.6 — composable decorator chain wrapped
+    /// Composable decorator chain wrapped
     /// around the registered `IShareTokenStore` (when one is wired).
     /// Each entry is a function that takes the inner store and returns
     /// a wrapped store; entries apply outside-in so the last
@@ -1379,6 +1417,11 @@ type ServerApp = {
     /// `IEgressGate`. `None` is `EgressGate.declaredDefaultPolicy`, never
     /// "no gate". Set via `ServerApp.withClassificationEgressPolicy`.
     ClassificationEgressPolicy: EgressPolicy option
+    /// Each module's routes: its typed routes, the methods it declares
+    /// narrow, and how many handlers the compose chain cannot read. What
+    /// `serviceConfig` checks against the classification policy. Accumulated
+    /// by `addModule` from `ServerModule.ClassifiedRoutes` and `Handlers`.
+    ModuleClassifiedRoutes: ModuleRoutes list
     /// How grant-event notices to affected principals are
     /// rendered and delivered. `None` means the shipped defaults, NOT
     /// "no notices": the notice loop is the point of the phase, and a
@@ -1395,7 +1438,7 @@ type ServerApp = {
     GrantNotifications: GrantNotification.GrantNotificationSettings option
     /// The opt-in model-execution compose leg. `Some` registers
     /// `IModelRegistry` (and optionally the scorer / executor policy /
-    /// Phase 651 registration observers) into the DI graph; `None` — the
+    /// registration observers) into the DI graph; `None` — the
     /// default — appends no registration at all, so a deployment that does
     /// not compose the leg is byte-for-byte what it was (GP 13).
     ///
@@ -1510,6 +1553,7 @@ module ServerApp =
         ModuleAIExposures = []
         ModuleClassifications = []
         ClassificationEgressPolicy = None
+        ModuleClassifiedRoutes = []
         GrantNotifications = None
         ModelExecutionCompose = None
         TeamOutputVisibility = None
@@ -1619,11 +1663,15 @@ module ServerApp =
     /// What the classification seam registers. `TryAdd`, and
     /// after every host registration, so a host that registered its own
     /// `IFieldClassifier` or `IEgressGate` keeps it; the gate is registered
-    /// over whichever classifier stands. A composition with neither a
-    /// declaration nor a host classifier registers nothing (GP 13).
+    /// over whichever classifier stands, and the registered `IEntityStore` is
+    /// wrapped in `ClassifiedWriteGuard` over it, so a write carrying the
+    /// redaction placeholder in a classified field is refused. A composition
+    /// with neither a declaration nor a host classifier registers nothing
+    /// (GP 13).
     let private classificationServices
         (registry: ModuleClassificationRegistry)
         (policy: EgressPolicy option)
+        (unkeptClaims: string list)
         (services: IServiceCollection)
         : IServiceCollection =
         if not (ModuleClassificationRegistry.isEmpty registry) then
@@ -1634,6 +1682,22 @@ module ServerApp =
                 DefaultFieldClassifier.create (ModuleClassificationRegistry.classifications registry)
             )
 
+        // What the policy implies and the seam cannot deliver reaches the
+        // operator as a preflight warning, never as silence.
+        if not (List.isEmpty unkeptClaims) then
+            services.AddSingleton<ConfigValidation.IConfigValidator>(
+                { new ConfigValidation.IConfigValidator with
+                    member _.Name = "classification-route-reach"
+                    member _.Timeout = ConfigValidation.IConfigValidator.defaultTimeout
+
+                    member _.Validate() = async {
+                        return ConfigValidation.ValidationResult.Warning(String.Join(" ", unkeptClaims))
+                    }
+                  interface ConfigValidation.IStructuralClassValidator
+                }
+            )
+            |> ignore
+
         if services |> Seq.exists (fun d -> d.ServiceType = typeof<IFieldClassifier>) then
             Extensions.ServiceCollectionDescriptorExtensions.TryAddSingleton<IEgressGate>(
                 services,
@@ -1643,6 +1707,21 @@ module ServerApp =
                         (defaultArg policy EgressGate.declaredDefaultPolicy)
                         (sp.GetRequiredService<IAuditLog>())
             )
+
+            match ServiceComposition.captureDescriptor<IEntityStore.IEntityStore> services with
+            | Some store ->
+                services.Remove store.Descriptor |> ignore
+
+                services.Add(
+                    ServiceDescriptor(
+                        typeof<IEntityStore.IEntityStore>,
+                        (fun (sp: IServiceProvider) ->
+                            ClassifiedWriteGuard(sp.GetRequiredService<IFieldClassifier>(), store.Resolve sp)
+                            |> box),
+                        store.Descriptor.Lifetime
+                    )
+                )
+            | None -> ()
 
         services
 
@@ -1677,10 +1756,27 @@ module ServerApp =
                 failwith
                     $"""Field classification declared differently by two declarations: {String.Join(", ", fields)}. A field carries one classification; resolving this by composition order could weaken it."""
 
+            let policy =
+                defaultArg app.ClassificationEgressPolicy EgressGate.declaredDefaultPolicy
+
+            let declared = ModuleClassificationRegistry.classifications classified
+
+            match ClassifiedRoutes.refusals policy declared app.ModuleClassifiedRoutes with
+            | [] -> ()
+            | refusals ->
+                ServiceComposition.refuse (
+                    CompositionRefusal.InvalidDeclaration("ServerModule.withGuardedApi", String.Join(" ", refusals))
+                )
+
             if Option.isNone registered && ModuleClassificationRegistry.isEmpty classified then
                 registered
             else
-                ServiceConfig.append (classificationServices classified app.ClassificationEgressPolicy) registered
+                ServiceConfig.append
+                    (classificationServices
+                        classified
+                        app.ClassificationEgressPolicy
+                        (ClassifiedRoutes.unkeptClaims policy declared app.ModuleClassifiedRoutes))
+                    registered
 
     /// The `ComposeExtensions` `run` hands `compose`: the
     /// consumer's record with the plan's DI registrations (`serviceConfig`),
@@ -1728,8 +1824,8 @@ module ServerApp =
                | _ -> None))
 
     /// Compose the model-execution leg: register
-    /// `IModelRegistry` (and optionally the `IModelScorer`, the Phase 640
-    /// executor policy, and Phase 651 registration observers) so the
+    /// `IModelRegistry` (and optionally the `IModelScorer`, the
+    /// executor policy, and registration observers) so the
     /// `ModelExecutionApi` face resolves them instead of refusing with
     /// `SubstrateDisabled` on the first request.
     ///
@@ -1772,7 +1868,7 @@ module ServerApp =
             GrantNotifications = Some settings
     }
 
-    /// Phase 1h companion-conflict validator. Companion compose seams
+    /// Companion-conflict validator. Companion compose seams
     /// that opt into the marker convention call this at entry to refuse
     /// re-emitting onto a `ServerApp` that already carries the same
     /// companion's marker. `companionName` is the dotted package name
@@ -1899,10 +1995,10 @@ module ServerApp =
     /// auth check — the bearer IS the authentication. Companions
     /// register their peer-shaped handler prefixes via this builder.
     ///
-    /// Phase 18's richer `IPeerAuthProvider` (JWT, delegated
+    /// The federation tier's richer `IPeerAuthProvider` (JWT, delegated
     /// assertions, capability handshake) coexists on different
     /// prefixes — a deployment can register `withPeerRoutePrefix
-    /// "/api/peer/echo"` for the bearer flavour and a Phase 18
+    /// "/api/peer/echo"` for the bearer flavour and the federation
     /// substrate at `/api/peer/federated/` at the same time.
     ///
     /// **Adds** to `ServerConfig.MultiInstance.PeerRoutePrefixes`.
@@ -2022,7 +2118,7 @@ module ServerApp =
     /// HEC, Datadog Logs, S3 Object Lock archive, custom SIEM
     /// endpoint). Each sink advertises a deployment-unique `Name`;
     /// duplicate-`Name` registrations are caught at compose time and
-    /// fail the deployment (mirrors Phase 6f duplicate-kind rejection
+    /// fail the deployment (mirrors the duplicate-kind rejection
     /// on `INotificationSink`). Sinks themselves come from
     /// `src/AuditSinks/<Vendor>/` companion packages —
     /// `withAuditSink (S3ArchiveAuditSink.create blobStorage logger)`.
@@ -2381,7 +2477,7 @@ module ServerApp =
     ///     instance.
     ///   * Custom — any `IBlobEncryptionKeyResolver` impl. KMS-backed
     ///     resolvers (AWS KMS / Azure Key Vault / GCP KMS) ship in
-    ///     Phase 22a sub-companions.
+    ///     their own sub-companions.
     ///
     /// Apps without app-level envelope encryption omit this call —
     /// the registered `IBlobStorage` is used un-decorated (relying
@@ -2492,10 +2588,9 @@ module ServerApp =
     /// **Sets** the value; a later call replaces it.
     let withQuotaPolicy (policy: ITeamQuotaPolicy) (app: ServerApp) : ServerApp = { app with QuotaPolicy = Some policy }
 
-    /// Phase 42.B / 43.A — register the canonical platform-wide BYOK
-    /// `IProviderProfile` store. This is the composition seam deferred
-    /// in 42.B until it had a real caller; the Phase 43.A AI cutover is
-    /// that caller (the AI assistant resolves providers through this
+    /// Register the canonical platform-wide BYOK
+    /// `IProviderProfile` store. The AI assistant is its first real
+    /// caller (the AI assistant resolves providers through this
     /// store instead of the removed `IUserAIConfigStore` shim). When
     /// set, `run` registers the instance as the `IProviderProfile` DI
     /// singleton so any in-process BYOK consumer resolves it.
@@ -2562,7 +2657,7 @@ module ServerApp =
     /// survive it on either side.
     let withExtensions (e: ComposeExtensions) (app: ServerApp) : ServerApp = { app with Extensions = e }
 
-    /// Phase 1f composition seam. **Adds** an `IApplicationBuilder`
+    /// Composition seam. **Adds** an `IApplicationBuilder`
     /// thunk that `compose` applies at the **pre** position — after
     /// CORS / security headers, before `ScopeResolutionMiddleware` /
     /// `AuthEnforcementMiddleware`. Use for IP allowlists, custom
@@ -2603,7 +2698,7 @@ module ServerApp =
                 }
                 builder)
 
-    /// Phase 1f composition seam. **Adds** an `IApplicationBuilder`
+    /// Composition seam. **Adds** an `IApplicationBuilder`
     /// thunk that `compose` applies at the **post** position — AFTER
     /// `app.UseGiraffe router`, so consumers can register fallback
     /// handlers (custom 404 / catch-all rewrites / debug-only routes)
@@ -2615,7 +2710,7 @@ module ServerApp =
     /// Register a custom `IPendingInviteStore` implementation.
     /// When omitted, `compose` auto-selects: `InMemoryPendingInviteStore`
     /// over the resolved `IBlobStorage` — the single-instance blob+lock+
-    /// cache impl carried forward from Phase 3d — for one replica, and
+    /// cache impl — for one replica, and
     /// the ETag-based `BlobPendingInviteStore` for `ReplicaCount > 1`
     /// when that storage implements `IConditionalBlobStorage`. Supply a
     /// store here to override the selection either way — e.g. a
@@ -2644,7 +2739,7 @@ module ServerApp =
             SubjectMigrator = Some migrator
     }
 
-    /// Phase 66 Stream A.7 / C.6 — wrap the registered
+    /// Wrap the registered
     /// `IShareTokenStore` with a decorator that returns a new store.
     /// **Adds**: every call appends to the chain; decorators apply
     /// outside-in so the LAST `withShareTokenStoreDecorator` call
@@ -2803,7 +2898,7 @@ module ServerApp =
         })
 
     /// Select what an audit-write failure does beyond the
-    /// Phase 114 counter. Default `LogAndContinue` (prior behaviour —
+    /// audit-write failure counter. Default `LogAndContinue` (prior behaviour —
     /// the action completes, the record is lost, the loss is counted
     /// + logged). Compliance-grade deployments opt into
     /// `RefuseAction` (the action fails with "audit unavailable"
@@ -2861,7 +2956,7 @@ module ServerApp =
     /// needed to re-record it by hand, and dropped. When
     /// enabled (requires `Lineage = FeatureMode.Enabled` and a result
     /// store), a result save's links are staged in the lineage outbox
-    /// (the Phase 599 write-ahead shape) and the relay retries them —
+    /// (the outbox's write-ahead shape) and the relay retries them —
     /// at least once, deduplicated by link id — until each is recorded or
     /// becomes a durable dead letter readable from the DI-registered
     /// `ResultStore.LineageOutbox`. Independent of `withEntityOutbox`; the
@@ -2952,7 +3047,7 @@ module ServerApp =
     ///
     /// **The composition root is the only place that can supply this, and
     /// that is structural rather than inconvenient.** The boot verdict is
-    /// a value Phase 657 deliberately registers nowhere, and the audit
+    /// a value the boot check deliberately registers nowhere, and the audit
     /// ledger, certificate issuance log and answer-verification join all
     /// live in packages DOWNSTREAM of `ToolUp.Platform.Server` — so the
     /// report cannot reach any of them by reference without inverting the
@@ -2983,7 +3078,7 @@ module ServerApp =
     ///
     /// **The grounding-continuity member is derived here, not supplied.**
     /// It is the one section whose substrate IS in the container — the
-    /// Phase 684 `IGroundingEnvelopeMutator` — so this registers a factory
+    /// `IGroundingEnvelopeMutator` — so this registers a factory
     /// that resolves it and walks continuity at report time. Passing
     /// `Some` for that member overrides the derivation, which is what a
     /// test wants and a composition root does not. A deployment that
@@ -3202,7 +3297,7 @@ module ServerApp =
 
     /// Register the route-effect refusal observer a module
     /// with declared routes needs, unless the composition registered its
-    /// own: the Phase 657 refusal row through the composition's
+    /// own: the boot refusal row through the composition's
     /// `IAuditLog`, under the standard profile's label. A verified
     /// composition registers a `RouteEffectObserver` over
     /// `VerifiedCompositionProfile.auditingObserver` so the row names its
@@ -3293,8 +3388,8 @@ module ServerApp =
                 | Rejected _ -> true
                 | Allowed -> false
 
-            // Drop a module that failed the binding gate. Phase 169 — the
-            // drop now records its neutral reason for the startup log.
+            // Drop a module that failed the binding gate. The drop
+            // records its neutral reason for the startup log.
             if bindingRejected then
                 let reason =
                     match bindingOutcome with
@@ -3428,7 +3523,7 @@ module ServerApp =
                 // at the two seams whose owning component is only knowable
                 // HERE: its job declarations gain a concurrency gate, and
                 // its route prefixes gain a per-component requests-per-minute
-                // `RouteLimit` the Phase 56 middleware already enforces.
+                // `RouteLimit` the rate-limit middleware already enforces.
                 // Both return their input UNCHANGED (same reference / empty
                 // list) when the component declares no envelope, so a
                 // deployment with `ResourceEnvelopes = Map.empty` — the
@@ -3567,6 +3662,18 @@ module ServerApp =
                             match m.Classifications with
                             | [] -> app.ModuleClassifications
                             | declared -> app.ModuleClassifications @ [ m.Name, declared ]
+                        ModuleClassifiedRoutes =
+                            if List.isEmpty m.Handlers && m.ClassifiedRoutes = ClassifiedRoutes.empty then
+                                app.ModuleClassifiedRoutes
+                            else
+                                app.ModuleClassifiedRoutes
+                                @ [
+                                    {
+                                        Module = m.Name
+                                        Routes = m.ClassifiedRoutes
+                                        UnreadHandlers = max 0 (m.Handlers.Length - m.ClassifiedRoutes.Apis.Length)
+                                    }
+                                ]
                         Overrides = app.Overrides @ [ moduleConfigOverride ]
                 }
                 |> withRouteEffectObserver m
@@ -3582,7 +3689,7 @@ module ServerApp =
 
     /// Project the live composition registry into a read-only,
     /// machine-readable `CompositionManifest`: every registered module,
-    /// companion slot, datatype, and tool by its stable Phase 279
+    /// companion slot, datatype, and tool by its stable
     /// `ComponentId`, plus the config knobs that shaped composition.
     ///
     /// Derived entirely from the accumulators `addModule` and the `with*`
@@ -3717,7 +3824,7 @@ module ServerApp =
         // about: `metricEntry` records the id and nothing else, so two
         // boots either side of a canonical flip compared equal. Derived by
         // `CompositionManifest.canonicalMethodsOf` — the single derivation
-        // Phase 684's envelope now reads back out of the manifest rather
+        // the grounding envelope reads back out of the manifest rather
         // than computing a second time.
         |> CompositionManifest.withCanonicalMethods (CompositionManifest.canonicalMethodsOf app.RegisteredMetrics)
         // Which composed tools are live-interface tools, from
@@ -3772,7 +3879,7 @@ module ServerApp =
     /// (`FactTablePreflight`) checks: every declared table, the metric and
     /// subject registrations its columns and level resolve against, the
     /// composition's bindings, and the descriptions, dataset models and views
-    /// declared over the tables (Phase 1348). Pure and on demand.
+    /// declared over the tables. Pure and on demand.
     let factTableComposition (app: ServerApp) : FactTableComposition = {
         Tables = app.RegisteredFactTables
         Metrics = app.RegisteredMetrics
@@ -3878,7 +3985,7 @@ module ServerApp =
         }
     }
 
-    /// Resolve a composed module's stable Phase 279 `ComponentId`
+    /// Resolve a composed module's stable `ComponentId`
     /// from its display name (the label its audit events carry as
     /// `SourceModule`, and the dimension its metrics namespace under). This
     /// is the correlation join for the audit + telemetry paths: declare an
@@ -4120,7 +4227,7 @@ module ServerApp =
             // from the same `ServerModule` records that produce
             // `ModuleNames`, so a key outside that set is impossible
             // today. It is asserted anyway because the failure it guards
-            // against is SILENT — Phase 36.A shipped a `SourceModule`
+            // against is SILENT — an earlier release shipped a `SourceModule`
             // matched against permission-map keys and a naming drift
             // there stopped enforcement without any symptom. A structural
             // guarantee nobody checks is one refactor from being a
@@ -4224,7 +4331,7 @@ module ServerApp =
                         s)
 
             // Fold the composition well-formedness validator into
-            // the Phase 9m preflight set. Built here (not in `compose`) because
+            // the preflight set. Built here (not in `compose`) because
             // the manifest projector + the AITools accumulator live on this
             // record, one compile-unit after `compose`; the `serviceRegistration`
             // closure lands the validator into `services` via the same
@@ -4256,7 +4363,7 @@ module ServerApp =
 
             // Register the composition-inspector snapshot for
             // `CompositionInspectorHandler` to serve. Registered HERE, beside
-            // the validator above, for the same reason Phase 281 gives: the
+            // the validator above, for the same reason: the
             // manifest projector lives on this record, one compile unit after
             // `compose`, so the composition root cannot reach it.
             //
@@ -4410,7 +4517,7 @@ module ServerApp =
         // The hardening baseline, observed on the composed
         // pipeline after composition and before serving. A no-op unless the
         // verification route is mounted or a policy is declared (GP 13);
-        // throws the Phase 657 refusal when a verified floor is not met.
+        // throws the boot refusal when a verified floor is not met.
         HostingBaseline.atBoot host config |> ignore
 
         host.RunBlocking()

@@ -335,6 +335,10 @@ module ModuleSurface =
             // declared data on the `FactTableDescriptions` precedent. The gate
             // it implies is registered by the compose chain, never a need.
             c (nameof m.Classifications) ProvidesFacet
+            // The module's typed routes and the methods it declares narrow
+            // their classified fields: declared data the compose chain checks,
+            // implying no substrate.
+            c (nameof m.ClassifiedRoutes) ProvidesFacet
         ]
 
     let private serverProvides (m: ServerModule) : ModuleSurfaceEntry list =
@@ -547,6 +551,13 @@ module ModuleSurface =
             m.DeliveryCompletedHooks
             |> List.map (fun h -> entry (nameof m.DeliveryCompletedHooks) "delivery-hook" h.Name "" None)
 
+        // One entry per method declared to narrow its classified fields; a
+        // module declaring none emits nothing.
+        let narrowedResponses =
+            m.ClassifiedRoutes.Narrowed
+            |> List.distinct
+            |> List.map (fun name -> entry (nameof m.ClassifiedRoutes) "narrowed-response" name "" None)
+
         // One entry per classified field; a module declaring
         // none emits nothing.
         let classifications =
@@ -584,6 +595,7 @@ module ModuleSurface =
             views
             deliveryHooks
             classifications
+            narrowedResponses
         ]
 
     /// The substrate a module's own registrations IMPLY. Not a per-module

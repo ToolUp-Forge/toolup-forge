@@ -3,9 +3,13 @@
 
 namespace ToolUp.Platform.Audit
 
+open System
+open System.Collections.Generic
 open System.Text.Json
 open System.Text.Json.Nodes
+open Microsoft.FSharp.Reflection
 open ToolUp.Platform
+open ToolUp.Platform.Infra.IEntityStore
 
 /// Per-classification access decision for a single field.
 type ClassificationDecision =
@@ -449,9 +453,9 @@ module EgressGate =
         : Async<Map<string, string>> =
         apply classifier policy audit (EgressContext.create EgressBoundary.RpcResponse actor) entityName fields
 
-    /// A field name as the JSON door matches it: a tool author's `orderId`
-    /// or `order_id` is the declared `OrderId`.
-    let private normaliseFieldPath (path: string) =
+    /// A field name as the gate matches it: a tool author's `orderId` or
+    /// `order_id` is the declared `OrderId`, and so is a record's `OrderId`.
+    let internal normaliseFieldPath (path: string) =
         path.Replace("_", "").Replace("-", "").ToLowerInvariant()
 
     /// Every property at or below `node`, with its path relative to `node`.
@@ -618,3 +622,296 @@ module ModuleClassificationRegistry =
         |> List.countBy (fun c -> c.EntityName, c.FieldPath)
         |> List.filter (fun (_, count) -> count > 1)
         |> List.map (fun ((entityName, fieldPath), _) -> $"{entityName}.{fieldPath}")
+
+/// The typed routes a module serves through `ServerModule.withGuardedApi`,
+/// and the methods among them that narrow the classified fields of their own
+/// response (`ServerModule.withNarrowedResponses`).
+type ClassifiedRoutes = {
+    /// The API record types the module's guarded routes serve.
+    Apis: Type list
+    /// The methods, by API record field name, whose handler narrows the
+    /// classified fields of its response itself.
+    Narrowed: string list
+}
+
+/// One module's routes as a composition holds them: its typed routes, and
+/// how many of its route handlers the compose chain cannot read (handlers
+/// added with `ServerModule.withHandlers` are closures, so what they return is
+/// not known before a request).
+type ModuleRoutes = {
+    /// The module's name.
+    Module: string
+    /// Its typed routes and the methods it declares narrow.
+    Routes: ClassifiedRoutes
+    /// How many of its route handlers are not typed routes.
+    UnreadHandlers: int
+}
+
+/// The compose-time check of a module's typed routes against the
+/// deployment's classification policy. A route's response is the module's own
+/// typed shape, which its client decodes whole, so the gate cannot drop or
+/// replace a field in it; a route that returns a declared field the policy
+/// does not admit at `EgressBoundary.RpcResponse` must narrow it in its handler
+/// and say so, and a composition where one does not is refused before it
+/// serves a request.
+module ClassifiedRoutes =
+    /// No typed route and no narrowing declared.
+    let empty: ClassifiedRoutes = { Apis = []; Narrowed = [] }
+
+    /// The caller the check asks the policy about. Who calls a route is known
+    /// only when a request arrives, so the policy is asked about any caller.
+    [<Literal>]
+    let AnyCaller = "*"
+
+    let private unwrapOption (t: Type) =
+        if t.IsGenericType && t.GetGenericTypeDefinition() = typedefof<option<_>> then
+            t.GetGenericArguments()[0]
+        else
+            t
+
+    /// True when the dotted `path` names a field of the record type `t`,
+    /// following nested records (through an option) and matching names as the
+    /// gate does.
+    let private resolves (t: Type) (path: string) : bool =
+        path.Split '.'
+        |> Array.fold
+            (fun (current: Type option) segment ->
+                current
+                |> Option.map unwrapOption
+                |> Option.filter (fun ty -> FSharpType.IsRecord(ty, true))
+                |> Option.bind (fun ty ->
+                    FSharpType.GetRecordFields(ty, true)
+                    |> Array.tryFind (fun field ->
+                        EgressGate.normaliseFieldPath field.Name = EgressGate.normaliseFieldPath segment)
+                    |> Option.map _.PropertyType))
+            (Some t)
+        |> Option.isSome
+
+    /// Every type a value of `t` can carry: its generic arguments, array
+    /// elements, record fields, union case fields and tuple elements, and
+    /// theirs in turn.
+    let private reachable (t: Type) : Type list =
+        let seen = HashSet<Type>()
+
+        let rec visit (t: Type) =
+            if not t.IsGenericParameter && seen.Add t then
+                if t.IsArray then
+                    visit (t.GetElementType())
+
+                if t.IsGenericType then
+                    for argument in t.GetGenericArguments() do
+                        visit argument
+
+                if FSharpType.IsRecord(t, true) then
+                    for field in FSharpType.GetRecordFields(t, true) do
+                        visit field.PropertyType
+                elif FSharpType.IsUnion(t, true) then
+                    for case in FSharpType.GetUnionCases(t, true) do
+                        for field in case.GetFields() do
+                            visit field.PropertyType
+                elif FSharpType.IsTuple t then
+                    for element in FSharpType.GetTupleElements t do
+                        visit element
+
+        visit t
+        List.ofSeq seen
+
+    /// The declared fields a response of type `responseType` carries: a record
+    /// it can reach whose type name is the declared entity name (the name
+    /// `FieldClassification.attach<'T>` declares under), when the declared field
+    /// path names one of its fields.
+    let carried (declared: FieldClassification list) (responseType: Type) : FieldClassification list =
+        let byEntity = declared |> List.groupBy _.EntityName |> Map.ofList
+
+        reachable responseType
+        |> List.filter (fun t -> FSharpType.IsRecord(t, true))
+        |> List.collect (fun t ->
+            Map.tryFind t.Name byEntity
+            |> Option.defaultValue []
+            |> List.filter (fun c -> resolves t c.FieldPath))
+        |> List.distinct
+
+    /// Each method of an API record, by field name, with the type it finally
+    /// returns.
+    let methods (api: Type) : (string * Type) list =
+        let rec range (t: Type) =
+            if FSharpType.IsFunction t then
+                range (snd (FSharpType.GetFunctionElements t))
+            else
+                t
+
+        if FSharpType.IsRecord(api, true) then
+            [
+                for field in FSharpType.GetRecordFields(api, true) -> field.Name, range field.PropertyType
+            ]
+        else
+            []
+
+    let private crossing (destination: string) =
+        EgressContext.create EgressBoundary.RpcResponse AnyCaller
+        |> EgressContext.withDestination destination
+
+    /// Why a composition's typed routes are refused, one sentence each: a
+    /// method that returns a declared field `policy` does not admit on a route
+    /// response and is not declared to narrow it, and a narrowing declaration
+    /// that names no method of the module. Empty when nothing is refused.
+    let refusals (policy: EgressPolicy) (declared: FieldClassification list) (routes: ModuleRoutes list) : string list = [
+        for {
+                Module = moduleName
+                Routes = declaredRoutes
+            } in routes do
+            let served =
+                declaredRoutes.Apis |> List.collect (methods >> List.map fst) |> Set.ofList
+
+            for name in List.distinct declaredRoutes.Narrowed do
+                if not (served.Contains name) then
+                    yield $"{moduleName}: withNarrowedResponses names '{name}', which no guarded API of the module has"
+
+            for api in List.distinct declaredRoutes.Apis do
+                for name, returns in methods api do
+                    if not (List.contains name declaredRoutes.Narrowed) then
+                        let refused =
+                            carried declared returns
+                            |> List.filter (fun c ->
+                                policy c.Level (crossing $"{api.Name}.{name}") <> EgressDecision.Allow)
+                            |> List.map (fun c -> $"{c.EntityName}.{c.FieldPath}")
+
+                        if not (List.isEmpty refused) then
+                            yield
+                                $"""{moduleName}: {api.Name}.{name} returns {String.Join(", ", refused)}, which the classification policy does not admit on a route response (EgressBoundary.RpcResponse). Narrow it in the handler and declare that with ServerModule.withNarrowedResponses [ "{name}" ], or admit it in the policy."""
+    ]
+
+    /// What the deployment's policy implies the seam cannot deliver, one
+    /// sentence each: where `policy` refuses a declared field on a route
+    /// response, every module serving route handlers the compose chain cannot
+    /// read is named, because nothing checked what those return. Empty when
+    /// the policy admits every declared field on a route response, or every
+    /// route is typed.
+    let unkeptClaims
+        (policy: EgressPolicy)
+        (declared: FieldClassification list)
+        (routes: ModuleRoutes list)
+        : string list =
+        let deniedOnRoutes =
+            declared
+            |> List.filter (fun c -> policy c.Level (crossing "") <> EgressDecision.Allow)
+            |> List.map (fun c -> $"{c.EntityName}.{c.FieldPath}")
+            |> List.distinct
+
+        if List.isEmpty deniedOnRoutes then
+            []
+        else
+            [
+                for r in routes do
+                    if r.UnreadHandlers > 0 then
+                        yield
+                            $"""{r.Module} serves {r.UnreadHandlers} route handler(s) added with ServerModule.withHandlers, which the classification check cannot read; the policy refuses {String.Join(", ", deniedOnRoutes)} on a route response, and nothing checked that these handlers do not return them."""
+            ]
+
+/// The refusal of an entity-store write that would save the redaction
+/// placeholder over the value it stands for. A read the gate redacted carries
+/// `ClassificationGate.RedactedPlaceholder` in place of a classified value; a
+/// read-modify-write of that result would persist the placeholder as the value.
+module ClassifiedWrites =
+    let rec private valueAt (value: obj) (segments: string list) : obj option =
+        match value with
+        | null -> None
+        | value when
+            value.GetType().IsGenericType
+            && value.GetType().GetGenericTypeDefinition() = typedefof<option<_>>
+            ->
+            valueAt (value.GetType().GetProperty("Value").GetValue value) segments
+        | value ->
+            match segments with
+            | [] -> Some value
+            | segment :: rest ->
+                let t = value.GetType()
+
+                if FSharpType.IsRecord(t, true) then
+                    FSharpType.GetRecordFields(t, true)
+                    |> Array.tryFind (fun field ->
+                        EgressGate.normaliseFieldPath field.Name = EgressGate.normaliseFieldPath segment)
+                    |> Option.bind (fun field -> valueAt (field.GetValue value) rest)
+                else
+                    None
+
+    /// The declared fields of `entity` whose value is the redaction
+    /// placeholder, as `<entity>.<fieldPath>`. The entity is named by its
+    /// `Type` field, as the store names it.
+    let placeholderFields (classifier: IFieldClassifier) (entity: 'T) : Async<string list> = async {
+        match EntityTypes.tryGetEntityFields entity with
+        | Error _ -> return []
+        | Ok core ->
+            let! declared = classifier.Classify core.Type
+
+            return
+                declared
+                |> List.filter (fun c ->
+                    match valueAt (box entity) (List.ofArray (c.FieldPath.Split '.')) with
+                    | Some(:? string as text) -> text = ClassificationGate.RedactedPlaceholder
+                    | _ -> false)
+                |> List.map (fun c -> $"{c.EntityName}.{c.FieldPath}")
+    }
+
+    /// The refusal of a write of `entity`, naming each field that carries the
+    /// placeholder; `None` when the write may proceed.
+    let refusal (classifier: IFieldClassifier) (entity: 'T) : Async<EntityTypes.EntityError option> = async {
+        match! placeholderFields classifier entity with
+        | [] -> return None
+        | named ->
+            return
+                Some(
+                    EntityTypes.InvalidEntityShape
+                        $"""{String.Join(", ", named)} carries the redaction placeholder "{ClassificationGate.RedactedPlaceholder}" a classification gate wrote in place of the value; saving it would replace the value it stands for. Write the real value, or read the entity from the store before writing it back."""
+                )
+    }
+
+/// An `IEntityStore` that refuses `Save` and `SaveIfVersion` of an entity
+/// whose classified field carries the redaction placeholder, naming the
+/// field, and persists nothing for it. Every other member is the inner
+/// store's. The compose chain wraps the registered store in it wherever a
+/// classifier stands.
+type ClassifiedWriteGuard(classifier: IFieldClassifier, inner: IEntityStore) =
+    /// The store the guard writes through.
+    member _.Inner = inner
+
+    interface IEntityStore with
+        member _.Save<'T>(scopeId, actor, entity: 'T) = async {
+            match! ClassifiedWrites.refusal classifier entity with
+            | Some refused -> return Error refused
+            | None -> return! inner.Save(scopeId, actor, entity)
+        }
+
+        member _.SaveIfVersion<'T>(scopeId, actor, entity: 'T, expectedVersion) = async {
+            match! ClassifiedWrites.refusal classifier entity with
+            | Some refused -> return Error refused
+            | None -> return! inner.SaveIfVersion(scopeId, actor, entity, expectedVersion)
+        }
+
+        member _.Get<'T>(scopeId, entityType, entityId) : Async<Result<'T, EntityTypes.EntityError>> =
+            inner.Get<'T>(scopeId, entityType, entityId)
+
+        member _.GetVersion<'T>(scopeId, entityType, entityId, version) : Async<Result<'T, EntityTypes.EntityError>> =
+            inner.GetVersion<'T>(scopeId, entityType, entityId, version)
+
+        member _.ListVersions<'T>(scopeId, entityType, entityId) : Async<EntityTypes.EntityRef<'T> list> =
+            inner.ListVersions<'T>(scopeId, entityType, entityId)
+
+        member _.Delete(scopeId, actor, entityType, entityId) =
+            inner.Delete(scopeId, actor, entityType, entityId)
+
+        member _.DeleteIfVersion(scopeId, actor, entityType, entityId, expectedVersion) =
+            inner.DeleteIfVersion(scopeId, actor, entityType, entityId, expectedVersion)
+
+        member _.FindByIndex<'T>
+            (scopeId, entityType, indexName, value)
+            : Async<Result<EntityTypes.EntityRef<'T> list, EntityTypes.EntityError>> =
+            inner.FindByIndex<'T>(scopeId, entityType, indexName, value)
+
+        member _.Count(scopeId, entityType) = inner.Count(scopeId, entityType)
+
+        member _.ListAll<'T>(scopeId, entityType, skip, take) : Async<EntityTypes.EntityRef<'T> list> =
+            inner.ListAll<'T>(scopeId, entityType, skip, take)
+
+        member _.Query<'T>(scopeId, query) : Async<Result<'T list, EntityTypes.EntityError>> =
+            inner.Query<'T>(scopeId, query)
