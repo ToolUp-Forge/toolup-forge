@@ -558,7 +558,7 @@ jobs:
           # in one reviewed commit, after reading the corpus diff. The
           # harness's `pin` list fails when this ref and `Pin.commit`
           # disagree, so the two cannot drift apart.
-          ref: 3da2b3eae2ff4ea7d3b0fc873ffd624222b0dc8e
+          ref: de98eb837954e8cf6068b2bf541e893d10d222b8
           path: .model-execution-corpus
           persist-credentials: false
 

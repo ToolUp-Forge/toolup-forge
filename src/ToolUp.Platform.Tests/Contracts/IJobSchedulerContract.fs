@@ -1341,6 +1341,57 @@ let handOffTests (name: string) (factory: IExternalComputeDispatcher -> HandOffB
                 binding.Close()
         }
 
+        testCaseAsync
+            "a fire while a hand-off is outstanding is skipped, and the job runs again once the hand-off resolves"
+        <| async {
+            let dispatcher = ScriptedExternalDispatcher()
+            let binding = factory dispatcher
+
+            try
+                let attempts, handler = handingOff dispatcher
+                binding.Scheduler.RegisterHandler("handing-off", handler)
+                let jobId = schedule binding 1
+                let awaiting = handOff binding jobId
+
+                // A second fire, while the first run's external work is still
+                // pending. Accepted, because the job is Active, and then
+                // skipped by the dispatch: it is neither queued nor run.
+                match! binding.Scheduler.TriggerOnce(binding.ScopeId, jobId, UserId "bob") with
+                | Ok() -> ()
+                | Error e -> failtestf "TriggerOnce (outstanding): %A" e
+
+                Expect.isFalse
+                    (waitFor 2_000 (fun () -> attempts.Count > 1))
+                    "the handler did not run again while the hand-off was outstanding"
+
+                Expect.equal
+                    (runs binding jobId |> List.map _.RunId)
+                    [ awaiting.RunId ]
+                    "and the skipped fire wrote no run row"
+
+                dispatcher.Resolve(awaiting.ExternalHandle.Value.HandleId, ExternalOutcome.Succeeded "result-ref")
+                do! binding.Reconcile 200
+
+                Expect.isTrue
+                    (waitFor 30_000 (fun () -> statusOf binding jobId awaiting.RunId = Some Succeeded))
+                    "the outstanding hand-off resolved"
+
+                match! binding.Scheduler.TriggerOnce(binding.ScopeId, jobId, UserId "bob") with
+                | Ok() -> ()
+                | Error e -> failtestf "TriggerOnce (resolved): %A" e
+
+                Expect.isTrue
+                    (waitFor 30_000 (fun () -> attempts.Count = 2))
+                    "a fire after the hand-off resolved ran the handler again"
+
+                Expect.equal
+                    (List.ofSeq attempts)
+                    [ 1; 1 ]
+                    "two fresh dispatches, and the skipped fire is not one of them"
+            finally
+                binding.Close()
+        }
+
         testCaseAsync "a pass resolves at most its per-scope cap, and the passes after it drop no run"
         <| async {
             let dispatcher = ScriptedExternalDispatcher()

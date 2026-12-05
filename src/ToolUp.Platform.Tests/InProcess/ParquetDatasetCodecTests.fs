@@ -587,6 +587,196 @@ let private measurementTests =
         Expect.equal (Ds.okv page).Rows.Length 1000 "the first page"
     }
 
+// ─── The typed column read ──────────────────────────────────
+//
+// A Parquet column read builds each column's typed array straight from its
+// chunk. These cases pin that its answer is the one the whole decode projects,
+// with the reference decoded through the JSON-frame codec so it shares no
+// Parquet code, for every dtype, nullable and not, nulls included and over
+// several windows; and they measure what a wide numeric read allocates.
+
+let private typedDTypes = [
+    DatasetDType.Float
+    DatasetDType.Int
+    DatasetDType.Bool
+    DatasetDType.Text
+    DatasetDType.Timestamp
+    DatasetDType.Categorical
+    DatasetDType.Decimal
+]
+
+/// Every dtype, non-nullable and nullable, then a decimal column wider than
+/// Parquet's 38 digits, which the codec writes as canonical text.
+let private typedSchema: DatasetSchema = {
+    Columns = [
+        for dtype in typedDTypes do
+            for nullable in [ false; true ] do
+                let name = DatasetDType.name dtype + (if nullable then "-nullable" else "")
+                Ds.column name dtype nullable DatasetColumnRole.Plain
+        Ds.column "wide-decimal" DatasetDType.Decimal true DatasetColumnRole.Plain
+    ]
+}
+
+let private canonical (text: string) =
+    DatasetDecimal.tryParse text |> Option.get
+
+let private typedCell (column: DatasetColumn) (r: int) : DatasetValue =
+    if column.Nullable && r % 4 = 1 then
+        DatasetValue.Null
+    elif column.Name = "wide-decimal" then
+        DatasetValue.Decimal(canonical $"1234567890123456789012345678901234567890.{r}")
+    else
+        match column.DType with
+        | DatasetDType.Float -> DatasetValue.Float(float r * 0.5 - 3.0)
+        | DatasetDType.Int -> DatasetValue.Int(int64 (r * 7 - 20))
+        | DatasetDType.Bool -> DatasetValue.Bool(r % 3 = 0)
+        | DatasetDType.Text -> DatasetValue.Text(if r % 5 = 0 then "" else $"t{r}")
+        | DatasetDType.Timestamp -> DatasetValue.Timestamp(t0.AddMinutes(float r * 1.5))
+        | DatasetDType.Categorical -> DatasetValue.Categorical(List.item (r % 3) [ "a"; "b"; "c" ])
+        | DatasetDType.Decimal -> DatasetValue.Decimal(canonical $"{r - 10}.5")
+
+let private typedRows: DatasetRow list =
+    List.init 50 (fun r -> {
+        Cells = typedSchema.Columns |> List.map (fun c -> typedCell c r)
+    })
+
+/// The columnar read of `bytes` through the Parquet codec, with the range
+/// reads served from memory.
+let private parquetColumns (bytes: byte[]) (names: string list) (offset: int64) (count: int) =
+    let readRange (start: int64) (length: int) = async {
+        let available = int (min (int64 length) (int64 bytes.Length - start))
+        return Ok(Array.sub bytes (int start) available)
+    }
+
+    (ParquetDatasetCodec() :> IColumnarDatasetCodec).DecodeColumns(readRange, int64 bytes.Length, names, offset, count)
+
+/// A one-row-group Parquet vintage of `rows` rows of one non-nullable float
+/// column `x` and one nullable integer column `n` (every tenth row absent),
+/// written straight through `Parquet.Net`.
+let private numericParquet (rows: int) : byte[] =
+    let schema: DatasetSchema = {
+        Columns = [
+            Ds.column "x" DatasetDType.Float false DatasetColumnRole.Plain
+            Ds.column "n" DatasetDType.Int true DatasetColumnRole.Plain
+        ]
+    }
+
+    let x = Parquet.Schema.DataField<float>("x")
+    let n = Parquet.Schema.DataField<Nullable<int64>>("n")
+    let parquetSchema = Parquet.Schema.ParquetSchema(x, n)
+    use stream = new IO.MemoryStream()
+
+    let write = task {
+        use! writer = Parquet.ParquetWriter.CreateAsync(parquetSchema, stream)
+
+        writer.CustomMetadata <-
+            Collections.Generic.Dictionary(
+                dict [
+                    "toolup.dataset.schema",
+                    Text.Json.JsonSerializer.Serialize(schema, ToolUp.Remoting.Json.SystemTextJson.PlatformJson.options)
+                ]
+            )
+
+        use group = writer.CreateRowGroup()
+        do! group.WriteAsync(x, ReadOnlyMemory(Array.init rows (fun r -> float r * 0.25)))
+
+        do!
+            group.WriteAsync(
+                n,
+                ReadOnlyMemory(Array.init rows (fun r -> if r % 10 = 3 then Nullable() else Nullable(int64 r)))
+            )
+    }
+
+    write.GetAwaiter().GetResult()
+    stream.ToArray()
+
+/// The bytes a column read allocates on every thread, and its wall time.
+let private measuredRead (bytes: byte[]) (name: string) = async {
+    GC.Collect()
+    GC.WaitForPendingFinalizers()
+    GC.Collect()
+    let before = GC.GetTotalAllocatedBytes true
+    let clock = Diagnostics.Stopwatch.StartNew()
+    let! result = parquetColumns bytes [ name ] 0L Int32.MaxValue
+    clock.Stop()
+    return result, GC.GetTotalAllocatedBytes true - before, clock.ElapsedMilliseconds
+}
+
+let private typedReadTests =
+    testList "Parquet typed column read" [
+        testCaseAsync "every dtype, nullable and not, reads what the whole decode projects, over every window"
+        <| async {
+            let parquet =
+                (ParquetDatasetCodec() :> IDatasetCodec).Encode(typedSchema, typedRows)
+
+            let json = JsonFrameDatasetCodec() :> IDatasetCodec
+
+            let reference =
+                match json.Decode(json.Encode(typedSchema, typedRows)) with
+                | Ok(_, rows) -> rows
+                | Error e -> failtestf "the reference decode failed: %s" e
+
+            let names = typedSchema.Columns |> List.map _.Name
+            let indices = List.init names.Length id
+
+            for offset, count in [ 0L, Int32.MaxValue; 0L, 10; 13L, 20; 45L, 100 ] do
+                let! read = parquetColumns parquet names offset count
+
+                let expected =
+                    (DatasetColumnRead.project typedSchema indices offset count None reference).Columns
+
+                match read with
+                | Error e -> failtestf "the column read failed: %s" e
+                | Ok columns ->
+                    for actual, wanted in List.zip columns expected do
+                        Expect.equal actual wanted $"column '{wanted.Column.Name}' over rows {offset}+{count}"
+
+            match (ParquetDatasetCodec() :> IDatasetCodec).Decode parquet with
+            | Ok(schema, rows) ->
+                Expect.equal schema typedSchema "the whole decode answers the declared schema"
+                Expect.equal rows typedRows "the whole decode answers every cell, nulls included"
+            | Error e -> failtestf "the whole decode failed: %s" e
+        }
+
+        testCaseAsync "measurement: a numeric column read allocates its typed arrays, not a value per cell"
+        <| async {
+            let rows = 1_000_000
+            let bytes = numericParquet rows
+            // The first read of each column compiles its path and fills the
+            // buffer pool; only the second is measured.
+            let! _ = measuredRead bytes "x"
+            let! _ = measuredRead bytes "n"
+
+            let measured = ResizeArray<string * int64>()
+
+            for name in [ "x"; "n" ] do
+                let! result, allocated, ms = measuredRead bytes name
+
+                match result with
+                | Ok [ data ] -> Expect.equal data.Present.Length rows $"every row of '{name}'"
+                | other -> failtestf "the column read of '{name}' failed: %A" other
+
+                printfn
+                    "[typed column read measurement] %s, %d rows: %d ms, %d bytes allocated (%.1f per row)"
+                    name
+                    rows
+                    ms
+                    allocated
+                    (float allocated / float rows)
+
+                measured.Add((name, allocated))
+
+            // Both columns answer an 8-byte value and a 1-byte mask a row. The
+            // typed read measured about 25 bytes a row in all, Parquet.Net's
+            // own decoding included; a value per cell measured about 180.
+            for name, allocated in measured do
+                Expect.isLessThan
+                    allocated
+                    (int64 rows * 64L)
+                    $"'{name}' allocates its typed arrays, not a value per row ({allocated} bytes)"
+        }
+    ]
+
 let codecTests =
     testList "ParquetDatasetCodec — codec-specific" [
         decimalTests
@@ -594,6 +784,7 @@ let codecTests =
             ParquetDatasetCodec() :> IDatasetCodec)
         columnChunkTests
         measurementTests
+        typedReadTests
 
         testCase "All six dtypes + nullability + roles round-trip through the codec"
         <| fun () ->

@@ -7,6 +7,8 @@ open System
 open System.Text.Json
 open Expecto
 open Fuaran.Compute
+open Microsoft.AspNetCore.Http
+open Microsoft.Extensions.DependencyInjection
 open ToolUp.Remoting.Json.SystemTextJson
 open ToolUp.Platform
 open ToolUp.Platform.Grounding
@@ -362,6 +364,48 @@ let private reasonsOf (verdict: NarrativeGroundingVerdict) : GroundingOffenceRea
     | Ungrounded offences -> offences |> List.map _.Reason
     | other -> failtestf "must be ungrounded, got %A" other
 
+/// Forecast once through the tool as the registry runs it (`createTool`),
+/// declaring `definition`'s effects, charged to a compute budget with an
+/// allowance of five, under a request with or without enforcement of the
+/// declared spend. The tool's answer and what the budget was charged.
+let private forecastThroughRegistry (enforced: bool) (definition: AIToolDefinition) = async {
+    let w, _, _ = seeded ()
+    let budgets = InMemoryComputeBudgetStore() :> IComputeBudgetStore
+
+    let! _ =
+        budgets.SetBudget(
+            w.Scope.ScopeId,
+            ComputeBudget.create BudgetPeriod.Perpetual (ComputeBudgetLimits.allowance 5M)
+        )
+
+    let charged = {
+        bound w [ entry ] with
+            Deps = {
+                deps w with
+                    Budget = Some(ComputeBudgetGuard budgets)
+            }
+    }
+
+    let tool =
+        ToolUp.AI.AIToolRegistry.createTool definition (fun _ args ->
+            ModelForecasts.executeWith charged w.Store w.Disclosure w.Scope "analyst" args)
+
+    let services = ServiceCollection()
+
+    if enforced then
+        DeclaredSpend.enforce services |> ignore
+
+    let request = DefaultHttpContext(RequestServices = services.BuildServiceProvider())
+
+    let! text =
+        tool.Execute
+            request
+            """{"line":"demand","metric":"units","subject_hierarchy":"brand","subject_path":"acme","after":"2026-02","horizon":1}"""
+
+    let! usage = budgets.ReadUsage(w.Scope.ScopeId, BudgetPeriod.key BudgetPeriod.Perpetual (w.Clock.Value))
+    return JsonDocument.Parse text, usage.Spent
+}
+
 let toolTests =
     testList "the forecast_with_model tool" [
 
@@ -472,6 +516,43 @@ let toolTests =
             match scored () with
             | Error(ModelForecastRefusal.BudgetDenied _) -> ()
             | other -> failtestf "the third scoring call must be refused by the budget, got %A" other
+
+        testCaseAsync
+            "held to the spend it declares or not, the registered tool charges the compute budget and forecasts"
+            (async {
+                for enforced in [ false; true ] do
+                    let! answer, spent = forecastThroughRegistry enforced (ModelForecasts.definition [ entry ])
+
+                    Expect.isFalse
+                        (answer.RootElement.TryGetProperty "error" |> fst)
+                        $"the forecast is served (enforced: {enforced})"
+
+                    Expect.equal spent 1M $"and its scoring call charged the budget it declares (enforced: {enforced})"
+            })
+
+        testCaseAsync
+            "held to its declared spend, a tool re-declared to spend another budget is refused by name and charges nothing; unheld, it forecasts as before"
+            (async {
+                let redeclared = {
+                    ModelForecasts.definition [ entry ] with
+                        Effects = ToolEffectDeclaration.declare [ ReadFacts; ComputeFacts; Spend "ai-tokens" ]
+                }
+
+                let! heldAnswer, heldSpent = forecastThroughRegistry true redeclared
+
+                match heldAnswer.RootElement.TryGetProperty "error" with
+                | true, error ->
+                    let reason = error.GetString()
+                    Expect.stringContains reason ModelForecasts.ToolName "the refusal names the tool"
+                    Expect.stringContains reason ComputeBudget.Domain "and the budget it charged"
+                | _ -> failtest "a charge to an undeclared budget must be refused when enforcement is on"
+
+                Expect.equal heldSpent 0M "nothing was charged"
+
+                let! unheldAnswer, unheldSpent = forecastThroughRegistry false redeclared
+                Expect.isFalse (unheldAnswer.RootElement.TryGetProperty "error" |> fst) "unheld, it forecasts"
+                Expect.equal unheldSpent 1M "and charges as before"
+            })
 
         testCase "an approved, allowlisted Compute-native artifact forecasts from its inputs"
         <| fun () ->

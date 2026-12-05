@@ -458,6 +458,7 @@ ToolUp.Platform.AIToolDefinition.SourceModule : System.String { get }
 ToolUp.Platform.AIToolDefinition.Surface : ToolUp.Platform.AISurfaceFilter { get }
 ToolUp.Platform.AIToolEffects (class)
 ToolUp.Platform.AIToolEffects.declaredOf(ToolUp.Platform.AIToolDefinition) : ToolUp.Platform.ToolEffectDeclaration
+ToolUp.Platform.AIToolEffects.declaredSpend(ToolUp.Platform.AIToolDefinition) : Microsoft.FSharp.Collections.FSharpSet`1[System.String]
 ToolUp.Platform.AIToolResultBudget (class)
 ToolUp.Platform.AIToolResultBudget.DefaultResultBudget : ToolUp.Platform.AIToolResultBudget { get }
 ToolUp.Platform.AIToolResultBudget.IsDefaultResultBudget : System.Boolean { get }
@@ -9719,7 +9720,7 @@ ToolUp.Platform.ModelExecutionJobRef..ctor(System.Int32, System.String)
 ToolUp.Platform.ModelExecutionJobRef.Index : System.Int32 { get }
 ToolUp.Platform.ModelExecutionJobRef.JobId : System.String { get }
 ToolUp.Platform.ModelExecutionOutcome (class)
-ToolUp.Platform.ModelExecutionOutcome..ctor(System.String, System.String, System.String, System.Int64, System.String, System.String, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.ModelExecutionArtifactRef], Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.Double], Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.String], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.ModelExecutionGateVerdict], System.String, ToolUp.Platform.ModelExecutionTiming, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.ModelExecutionCost], Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.String], System.DateTimeOffset)
+ToolUp.Platform.ModelExecutionOutcome..ctor(System.String, System.String, System.String, System.Int64, System.String, System.String, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.ModelExecutionArtifactRef], Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.Double], Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.String], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.ModelExecutionGateVerdict], System.String, ToolUp.Platform.ModelExecutionTiming, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.ModelExecutionCost], Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.String], System.DateTimeOffset, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.ModelExecutionProviderRefusal])
 ToolUp.Platform.ModelExecutionOutcome.Annotations : Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.String] { get }
 ToolUp.Platform.ModelExecutionOutcome.Artifact : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.ModelExecutionArtifactRef] { get }
 ToolUp.Platform.ModelExecutionOutcome.CompositeKeyHash : System.String { get }
@@ -9730,6 +9731,7 @@ ToolUp.Platform.ModelExecutionOutcome.Diagnostics : Microsoft.FSharp.Collections
 ToolUp.Platform.ModelExecutionOutcome.GateVerdicts : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.ModelExecutionGateVerdict] { get }
 ToolUp.Platform.ModelExecutionOutcome.ProviderId : System.String { get }
 ToolUp.Platform.ModelExecutionOutcome.ProviderVersion : System.String { get }
+ToolUp.Platform.ModelExecutionOutcome.Refusal : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.ModelExecutionProviderRefusal] { get }
 ToolUp.Platform.ModelExecutionOutcome.RegisteredAt : System.DateTimeOffset { get }
 ToolUp.Platform.ModelExecutionOutcome.Seed : System.Int64 { get }
 ToolUp.Platform.ModelExecutionOutcome.SpecHash : System.String { get }
@@ -9751,6 +9753,13 @@ ToolUp.Platform.ModelExecutionPolicy.RefuseGateFailedArtifacts : System.Boolean 
 ToolUp.Platform.ModelExecutionPolicyModule (class)
 ToolUp.Platform.ModelExecutionPolicyModule.permissive : ToolUp.Platform.ModelExecutionPolicy { get }
 ToolUp.Platform.ModelExecutionPolicyModule.refuseGateFailures : ToolUp.Platform.ModelExecutionPolicy { get }
+ToolUp.Platform.ModelExecutionProviderRefusal (class)
+ToolUp.Platform.ModelExecutionProviderRefusal..ctor(System.String, System.String)
+ToolUp.Platform.ModelExecutionProviderRefusal.Detail : System.String { get }
+ToolUp.Platform.ModelExecutionProviderRefusal.Reason : System.String { get }
+ToolUp.Platform.ModelExecutionProviderRefusalModule (class)
+ToolUp.Platform.ModelExecutionProviderRefusalModule.Unstated : System.String (literal)
+ToolUp.Platform.ModelExecutionProviderRefusalModule.ofStatement(System.String) : ToolUp.Platform.ModelExecutionProviderRefusal
 ToolUp.Platform.ModelExecutionReceipt (class)
 ToolUp.Platform.ModelExecutionReceipt..ctor(System.String, System.Int32, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.ModelExecutionJobRef], Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[System.Int32, ToolUp.Platform.ModelExecutionRefusal]])
 ToolUp.Platform.ModelExecutionReceipt.BatchId : System.String { get }
@@ -9767,6 +9776,7 @@ ToolUp.Platform.ModelExecutionRefusal.IsInvalidQuery : System.Boolean { get }
 ToolUp.Platform.ModelExecutionRefusal.IsInvalidSubmission : System.Boolean { get }
 ToolUp.Platform.ModelExecutionRefusal.IsNotFound : System.Boolean { get }
 ToolUp.Platform.ModelExecutionRefusal.IsPolicyRefused : System.Boolean { get }
+ToolUp.Platform.ModelExecutionRefusal.IsProviderRefused : System.Boolean { get }
 ToolUp.Platform.ModelExecutionRefusal.IsScopeUnavailable : System.Boolean { get }
 ToolUp.Platform.ModelExecutionRefusal.IsScoreRefused : System.Boolean { get }
 ToolUp.Platform.ModelExecutionRefusal.IsStorageFailure : System.Boolean { get }
@@ -9797,6 +9807,8 @@ ToolUp.Platform.ModelExecutionRefusal+NotFound (class)
 ToolUp.Platform.ModelExecutionRefusal+NotFound.what : System.String { get }
 ToolUp.Platform.ModelExecutionRefusal+PolicyRefused (class)
 ToolUp.Platform.ModelExecutionRefusal+PolicyRefused.rule : System.String { get }
+ToolUp.Platform.ModelExecutionRefusal+ProviderRefused (class)
+ToolUp.Platform.ModelExecutionRefusal+ProviderRefused.Item : ToolUp.Platform.ModelExecutionProviderRefusal { get }
 ToolUp.Platform.ModelExecutionRefusal+ScoreRefused (class)
 ToolUp.Platform.ModelExecutionRefusal+ScoreRefused.Item : ToolUp.Platform.ModelExecutionScoreRefusal { get }
 ToolUp.Platform.ModelExecutionRefusal+StorageFailure (class)
@@ -9813,6 +9825,7 @@ ToolUp.Platform.ModelExecutionRefusal+Tags.InvalidQuery : System.Int32 (literal)
 ToolUp.Platform.ModelExecutionRefusal+Tags.InvalidSubmission : System.Int32 (literal)
 ToolUp.Platform.ModelExecutionRefusal+Tags.NotFound : System.Int32 (literal)
 ToolUp.Platform.ModelExecutionRefusal+Tags.PolicyRefused : System.Int32 (literal)
+ToolUp.Platform.ModelExecutionRefusal+Tags.ProviderRefused : System.Int32 (literal)
 ToolUp.Platform.ModelExecutionRefusal+Tags.ScopeUnavailable : System.Int32 (literal)
 ToolUp.Platform.ModelExecutionRefusal+Tags.ScoreRefused : System.Int32 (literal)
 ToolUp.Platform.ModelExecutionRefusal+Tags.StorageFailure : System.Int32 (literal)
@@ -16793,6 +16806,7 @@ ToolUp.Remoting.Json.PlatformJsonEncoders.encodeModelExecutionGateVerdict(ToolUp
 ToolUp.Remoting.Json.PlatformJsonEncoders.encodeModelExecutionJobRef(ToolUp.Platform.ModelExecutionJobRef) : ToolUp.Remoting.Json.JsonValue
 ToolUp.Remoting.Json.PlatformJsonEncoders.encodeModelExecutionOutcome(ToolUp.Platform.ModelExecutionOutcome) : ToolUp.Remoting.Json.JsonValue
 ToolUp.Remoting.Json.PlatformJsonEncoders.encodeModelExecutionOutcomePage(ToolUp.Platform.ModelExecutionOutcomePage) : ToolUp.Remoting.Json.JsonValue
+ToolUp.Remoting.Json.PlatformJsonEncoders.encodeModelExecutionProviderRefusal(ToolUp.Platform.ModelExecutionProviderRefusal) : ToolUp.Remoting.Json.JsonValue
 ToolUp.Remoting.Json.PlatformJsonEncoders.encodeModelExecutionReceipt(ToolUp.Platform.ModelExecutionReceipt) : ToolUp.Remoting.Json.JsonValue
 ToolUp.Remoting.Json.PlatformJsonEncoders.encodeModelExecutionRefusal(ToolUp.Platform.ModelExecutionRefusal) : ToolUp.Remoting.Json.JsonValue
 ToolUp.Remoting.Json.PlatformJsonEncoders.encodeModelExecutionScoreRefusal(ToolUp.Platform.ModelExecutionScoreRefusal) : ToolUp.Remoting.Json.JsonValue
@@ -17172,6 +17186,7 @@ ToolUp.Remoting.PlatformDecoders.modelExecutionGateVerdict : Microsoft.FSharp.Co
 ToolUp.Remoting.PlatformDecoders.modelExecutionJobRef : Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Remoting.MsgPack.Value, Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Platform.ModelExecutionJobRef, ToolUp.Remoting.DecodeError]] { get }
 ToolUp.Remoting.PlatformDecoders.modelExecutionOutcome : Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Remoting.MsgPack.Value, Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Platform.ModelExecutionOutcome, ToolUp.Remoting.DecodeError]] { get }
 ToolUp.Remoting.PlatformDecoders.modelExecutionOutcomePage : Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Remoting.MsgPack.Value, Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Platform.ModelExecutionOutcomePage, ToolUp.Remoting.DecodeError]] { get }
+ToolUp.Remoting.PlatformDecoders.modelExecutionProviderRefusal : Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Remoting.MsgPack.Value, Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Platform.ModelExecutionProviderRefusal, ToolUp.Remoting.DecodeError]] { get }
 ToolUp.Remoting.PlatformDecoders.modelExecutionReceipt : Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Remoting.MsgPack.Value, Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Platform.ModelExecutionReceipt, ToolUp.Remoting.DecodeError]] { get }
 ToolUp.Remoting.PlatformDecoders.modelExecutionRefusal : Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Remoting.MsgPack.Value, Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Platform.ModelExecutionRefusal, ToolUp.Remoting.DecodeError]] { get }
 ToolUp.Remoting.PlatformDecoders.modelExecutionScoreRefusal : Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Remoting.MsgPack.Value, Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Platform.ModelExecutionScoreRefusal, ToolUp.Remoting.DecodeError]] { get }

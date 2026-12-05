@@ -1937,6 +1937,14 @@ module PlatformJsonEncoders =
                 "Passed", JsonEncode.bool value.Passed
             ]
 
+    /// Generated JSON encoder for `ModelExecutionProviderRefusal` — members by name, cases by case name, as the writer emits them.
+    let encodeModelExecutionProviderRefusal: JsonEncoder<ModelExecutionProviderRefusal> =
+        fun (value: ModelExecutionProviderRefusal) ->
+            JsonEncode.record [
+                "Reason", JsonEncode.string value.Reason
+                "Detail", JsonEncode.string value.Detail
+            ]
+
     /// Generated JSON encoder for `ModelExecutionRefusal` — members by name, cases by case name, as the writer emits them.
     let encodeModelExecutionRefusal: JsonEncoder<ModelExecutionRefusal> =
         function
@@ -1956,6 +1964,7 @@ module PlatformJsonEncoders =
         | ModelExecutionRefusal.StorageFailure field -> JsonEncode.payload "StorageFailure" (JsonEncode.string field)
         | ModelExecutionRefusal.Unexpected field -> JsonEncode.payload "Unexpected" (JsonEncode.string field)
         | ModelExecutionRefusal.GateUnitMismatch(name, unit, reported) -> JsonEncode.fields "GateUnitMismatch" [ JsonEncode.string name; (JsonEncode.option JsonEncode.string) unit; (JsonEncode.option JsonEncode.string) reported ]
+        | ModelExecutionRefusal.ProviderRefused field -> JsonEncode.payload "ProviderRefused" (encodeModelExecutionProviderRefusal field)
 
     /// Generated JSON encoder for `ModelExecutionReceipt` — members by name, cases by case name, as the writer emits them.
     let encodeModelExecutionReceipt: JsonEncoder<ModelExecutionReceipt> =
@@ -2013,6 +2022,7 @@ module PlatformJsonEncoders =
                 "Cost", (JsonEncode.option encodeModelExecutionCost) value.Cost
                 "Annotations", (JsonEncode.map JsonEncode.Key.string JsonEncode.string) value.Annotations
                 "RegisteredAt", JsonEncoders.dateTimeOffset value.RegisteredAt
+                "Refusal", (JsonEncode.option encodeModelExecutionProviderRefusal) value.Refusal
             ]
 
     /// Generated JSON encoder for `ModelExecutionOutcomePage` — members by name, cases by case name, as the writer emits them.

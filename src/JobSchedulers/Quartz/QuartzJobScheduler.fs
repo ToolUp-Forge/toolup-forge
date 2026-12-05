@@ -104,7 +104,8 @@ type QuartzJobScheduler
         claim: IDistributedLock,
         effects: JobLifecycle.LifecycleEffects,
         dispatcher: IExternalComputeDispatcher option,
-        policy: ReconciliationPolicy
+        policy: ReconciliationPolicy,
+        handleStore: IExternalHandleStore option ref
     ) =
 
     let jobStore = store :> IJobStore
@@ -128,12 +129,17 @@ type QuartzJobScheduler
             tagsFor
             registration
 
-    /// Fire a job now, whatever its trigger says. Re-projects the
-    /// definition first when Quartz has no job to fire — which is what a
-    /// restart of an in-memory Quartz store leaves behind, and the one
-    /// case where an otherwise-correct `TriggerOnce` would silently do
-    /// nothing.
-    let fireNow (job: JobDefinition) (data: JobDataMap) = async {
+    /// Fire a job now, whatever its trigger says, its next dispatch being
+    /// `attempt`. Re-projects the definition first when Quartz has no job
+    /// to fire — which is what a restart of an in-memory Quartz store
+    /// leaves behind, and the one case where an otherwise-correct
+    /// `TriggerOnce` would silently do nothing.
+    ///
+    /// The fire is a one-off trigger carrying the job's retry policy from
+    /// `attempt` on, so a transient failure of a manual, event or
+    /// continuation fire is retried as a cron fire's is. Quartz's own
+    /// `TriggerJob` builds its one-off trigger with no retry policy.
+    let fireNow (job: JobDefinition) (data: JobDataMap) (attempt: int) = async {
         let jobKey = QuartzMapping.jobKey job.ScopeId job.JobId
         let! exists = await (quartz.Exists jobKey)
 
@@ -143,20 +149,30 @@ type QuartzJobScheduler
         data.Add(QuartzDataKeys.JobId, job.JobId.ToString("N"))
         data.Add(QuartzDataKeys.ScopeId, job.ScopeId)
 
-        do! awaitVoid (quartz.TriggerJob(jobKey, data))
+        let builder = TriggerBuilder.Create().ForJob(jobKey).UsingJobData(data).StartNow()
+
+        let trigger =
+            match QuartzMapping.retryPolicyAfter job.RetryPolicy attempt with
+            | Some policy -> builder.WithRetryPolicy(policy).Build()
+            | None -> builder.Build()
+
+        let! _ = await (quartz.ScheduleJob trigger)
+        ()
     }
 
-    /// The external hand-off reconciliation pass, the platform's own
-    /// (`ExternalReconciliation`), over this companion's store, lock and
-    /// effects. A retriable external failure continues its retry sequence by
-    /// firing the job at the next attempt, as the in-process scheduler
-    /// dispatches it there.
-    let reconciliation: ReconciliationDeps = {
+    /// The external hand-off reconciliation pass and the push completion, the
+    /// platform's own (`ExternalReconciliation`), over this companion's store,
+    /// lock, effects and bound handle store, whose terminal claim makes a run
+    /// that both a completion and a pass see resolve once. Read at each use,
+    /// so a store bound after construction is the one claimed through. A
+    /// retriable external failure continues its retry sequence by firing the
+    /// job at the next attempt, as the in-process scheduler dispatches it there.
+    let reconciliation () : ReconciliationDeps = {
         Store = jobStore
         Lock = claim
         Leases = JobLifecycle.LeasePolicy.defaults
         Effects = effects
-        HandleStore = None
+        HandleStore = handleStore.Value
         ProgressSink = None
         Logger = logger
         Retry =
@@ -170,7 +186,7 @@ type QuartzJobScheduler
                 Async.Start(
                     async {
                         try
-                            do! fireNow job data
+                            do! fireNow job data next
                         with ex ->
                             logger.Warn
                                 $"[QuartzJobScheduler] event=external_retry_fire_failed jobId={job.JobId} runId={run.RunId} attempt=%d{next}: {ex.Message}"
@@ -181,7 +197,7 @@ type QuartzJobScheduler
     let reconcile (perScopeCap: int) = async {
         match dispatcher with
         | None -> ()
-        | Some dispatcher -> do! ExternalReconciliation.pass reconciliation dispatcher perScopeCap DateTime.UtcNow
+        | Some dispatcher -> do! ExternalReconciliation.pass (reconciliation ()) dispatcher perScopeCap DateTime.UtcNow
     }
 
     /// The Quartz scheduler this companion drives. Read by the
@@ -285,7 +301,7 @@ type QuartzJobScheduler
                              byUserId.Value)
                     )
 
-                    do! fireNow job data
+                    do! fireNow job data 1
                     return Ok()
                 with ex ->
                     return Error(TriggerError.DispatchRefused $"Quartz refused the manual fire: {ex.Message}")
@@ -300,7 +316,7 @@ type QuartzJobScheduler
                     data.Add(QuartzDataKeys.TriggerSource, "event")
                     data.Add(QuartzDataKeys.EventType, eventType)
                     data.Add(QuartzDataKeys.EventId, eventId.ToString())
-                    do! fireNow job data
+                    do! fireNow job data 1
                 with ex ->
                     logger.Warn
                         $"[QuartzJobScheduler] event=event_fire_failed jobId={job.JobId} eventType=%s{eventType}: {ex.Message}"
@@ -310,6 +326,24 @@ type QuartzJobScheduler
     // context holds the same cell, so a fire redeems through it.
     interface IScopeCarrierBinding with
         member _.BindScopeCarrier(carrier) = scopeCarrier.Value <- carrier
+
+    // Composition asks, because it adopts this companion rather than
+    // building it: only `createWithExternalCompute` reconciles.
+    interface IExternalHandOffReconciler with
+        member _.ReconcilesExternalHandOffs = dispatcher.IsSome
+
+    // A push completion takes the in-process scheduler's path: the job's
+    // lease, the re-read under it, and the one terminal claim the
+    // reconciliation pass also goes through.
+    interface IExternalCompletionSink with
+        member _.ResolveExternal(handle: ExternalHandle, jobRunId: Guid, outcome: ExternalOutcome) =
+            ExternalReconciliation.resolve (reconciliation ()) handle jobRunId outcome
+
+    // Composition binds the deployment's handle store before the host starts
+    // the companion; the dispatch context holds the same cell, so every
+    // hand-off after it is registered and can be completed by push.
+    interface IExternalCompletionBinding with
+        member _.BindExternalHandleStore(store) = handleStore.Value <- Some store
 
     // Re-issue a job's token through the platform's one re-issue
     // (`CarriedJobScope.reissue`), written through the projecting store like
@@ -451,6 +485,11 @@ module QuartzJobScheduler =
             // binds the deployment's (`IScopeCarrierBinding`).
             let scopeCarrier = ref (ScopeCarrier.ephemeral ())
 
+            // No handle store until composition binds one
+            // (`IExternalCompletionBinding`): until then a hand-off resolves
+            // by the reconciliation poll alone.
+            let handleStore = ref None
+
             let context: QuartzDispatchContext = {
                 Store = inner
                 Handlers = handlers
@@ -458,7 +497,8 @@ module QuartzJobScheduler =
                 Config = config
                 Logger = logger
                 ScopeCarrier = scopeCarrier
-                Reconciles = external.IsSome
+                Dispatcher = external |> Option.map fst
+                HandleStore = handleStore
             }
 
             let pass = QuartzReconciliationPass()
@@ -480,7 +520,8 @@ module QuartzJobScheduler =
                     distributedLock,
                     dispatchEffects context,
                     external |> Option.map fst,
-                    policy
+                    policy,
+                    handleStore
                 )
 
             match external with

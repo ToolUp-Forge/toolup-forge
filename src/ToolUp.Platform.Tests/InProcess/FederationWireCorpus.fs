@@ -996,6 +996,7 @@ let private referenceOutcome: ModelExecutionOutcome = {
     }
     Cost = None
     RegisteredAt = DateTimeOffset(2026, 7, 16, 10, 15, 0, TimeSpan.Zero)
+    Refusal = None
 }
 
 /// The three declared governed diagnostics, each an aggregate

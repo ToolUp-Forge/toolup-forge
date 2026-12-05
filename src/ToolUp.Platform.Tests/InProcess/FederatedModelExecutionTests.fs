@@ -110,6 +110,7 @@ let private outcomeFor (specHash: string) (seed: int64) : ModelExecutionOutcome 
     }
     Cost = None
     RegisteredAt = registeredAt
+    Refusal = None
 }
 
 /// The data host's own model-execution surface: a reference fit provider

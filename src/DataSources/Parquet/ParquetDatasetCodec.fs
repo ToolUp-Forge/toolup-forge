@@ -355,165 +355,201 @@ module private ParquetMapping =
                     do! rowGroup.WriteAsync(field, ReadOnlyMemory arr)
         }
 
-    /// A decoded UTC timestamp cell.
-    let private timestampValue (dt: DateTime) =
-        DatasetValue.Timestamp(DateTimeOffset(DateTime.SpecifyKind(dt, DateTimeKind.Utc)))
+    /// An empty block of `rows` rows for a declared column: the typed array
+    /// its dtype maps to, holding the type's default (`""` for text), and a
+    /// mask with every row absent.
+    let allocate (col: DatasetColumn) (rows: int) : DatasetColumnData = {
+        Column = col
+        Values =
+            match col.DType with
+            | DatasetDType.Float -> DatasetColumnValues.Float(Array.zeroCreate rows)
+            | DatasetDType.Int -> DatasetColumnValues.Int(Array.zeroCreate rows)
+            | DatasetDType.Bool -> DatasetColumnValues.Bool(Array.zeroCreate rows)
+            | DatasetDType.Text -> DatasetColumnValues.Text(Array.create rows "")
+            | DatasetDType.Timestamp -> DatasetColumnValues.Timestamp(Array.zeroCreate rows)
+            | DatasetDType.Categorical -> DatasetColumnValues.Categorical(Array.create rows "")
+            | DatasetDType.Decimal -> DatasetColumnValues.Decimal(Array.create rows "")
+        Present = Array.zeroCreate rows
+    }
 
-    /// Read one declared column's cells from the row group with the
-    /// dtype-appropriate `ReadAsync` overload. `Error` on a null cell in a
-    /// declared-non-nullable column.
+    /// Rows `first` to `first + count` of a block; the block itself when that
+    /// is every row.
+    let private slice (first: int) (count: int) (data: DatasetColumnData) : DatasetColumnData =
+        if first = 0 && count = data.Present.Length then
+            data
+        else
+            let sub (values: 'T[]) = Array.sub values first count
+
+            {
+                data with
+                    Values =
+                        match data.Values with
+                        | DatasetColumnValues.Float v -> DatasetColumnValues.Float(sub v)
+                        | DatasetColumnValues.Int v -> DatasetColumnValues.Int(sub v)
+                        | DatasetColumnValues.Bool v -> DatasetColumnValues.Bool(sub v)
+                        | DatasetColumnValues.Text v -> DatasetColumnValues.Text(sub v)
+                        | DatasetColumnValues.Timestamp v -> DatasetColumnValues.Timestamp(sub v)
+                        | DatasetColumnValues.Categorical v -> DatasetColumnValues.Categorical(sub v)
+                        | DatasetColumnValues.Decimal v -> DatasetColumnValues.Decimal(sub v)
+                    Present = sub data.Present
+            }
+
+    // The per-row passes run outside the readers' task builders, as plain
+    // loops: a loop inside a task builder costs an allocation per iteration.
+
+    /// Convert the first `rows` values of a read buffer into `values` from
+    /// `at`, every row present.
+    let private spread (buffer: 'T[]) (convert: 'T -> 'U) (values: 'U[]) (present: bool[]) (at: int) (rows: int) =
+        for i in 0 .. rows - 1 do
+            values[at + i] <- convert buffer[i]
+
+        Array.fill present at rows true
+
+    /// Convert the present values among the first `rows` of a nullable read
+    /// buffer into `values` from `at`, marking each in `present`.
+    let private spreadNullable
+        (buffer: Nullable<'T>[])
+        (convert: 'T -> 'U)
+        (values: 'U[])
+        (present: bool[])
+        (at: int)
+        (rows: int)
+        =
+        for i in 0 .. rows - 1 do
+            let v = buffer[i]
+
+            if v.HasValue then
+                values[at + i] <- convert v.Value
+                present[at + i] <- true
+
+    /// Mark the non-null strings of `values` from `at` present, and put `""`
+    /// in each null slot.
+    let private markText (values: string[]) (present: bool[]) (at: int) (rows: int) =
+        for i in at .. at + rows - 1 do
+            if isNull values[i] then
+                values[i] <- ""
+            else
+                present[i] <- true
+
+    /// Read a non-nullable chunk straight into `values` from `at`; every row
+    /// is present.
+    let private readDirect<'T when 'T: struct and 'T: (new: unit -> 'T) and 'T :> ValueType>
+        (rowGroup: ParquetRowGroupReader)
+        (field: DataField)
+        (values: 'T[])
+        (present: bool[])
+        (at: int)
+        (rows: int)
+        : Threading.Tasks.Task<unit> =
+        task {
+            do! rowGroup.ReadAsync<'T>(field, Memory(values, at, rows))
+            Array.fill present at rows true
+        }
+
+    /// Read a chunk through a pooled buffer, converting each present value
+    /// into `values` from `at` and marking it in `present`; an absent row
+    /// keeps its slot's default.
+    let private readConverted<'T, 'U when 'T: struct and 'T: (new: unit -> 'T) and 'T :> ValueType>
+        (rowGroup: ParquetRowGroupReader)
+        (field: DataField)
+        (nullable: bool)
+        (convert: 'T -> 'U)
+        (values: 'U[])
+        (present: bool[])
+        (at: int)
+        (rows: int)
+        : Threading.Tasks.Task<unit> =
+        task {
+            if nullable then
+                let pool = Buffers.ArrayPool<Nullable<'T>>.Shared
+                let buffer = pool.Rent rows
+
+                try
+                    Array.Clear(buffer, 0, rows)
+                    do! rowGroup.ReadAsync<'T>(field, Memory(buffer, 0, rows))
+                    spreadNullable buffer convert values present at rows
+                finally
+                    pool.Return buffer
+            else
+                let pool = Buffers.ArrayPool<'T>.Shared
+                let buffer = pool.Rent rows
+
+                try
+                    do! rowGroup.ReadAsync<'T>(field, Memory(buffer, 0, rows))
+                    spread buffer convert values present at rows
+                finally
+                    pool.Return buffer
+        }
+
+    /// Read a string chunk straight into `values` from `at`: a null is an
+    /// absent row, whose slot holds `""`.
+    let private readText
+        (rowGroup: ParquetRowGroupReader)
+        (field: DataField)
+        (values: string[])
+        (present: bool[])
+        (at: int)
+        (rows: int)
+        : Threading.Tasks.Task<unit> =
+        task {
+            do! rowGroup.ReadAsync(field, Memory(values, at, rows))
+            markText values present at rows
+        }
+
+    /// A UTC timestamp as the instant it reads as.
+    let private utcInstant (dt: DateTime) =
+        DateTimeOffset(DateTime.SpecifyKind(dt, DateTimeKind.Utc))
+
+    /// Read one row group's chunk of a declared column into `data`'s typed
+    /// array and mask from row `at`, with the dtype-appropriate `ReadAsync`
+    /// overload; no per-cell value is made. `Error` on a null cell in a
+    /// declared-non-nullable column, or a decimal text column holding text
+    /// that is not a canonical decimal.
     let readColumn
         (rowGroup: ParquetRowGroupReader)
         (field: DataField)
-        (col: DatasetColumn)
-        (rowCount: int)
-        : Threading.Tasks.Task<Result<DatasetValue[], string>> =
+        (data: DatasetColumnData)
+        (at: int)
+        (rows: int)
+        : Threading.Tasks.Task<Result<unit, string>> =
         task {
-            let nullRefused () =
-                Error $"column '{col.Name}' is declared non-nullable but the content has a null cell"
+            let col = data.Column
+            let present = data.Present
 
-            match col.DType with
-            | DatasetDType.Float ->
-                if col.Nullable then
-                    let arr = Array.zeroCreate<Nullable<float>> rowCount
-                    do! rowGroup.ReadAsync(field, Memory arr)
+            match data.Values with
+            | DatasetColumnValues.Float values when not col.Nullable ->
+                do! readDirect rowGroup field values present at rows
+            | DatasetColumnValues.Float values -> do! readConverted rowGroup field true id values present at rows
+            | DatasetColumnValues.Int values when not col.Nullable ->
+                do! readDirect rowGroup field values present at rows
+            | DatasetColumnValues.Int values -> do! readConverted rowGroup field true id values present at rows
+            | DatasetColumnValues.Bool values when not col.Nullable ->
+                do! readDirect rowGroup field values present at rows
+            | DatasetColumnValues.Bool values -> do! readConverted rowGroup field true id values present at rows
+            | DatasetColumnValues.Timestamp values ->
+                do! readConverted rowGroup field col.Nullable utcInstant values present at rows
+            | DatasetColumnValues.Text values
+            | DatasetColumnValues.Categorical values -> do! readText rowGroup field values present at rows
+            | DatasetColumnValues.Decimal values when field.ClrType = typeof<string> ->
+                do! readText rowGroup field values present at rows
+            | DatasetColumnValues.Decimal values ->
+                do! readConverted rowGroup field col.Nullable ParquetDecimal.toText values present at rows
 
-                    return
-                        Ok(
-                            arr
-                            |> Array.map (fun v ->
-                                if v.HasValue then
-                                    DatasetValue.Float v.Value
-                                else
-                                    DatasetValue.Null)
-                        )
-                else
-                    let arr = Array.zeroCreate<float> rowCount
-                    do! rowGroup.ReadAsync(field, Memory arr)
-                    return Ok(arr |> Array.map DatasetValue.Float)
-            | DatasetDType.Int ->
-                if col.Nullable then
-                    let arr = Array.zeroCreate<Nullable<int64>> rowCount
-                    do! rowGroup.ReadAsync(field, Memory arr)
+            let nonCanonical () =
+                match data.Values with
+                | DatasetColumnValues.Decimal values when field.ClrType = typeof<string> ->
+                    seq { at .. at + rows - 1 }
+                    |> Seq.tryFind (fun i -> present[i] && not (DatasetDecimal.isCanonical values[i]))
+                    |> Option.map (fun i -> values[i])
+                | _ -> None
 
-                    return
-                        Ok(
-                            arr
-                            |> Array.map (fun v ->
-                                if v.HasValue then
-                                    DatasetValue.Int v.Value
-                                else
-                                    DatasetValue.Null)
-                        )
-                else
-                    let arr = Array.zeroCreate<int64> rowCount
-                    do! rowGroup.ReadAsync(field, Memory arr)
-                    return Ok(arr |> Array.map DatasetValue.Int)
-            | DatasetDType.Bool ->
-                if col.Nullable then
-                    let arr = Array.zeroCreate<Nullable<bool>> rowCount
-                    do! rowGroup.ReadAsync(field, Memory arr)
-
-                    return
-                        Ok(
-                            arr
-                            |> Array.map (fun v ->
-                                if v.HasValue then
-                                    DatasetValue.Bool v.Value
-                                else
-                                    DatasetValue.Null)
-                        )
-                else
-                    let arr = Array.zeroCreate<bool> rowCount
-                    do! rowGroup.ReadAsync(field, Memory arr)
-                    return Ok(arr |> Array.map DatasetValue.Bool)
-            | DatasetDType.Text ->
-                let arr = Array.zeroCreate<string> rowCount
-                do! rowGroup.ReadAsync(field, Memory arr)
-
-                if not col.Nullable && arr |> Array.exists isNull then
-                    return nullRefused ()
-                else
-                    return
-                        Ok(
-                            arr
-                            |> Array.map (fun s -> if isNull s then DatasetValue.Null else DatasetValue.Text s)
-                        )
-            | DatasetDType.Categorical ->
-                let arr = Array.zeroCreate<string> rowCount
-                do! rowGroup.ReadAsync(field, Memory arr)
-
-                if not col.Nullable && arr |> Array.exists isNull then
-                    return nullRefused ()
-                else
-                    return
-                        Ok(
-                            arr
-                            |> Array.map (fun s ->
-                                if isNull s then
-                                    DatasetValue.Null
-                                else
-                                    DatasetValue.Categorical s)
-                        )
-            | DatasetDType.Timestamp ->
-                if col.Nullable then
-                    let arr = Array.zeroCreate<Nullable<DateTime>> rowCount
-                    do! rowGroup.ReadAsync(field, Memory arr)
-
-                    return
-                        Ok(
-                            arr
-                            |> Array.map (fun v ->
-                                if v.HasValue then
-                                    timestampValue v.Value
-                                else
-                                    DatasetValue.Null)
-                        )
-                else
-                    let arr = Array.zeroCreate<DateTime> rowCount
-                    do! rowGroup.ReadAsync(field, Memory arr)
-                    return Ok(arr |> Array.map timestampValue)
-            | DatasetDType.Decimal when field.ClrType = typeof<string> ->
-                let arr = Array.zeroCreate<string> rowCount
-                do! rowGroup.ReadAsync(field, Memory arr)
-
-                if not col.Nullable && arr |> Array.exists isNull then
-                    return nullRefused ()
-                else
-                    match arr |> Array.tryFind (fun s -> not (isNull s || DatasetDecimal.isCanonical s)) with
-                    | Some bad ->
-                        return Error $"column '{col.Name}' is Decimal but holds '{bad}', not canonical decimal text"
-                    | None ->
-                        return
-                            Ok(
-                                arr
-                                |> Array.map (fun s ->
-                                    if isNull s then
-                                        DatasetValue.Null
-                                    else
-                                        DatasetValue.Decimal s)
-                            )
-            | DatasetDType.Decimal ->
-                let decimalValue (v: BigDecimal) =
-                    DatasetValue.Decimal(ParquetDecimal.toText v)
-
-                if col.Nullable then
-                    let arr = Array.zeroCreate<Nullable<BigDecimal>> rowCount
-                    do! rowGroup.ReadAsync(field, Memory arr)
-
-                    return
-                        Ok(
-                            arr
-                            |> Array.map (fun v ->
-                                if v.HasValue then
-                                    decimalValue v.Value
-                                else
-                                    DatasetValue.Null)
-                        )
-                else
-                    let arr = Array.zeroCreate<BigDecimal> rowCount
-                    do! rowGroup.ReadAsync(field, Memory arr)
-                    return Ok(arr |> Array.map decimalValue)
+            if not col.Nullable && Array.IndexOf(present, false, at, rows) >= 0 then
+                return Error $"column '{col.Name}' is declared non-nullable but the content has a null cell"
+            else
+                match nonCanonical () with
+                | Some bad ->
+                    return Error $"column '{col.Name}' is Decimal but holds '{bad}', not canonical decimal text"
+                | None -> return Ok()
         }
 
     /// Verify the physical Parquet schema matches the declared dataset
@@ -554,8 +590,8 @@ module private ParquetMapping =
 
     /// Decode the columns named `names`, in that order, over the rows
     /// `offset` to `offset + count` (clipped at the last row). Only the row
-    /// groups the window overlaps are opened, and in them only the named
-    /// columns' chunks are read.
+    /// groups the window overlaps are read, and in them only the named
+    /// columns' chunks, each straight into its column's typed array.
     let decodeColumns
         (stream: Stream)
         (names: string list)
@@ -578,43 +614,54 @@ module private ParquetMapping =
                 | Some missing -> return Error $"parquet content holds no column '{List.item missing names}'"
                 | None ->
                     let wanted = List.choose id found
-                    let cells = wanted |> List.map (fun _ -> ResizeArray<DatasetValue>())
                     let windowEnd = offset + int64 count
-                    let mutable groupStart = 0L
+
+                    // The row groups the window overlaps, each with its first row.
+                    let groups =
+                        let starts =
+                            Array.init reader.RowGroupCount (fun i ->
+                                use rowGroup = reader.OpenRowGroupReader i
+                                rowGroup.RowCount)
+                            |> Array.scan (+) 0L
+
+                        [ 0 .. reader.RowGroupCount - 1 ]
+                        |> List.filter (fun i -> starts[i + 1] > offset && starts[i] < windowEnd)
+                        |> List.map (fun i -> i, starts[i], int (starts[i + 1] - starts[i]))
+
+                    let spanStart, spanRows =
+                        match groups with
+                        | [] -> 0L, 0
+                        | (_, first, _) :: _ -> first, groups |> List.sumBy (fun (_, _, rows) -> rows)
+
+                    let blocks = wanted |> List.map (fun (_, col) -> allocate col spanRows)
+                    let mutable at = 0
                     let mutable failure = None
 
-                    for groupIndex in 0 .. reader.RowGroupCount - 1 do
+                    for groupIndex, _, groupRows in groups do
                         if Option.isNone failure then
                             use rowGroup = reader.OpenRowGroupReader groupIndex
-                            let groupRows = rowGroup.RowCount
-                            let groupEnd = groupStart + groupRows
 
-                            if groupEnd > offset && groupStart < windowEnd then
-                                let first = int (max 0L (offset - groupStart))
-                                let last = int (min groupRows (windowEnd - groupStart))
+                            for (index, _), block in List.zip wanted blocks do
+                                if Option.isNone failure then
+                                    let! read = readColumn rowGroup reader.Schema.DataFields[index] block at groupRows
 
-                                for (index, col), acc in List.zip wanted cells do
-                                    if Option.isNone failure then
-                                        let! decoded =
-                                            readColumn rowGroup reader.Schema.DataFields[index] col (int groupRows)
+                                    match read with
+                                    | Error reason -> failure <- Some reason
+                                    | Ok() -> ()
 
-                                        match decoded with
-                                        | Error reason -> failure <- Some reason
-                                        | Ok values -> acc.AddRange(Array.sub values first (last - first))
-
-                            groupStart <- groupEnd
+                            at <- at + groupRows
 
                     match failure with
                     | Some reason -> return Error reason
                     | None ->
-                        return
-                            Ok(
-                                List.map2
-                                    (fun (_, col) (acc: ResizeArray<DatasetValue>) ->
-                                        DatasetColumnRead.ofCells col (acc.ToArray()))
-                                    wanted
-                                    cells
-                            )
+                        let first, rows =
+                            if spanRows = 0 then
+                                0, 0
+                            else
+                                let first = int (max 0L (offset - spanStart))
+                                first, int (min (int64 spanRows) (windowEnd - spanStart)) - first
+
+                        return Ok(blocks |> List.map (slice first rows))
         }
 
 /// A read-only, seekable stream over bounded range reads of a content blob,
@@ -736,34 +783,27 @@ type ParquetDatasetCodec() =
                                 use rowGroup = reader.OpenRowGroupReader groupIndex
                                 let rowCount = int rowGroup.RowCount
 
-                                let columns =
-                                    Array.zeroCreate<Result<DatasetValue[], string>> (List.length declared.Columns)
+                                let blocks =
+                                    declared.Columns |> List.map (fun col -> ParquetMapping.allocate col rowCount)
 
-                                for c, col in List.indexed declared.Columns do
-                                    let! decoded =
-                                        ParquetMapping.readColumn rowGroup reader.Schema.DataFields[c] col rowCount
+                                for c, block in List.indexed blocks do
+                                    if Option.isNone failure then
+                                        let! read =
+                                            ParquetMapping.readColumn
+                                                rowGroup
+                                                reader.Schema.DataFields[c]
+                                                block
+                                                0
+                                                rowCount
 
-                                    columns[c] <- decoded
+                                        match read with
+                                        | Error e -> failure <- Some e
+                                        | Ok() -> ()
 
-                                match
-                                    columns
-                                    |> Array.tryPick (fun r ->
-                                        match r with
-                                        | Error e -> Some e
-                                        | Ok _ -> None)
-                                with
-                                | Some e -> failure <- Some e
-                                | None ->
-                                    let decoded =
-                                        columns
-                                        |> Array.map (fun r ->
-                                            match r with
-                                            | Ok arr -> arr
-                                            | Error _ -> [||])
-
+                                if Option.isNone failure then
                                     for r in 0 .. rowCount - 1 do
                                         rows.Add {
-                                            Cells = decoded |> Array.toList |> List.map (fun c -> c[r])
+                                            Cells = blocks |> List.map (fun block -> DatasetColumnRead.cell block r)
                                         }
 
                         match failure with

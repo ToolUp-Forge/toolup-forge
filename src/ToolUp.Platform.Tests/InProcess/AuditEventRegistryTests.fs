@@ -204,6 +204,7 @@ let private companionRegistrants: Registrant list = [
     registrant ToolUp.InterPlatform.PeerAuditEvents.PeerAuditEvent.family
     registrant ToolUp.Platform.Infra.DataSourceQueryAudit.family
     registrant ToolUp.Platform.Infra.ModelLineAudit.family
+    registrant ToolUp.Facts.ModelLineMonitoringAudit.family
 ]
 
 /// The kinds declared after the registry replaced the closed union. Each has
@@ -213,6 +214,8 @@ let private kindsSinceTheRegistry =
     set [
         DataSourceAuditEvent.DataSourceQueriedKind
         ToolUp.Platform.Infra.ModelLineAudit.ModelLineChangedKind
+        ToolUp.Facts.ModelLineMonitoringAudit.SuspendedKind
+        ToolUp.Facts.ModelLineMonitoringAudit.ClearedKind
     ]
 
 /// Phase 625 — the wire discriminators that deliberately differ from

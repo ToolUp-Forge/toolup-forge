@@ -807,7 +807,7 @@ module ModelForecasts =
                 }
 
                 match admitted with
-                | Error denial -> return Error(ModelForecastRefusal.BudgetDenied(ComputeBudgetPolicy.describe denial))
+                | Error denial -> return Error(ModelForecastRefusal.BudgetDenied(ComputeBudgetGuard.describe denial))
                 | Ok reservation ->
                     let! scored =
                         score
@@ -992,7 +992,9 @@ module ModelForecasts =
     /// scores a model, writes nothing, and spends the compute budget: each
     /// scoring call is charged to it where a guard is composed. The spend is
     /// declared always, because the definition is fixed before the
-    /// substrate is bound and a tool that may spend declares it.
+    /// substrate is bound and a tool that may spend declares it. A
+    /// deployment that holds tools to their declared spend
+    /// (`DeclaredSpend.enforce`) holds this one to the compute budget.
     let definition (allow: ModelForecastLine list) : AIToolDefinition = {
         Name = ToolName
         Description =

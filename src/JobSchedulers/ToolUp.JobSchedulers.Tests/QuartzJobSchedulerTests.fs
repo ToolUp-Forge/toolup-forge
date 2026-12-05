@@ -517,6 +517,33 @@ let projectionTests =
 
             Expect.isNone (QuartzMapping.retryPolicy policy) "no retries asked for, none attached"
         }
+
+        test "a sequence resumed at a later attempt carries the rest of its policy, with forge's waits" {
+            let policy = {
+                MaxAttempts = 4
+                InitialBackoff = TimeSpan.FromSeconds 30.0
+                MaxBackoff = TimeSpan.FromMinutes 30.0
+                DeadLetterDestination = None
+            }
+
+            match QuartzMapping.retryPolicyAfter policy 2 with
+            | None -> failtest "two attempts remain after attempt 2"
+            | Some mapped ->
+                Expect.equal mapped.MaxAttempts 2 "the retries left after attempt 2 of 4"
+
+                for retry in 1..2 do
+                    Expect.equal
+                        (mapped.DelayFor retry)
+                        (JobRetryPolicy.delayFor policy (retry + 2))
+                        $"retry {retry} waits what JobRetryPolicy.delayFor says of attempt {retry + 2}"
+
+            Expect.isNone (QuartzMapping.retryPolicyAfter policy 4) "nothing is left after the last attempt"
+
+            Expect.equal
+                (QuartzMapping.retryPolicyAfter policy 1)
+                (QuartzMapping.retryPolicy policy)
+                "attempt 1 is the whole policy"
+        }
     ]
 
 // ─── A zoned cron trigger, on Quartz ─────────────────────────────────
@@ -689,6 +716,94 @@ let zonedTests =
         }
     ]
 
+/// Fire a job whose handler fails transiently on its first attempt and
+/// succeeds on its second, and assert the fire was retried by the job's own
+/// retry policy: attempt 2 ran, after the backoff, and succeeded. A cron
+/// trigger carries its retry policy; a manual or event fire carries the same
+/// one.
+let private retriesTransientFailure (trigger: Trigger) (fire: IJobScheduler -> string -> JobId -> Async<unit>) = async {
+    let companion = composeOver (LaggingFoldStore(tempJobStore (), foldLag)) true
+    let scheduler = companion :> IJobScheduler
+    let host = companion :> Microsoft.Extensions.Hosting.IHostedService
+    let scope = "team-" + uniqueSuffix ()
+    let attempts = System.Collections.Concurrent.ConcurrentQueue<int * DateTime>()
+
+    let handler =
+        { new IJobHandler with
+            member _.Execute ctx = async {
+                attempts.Enqueue(ctx.Attempt, DateTime.UtcNow)
+
+                if ctx.Attempt = 1 then
+                    return JobResult.TransientFailure "the warehouse was briefly unreachable"
+                else
+                    return JobResult.Success
+            }
+        }
+
+    scheduler.RegisterHandler("flaky", handler)
+    do! host.StartAsync CancellationToken.None |> Async.AwaitTask
+
+    try
+        let backoff = TimeSpan.FromMilliseconds 150.0
+
+        let registration: JobRegistration = {
+            ScopeId = scope
+            Handler = "flaky"
+            Payload = ""
+            Trigger = trigger
+            Idempotency = None
+            RetryPolicy = {
+                JobRetryPolicy.defaults with
+                    MaxAttempts = 3
+                    InitialBackoff = backoff
+                    MaxBackoff = TimeSpan.FromSeconds 5.0
+            }
+            ShardKey = None
+            Precision = Minute
+            CreatedBy = "alice"
+            Tags = Map.empty
+        }
+
+        let! result = scheduler.Schedule registration
+
+        let jobId =
+            match result with
+            | Ok outcome -> ScheduleOutcome.jobId outcome
+            | Error e -> failtestf "Schedule: %A" e
+
+        do! fire scheduler scope jobId
+
+        let succeeded () =
+            scheduler.GetRecentRuns(scope, jobId, 10)
+            |> Async.RunSynchronously
+            |> List.exists (fun run -> run.Status = Succeeded && run.Attempt = 2)
+
+        let deadline = DateTime.UtcNow + fireDeadline
+
+        while not (succeeded ()) && DateTime.UtcNow < deadline do
+            do! Async.Sleep 25
+
+        let seen = List.ofSeq attempts
+
+        Expect.isTrue
+            (succeeded ())
+            $"the transient failure was retried, and attempt 2 succeeded (handler attempts: %A{seen |> List.map fst})"
+
+        Expect.equal (seen |> List.map fst) [ 1; 2 ] "one retry, at the next attempt"
+
+        let waited = snd seen[1] - snd seen[0]
+
+        Expect.isGreaterThanOrEqual
+            waited
+            (JobRetryPolicy.delayFor registration.RetryPolicy 2
+             - TimeSpan.FromMilliseconds 20.0)
+            "the retry waited the policy's backoff for attempt 2"
+    finally
+        host.StopAsync CancellationToken.None
+        |> Async.AwaitTask
+        |> Async.RunSynchronously
+}
+
 let dispatchTests =
     testList "QuartzJobScheduler — dispatch" [
 
@@ -828,6 +943,17 @@ let dispatchTests =
                 |> Async.AwaitTask
                 |> Async.RunSynchronously
         }
+
+        testCaseAsync "a manual fire retries a transient failure by the job's retry policy"
+        <| retriesTransientFailure Manual (fun scheduler scope jobId -> async {
+            match! scheduler.TriggerOnce(scope, jobId, UserId "alice") with
+            | Ok() -> ()
+            | Error e -> failtestf "TriggerOnce: %A" e
+        })
+
+        testCaseAsync "an event fire retries a transient failure by the job's retry policy"
+        <| retriesTransientFailure (OnEvent "invoice.posted") (fun scheduler scope _ ->
+            scheduler.NotifyEventWritten(scope, "invoice.posted", Guid.NewGuid()))
     ]
 
 let probeTests =
@@ -916,9 +1042,13 @@ let probeTests =
 
 // ─── External compute hand-off ───────────────────────────────────────
 
-/// Compose the companion with `dispatcher`, started, over a fresh store. The
-/// internal job runs the pass every `cadence`.
-let private composeHandingOff (dispatcher: IExternalComputeDispatcher) (cadence: TimeSpan) =
+/// Compose the companion with `dispatcher`, started, over a fresh store,
+/// publishing to `channel`. The internal job runs the pass every `cadence`.
+let private composeHandingOffTo
+    (channel: INotificationChannel)
+    (dispatcher: IExternalComputeDispatcher)
+    (cadence: TimeSpan)
+    =
     let quartzConfig = {
         QuartzConfig.defaults with
             SchedulerName = "toolup-test-" + uniqueSuffix ()
@@ -935,7 +1065,7 @@ let private composeHandingOff (dispatcher: IExternalComputeDispatcher) (cadence:
             InProcessDistributedLock.shared
             ignore
             (tempJobStore ())
-            silentChannel
+            channel
             ServerConfig.defaults
             quartzConfig
             Logger.silent
@@ -949,10 +1079,208 @@ let private composeHandingOff (dispatcher: IExternalComputeDispatcher) (cadence:
 
     companion
 
+/// `composeHandingOffTo` a channel that publishes nowhere.
+let private composeHandingOff (dispatcher: IExternalComputeDispatcher) (cadence: TimeSpan) =
+    composeHandingOffTo silentChannel dispatcher cadence
+
 let private stopCompanion (companion: QuartzJobScheduler) =
     (companion :> Microsoft.Extensions.Hosting.IHostedService).StopAsync CancellationToken.None
     |> Async.AwaitTask
     |> Async.RunSynchronously
+
+/// Adopt `companion` through `ComposeJobs`, as a deployment's `ServerApp`
+/// does, under `externalCompute`, and answer the service collection and what
+/// composition logged.
+let private adoptInto (companion: QuartzJobScheduler) (externalCompute: FeatureMode) =
+    let services =
+        Microsoft.Extensions.DependencyInjection.ServiceCollection()
+        :> Microsoft.Extensions.DependencyInjection.IServiceCollection
+
+    Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions.AddSingleton<IJobScheduler>(
+        services,
+        companion :> IJobScheduler
+    )
+    |> ignore
+
+    Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions.AddSingleton<IJobStore>(
+        services,
+        companion.JobStore :> IJobStore
+    )
+    |> ignore
+
+    let logger = Logger.recording ()
+
+    let config = {
+        ServerConfig.defaults with
+            JobScheduler = JobSchedulerMode.QuartzJobScheduler companion.Config
+            ExternalCompute = externalCompute
+    }
+
+    ComposeJobs.registerJobScheduler
+        services
+        config
+        (LocalFileStorage.LocalFileStorage(tempRoot ()) :> IBlobStorage)
+        (InMemoryEventStore.InMemoryEventStore() :> IEventStore)
+        silentChannel
+        (logger :> ILogger)
+        (Tracing.NoOpActivitySink() :> Tracing.IActivitySink)
+        None
+        (LateBound<IJobScheduler option>("job scheduler", None))
+        None
+        InProcessDistributedLock.shared
+    |> ignore
+
+    services, logger
+
+/// What composition logged adopting `companion` under `externalCompute`.
+let private adoptUnder (companion: QuartzJobScheduler) (externalCompute: FeatureMode) =
+    adoptInto companion externalCompute |> snd
+
+/// The event `ComposeJobs` names a companion that hands off unreconciled by.
+let private unreconciledEvent = "event=quartz_external_handoff_unreconciled"
+
+/// Poll `predicate` until it holds or the fire deadline passes.
+let private waitUntil (predicate: unit -> bool) =
+    let deadline = DateTime.UtcNow + fireDeadline
+    let mutable ok = predicate ()
+
+    while not ok && DateTime.UtcNow < deadline do
+        Thread.Sleep 25
+        ok <- predicate ()
+
+    ok
+
+let private runsOf (companion: QuartzJobScheduler) (scope: string) (jobId: JobId) =
+    (companion :> IJobScheduler).GetRecentRuns(scope, jobId, 10)
+    |> Async.RunSynchronously
+
+/// Register a handler that submits to `dispatcher` and hands off, schedule a
+/// `Manual` job for it in `scope`, fire it once, and answer the job and the
+/// run it handed off.
+let private handOffOnce (companion: QuartzJobScheduler) (dispatcher: IExternalComputeDispatcher) (scope: string) = async {
+    let scheduler = companion :> IJobScheduler
+
+    scheduler.RegisterHandler(
+        "handing-off",
+        { new IJobHandler with
+            member _.Execute ctx = async {
+                match! dispatcher.Submit(ctx.ScopeId, ExternalWorkSpec.create "timer-work" ctx.Payload) with
+                | Ok handle -> return HandedOff handle
+                | Error e -> return PermanentFailure e.Message
+            }
+        }
+    )
+
+    let registration: JobRegistration = {
+        ScopeId = scope
+        Handler = "handing-off"
+        Payload = "{}"
+        Trigger = Manual
+        Idempotency = None
+        RetryPolicy = JobRetryPolicy.defaults
+        ShardKey = None
+        Precision = Minute
+        CreatedBy = "alice"
+        Tags = Map.empty
+    }
+
+    let! scheduled = scheduler.Schedule registration
+
+    let jobId =
+        match scheduled with
+        | Ok outcome -> ScheduleOutcome.jobId outcome
+        | Error e -> failtestf "Schedule: %A" e
+
+    match! scheduler.TriggerOnce(scope, jobId, UserId "alice") with
+    | Ok() -> ()
+    | Error e -> failtestf "TriggerOnce: %A" e
+
+    Expect.isTrue
+        (waitUntil (fun () ->
+            runsOf companion scope jobId
+            |> List.exists (fun run -> run.Status = AwaitingExternal)))
+        "the run was handed off"
+
+    return
+        jobId,
+        runsOf companion scope jobId
+        |> List.find (fun run -> run.Status = AwaitingExternal)
+}
+
+/// A backend that declares the callback capability, keeps the credential
+/// each hand-off is given, answers a scripted outcome per handle, and counts
+/// its polls.
+type private PushingDispatcher() =
+    let inner = IJobSchedulerContract.ScriptedExternalDispatcher()
+
+    let credentials =
+        System.Collections.Concurrent.ConcurrentDictionary<Guid, ExternalCallbackCredential>()
+
+    let mutable polls = 0
+
+    member _.PollCount = polls
+    member _.Resolve(handleId: Guid, outcome: ExternalOutcome) = inner.Resolve(handleId, outcome)
+
+    member _.CredentialFor(handleId: Guid) =
+        match credentials.TryGetValue handleId with
+        | true, credential -> Some credential
+        | _ -> None
+
+    interface IExternalComputeDispatcher with
+        member this.Capabilities = {
+            BackendCapabilities.none with
+                Callback = Some(this :> IExternalCallbackCapableBackend)
+        }
+
+        member _.Backend = "scripted"
+
+        member _.Submit(scopeId, spec) =
+            (inner :> IExternalComputeDispatcher).Submit(scopeId, spec)
+
+        member _.Poll handle =
+            Interlocked.Increment &polls |> ignore
+            (inner :> IExternalComputeDispatcher).Poll handle
+
+        member _.Cancel handle =
+            (inner :> IExternalComputeDispatcher).Cancel handle
+
+    interface IExternalCallbackCapableBackend with
+        member _.AcceptCallbackCredential(handle, credential) = async { credentials[handle.HandleId] <- credential }
+
+/// A channel that keeps every notification published to it.
+type private RecordingChannel() =
+    let published =
+        System.Collections.Concurrent.ConcurrentQueue<string * Notification>()
+
+    member _.Published = List.ofSeq published
+
+    interface INotificationChannel with
+        member _.Publish(scope, notification) = async { published.Enqueue((scope, notification)) }
+        member _.Subscribe(_, _) = async { return Guid.NewGuid() }
+        member _.Unsubscribe(_) = async { return () }
+
+/// The single instance-registered `'T` composition left in `services`.
+let private registered<'T> (services: Microsoft.Extensions.DependencyInjection.IServiceCollection) =
+    services
+    |> Seq.filter (fun d -> d.ServiceType = typeof<'T>)
+    |> Seq.map (fun d -> d.ImplementationInstance)
+    |> List.ofSeq
+    |> function
+        | [ (:? 'T as instance) ] -> Some instance
+        | [] -> None
+        | other -> failtestf "expected at most one %s, got %d" typeof<'T>.Name other.Length
+
+/// A companion with a backend that calls back, adopted under
+/// `ExternalCompute = Enabled`, so composition bound its handle store and
+/// registered the completion sink the callback ingress drives.
+let private adoptPushing (channel: INotificationChannel) =
+    let dispatcher = PushingDispatcher()
+    let companion = composeHandingOffTo channel dispatcher (TimeSpan.FromHours 1.0)
+    let services, _ = adoptInto companion FeatureMode.Enabled
+
+    match registered<IExternalCompletionSink> services, registered<IExternalHandleStore> services with
+    | Some sink, Some handles -> dispatcher, companion, sink, handles
+    | sink, handles -> failtestf "composition registered sink %A and handle store %A" sink handles
 
 let handOffTests =
     testList "QuartzJobScheduler — external compute hand-off" [
@@ -977,6 +1305,44 @@ let handOffTests =
                 |> Async.AwaitTask
 
             Expect.isFalse exists "a composition with no dispatcher pays for no reconciliation job (GP 13)"
+        }
+
+        testCaseAsync
+            "composing a companion with no dispatcher under ExternalCompute = Enabled warns, naming the scheduler and the remedy"
+        <| async {
+            let companion = compose false
+            let logger = adoptUnder companion FeatureMode.Enabled
+
+            match
+                logger.MessagesAt LogSeverity.Warn
+                |> List.filter (fun message -> message.Contains unreconciledEvent)
+            with
+            | [ warning ] ->
+                Expect.stringContains warning companion.Config.SchedulerName "it names the scheduler"
+
+                Expect.stringContains
+                    warning
+                    "QuartzJobScheduler.createWithExternalCompute"
+                    "and the factory that composes reconciliation"
+            | other -> failtestf "expected one %s warning, got %A" unreconciledEvent other
+        }
+
+        testCaseAsync "composing a companion that reconciles, or one under ExternalCompute = Disabled, does not warn"
+        <| async {
+            let reconciling =
+                composeHandingOff (IJobSchedulerContract.ScriptedExternalDispatcher()) (TimeSpan.FromHours 1.0)
+
+            try
+                let logger = adoptUnder reconciling FeatureMode.Enabled
+                Expect.isFalse (logger.Contains unreconciledEvent) "a companion that reconciles is not warned about"
+            finally
+                stopCompanion reconciling
+
+            let logger = adoptUnder (compose false) FeatureMode.Disabled
+
+            Expect.isFalse
+                (logger.Contains unreconciledEvent)
+                "a deployment that did not opt into external compute hands nothing off, so nothing is said (GP 13)"
         }
 
         testCaseAsync "the internal job sits in the reserved group, repeats at the cadence, and is not a listed job"
@@ -1009,73 +1375,166 @@ let handOffTests =
         <| async {
             let dispatcher = IJobSchedulerContract.ScriptedExternalDispatcher()
             let companion = composeHandingOff dispatcher (TimeSpan.FromMilliseconds 200.0)
-            let scheduler = companion :> IJobScheduler
             let scope = "team-timer-" + uniqueSuffix ()
 
             try
-                scheduler.RegisterHandler(
-                    "handing-off",
-                    { new IJobHandler with
-                        member _.Execute ctx = async {
-                            match!
-                                (dispatcher :> IExternalComputeDispatcher)
-                                    .Submit(ctx.ScopeId, ExternalWorkSpec.create "timer-work" ctx.Payload)
-                            with
-                            | Ok handle -> return HandedOff handle
-                            | Error e -> return PermanentFailure e.Message
-                        }
-                    }
-                )
-
-                let registration: JobRegistration = {
-                    ScopeId = scope
-                    Handler = "handing-off"
-                    Payload = "{}"
-                    Trigger = Manual
-                    Idempotency = None
-                    RetryPolicy = JobRetryPolicy.defaults
-                    ShardKey = None
-                    Precision = Minute
-                    CreatedBy = "alice"
-                    Tags = Map.empty
-                }
-
-                let! scheduled = scheduler.Schedule registration
-
-                let jobId =
-                    match scheduled with
-                    | Ok outcome -> ScheduleOutcome.jobId outcome
-                    | Error e -> failtestf "Schedule: %A" e
-
-                match! scheduler.TriggerOnce(scope, jobId, UserId "alice") with
-                | Ok() -> ()
-                | Error e -> failtestf "TriggerOnce: %A" e
-
-                let runsNow () =
-                    scheduler.GetRecentRuns(scope, jobId, 10) |> Async.RunSynchronously
-
-                let waitFor (predicate: unit -> bool) =
-                    let deadline = DateTime.UtcNow + fireDeadline
-                    let mutable ok = predicate ()
-
-                    while not ok && DateTime.UtcNow < deadline do
-                        Thread.Sleep 25
-                        ok <- predicate ()
-
-                    ok
-
-                Expect.isTrue
-                    (waitFor (fun () -> runsNow () |> List.exists (fun run -> run.Status = AwaitingExternal)))
-                    "the run was handed off"
-
-                let awaiting = runsNow () |> List.find (fun run -> run.Status = AwaitingExternal)
+                let! jobId, awaiting = handOffOnce companion dispatcher scope
                 dispatcher.Resolve(awaiting.ExternalHandle.Value.HandleId, ExternalOutcome.Succeeded "result-ref")
 
                 Expect.isTrue
-                    (waitFor (fun () ->
-                        runsNow ()
+                    (waitUntil (fun () ->
+                        runsOf companion scope jobId
                         |> List.exists (fun run -> run.RunId = awaiting.RunId && run.Status = Succeeded)))
                     "the internal job's pass resolved the run"
+            finally
+                stopCompanion companion
+        }
+    ]
+
+let pushCompletionTests =
+    testList "QuartzJobScheduler — push completion" [
+        testCaseAsync "composing a companion with no dispatcher registers no completion sink and no handle store"
+        <| async {
+            let services, _ = adoptInto (compose false) FeatureMode.Enabled
+
+            Expect.isNone (registered<IExternalCompletionSink> services) "nothing a callback could drive"
+            Expect.isNone (registered<IExternalHandleStore> services) "and nothing to route one with"
+        }
+
+        testCaseAsync "a push completion resolves a handed-off run before any pass, and a duplicate is a no-op"
+        <| async {
+            let dispatcher, companion, sink, handles = adoptPushing silentChannel
+            let scope = "team-push-" + uniqueSuffix ()
+
+            try
+                let! jobId, awaiting = handOffOnce companion dispatcher scope
+                let handle = awaiting.ExternalHandle.Value
+
+                Expect.isTrue
+                    (waitUntil (fun () -> (dispatcher.CredentialFor handle.HandleId).IsSome))
+                    "the backend was handed a callback credential"
+
+                match! handles.Resolve handle.HandleId with
+                | Some record -> Expect.equal record.JobRunId awaiting.RunId "the handle routes to its run"
+                | None -> failtest "the hand-off registered no handle"
+
+                let! first = sink.ResolveExternal(handle, awaiting.RunId, ExternalOutcome.Succeeded "s3://out")
+                Expect.equal first (ExternalResolution.Resolved "succeeded") "the completion resolved the run"
+
+                let statusNow () =
+                    runsOf companion scope jobId
+                    |> List.find (fun run -> run.RunId = awaiting.RunId)
+                    |> _.Status
+
+                Expect.equal (statusNow ()) Succeeded "the run is terminal"
+                Expect.equal dispatcher.PollCount 0 "with no poll"
+
+                // A different outcome on the replay: applied, it would
+                // overwrite the terminal status, so the row is the evidence.
+                let! second = sink.ResolveExternal(handle, awaiting.RunId, ExternalOutcome.Cancelled)
+
+                Expect.isTrue
+                    (second = ExternalResolution.AlreadyResolved
+                     || second = ExternalResolution.NoAwaitingRun)
+                    $"the duplicate was refused (got %A{second})"
+
+                Expect.equal (statusNow ()) Succeeded "and changed nothing"
+            finally
+                stopCompanion companion
+        }
+
+        testCaseAsync "a completion and a pass that both see one run apply its outcome once"
+        <| async {
+            let channel = RecordingChannel()
+            let dispatcher, companion, sink, _ = adoptPushing channel
+            let scope = "team-race-" + uniqueSuffix ()
+
+            try
+                let! jobId, awaiting = handOffOnce companion dispatcher scope
+                let handle = awaiting.ExternalHandle.Value
+
+                // A terminal failure dead-letters and notifies, so a second
+                // application would publish a second notification.
+                let failure =
+                    ExternalOutcome.Failed(ExternalComputeError.terminal "the backend gave up")
+
+                dispatcher.Resolve(handle.HandleId, failure)
+
+                let! outcomes =
+                    Async.Parallel [
+                        async {
+                            let! resolution = sink.ResolveExternal(handle, awaiting.RunId, failure)
+                            return Some resolution
+                        }
+                        async {
+                            do! companion.ReconcileAwaitingExternal()
+                            return None
+                        }
+                    ]
+
+                Expect.isTrue
+                    (waitUntil (fun () ->
+                        runsOf companion scope jobId
+                        |> List.exists (fun run -> run.RunId = awaiting.RunId && run.Status = DeadLettered)))
+                    $"the run was dead-lettered (the completion answered %A{outcomes[0]})"
+
+                let notified = channel.Published |> List.filter (fun (s, _) -> s = scope)
+                Expect.hasLength notified 1 "one dead-letter notification: the outcome was applied once"
+            finally
+                stopCompanion companion
+        }
+
+        testCaseAsync "a push completion finds its run behind more awaiting runs in the scope than a pass's cap"
+        <| async {
+            let dispatcher, companion, sink, _ = adoptPushing silentChannel
+            let scope = "team-busy-" + uniqueSuffix ()
+            let store = companion.JobStore :> IJobStore
+            let cap = JobScheduler.ReconciliationPolicy.defaults.PerScopeCap
+
+            try
+                let! jobId, target = handOffOnce companion dispatcher scope
+
+                // `cap` newer awaiting runs of other jobs, so the target is
+                // the oldest of `cap + 1` and outside every capped read.
+                for i in 1..cap do
+                    let handle = {
+                        target.ExternalHandle.Value with
+                            HandleId = Guid.NewGuid()
+                            NativeRef = $"newer-{i}"
+                    }
+
+                    let! written =
+                        store.RecordRun {
+                            target with
+                                RunId = Guid.NewGuid()
+                                JobId = Guid.NewGuid()
+                                StartedAt = target.StartedAt.AddSeconds(float i)
+                                ExternalHandle = Some handle
+                        }
+
+                    match written with
+                    | Ok() -> ()
+                    | Error e -> failtestf "seeding an awaiting run: %A" e
+
+                let! capped = store.AwaitingExternalRuns(scope, cap)
+
+                Expect.isFalse
+                    (capped |> List.exists (fun run -> run.RunId = target.RunId))
+                    "the target is past the first PerScopeCap awaiting runs"
+
+                let! resolution =
+                    sink.ResolveExternal(
+                        target.ExternalHandle.Value,
+                        target.RunId,
+                        ExternalOutcome.Succeeded "s3://out"
+                    )
+
+                Expect.equal resolution (ExternalResolution.Resolved "succeeded") "the completion found its run"
+
+                Expect.isTrue
+                    (runsOf companion scope jobId
+                     |> List.exists (fun run -> run.RunId = target.RunId && run.Status = Succeeded))
+                    "and resolved it"
             finally
                 stopCompanion companion
         }
@@ -1132,5 +1591,6 @@ let tests =
         dispatchTests
         probeTests
         handOffTests
+        pushCompletionTests
         teardownTests
     ]

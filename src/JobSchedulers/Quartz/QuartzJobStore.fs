@@ -118,8 +118,9 @@ module QuartzMapping =
             .InTimeZone(defaultArg zone TimeZoneInfo.Utc)
         :> IScheduleBuilder
 
-    /// Map a `JobRetryPolicy` onto Quartz's own trigger retry policy,
-    /// or `None` when the job asked for no retries.
+    /// Map a `JobRetryPolicy` onto Quartz's own trigger retry policy for
+    /// a sequence whose next dispatch is `attempt`, or `None` when no
+    /// attempt is left after it.
     ///
     /// The two vocabularies have the same SHAPE — a doubling backoff
     /// under a ceiling — but they are indexed differently at BOTH ends,
@@ -127,27 +128,30 @@ module QuartzMapping =
     ///
     ///  * **The count.** Forge's `MaxAttempts` is inclusive of the first
     ///    dispatch; Quartz's is the number of retries AFTER the first
-    ///    failure. So the map is `MaxAttempts - 1`.
+    ///    failure. So the map is `MaxAttempts - attempt`.
     ///  * **The first wait.** Forge's `delayFor` is
     ///    `InitialBackoff * 2^(attempt-1)`, and the first RETRY is
-    ///    attempt 2 — so forge's first retry already waits TWICE the
-    ///    initial backoff. Quartz's first retry waits `InitialDelay`
-    ///    exactly. So the map is `2 * InitialBackoff`, clamped to
-    ///    `MaxBackoff` exactly as `delayFor` clamps. (Passing
-    ///    `InitialBackoff` straight through looks obviously right and
-    ///    halves every wait; the binding's mapping test is what caught
-    ///    it, by comparing against `JobRetryPolicy.delayFor` attempt for
-    ///    attempt rather than against the record's fields.)
+    ///    attempt `attempt + 1` — so from attempt 1 forge's first retry
+    ///    already waits TWICE the initial backoff. Quartz's first retry
+    ///    waits `InitialDelay` exactly. So the map is
+    ///    `InitialBackoff * 2^attempt`, clamped to `MaxBackoff` exactly as
+    ///    `delayFor` clamps. (Passing `InitialBackoff` straight through
+    ///    looks obviously right and halves every wait; the binding's
+    ///    mapping test is what caught it, by comparing against
+    ///    `JobRetryPolicy.delayFor` attempt for attempt rather than against
+    ///    the record's fields.)
     ///
-    /// A policy of one attempt is `None`: attaching a Quartz policy of
-    /// zero retries is not expressible (`Exponential` requires at least
-    /// one) and would misreport the job's contract if it were.
+    /// No attempt left is `None`: attaching a Quartz policy of zero
+    /// retries is not expressible (`Exponential` requires at least one)
+    /// and would misreport the job's contract if it were.
     ///
     /// `Quartz.RetryPolicy` is written out in full at every mention:
     /// forge has a `RetryPolicy` of its own in `ToolUp.Platform`
     /// (the webhook one), and this file opens both namespaces.
-    let retryPolicy (policy: JobRetryPolicy) : Quartz.RetryPolicy option =
-        if policy.MaxAttempts <= 1 then
+    let retryPolicyAfter (policy: JobRetryPolicy) (attempt: int) : Quartz.RetryPolicy option =
+        let attempt = max 1 attempt
+
+        if policy.MaxAttempts <= attempt then
             None
         else
             // A policy whose cap is below its initial backoff is
@@ -158,16 +162,23 @@ module QuartzMapping =
             let ceiling = max policy.MaxBackoff policy.InitialBackoff
 
             let firstRetryDelay =
-                TimeSpan.FromMilliseconds(min (policy.InitialBackoff.TotalMilliseconds * 2.0) ceiling.TotalMilliseconds)
+                TimeSpan.FromMilliseconds(
+                    min (policy.InitialBackoff.TotalMilliseconds * (2.0 ** float attempt)) ceiling.TotalMilliseconds
+                )
 
             Some(
                 Quartz.RetryPolicy.Exponential(
-                    policy.MaxAttempts - 1,
+                    policy.MaxAttempts - attempt,
                     firstRetryDelay,
                     2.0,
                     Nullable<TimeSpan>(ceiling)
                 )
             )
+
+    /// `retryPolicyAfter` from the first dispatch: the policy a sequence
+    /// that starts at attempt 1 carries, or `None` when the job asked for
+    /// no retries.
+    let retryPolicy (policy: JobRetryPolicy) : Quartz.RetryPolicy option = retryPolicyAfter policy 1
 
 /// Await a Quartz `ValueTask` as an F# `Async`.
 let internal awaitVoid (vt: ValueTask) : Async<unit> = vt.AsTask() |> Async.AwaitTask
@@ -211,9 +222,13 @@ type internal QuartzDispatchContext = {
     /// through. A cell, so composition's binding reaches the dispatch the
     /// scheduler's own container resolves.
     ScopeCarrier: ScopeCarrier ref
-    /// Whether the companion was composed with an external compute
-    /// dispatcher, so a handed-off run is reconciled.
-    Reconciles: bool
+    /// The external compute dispatcher the companion was composed with: a
+    /// handed-off run is reconciled only when there is one.
+    Dispatcher: IExternalComputeDispatcher option
+    /// The handle store a hand-off is registered in, so a push completion can
+    /// route to its run. A cell, so composition's binding reaches the dispatch
+    /// the scheduler's own container resolves; `None` until one is bound.
+    HandleStore: IExternalHandleStore option ref
 }
 
 /// The system user id a scheduler-driven run is attributed to. Mirrors
@@ -331,6 +346,26 @@ type internal QuartzDispatchJob(context: QuartzDispatchContext) =
 
     let effects = dispatchEffects context
 
+    /// The run of `job` still awaiting an external outcome, if any: a fire
+    /// that finds one is skipped, as the in-process scheduler skips it,
+    /// because re-entering the handler would submit the same work again.
+    /// Asked only of a fresh dispatch of an `Active` job under a companion
+    /// that reconciles: a retry of this fire, or a continuation a retriable
+    /// external failure fired (whose awaiting row is already resolved), is
+    /// not a new submission, and without a dispatcher nothing would ever
+    /// resolve the run the guard waits on.
+    let outstandingHandOff (job: JobDefinition) (firstAttempt: int) (retryAttempt: int) = async {
+        if
+            context.Dispatcher.IsSome
+            && job.Status = Active
+            && firstAttempt = 1
+            && retryAttempt = 0
+        then
+            return! JobScheduler.ExternalReconciliation.outstandingRun context.Store job.ScopeId job.JobId
+        else
+            return None
+    }
+
     let execute (ctx: IJobExecutionContext) = async {
         let map = ctx.MergedJobDataMap
         let scopeId = readKey map QuartzDataKeys.ScopeId |> Option.defaultValue ""
@@ -357,6 +392,16 @@ type internal QuartzDispatchJob(context: QuartzDispatchContext) =
             | Some job ->
                 let source = triggerSourceOf map
 
+                let firstAttempt =
+                    readKey map QuartzDataKeys.Attempt
+                    |> Option.bind (fun raw ->
+                        match Int32.TryParse raw with
+                        | true, attempt when attempt >= 1 -> Some attempt
+                        | _ -> None)
+                    |> Option.defaultValue 1
+
+                let! outstanding = outstandingHandOff job firstAttempt ctx.RetryAttempt
+
                 // Only an `Active` job runs, a manual fire included: this is
                 // the backstop for a fire already queued when the job was
                 // disabled or cancelled (`TriggerOnce` refuses one before it
@@ -375,15 +420,14 @@ type internal QuartzDispatchJob(context: QuartzDispatchContext) =
                     // clock change repeats; forge's rule fires it once.
                     context.Logger.Debug
                         $"[QuartzJobScheduler] event=fire_skipped jobId={jobId} reason=repeated_local_time scheduledAt=%O{ctx.ScheduledFireTimeUtc.Value.UtcDateTime}"
-                else
-                    let firstAttempt =
-                        readKey map QuartzDataKeys.Attempt
-                        |> Option.bind (fun raw ->
-                            match Int32.TryParse raw with
-                            | true, attempt when attempt >= 1 -> Some attempt
-                            | _ -> None)
-                        |> Option.defaultValue 1
+                elif outstanding.IsSome then
+                    // The in-process scheduler's skip: the fire is dropped, not
+                    // queued, because the reconciliation pass owns the run.
+                    let awaiting = outstanding.Value
 
+                    context.Logger.Info
+                        $"[QuartzJobScheduler] event=dispatch_skipped_awaiting_external jobId={jobId} runId={awaiting.RunId} attempt={awaiting.Attempt} source=%A{source} — an external hand-off from this job is still outstanding; the reconciliation pass owns it"
+                else
                     let attempt = firstAttempt + ctx.RetryAttempt
                     let startedAt = DateTime.UtcNow
 
@@ -456,10 +500,24 @@ type internal QuartzDispatchJob(context: QuartzDispatchContext) =
 
                     let outcome = JobLifecycle.RunOutcome.ofJobResult result
                     let transition = JobLifecycle.transition origin (Some job) runningRow now outcome
-                    let! _ = JobLifecycle.apply effects JobLifecycle.ungated transition
+                    // A hand-off is registered in the bound handle store, so its
+                    // backend's push completion routes to this run.
+                    let gate =
+                        match outcome with
+                        | JobLifecycle.HandedOff handle ->
+                            JobScheduler.ExternalReconciliation.registerHandle
+                                context.HandleStore.Value
+                                context.Dispatcher
+                                context.Logger
+                                job
+                                runningRow.RunId
+                                handle
+                        | _ -> JobLifecycle.ungated
+
+                    let! _ = JobLifecycle.apply effects gate transition
 
                     match transition.Continue, outcome with
-                    | JobLifecycle.Await handle, _ when not context.Reconciles ->
+                    | JobLifecycle.Await handle, _ when context.Dispatcher.IsNone ->
                         // The handle is persisted so nothing is lost, but with
                         // no dispatcher composed nothing polls it. Said once,
                         // loudly, rather than left to a run that never ends.

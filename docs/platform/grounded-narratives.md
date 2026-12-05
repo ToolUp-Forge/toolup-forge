@@ -422,7 +422,9 @@ artifact of any other provider is refused even when approved and allowlisted.
 The spend is declared whether or not a guard is composed, because a tool that may spend declares it. A tool policy
 bounded to the read-only classes (`ToolPolicy.readOnly`) therefore neither lists nor dispatches it; a bounded policy
 that should offer it names `ToolEffectClass.Spend`. The plain `forecast` tool charges nothing and declares `ReadFacts`
-and `ComputeFacts` only, and the gate's re-score below is never charged.
+and `ComputeFacts` only, and the gate's re-score below is never charged. A deployment may hold each tool to the spend
+it declares (`DeclaredSpend.enforce`, off by default); this one declares the compute budget it charges, so it is
+admitted exactly as it is without enforcement.
 
 The answer is a `fcst:` reference naming the line and the promotion that made the artifact current, and
 each point is stated with its label, its period and the fit's residual standard error (`fit sigma`). The
@@ -449,7 +451,8 @@ that declares none, is refused with the same case.
 
 Recipe: [`docs/migrations/1222-forecast-with-model.md`](../migrations/1222-forecast-with-model.md); the
 refit of an existing line: [`docs/migrations/1450-model-fit-support.md`](../migrations/1450-model-fit-support.md);
-offering the tool under a bounded policy: [`docs/migrations/1460-forecast-tool-spend.md`](../migrations/1460-forecast-tool-spend.md).
+offering the tool under a bounded policy: [`docs/migrations/1460-forecast-tool-spend.md`](../migrations/1460-forecast-tool-spend.md);
+holding tools to their declared spend: [`docs/migrations/1492-optional-spend-enforcement.md`](../migrations/1492-optional-spend-enforcement.md).
 
 ### A model line monitored, and suspended when it stops working
 

@@ -1448,6 +1448,50 @@ let private handoffTests =
             Expect.equal (tagOf AwaitingExternal) 5 "AwaitingExternal appended at 5"
             Expect.equal (tagOf ExternallyCancelled) 6 "ExternallyCancelled appended at 6"
         }
+
+        test "a push completion finds its run behind more awaiting runs in the scope than a pass's cap" {
+            let dispatcher = FakeExternalDispatcher("gpu-pool")
+            use fixture = buildHandoff dispatcher
+            let scope, jobId = scheduleManualJob fixture (HandOffHandler(dispatcher, None)) 1
+            let target = handOffAndSettle fixture scope jobId
+            let cap = JobScheduler.ReconciliationPolicy.defaults.PerScopeCap
+
+            // `cap` newer awaiting runs of other jobs, so the target is the
+            // oldest of `cap + 1` and outside every capped read.
+            for i in 1..cap do
+                let handle = {
+                    target.ExternalHandle.Value with
+                        HandleId = Guid.NewGuid()
+                        NativeRef = $"newer-{i}"
+                }
+
+                let newer = {
+                    target with
+                        RunId = Guid.NewGuid()
+                        JobId = Guid.NewGuid()
+                        StartedAt = target.StartedAt.AddSeconds(float i)
+                        ExternalHandle = Some handle
+                }
+
+                match fixture.Store.RecordRun newer |> Async.RunSynchronously with
+                | Ok() -> ()
+                | Error e -> failtestf "seeding an awaiting run: %A" e
+
+            Expect.isFalse
+                (fixture.Store.AwaitingExternalRuns(scope, cap)
+                 |> Async.RunSynchronously
+                 |> List.exists (fun run -> run.RunId = target.RunId))
+                "the target is past the first PerScopeCap awaiting runs"
+
+            let resolution =
+                (fixture.Scheduler :> IExternalCompletionSink)
+                    .ResolveExternal(target.ExternalHandle.Value, target.RunId, ExternalOutcome.Succeeded "s3://out")
+                |> Async.RunSynchronously
+
+            Expect.equal resolution (ExternalResolution.Resolved "succeeded") "the completion found its run"
+            Expect.equal (latestRun fixture scope jobId).Value.Status Succeeded "and resolved it"
+            Expect.equal dispatcher.PollCount 0 "with no poll"
+        }
     ]
 
 // ─── Three scheduler defects, each pinned red first ──────────────

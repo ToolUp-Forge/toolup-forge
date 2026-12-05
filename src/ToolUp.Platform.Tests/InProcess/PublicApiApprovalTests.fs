@@ -38,7 +38,12 @@ let private packable = lazy (discoverPackable root)
 // landing mid-run is seen. A case whose assembly is not built defers to
 // that single finding instead of restating it; the precondition case
 // itself fails, so an unbuilt tree still leaves the pack red.
+/// How many per-assembly cases have started, for the progress line.
+let private started = ref 0
+
 let private assemblyCase (a: PackableAssembly) = test a.Name {
+    eprintfn "%s" (progressLine (System.Threading.Interlocked.Increment started) packable.Value.Length a.Name)
+
     match resolveDll config a with
     | None ->
         skiptestf

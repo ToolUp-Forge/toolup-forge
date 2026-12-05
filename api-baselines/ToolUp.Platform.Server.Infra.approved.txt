@@ -497,6 +497,7 @@ ToolUp.Platform.Infra.ComputeBudgetGuard.Admit(System.String, ToolUp.Platform.Su
 ToolUp.Platform.Infra.ComputeBudgetGuard.CostModel : ToolUp.Platform.Infra.ComputeCostModel { get }
 ToolUp.Platform.Infra.ComputeBudgetGuard.Release(ToolUp.Platform.Infra.ComputeBudgetReservation) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.Unit]
 ToolUp.Platform.Infra.ComputeBudgetGuard.Settle(ToolUp.Platform.Infra.ComputeBudgetReservation, Microsoft.FSharp.Core.FSharpOption`1[System.TimeSpan]) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.Unit]
+ToolUp.Platform.Infra.ComputeBudgetGuard.describe(ToolUp.Platform.BudgetDenial) : System.String
 ToolUp.Platform.Infra.ComputeBudgetGuard.toComputeError(ToolUp.Platform.BudgetDenial) : ToolUp.Platform.ExternalComputeError
 ToolUp.Platform.Infra.ComputeBudgetJson (class)
 ToolUp.Platform.Infra.ComputeBudgetJson.SchemaVersion : System.Int32 (literal)
@@ -903,6 +904,14 @@ ToolUp.Platform.Infra.DeclaredDataSources (class)
 ToolUp.Platform.Infra.DeclaredDataSources..ctor(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.DeclaredPrincipal], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Infra.DeclaredDataSource])
 ToolUp.Platform.Infra.DeclaredDataSources.Principals : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.DeclaredPrincipal] { get }
 ToolUp.Platform.Infra.DeclaredDataSources.Sources : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Infra.DeclaredDataSource] { get }
+ToolUp.Platform.Infra.DeclaredSpend (class)
+ToolUp.Platform.Infra.DeclaredSpend.Dimension : System.String (literal)
+ToolUp.Platform.Infra.DeclaredSpend.current() : Microsoft.FSharp.Core.FSharpOption`1[System.Tuple`2[System.String, Microsoft.FSharp.Collections.FSharpSet`1[System.String]]]
+ToolUp.Platform.Infra.DeclaredSpend.describe(System.String, System.String, Microsoft.FSharp.Collections.FSharpSet`1[System.String]) : System.String
+ToolUp.Platform.Infra.DeclaredSpend.enforce(Microsoft.Extensions.DependencyInjection.IServiceCollection) : Microsoft.Extensions.DependencyInjection.IServiceCollection
+ToolUp.Platform.Infra.DeclaredSpend.enforcedBy(System.IServiceProvider) : System.Boolean
+ToolUp.Platform.Infra.DeclaredSpend.refusing(System.String) : Microsoft.FSharp.Core.FSharpOption`1[System.Tuple`2[System.String, Microsoft.FSharp.Collections.FSharpSet`1[System.String]]]
+ToolUp.Platform.Infra.DeclaredSpend.within`1(System.String, Microsoft.FSharp.Collections.FSharpSet`1[System.String], Microsoft.FSharp.Control.FSharpAsync`1[T]) : Microsoft.FSharp.Control.FSharpAsync`1[T]
 ToolUp.Platform.Infra.DefaultDeployPipeline (class)
 ToolUp.Platform.Infra.DefaultDeployPipeline.DeployRecordSealedEventType : System.String (literal)
 ToolUp.Platform.Infra.DefaultDeployPipeline.DeployRecordSourceModule : System.String (literal)

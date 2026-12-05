@@ -402,6 +402,8 @@ ToolUp.Platform.Jobs.IExternalContactStore.RecordInbound(System.String, System.S
 ToolUp.Platform.Jobs.IExternalContactStore.RecordOptIn(System.String, ToolUp.Platform.UserId, System.String, ToolUp.Platform.NotificationKind+SinkKind, ToolUp.Platform.OptInRecord) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Platform.ExternalContact, ToolUp.Platform.ExternalContactError]]
 ToolUp.Platform.Jobs.IExternalContactStore.Update(System.String, ToolUp.Platform.UserId, ToolUp.Platform.UpdateExternalContactRequest) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Platform.ExternalContact, ToolUp.Platform.ExternalContactError]]
 ToolUp.Platform.Jobs.IExternalContactStore.WithdrawOptIn(System.String, ToolUp.Platform.UserId, System.String, ToolUp.Platform.NotificationKind+SinkKind, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Platform.ExternalContact, ToolUp.Platform.ExternalContactError]]
+ToolUp.Platform.Jobs.IExternalHandOffReconciler (interface)
+ToolUp.Platform.Jobs.IExternalHandOffReconciler.ReconcilesExternalHandOffs : System.Boolean { get }
 ToolUp.Platform.Jobs.IJobHandler (interface)
 ToolUp.Platform.Jobs.IJobHandler.Execute(ToolUp.Platform.JobContext) : Microsoft.FSharp.Control.FSharpAsync`1[ToolUp.Platform.JobResult]
 ToolUp.Platform.Jobs.IJobProgressSink (interface)
@@ -765,7 +767,12 @@ ToolUp.Platform.Jobs.JobScheduler.JobsSourceModule : System.String (literal)
 ToolUp.Platform.Jobs.JobScheduler.create(ToolUp.Platform.Jobs.JobScheduler+SchedulerDeps, ToolUp.Platform.Jobs.JobScheduler+SchedulerOptions) : ToolUp.Platform.Jobs.JobScheduler+InProcessJobScheduler
 ToolUp.Platform.Jobs.JobScheduler.progressSinkFor(ToolUp.Platform.Jobs.JobScheduler+SchedulerDeps) : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Jobs.IJobProgressSink]
 ToolUp.Platform.Jobs.JobScheduler+ExternalReconciliation (class)
+ToolUp.Platform.Jobs.JobScheduler+ExternalReconciliation.outstandingRun(ToolUp.Platform.Jobs.IJobStore, System.String, System.Guid) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.JobRun]]
 ToolUp.Platform.Jobs.JobScheduler+ExternalReconciliation.pass(ToolUp.Platform.Jobs.JobScheduler+ReconciliationDeps, ToolUp.Platform.Infra.IExternalComputeDispatcher, System.Int32, System.DateTime) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.Unit]
+ToolUp.Platform.Jobs.JobScheduler+ExternalReconciliation.registerHandle(Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Infra.IExternalHandleStore], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Infra.IExternalComputeDispatcher], ToolUp.Platform.ILogger, ToolUp.Platform.JobDefinition, System.Guid, ToolUp.Platform.ExternalHandle) : Microsoft.FSharp.Control.FSharpAsync`1[System.Boolean]
+ToolUp.Platform.Jobs.JobScheduler+ExternalReconciliation.resolve(ToolUp.Platform.Jobs.JobScheduler+ReconciliationDeps, ToolUp.Platform.ExternalHandle, System.Guid, ToolUp.Platform.ExternalOutcome) : Microsoft.FSharp.Control.FSharpAsync`1[ToolUp.Platform.Infra.ExternalResolution]
+ToolUp.Platform.Jobs.JobScheduler+IExternalCompletionBinding (interface)
+ToolUp.Platform.Jobs.JobScheduler+IExternalCompletionBinding.BindExternalHandleStore(ToolUp.Platform.Infra.IExternalHandleStore) : System.Void
 ToolUp.Platform.Jobs.JobScheduler+InProcessJobScheduler (class)
 ToolUp.Platform.Jobs.JobScheduler+InProcessJobScheduler.ExecuteAsync(System.Threading.CancellationToken) : System.Threading.Tasks.Task
 ToolUp.Platform.Jobs.JobScheduler+InProcessJobScheduler.ProgressSink : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Jobs.IJobProgressSink] { get }
