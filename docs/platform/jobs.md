@@ -120,7 +120,7 @@ Handlers receive all run state through `JobContext` (rule 4 — stateless betwee
 let config = { ServerConfig.defaults with JobScheduler = InProcessJobScheduler }
 ```
 
-Implementation: a `BackgroundService` ticking every minute aligned to wall clock. Per-`JobId` `SemaphoreSlim` for concurrent-tick safety — if a job is still running when its next tick fires, the tick is skipped (not queued). Retry loop with jittered backoff per `JobRetryPolicy`.
+Implementation: a `BackgroundService` ticking every minute aligned to wall clock. Concurrent-tick safety is a per-`JobId` dispatch lease on the injected `IDistributedLock` (the process-wide in-process lock unless `SchedulerOptions.DistributedLock` supplies a shared one, which extends the exclusion across instances). A cron tick takes the lease with `TryAcquire`: if a job is still running when its next tick fires, the tick is skipped (not queued). Manual and event triggers wait for the lease instead, so the request is not lost. Retry loop with jittered backoff per `JobRetryPolicy`.
 
 ### Cron parser
 
