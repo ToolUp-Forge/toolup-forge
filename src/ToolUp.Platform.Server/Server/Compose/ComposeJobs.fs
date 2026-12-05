@@ -27,15 +27,14 @@ open ToolUp.Platform.Audit
 //     in-process scheduler hosted service when
 //     `JobScheduler = InProcessJobScheduler`.
 //   - Data ingestion. Registers `IDataSourceConfigStore` +
-//     `IDataIngestor` + OAuth state-store substrate (Phase 10b) +
+//     `IDataIngestor` + OAuth state-store substrate +
 //     OAuth flow validator + OAuth state-store instance validator.
 //   - OAuth token refresher. Registers `IOAuthTokenRefresher` +
 //     `OAuthRefreshJobHandler` with the scheduler + a hosted-service
-//     `Recover` call at startup (Phase 10h).
+//     `Recover` call at startup.
 //
-// Extracted from `compose` for the per-concern subdivision (Phase 15e
-// follow-up). Takes the exact substrate values the inline definition
-// captured and returns the same shape. Zero behaviour change.
+// Each step takes the substrate values compose resolved and returns what
+// the rest of compose needs.
 
 /// Build the webhook subsystem. Returns `None` when
 /// `Webhooks = FeatureMode.Disabled` — no dispatcher BackgroundService, no
@@ -65,7 +64,7 @@ let buildWebhookSubsystem
     match config.Webhooks with
     | FeatureMode.Disabled -> None
     | FeatureMode.Enabled ->
-        // Phase 464 — the CONCRETE registry, so the post-channel wiring
+        // The CONCRETE registry, so the post-channel wiring
         // step below (`wireWebhookRegistryToNotificationChannel`) can
         // reach `WireToChannel` by type test. The returned tuple still
         // carries it as `IWebhookRegistry`, so nothing downstream sees a
@@ -77,9 +76,9 @@ let buildWebhookSubsystem
         let deliveryLog = WebhookRegistry.createDeliveryLog resolvedBlobStorage
         let httpClient = new System.Net.Http.HttpClient()
 
-        // Phase 6d.A — opt-in one-shot secret-at-rest migration. Runs
+        // Opt-in one-shot secret-at-rest migration. Runs
         // synchronously at compose (before preflight) so a deployment
-        // upgrading from a pre-6d.A version can move plaintext secrets
+        // upgrading from a version that stored secrets inline can move plaintext secrets
         // into ISecretStore and pass the WebhookSecretAtRestValidator on
         // the same boot. Idempotent — a no-op once every blob is
         // migrated (GP 11/13: default off, byte-for-byte unchanged unless
@@ -126,12 +125,12 @@ let buildWebhookSubsystem
         Some(registry, deliveryLog, dispatcher, hookedStore)
 
 /// Stable id for the webhook signing-secret rotation fanout capability
-/// in the degraded-capability registry (Phase 118 family). Referenced by
+/// in the degraded-capability registry. Referenced by
 /// both the `Register` (failure) and `Clear` (success) paths below.
 [<Literal>]
 let WebhookSecretRotationFanoutCapability = "webhook-secret-rotation-fanout"
 
-/// Phase 464 — wire the webhook registry to the cross-process
+/// Wire the webhook registry to the cross-process
 /// notification channel so a signing-secret rotation invalidates sibling
 /// instances' cached secret material instead of leaving them signing with
 /// the superseded value until they restart.
@@ -213,13 +212,13 @@ let applyEventStoreDecorators
 
     match config.JobScheduler with
     | NoJobScheduler -> eventStoreAfterWebhooks
-    // Phase 9c.E — event-triggered jobs need the notify wrapper under
+    // Event-triggered jobs need the notify wrapper under
     // every scheduler mode: it is what turns an `IEventStore` write into
     // `IJobScheduler.NotifyEventWritten`, and both implementations
     // consume that call.
     | InProcessJobScheduler
     | QuartzJobScheduler _ ->
-        // Phase 598 — the same watermark instance the scheduler scans
+        // The same watermark instance the scheduler scans
         // against; the notify-wrapper advances it after each live
         // dispatch. `None` when `EventTriggerCatchUp` is off.
         JobNotifyEventStore.JobNotifyEventStore(
@@ -229,12 +228,12 @@ let applyEventStoreDecorators
         )
         :> _
 
-/// Phase 1g — webhook DI registrations are conditional on
+/// Webhook DI registrations are conditional on
 /// `ServerConfig.Webhooks`. `FeatureMode.Disabled` skips all four (registry,
 /// delivery log, dispatcher interface, dispatcher hosted-service) so the
 /// lightweight default registers zero webhook services.
 ///
-/// Phase 16 — when `ServerConfig.ServerlessHost = ServerlessHost`, the
+/// When `ServerConfig.ServerlessHost = ServerlessHost`, the
 /// dispatcher's `IHostedService` is NOT registered. The DI singletons
 /// (registry, delivery log, dispatcher object) still register so a
 /// sibling worker silo can resolve them through the same composition
@@ -258,7 +257,7 @@ let registerWebhookSubsystem
             .AddSingleton<IWebhookDispatcher>(dispatcher :> IWebhookDispatcher)
         |> ignore
 
-        // Phase 6d.A — refuse startup if any persisted subscription still
+        // Refuse startup if any persisted subscription still
         // carries a plaintext signing secret inline (a half-migrated or
         // tampered deployment). Security-class, scoped to webhooks being
         // active.
@@ -276,18 +275,7 @@ let registerWebhookSubsystem
              |> BackgroundUnit.outbound)
         |> ignore
 
-/// Phase 9b — opt-in job scheduler. `NoJobScheduler` (default) skips
-/// registration entirely — no `IJobStore`, no `IJobScheduler`, no
-/// scheduler tick, no `_platform/jobs/` blob layout. Apps that resolve
-/// `IJobScheduler` from DI then receive `null` and must handle absence
-/// explicitly.
-///
-/// `blobJobStore` is the store compose built for the `InProcessJobScheduler`
-/// case (the MaintenanceApi and `/dev/inspect` hold the same instance).
-/// The scheduler stage binds `jobScheduler`, so writes through the
-/// notify-wrapper — dormant until then — see the scheduler and dispatch
-/// `OnEvent` triggers.
-/// Phase 319 — find the deployment's own `IExternalComputeDispatcher` in
+/// Find the deployment's own `IExternalComputeDispatcher` in
 /// the service collection, so the job scheduler can reconcile
 /// `JobResult.HandedOff` runs against it.
 ///
@@ -340,7 +328,7 @@ let private tryResolveExternalDispatcher
 
             None
 
-/// Phase 320 — the external-handle store behind the completion-callback
+/// The external-handle store behind the completion-callback
 /// ingress: handle-to-run routing, the callback secret's hash, and the
 /// atomic `MarkTerminal` gate that makes callback-vs-poll exactly-once.
 ///
@@ -356,8 +344,8 @@ let private tryResolveExternalDispatcher
 /// and a poll on replica B both win. That resolves one unit of work twice
 /// while reporting itself as protected, which is worse than not having
 /// the feature. So a backend without conditional writes gets no handle
-/// store, no callback ingress that can authenticate, and the Phase 319
-/// poll loop it already had — with the shortfall named in a warning
+/// store, no callback ingress that can authenticate, and the reconciliation
+/// poll it already had — with the shortfall named in a warning
 /// rather than inferred from a 503 later.
 let private tryResolveExternalHandleStore
     (config: ServerConfig)
@@ -375,7 +363,7 @@ let private tryResolveExternalHandleStore
 
             None
 
-/// Phase 9c.E — find an INSTANCE-registered singleton of `'T` in the
+/// Find an INSTANCE-registered singleton of `'T` in the
 /// service collection, before anything is built.
 ///
 /// This is the seam a scheduler companion arrives through. The SDK core
@@ -387,15 +375,10 @@ let private tryResolveExternalHandleStore
 /// cannot be invoked without building the provider. A companion
 /// registers an instance.
 ///
-/// Phase 1064 — the ONE probe for an instance-registered `'T`: this file
-/// carried three (the 9c.E one, and a `tryRegisteredInstance` /
-/// `registeredInstances` pair Phase 43 added for the provider-profile
-/// wiring, where multi-registration is how `IOAuthCredentialFlow` is
-/// wired), and only the first skipped keyed descriptors. A keyed
-/// descriptor is not the unkeyed registration being looked for, so it is
-/// skipped here for every caller. (On .NET 10 reading
-/// `ImplementationInstance` on a keyed descriptor returns `null` rather
-/// than throwing, so the missing guard was a latent mis-read, not a crash.)
+/// The ONE probe for an instance-registered `'T` (multi-registration is
+/// how `IOAuthCredentialFlow` is wired). A keyed descriptor is not the
+/// unkeyed registration being looked for, so it is skipped for every
+/// caller.
 let private registeredInstances<'T when 'T: not struct> (services: IServiceCollection) : 'T list =
     services
     |> Seq.choose (fun descriptor ->
@@ -434,6 +417,17 @@ let private bindScopeCarrier (services: IServiceCollection) (scheduler: obj) : u
 let private schedulerUnit (scheduler: Microsoft.Extensions.Hosting.IHostedService) : BackgroundUnit =
     BackgroundUnit.ofInstance "job-scheduler" SharedWork scheduler
 
+/// Opt-in job scheduler. `NoJobScheduler` (default) skips
+/// registration entirely — no `IJobStore`, no `IJobScheduler`, no
+/// scheduler tick, no `_platform/jobs/` blob layout. Apps that resolve
+/// `IJobScheduler` from DI then receive `null` and must handle absence
+/// explicitly.
+///
+/// `blobJobStore` is the store compose built for the `InProcessJobScheduler`
+/// case (the MaintenanceApi and `/dev/inspect` hold the same instance).
+/// The scheduler stage binds `jobScheduler`, so writes through the
+/// notify-wrapper — dormant until then — see the scheduler and dispatch
+/// `OnEvent` triggers.
 let registerJobScheduler
     (services: IServiceCollection)
     (config: ServerConfig)
@@ -530,9 +524,7 @@ let registerJobScheduler
 
         Some(scheduler :> IJobScheduler)
 
-    // Phase 9c.E — the Quartz.NET companion. Appended, never inserted:
-    // this is a new arm of an existing match, and the arms above are
-    // untouched.
+    // The Quartz.NET companion.
     //
     // **Compose ADOPTS, it does not construct.** GP 1 keeps every vendor
     // dependency inside its companion package, so `ToolUp.Platform.Server`
@@ -556,7 +548,7 @@ let registerJobScheduler
         | Some scheduler ->
             jobScheduler.Bind(Some scheduler)
 
-            // Phase 935 — the companion redeems its jobs' scope tokens
+            // The companion redeems its jobs' scope tokens
             // through the deployment's carrier, as the default does.
             bindScopeCarrier services scheduler
 
@@ -581,14 +573,14 @@ let registerJobScheduler
 
             Some scheduler
 
-/// Phase 10 — opt-in data ingestion. `FeatureMode.Disabled` (default) skips
+/// Opt-in data ingestion. `FeatureMode.Disabled` (default) skips
 /// registration entirely — no `IDataIngestor`, no
 /// `IDataSourceConfigStore`, no `_platform/data-sources/` blob layout,
 /// no `IDataIngestionApi` route. Connectors register as `IDataSource`
 /// via DI from companion packages; the ingestor's factory below
 /// resolves them lazily after `Build()`.
 ///
-/// Phase 10b — OAuth Authorization Code substrate. Always register the
+/// The OAuth Authorization Code substrate. Always register the
 /// state store + cleanup service when data ingestion is enabled —
 /// connectors that don't use OAuth (service-account, bearer-token) pay
 /// nothing because no `/authorize` traffic flows through. The companion
@@ -618,13 +610,13 @@ let registerDataIngestion
             let connectors =
                 sp.GetServices(typeof<IDataSource>) |> Seq.cast<IDataSource> |> List.ofSeq
 
-            // Phase 837 — native payload readers a companion registered
-            // (e.g. the Parquet companion's reader). None registered = the
-            // pre-837 behaviour: every connector's CSV `Query`.
+            // Native payload readers a companion registered (e.g. the
+            // Parquet companion's reader). None registered = every
+            // connector's CSV `Query`.
             let payloadReaders =
                 sp.GetServices(typeof<IPayloadReader>) |> Seq.cast<IPayloadReader> |> List.ofSeq
 
-            // Phase 1042 — with a delivery-completed hook registered, every
+            // With a delivery-completed hook registered, every
             // settled run is recorded into the delivery in progress; with
             // none, this is the ingestor unchanged.
             // Every statement the ingestor sends to a source is recorded as
@@ -654,7 +646,7 @@ let registerDataIngestion
             // TriggerRefresh` can submit `Manual`-trigger jobs. Done
             // lazily here (inside the ingestor factory) so the scheduler
             // is fully built before we touch it. Each attempt is a
-            // delivery (Phase 1042).
+            // delivery.
             match sp.GetService(typeof<IJobScheduler>) with
             | :? IJobScheduler as scheduler ->
                 let handler =
@@ -679,7 +671,7 @@ let registerDataIngestion
                 new OAuthStateCleanupService(oauthStateStore) :> Microsoft.Extensions.Hosting.IHostedService))
         |> ignore
 
-        // Phase 9m / Phase 10b — redirect-base validator. Registered
+        // The redirect-base validator. Registered
         // unconditionally as an instance with DataIngestion enabled. The
         // prior factory-pattern registration (gating on at-compose-time
         // presence of an `IOAuthCredentialFlow`) fought with
@@ -709,7 +701,7 @@ let registerDataIngestion
         )
         |> ignore
 
-        // Phase 138 — refuse an authenticated OAuth-connector deployment
+        // Refuse an authenticated OAuth-connector deployment
         // whose ISecretStore does not encrypt at rest (connector refresh
         // tokens would persist in plaintext). Registered here (not in the
         // generic validator block) so it is scoped to the OAuth substrate
@@ -722,9 +714,9 @@ let registerDataIngestion
         )
         |> ignore
 
-/// Phase 10h — opt-in OAuth token refresher substrate.
+/// Opt-in OAuth token refresher substrate.
 /// `FeatureMode.Disabled` (default) skips registration entirely: connectors
-/// using OAuth Authorization Code (Phase 10e) refresh synchronously per
+/// using OAuth Authorization Code refresh synchronously per
 /// API call via `IOAuthCredentialFlow.RefreshAccessToken`.
 /// `FeatureMode.Enabled` registers `InProcessOAuthTokenRefresher` as
 /// the singleton `IOAuthTokenRefresher` + registers the
@@ -807,9 +799,9 @@ let registerOAuthRefresher
                     }))
             |> ignore
 
-// ─── Phase 43.B / 43.C — provider-profile OAuth + status probe ────
+// ─── provider-profile OAuth + status probe ────────────────────────
 
-/// Phase 43.B / 43.C — bind the provider-profile OAuth refresh job and
+/// Bind the provider-profile OAuth refresh job and
 /// the live-status probe job to the scheduler.
 ///
 /// **Everything here is gated on an `IProviderProfile` being
@@ -883,7 +875,7 @@ let registerProviderOAuth
                     )
                 | None -> ()
 
-/// Phase 449 — register the model-fit envelope when
+/// Register the model-fit envelope when
 /// `ServerConfig.ModelFitting = FeatureMode.Enabled`. Indexes every
 /// DI-registered `IModelFitProvider` into a `ModelFitProviderRegistry`
 /// (duplicate `Kind` rejected at construction) and binds the
@@ -938,7 +930,7 @@ let registerModelFitting
                         ))))
             |> ignore
 
-/// Phase 9b.B — register and schedule module-/app-declared
+/// Register and schedule module-/app-declared
 /// `ScheduledJobDeclaration`s against the resolved `IJobScheduler`.
 /// Called once at the end of compose, after the scheduler singleton
 /// is built — registration is data-driven (no post-`Build` resolution
@@ -985,14 +977,12 @@ let registerScheduledJobDeclarations
                     handlerNames
             )
         | Some scheduler ->
-            // Phase 623 — the per-declaration body was lifted verbatim to
-            // `ScheduledJobDeclaration.registerWith` so the DI-deferred
-            // declaration variant reaches the identical registration path
-            // rather than re-implementing it. Behaviour is unchanged.
+            // `ScheduledJobDeclaration.registerWith`, the one registration
+            // path the DI-deferred declaration variant reaches too.
             for declaration in declarations do
                 ScheduledJobDeclaration.registerWith scheduler resolvedLogger declaration
 
-/// Phase 9h.A — register the background DSR export/erasure substrate.
+/// Register the background DSR export/erasure substrate.
 /// Gated on `DataSubjectRequests = Enabled { Async = true }`:
 ///   * registers `IBackgroundExportStore` (blob-backed default) as a
 ///     singleton so the per-request API mount can resolve it;
