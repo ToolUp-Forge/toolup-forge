@@ -4133,6 +4133,7 @@ module ServerApp =
                     AuditEventRegistry.build (
                         ToolUp.Platform.Audit.AuditLog.platformAuditRegistration
                         :: AuditEventFamily.registration ToolUp.Platform.Infra.DataSourceQueryAudit.family
+                        :: AuditEventFamily.registration ToolUp.Platform.Infra.ModelLineAudit.family
                         :: app.AuditEventRegistrations
                     )
                 with

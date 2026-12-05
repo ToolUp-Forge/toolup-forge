@@ -102,7 +102,7 @@ type ComparisonRequest = {
     /// — **declared, never defaulted**: a fold family only means
     /// something once the comparer says which number it is judged by.
     /// `FoldAggregation.AggregateMetric` is the aggregate ranking and keeps
-    /// the pre-652 comparison identity byte-for-byte.
+    /// the comparison identity from before fold aggregations, byte-for-byte.
     Aggregation: FoldAggregation
     /// Actor the comparison is attributed to.
     ComparedBy: string
@@ -126,9 +126,9 @@ type IModelEvaluationRunner =
     /// Empty when the artifact has never been evaluated.
     abstract GetTrackRecord: scopeId: string * artifactKeyHash: string -> Async<EvaluationRun list>
 
-    /// Every stored **per-fold** outcome of one run, in family order (phase
-    /// 652). Empty for a `TailHoldout` run — including every run stored
-    /// before this phase — because the degenerate family's aggregate row IS
+    /// Every stored **per-fold** outcome of one run, in family order. Empty
+    /// for a `TailHoldout` run — including every run stored before fold
+    /// families existed — because the degenerate family's aggregate row IS
     /// its single fold.
     abstract GetFoldOutcomes: scopeId: string * runId: string -> Async<EvaluationFoldOutcome list>
 
@@ -319,8 +319,10 @@ type ModelEvaluationRunner
                             ActualsSchema = actualsSchema
                             Actuals = actuals
                         }
-                with ex ->
-                    return Error(EvaluationError.ProviderFailed(provider.Kind, ex.Message))
+                with
+                | :? ModelProviderRefusedException as refused ->
+                    return Error(EvaluationError.ProviderRefused(provider.Kind, refused.Reason))
+                | ex -> return Error(EvaluationError.ProviderFailed(provider.Kind, ex.Message))
             }
 
             match EvaluationPlan.folds plan (List.length actuals) with
@@ -1032,8 +1034,8 @@ module ModelEvaluationJobHandler =
     /// An evaluation failure as the scheduler acts on it. A refusal that no
     /// retry recovers — a missing artifact or provider, an unsupported or
     /// invalid plan (the plan is data, and the holdout frame an immutable
-    /// vintage), a scoring refusal — is terminal; a registry, input,
-    /// storage or provider fault may clear.
+    /// vintage), a provider's refusal to evaluate or to score — is terminal;
+    /// a registry, input, storage or provider fault may clear.
     let failureOf (error: EvaluationError) : RunFailure =
         let described = EvaluationError.describe error
 
@@ -1047,7 +1049,8 @@ module ModelEvaluationJobHandler =
         | EvaluationError.NotFound
         | EvaluationError.ScoreFailed(ScoreError.ProviderNotFound _)
         | EvaluationError.ScoreFailed(ScoreError.NotApproved _)
-        | EvaluationError.ScoreFailed(ScoreError.InputSchemaMismatch _) -> RunFailure.Terminal described
+        | EvaluationError.ScoreFailed(ScoreError.InputSchemaMismatch _)
+        | EvaluationError.ScoreFailed(ScoreError.ProviderRefused _) -> RunFailure.Terminal described
         | EvaluationError.ScoreFailed _
         | EvaluationError.RegistryFailure _
         | EvaluationError.ProviderFailed _

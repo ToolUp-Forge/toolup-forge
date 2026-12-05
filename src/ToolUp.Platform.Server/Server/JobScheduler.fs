@@ -45,15 +45,6 @@ let private catchUpSettleWindow = TimeSpan.FromSeconds 30.0
 /// `AuditReplicatorOptions.CatchUpSweepInterval`'s 5-minute default.
 let private catchUpSweepEveryTicks = 5L
 
-// ─── external hand-off reconciliation tuning ─────────────────────
-
-/// Per-scope cap on runs reconciled in one tick
-/// (`IJobStore.AwaitingExternalRuns`' `limit`). A scope with more
-/// outstanding hand-offs than this gets the remainder on the next tick —
-/// bounded work per tick, no run dropped, and no single saturated scope
-/// starving another scope's reconciliation.
-let private awaitingExternalBatchSize = 200
-
 /// How many of a job's most recent runs the pre-dispatch guard inspects
 /// to decide whether an external hand-off is still outstanding.
 ///
@@ -147,6 +138,551 @@ type private LoopState = {
     LastError: string option
 }
 
+// ─── External hand-off reconciliation ────────────────────────────
+//
+// The pass that drives an `AwaitingExternal` run to its terminal status, and
+// the push path a completion callback takes, written once for every scheduler.
+// Nothing in either is about a tick loop: they read the job store, ask the
+// external dispatcher, and end the run through `JobLifecycle`. The in-process
+// scheduler runs the pass once per tick; the Quartz companion runs it from an
+// internal repeating job. Who dispatches a retry is the one thing a scheduler
+// supplies (`ReconciliationDeps.Retry`), because that is where they differ.
+
+/// The lock id a job's dispatch critical section is held under. Namespaced so
+/// it cannot collide with another subsystem's ids in a shared store; the
+/// dispatch, the reconciliation pass and the completion callback all take this
+/// one id, which is what keeps their writes to one job from interleaving.
+let private jobLockId (jobId: JobId) = sprintf "toolup:job-dispatch:%O" jobId
+
+/// How a reconciliation pass is paced.
+type ReconciliationPolicy = {
+    /// The most awaiting runs one pass reconciles in one scope
+    /// (`IJobStore.AwaitingExternalRuns`' `limit`). A scope with more
+    /// outstanding hand-offs gets the remainder on the next pass: bounded work
+    /// per pass, no run dropped, and no saturated scope starving another.
+    PerScopeCap: int
+    /// How often a scheduler with a timer of its own runs the pass. The
+    /// in-process scheduler runs it once per minute tick, which is this
+    /// default.
+    Cadence: TimeSpan
+}
+
+[<RequireQualifiedAccess>]
+module ReconciliationPolicy =
+
+    /// Two hundred runs per scope, once a minute.
+    let defaults: ReconciliationPolicy = {
+        PerScopeCap = 200
+        Cadence = TimeSpan.FromMinutes 1.0
+    }
+
+/// What the reconciliation pass and the completion path work with: the
+/// scheduler's store, lock and run-ending effects, and how it continues a
+/// retry. The external dispatcher is the pass's own argument, because a
+/// completion callback resolves a run without one.
+type ReconciliationDeps = {
+    /// The job store the awaiting runs are read from.
+    Store: IJobStore
+    /// The lock the scheduler's per-job dispatch leases are taken on. A
+    /// shared lock is what stops two replicas resolving one run twice.
+    Lock: IDistributedLock
+    /// The lease a resolution holds (`LeasePolicy.Resolve`).
+    Leases: JobLifecycle.LeasePolicy
+    /// Where a run-ending transition's effects go.
+    Effects: JobLifecycle.LifecycleEffects
+    /// The handle store behind the exactly-once terminal claim; `None`
+    /// resolves ungated.
+    HandleStore: IExternalHandleStore option
+    /// Where a backend's reported progress goes while the work runs; `None`
+    /// publishes nothing.
+    ProgressSink: IJobProgressSink option
+    Logger: ILogger
+    /// Continue a retriable external failure's retry sequence: start a
+    /// dispatch of the job (whose awaiting run this was) at the given attempt,
+    /// at the given time. Fire-and-forget. The attempt is the NEXT one of the
+    /// same sequence, never 1, or a job whose external work keeps failing is
+    /// given `MaxAttempts` fresh submissions on every failure and never
+    /// dead-letters.
+    Retry: JobDefinition -> JobRun -> int -> DateTime -> unit
+}
+
+/// The reconciliation pass and the completion path, shared by every scheduler.
+[<RequireQualifiedAccess>]
+module ExternalReconciliation =
+
+    /// Release from a `finally`. Best-effort: a failed release costs only the
+    /// lease's remaining TTL, so it is logged, never raised.
+    let private release (deps: ReconciliationDeps) (lease: Lease) =
+        lease
+        |> DistributedLock.releaseDetached
+            (fun ex ->
+                deps.Logger.Warn
+                    $"[JobScheduler] event=lock_release_failed lockId=%s{lease.LockId} fence=%d{lease.FenceToken}: {ex.Message} — the lease will expire via its TTL")
+            deps.Lock
+    // ─── the exactly-once terminal claim ─────────────────────────
+    //
+    // Ask the handle store whether THIS caller may resolve `handle`.
+    //
+    // `true` means proceed. Two distinct cases produce it, and keeping
+    // them both is what stops this gate becoming a way to strand a run:
+    //
+    //   * No handle store composed: a deployment with no completion
+    //     callback, or whose blob backend cannot do conditional writes.
+    //     The gate is absent and resolution is ungated (GP 11).
+    //   * The handle is not registered. A hand-off recorded before the
+    //     store existed, or one registered in an
+    //     `InMemoryExternalHandleStore` the process has since restarted.
+    //     `MarkTerminal` answers `false` for an unknown handle — it has
+    //     nothing to claim — and treating that as "somebody else won"
+    //     would leave the run `AwaitingExternal` forever, polled every
+    //     tick, never resolved. That is the precise failure this store
+    //     exists to prevent, reached from the other side, so an unknown
+    //     handle falls back to the ungated path rather than blocking.
+    //
+    // The read-back is not racy in practice: registration completes
+    // strictly before the awaiting row can be reconciled (both happen
+    // inside the same `HandedOff` arm, row first), so a handle being
+    // reconciled is never mid-registration.
+    let private claimTerminal (deps: ReconciliationDeps) (handle: ExternalHandle) = async {
+        match deps.HandleStore with
+        | None -> return true
+        | Some handleStore ->
+            let! claimed = handleStore.MarkTerminal handle.HandleId
+
+            if claimed then
+                return true
+            else
+                let! known = handleStore.Resolve handle.HandleId
+
+                match known with
+                | Some _ -> return false
+                | None ->
+                    deps.Logger.Warn
+                        $"[JobScheduler] event=external_handle_unregistered handle=%O{handle.HandleId} backend=%s{handle.Backend} — no handle-store record, so the exactly-once gate cannot apply; resolving ungated (a completion callback for this handle would be refused)"
+
+                    return true
+    }
+
+    // ─── The one terminal-drive path ─────────────────────────────
+    //
+    // The completion callback and the poll loop share this one path, and it
+    // ends the run through `JobLifecycle.transition`, the function that ends
+    // an in-process attempt too: "identical to an in-process failure" and
+    // "identical whether it arrived by push or by poll" hold because there
+    // is one function, not because two paths were written alike.
+    //
+    // **The `MarkTerminal` claim is what makes callback-vs-poll
+    // exactly-once.** Both callers reach the claim through here, so there
+    // is one gate rather than two that must agree, and every event and
+    // definition write below it happens only for the caller that won. The
+    // terminal ROW is the one write that precedes it: it is
+    // idempotent, and written after the claim a failure between the two
+    // stranded the run for good. `outcome` must be terminal — the
+    // non-terminal poll case is handled by the caller, because "still
+    // running" is a decision not to write at all rather than a way of
+    // resolving.
+    let private applyOutcome
+        (deps: ReconciliationDeps)
+        (job: JobDefinition)
+        (run: JobRun)
+        (handle: ExternalHandle)
+        (outcome: ExternalOutcome)
+        (now: DateTime)
+        : Async<ExternalResolution> =
+        async {
+            match JobLifecycle.RunOutcome.ofExternal outcome with
+            | None ->
+                // Defensive: the wire contract refuses non-terminal statuses
+                // and the poll loop branches before calling.
+                return ExternalResolution.NoAwaitingRun
+            | Some _ when run.ScopeId <> handle.ScopeId ->
+                // GP 4. The handle's scope comes from the handle store's own
+                // partition, the run's from the job store: two independent
+                // sources, so a disagreement means one of them points where it
+                // should not, and nothing is written until they agree.
+                deps.Logger.Error(
+                    $"[JobScheduler] event=external_scope_mismatch handle=%O{handle.HandleId} handleScope=%s{handle.ScopeId} runScope=%s{run.ScopeId} runId=%O{run.RunId} — refusing to resolve across scopes",
+                    None
+                )
+
+                return ExternalResolution.ScopeMismatch(handle.ScopeId, run.ScopeId)
+            | Some runOutcome ->
+                let transition =
+                    JobLifecycle.transition (JobLifecycle.External(handle, outcome)) (Some job) run now runOutcome
+
+                // The terminal ROW is written before the claim: the write is
+                // idempotent (same `RunId` + `StartedAt`, same blob), and
+                // `MarkTerminal` is one-shot, so a failure between a claim and
+                // its row would leave the run awaiting with its handle already
+                // terminal, every later poll losing the claim, forever. Row
+                // first, a failure leaves the handle claimable and the next
+                // poll completes both; the claim still decides who announces
+                // the outcome and folds the definition.
+                let! claimed = JobLifecycle.apply deps.Effects (claimTerminal deps handle) transition
+
+                if not claimed then
+                    deps.Logger.Info(
+                        sprintf
+                            "[JobScheduler] event=external_already_resolved jobId=%O runId=%O handle=%O backend=%s outcome=%s — another caller (callback or poll) claimed this handle first; no-op"
+                            run.JobId
+                            run.RunId
+                            handle.HandleId
+                            handle.Backend
+                            (ExternalOutcome.label outcome)
+                    )
+
+                    return ExternalResolution.AlreadyResolved
+                else
+                    match transition.Continue, transition.Row with
+                    | JobLifecycle.RetryAt next, _ ->
+                        deps.Logger.Info(
+                            sprintf
+                                "[JobScheduler] event=external_retry jobId=%O runId=%O handler=%s backend=%s attempt=%d nextAttempt=%d maxAttempts=%d"
+                                run.JobId
+                                run.RunId
+                                job.Handler
+                                handle.Backend
+                                run.Attempt
+                                next
+                                job.RetryPolicy.MaxAttempts
+                        )
+
+                        // Continue the SAME retry sequence at the next attempt.
+                        // From the poll path the dispatch blocks on this job's
+                        // lease until the caller's `finally` releases it, which
+                        // is queueing, not failure.
+                        deps.Retry job run next now
+                        return ExternalResolution.Resolved "failed"
+                    | _, Some row when row.Status = JobRunStatus.ExternallyCancelled ->
+                        deps.Logger.Info(
+                            sprintf
+                                "[JobScheduler] event=external_cancelled jobId=%O runId=%O handler=%s backend=%s awaitedMs=%d"
+                                run.JobId
+                                run.RunId
+                                job.Handler
+                                handle.Backend
+                                (row.DurationMs |> Option.defaultValue 0L)
+                        )
+
+                        return ExternalResolution.Resolved "externally-cancelled"
+                    | _, Some row when row.Status = Succeeded -> return ExternalResolution.Resolved "succeeded"
+                    | _ -> return ExternalResolution.Resolved "dead-lettered"
+        }
+
+    // ─── external hand-off reconciliation ────────────────────────
+    //
+    // The other half of `JobResult.HandedOff`. A run sitting in
+    // `AwaitingExternal` is waiting on work this process is not doing,
+    // and something has to ask the backend how it went — that is this
+    // pass, run by each scheduler on its own cadence (the in-process tick,
+    // after due-job dispatch; the Quartz companion's internal job).
+    //
+    // **Terminal outcomes are mapped onto the EXISTING retry / dead-letter
+    // machinery, not a parallel one**, because "identical to an in-process
+    // failure" is the acceptance criterion and two code paths that must
+    // stay identical do not:
+    //
+    //   Succeeded        → run row `Succeeded`,   `JobCompleted`
+    //   Failed retriable → per `RetryPolicy`: continue the SAME retry
+    //                      sequence at attempt+1 (`Retry`), or
+    //                      dead-letter when the budget is spent
+    //   Failed terminal  → `DeadLettered` immediately, exactly as
+    //                      `JobResult.PermanentFailure` does — retries are
+    //                      skipped, not exhausted
+    //   Cancelled        → run row `ExternallyCancelled`; no notification,
+    //                      no `ConsecutiveFailures` bump (a cancel is not
+    //                      a failure)
+    //   Pending/Running  → left awaiting, no store write at all
+    //
+    // **Two invariants this pass must not break, both easy to break by
+    // accident:**
+    //
+    // 1. *Do not double-count attempts.* The retriable path continues the
+    //    original retry sequence at `run.Attempt + 1` (`Retry`). It does
+    //    not start a fresh loop — that would cost `MaxAttempts²`
+    //    submissions and a job that never dead-letters.
+    // 2. *Do not re-advance `NextRunAt`.* The hand-off dispatch already
+    //    advanced it when its loop exited. Recomputing it here would push
+    //    a cron job's next fire forward a second time for the same firing,
+    //    silently skipping an interval — so reconciliation writes run
+    //    status, error and counters, and leaves the schedule alone.
+    //
+    // Each run is reconciled under the job's own dispatch lease, which
+    // buys two things: a reconciliation can never interleave with a
+    // dispatch's read-modify-write, and a deployment that composed a
+    // store-backed `IDistributedLock` gets multi-instance double-poll
+    // protection for free (the lock seam paying off again — two silos
+    // reconciling the same handle would otherwise both write a terminal
+    // row and both emit a completion).
+    let pass (deps: ReconciliationDeps) (dispatcher: IExternalComputeDispatcher) (perScopeCap: int) (now: DateTime) = async {
+        let mutable currentScope = "<none>"
+
+        try
+            let! scopes = deps.Store.ListScopesWithJobs()
+
+            for scope in scopes do
+                currentScope <- scope
+                let! awaiting = deps.Store.AwaitingExternalRuns(scope, perScopeCap)
+
+                for run in awaiting do
+                    try
+                        let! lease = DistributedLock.acquireBlocking deps.Lock (jobLockId run.JobId) deps.Leases.Resolve
+
+                        try
+                            // Re-verify under the lease. Between the
+                            // batch query and this acquisition another
+                            // instance (or a `Cancel`) may already have
+                            // resolved the run; taking the query's word
+                            // for it is how the same handle gets two
+                            // terminal rows and two completion events.
+                            let! recent = deps.Store.GetRecentRuns(scope, run.JobId, awaitingGuardRunLookback)
+
+                            let stillAwaiting =
+                                recent
+                                |> List.tryFind (fun r -> r.RunId = run.RunId && r.Status = AwaitingExternal)
+
+                            match stillAwaiting with
+                            | None -> ()
+                            | Some run ->
+
+                                let! definition = deps.Store.Get(scope, run.JobId)
+
+                                match definition with
+                                | None ->
+                                    // The job definition was deleted while its
+                                    // external work ran. The run must still
+                                    // leave `AwaitingExternal`, or it is polled
+                                    // on every tick forever.
+                                    deps.Logger.Warn
+                                        $"[JobScheduler] event=reconcile_orphan_run jobId=%O{run.JobId} runId=%O{run.RunId} scope=%s{scope} — job definition no longer exists; abandoning the awaiting run"
+
+                                    let abandoned =
+                                        JobLifecycle.transition
+                                            JobLifecycle.Reconciliation
+                                            None
+                                            run
+                                            now
+                                            (JobLifecycle.Abandoned JobLifecycle.DefinitionGone)
+
+                                    let! _ = JobLifecycle.apply deps.Effects JobLifecycle.ungated abandoned
+                                    ()
+                                | Some job ->
+
+                                    match run.ExternalHandle with
+                                    | None ->
+                                        // Structurally impossible via `HandedOff`
+                                        // (the case carries the handle), so this is
+                                        // hand-edited state or a store that lost the
+                                        // field on a round-trip. Fail it loudly
+                                        // rather than leave a run that can never be
+                                        // polled and never complete.
+                                        deps.Logger.Error(
+                                            $"[JobScheduler] event=reconcile_handle_missing jobId=%O{run.JobId} runId=%O{run.RunId} handler=%s{job.Handler} — an AwaitingExternal run carries no ExternalHandle; dead-lettering (it cannot be polled)",
+                                            None
+                                        )
+
+                                        let abandoned =
+                                            JobLifecycle.transition
+                                                JobLifecycle.Reconciliation
+                                                (Some job)
+                                                run
+                                                now
+                                                (JobLifecycle.Abandoned JobLifecycle.HandleMissing)
+
+                                        let! _ = JobLifecycle.apply deps.Effects JobLifecycle.ungated abandoned
+                                        ()
+                                    | Some handle ->
+
+                                        let! outcome = dispatcher.Poll handle
+
+                                        match outcome with
+                                        | ExternalOutcome.Pending
+                                        | ExternalOutcome.Running _ ->
+                                            // Still going. Deliberately NO store
+                                            // write: re-recording an unchanged row
+                                            // every tick is pure blob churn.
+                                            //
+                                            // The progress goes to
+                                            // `IJobProgressSink`, NOT to a
+                                            // `JobRun` field. A field would
+                                            // reintroduce exactly the per-tick blob
+                                            // rewrite this arm exists to avoid, and
+                                            // would make an additive change to a
+                                            // persisted record for a value that is
+                                            // interesting live and uninteresting
+                                            // afterwards. Fractional progress now
+                                            // goes to `IJobProgressSink` instead —
+                                            // the notification channel for the live
+                                            // bar, the event store only for the
+                                            // durable/terminal subset.
+                                            //
+                                            // Also deliberately BEFORE the shared
+                                            // terminal path: "still running" is a
+                                            // decision not to write at all, so it
+                                            // must not consume the handle's
+                                            // one-shot terminal claim.
+                                            match deps.ProgressSink, outcome with
+                                            | Some sink, ExternalOutcome.Running(Some fraction) ->
+                                                // An externally-run job gets a
+                                                // progress bar with no handler code
+                                                // at all — the backend reported a
+                                                // fraction, so the platform
+                                                // publishes it. `Durable = false`:
+                                                // a poll-driven checkpoint arrives
+                                                // once per tick forever and is not
+                                                // worth a blob each; the terminal
+                                                // outcome is already recorded by
+                                                // `applyOutcome`.
+                                                do!
+                                                    sink.Report(
+                                                        run.JobId,
+                                                        scope,
+                                                        ProgressCheckpoint.createAt
+                                                            (Some fraction)
+                                                            $"external work in progress on %s{handle.Backend}"
+                                                            (Some "external")
+                                                            now
+                                                    )
+                                            | _ ->
+                                                // No sink composed, or a backend
+                                                // that reports `Running None` —
+                                                // which says "running, cannot
+                                                // estimate" and must NOT be turned
+                                                // into a fabricated fraction.
+                                                ()
+
+                                            deps.Logger.Debug(
+                                                sprintf
+                                                    "[JobScheduler] event=reconcile_still_awaiting jobId=%O runId=%O handler=%s backend=%s outcome=%s awaitedMs=%d"
+                                                    run.JobId
+                                                    run.RunId
+                                                    job.Handler
+                                                    handle.Backend
+                                                    (ExternalOutcome.label outcome)
+                                                    (int64 (now - run.StartedAt).TotalMilliseconds)
+                                            )
+
+                                        | terminalOutcome ->
+                                            // The poll now goes
+                                            // through the SAME gated path the
+                                            // completion callback does, so
+                                            // whichever arrives first resolves the
+                                            // run and the other is a no-op.
+                                            let! _ = applyOutcome deps job run handle terminalOutcome now
+
+                                            ()
+                        finally
+                            release deps lease
+                    with ex ->
+                        // One misbehaving handle (a companion that
+                        // throws from `Poll`, a storage blip) must not
+                        // abandon the rest of the batch — nor the rest
+                        // of the tick.
+                        deps.Logger.Error(
+                            $"[JobScheduler] event=reconcile_run_error jobId=%O{run.JobId} runId=%O{run.RunId} scope=%s{scope}",
+                            Some ex
+                        )
+        with ex ->
+            deps.Logger.Error($"[JobScheduler] event=reconcile_error tickAt={now:o} lastScope={currentScope}", Some ex)
+    }
+
+    // ─── IExternalCompletionSink ─────────────────────────────────
+    //
+    // The push counterpart to `pass`. Same lease,
+    // same re-verify-under-the-lease, same shared terminal-drive path —
+    // the ONLY differences are that the outcome was handed to us instead
+    // of polled, and that the run is located by `RunId` (from the handle
+    // store) rather than swept out of the awaiting index.
+    //
+    // **Why the lease is taken here too.** Without it a callback landing
+    // mid-tick interleaves with the reconciliation's read-modify-write
+    // on the same job, and `MarkTerminal` alone does not prevent that:
+    // the gate makes exactly one of them *proceed*, but the loser may
+    // already be inside a `RecordRun`. The lease is what makes the
+    // winner's writes atomic against a concurrent dispatch, exactly as
+    // it does for the poll.
+    let internal resolve
+        (deps: ReconciliationDeps)
+        (handle: ExternalHandle)
+        (jobRunId: Guid)
+        (outcome: ExternalOutcome)
+        =
+        async {
+            let now = DateTime.UtcNow
+
+            // Locate the awaiting run BEFORE taking a lease, because the
+            // lease is per-`JobId` and the callback carries none — it
+            // carries a handle. Scoped by `handle.ScopeId`, which came
+            // from the handle store's own partition and never from the
+            // request (GP 4), so this query cannot be steered across
+            // tenants by a caller.
+            //
+            // This unleased read is a *locator*, not a decision. Every
+            // decision is re-taken under the lease below, exactly as the
+            // reconciliation pass re-verifies after its own batch query.
+            let! located = deps.Store.AwaitingExternalRuns(handle.ScopeId, ReconciliationPolicy.defaults.PerScopeCap)
+
+            match located |> List.tryFind (fun r -> r.RunId = jobRunId) with
+            | None ->
+                deps.Logger.Info(
+                    sprintf
+                        "[JobScheduler] event=callback_no_awaiting_run handle=%O runId=%O scope=%s — no AwaitingExternal run matches; already resolved, or never awaiting"
+                        handle.HandleId
+                        jobRunId
+                        handle.ScopeId
+                )
+
+                return ExternalResolution.NoAwaitingRun
+            | Some located ->
+                // The SAME lock id the dispatch and the reconciliation
+                // pass use. A different id would leave the callback
+                // interleaving with a dispatch's read-modify-write, which
+                // is the failure the lease exists to prevent —
+                // `MarkTerminal` decides who proceeds, the lease is what
+                // makes the winner's writes atomic.
+                let! lease = DistributedLock.acquireBlocking deps.Lock (jobLockId located.JobId) deps.Leases.Resolve
+
+                try
+                    // Re-verify under the lease. Between the locator read
+                    // and this acquisition the reconciliation pass (or a
+                    // `Cancel`) may already have resolved the run.
+                    let! recent = deps.Store.GetRecentRuns(handle.ScopeId, located.JobId, awaitingGuardRunLookback)
+
+                    match
+                        recent
+                        |> List.tryFind (fun r -> r.RunId = jobRunId && r.Status = AwaitingExternal)
+                    with
+                    | None ->
+                        deps.Logger.Info(
+                            sprintf
+                                "[JobScheduler] event=callback_no_awaiting_run handle=%O runId=%O scope=%s — the run left AwaitingExternal before the lease was acquired"
+                                handle.HandleId
+                                jobRunId
+                                handle.ScopeId
+                        )
+
+                        return ExternalResolution.NoAwaitingRun
+                    | Some run ->
+                        let! definition = deps.Store.Get(handle.ScopeId, run.JobId)
+
+                        match definition with
+                        | None ->
+                            // The job definition was deleted while its
+                            // external work ran. The poll path
+                            // dead-letters this case; here we decline
+                            // rather than duplicate that policy, so
+                            // orphan handling keeps a single owner and
+                            // the next tick applies it.
+                            deps.Logger.Warn
+                                $"[JobScheduler] event=callback_orphan_run handle=%O{handle.HandleId} jobId=%O{run.JobId} runId=%O{run.RunId} scope=%s{handle.ScopeId} — job definition no longer exists; leaving the run for the reconciliation pass to abandon"
+
+                            return ExternalResolution.NoAwaitingRun
+                        | Some job -> return! applyOutcome deps job run handle outcome now
+                finally
+                    release deps lease
+        }
+
+
 // ─── InProcessJobScheduler ───────────────────────────────────────
 //
 // Single-process default `IJobScheduler` + `BackgroundService`. Ticks
@@ -188,7 +724,7 @@ type private LoopState = {
 // `JobResult.HandedOff handle` instead of a result. The scheduler then
 // records the run as `AwaitingExternal` with the handle persisted,
 // releases the dispatch lease immediately, and reconciles the handle on
-// subsequent ticks (`reconcileAwaitingExternal`, run after due-job
+// subsequent ticks (`ExternalReconciliation.pass`, run after due-job
 // dispatch) until the backend reports a terminal outcome.
 //
 // The slot economics are the point. Before this, a handler wanting a GPU
@@ -307,10 +843,6 @@ type InProcessJobScheduler internal (deps: SchedulerDeps, options: SchedulerOpti
     /// same table.
     let jobLock =
         options.DistributedLock |> Option.defaultValue InProcessDistributedLock.shared
-
-    /// Lock id for a job's dispatch critical section. Namespaced so it
-    /// cannot collide with another subsystem's ids in a shared store.
-    let jobLockId (jobId: JobId) = sprintf "toolup:job-dispatch:%O" jobId
 
     /// The lease every hold on a job's dispatch lock is taken for. The
     /// dispatch hold is deliberately generous: it spans the WHOLE retry loop,
@@ -865,377 +1397,35 @@ type InProcessJobScheduler internal (deps: SchedulerDeps, options: SchedulerOpti
     let scheduleValidated (tagsFor: JobId -> Result<Map<string, string>, string>) (registration: JobRegistration) =
         SchedulerPolicy.scheduleClaimed jobLock store handlers.ContainsKey announce tagsFor registration
 
-    // ─── the exactly-once terminal claim ─────────────────────────
-    //
-    // Ask the handle store whether THIS caller may resolve `handle`.
-    //
-    // `true` means proceed. Two distinct cases produce it, and keeping
-    // them both is what stops this gate becoming a way to strand a run:
-    //
-    //   * No handle store composed: a deployment with no completion
-    //     callback, or whose blob backend cannot do conditional writes.
-    //     The gate is absent and resolution is ungated (GP 11).
-    //   * The handle is not registered. A hand-off recorded before the
-    //     store existed, or one registered in an
-    //     `InMemoryExternalHandleStore` the process has since restarted.
-    //     `MarkTerminal` answers `false` for an unknown handle — it has
-    //     nothing to claim — and treating that as "somebody else won"
-    //     would leave the run `AwaitingExternal` forever, polled every
-    //     tick, never resolved. That is the precise failure this store
-    //     exists to prevent, reached from the other side, so an unknown
-    //     handle falls back to the ungated path rather than blocking.
-    //
-    // The read-back is not racy in practice: registration completes
-    // strictly before the awaiting row can be reconciled (both happen
-    // inside the same `HandedOff` arm, row first), so a handle being
-    // reconciled is never mid-registration.
-    let claimTerminal (handle: ExternalHandle) = async {
-        match externalHandleStore with
-        | None -> return true
-        | Some handleStore ->
-            let! claimed = handleStore.MarkTerminal handle.HandleId
-
-            if claimed then
-                return true
-            else
-                let! known = handleStore.Resolve handle.HandleId
-
-                match known with
-                | Some _ -> return false
-                | None ->
-                    logger.Warn
-                        $"[JobScheduler] event=external_handle_unregistered handle=%O{handle.HandleId} backend=%s{handle.Backend} — no handle-store record, so the exactly-once gate cannot apply; resolving ungated (a completion callback for this handle would be refused)"
-
-                    return true
-    }
-
-    // ─── The one terminal-drive path ─────────────────────────────
-    //
-    // The completion callback and the poll loop share this one path, and it
-    // ends the run through `JobLifecycle.transition`, the function that ends
-    // an in-process attempt too: "identical to an in-process failure" and
-    // "identical whether it arrived by push or by poll" hold because there
-    // is one function, not because two paths were written alike.
-    //
-    // **The `MarkTerminal` claim is what makes callback-vs-poll
-    // exactly-once.** Both callers reach the claim through here, so there
-    // is one gate rather than two that must agree, and every event and
-    // definition write below it happens only for the caller that won. The
-    // terminal ROW is the one write that precedes it: it is
-    // idempotent, and written after the claim a failure between the two
-    // stranded the run for good. `outcome` must be terminal — the
-    // non-terminal poll case is handled by the caller, because "still
-    // running" is a decision not to write at all rather than a way of
-    // resolving.
-    let applyExternalOutcome
-        (job: JobDefinition)
-        (run: JobRun)
-        (handle: ExternalHandle)
-        (outcome: ExternalOutcome)
-        (now: DateTime)
-        : Async<ExternalResolution> =
-        async {
-            match JobLifecycle.RunOutcome.ofExternal outcome with
-            | None ->
-                // Defensive: the wire contract refuses non-terminal statuses
-                // and the poll loop branches before calling.
-                return ExternalResolution.NoAwaitingRun
-            | Some _ when run.ScopeId <> handle.ScopeId ->
-                // GP 4. The handle's scope comes from the handle store's own
-                // partition, the run's from the job store: two independent
-                // sources, so a disagreement means one of them points where it
-                // should not, and nothing is written until they agree.
-                logger.Error(
-                    $"[JobScheduler] event=external_scope_mismatch handle=%O{handle.HandleId} handleScope=%s{handle.ScopeId} runScope=%s{run.ScopeId} runId=%O{run.RunId} — refusing to resolve across scopes",
-                    None
-                )
-
-                return ExternalResolution.ScopeMismatch(handle.ScopeId, run.ScopeId)
-            | Some runOutcome ->
-                let transition =
-                    JobLifecycle.transition (JobLifecycle.External(handle, outcome)) (Some job) run now runOutcome
-
-                // The terminal ROW is written before the claim: the write is
-                // idempotent (same `RunId` + `StartedAt`, same blob), and
-                // `MarkTerminal` is one-shot, so a failure between a claim and
-                // its row would leave the run awaiting with its handle already
-                // terminal, every later poll losing the claim, forever. Row
-                // first, a failure leaves the handle claimable and the next
-                // poll completes both; the claim still decides who announces
-                // the outcome and folds the definition.
-                let! claimed = JobLifecycle.apply effects (claimTerminal handle) transition
-
-                if not claimed then
-                    logger.Info(
-                        sprintf
-                            "[JobScheduler] event=external_already_resolved jobId=%O runId=%O handle=%O backend=%s outcome=%s — another caller (callback or poll) claimed this handle first; no-op"
-                            run.JobId
-                            run.RunId
-                            handle.HandleId
-                            handle.Backend
-                            (ExternalOutcome.label outcome)
-                    )
-
-                    return ExternalResolution.AlreadyResolved
-                else
-                    match transition.Continue, transition.Row with
-                    | JobLifecycle.RetryAt next, _ ->
-                        logger.Info(
-                            sprintf
-                                "[JobScheduler] event=external_retry jobId=%O runId=%O handler=%s backend=%s attempt=%d nextAttempt=%d maxAttempts=%d"
-                                run.JobId
-                                run.RunId
-                                job.Handler
-                                handle.Backend
-                                run.Attempt
-                                next
-                                job.RetryPolicy.MaxAttempts
-                        )
-
-                        // Continue the SAME retry sequence at the next attempt.
-                        // From the poll path the dispatch blocks on this job's
-                        // lease until the caller's `finally` releases it, which
-                        // is queueing, not failure.
-                        let retrySource = ScheduledByEvent("_external-retry", run.RunId)
-                        startDispatch job retrySource (dispatchFrom next job retrySource now)
-                        return ExternalResolution.Resolved "failed"
-                    | _, Some row when row.Status = JobRunStatus.ExternallyCancelled ->
-                        logger.Info(
-                            sprintf
-                                "[JobScheduler] event=external_cancelled jobId=%O runId=%O handler=%s backend=%s awaitedMs=%d"
-                                run.JobId
-                                run.RunId
-                                job.Handler
-                                handle.Backend
-                                (row.DurationMs |> Option.defaultValue 0L)
-                        )
-
-                        return ExternalResolution.Resolved "externally-cancelled"
-                    | _, Some row when row.Status = Succeeded -> return ExternalResolution.Resolved "succeeded"
-                    | _ -> return ExternalResolution.Resolved "dead-lettered"
-        }
-
     // ─── external hand-off reconciliation ────────────────────────
     //
-    // The other half of `JobResult.HandedOff`. A run sitting in
-    // `AwaitingExternal` is waiting on work this process is not doing,
-    // and something has to ask the backend how it went — that is this
-    // pass, run once per tick after due-job dispatch.
-    //
-    // **Terminal outcomes are mapped onto the EXISTING retry / dead-letter
-    // machinery, not a parallel one**, because "identical to an in-process
-    // failure" is the acceptance criterion and two code paths that must
-    // stay identical do not:
-    //
-    //   Succeeded        → run row `Succeeded`,   `JobCompleted`
-    //   Failed retriable → per `RetryPolicy`: continue the SAME retry
-    //                      sequence at attempt+1 (`dispatchFrom`), or
-    //                      dead-letter when the budget is spent
-    //   Failed terminal  → `DeadLettered` immediately, exactly as
-    //                      `JobResult.PermanentFailure` does — retries are
-    //                      skipped, not exhausted
-    //   Cancelled        → run row `ExternallyCancelled`; no notification,
-    //                      no `ConsecutiveFailures` bump (a cancel is not
-    //                      a failure)
-    //   Pending/Running  → left awaiting, no store write at all
-    //
-    // **Two invariants this pass must not break, both easy to break by
-    // accident:**
-    //
-    // 1. *Do not double-count attempts.* The retriable path continues the
-    //    original retry sequence via `dispatchFrom (run.Attempt + 1)`. It
-    //    does not start a fresh loop — see `dispatchFrom`'s note for what
-    //    that would cost (`MaxAttempts²` submissions and a job that never
-    //    dead-letters).
-    // 2. *Do not re-advance `NextRunAt`.* The hand-off dispatch already
-    //    advanced it when its loop exited. Recomputing it here would push
-    //    a cron job's next fire forward a second time for the same firing,
-    //    silently skipping an interval — so reconciliation writes run
-    //    status, error and counters, and leaves the schedule alone.
-    //
-    // Each run is reconciled under the job's own dispatch lease, which
-    // buys two things: a reconciliation can never interleave with a
-    // dispatch's read-modify-write, and a deployment that composed a
-    // store-backed `IDistributedLock` gets multi-instance double-poll
-    // protection for free (the lock seam paying off again — two silos
-    // reconciling the same handle would otherwise both write a terminal
-    // row and both emit a completion).
-    let reconcileAwaitingExternal (now: DateTime) = async {
+    // The pass and the completion path are `ExternalReconciliation`'s, shared
+    // with every scheduler; this scheduler supplies its store, its lock, its
+    // run-ending effects, and its retry: a retriable external failure continues
+    // the SAME retry sequence through `dispatchFrom` at the next attempt.
+    let reconciliation: ReconciliationDeps = {
+        Store = store
+        Lock = jobLock
+        Leases = leases
+        Effects = effects
+        HandleStore = externalHandleStore
+        ProgressSink = progressSink
+        Logger = logger
+        Retry =
+            fun job run next now ->
+                // From the poll path the dispatch blocks on this job's lease
+                // until the pass releases it, which is queueing, not failure.
+                let retrySource = ScheduledByEvent("_external-retry", run.RunId)
+                startDispatch job retrySource (dispatchFrom next job retrySource now)
+    }
+
+    /// One reconciliation pass, at most `perScopeCap` runs per scope. With no
+    /// external dispatcher composed nothing can be awaiting, so this costs one
+    /// match and no I/O (GP 13).
+    let reconcileAwaitingExternal (perScopeCap: int) (now: DateTime) = async {
         match externalDispatcher with
-        | None ->
-            // No backend composed. Nothing can ever be awaiting, so this
-            // costs one match and no I/O (GP 13).
-            ()
-        | Some dispatcher ->
-            let mutable currentScope = "<none>"
-
-            try
-                let! scopes = store.ListScopesWithJobs()
-
-                for scope in scopes do
-                    currentScope <- scope
-                    let! awaiting = store.AwaitingExternalRuns(scope, awaitingExternalBatchSize)
-
-                    for run in awaiting do
-                        try
-                            let! lease = DistributedLock.acquireBlocking jobLock (jobLockId run.JobId) leases.Resolve
-
-                            try
-                                // Re-verify under the lease. Between the
-                                // batch query and this acquisition another
-                                // instance (or a `Cancel`) may already have
-                                // resolved the run; taking the query's word
-                                // for it is how the same handle gets two
-                                // terminal rows and two completion events.
-                                let! recent = store.GetRecentRuns(scope, run.JobId, awaitingGuardRunLookback)
-
-                                let stillAwaiting =
-                                    recent
-                                    |> List.tryFind (fun r -> r.RunId = run.RunId && r.Status = AwaitingExternal)
-
-                                match stillAwaiting with
-                                | None -> ()
-                                | Some run ->
-
-                                    let! definition = store.Get(scope, run.JobId)
-
-                                    match definition with
-                                    | None ->
-                                        // The job definition was deleted while its
-                                        // external work ran. The run must still
-                                        // leave `AwaitingExternal`, or it is polled
-                                        // on every tick forever.
-                                        logger.Warn
-                                            $"[JobScheduler] event=reconcile_orphan_run jobId=%O{run.JobId} runId=%O{run.RunId} scope=%s{scope} — job definition no longer exists; abandoning the awaiting run"
-
-                                        let abandoned =
-                                            JobLifecycle.transition
-                                                JobLifecycle.Reconciliation
-                                                None
-                                                run
-                                                now
-                                                (JobLifecycle.Abandoned JobLifecycle.DefinitionGone)
-
-                                        let! _ = JobLifecycle.apply effects JobLifecycle.ungated abandoned
-                                        ()
-                                    | Some job ->
-
-                                        match run.ExternalHandle with
-                                        | None ->
-                                            // Structurally impossible via `HandedOff`
-                                            // (the case carries the handle), so this is
-                                            // hand-edited state or a store that lost the
-                                            // field on a round-trip. Fail it loudly
-                                            // rather than leave a run that can never be
-                                            // polled and never complete.
-                                            logger.Error(
-                                                $"[JobScheduler] event=reconcile_handle_missing jobId=%O{run.JobId} runId=%O{run.RunId} handler=%s{job.Handler} — an AwaitingExternal run carries no ExternalHandle; dead-lettering (it cannot be polled)",
-                                                None
-                                            )
-
-                                            let abandoned =
-                                                JobLifecycle.transition
-                                                    JobLifecycle.Reconciliation
-                                                    (Some job)
-                                                    run
-                                                    now
-                                                    (JobLifecycle.Abandoned JobLifecycle.HandleMissing)
-
-                                            let! _ = JobLifecycle.apply effects JobLifecycle.ungated abandoned
-                                            ()
-                                        | Some handle ->
-
-                                            let! outcome = dispatcher.Poll handle
-
-                                            match outcome with
-                                            | ExternalOutcome.Pending
-                                            | ExternalOutcome.Running _ ->
-                                                // Still going. Deliberately NO store
-                                                // write: re-recording an unchanged row
-                                                // every tick is pure blob churn.
-                                                //
-                                                // The progress goes to
-                                                // `IJobProgressSink`, NOT to a
-                                                // `JobRun` field. A field would
-                                                // reintroduce exactly the per-tick blob
-                                                // rewrite this arm exists to avoid, and
-                                                // would make an additive change to a
-                                                // persisted record for a value that is
-                                                // interesting live and uninteresting
-                                                // afterwards. Fractional progress now
-                                                // goes to `IJobProgressSink` instead —
-                                                // the notification channel for the live
-                                                // bar, the event store only for the
-                                                // durable/terminal subset.
-                                                //
-                                                // Also deliberately BEFORE the shared
-                                                // terminal path: "still running" is a
-                                                // decision not to write at all, so it
-                                                // must not consume the handle's
-                                                // one-shot terminal claim.
-                                                match progressSink, outcome with
-                                                | Some sink, ExternalOutcome.Running(Some fraction) ->
-                                                    // An externally-run job gets a
-                                                    // progress bar with no handler code
-                                                    // at all — the backend reported a
-                                                    // fraction, so the platform
-                                                    // publishes it. `Durable = false`:
-                                                    // a poll-driven checkpoint arrives
-                                                    // once per tick forever and is not
-                                                    // worth a blob each; the terminal
-                                                    // outcome is already recorded by
-                                                    // `applyExternalOutcome`.
-                                                    do!
-                                                        sink.Report(
-                                                            run.JobId,
-                                                            scope,
-                                                            ProgressCheckpoint.createAt
-                                                                (Some fraction)
-                                                                $"external work in progress on %s{handle.Backend}"
-                                                                (Some "external")
-                                                                now
-                                                        )
-                                                | _ ->
-                                                    // No sink composed, or a backend
-                                                    // that reports `Running None` —
-                                                    // which says "running, cannot
-                                                    // estimate" and must NOT be turned
-                                                    // into a fabricated fraction.
-                                                    ()
-
-                                                logger.Debug(
-                                                    sprintf
-                                                        "[JobScheduler] event=reconcile_still_awaiting jobId=%O runId=%O handler=%s backend=%s outcome=%s awaitedMs=%d"
-                                                        run.JobId
-                                                        run.RunId
-                                                        job.Handler
-                                                        handle.Backend
-                                                        (ExternalOutcome.label outcome)
-                                                        (int64 (now - run.StartedAt).TotalMilliseconds)
-                                                )
-
-                                            | terminalOutcome ->
-                                                // The poll now goes
-                                                // through the SAME gated path the
-                                                // completion callback does, so
-                                                // whichever arrives first resolves the
-                                                // run and the other is a no-op.
-                                                let! _ = applyExternalOutcome job run handle terminalOutcome now
-
-                                                ()
-                            finally
-                                releaseJobLease lease
-                        with ex ->
-                            // One misbehaving handle (a companion that
-                            // throws from `Poll`, a storage blip) must not
-                            // abandon the rest of the batch — nor the rest
-                            // of the tick.
-                            logger.Error(
-                                $"[JobScheduler] event=reconcile_run_error jobId=%O{run.JobId} runId=%O{run.RunId} scope=%s{scope}",
-                                Some ex
-                            )
-            with ex ->
-                logger.Error($"[JobScheduler] event=reconcile_error tickAt={now:o} lastScope={currentScope}", Some ex)
+        | None -> ()
+        | Some dispatcher -> do! ExternalReconciliation.pass reconciliation dispatcher perScopeCap now
     }
 
     // ─── Tick loop ───────────────────────────────────────────────
@@ -1270,7 +1460,7 @@ type InProcessJobScheduler internal (deps: SchedulerDeps, options: SchedulerOpti
         //
         // It has its own error boundary, so a reconciliation failure
         // cannot take the tick's cron dispatch down with it.
-        do! reconcileAwaitingExternal now
+        do! reconcileAwaitingExternal ReconciliationPolicy.defaults.PerScopeCap now
     }
 
     // ─── drift handler (audit emit + optional back-fill) ───────────────
@@ -1667,7 +1857,12 @@ type InProcessJobScheduler internal (deps: SchedulerDeps, options: SchedulerOpti
     /// non-destructive, so calling this twice costs a second poll and
     /// changes nothing.
     member _.ReconcileAwaitingExternal() : Async<unit> =
-        reconcileAwaitingExternal DateTime.UtcNow
+        reconcileAwaitingExternal ReconciliationPolicy.defaults.PerScopeCap DateTime.UtcNow
+
+    /// `ReconcileAwaitingExternal()`, resolving at most `perScopeCap` runs in
+    /// each scope: the rest stay awaiting for the next pass.
+    member _.ReconcileAwaitingExternal(perScopeCap: int) : Async<unit> =
+        reconcileAwaitingExternal perScopeCap DateTime.UtcNow
 
     /// The progress sink this scheduler is using, or `None`
     /// when the deployment did not opt in.
@@ -1796,94 +1991,11 @@ type InProcessJobScheduler internal (deps: SchedulerDeps, options: SchedulerOpti
 
     // ─── IExternalCompletionSink ─────────────────────────────────
     //
-    // The push counterpart to `reconcileAwaitingExternal`. Same lease,
-    // same re-verify-under-the-lease, same shared terminal-drive path —
-    // the ONLY differences are that the outcome was handed to us instead
-    // of polled, and that the run is located by `RunId` (from the handle
-    // store) rather than swept out of the awaiting index.
-    //
-    // **Why the lease is taken here too.** Without it a callback landing
-    // mid-tick interleaves with the reconciliation's read-modify-write
-    // on the same job, and `MarkTerminal` alone does not prevent that:
-    // the gate makes exactly one of them *proceed*, but the loser may
-    // already be inside a `RecordRun`. The lease is what makes the
-    // winner's writes atomic against a concurrent dispatch, exactly as
-    // it does for the poll.
+    // The push counterpart to the reconciliation pass, the same lease and the
+    // same terminal-drive path (`ExternalReconciliation.resolve`).
     interface IExternalCompletionSink with
-        member _.ResolveExternal(handle: ExternalHandle, jobRunId: Guid, outcome: ExternalOutcome) = async {
-            let now = DateTime.UtcNow
-
-            // Locate the awaiting run BEFORE taking a lease, because the
-            // lease is per-`JobId` and the callback carries none — it
-            // carries a handle. Scoped by `handle.ScopeId`, which came
-            // from the handle store's own partition and never from the
-            // request (GP 4), so this query cannot be steered across
-            // tenants by a caller.
-            //
-            // This unleased read is a *locator*, not a decision. Every
-            // decision is re-taken under the lease below, exactly as the
-            // reconciliation pass re-verifies after its own batch query.
-            let! located = store.AwaitingExternalRuns(handle.ScopeId, awaitingExternalBatchSize)
-
-            match located |> List.tryFind (fun r -> r.RunId = jobRunId) with
-            | None ->
-                logger.Info(
-                    sprintf
-                        "[JobScheduler] event=callback_no_awaiting_run handle=%O runId=%O scope=%s — no AwaitingExternal run matches; already resolved, or never awaiting"
-                        handle.HandleId
-                        jobRunId
-                        handle.ScopeId
-                )
-
-                return ExternalResolution.NoAwaitingRun
-            | Some located ->
-                // The SAME lock id the dispatch and the reconciliation
-                // pass use. A different id would leave the callback
-                // interleaving with a dispatch's read-modify-write, which
-                // is the failure the lease exists to prevent —
-                // `MarkTerminal` decides who proceeds, the lease is what
-                // makes the winner's writes atomic.
-                let! lease = DistributedLock.acquireBlocking jobLock (jobLockId located.JobId) leases.Resolve
-
-                try
-                    // Re-verify under the lease. Between the locator read
-                    // and this acquisition the reconciliation pass (or a
-                    // `Cancel`) may already have resolved the run.
-                    let! recent = store.GetRecentRuns(handle.ScopeId, located.JobId, awaitingGuardRunLookback)
-
-                    match
-                        recent
-                        |> List.tryFind (fun r -> r.RunId = jobRunId && r.Status = AwaitingExternal)
-                    with
-                    | None ->
-                        logger.Info(
-                            sprintf
-                                "[JobScheduler] event=callback_no_awaiting_run handle=%O runId=%O scope=%s — the run left AwaitingExternal before the lease was acquired"
-                                handle.HandleId
-                                jobRunId
-                                handle.ScopeId
-                        )
-
-                        return ExternalResolution.NoAwaitingRun
-                    | Some run ->
-                        let! definition = store.Get(handle.ScopeId, run.JobId)
-
-                        match definition with
-                        | None ->
-                            // The job definition was deleted while its
-                            // external work ran. The poll path
-                            // dead-letters this case; here we decline
-                            // rather than duplicate that policy, so
-                            // orphan handling keeps a single owner and
-                            // the next tick applies it.
-                            logger.Warn
-                                $"[JobScheduler] event=callback_orphan_run handle=%O{handle.HandleId} jobId=%O{run.JobId} runId=%O{run.RunId} scope=%s{handle.ScopeId} — job definition no longer exists; leaving the run for the reconciliation pass to abandon"
-
-                            return ExternalResolution.NoAwaitingRun
-                        | Some job -> return! applyExternalOutcome job run handle outcome now
-                finally
-                    releaseJobLease lease
-        }
+        member _.ResolveExternal(handle: ExternalHandle, jobRunId: Guid, outcome: ExternalOutcome) =
+            ExternalReconciliation.resolve reconciliation handle jobRunId outcome
 
 // ─── The factory ─────────────────────────────────────────────────
 

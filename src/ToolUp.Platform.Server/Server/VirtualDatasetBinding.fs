@@ -361,61 +361,6 @@ type VirtualDatasetReader
             | Some msg -> Error msg
             | None -> Ok()
 
-    let opHolds (op: DatasetFilterOp) (sign: int) =
-        match op with
-        | DatasetFilterOp.Eq -> sign = 0
-        | DatasetFilterOp.Ne -> sign <> 0
-        | DatasetFilterOp.Lt -> sign < 0
-        | DatasetFilterOp.Lte -> sign <= 0
-        | DatasetFilterOp.Gt -> sign > 0
-        | DatasetFilterOp.Gte -> sign >= 0
-
-    /// Validate + apply the query's filters against the declared schema,
-    /// preserving row order. Same semantics as the materialised store's
-    /// `applyFilters` so a filtered read matches a materialised read.
-    let applyFilters (filters: DatasetFilter list) (rows: DatasetRow list) : Result<DatasetRow list, string> =
-        let resolved =
-            filters
-            |> List.map (fun f ->
-                match DatasetSchema.indexOf f.Column declaredSchema with
-                | None -> Error(sprintf "filter column '%s' is not in the schema" f.Column)
-                | Some idx ->
-                    let col = List.item idx declaredSchema.Columns
-
-                    match f.Value with
-                    | DatasetValue.Null -> Ok(idx, f.Op, f.Value)
-                    | _ when DatasetValue.dtypeOf f.Value = Some col.DType -> Ok(idx, f.Op, f.Value)
-                    | _ -> Error(sprintf "filter literal for column '%s' does not match its dtype" f.Column))
-
-        match
-            resolved
-            |> List.tryPick (function
-                | Error e -> Some e
-                | Ok _ -> None)
-        with
-        | Some reason -> Error reason
-        | None ->
-            let preds =
-                resolved
-                |> List.choose (function
-                    | Ok v -> Some v
-                    | Error _ -> None)
-
-            let rowPasses (row: DatasetRow) =
-                preds
-                |> List.forall (fun (idx, op, literal) ->
-                    let cell = List.item idx row.Cells
-
-                    match op, literal with
-                    | DatasetFilterOp.Eq, DatasetValue.Null -> cell = DatasetValue.Null
-                    | DatasetFilterOp.Ne, DatasetValue.Null -> cell <> DatasetValue.Null
-                    | _ ->
-                        match DatasetValue.compare cell literal with
-                        | Some sign -> opHolds op sign
-                        | None -> false)
-
-            Ok(rows |> List.filter rowPasses)
-
     /// Decode the source's bytes and check conformance. Returns the decoded
     /// rows (unfiltered, unpaged).
     let decoded (bytes: byte[]) : Result<DatasetRow list, DatasetError> =
@@ -543,29 +488,24 @@ type VirtualDatasetReader
             else
                 match! read () with
                 | Error e -> return Error e
+                | Ok rows -> return DatasetRows.page declaredSchema MaxPageLimit query rows
+        }
+
+    let readColumns
+        (query: DatasetColumnQuery)
+        (read: unit -> Async<Result<DatasetRow list, DatasetError>>)
+        : Async<Result<DatasetColumns, DatasetError>> =
+        async {
+            match DatasetColumnRead.resolve declaredSchema query with
+            | Error e -> return Error e
+            | Ok indices ->
+                match! read () with
+                | Error e -> return Error e
                 | Ok rows ->
-                    match applyFilters query.Filters rows with
-                    | Error reason -> return Error(DatasetError.SchemaMismatch reason)
-                    | Ok filtered ->
-                        let total = int64 (List.length filtered)
-                        let count = List.length filtered
-
-                        let skipN =
-                            if query.Offset >= int64 count then
-                                count
-                            else
-                                int query.Offset
-
-                        let pageRows =
-                            filtered |> List.skip skipN |> List.truncate (min query.Limit MaxPageLimit)
-
-                        return
-                            Ok {
-                                Schema = declaredSchema
-                                Rows = pageRows
-                                Offset = query.Offset
-                                TotalRows = total
-                            }
+                    match DatasetColumnRead.window (int64 (List.length rows)) indices.Length query with
+                    | Error e -> return Error e
+                    | Ok(offset, count) ->
+                        return Ok(DatasetColumnRead.project declaredSchema indices offset count None rows)
         }
 
     let materialise
@@ -685,6 +625,21 @@ type VirtualDatasetReader
         (scopeId: string, binding: BoundVirtualBinding, query: DatasetPageQuery)
         : Async<Result<DatasetPage, DatasetError>> =
         readPage query (fun () -> readBound audit scopeId binding)
+
+    /// Read the named columns of the virtual version as typed arrays, read
+    /// through from the source and projected: the column-shaped twin of
+    /// `ReadPage`, refusing as `IDatasetStore.ReadColumns` does. The answer
+    /// carries no content hash, because the version has no stored content.
+    member _.ReadColumns
+        (scopeId: string, binding: VirtualBinding, query: DatasetColumnQuery)
+        : Async<Result<DatasetColumns, DatasetError>> =
+        readColumns query (fun () -> readText audit scopeId binding)
+
+    /// `ReadColumns` for a bound binding.
+    member _.ReadColumns
+        (scopeId: string, binding: BoundVirtualBinding, query: DatasetColumnQuery)
+        : Async<Result<DatasetColumns, DatasetError>> =
+        readColumns query (fun () -> readBound audit scopeId binding)
 
     /// Ephemeral materialisation for compute handoff -- the **declared,
     /// observable exception to zero-copy**. Reads the virtual version

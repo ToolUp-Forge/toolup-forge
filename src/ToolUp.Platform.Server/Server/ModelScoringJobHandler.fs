@@ -48,13 +48,15 @@ module ModelScoringJobHandler =
     let HandlerName = "_platform.modelscore.run"
 
     /// A scoring failure as the scheduler acts on it: a missing provider, an
-    /// unapproved artifact and an input-schema mismatch are terminal; an
-    /// unavailable input, a storage fault and a provider fault may clear.
+    /// unapproved artifact, an input-schema mismatch and a provider's refusal
+    /// are terminal; an unavailable input, a storage fault and a provider
+    /// fault may clear.
     let failureOf (error: ScoreError) : RunFailure =
         match error with
         | ScoreError.ProviderNotFound _
         | ScoreError.NotApproved _
-        | ScoreError.InputSchemaMismatch _ -> RunFailure.Terminal(ScoreError.describe error)
+        | ScoreError.InputSchemaMismatch _
+        | ScoreError.ProviderRefused _ -> RunFailure.Terminal(ScoreError.describe error)
         | ScoreError.InputUnavailable _
         | ScoreError.StorageFailure _
         | ScoreError.ProviderFailed _ -> RunFailure.Retryable(ScoreError.describe error)

@@ -96,7 +96,7 @@ ToolUp.Facts.Client 53/123
 ToolUp.Facts.Core 769/1399
 ToolUp.Facts.Presentation 168/269
 ToolUp.Facts.Presentation.Server 204/369
-ToolUp.Facts.Server 2059/3550
+ToolUp.Facts.Server 2083/3628
 ToolUp.Facts.Shared 315/375
 ToolUp.FeatureFlagProviders.OpenFeature 5/9
 ToolUp.Forms.Client 4/19
@@ -113,7 +113,7 @@ ToolUp.Hosts.DeliveredEgress 26/38
 ToolUp.Hosts.EdgeCache 35/76
 ToolUp.Hosts.GoogleCloudFunctions 2/4
 ToolUp.IngestionQueues.Redis 27/39
-ToolUp.JobSchedulers.Quartz 27/36
+ToolUp.JobSchedulers.Quartz 33/42
 ToolUp.KnowledgeBase.Client 58/396
 ToolUp.KnowledgeBase.Core 198/472
 ToolUp.KnowledgeBase.Server 326/570
@@ -139,12 +139,12 @@ ToolUp.OpenXml.Spreadsheet 45/141
 ToolUp.OpenXml.SvgRasterizer.Skia 3/3
 ToolUp.Platform.Build 596/1076
 ToolUp.Platform.Client 2217/5555
-ToolUp.Platform.Core 8371/17347
+ToolUp.Platform.Core 8387/17367
 ToolUp.Platform.Server 3144/5625
 ToolUp.Platform.Server.Audit 384/705
 ToolUp.Platform.Server.Config 400/668
-ToolUp.Platform.Server.Infra 2354/4092
-ToolUp.Platform.Server.Jobs 973/1804
+ToolUp.Platform.Server.Infra 2389/4190
+ToolUp.Platform.Server.Jobs 987/1823
 ToolUp.Platform.Server.Remoting 360/1027
 ToolUp.Platform.Server.Scope 461/831
 ToolUp.Platform.Testing 185/377

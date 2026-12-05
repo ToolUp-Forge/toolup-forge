@@ -334,6 +334,7 @@ ToolUp.Facts.CertificateAdmissionModule.OperationAttribute : System.String (lite
 ToolUp.Facts.CertificateAdmissionModule.ResultAttribute : System.String (literal)
 ToolUp.Facts.CertificateAdmissionModule.RoundingAttribute : System.String (literal)
 ToolUp.Facts.CertificateAdmissionModule.SectionAttribute : System.String (literal)
+ToolUp.Facts.CertificateAdmissionModule.SupportAttribute : System.String (literal)
 ToolUp.Facts.CertificateAdmissionModule.WordingVersionAttribute : System.String (literal)
 ToolUp.Facts.CertificateAdmissionModule.attribute(System.String, ToolUp.Facts.CertificateAdmission) : Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Collections.FSharpList`1[System.String]]
 ToolUp.Facts.CertificateAdmissionModule.ofCalculation(System.String, System.String, Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String]]]) : ToolUp.Facts.CertificateAdmission
@@ -534,6 +535,7 @@ ToolUp.Facts.ComputeFitModelProviderModule.ArtifactDataType : System.String (lit
 ToolUp.Facts.ComputeFitModelProviderModule.ArtifactFormat : System.String (literal)
 ToolUp.Facts.ComputeFitModelProviderModule.DeclaredGates : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
 ToolUp.Facts.ComputeFitModelProviderModule.DeclaredMetrics : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
+ToolUp.Facts.ComputeFitModelProviderModule.EarlierArtifactFormat : System.String (literal)
 ToolUp.Facts.ComputeFitModelProviderModule.Kind : System.String (literal)
 ToolUp.Facts.ComputeFitModelProviderModule.NoSeed : System.Int64 (literal)
 ToolUp.Facts.ComputeFitModelProviderModule.PredictedColumn : System.String (literal)
@@ -544,11 +546,13 @@ ToolUp.Facts.ComputeFitModelProviderModule.fitWith(ToolUp.Platform.Infra.IDatase
 ToolUp.Facts.ComputeFitModelProviderModule.predictWith(ToolUp.Platform.Infra.IDataObjectStore, ToolUp.Platform.Infra.ScoreContext, ToolUp.Platform.DatasetSchema, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.DatasetRow]) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Platform.Infra.ScorePrediction, ToolUp.Facts.ComputeFitRefusal]]
 ToolUp.Facts.ComputeFitModelProviderModule.request(ToolUp.Platform.Infra.DatasetVersionRef, Microsoft.FSharp.Collections.FSharpList`1[Fuaran.Compute.Transform], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Infra.GateSpec], ToolUp.Platform.SubmitterClass) : Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Platform.Infra.FitRequest, ToolUp.Facts.ComputeFitRefusal]
 ToolUp.Facts.ComputeFitModelProviderModule.spec(Microsoft.FSharp.Collections.FSharpList`1[Fuaran.Compute.Transform]) : Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Platform.Infra.ModelSpecRef, ToolUp.Facts.ComputeFitRefusal]
+ToolUp.Facts.ComputeFitModelProviderModule.support(ToolUp.Platform.Infra.IDataObjectStore, System.String, ToolUp.Platform.Infra.ArtifactRef) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.FitSupport, ToolUp.Facts.ComputeFitRefusal]]
 ToolUp.Facts.ComputeFitRefusal (class)
 ToolUp.Facts.ComputeFitRefusal.IsArtifactUnavailable : System.Boolean { get }
 ToolUp.Facts.ComputeFitRefusal.IsColumnUnsupported : System.Boolean { get }
 ToolUp.Facts.ComputeFitRefusal.IsDatasetUnavailable : System.Boolean { get }
 ToolUp.Facts.ComputeFitRefusal.IsEvaluationFailed : System.Boolean { get }
+ToolUp.Facts.ComputeFitRefusal.IsNoTrainingValues : System.Boolean { get }
 ToolUp.Facts.ComputeFitRefusal.IsNotAFit : System.Boolean { get }
 ToolUp.Facts.ComputeFitRefusal.IsNotConverged : System.Boolean { get }
 ToolUp.Facts.ComputeFitRefusal.IsNotExact : System.Boolean { get }
@@ -568,6 +572,8 @@ ToolUp.Facts.ComputeFitRefusal+DatasetUnavailable (class)
 ToolUp.Facts.ComputeFitRefusal+DatasetUnavailable.reason : System.String { get }
 ToolUp.Facts.ComputeFitRefusal+EvaluationFailed (class)
 ToolUp.Facts.ComputeFitRefusal+EvaluationFailed.reason : System.String { get }
+ToolUp.Facts.ComputeFitRefusal+NoTrainingValues (class)
+ToolUp.Facts.ComputeFitRefusal+NoTrainingValues.input : System.String { get }
 ToolUp.Facts.ComputeFitRefusal+NotAFit (class)
 ToolUp.Facts.ComputeFitRefusal+NotAFit.reason : System.String { get }
 ToolUp.Facts.ComputeFitRefusal+NotExact (class)
@@ -586,6 +592,7 @@ ToolUp.Facts.ComputeFitRefusal+Tags.ArtifactUnavailable : System.Int32 (literal)
 ToolUp.Facts.ComputeFitRefusal+Tags.ColumnUnsupported : System.Int32 (literal)
 ToolUp.Facts.ComputeFitRefusal+Tags.DatasetUnavailable : System.Int32 (literal)
 ToolUp.Facts.ComputeFitRefusal+Tags.EvaluationFailed : System.Int32 (literal)
+ToolUp.Facts.ComputeFitRefusal+Tags.NoTrainingValues : System.Int32 (literal)
 ToolUp.Facts.ComputeFitRefusal+Tags.NotAFit : System.Int32 (literal)
 ToolUp.Facts.ComputeFitRefusal+Tags.NotConverged : System.Int32 (literal)
 ToolUp.Facts.ComputeFitRefusal+Tags.NotExact : System.Int32 (literal)
@@ -598,6 +605,7 @@ ToolUp.Facts.ComputeFitRefusal+ValueOutOfRange (class)
 ToolUp.Facts.ComputeFitRefusal+ValueOutOfRange.column : System.String { get }
 ToolUp.Facts.ComputeFitRefusalModule (class)
 ToolUp.Facts.ComputeFitRefusalModule.describe(ToolUp.Facts.ComputeFitRefusal) : System.String
+ToolUp.Facts.ComputeFitRefusalModule.isRetriable(ToolUp.Facts.ComputeFitRefusal) : System.Boolean
 ToolUp.Facts.ComputeFitRefused (class)
 ToolUp.Facts.ComputeFitRefused..ctor()
 ToolUp.Facts.ComputeFitRefused..ctor(ToolUp.Facts.ComputeFitRefusal)
@@ -1813,6 +1821,65 @@ ToolUp.Facts.FactsOperatorTasks.AttributeDelegateRows : System.String (literal)
 ToolUp.Facts.FactsOperatorTasks.ReissueJobs : System.String (literal)
 ToolUp.Facts.FactsOperatorTasks.attributeDelegateRowsTask : ToolUp.Platform.Compose.StartupModes+OperatorTask { get }
 ToolUp.Facts.FactsOperatorTasks.reissueJobsTask : ToolUp.Platform.Compose.StartupModes+OperatorTask { get }
+ToolUp.Facts.FitInputRange (class)
+ToolUp.Facts.FitInputRange.IsLevels : System.Boolean { get }
+ToolUp.Facts.FitInputRange.IsNumeric : System.Boolean { get }
+ToolUp.Facts.FitInputRange.IsUnbounded : System.Boolean { get }
+ToolUp.Facts.FitInputRange.Tag : System.Int32 { get }
+ToolUp.Facts.FitInputRange.Unbounded : ToolUp.Facts.FitInputRange { get }
+ToolUp.Facts.FitInputRange+Levels (class)
+ToolUp.Facts.FitInputRange+Levels.levels : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
+ToolUp.Facts.FitInputRange+Numeric (class)
+ToolUp.Facts.FitInputRange+Numeric.maximum : ToolUp.Platform.DatasetValue { get }
+ToolUp.Facts.FitInputRange+Numeric.minimum : ToolUp.Platform.DatasetValue { get }
+ToolUp.Facts.FitInputRange+Tags (class)
+ToolUp.Facts.FitInputRange+Tags.Levels : System.Int32 (literal)
+ToolUp.Facts.FitInputRange+Tags.Numeric : System.Int32 (literal)
+ToolUp.Facts.FitInputRange+Tags.Unbounded : System.Int32 (literal)
+ToolUp.Facts.FitInputSupport (class)
+ToolUp.Facts.FitInputSupport..ctor(System.String, ToolUp.Facts.FitInputRange)
+ToolUp.Facts.FitInputSupport.Input : System.String { get }
+ToolUp.Facts.FitInputSupport.Range : ToolUp.Facts.FitInputRange { get }
+ToolUp.Facts.FitSupport (class)
+ToolUp.Facts.FitSupport.IsDeclared : System.Boolean { get }
+ToolUp.Facts.FitSupport.IsUndeclared : System.Boolean { get }
+ToolUp.Facts.FitSupport.Tag : System.Int32 { get }
+ToolUp.Facts.FitSupport+Declared (class)
+ToolUp.Facts.FitSupport+Declared.inputs : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.FitInputSupport] { get }
+ToolUp.Facts.FitSupport+Tags (class)
+ToolUp.Facts.FitSupport+Tags.Declared : System.Int32 (literal)
+ToolUp.Facts.FitSupport+Tags.Undeclared : System.Int32 (literal)
+ToolUp.Facts.FitSupport+Undeclared (class)
+ToolUp.Facts.FitSupport+Undeclared.format : System.String { get }
+ToolUp.Facts.FitSupportBreach (class)
+ToolUp.Facts.FitSupportBreach.IsAboveMaximum : System.Boolean { get }
+ToolUp.Facts.FitSupportBreach.IsBelowMinimum : System.Boolean { get }
+ToolUp.Facts.FitSupportBreach.IsIncomparable : System.Boolean { get }
+ToolUp.Facts.FitSupportBreach.IsUnseenLevel : System.Boolean { get }
+ToolUp.Facts.FitSupportBreach.Tag : System.Int32 { get }
+ToolUp.Facts.FitSupportBreach+AboveMaximum (class)
+ToolUp.Facts.FitSupportBreach+AboveMaximum.input : System.String { get }
+ToolUp.Facts.FitSupportBreach+AboveMaximum.maximum : System.String { get }
+ToolUp.Facts.FitSupportBreach+AboveMaximum.value : System.String { get }
+ToolUp.Facts.FitSupportBreach+BelowMinimum (class)
+ToolUp.Facts.FitSupportBreach+BelowMinimum.input : System.String { get }
+ToolUp.Facts.FitSupportBreach+BelowMinimum.minimum : System.String { get }
+ToolUp.Facts.FitSupportBreach+BelowMinimum.value : System.String { get }
+ToolUp.Facts.FitSupportBreach+Incomparable (class)
+ToolUp.Facts.FitSupportBreach+Incomparable.input : System.String { get }
+ToolUp.Facts.FitSupportBreach+Incomparable.value : System.String { get }
+ToolUp.Facts.FitSupportBreach+Tags (class)
+ToolUp.Facts.FitSupportBreach+Tags.AboveMaximum : System.Int32 (literal)
+ToolUp.Facts.FitSupportBreach+Tags.BelowMinimum : System.Int32 (literal)
+ToolUp.Facts.FitSupportBreach+Tags.Incomparable : System.Int32 (literal)
+ToolUp.Facts.FitSupportBreach+Tags.UnseenLevel : System.Int32 (literal)
+ToolUp.Facts.FitSupportBreach+UnseenLevel (class)
+ToolUp.Facts.FitSupportBreach+UnseenLevel.input : System.String { get }
+ToolUp.Facts.FitSupportBreach+UnseenLevel.level : System.String { get }
+ToolUp.Facts.FitSupportModule (class)
+ToolUp.Facts.FitSupportModule.breach(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.FitInputSupport], ToolUp.Platform.DatasetSchema, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.DatasetRow]) : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.FitSupportBreach]
+ToolUp.Facts.FitSupportModule.describe(ToolUp.Facts.FitSupportBreach) : System.String
+ToolUp.Facts.FitSupportModule.statement(ToolUp.Facts.FitInputSupport) : System.String
 ToolUp.Facts.ForecastAccuracy (class)
 ToolUp.Facts.ForecastAccuracy.query(ToolUp.Facts.NarrativeForecasts, ToolUp.Facts.IFactStore, ToolUp.Platform.VectorKnowledgeTypes+IFactDisclosureGate, ToolUp.Platform.ResolvedScope, System.String, ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface, ToolUp.Facts.ForecastAccuracyRequest) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.ForecastAccuracyReport, ToolUp.Facts.ForecastRefusal]]
 ToolUp.Facts.ForecastAccuracyPair (class)
@@ -2631,11 +2698,12 @@ ToolUp.Facts.ModelForecastLine.Metric : System.String { get }
 ToolUp.Facts.ModelForecastLine.Period : ToolUp.Facts.ForecastPeriod { get }
 ToolUp.Facts.ModelForecastLine.Rounding : ToolUp.Facts.CalculationRounding { get }
 ToolUp.Facts.ModelForecastRecord (class)
-ToolUp.Facts.ModelForecastRecord..ctor(ToolUp.Facts.ForecastRecord, System.String, System.Int32, ToolUp.Platform.Infra.FitCompositeKey)
+ToolUp.Facts.ModelForecastRecord..ctor(ToolUp.Facts.ForecastRecord, System.String, System.Int32, ToolUp.Platform.Infra.FitCompositeKey, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.FitInputSupport])
 ToolUp.Facts.ModelForecastRecord.Artifact : ToolUp.Platform.Infra.FitCompositeKey { get }
 ToolUp.Facts.ModelForecastRecord.Line : System.String { get }
 ToolUp.Facts.ModelForecastRecord.Promotion : System.Int32 { get }
 ToolUp.Facts.ModelForecastRecord.Record : ToolUp.Facts.ForecastRecord { get }
+ToolUp.Facts.ModelForecastRecord.Support : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.FitInputSupport] { get }
 ToolUp.Facts.ModelForecastRefusal (class)
 ToolUp.Facts.ModelForecastRefusal.IsAddressMismatch : System.Boolean { get }
 ToolUp.Facts.ModelForecastRefusal.IsArtifactUnavailable : System.Boolean { get }
@@ -2651,8 +2719,10 @@ ToolUp.Facts.ModelForecastRefusal.IsMalformedReference : System.Boolean { get }
 ToolUp.Facts.ModelForecastRefusal.IsMalformedRequest : System.Boolean { get }
 ToolUp.Facts.ModelForecastRefusal.IsMetricMismatch : System.Boolean { get }
 ToolUp.Facts.ModelForecastRefusal.IsNoFitSigma : System.Boolean { get }
+ToolUp.Facts.ModelForecastRefusal.IsNoSupport : System.Boolean { get }
 ToolUp.Facts.ModelForecastRefusal.IsNotAllowlisted : System.Boolean { get }
 ToolUp.Facts.ModelForecastRefusal.IsNotApproved : System.Boolean { get }
+ToolUp.Facts.ModelForecastRefusal.IsOutsideSupport : System.Boolean { get }
 ToolUp.Facts.ModelForecastRefusal.IsRetired : System.Boolean { get }
 ToolUp.Facts.ModelForecastRefusal.IsScoringFailed : System.Boolean { get }
 ToolUp.Facts.ModelForecastRefusal.IsVacantLine : System.Boolean { get }
@@ -2696,12 +2766,18 @@ ToolUp.Facts.ModelForecastRefusal+MetricMismatch.line : System.String { get }
 ToolUp.Facts.ModelForecastRefusal+MetricMismatch.metric : System.String { get }
 ToolUp.Facts.ModelForecastRefusal+NoFitSigma (class)
 ToolUp.Facts.ModelForecastRefusal+NoFitSigma.artifactKey : System.String { get }
+ToolUp.Facts.ModelForecastRefusal+NoSupport (class)
+ToolUp.Facts.ModelForecastRefusal+NoSupport.artifactKey : System.String { get }
+ToolUp.Facts.ModelForecastRefusal+NoSupport.line : System.String { get }
 ToolUp.Facts.ModelForecastRefusal+NotAllowlisted (class)
 ToolUp.Facts.ModelForecastRefusal+NotAllowlisted.allowed : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
 ToolUp.Facts.ModelForecastRefusal+NotAllowlisted.line : System.String { get }
 ToolUp.Facts.ModelForecastRefusal+NotApproved (class)
 ToolUp.Facts.ModelForecastRefusal+NotApproved.artifactKey : System.String { get }
 ToolUp.Facts.ModelForecastRefusal+NotApproved.status : System.String { get }
+ToolUp.Facts.ModelForecastRefusal+OutsideSupport (class)
+ToolUp.Facts.ModelForecastRefusal+OutsideSupport.breach : ToolUp.Facts.FitSupportBreach { get }
+ToolUp.Facts.ModelForecastRefusal+OutsideSupport.line : System.String { get }
 ToolUp.Facts.ModelForecastRefusal+Retired (class)
 ToolUp.Facts.ModelForecastRefusal+Retired.artifactKey : System.String { get }
 ToolUp.Facts.ModelForecastRefusal+ScoringFailed (class)
@@ -2722,8 +2798,10 @@ ToolUp.Facts.ModelForecastRefusal+Tags.MalformedReference : System.Int32 (litera
 ToolUp.Facts.ModelForecastRefusal+Tags.MalformedRequest : System.Int32 (literal)
 ToolUp.Facts.ModelForecastRefusal+Tags.MetricMismatch : System.Int32 (literal)
 ToolUp.Facts.ModelForecastRefusal+Tags.NoFitSigma : System.Int32 (literal)
+ToolUp.Facts.ModelForecastRefusal+Tags.NoSupport : System.Int32 (literal)
 ToolUp.Facts.ModelForecastRefusal+Tags.NotAllowlisted : System.Int32 (literal)
 ToolUp.Facts.ModelForecastRefusal+Tags.NotApproved : System.Int32 (literal)
+ToolUp.Facts.ModelForecastRefusal+Tags.OutsideSupport : System.Int32 (literal)
 ToolUp.Facts.ModelForecastRefusal+Tags.Retired : System.Int32 (literal)
 ToolUp.Facts.ModelForecastRefusal+Tags.ScoringFailed : System.Int32 (literal)
 ToolUp.Facts.ModelForecastRefusal+Tags.VacantLine : System.Int32 (literal)

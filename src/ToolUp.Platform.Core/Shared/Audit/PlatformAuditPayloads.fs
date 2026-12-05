@@ -70,7 +70,7 @@ type TeamCreatedPayload = {
     TeamName: string
 }
 
-/// Phase 5f — `TeamApi.CreateTeam` denied because the caller does not
+/// `TeamApi.CreateTeam` denied because the caller does not
 /// hold `PlatformRole.PlatformAdmin` under
 /// `TeamCreationPolicy.PlatformAdminOnly`. Distinct from `TeamCreated`
 /// (success path) so an admin reviewer can grep specifically for refusal
@@ -272,8 +272,8 @@ type PermissionChangedPayload = {
     /// re-emission path, and the fallback replay service, both re-write
     /// records that were already chained).
     ///
-    /// **`None` is the shipped default and absorbs every pre-553
-    /// record.** The converter set this payload persists through
+    /// **`None` is the shipped default and absorbs every record written
+    /// before the field existed.** The converter set this payload persists through
     /// initialises an absent reference-typed field to `null`, and `None`
     /// IS null for `FSharpOption`, so a blob written before this field
     /// existed deserialises to `None` with no version switch and no
@@ -397,13 +397,13 @@ type NotificationSilentlySkippedPayload = {
 /// cross-reference against the entity blob in `IDataObjectStore`.
 type EntityLifecycleEventPayload = {
     /// Actor who triggered the lifecycle event — the `Principal` of the
-    /// `EntityPrincipal` on the store call, exactly as passed (Phase 806).
+    /// `EntityPrincipal` on the store call, exactly as passed.
     /// `"system"` only when the caller passed `EntityPrincipal.system`; a
     /// store never infers it.
     UserId: UserId
     /// The subject `UserId` acted FOR when the write was
     /// delegated (`EntityPrincipal.OnBehalfOf`); `None` when the principal
-    /// acted for itself. Absent on every pre-806 row and deserialises to
+    /// acted for itself. Absent on every row written before the field existed and deserialises to
     /// `None` by the same null-is-`None` mechanism as `Replay` below.
     OnBehalfOf: string option
     /// Registered entity-type name (the `Type` field on the record).
@@ -414,13 +414,13 @@ type EntityLifecycleEventPayload = {
     /// for `EntityUpdated` the new version (>1); for `EntityDeleted`
     /// the head version at delete time.
     Version: int
-    /// Phase 759 — `Some` when this row records an offline mutation
+    /// `Some` when this row records an offline mutation
     /// applied by replay: the offline sync handler passes the provenance
     /// on the `EntityPrincipal` and the store stamps it here beside the
-    /// version it assigned (Phase 806); `None` for a live write.
+    /// version it assigned; `None` for a live write.
     ///
-    /// **`None` is the shipped default and absorbs every pre-759
-    /// record** — the same structural backward compatibility as
+    /// **`None` is the shipped default and absorbs every record written
+    /// before the field existed** — the same structural backward compatibility as
     /// `PermissionChangedPayload.Chain`: the converter set this payload
     /// persists through initialises an absent reference-typed field to
     /// `null`, and `None` IS null for `FSharpOption`, so a row written
@@ -872,7 +872,7 @@ type OAuthRefreshDeadLetteredPayload = {
 // evidence, who withdrew it and why, and every send refused for want of
 // one. Together these are the GDPR Article 7(1) demonstrability record.
 // None of them carries an email address or a phone number — a contact id
-// only, exactly as the Phase 6f notification rows carry a user id only.
+// only, exactly as the notification rows carry a user id only.
 
 /// An external contact was filed in a scope's address book.
 type ContactCreatedPayload = {
@@ -970,7 +970,7 @@ type NotificationDeliveryRefusedPayload = {
     /// The scope the send was published in.
     ScopeId: string
     /// Why the send was refused. `"no_opt_in"` for a missing consent;
-    /// the WhatsApp arm (Phase 827) adds its own — the 24-hour window
+    /// the WhatsApp arm adds its own — the 24-hour window
     /// and the template checks. The field is a string so a channel arm
     /// can name its own without a DU change reaching every consumer.
     Reason: string
@@ -1091,3 +1091,52 @@ type PageWriteRefusedPayload = {
     OpsHash: string
     OccurredAt: DateTimeOffset
 }
+// ─── A model line's changes ─────────────────────────────────────────
+//
+// A model line is what a declaration or the assistant resolves to an
+// artifact, so a change to it changes the numbers a reader is shown. The
+// line's append-only history is the store of record; this row is the notice
+// an operator reads in the audit trail. It is a kind of the open audit-event
+// registry declared by the platform, never a case of the closed `AuditEvent`
+// union: its codec and kind are the server's
+// (`ToolUp.Platform.Infra.ModelLineAudit.family`). The scope rides the row's
+// stream and the payload names it too, as the model registry's rows do.
+
+/// One change to a model line: a promotion onto it, a retirement through it,
+/// or the vacancy it records for an artifact already retired.
+type ModelLineChangedPayload = {
+    ScopeId: string
+    /// The line's name.
+    Line: string
+    /// `promoted`, `retired` (the line drove the artifact to `Retired` and
+    /// vacated) or `vacated` (the artifact was already retired; only the
+    /// vacancy was recorded).
+    Act: string
+    /// The composite-key hash of the artifact promoted, or of the artifact
+    /// whose retirement vacated the line.
+    ArtifactKey: string
+    /// The artifact the line named as current immediately before the act,
+    /// when it named one.
+    PreviousArtifactKey: string option
+    /// The act's 1-based position in the line's history.
+    Sequence: int
+    /// `user` / `peer` / `policy`, as the transition seam records the author.
+    AuthorKind: string
+    /// The author's identity, as the transition seam records it.
+    AuthorId: string
+    /// `local` or `peer`: the channel the author's act arrived on.
+    Channel: string
+    /// The policy that made the change, when its author is a policy.
+    PolicyId: string option
+    /// Who declared that policy, when the author is a policy and the caller
+    /// named its declarer.
+    DeclaredBy: string option
+    /// The author's stated reason; empty when none was given.
+    Reason: string
+}
+
+/// The platform's model-line audit events: kinds of the open registry that
+/// the platform declares, outside the closed `AuditEvent` union.
+type ModelLineAuditEvent =
+    /// A model line changed.
+    | ModelLineChanged of ModelLineChangedPayload

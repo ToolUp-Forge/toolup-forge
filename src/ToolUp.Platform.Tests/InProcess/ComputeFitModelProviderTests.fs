@@ -201,6 +201,64 @@ let private computePin () : string =
     let text = File.ReadAllText(find (DirectoryInfo AppContext.BaseDirectory))
     Regex.Match(text, "<FuaranComputeVersion>([^<]+)</FuaranComputeVersion>").Groups[1].Value
 
+/// `outcome`'s artifact as the earlier provider stored it: the same tables in
+/// the earlier format, with no support, under the key the earlier provider
+/// version (the Compute release alone) minted, stored beside the current one.
+/// The outcome names it.
+let internal earlierFormatOf (artifacts: IDataObjectStore) (scopeId: string) (outcome: FitOutcome) = async {
+    match! artifacts.GetContent(scopeId, outcome.ArtifactRef.ContentHash) with
+    | Error e -> return failtestf "the artifact is unreadable: %A" e
+    | Ok bytes ->
+        let members =
+            match Json.parse (Text.Encoding.UTF8.GetString bytes) with
+            | Ok(JObj members) -> members
+            | other -> failtestf "the artifact is not an object: %A" other
+
+        let earlier =
+            members
+            |> List.filter (fst >> (<>) "support")
+            |> List.map (fun (name, value) ->
+                if name = "format" then
+                    name, JStr ComputeFitModelProvider.EarlierArtifactFormat
+                else
+                    name, value)
+            |> JObj
+            |> Canonical.tryWrite Rendering.CrossHost
+            |> ok
+            |> Text.Encoding.UTF8.GetBytes
+
+        let k = outcome.CompositeKey
+        let release = k.ProviderVersion.Substring(0, k.ProviderVersion.IndexOf '+')
+
+        let key =
+            FitCompositeKey.compute k.SpecHash k.DatasetVersion k.Seed k.ProviderId release
+
+        let objectId = ComputeFitModelProvider.artifactObjectId key
+
+        match!
+            artifacts.Save(
+                scopeId,
+                objectId,
+                earlier,
+                ComputeFitModelProvider.ArtifactDataType,
+                ComputeFitModelProvider.Kind,
+                Map [ "compositeKey", key.Hash ],
+                Versioned
+            )
+        with
+        | Error e -> return failtestf "the earlier artifact was not stored: %A" e
+        | Ok _ ->
+            return {
+                outcome with
+                    CompositeKey = key
+                    ArtifactRef = {
+                        ArtifactId = objectId
+                        ContentHash = Security.Cryptography.SHA256.HashData earlier |> Convert.ToHexStringLower
+                        ByteLength = int64 earlier.Length
+                    }
+            }
+}
+
 /// The provider's subject for the score-provider pack: a fitted artifact and a holdout.
 let private scoreSubject () : Async<IModelScoreProviderContract.Subject> = async {
     let host = freshHost ()
@@ -270,7 +328,11 @@ let tests =
             let provider =
                 ComputeFitModelProvider(Unchecked.defaultof<IDatasetStore>, Unchecked.defaultof<IDataObjectStore>)
 
-            Expect.equal (provider :> IModelFitProvider).ProviderVersion (computePin ()) "the key's provider version"
+            Expect.equal
+                (provider :> IModelFitProvider).ProviderVersion
+                (computePin () + "+" + ComputeFitModelProvider.ArtifactFormat)
+                "the key's provider version: the release and the artifact format"
+
             Expect.equal (provider :> IModelFitProvider).Kind "fuaran.compute.fit" "the key's provider id"
 
         testCaseAsync "a fit registers under the composite key with no seed, born Fitted and approvable"
@@ -303,6 +365,117 @@ let tests =
 
             let! approved = approve host key.Hash
             Expect.equal approved.Status ModelArtifactStatus.Approved "an Owner approves it"
+        }
+
+        testCaseAsync "an artifact declares its support: exact bounds of a number, the levels of a category"
+        <| async {
+            let host = freshHost ()
+            let! training = seed host "training" trainingXs
+            let! outcome, _ = fitAndRegister host training linear
+
+            let! declared = ComputeFitModelProvider.support host.Artifacts "team-1" outcome.ArtifactRef
+
+            Expect.equal
+                (declared |> ok)
+                (FitSupport.Declared [
+                    {
+                        Input = "x"
+                        Range = FitInputRange.Numeric(DatasetValue.Float 1.0, DatasetValue.Float 8.0)
+                    }
+                ])
+                "the score reads x, which training held from 1 to 8; the target is no input"
+
+            let grouped = [
+                Derive("x2", Binary(Mul, Col "x", Col "x"))
+                Fit {
+                    FitSpec.ols "y" [ "x2", Col "x2" ] with
+                        GroupBy = [ "region" ]
+                }
+            ]
+
+            let! groupedOutcome, _ = fitAndRegister host training grouped
+            let! groupedSupport = ComputeFitModelProvider.support host.Artifacts "team-1" groupedOutcome.ArtifactRef
+
+            Expect.equal
+                (groupedSupport |> ok)
+                (FitSupport.Declared [
+                    {
+                        Input = "x"
+                        Range = FitInputRange.Numeric(DatasetValue.Float 1.0, DatasetValue.Float 8.0)
+                    }
+                    {
+                        Input = "region"
+                        Range = FitInputRange.Levels [ "north" ]
+                    }
+                ])
+                "a derived column is read through what it derives from, first; a group key is a category"
+        }
+
+        testCaseAsync "an input with no non-missing training value is refused by name"
+        <| async {
+            let host = freshHost ()
+
+            let sparse: DatasetSchema = {
+                Columns =
+                    schema.Columns
+                    @ [
+                        {
+                            Name = "z"
+                            DType = DatasetDType.Decimal
+                            Nullable = true
+                            Role = DatasetColumnRole.Plain
+                        }
+                    ]
+            }
+
+            let rows =
+                rowsFor trainingXs
+                |> List.map (fun r -> {
+                    Cells = r.Cells @ [ DatasetValue.Null ]
+                })
+
+            match! host.Datasets.Create("team-1", "sparse", sparse, rows, "u1", Map.empty, Versioned) with
+            | Error e -> failtestf "seed failed: %s" (DatasetError.describe e)
+            | Ok v ->
+                let vintage: DatasetVersionRef = {
+                    ScopeId = "team-1"
+                    DatasetId = "sparse"
+                    Version = v.Version
+                }
+
+                let reads = [ Fit(FitSpec.ols "y" [ "x", Col "x"; "z", Col "z" ]) ]
+                let! refused = ComputeFitModelProvider.fitWith host.Datasets host.Artifacts (requestFor vintage reads)
+                Expect.equal refused (Error(ComputeFitRefusal.NoTrainingValues "z")) "the empty input is named"
+
+                let! unread = ComputeFitModelProvider.fitWith host.Datasets host.Artifacts (requestFor vintage linear)
+                Expect.isOk unread "an empty column the score does not read is no input"
+        }
+
+        testCaseAsync "an artifact in the earlier format still loads and scores, and declares no support"
+        <| async {
+            let host = freshHost ()
+            let! training = seed host "training" trainingXs
+            let! holdout = seed host "holdout" holdoutXs
+            let! current, _ = fitAndRegister host training linear
+            let! earlier = earlierFormatOf host.Artifacts "team-1" current
+
+            Expect.notEqual earlier.CompositeKey.Hash current.CompositeKey.Hash "the formats never share a key"
+
+            let! declared = ComputeFitModelProvider.support host.Artifacts "team-1" earlier.ArtifactRef
+
+            Expect.equal
+                (declared |> ok)
+                (FitSupport.Undeclared ComputeFitModelProvider.EarlierArtifactFormat)
+                "a stated fact about it, never a default range"
+
+            let! registered = host.Registry.Register("team-1", earlier, "u1", Map.empty, "")
+            let! approved = approve host (registered |> ok).CompositeKey.Hash
+            let! _, fromEarlier = scoreRows host approved holdout
+            let! _ = approve host current.CompositeKey.Hash
+            let! approvedCurrent = host.Registry.Get("team-1", current.CompositeKey.Hash)
+            let! _, fromCurrent = scoreRows host (approvedCurrent |> ok) holdout
+
+            Expect.equal fromEarlier fromCurrent "the provider's own scorer scores it, unchanged"
         }
 
         testCaseAsync "a seed is refused: the fit is deterministic"
@@ -346,8 +519,8 @@ let tests =
             let fits = ModelFitProviderRegistry [ host.Provider :> IModelFitProvider ]
 
             match! ModelFitEnvelope.runFit fits host.Audit (requestFor training opaque) with
-            | Error(ModelFitError.ProviderFailed(_, message)) ->
-                Expect.stringContains message "column 'z'" "the envelope reports the refusal by name"
+            | Error(ModelFitError.ProviderRefused(_, reason)) ->
+                Expect.stringContains reason "column 'z'" "the envelope reports the refusal by name"
             | other -> failtestf "expected the provider's refusal; got %A" other
         }
 

@@ -329,6 +329,13 @@
     },
     {
       "rule": "TUA003",
+      "reason": "The Parquet reader reads its input through the synchronous `Stream.Read`, so the ranged stream's one block fetch has to block; each fetch is one bounded range read, and a failed one raises to the codec.",
+      "sites": {
+        "src/DataSources/Parquet/ParquetDatasetCodec.fs": 1
+      }
+    },
+    {
+      "rule": "TUA003",
       "reason": "Dev-only provider (file header): its IDF state persists and loads synchronously under the provider's own lock; production swaps to a stateless provider.",
       "sites": {
         "src/EmbeddingProviders/Local/LocalEmbeddingProvider.fs": 3

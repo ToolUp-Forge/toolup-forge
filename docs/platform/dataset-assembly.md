@@ -33,6 +33,17 @@ until the store's `TotalRows`, and returns the schema with the rows in store ord
 `DatasetError` for the caller to map onto its own refusal. A store may cap a page below the window; that only costs
 round trips. The function asks nothing of a store beyond `ReadPage`, so a companion store needs no capability for it.
 
+## Reading a few columns of a wide vintage
+
+A consumer that touches a few columns of a wide vintage, a cross-tab over four of a survey's thousand variables,
+reads them with `IDatasetStore.ReadColumns` rather than paging rows. The answer is one typed array per column with a
+`Present` mask, ready for a columnar consumer such as `Fuaran.Core.Column`, and each column equals the same column of
+`ReadPage`. Over the Parquet codec the store fetches only the footer and the named columns' chunks through ranged
+reads; over any other codec, or storage that refuses ranges, it decodes the version once and projects. A read is
+capped at `DatasetColumnRead.MaxCells` cells; read a taller one in row windows. A virtual binding answers the same
+read through `VirtualDatasetReader.ReadColumns`, from the rows its source returns. The migration page is
+[`docs/migrations/1271-column-addressed-reads.md`](../migrations/1271-column-addressed-reads.md).
+
 ## Scope guard — assembly is plumbing, not features (plan risk #3, GP 1)
 
 **Assembly rearranges and folds; it never computes a new derived value outside

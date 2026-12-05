@@ -9,6 +9,7 @@ open Fuaran.Compute
 open Fuaran.Facts
 open ToolUp.Facts
 open ToolUp.Platform
+open ToolUp.Platform.Audit
 open ToolUp.Platform.BlobStorage
 open ToolUp.Platform.Compose
 open ToolUp.Platform.Infra
@@ -191,8 +192,8 @@ let private lineDeps (w: World) : ModelLineDeps = {
     Now = fun () -> t0
 }
 
-/// The line's first artifact: fitted on `first` and promoted by a person.
-let private seedLine (w: World) (first: DatasetVersion) = async {
+/// An artifact fitted on `first` and approved by a person.
+let private approvedArtifact (w: World) (first: DatasetVersion) = async {
     let request =
         ok (ComputeFitModelProvider.request (refOf first) linear [] SubmitterClass.Human)
 
@@ -210,6 +211,12 @@ let private seedLine (w: World) (first: DatasetVersion) = async {
         )
 
     ok approved |> ignore
+    return artifact
+}
+
+/// The line's first artifact: fitted on `first` and promoted by a person.
+let private seedLine (w: World) (first: DatasetVersion) = async {
+    let! artifact = approvedArtifact w first
 
     let! promoted =
         ModelLines.promote (lineDeps w) scopeId ModelTransitionAuthority.full {
@@ -232,6 +239,28 @@ let private refreshed (w: World) (p: ModelLineRefreshPolicy) = async {
     let! record = ModelLineRefresh.refresh w.Deps scopeId "refresh-test" p
     return ok record
 }
+
+let private silentLogger =
+    { new ILogger with
+        member _.Debug _ = ()
+        member _.Info _ = ()
+        member _.Warn _ = ()
+        member _.Error(_, _) = ()
+    }
+
+/// An event store whose every write reports failure.
+type private RefusingEventStore() =
+    interface IEventStore with
+        member _.Write evt = async {
+            return Error(EventStoreError.WriteFailed(evt.ScopeId, evt.Id, "pinned", "simulated outage"))
+        }
+
+        member _.ReadAll _ = async { return [] }
+        member _.ReadByType(_, _) = async { return [] }
+        member _.ReadBySource(_, _) = async { return [] }
+        member _.ListScopes() = async { return [] }
+
+        member _.Erase(_, _, _, _) = async { return Ok(Unchecked.defaultof<ErasureSummary>) }
 
 let private fitsStarted (audit: TestAuditLog) =
     audit.Events
@@ -634,5 +663,79 @@ let tests =
                 Expect.equal field "FactsComposeOptions.ModelLineRefresh" "named by its field"
                 Expect.stringContains reason "which no fact slice materialises" "a line watching nothing is refused"
             | other -> failtestf "expected the refresh policy to be refused; got %A" other
+        }
+
+        testCaseAsync "the rule's promotion writes the line's audit row, naming the rule and who declared it"
+        <| async {
+            let w = world ()
+            let! first = vintage w (rowsUpTo 8) t0
+            let! incumbent = seedLine w first
+            let! _ = vintage w (rowsUpTo 10) t0
+
+            let! record = refreshed w policy
+            Expect.equal record.Outcome ModelLineRefreshOutcome.Promoted record.Detail
+
+            match w.Audit.Events |> List.choose ModelLineAudit.tryRead with
+            | [ seeded; promoted ] ->
+                Expect.equal seeded.AuthorKind "user" "the person's first promotion"
+                Expect.equal promoted.Act ModelLineAudit.Promoted "the rule's promotion"
+                Expect.equal promoted.ArtifactKey (Option.get record.CandidateKeyHash) "names the refit"
+
+                Expect.equal
+                    promoted.PreviousArtifactKey
+                    (Some incumbent.CompositeKey.Hash)
+                    "and the artifact it displaced"
+
+                Expect.equal promoted.AuthorKind "policy" "promoted by the rule"
+                Expect.equal promoted.PolicyId (Some "sales-refresh") "the rule is named"
+                Expect.equal promoted.DeclaredBy (Some "owner-1") "and the person who declared it"
+                Expect.equal promoted.Line lineName "on the line"
+                Expect.equal promoted.ScopeId scopeId "in its scope"
+            | rows -> failtestf "expected one row per promotion; got %A" rows
+        }
+
+        testCaseAsync
+            "under RefuseAction a line promotion whose audit row fails is refused, as a registry transition is"
+        <| async {
+            let w = world ()
+            let! first = vintage w (rowsUpTo 8) t0
+            let! artifact = approvedArtifact w first
+
+            let strict =
+                AuditLog.EventStoreAuditLog(RefusingEventStore(), silentLogger, failurePolicy = RefuseAction)
+                :> IAuditLog
+
+            let strictDeps = { lineDeps w with Audit = strict }
+
+            let request: ModelLinePromotion = {
+                Line = lineName
+                ArtifactKey = artifact.CompositeKey.Hash
+                Author = ModelTransitionAuthor.LocalUser(UserId "owner-1", Owner)
+                Reason = Some "the first fit"
+            }
+
+            let! promoted =
+                ModelLines.promote strictDeps scopeId ModelTransitionAuthority.full request
+                |> Async.Catch
+
+            match promoted with
+            | Choice2Of2(:? AuditWriteRefusedException) -> ()
+            | other -> failtestf "the promotion must be refused when its row cannot be written; got %A" other
+
+            let strictRegistry = BlobModelRegistry.create w.Artifacts strict
+
+            let! transitioned =
+                strictRegistry.TransitionStatus(
+                    scopeId,
+                    artifact.CompositeKey.Hash,
+                    ModelArtifactStatus.Retired,
+                    Owner,
+                    UserId "owner-1"
+                )
+                |> Async.Catch
+
+            match transitioned with
+            | Choice2Of2(:? AuditWriteRefusedException) -> ()
+            | other -> failtestf "the registry transition is refused the same way; got %A" other
         }
     ]
