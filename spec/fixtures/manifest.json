@@ -3,7 +3,7 @@
   "formatVersion": 1,
   "profile": "server-app-host",
   "profileKind": "vocabulary",
-  "profileVersion": "7.18",
+  "profileVersion": "7.19",
   "registry": "../registry.json",
   "conformanceFamilies": [
     "document",
@@ -3106,6 +3106,74 @@
       "reject": "token-unregistered",
       "detect": "profile",
       "description": "A declaration whose method is modelLine, outside section P2.29.1's closed vocabulary: a forecast scored from a model a host keeps elsewhere is not a declaration. Every other rule is met, so the vector exhibits this class and no other."
+    },
+    {
+      "id": "profile-server-app-host/ui-control-navigation",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "round-trip",
+      "file": "profile-server-app-host/ui-control-navigation.json",
+      "sha256": "db4b9a2d11011c8e2e586b971f8b014dd433d1d54970f5463f4cabfcef1a87e9",
+      "description": "A uiControl whose navigation lists one unit (7.19, section P3.17): Stock's entry grants pages, so an assistant may open Stock's pages from anywhere in the client, while Sales's entry, which grants pages too, is consulted only while the user is in Sales. The listed unit is one an entry grants pages (section P4.110), and the list is non-empty with no repeat (section P4.74). Synthetic: no application's composition is copied. An emitter that writes navigation before allow, or writes an empty navigation for a composition that lists no unit, fails it."
+    },
+    {
+      "id": "profile-server-app-host/reject-ui-control-navigation-ungranted",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-ui-control-navigation-ungranted.json",
+      "sha256": "b8a2ee1b592e2a36120b322c3bb8a787d1348cf06ad33ac5756dcefd252495f4",
+      "reject": "ui-control-navigation-ungranted",
+      "detect": "profile",
+      "description": "The ui-control-navigation vector with Stock's entry no longer granting pages (section P4.110): navigation would let an assistant open Stock's pages from anywhere while the allowlist refuses every one of them. The entry still grants a button, so section P4.74 is met and the vector exhibits this class and no other."
+    },
+    {
+      "id": "profile-server-app-host/reject-ui-control-navigation-empty",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-ui-control-navigation-empty.json",
+      "sha256": "e0978c6f0ce12973538e64eee94a9c3440655d9699291faecb8030f271a2a1fa",
+      "reject": "ui-control-allow-malformed",
+      "detect": "profile",
+      "description": "The ui-control-navigation vector with an empty navigation (7.19, section P4.74): a node whose pages are opened from no other unit is one carrying no navigation, and the empty declaration is refused rather than read as either. Every unit entry is well formed and grants pages."
+    },
+    {
+      "id": "profile-server-app-host/narrative-learning",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "round-trip",
+      "file": "profile-server-app-host/narrative-learning.json",
+      "sha256": "49ac8ece1c27bde8040cb312554d46d6c3274fae52c25bffbb4ef9838b3338e9",
+      "description": "A narrative learning loop (7.19, section P3.24) beside one grounded narrative over a fact tier: a class of claim the publication check refuses in 4 of the narrative's latest 8 runs recurs and is proposed for a wording change. The composition declares a narrative (section P4.111), the window is within 1 to 50 and the threshold within the window (section P4.112). Synthetic: no application's composition is copied. An emitter that writes a count as a number, or writes threshold before window, fails it."
+    },
+    {
+      "id": "profile-server-app-host/reject-narrative-learning-without-narrative",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-narrative-learning-without-narrative.json",
+      "sha256": "2213f168a8b56969b567fcaee5382425f8115d2cc38596286fb7014ad31ac3c5",
+      "reject": "narrative-learning-without-narrative",
+      "detect": "profile",
+      "description": "The narrative-learning vector with its grounded narrative removed (section P4.111): the loop has no run to learn from. The node's window and threshold are well formed, so the vector exhibits this class and no other."
+    },
+    {
+      "id": "profile-server-app-host/reject-narrative-learning-malformed",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-narrative-learning-malformed.json",
+      "sha256": "92dbe7bd48a2eff5fb36472fbcd982a2abae8b8270dd079cca085c0d331bdef1",
+      "reject": "narrative-learning-malformed",
+      "detect": "profile",
+      "description": "The narrative-learning vector with a window of 4 and a threshold of 6 (section P4.112): no class could be refused in more runs than the window counts, so the loop would learn while nothing ever recurs. A narrative is declared, so section P4.111 is met."
     }
   ]
 }

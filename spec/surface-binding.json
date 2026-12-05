@@ -1,6 +1,6 @@
 {
   "profile": "server-app-host",
-  "profileVersion": "7.18",
+  "profileVersion": "7.19",
   "note": "forge's binding of the profile's registered tokens to its own composable surface. Not part of the wire format and not normative for any other evaluator: a token is a wire spelling, and this file says which forge type, field or builder each one reduces to. It also names the parts of forge's reflected surface the profile deliberately does not register, each with its reason, so a forge release that grows its surface fails the surface check until the profile either registers the addition or says here why it does not.",
   "bases": {
     "serverApp": { "assembly": "ToolUp.Platform.Server", "type": "ToolUp.Platform.Compose.ServerApp" },
@@ -412,6 +412,54 @@
         "member": "withOptions",
         "since": "profile 7.18; first carried by forge 0.44.0",
         "reducesTo": "The fact tier, composed with one FactsComposeOptions record whose NarrativeForecasts is the node's declared forecasts and whose ForecastFacts is its keepAsFacts, beside every other field the composition sets on the tier. It composes the forecast tool beside the fact tools and registers the forecasts the grounding check fits every forecast reference against, over an enabled fact store only."
+      }
+    ]
+  },
+  "uiControl": {
+    "note": "What the member of profile section P3.17 added at 7.19 reduces to in forge. The allowlist a uiControl carries is policy a reduction writes into code it supplies, so forge holds no field for it; the binding names the forge seams that code fills, each given the module the user is in, which is where the member's scope is applied. The members P3.17 registered before 7.19 are not bound here.",
+    "members": {
+      "navigation": {
+        "reducesTo": "The units whose page grants the supplied code consults whatever the active module is: the authorizer of an assistant's client-resident tool calls admits a move to a page of a listed unit under any activeModule, and a move to a page of another unit only under that unit's own; the client's direct-path resolver, installed with FastPathBridge.setResolver, resolves likewise from FastPathRequest.ActiveModule. forge's triage addresses a navigation to the active module's own targets, so it resolves no move into another unit, and such an instruction takes the direct path or the ordinary one.",
+        "seams": [
+          { "assembly": "ToolUp.AI.Core", "type": "ToolUp.AI.IClientToolAuthorizer", "member": "Authorize", "activeModule": "activeModule" }
+        ],
+        "clientSeam": {
+          "name": "FastPathBridge.setResolver",
+          "assembly": "ToolUp.AI.Client",
+          "unresolved": "The client's direct path is a Fable-compiled assembly the server-side surface check does not load, so the seam is named here and in profile section P3.17 and not resolved."
+        }
+      }
+    }
+  },
+  "narrativeLearning": {
+    "note": "What each member of the node kind of profile section P3.24 reduces to in forge, the defaults an absent member takes and the compose step the kind reduces to. Neither member is a ServerConfig field, so each is bound here and not under settings. Every field of NarrativeLearningPolicy is a bound member's or named under unregisteredFields with its reason, so a field forge adds fails the surface check until the profile registers it or says here why it does not.",
+    "members": {
+      "window": {
+        "reducesTo": "The policy's Window: how many of a narrative's latest runs under one wording a refusal is counted over. An absent window takes the defaults' Window.",
+        "assembly": "ToolUp.AI.Server",
+        "type": "ToolUp.AI.NarrativeOffenceHistory.NarrativeLearningPolicy",
+        "member": "Window"
+      },
+      "threshold": {
+        "reducesTo": "The policy's Threshold: how many runs of the window must refuse a class for it to recur. An absent threshold takes the defaults' Threshold.",
+        "assembly": "ToolUp.AI.Server",
+        "type": "ToolUp.AI.NarrativeOffenceHistory.NarrativeLearningPolicy",
+        "member": "Threshold"
+      }
+    },
+    "defaults": { "assembly": "ToolUp.AI.Server", "type": "ToolUp.AI.NarrativeOffenceHistory.NarrativeLearningPolicyModule", "member": "defaults" },
+    "unregisteredFields": {
+      "MaxEvidence": "The refused claims a proposal is drafted from: how a host drafts, not whether or when it learns, so a composition does not tune it and the reduction takes the defaults'.",
+      "MaxRunsKept": "The runs a host keeps of each narrative, which bounds the window (profile section P4.112) and which the profile does not let a composition move; the reduction takes the defaults'.",
+      "MaxSentenceLength": "The longest proposed sentence a host keeps: how a host drafts, not whether or when it learns, so a composition does not tune it and the reduction takes the defaults'."
+    },
+    "compose": [
+      {
+        "assembly": "ToolUp.AI.Server",
+        "type": "ToolUp.AI.NarrativeOffenceHistory.NarrativeOffenceLearning",
+        "member": "compose",
+        "since": "profile 7.19; first carried by forge 0.38.0",
+        "reducesTo": "The learning loop (profile section P3.24), composed after GroundedNarratives.compose and given the NarrativeLearningPolicy the members make: it wraps the composed grounded run so every run is recorded, and registers the policy the wording admin's proposal panel reads."
       }
     ]
   },

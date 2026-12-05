@@ -2,7 +2,7 @@
   "specification": "app-composition-wire",
   "coreVersion": 1,
   "profile": "server-app-host",
-  "profileVersion": "7.18",
+  "profileVersion": "7.19",
   "note": "The machine-readable rendering of composition-profile.md sections P2, P3 and P8. Normative; the composition-profile surface check in this repository compares the two renderings and fails when they disagree. Counts appear nowhere: this file is the enumeration.",
   "tokens": {
     "appRoot.base": {
@@ -413,7 +413,8 @@
         { "name": "triageProvider", "type": "string", "presence": "optional; only beside triage" },
         { "name": "caseBase", "type": "boolean string", "presence": "optional; omitted when false" },
         { "name": "voice", "type": "boolean string", "presence": "optional; omitted when false" },
-        { "name": "allow", "type": "array of allow entry objects", "presence": "required; never empty" }
+        { "name": "allow", "type": "array of allow entry objects", "presence": "required; never empty" },
+        { "name": "navigation", "type": "array of strings", "presence": "optional; absent when no unit's pages are opened from anywhere, never empty" }
       ],
       "leaf": true
     },
@@ -500,6 +501,13 @@
       ],
       "calendarEventColumnType": "integer",
       "leaf": true
+    },
+    "narrativeLearning": {
+      "members": [
+        { "name": "window", "type": "count string", "presence": "optional; from 1 to 50; absent for 5" },
+        { "name": "threshold", "type": "count string", "presence": "optional; from 1 to the window in force; absent for 3" }
+      ],
+      "leaf": true
     }
   },
   "containment": {
@@ -526,6 +534,7 @@
       "knowledgeCollection",
       "answerGate",
       "forecasts",
+      "narrativeLearning",
       "extensionRef"
     ],
     "serverConfig": ["companionSelection", "connectorRef", "configKnob"],
@@ -544,7 +553,7 @@
     "servePrefix": "_declared",
     "inlineForms": { ".css": "style", ".js": "script" }
   },
-  "atMostOne": ["serverConfig", "clientShell", "portAllocation", "factBrowse", "theme", "uiControl", "answerGate", "forecasts"],
+  "atMostOne": ["serverConfig", "clientShell", "portAllocation", "factBrowse", "theme", "uiControl", "answerGate", "forecasts", "narrativeLearning"],
   "clientBearingBases": ["serverApp"],
   "undeclaredSurfaceKind": "view",
   "facets": {
@@ -673,6 +682,9 @@
     "forecast-metric-undeclared",
     "forecast-calendar-unresolved",
     "forecast-name-duplicate",
-    "forecast-malformed"
+    "forecast-malformed",
+    "ui-control-navigation-ungranted",
+    "narrative-learning-without-narrative",
+    "narrative-learning-malformed"
   ]
 }

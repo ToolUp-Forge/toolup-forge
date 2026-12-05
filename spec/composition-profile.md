@@ -1,6 +1,6 @@
 # forge composition profile — `server-app-host`
 
-**Profile version 7.18.** forge's evaluator profile of the **App-composition wire specification, format version 1**
+**Profile version 7.19.** forge's evaluator profile of the **App-composition wire specification, format version 1**
 (<https://github.com/Fuaran-Build/fuaran-app-composition-specification>, cited throughout as *core*). Sections §P1–§P8 are **normative** within this profile. §P0 and Appendix P-A
 are not.
 
@@ -47,7 +47,7 @@ Each shape this profile fills in is the core's, cited by its section: the root (
 | | |
 |---|---|
 | Profile identifier | `server-app-host` |
-| Profile version | 7.18 |
+| Profile version | 7.19 |
 | Profile kind | vocabulary (core §8.6) |
 | Core | App-composition wire specification, format version 1 — <https://github.com/Fuaran-Build/fuaran-app-composition-specification> |
 | Core version | 1 |
@@ -577,6 +577,26 @@ node, not one node per forecast, because a host holds one set of declared foreca
 calendar's periods are a dataset rather than node members, because weekly periods over several years are data a host
 verifies by its hash as it verifies any other reference dataset. Every 7.17 composition carries no `forecasts`, so it
 encodes byte for byte as before and is valid at 7.18 with the same verdict.
+
+**7.18 → 7.19 registers cross-module navigation and the narrative learning opt-in, additively.** Until 7.19 a
+`uiControl` unit entry's `pages` was consulted only while the user was in that unit, so an instruction to open another
+unit's page, given from elsewhere in the client, was never resolved directly and always took a host's ordinary path; and
+a host's learning loop over its grounded narratives, which counts the claims each run's publication check refused and
+proposes a wording change for an operator to approve, was composed in an application's root by hand, where no
+composition showed it. 7.19 adds two OPTIONAL declarations. `navigation`, a member of `uiControl` (§P3.17), lists the
+units whose pages an assistant may open from anywhere in the client. It is one list on the node and not a
+`fromAnywhere` switch on each unit entry, because where a grant is consulted is a property of the application's
+navigation rather than of one unit's controls, and because a list on the node leaves the unit entry's shape as it was.
+`narrativeLearning` (§P3.24), a node kind of its own, turns the learning loop on, with an OPTIONAL `window` and
+`threshold` that re-tune it. It is one node for the composition and not a member of each `groundedNarrative`, because a
+host runs one learning loop over all of its narratives under one policy, so a member on one narrative could neither turn
+the loop on for that narrative alone nor give it a policy of its own; and it is a node rather than a token on the `ai`
+layer, because a layer is a bare token (§P2.2) and carries no member. Three rules and their classes are added: a
+navigation entry names a unit whose entry grants `pages` (§P4.110, `ui-control-navigation-ungranted`), a learning loop
+stands only where a narrative is declared (§P4.111, `narrative-learning-without-narrative`), and a learning node is one
+a host can run (§P4.112, `narrative-learning-malformed`); a `navigation` that is empty or names a unit twice is
+`ui-control-allow-malformed` (§P4.74). Every 7.18 composition carries neither, so it encodes byte for byte as before and
+is valid at 7.19 with the same verdict.
 
 ## §P2. Token vocabularies
 
@@ -1917,6 +1937,7 @@ generates read it, and a hand-written stylesheet reaches only the code that impo
 | `caseBase` | the format's boolean string, `"true"` or `"false"` | OPTIONAL; omitted when `"false"` |
 | `voice` | the format's boolean string, `"true"` or `"false"` | OPTIONAL; omitted when `"false"` |
 | `allow` | array of allow entries | REQUIRED |
+| `navigation` | array of strings | OPTIONAL (7.19); absent when no unit's pages are opened from anywhere, never empty |
 
 **What an assistant may operate** in the application's client (6.8): the allowlist of the controls an assistant may
 drive on a user's behalf, and the switches for the ways a host may resolve an instruction to them. It is a leaf, and
@@ -1950,6 +1971,16 @@ identifier its view derives for it; `navigate` permits the assistant to open the
 names a `moduleRef` and, by name, the fields of it an assistant may set and the buttons it may press; `pages` permits
 it to move between the unit's pages. An entry carrying both `tree` and `module`, or neither, is a malformed node.
 
+`navigation`, when present (7.19), lists the units whose pages an assistant may open from anywhere in the client: each
+entry is the `module` of a unit entry whose `pages` is `"true"` (§P4.110). Without it, a unit entry's `pages` is
+consulted only while the user is in that unit, so an instruction to open one of its pages, given from another unit, is
+resolved by neither a host's direct path nor its triage and takes the ordinary path. For a listed unit the grant is
+consulted wherever the user is, so the same instruction may be resolved from any surface. The member widens where a
+grant is consulted, never what is granted: a listed unit's fields and buttons are still consulted only while the user
+is in it, a unit no entry grants `pages` cannot be listed, and a host's administrative surfaces stay refused. A writer
+writes the member only when it lists a unit, and an empty list is refused (§P4.74), so "from its own unit only" has one
+spelling, the member's absence.
+
 **What it obliges.** A host enforces the allowlist as DEFAULT-DENY: a control no entry names is refused, a unit entry
 grants exactly the fields and buttons it names and no other member of the unit, and the host's own administrative
 surfaces are refused whatever an entry says. The host enforces it on every path by which an assistant reaches a
@@ -1957,6 +1988,15 @@ control — the resolution in the client and the assistant's own tool calls on t
 declaration, so the two cannot disagree. A switch a host does not implement is one it leaves off, and never one it
 widens: a host that cannot resolve an instruction directly takes its ordinary path for every instruction, and the
 allowlist still binds it.
+
+**What `navigation` reduces to.** On forge the allowlist is enforced by code a reduction supplies, through seams that are
+each given the module the user is in, and `navigation` is data that code consults: the resolver an application
+installs for the client's direct path (`FastPathBridge.setResolver`, `ToolUp.AI.Client`), given the instruction with its
+`ActiveModule`, and the authorizer of an assistant's client-resident tool calls (`IClientToolAuthorizer.Authorize`,
+`ToolUp.AI.Core`), given the active module. Each resolves or admits a move to a page of a listed unit whatever the active
+module is, and a move to a page of any other unit only while that unit is active. forge's triage addresses a navigation
+to the active module's own targets, so it resolves no move into another unit; such an instruction takes the direct path
+or the ordinary one, which is this section's rule for a switch a host does not implement.
 
 ### §P3.18 What declared content obliges *(the `content` member of §P3.2 and §P3.3)*
 
@@ -2323,6 +2363,39 @@ one `ForecastCalendarPeriod` whose `Events` are the event columns holding `1`. N
 host invents nothing for a member the composition does not carry. A refusal of either builder fails the start
 (§P4.109).
 
+### §P3.24 `narrativeLearning`
+
+| Member | Type | Presence |
+|---|---|---|
+| `window` | count string | OPTIONAL (7.19); absent for 5 |
+| `threshold` | count string | OPTIONAL (7.19); absent for 3 |
+
+**The narrative learning loop** (7.19): whether a host learns from the claims the publication check refuses in its
+grounded narratives' runs. A child of `appRoot` and a leaf; a composition carries at most one (§P4.1), and only beside a
+`groundedNarrative` (§P4.111). A composition carrying none learns nothing: each narrative runs exactly as before 7.19,
+and no refusal is counted and no proposal drafted. The node with no member is the opt-in on the host's own policy, and
+its members re-tune that policy.
+
+- `window` is how many of a narrative's latest runs under its current wording a refusal is counted over: a count string
+  from 1 to 50, the runs a host keeps of each narrative. Absent, it is 5.
+- `threshold` is how many runs of that window must refuse a class of claim for the class to recur: a count string from 1
+  to the window in force. Absent, it is 3.
+
+**What it obliges.** After every run of each grounded narrative the composition declares, a host records the classes of
+claim the publication check refused, and it keeps at least the latest 50 runs of each narrative. When a class recurs
+under a narrative's current wording, refused in at least `threshold` of its latest `window` runs, the host drafts a
+change to the wording from the refused claims and holds it as a proposal for an operator to approve or decline. It never
+applies a proposal itself, and drafts none for a class while one is open, or once one was decided, under that wording. A
+changed wording starts its count afresh. A failure to learn never fails or alters a run: the narrative is published or
+refused exactly as it would be without the node.
+
+**What it reduces to.** On forge the node reduces to `NarrativeOffenceLearning.compose` (`ToolUp.AI.Server`), composed
+after the grounded narratives (`GroundedNarratives.compose`) and given a `NarrativeLearningPolicy` whose `Window` and
+`Threshold` are the members, an absent one taking the value `NarrativeLearningPolicy.defaults` holds, and whose other
+fields, the evidence a proposal is drafted from, the runs kept and the longest proposed sentence, are the defaults'.
+forge's proposals are approved or declined in the wording admin (`NarrativePromptHandler.withPromptAdmin`), which a
+host composes beside the node and the node does not compose.
+
 ## §P4. Composition rules
 
 Each rule names the class it is refused under. All are profile classes (core §9.2) and none is
@@ -2332,7 +2405,7 @@ numbered into the core set.
 
 | Parent | Admissible children |
 |---|---|
-| `appRoot` (root) | `serverConfig`, `dataType`, `moduleRef`, `clientShell`, `portAllocation`, `layoutRef`, `pageRef`, `groundedNarrative`, `referenceData`, `dataDelivery`, `reportTemplate`, `reportProducer`, `subscriptionPrincipal`, `standingSubscription`, `factBrowse`, `theme`, `uiControl`, `datasetModel`, `storedPage`, `knowledgeCollection`, `answerGate`, `forecasts`, `extensionRef` |
+| `appRoot` (root) | `serverConfig`, `dataType`, `moduleRef`, `clientShell`, `portAllocation`, `layoutRef`, `pageRef`, `groundedNarrative`, `referenceData`, `dataDelivery`, `reportTemplate`, `reportProducer`, `subscriptionPrincipal`, `standingSubscription`, `factBrowse`, `theme`, `uiControl`, `datasetModel`, `storedPage`, `knowledgeCollection`, `answerGate`, `forecasts`, `narrativeLearning`, `extensionRef` |
 | `serverConfig` | `companionSelection`, `connectorRef`, `configKnob` |
 | `companionSelection` whose `slot` is `aiProvider` | `aiFunding` |
 | `companionSelection` whose `slot` is `vectorStore` or `embeddingProvider` | `entityReads` |
@@ -2340,7 +2413,7 @@ numbered into the core set.
 | everything else | none — every other kind is a leaf |
 
 At most one `serverConfig`, at most one `clientShell`, at most one `portAllocation`, at most one
-`factBrowse`, at most one `theme`, at most one `uiControl`, at most one `answerGate` and at most one `forecasts` per composition, at most one `aiFunding` per `companionSelection`, and at most one `entityReads` per
+`factBrowse`, at most one `theme`, at most one `uiControl`, at most one `answerGate`, at most one `forecasts` and at most one `narrativeLearning` per composition, at most one `aiFunding` per `companionSelection`, and at most one `entityReads` per
 surface.
 
 ### §P4.2 Layers — `layer-duplicate`
@@ -2943,7 +3016,7 @@ A `uiControl` node's `allow` is not empty: an assistant permitted to operate not
 is not blank; a unit entry names the `id` of a `moduleRef` in the composition; no two entries name the same tree, nor
 the same unit; a tree entry names at least one control; a unit entry grants at least one field, button or page
 navigation; no identifier is blank and none appears twice in one list. `triageProvider` appears only where `triage`
-is `"true"` (6.8). Each is a grant a host could only refuse when an assistant reached for it; the composition refuses
+is `"true"` (6.8). `navigation`, when present, is not empty, and no entry is blank or appears twice (7.19). Each is a grant a host could only refuse when an assistant reached for it; the composition refuses
 it first.
 
 ### §P4.75 A triage provider is one the composition selects — `ui-control-triage-provider-unknown`
@@ -3279,6 +3352,30 @@ it as §P3.6 obliges, and refuses to start under this class, naming the node and
 outside 1 to the calendar's `cycleLength`, or a `longCycle` or event cell is other than `0` and `1`. No vector exhibits
 these faults, because none carries a dataset's bytes.
 
+### §P4.110 A unit opened from anywhere is one whose pages are granted — `ui-control-navigation-ungranted`
+
+Each entry of a `uiControl` node's `navigation` is the `module` of a unit entry of the same node's `allow` whose `pages`
+is `"true"` (7.19). `navigation` widens where a unit's page grant is consulted, and a unit no entry grants `pages`, or
+one no entry names, has no grant to widen: the entry would read as letting an assistant open the unit's pages while the
+allowlist refuses every one of them. An entry §P4.74 refuses as blank or repeated is not also judged here. Refused once
+per entry.
+
+### §P4.111 A learning loop learns from a declared narrative — `narrative-learning-without-narrative`
+
+A `narrativeLearning` node is admissible only in a composition carrying at least one `groundedNarrative` (7.19). The
+loop learns from the runs of the composition's narratives, and a composition with none has no run to learn from: the
+node would read as learning while nothing is counted, and forge's compose step refuses an application with no grounded
+narratives. Refused once, since a composition carries at most one node.
+
+### §P4.112 A learning loop is one a host can run — `narrative-learning-malformed`
+
+A `narrativeLearning` node's `window`, when present, is a count string from 1 to 50, and its `threshold`, when present, a
+count string from 1 to the window in force (7.19). A count string is one or more ASCII digits with no leading zero. The
+window in force is `window`, or 5 when it is absent, and the threshold in force is `threshold`, or 3 when it is absent,
+so a node carrying only a `window` below 3 is refused too. A window longer than the runs a host keeps could never fill,
+and a threshold above the window could never be met, so either would read as a loop that learns while no class ever
+recurs. A node §P4.111 refuses is not also judged here. Refused once per node.
+
 ## §P5. Extension
 
 This profile registers no extension declaration of its own. The core registry (core §7.4) applies
@@ -3298,10 +3395,11 @@ the profile by name. It carries every `core` obligation (core §2.1) and additio
 - reads and writes `clientShell`, `layoutRef`, `pageRef`, `groundedNarrative`, `aiFunding`,
   `referenceData`, `dataDelivery`, `entityReads`, `reportTemplate`, `reportProducer`,
   `subscriptionPrincipal`, `standingSubscription`, `factBrowse`, `theme`, `uiControl`, `datasetModel`,
-  `storedPage`, `knowledgeCollection`, `answerGate` and `forecasts` (§P3), and the `content` member of `layoutRef` and `pageRef` (§P3.18);
-- enforces §P4.1–§P4.3, §P4.5, §P4.7–§P4.55 and §P4.57–§P4.109, builds each project the root declares as §P4.56 obliges,
+  `storedPage`, `knowledgeCollection`, `answerGate`, `forecasts` and `narrativeLearning` (§P3), and the `content` member of `layoutRef` and `pageRef` (§P3.18);
+- enforces §P4.1–§P4.3, §P4.5, §P4.7–§P4.55 and §P4.57–§P4.112, builds each project the root declares as §P4.56 obliges,
   checks an assistant's answers in the mode a declared answer gate names as §P3.22 obliges,
   declares a composition's forecasts and builds their calendar from its dataset as §P3.23 obliges,
+  learns from its narratives' refused claims where a learning loop is declared, as §P3.24 obliges,
   serves a page as §P3.3 obliges, a fact browse as §P3.15 obliges and a client shell's home entries and browser history as §P3.1 obliges,
   seeds and serves a stored page and declares its signing-key setting as §P3.20 obliges,
   verifies, ingests and scopes retrieval to each knowledge collection as §P3.21 obliges, gives a narrative the

@@ -34,8 +34,9 @@ open ToolUp.Platform.Compose
 //      admit, or refuse, a setting value, and the content a vector
 //      declares against the files it carries under its contentRoot, and
 //      a principal's user, a narrative's template, a subscription's
-//      digest, a stored page, a knowledge collection, an answer gate and a
-//      composition's declared forecasts against the rules (and the
+//      digest, a stored page, a knowledge collection, an answer gate, a
+//      composition's declared forecasts, a unit an assistant opens from
+//      anywhere and a narrative learning loop against the rules (and the
 //      environment, and the templates, and forge's own declaration) that
 //      refuse them;
 //   4. §P8's facet declaration against the core's facet-family vectors for
@@ -2784,6 +2785,178 @@ let forecastFindings (p: Profile) (read: string -> JsonElement) : string list = 
             sprintf "no accepted vector carries %s, so §P3.23 went untested for it" what
 ]
 
+// ── 3l. a unit opened from anywhere ──────────────────────────────────
+
+/// §P4.74's `navigation` clause, as the id of each `uiControl` whose `navigation` is not an array, is empty, or holds
+/// an entry that is blank, not a string, or repeated.
+let private navigationShapeFaults (doc: JsonElement) : string list = [
+    for n in nodesOfKind "uiControl" doc do
+        match prop "navigation" n with
+        | None -> ()
+        | Some _ ->
+            match stringArray "navigation" n with
+            | Some entries when
+                not entries.IsEmpty
+                && entries |> List.forall ((<>) "")
+                && List.length (List.distinct entries) = entries.Length
+                ->
+                ()
+            | _ -> str "id" n |> Option.defaultValue "?"
+]
+
+/// §P4.110, as each `navigation` entry naming no unit entry of the same node whose `pages` is `"true"`. A blank or
+/// repeated entry is §P4.74's, not judged here.
+let private navigationGrantFaults (doc: JsonElement) : string list = [
+    for n in nodesOfKind "uiControl" doc do
+        let entries = stringArray "navigation" n |> Option.defaultValue []
+
+        let granted =
+            elements "allow" n
+            |> List.filter (fun e -> str "pages" e = Some "true")
+            |> List.choose (str "module")
+
+        for entry in entries |> List.countBy id |> List.filter (snd >> (=) 1) |> List.map fst do
+            if entry <> "" && not (List.contains entry granted) then
+                sprintf "%s/%s" (str "id" n |> Option.defaultValue "?") entry
+]
+
+/// §P4.110 and §P4.74's `navigation` clause, executed over every vector with `read` supplying each composition. A
+/// vector refused under §P4.110, or refused as `ui-control-allow-malformed` while carrying a `navigation`, must fail
+/// that rule and not the other; every other vector must pass both; an accepted vector must open a unit from
+/// anywhere; and the registry must list the class.
+let navigationFindings (p: Profile) (read: string -> JsonElement) : string list = [
+    let rule = "ui-control-navigation-ungranted"
+    let shape = "ui-control-allow-malformed"
+    let mutable opened = 0
+    let refused = Collections.Generic.HashSet<string>()
+
+    for e in vectorEntries p do
+        let id = str "id" e |> Option.defaultValue "?"
+        let doc = read (str "file" e |> Option.defaultValue "")
+
+        let navigating =
+            nodesOfKind "uiControl" doc
+            |> List.exists (fun n -> (prop "navigation" n).IsSome)
+
+        let failed =
+            [ shape, navigationShapeFaults doc; rule, navigationGrantFaults doc ]
+            |> List.filter (snd >> List.isEmpty >> not)
+            |> List.map fst
+
+        match str "reject" e with
+        | Some r when r = rule || r = shape && navigating ->
+            refused.Add r |> ignore
+
+            if not navigating then
+                sprintf "%s: refused as %s, and it carries no navigation" id r
+            elif not (List.contains r failed) then
+                sprintf "%s: refused as %s, and its navigation meets that rule" id r
+
+            for other in failed |> List.filter ((<>) r) do
+                sprintf "%s: refused as %s, and its navigation also fails %s" id r other
+        | _ ->
+            for r in failed do
+                sprintf "%s: its navigation is refused as %s, and the vector does not say so" id r
+
+            let accepted = str "kind" e = Some "round-trip" || str "kind" e = Some "accept"
+
+            if accepted && navigating then
+                opened <- opened + 1
+
+    for r in [ rule; shape ] do
+        if not (refused.Contains r) then
+            sprintf "no navigation vector is refused as %s, so that rule went untested" r
+
+    if not (List.contains rule (strings (prop "refusalClasses" p.Registry))) then
+        sprintf "the registry does not list %s, which the document refuses a navigation entry under" rule
+
+    if opened = 0 then
+        "no accepted vector opens a unit from anywhere, so §P3.17's navigation went untested"
+]
+
+// ── 3m. a narrative learning loop ────────────────────────────────────
+
+/// §P4.112's longest window: the runs forge keeps of each narrative, `NarrativeLearningPolicy.defaults.MaxRunsKept`,
+/// which the surface check holds this to.
+let private learningWindowMax = 50
+
+/// What a node's absent `window` and `threshold` mean (§P3.24), which the surface check holds to forge's defaults.
+let private learningDefaults = 5, 3
+
+/// §P4.111, as the id of each learning node in a composition declaring no grounded narrative.
+let private learningNarrativeFaults (doc: JsonElement) : string list =
+    if nodesOfKind "groundedNarrative" doc |> List.isEmpty then
+        nodesOfKind "narrativeLearning" doc
+        |> List.map (str "id" >> Option.defaultValue "?")
+    else
+        []
+
+/// §P4.112, as the id of each learning node whose window or threshold is outside its range. A node §P4.111 refuses
+/// is not judged here.
+let private learningShapeFaults (doc: JsonElement) : string list = [
+    if not (List.isEmpty (nodesOfKind "groundedNarrative" doc)) then
+        for n in nodesOfKind "narrativeLearning" doc do
+            let read name fallback =
+                match prop name n with
+                | None -> Some fallback
+                | Some _ -> countString (str name n) |> Option.filter ((<=) 1)
+
+            match read "window" (fst learningDefaults), read "threshold" (snd learningDefaults) with
+            | Some window, Some threshold when window <= learningWindowMax && threshold <= window -> ()
+            | _ -> str "id" n |> Option.defaultValue "?"
+]
+
+/// §P4.111 and §P4.112, executed over every vector with `read` supplying each composition, as the answer gate's
+/// rules are: a vector refused under one must fail it and not the other, every other vector must pass both, an
+/// accepted vector must carry a learning loop, and the registry must list each class.
+let narrativeLearningFindings (p: Profile) (read: string -> JsonElement) : string list = [
+    let rules = [ "narrative-learning-without-narrative"; "narrative-learning-malformed" ]
+    let mutable learning = 0
+    let refused = Collections.Generic.HashSet<string>()
+
+    for e in vectorEntries p do
+        let id = str "id" e |> Option.defaultValue "?"
+        let doc = read (str "file" e |> Option.defaultValue "")
+        let nodes = nodesOfKind "narrativeLearning" doc
+
+        let failed =
+            List.zip rules [ learningNarrativeFaults doc; learningShapeFaults doc ]
+            |> List.filter (snd >> List.isEmpty >> not)
+            |> List.map fst
+
+        match str "reject" e with
+        | Some rule when List.contains rule rules ->
+            refused.Add rule |> ignore
+
+            if nodes.IsEmpty then
+                sprintf "%s: refused as %s, and it carries no learning loop" id rule
+            elif not (List.contains rule failed) then
+                sprintf "%s: refused as %s, and its learning loop meets that rule" id rule
+
+            for other in failed |> List.filter ((<>) rule) do
+                sprintf "%s: refused as %s, and its learning loop also fails %s" id rule other
+        | _ ->
+            for rule in failed do
+                sprintf "%s: its learning loop is refused as %s, and the vector does not say so" id rule
+
+            let accepted = str "kind" e = Some "round-trip" || str "kind" e = Some "accept"
+
+            if accepted && not nodes.IsEmpty then
+                learning <- learning + 1
+
+    let registered = strings (prop "refusalClasses" p.Registry)
+
+    for rule in rules do
+        if not (refused.Contains rule) then
+            sprintf "no learning-loop vector is refused as %s, so that rule went untested" rule
+
+        if not (List.contains rule registered) then
+            sprintf "the registry does not list %s, which the document refuses a learning loop under" rule
+
+    if learning = 0 then
+        "no accepted vector carries a learning loop, so §P3.24 went untested"
+]
+
 let private readVector (p: Profile) (file: string) =
     readJson (Path.Combine(p.Dir, "fixtures", file))
 
@@ -3013,6 +3186,18 @@ let private companionInterfaces =
          |> List.filter (fun t -> t.IsInterface && t.IsPublic || t.IsInterface && t.IsNestedPublic)
          |> List.map _.Name
          |> Set.ofList)
+
+/// Whether a step the binding names is a public static builder of its type whose first argument is `t`.
+let private stepTakesFirst (step: JsonElement) (t: Type) : bool =
+    match resolveType (str "assembly" step |> Option.defaultValue "?") (str "type" step |> Option.defaultValue "?") with
+    | Ok owner ->
+        owner.GetMethods(BindingFlags.Public ||| BindingFlags.Static)
+        |> Array.exists (fun m ->
+            Some m.Name = str "member" step
+            && (match m.GetParameters() with
+                | [||] -> false
+                | ps -> ps[0].ParameterType = t))
+    | Error _ -> false
 
 /// Each compose step a node kind's binding names is one the kind's §P3 section (`### <section> `<kind>``)
 /// states it reduces to, and a step that says which profile version brought it names one no later than
@@ -3419,22 +3604,7 @@ let surfaceFindings (p: Profile) (surface: Surface) : string list = [
                     ("the profile (bound or the absent member)", (boundTokens |> List.map snd) @ Option.toList absent)
 
             for step in gateStepList do
-                let takesMode =
-                    match
-                        resolveType
-                            (str "assembly" step |> Option.defaultValue "?")
-                            (str "type" step |> Option.defaultValue "?")
-                    with
-                    | Ok owner ->
-                        owner.GetMethods(BindingFlags.Public ||| BindingFlags.Static)
-                        |> Array.exists (fun m ->
-                            Some m.Name = str "member" step
-                            && (match m.GetParameters() with
-                                | [||] -> false
-                                | ps -> ps[0].ParameterType = t))
-                    | Error _ -> false
-
-                if not takesMode then
+                if not (stepTakesFirst step t) then
                     sprintf "answerGate compose step %A: it is not a builder taking %s first" (str "member" step) t.Name
 
     // Declared forecasts: every registered member, object member and calendar column is bound, every field of
@@ -3585,6 +3755,192 @@ let surfaceFindings (p: Profile) (surface: Surface) : string list = [
     | _ -> "forecasts: the surface binding names no compose step"
 
     yield! composeStepFindings p "forecasts" "§P3.23" forecastSteps
+
+    // A unit opened from anywhere: `navigation` is bound, every seam it names resolves, is given the active module
+    // under the parameter the binding names, and is one §P3.17 names, and so is the client seam it cannot resolve.
+    let uiControlSection =
+        sectionOf p.Document "### §P3.17 `uiControl`" |> Option.defaultValue ""
+
+    match
+        prop "uiControl" b
+        |> Option.bind (prop "members")
+        |> Option.bind (prop "navigation")
+    with
+    | None -> "uiControl.navigation: the surface binding binds nothing"
+    | Some navigation ->
+        if (str "reducesTo" navigation |> Option.defaultValue "").Trim() = "" then
+            "uiControl.navigation: the binding states nothing it reduces to"
+
+        let seams =
+            match prop "seams" navigation with
+            | Some a when a.ValueKind = JsonValueKind.Array -> List.ofSeq (a.EnumerateArray())
+            | _ -> []
+
+        if seams.IsEmpty then
+            "uiControl.navigation: the surface binding names no seam"
+
+        for seam in seams do
+            yield! resolveTarget "uiControl.navigation seam" seam
+            let typeName = str "type" seam |> Option.defaultValue "?"
+
+            let name =
+                sprintf
+                    "%s.%s"
+                    (typeName.Substring(typeName.LastIndexOf '.' + 1))
+                    (str "member" seam |> Option.defaultValue "?")
+
+            if not (uiControlSection.Contains(sprintf "`%s`" name, StringComparison.Ordinal)) then
+                sprintf "uiControl.navigation seam %s: §P3.17 does not name it" name
+
+            match resolveType (str "assembly" seam |> Option.defaultValue "?") typeName with
+            | Error _ -> ()
+            | Ok t ->
+                let given =
+                    t.GetMethods()
+                    |> Array.filter (fun m -> Some m.Name = str "member" seam)
+                    |> Array.exists (fun m ->
+                        m.GetParameters()
+                        |> Array.exists (fun ps ->
+                            Some ps.Name = str "activeModule" seam
+                            && ps.ParameterType = typeof<string option>))
+
+                if not given then
+                    sprintf
+                        "uiControl.navigation seam %s: it is not given the active module as %A"
+                        name
+                        (str "activeModule" seam)
+
+        match prop "clientSeam" navigation |> Option.bind (str "name") with
+        | Some name when uiControlSection.Contains(sprintf "`%s`" name, StringComparison.Ordinal) -> ()
+        | other -> sprintf "uiControl.navigation: §P3.17 does not name the client seam %A" other
+
+    // A narrative learning loop: every registered member is bound to a field of the policy, every field of the policy
+    // is a member's or named unregistered, an absent member means the defaults' value, which the registry states, the
+    // window's bound is the runs forge keeps, and the compose step resolves, is one §P3.24 names, and takes the policy.
+    let learningBinding = prop "narrativeLearning" b
+    let learningMembers = learningBinding |> Option.bind (prop "members") |> members
+
+    yield!
+        both
+            "narrativeLearning members"
+            ("the registry",
+             p.Registry
+             |> prop "nodeKinds"
+             |> Option.bind (prop "narrativeLearning")
+             |> Option.bind (prop "members")
+             |> memberNames)
+            ("the surface binding", learningMembers |> List.map fst)
+
+    for name, m in learningMembers do
+        yield! resolveTarget (sprintf "narrativeLearning.%s" name) m
+
+        if (str "reducesTo" m |> Option.defaultValue "").Trim() = "" then
+            sprintf "narrativeLearning.%s: the binding states nothing it reduces to" name
+
+    let policyType =
+        learningMembers
+        |> List.tryHead
+        |> Option.map (fun (_, m) ->
+            resolveType (str "assembly" m |> Option.defaultValue "?") (str "type" m |> Option.defaultValue "?"))
+
+    match policyType with
+    | None -> "narrativeLearning: the surface binding binds no member to the policy"
+    | Some(Error msg) -> sprintf "narrativeLearning: %s" msg
+    | Some(Ok policy) ->
+        yield!
+            both
+                "NarrativeLearningPolicy fields"
+                (policy.Name, FSharpType.GetRecordFields policy |> Array.map _.Name |> List.ofArray)
+                ("the profile (bound or named unregistered)",
+                 (learningMembers |> List.choose (snd >> str "member"))
+                 @ (learningBinding
+                    |> Option.bind (prop "unregisteredFields")
+                    |> members
+                    |> List.map fst))
+
+        let defaults =
+            match learningBinding |> Option.bind (prop "defaults") with
+            | Some d ->
+                match
+                    resolveType (str "assembly" d |> Option.defaultValue "?") (str "type" d |> Option.defaultValue "?")
+                with
+                | Ok holder ->
+                    holder.GetProperty(
+                        str "member" d |> Option.defaultValue "?",
+                        BindingFlags.Public ||| BindingFlags.Static
+                    )
+                    |> Option.ofObj
+                    |> Option.map (fun property -> property.GetValue null)
+                    |> Option.filter (fun v -> not (isNull v) && v.GetType() = policy)
+                | Error _ -> None
+            | None -> None
+
+        // A field's value in forge's defaults; `None` for a name the policy has no field of.
+        let field (name: string) =
+            match defaults, Option.ofObj (policy.GetProperty name) with
+            | Some d, Some property -> Some(property.GetValue d :?> int)
+            | _ -> None
+
+        match defaults with
+        | None -> "narrativeLearning: the binding's defaults are not a NarrativeLearningPolicy forge holds"
+        | Some _ ->
+            let registryPresence name =
+                p.Registry
+                |> prop "nodeKinds"
+                |> Option.bind (prop "narrativeLearning")
+                |> Option.bind (prop "members")
+                |> Option.map (_.EnumerateArray() >> List.ofSeq)
+                |> Option.defaultValue []
+                |> List.tryFind (fun m -> str "name" m = Some name)
+                |> Option.bind (str "presence")
+                |> Option.defaultValue ""
+
+            for name, absent in [ "window", fst learningDefaults; "threshold", snd learningDefaults ] do
+                let bound =
+                    learningMembers
+                    |> List.tryFind (fst >> (=) name)
+                    |> Option.bind (snd >> str "member")
+                    |> Option.bind field
+
+                if bound <> Some absent then
+                    sprintf
+                        "narrativeLearning.%s: an absent member means %d, forge's defaults hold %A"
+                        name
+                        absent
+                        bound
+
+                if not ((registryPresence name).Contains(sprintf "absent for %d" absent)) then
+                    sprintf "narrativeLearning.%s: the registry does not say an absent member means %d" name absent
+
+            if field "MaxRunsKept" <> Some learningWindowMax then
+                sprintf
+                    "narrativeLearning.window: its bound is %d, and forge keeps %A runs of each narrative"
+                    learningWindowMax
+                    (field "MaxRunsKept")
+
+            if not ((registryPresence "window").Contains(sprintf "to %d" learningWindowMax)) then
+                sprintf "narrativeLearning.window: the registry does not bound it at %d" learningWindowMax
+
+        let learningSteps = learningBinding |> Option.bind (prop "compose")
+
+        let learningStepList =
+            match learningSteps with
+            | Some steps when steps.ValueKind = JsonValueKind.Array -> List.ofSeq (steps.EnumerateArray())
+            | _ -> []
+
+        if learningStepList.IsEmpty then
+            "narrativeLearning: the surface binding names no compose step"
+
+        for step in learningStepList do
+            yield! resolveTarget "narrativeLearning compose step" step
+
+            if not (stepTakesFirst step policy) then
+                sprintf
+                    "narrativeLearning compose step %A: it is not a builder taking %s first"
+                    (str "member" step)
+                    policy.Name
+
+        yield! composeStepFindings p "narrativeLearning" "§P3.24" learningSteps
 ]
 
 // ── the suite ─────────────────────────────────────────────────────────
@@ -3665,6 +4021,16 @@ let tests =
             expectNone (forecastFindings p (readVector p))
         }
 
+        test "a unit opened from anywhere is one the allowlist grants pages, in a well-formed list" {
+            let p = load ()
+            expectNone (navigationFindings p (readVector p))
+        }
+
+        test "a narrative learning loop stands beside a narrative, with a window and threshold a host can run" {
+            let p = load ()
+            expectNone (narrativeLearningFindings p (readVector p))
+        }
+
         test "§P8's facet declaration is certified against the core's facet-family vectors" {
             expectNone (facetFindings (load ()))
         }
@@ -3718,6 +4084,8 @@ let tests =
             let zoneWith = edited scheduleZoneFindings
             let addresseeWith = edited audienceFindings
             let forecastWith = edited forecastFindings
+            let navigationWith = edited navigationFindings
+            let learningWith = edited narrativeLearningFindings
 
             // One vector's environment, edited as the manifest's text, through the rules a start answers.
             let environmentWith check (from: string) (into: string) =
@@ -4034,6 +4402,178 @@ let tests =
                 "an answer-gate compose step brought by a later profile",
                 surfaceFindings
                     (withBinding (fun t -> t.Replace("\"since\": \"profile 7.15;", "\"since\": \"profile 7.99;")))
+                    surface
+                // a navigation vector refused, or accepted, for the wrong reason.
+                "the accepted navigation naming a unit whose pages are not granted",
+                navigationWith
+                    "ui-control-navigation"
+                    "\"buttons\":[\"reorder\"],\"pages\":\"true\""
+                    "\"buttons\":[\"reorder\"]"
+                "the accepted navigation emptied",
+                navigationWith "ui-control-navigation" "\"navigation\":[\"Stock\"]" "\"navigation\":[]"
+                "the accepted navigation naming its unit twice",
+                navigationWith
+                    "ui-control-navigation"
+                    "\"navigation\":[\"Stock\"]"
+                    "\"navigation\":[\"Stock\",\"Stock\"]"
+                "the accepted navigation dropped, so no accepted vector opens a unit from anywhere",
+                navigationWith "ui-control-navigation" ",\"navigation\":[\"Stock\"]" ""
+                "the ungranted vector's unit granted its pages",
+                navigationWith
+                    "reject-ui-control-navigation-ungranted"
+                    "\"buttons\":[\"reorder\"]}"
+                    "\"buttons\":[\"reorder\"],\"pages\":\"true\"}"
+                "the empty-navigation vector given an entry",
+                navigationWith "reject-ui-control-navigation-empty" "\"navigation\":[]" "\"navigation\":[\"Stock\"]"
+                "the navigation class dropped from the registry",
+                navigationFindings
+                    {
+                        p with
+                            Registry =
+                                JsonDocument
+                                    .Parse(
+                                        p.Registry
+                                            .GetRawText()
+                                            .Replace("\"ui-control-navigation-ungranted\"", "\"planted-class\"")
+                                    )
+                                    .RootElement
+                    }
+                    (readVector p)
+                // navigation in the document and not the registry, or reduced to a seam forge does not have.
+                "a navigation member the document's table does not carry",
+                documentFindings {
+                    p with
+                        Document =
+                            p.Document.Replace(
+                                "| `navigation` | array of strings | OPTIONAL (7.19); absent when no unit's pages are opened from anywhere, never empty |\n",
+                                ""
+                            )
+                }
+                "a navigation seam that is not there",
+                surfaceFindings
+                    (withBinding (fun t -> t.Replace("\"member\": \"Authorize\"", "\"member\": \"PlantedAuthorize\"")))
+                    surface
+                "a navigation seam not given the active module",
+                surfaceFindings
+                    (withBinding (fun t ->
+                        t.Replace("\"activeModule\": \"activeModule\"", "\"activeModule\": \"plantedModule\"")))
+                    surface
+                "a navigation seam §P3.17 does not name",
+                surfaceFindings
+                    {
+                        p with
+                            Document =
+                                p.Document.Replace(
+                                    "`IClientToolAuthorizer.Authorize`",
+                                    "`IClientToolAuthorizer.PlantedAuthorize`"
+                                )
+                    }
+                    surface
+                // a learning-loop vector refused, or accepted, for the wrong reason.
+                "the accepted learning loop beside no narrative",
+                learningWith "narrative-learning" "\"kind\":\"groundedNarrative\"" "\"kind\":\"plantedNarrative\""
+                "an accepted threshold above its window",
+                learningWith "narrative-learning" "\"threshold\":\"4\"" "\"threshold\":\"9\""
+                "an accepted window longer than the runs a host keeps",
+                learningWith "narrative-learning" "\"window\":\"8\"" "\"window\":\"51\""
+                "an accepted window written as a number",
+                learningWith "narrative-learning" "\"window\":\"8\"" "\"window\":8"
+                "an accepted window below the threshold an absent one means",
+                vectorWith narrativeLearningFindings "narrative-learning" [
+                    "\"window\":\"8\"", "\"window\":\"2\""
+                    ",\"threshold\":\"4\"", ""
+                ]
+                "the accepted learning loop dropped, so no accepted vector carries one",
+                learningWith
+                    "narrative-learning"
+                    ",{\"kind\":\"narrativeLearning\",\"window\":\"8\",\"threshold\":\"4\",\"id\":\"narrative-learning\",\"children\":[]}"
+                    ""
+                "the without-narrative vector given a narrative",
+                learningWith
+                    "reject-narrative-learning-without-narrative"
+                    "{\"kind\":\"moduleRef\",\"view\":\"bareFeliz\",\"id\":\"trade\",\"children\":[]}"
+                    "{\"kind\":\"moduleRef\",\"view\":\"bareFeliz\",\"id\":\"trade\",\"children\":[]},{\"kind\":\"groundedNarrative\",\"id\":\"weekly-review\",\"children\":[]}"
+                "the malformed vector's threshold brought within its window",
+                learningWith "reject-narrative-learning-malformed" "\"threshold\":\"6\"" "\"threshold\":\"3\""
+                "a learning class dropped from the registry",
+                narrativeLearningFindings
+                    {
+                        p with
+                            Registry =
+                                JsonDocument
+                                    .Parse(
+                                        p.Registry
+                                            .GetRawText()
+                                            .Replace("\"narrative-learning-malformed\"", "\"planted-class\"")
+                                    )
+                                    .RootElement
+                    }
+                    (readVector p)
+                // the learning loop in the document and not the registry, or reduced to what forge does not have.
+                "a learning loop the registry does not carry",
+                documentFindings {
+                    p with
+                        Document = p.Document.Replace("### §P3.24 `narrativeLearning`", "### §P3.24 `plantedLearning`")
+                }
+                "a learning member bound to no field",
+                surfaceFindings
+                    (withBinding (fun t -> t.Replace("\"member\": \"Threshold\"", "\"member\": \"PlantedThreshold\"")))
+                    surface
+                "a policy field nobody registered or declined",
+                surfaceFindings
+                    (withBinding (fun t ->
+                        t.Replace("\"MaxEvidence\": \"The refused", "\"PlantedEvidence\": \"The refused")))
+                    surface
+                "learning defaults the binding cannot reach",
+                surfaceFindings
+                    (withBinding (fun t -> t.Replace("\"member\": \"defaults\"", "\"member\": \"plantedDefaults\"")))
+                    surface
+                "a registry whose absent window is not forge's default",
+                surfaceFindings
+                    {
+                        p with
+                            Registry =
+                                JsonDocument
+                                    .Parse(p.Registry.GetRawText().Replace("absent for 5", "absent for 6"))
+                                    .RootElement
+                    }
+                    surface
+                "a registry bounding the window past the runs forge keeps",
+                surfaceFindings
+                    {
+                        p with
+                            Registry =
+                                JsonDocument
+                                    .Parse(p.Registry.GetRawText().Replace("from 1 to 50;", "from 1 to 60;"))
+                                    .RootElement
+                    }
+                    surface
+                "the learning compose step that is not there",
+                surfaceFindings
+                    (withBinding (fun t -> t.Replace("\"member\": \"compose\"", "\"member\": \"plantedCompose\"")))
+                    surface
+                "a learning compose step that does not take the policy",
+                surfaceFindings
+                    (withBinding (fun t ->
+                        t.Replace(
+                            "\"type\": \"ToolUp.AI.NarrativeOffenceHistory.NarrativeOffenceLearning\",\n        \"member\": \"compose\"",
+                            "\"type\": \"ToolUp.AI.NarrativePromptHandler\",\n        \"member\": \"withPromptAdmin\""
+                        )))
+                    surface
+                "a learning compose step §P3.24 does not name",
+                surfaceFindings
+                    {
+                        p with
+                            Document =
+                                p.Document.Replace(
+                                    "`NarrativeOffenceLearning.compose`",
+                                    "`NarrativeOffenceLearning.planted`"
+                                )
+                    }
+                    surface
+                "a learning compose step brought by a later profile",
+                surfaceFindings
+                    (withBinding (fun t -> t.Replace("\"since\": \"profile 7.19;", "\"since\": \"profile 7.99;")))
                     surface
                 // an address vector refused, or accepted, for the wrong reason.
                 "the accepted narrative selecting by a capture its page lacks",
