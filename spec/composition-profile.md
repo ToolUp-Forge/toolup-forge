@@ -2093,7 +2093,9 @@ A **relation object** is `{ "name", "left", "right", "on" }`, all REQUIRED, in t
 `id`s of the two modelled tables it relates, and its key pairs, an array of `{ "left", "right" }` objects naming a
 column of each table. A pipeline joins two tables only along a declared relation, on exactly its keys. A column is named
 as a pipeline reads the table: by the table's metric `id` for a value, and by the host's names for the row's subject
-and period, which the host states with its evaluator.
+and period, which the host states with its evaluator. Among the subject's columns is one per level of the table's
+hierarchy, from the root down to the table's `level`, named by the level and holding the row's member at it, so two
+tables whose hierarchy shares a level may be related on that level, and a level only one of them reaches is no key.
 
 A **measure object** is `{ "name", "table", "column", "aggregate", "publishes" }`, all REQUIRED, in that order: the
 measure's name, the modelled table and the metric column it aggregates, the aggregate (§P2.24), and the `id` of the

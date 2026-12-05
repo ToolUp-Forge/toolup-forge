@@ -264,8 +264,10 @@ type FactTableRelation = {
     /// The right table's `FactTableDefinition.Id`.
     Right: string
     /// The `(left column, right column)` key pairs, by the column names a
-    /// pipeline reads the tables' slices under (`subject_path`,
-    /// `period_from`, a metric id, …). At least one.
+    /// pipeline reads the tables' slices under (`subject_path`, a subject
+    /// level, `period_from`, a metric id, …). A subject level is a column of
+    /// every table at or below it, named by the level, so two tables that
+    /// share a level may be keyed on it. At least one.
     On: (string * string) list
 }
 
