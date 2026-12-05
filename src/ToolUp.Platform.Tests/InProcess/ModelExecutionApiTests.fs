@@ -19,7 +19,7 @@ open ToolUp.Platform.Jobs
 open ToolUp.Platform.Compose
 open ToolUp.Platform.Testing
 
-// ─── Phase 600 — model-execution submitter API conformance ──────────────
+// ─── Model-execution submitter API conformance ──────────────
 //
 // Drives the `ModelExecutionApi` handler end-to-end against the reference
 // provider + the full blob-backed default stack: submit → (dispatch the
@@ -50,7 +50,7 @@ type private Fixture = {
     Providers: ModelFitProviderRegistry
 }
 
-/// Phase 1011 — the reference provider under another kind, stating that its
+/// The reference provider under another kind, stating that its
 /// `mean` diagnostic is dimensionless (`1`, the canonical text of the unit
 /// with no factors). Everything else is the reference provider's own.
 type private UnitStatingProvider() =
@@ -121,8 +121,16 @@ let private freshFixture () : Fixture =
 
 /// An `HttpContext` carrying the fixture's substrate + the caller's
 /// resolved `AccessContext` (user-scope subject — the write gate passes,
-/// `configScope` resolves the user id as the scope).
-let private ctxFor (fixture: Fixture) (userId: string) (withScorer: bool) : HttpContext =
+/// `configScope` resolves the user id as the scope). A scorer is composed
+/// over `scoreProviders` when they are given, and `policy` is the executor
+/// policy a governed deployment registers; a test pair over two contexts
+/// that differ in one argument isolates that argument and nothing else.
+let private ctxWith
+    (fixture: Fixture)
+    (userId: string)
+    (scoreProviders: IModelScoreProvider list option)
+    (policy: ModelExecutionPolicy option)
+    : HttpContext =
     let services = ServiceCollection()
 
     services.AddSingleton<IJobScheduler>(fixture.Scheduler) |> ignore
@@ -134,18 +142,33 @@ let private ctxFor (fixture: Fixture) (userId: string) (withScorer: bool) : Http
     services.AddSingleton<AccessContext>(AccessContexts.forSubject (AuthenticatedUser userId))
     |> ignore
 
-    if withScorer then
-        let scoreProviders =
-            ModelScoreProviderRegistry [ ReferenceModelScoreProvider.create () ]
-
+    scoreProviders
+    |> Option.iter (fun providers ->
         services.AddSingleton<IModelScorer>(
-            ModelScorer.create scoreProviders fixture.Datasets (fixture.Audit :> IAuditLog) ModelScorePolicy.permissive
+            ModelScorer.create
+                (ModelScoreProviderRegistry providers)
+                fixture.Datasets
+                (fixture.Audit :> IAuditLog)
+                ModelScorePolicy.permissive
         )
-        |> ignore
+        |> ignore)
+
+    policy
+    |> Option.iter (fun p -> services.AddSingleton<ModelExecutionPolicy>(p) |> ignore)
 
     let ctx = DefaultHttpContext() :> HttpContext
     ctx.RequestServices <- services.BuildServiceProvider()
     ctx
+
+/// `ctxWith` over the reference scorer, or with no scorer composed.
+let private ctxFor (fixture: Fixture) (userId: string) (withScorer: bool) : HttpContext =
+    let scoreProviders =
+        if withScorer then
+            Some [ ReferenceModelScoreProvider.create () ]
+        else
+            None
+
+    ctxWith fixture userId scoreProviders None
 
 /// A minimal HttpContext with ONLY an AccessContext — every substrate
 /// absent (the per-substrate typed-refusal fixture).
@@ -202,7 +225,7 @@ let private submission (seed: int64) : ModelExecutionFitSubmission = {
     DatasetVersion = 1
     SpecPayload = """{"opaque":"provider-spec"}"""
     SpecHash = $"submitter-minted-hash-{seed}"
-    // Phase 640 — a rule identifier forge stores and never acts on. Named
+    // A rule identifier forge stores and never acts on. Named
     // deliberately alongside a hash that is NOT its minting, so a receiver
     // that started validating the pair would fail these tests.
     SpecHashAlgorithm = "canonical-json-sha256-v1"
@@ -223,7 +246,7 @@ let private submission (seed: int64) : ModelExecutionFitSubmission = {
 /// reports a finite `mean`, and nothing clears a threshold of 1e9. Used to
 /// register an artifact that FAILED its declared gates, which is a
 /// perfectly ordinary registered outcome (a failure is evidence) and the
-/// precondition of the Phase 640 gate policy.
+/// precondition of the executor gate policy.
 let private gateFailingSubmission (seed: int64) : ModelExecutionFitSubmission = {
     submission seed with
         SpecHash = $"gate-fail-hash-{seed}"
@@ -236,36 +259,6 @@ let private gateFailingSubmission (seed: int64) : ModelExecutionFitSubmission = 
             }
         ]
 }
-
-/// `ctxFor` with the Phase 640 executor policy registered — the opt-in a
-/// governed deployment makes. Everything else is identical, so a test pair
-/// over the two contexts isolates the policy and nothing else.
-let private ctxWithGatePolicy (fixture: Fixture) (userId: string) : HttpContext =
-    let services = ServiceCollection()
-
-    services.AddSingleton<IJobScheduler>(fixture.Scheduler) |> ignore
-    services.AddSingleton<IModelRegistry>(fixture.Registry) |> ignore
-    services.AddSingleton<IDatasetStore>(fixture.Datasets) |> ignore
-    services.AddSingleton<IAuditLog>(fixture.Audit :> IAuditLog) |> ignore
-    services.AddSingleton<ModelFitProviderRegistry>(fixture.Providers) |> ignore
-
-    services.AddSingleton<AccessContext>(AccessContexts.forSubject (AuthenticatedUser userId))
-    |> ignore
-
-    let scoreProviders =
-        ModelScoreProviderRegistry [ ReferenceModelScoreProvider.create () ]
-
-    services.AddSingleton<IModelScorer>(
-        ModelScorer.create scoreProviders fixture.Datasets (fixture.Audit :> IAuditLog) ModelScorePolicy.permissive
-    )
-    |> ignore
-
-    services.AddSingleton<ModelExecutionPolicy>(ModelExecutionPolicy.refuseGateFailures)
-    |> ignore
-
-    let ctx = DefaultHttpContext() :> HttpContext
-    ctx.RequestServices <- services.BuildServiceProvider()
-    ctx
 
 /// Await the batch's outcomes landing in the registry —
 /// `ModelFitBatch.submit`'s `TriggerOnce` dispatches each item job on a
@@ -296,7 +289,7 @@ let private okv (label: string) =
     | Ok v -> v
     | Error e -> failtestf "%s refused: %s" label (ModelExecutionRefusal.describe e)
 
-// ── Phase 1011 — the gate rule, and the units on the wire ────────────────
+// ── The gate rule, and the units on the wire ────────────────
 
 let private gateIn (unit: string option) : GateSpec = {
     Name = "rmse"
@@ -494,7 +487,7 @@ let private unitTests =
             | Ok _ -> ()
 
             // Rewrite the stored record into the shape every record written
-            // before Phase 1011 has: no `DiagnosticUnits`, no verdict `Unit`.
+            // before units were carried has: no `DiagnosticUnits`, no verdict `Unit`.
             let mutable rewritten = 0
 
             for file in Directory.EnumerateFiles(root.Path, "*", SearchOption.AllDirectories) do
@@ -792,7 +785,7 @@ let tests =
             | Error ModelExecutionRefusal.ScopeUnavailable -> ()
             | other -> failtestf "expected ScopeUnavailable; got %A" other
         }
-        // ── Phase 640 — the closed carry gaps, at the API tier ────────
+        // ── The closed carry gaps, at the API tier ────────
 
         testCaseAsync "the receipt's job handle is opaque, and the minting rule is stored unvalidated"
         <| async {
@@ -882,7 +875,13 @@ let tests =
 
             // Same artifact, same request, one registered policy.
             let governed =
-                ModelExecutionApiHandler.modelExecutionApi (ctxWithGatePolicy fixture "op-641")
+                ModelExecutionApiHandler.modelExecutionApi (
+                    ctxWith
+                        fixture
+                        "op-641"
+                        (Some [ ReferenceModelScoreProvider.create () ])
+                        (Some ModelExecutionPolicy.refuseGateFailures)
+                )
 
             match!
                 governed.RequestScore {

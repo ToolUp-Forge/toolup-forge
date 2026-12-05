@@ -9,22 +9,21 @@ open ToolUp.Platform
 open ToolUp.Platform.Config.TeamManagement
 open ToolUp.Platform.Infra
 
-// ─── Phase 600 — model-execution submitter API handler ──────────────────
+// ─── Model-execution submitter API handler ──────────────────────────────
 //
 // Builds the `ModelExecutionApi` remoting handler: the out-of-process
-// submitter face of the fit envelope (449), registry (453 + 599 bulk
-// reads), dataset store (448), and scorer (454). Mounted only when
+// submitter face of the fit envelope, registry (with its bulk reads),
+// dataset store, and scorer. Mounted only when
 // `ServerConfig.ModelExecution = FeatureMode.Enabled` (GP 13);
 // resolves every substrate lazily from DI per request and reports a typed
 // `SubstrateDisabled` refusal naming whichever surface is absent.
 //
-// **Where those substrates come from (Phase 728).** `IJobScheduler`,
+// **Where those substrates come from.** `IJobScheduler`,
 // `IAuditLog`, `IDatasetStore`, `ModelFitProviderRegistry` and
 // `ComputeBudgetGuard` are composed by forge on their own config modes.
-// `IModelRegistry` was composed by NOTHING until the Phase 728 leg —
-// `ServerApp.withModelExecution` (`ComposeModelExecution`) — so mounting
-// this face used to mean hand-registering it and finding out on the first
-// request; `ModelExecutionDepsValidator` now names that at startup.
+// `IModelRegistry` is composed by `ServerApp.withModelExecution`
+// (`ComposeModelExecution`), and `ModelExecutionDepsValidator` names an
+// absent one at startup rather than on the first request.
 // `IModelScorer` and `ModelExecutionPolicy` remain consumer-supplied
 // (optionally through the same leg): forge cannot build a scorer without
 // score providers, and an absent policy is `permissive` by design.
@@ -35,17 +34,16 @@ open ToolUp.Platform.Infra
 // anti-impersonation precedent). **Write gating**: submissions + scoring
 // require Owner/Admin in Team/MultiTeam mode (`TeamRoles.canWriteTeamConfig`
 // — the `JobApiHandler.ensureWriteAllowed` shape); reads are ungated
-// within the caller's scope. **Audit (GP 6)**: submissions ride the Phase
-// 599 batch envelope (`ModelFitBatchSubmitted` stamped with the submitter
-// identity); fit runs + registrations + scores emit their own Phase
-// 449/453/454 rows.
+// within the caller's scope. **Audit (GP 6)**: submissions ride the
+// batch envelope (`ModelFitBatchSubmitted` stamped with the submitter
+// identity); fit runs + registrations + scores emit their own rows.
 //
 // **Refusal totality.** Every method body runs inside `guarded`, so an
 // unmapped server-side exception surfaces as
 // `ModelExecutionRefusal.Unexpected` — contract-proven: no endpoint can
 // return a bare exception on the wire.
 //
-// **SpecHash opacity (interface-plan D4 / Phase 603).** The submission's
+// **SpecHash opacity.** The submission's
 // `SpecHash` is stored verbatim — this handler never re-derives or
 // validates it against the payload (`ModelSpecRef.ofPayload` would
 // re-hash, so it is deliberately NOT used here).
@@ -61,7 +59,7 @@ let private mapScoreError (e: ScoreError) : ModelExecutionScoreRefusal =
     | ScoreError.ProviderRefused(k, r) -> ModelExecutionScoreRefusal.ProviderFailed(k, r)
     | ScoreError.StorageFailure r -> ModelExecutionScoreRefusal.StorageFailure r
 
-/// Total refusal mapping for a per-item enqueue failure (Phase 640).
+/// Total refusal mapping for a per-item enqueue failure.
 ///
 /// Each arm is chosen so the class a caller branches on tells it what to
 /// *do*, which is the only reason to type a denial at all:
@@ -87,7 +85,7 @@ let private mapEnqueueRefusal (e: FitEnqueueRefusal) : ModelExecutionRefusal =
         ModelExecutionRefusal.StorageFailure $"schedule storage failure: {m}"
     | FitEnqueueRefusal.TriggerRefused reason -> ModelExecutionRefusal.StorageFailure $"trigger failed: {reason}"
 
-/// The wire projection of one gate verdict (Phase 449 → wire).
+/// The wire projection of one gate verdict.
 let private toWireGateVerdict (v: GateVerdict) : ModelExecutionGateVerdict = {
     Name = v.Name
     Threshold = v.Threshold
@@ -97,7 +95,7 @@ let private toWireGateVerdict (v: GateVerdict) : ModelExecutionGateVerdict = {
     Passed = v.Passed
 }
 
-/// The wire projection of a registered artifact (Phase 453 → wire).
+/// The wire projection of a registered artifact.
 ///
 /// **Timing and cost carry what the registry retains, and nothing
 /// invented.** A registered artifact records when it was registered; the
@@ -138,7 +136,7 @@ let private toWireOutcome (a: ModelArtifact) : ModelExecutionOutcome = {
     RegisteredAt = a.RegisteredAt
 }
 
-/// The wire projection of a dataset version (Phase 448 → wire).
+/// The wire projection of a dataset version.
 let private toWireDatasetVersion (v: DatasetVersion) : ModelExecutionDatasetVersion = {
     DatasetId = v.DatasetId
     Version = v.Version
@@ -166,7 +164,7 @@ let private toFitRequest (scopeId: string) (s: ModelExecutionFitSubmission) : Re
                 Ok {
                     Name = g.Name
                     Threshold = g.Threshold
-                    // Phase 1011 — carried as stated; the envelope holds it
+                    // Carried as stated; the envelope holds it
                     // to the unit the provider reports (`Gate.evaluate`).
                     Unit = g.Unit
                     Direction = d
@@ -193,7 +191,7 @@ let private toFitRequest (scopeId: string) (s: ModelExecutionFitSubmission) : Re
                 Payload = s.SpecPayload
                 // Submitter-minted, opaque — stored verbatim (D4/603).
                 SpecHash = s.SpecHash
-                // Phase 640 — the rule the submitter says it minted under,
+                // The rule the submitter says it minted under,
                 // carried through untouched. Never parsed, never checked
                 // against a registry, never used to re-derive the hash: a
                 // receiver that validated it would have re-acquired exactly
@@ -208,7 +206,7 @@ let private toFitRequest (scopeId: string) (s: ModelExecutionFitSubmission) : Re
                     match g with
                     | Ok v -> Some v
                     | Error _ -> None)
-            // Phase 451 (plan decision D5) — carried through verbatim from
+            // Carried through verbatim from
             // the submitter's declaration; forge never infers it.
             SubmitterClass = s.SubmitterClass
         }
@@ -232,7 +230,7 @@ let modelExecutionApi (ctx: HttpContext) : ModelExecutionApi =
     /// The submitter identity + class stamped into the audit trail (GP 6).
     let submitter = accessContext.UserId
 
-    /// Phase 640 — the deployment's opt-in executor policy. Resolved like
+    /// The deployment's opt-in executor policy. Resolved like
     /// every other substrate here, so an unconfigured deployment gets the
     /// permissive value and behaves exactly as it did before this existed
     /// (GP 11 + GP 13).
@@ -279,7 +277,7 @@ let modelExecutionApi (ctx: HttpContext) : ModelExecutionApi =
     }
 
     /// Shared submission path: validate provider kinds early (deny typed),
-    /// then ride the Phase 599 batch envelope.
+    /// then ride the batch envelope.
     let submitBatch (scopeId: string) (batchId: string) (items: ModelExecutionFitSubmission list) = async {
         match service<IJobScheduler> ctx, service<IAuditLog> ctx with
         | None, _ -> return Error(ModelExecutionRefusal.SubstrateDisabled "job scheduler")
@@ -323,7 +321,7 @@ let modelExecutionApi (ctx: HttpContext) : ModelExecutionApi =
                                     | Error _ -> None)
                         }
 
-                        // Phase 451 — the compute-budget guard, when the
+                        // The compute-budget guard, when the
                         // deployment composed one. Resolved per request
                         // like every other substrate here, so
                         // `FeatureMode.Disabled` (nothing registered) is a
@@ -356,7 +354,7 @@ let modelExecutionApi (ctx: HttpContext) : ModelExecutionApi =
                                             Index = i
                                             // Rendered, not relayed as a
                                             // `Guid`: the handle is opaque
-                                            // on this face (Phase 640), and
+                                            // on this face, and
                                             // the scheduler's choice of
                                             // identity type is an
                                             // implementation detail that
@@ -513,7 +511,7 @@ let modelExecutionApi (ctx: HttpContext) : ModelExecutionApi =
                                                 policy.RefuseGateFailedArtifacts
                                                 && artifact.GateVerdicts |> List.exists (fun v -> not v.Passed)
                                                 ->
-                                                // Phase 640 — the one place
+                                                // The one place
                                                 // on this face where the
                                                 // gate verdicts a fit
                                                 // already produced govern
