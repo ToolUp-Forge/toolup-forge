@@ -57,6 +57,11 @@ let private registeredTests =
             "DelegateTableWriter"
             "_delegate-tables/"
             IFactTableWriterContract.delegateWriterOn
+        IFactTableWriterContract.sliceCostTests
+            "DefaultFactTableWriter"
+            "_fact-tables/"
+            IFactTableWriterContract.defaultWriterOn
+        IFactTableWriterContract.defaultWriterPeriodLayoutTests
         IFactTableWriterContract.preflightTests
         IFactTableWriterContract.tests
             "notifying decorator over DefaultFactTableWriter"
