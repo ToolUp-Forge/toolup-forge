@@ -641,27 +641,46 @@ module FactTableSnapshot =
 
     let private key (row: FactTableSnapshotRow) = row.Subject, row.From, row.To
 
-    /// SHA-256 over the snapshot's canonical content — the watermark's
-    /// content digest. Two runs committing the same rows digest the same.
-    ///
-    /// Framed by `CanonicalFrame` — the label and table, then
-    /// per row its subject path (count first), its period endpoints and its
-    /// cells (count first, each metric and value hash).
-    let digest (snapshot: FactTableSnapshot) : string =
+    /// The digest of one period's rows, framed by `CanonicalFrame`: the
+    /// label, then per row in subject order its subject path (count first)
+    /// and its cells (count first, each metric and value hash).
+    let internal periodDigest (rows: FactTableSnapshotRow list) : string =
         CanonicalFrame.digest [
-            "fact-table-snapshot"
-            snapshot.TableId
-            for r in snapshot.Rows do
+            "fact-table-period"
+            for r in rows |> List.sortBy _.Subject do
                 string r.Subject.Length
                 yield! r.Subject
-                r.From.ToUniversalTime().ToString("o")
-                r.To.ToUniversalTime().ToString("o")
                 string r.Cells.Length
 
                 for c in r.Cells do
                     c.Metric
                     c.ValueHash
         ]
+
+    /// A table's digest from its periods' — each period's endpoints and
+    /// `periodDigest` — so a writer that keeps its rows by period digests the
+    /// table without reading them.
+    let internal ofPeriodDigests (tableId: string) (periods: (DateTime * DateTime * string) list) : string =
+        CanonicalFrame.digest [
+            "fact-table-periods"
+            tableId
+            for from, ``to``, digest in periods |> List.sortBy (fun (from, ``to``, _) -> from, ``to``) do
+                from.ToUniversalTime().ToString("o")
+                ``to``.ToUniversalTime().ToString("o")
+                digest
+        ]
+
+    /// SHA-256 over the snapshot's canonical content — the watermark's
+    /// content digest. Two runs committing the same rows digest the same.
+    ///
+    /// Framed by `CanonicalFrame` — the label and table, then per period
+    /// in period order its endpoints and the digest of its rows
+    /// (`periodDigest`).
+    let digest (snapshot: FactTableSnapshot) : string =
+        snapshot.Rows
+        |> List.groupBy (fun r -> r.From, r.To)
+        |> List.map (fun ((from, ``to``), rows) -> from, ``to``, periodDigest rows)
+        |> ofPeriodDigests snapshot.TableId
 
     /// The readable period of a snapshot row.
     let periodText (row: FactTableSnapshotRow) : string =
@@ -864,6 +883,149 @@ type FactTableHead = {
     /// What that run committed.
     Commit: FactTableCommit
 }
+
+/// One period of a table's committed rows, as the table's head records it.
+type internal FactTablePeriodEntry = {
+    /// Start of the period (inclusive).
+    From: DateTime
+    /// End of the period (exclusive).
+    To: DateTime
+    /// How many committed rows the period holds.
+    Rows: int
+    /// `FactTableSnapshot.periodDigest` of those rows.
+    Digest: string
+    /// The chunk that keeps them, which may keep other periods' rows too.
+    Chunk: string
+}
+
+/// The stored form of the default writer's head: `FactTableHead`'s members,
+/// so a reader of the public head reads it, and the table's committed rows
+/// by period. A head an earlier release wrote has no periods (the member is
+/// absent): its rows are one whole-table snapshot.
+type internal FactTableStoredHead = {
+    /// The table's current commit sequence.
+    Sequence: int64
+    /// The run that committed it.
+    RunId: string
+    /// What that run committed.
+    Commit: FactTableCommit
+    /// The committed rows by period, in period order.
+    Periods: FactTablePeriodEntry list option
+}
+
+/// A table's committed rows kept by period. Each commit keeps the rows it
+/// writes in chunks named for its sequence, a period never split across two,
+/// and the head records each period's row count, digest and chunk. A commit
+/// replacing a slice reads only the chunks of the periods inside it, answers
+/// a split from the head alone, and digests the table from the head's
+/// periods, so its cost follows the slice and never the table's history.
+module internal FactTablePeriodLayout =
+
+    /// The most rows a chunk keeps, unless one period holds more.
+    [<Literal>]
+    let ChunkRows = 1000
+
+    /// How many chunks a read fetches at once.
+    [<Literal>]
+    let ReadParallelism = 8
+
+    /// Whether a period lies inside the slice; every period lies inside no
+    /// slice at all (a whole-table run).
+    let inSlice (slice: TemporalExtent option) (entry: FactTablePeriodEntry) : bool =
+        slice
+        |> Option.forall (fun s ->
+            FactTableRunOptions.contains s (Instant.ofDateTime entry.From) (Instant.ofDateTime entry.To))
+
+    /// Whether the slice would split the period's rows.
+    let splits (slice: TemporalExtent option) (entry: FactTablePeriodEntry) : bool =
+        slice
+        |> Option.exists (fun s ->
+            FactTableRunOptions.splits s (Instant.ofDateTime entry.From) (Instant.ofDateTime entry.To))
+
+    /// The readable period of an entry.
+    let periodText (entry: FactTablePeriodEntry) : string =
+        sprintf "%s..%s" (entry.From.ToString "o") (entry.To.ToString "o")
+
+    /// The table's content digest, from its periods alone.
+    let digest (tableId: string) (periods: FactTablePeriodEntry list) : string =
+        periods
+        |> List.map (fun e -> e.From, e.To, e.Digest)
+        |> FactTableSnapshot.ofPeriodDigests tableId
+
+    /// The chunks a commit at `sequence` keeps `rows` in: grouped by period in
+    /// period order, consecutive periods packed up to `ChunkRows` rows. Each
+    /// chunk is its name, its rows and the entries naming it.
+    let chunk
+        (sequence: int64)
+        (periodOf: 'Row -> DateTime * DateTime)
+        (digestOf: 'Row list -> string)
+        (rows: 'Row list)
+        : (string * 'Row list * FactTablePeriodEntry list) list =
+        let periods = rows |> List.groupBy periodOf |> List.sortBy fst
+
+        let packed =
+            (([], 0, []), periods)
+            ||> List.fold (fun (full, count, current) (period, held) ->
+                if not (List.isEmpty current) && count + held.Length > ChunkRows then
+                    List.rev current :: full, held.Length, [ period, held ]
+                else
+                    full, count + held.Length, (period, held) :: current)
+            |> fun (full, _, current) ->
+                if List.isEmpty current then
+                    full
+                else
+                    List.rev current :: full
+            |> List.rev
+
+        packed
+        |> List.mapi (fun index group ->
+            let name = sprintf "%d-%d" sequence index
+
+            let entries =
+                group
+                |> List.map (fun ((from, ``to``), held) -> {
+                    From = from
+                    To = ``to``
+                    Rows = held.Length
+                    Digest = digestOf held
+                    Chunk = name
+                })
+
+            name, List.collect snd group, entries)
+
+    /// The rows the periods of `entries` hold: each chunk read once, keeping
+    /// only the rows of the periods its entries name. A chunk a head names
+    /// is never read as empty.
+    let read
+        (storage: IBlobStorage)
+        (scopeId: string)
+        (blobOf: string -> string)
+        (periodOf: 'Row -> DateTime * DateTime)
+        (entries: FactTablePeriodEntry list)
+        : Async<Result<'Row list, FactTableWriteError>> =
+        async {
+            let one (chunk: string, named: FactTablePeriodEntry list) = async {
+                let wanted = named |> List.map (fun e -> e.From, e.To) |> Set.ofList
+                let name = blobOf chunk
+
+                match! FactTableBlobIo.tryGet<'Row list> storage scopeId name with
+                | Ok(Some rows) -> return Ok(rows |> List.filter (periodOf >> wanted.Contains))
+                | Ok None ->
+                    return Error(FactTableStorageFailure(sprintf "the table's committed rows '%s' are missing" name))
+                | Error e -> return Error e
+            }
+
+            let! read = Async.Parallel(entries |> List.groupBy _.Chunk |> List.map one, ReadParallelism)
+
+            match
+                read
+                |> Array.tryPick (function
+                    | Error e -> Some e
+                    | Ok _ -> None)
+            with
+            | Some e -> return Error e
+            | None -> return Ok(read |> List.ofArray |> List.collect (Result.defaultValue []))
+        }
 
 /// The claim a table's open run holds in its scope.
 type internal FactTableRunClaimRecord = {
@@ -1516,17 +1678,23 @@ module FactTableOrphanSweep =
 /// **What "atomic" means here.** Validation is all-or-nothing and runs
 /// before the first write: a rejected run writes no fact. The facts of an
 /// accepted run go through one `AssertBatch`, and the table's current run —
-/// its head pointer, snapshot and change summary — moves in one write after
-/// that batch succeeds. A storage failure part-way through the batch leaves
-/// the head where it was and the run open; the facts already written are
-/// content-addressed, so re-committing is exact (the batch write's posture).
-/// A deployment wanting a single physical transaction composes a table
-/// store behind this seam.
+/// its head, which names its committed rows by period, and its change
+/// summary — moves in one write after that batch succeeds. A storage failure
+/// part-way through the batch leaves the head where it was and the run open;
+/// the facts already written are content-addressed, so re-committing is
+/// exact (the batch write's posture). A deployment wanting a single physical
+/// transaction composes a table store behind this seam.
 ///
-/// **Size.** Correct at any size; cost is linear in the run plus the
-/// previous run's snapshot, and it is efficient at small. Runs are staged
-/// and snapshots kept as blobs beside the scope's facts (container = scope,
-/// GP 4), under `_fact-tables/`.
+/// **Size.** Correct at any size. The committed rows are kept by period
+/// (`FactTablePeriodLayout`), so a run that declares a period slice reads and
+/// writes only the committed rows inside it, plus a head whose size follows
+/// the periods the table holds; a whole-table run costs the table. A head
+/// an earlier release wrote names a whole-table snapshot, which the table's
+/// next commit reads once and carries into periods, re-stamping no fact.
+/// Rolled back to that release after such a commit, a table reads as it is
+/// (its head, its facts), and the release's commit is refused naming the
+/// snapshot it cannot find. Runs are staged and rows kept as blobs beside the
+/// scope's facts (container = scope, GP 4), under `_fact-tables/`.
 ///
 /// **Distributed-ready**, single producer per table: all state lives in the
 /// backing stores (rule 4). A table takes one open run per scope
@@ -1556,8 +1724,15 @@ type DefaultFactTableWriter
 
     let headName (tableId: string) = sprintf "%shead/%s.json" root tableId
 
+    // Where a head an earlier release wrote keeps its whole-table snapshot:
+    // read once, by the commit that carries the table into its periods.
     let snapshotName (tableId: string) (sequence: int64) =
         sprintf "%ssnapshots/%s/%020d.json" root tableId sequence
+
+    let chunkName (tableId: string) (chunk: string) =
+        sprintf "%speriods/%s/%s.json" root tableId chunk
+
+    let periodOf (row: FactTableSnapshotRow) = row.From, row.To
 
     // The claim a table's open run holds, and the options a run
     // was opened with. The options are staged with the run's rows: only the
@@ -1628,9 +1803,9 @@ type DefaultFactTableWriter
     let currentSequence
         (scopeId: string)
         (tableId: string)
-        : Async<Result<int64 * FactTableHead option, FactTableWriteError>> =
+        : Async<Result<int64 * FactTableStoredHead option, FactTableWriteError>> =
         async {
-            match! FactTableBlobIo.tryGet<FactTableHead> storage scopeId (headName tableId) with
+            match! FactTableBlobIo.tryGet<FactTableStoredHead> storage scopeId (headName tableId) with
             | Ok(Some head) -> return Ok(head.Sequence, Some head)
             | Ok None -> return Ok(0L, None)
             | Error e -> return Error e
@@ -1943,69 +2118,61 @@ type DefaultFactTableWriter
                                 | _ :: _ as defects ->
                                     return! reject scopeId table opened (FactTableRowsRejected(runId, defects))
                                 | [] ->
-                                    let! previous = async {
+                                    // The table's committed rows by period, as its
+                                    // head records them. A head an earlier release
+                                    // wrote names a whole-table snapshot instead: it
+                                    // is read once, and this commit carries the rows
+                                    // it keeps into periods.
+                                    let! held = async {
                                         match head with
-                                        | None -> return Ok None
+                                        | None -> return Ok([], None)
                                         | Some h ->
-                                            let name = snapshotName table.Id h.Sequence
+                                            match h.Periods with
+                                            | Some periods -> return Ok(periods, None)
+                                            | None ->
+                                                let name = snapshotName table.Id h.Sequence
 
-                                            match! FactTableBlobIo.tryGet<FactTableSnapshot> storage scopeId name with
-                                            | Ok(Some snapshot) -> return Ok(Some snapshot)
-                                            // A head names its snapshot: a missing one is
-                                            // never read as an empty table, which would
-                                            // withdraw nothing and drop every carried row.
-                                            | Ok None ->
-                                                return
-                                                    Error(
-                                                        FactTableStorageFailure(
-                                                            sprintf "the table's current snapshot '%s' is missing" name
+                                                match!
+                                                    FactTableBlobIo.tryGet<FactTableSnapshot> storage scopeId name
+                                                with
+                                                | Ok(Some snapshot) ->
+                                                    let periods =
+                                                        FactTablePeriodLayout.chunk
+                                                            h.Sequence
+                                                            periodOf
+                                                            FactTableSnapshot.periodDigest
+                                                            snapshot.Rows
+                                                        |> List.collect (fun (_, _, entries) -> entries)
+
+                                                    return Ok(periods, Some snapshot)
+                                                // A head names its snapshot: a missing one is
+                                                // never read as an empty table, which would
+                                                // withdraw nothing and drop every carried row.
+                                                | Ok None ->
+                                                    return
+                                                        Error(
+                                                            FactTableStorageFailure(
+                                                                sprintf
+                                                                    "the table's current snapshot '%s' is missing"
+                                                                    name
+                                                            )
                                                         )
-                                                    )
-                                            | Error e -> return Error e
+                                                | Error e -> return Error e
                                     }
 
-                                    match previous with
+                                    match held with
                                     | Error e -> return Error e
-                                    | Ok previous ->
-                                        let next = sequence + 1L
-                                        let written = FactTableSnapshot.ofRows table next rows
-
-                                        // The rows the run replaces: the
-                                        // whole table, or the committed rows inside its
-                                        // slice. A committed row the slice would split
-                                        // refuses the run.
-                                        let inSlice (row: FactTableSnapshotRow) =
-                                            options.Slice
-                                            |> Option.forall (fun slice ->
-                                                FactTableRunOptions.contains
-                                                    slice
-                                                    (Instant.ofDateTime row.From)
-                                                    (Instant.ofDateTime row.To))
-
-                                        let split =
-                                            match options.Slice, previous with
-                                            | Some slice, Some p ->
-                                                p.Rows
-                                                |> List.filter (fun r ->
-                                                    FactTableRunOptions.splits
-                                                        slice
-                                                        (Instant.ofDateTime r.From)
-                                                        (Instant.ofDateTime r.To))
-                                            | _ -> []
-
-                                        match split with
-                                        | first :: _ ->
-                                            let subject: SubjectRef = {
-                                                Hierarchy = table.Hierarchy
-                                                Path = first.Subject
-                                            }
-
+                                    | Ok(periods, legacy) ->
+                                        // A committed row the slice would split refuses
+                                        // the run, answered from the head.
+                                        match periods |> List.filter (FactTablePeriodLayout.splits options.Slice) with
+                                        | first :: _ as split ->
                                             let reason =
                                                 sprintf
-                                                    "the slice splits %d committed row(s), the first %s at %s; a slice must contain each committed row it overlaps"
+                                                    "the slice splits %d committed row(s) in %d period(s), the first %s; a slice must contain each committed row it overlaps"
+                                                    (split |> List.sumBy _.Rows)
                                                     split.Length
-                                                    (Fact.subjectRendering subject)
-                                                    (FactTableSnapshot.periodText first)
+                                                    (FactTablePeriodLayout.periodText first)
 
                                             return!
                                                 reject
@@ -2014,97 +2181,179 @@ type DefaultFactTableWriter
                                                     opened
                                                     (FactTableRunOptionsRefused(table.Id, reason))
                                         | [] ->
-                                            let replaced =
-                                                previous
-                                                |> Option.map (fun p -> {
-                                                    p with
-                                                        Rows = p.Rows |> List.filter inSlice
-                                                })
+                                            // The rows the run replaces: the whole table,
+                                            // or the committed rows inside its slice. Only
+                                            // their periods are read.
+                                            let replacing, carried =
+                                                periods |> List.partition (FactTablePeriodLayout.inSlice options.Slice)
 
-                                            let carried =
-                                                previous
-                                                |> Option.map (fun p -> p.Rows |> List.filter (inSlice >> not))
-                                                |> Option.defaultValue []
+                                            let replacingPeriods =
+                                                replacing |> List.map (fun e -> e.From, e.To) |> Set.ofList
 
-                                            // The table after the commit: the carried rows
-                                            // and the run's, in canonical order.
-                                            let snapshot = {
-                                                written with
-                                                    Rows =
-                                                        carried @ written.Rows
-                                                        |> List.sortBy (fun r -> r.Subject, r.From, r.To)
-                                            }
+                                            let inSlice = periodOf >> replacingPeriods.Contains
 
-                                            let committedAt = now ()
-
-                                            let watermark: FactTableWatermark = {
-                                                TableId = table.Id
-                                                Sequence = next
-                                                CommittedAt = committedAt
-                                                ContentDigest = FactTableSnapshot.digest snapshot
-                                            }
-
-                                            let removed = FactTableSnapshot.removedRows replaced written
-
-                                            let drafts = draftsFor table runId provenance options watermark rows removed
-
-                                            match! facts.AssertBatch(scope, drafts) with
-                                            | Error e ->
-                                                return
-                                                    Error(
-                                                        FactTableStorageFailure(
-                                                            sprintf
-                                                                "the fact store refused the run's facts: %s"
-                                                                (FactStoreError.describe e)
-                                                        )
-                                                    )
-                                            | Ok receipt ->
-                                                let commit: FactTableCommit = {
-                                                    Watermark = watermark
-                                                    RowCount = rows.Length
-                                                    FactsWritten = receipt.AssertedCount + receipt.SupersedingCount
-                                                    Change = FactTableSnapshot.changes table.Hierarchy replaced written
-                                                    BatchDigest = receipt.Digest
-                                                }
-
-                                                let committed = FactTableRun.commit commit opened
-
-                                                let newHead: FactTableHead = {
-                                                    Sequence = next
-                                                    RunId = runId
-                                                    Commit = commit
-                                                }
-
-                                                match!
-                                                    FactTableBlobIo.put
+                                            let! replacedRows =
+                                                match legacy with
+                                                | Some snapshot -> async {
+                                                    return Ok(snapshot.Rows |> List.filter inSlice)
+                                                  }
+                                                | None ->
+                                                    FactTablePeriodLayout.read
                                                         storage
                                                         scopeId
-                                                        (snapshotName table.Id next)
-                                                        snapshot
-                                                with
-                                                | Error e -> return Error e
-                                                | Ok() ->
-                                                    // The swap: the table's current run moves here.
-                                                    match!
-                                                        FactTableBlobIo.put storage scopeId (headName table.Id) newHead
-                                                    with
-                                                    | Error e -> return Error e
+                                                        (chunkName table.Id)
+                                                        periodOf
+                                                        replacing
+
+                                            match replacedRows with
+                                            | Error e -> return Error e
+                                            | Ok replacedRows ->
+                                                let next = sequence + 1L
+                                                let written = FactTableSnapshot.ofRows table next rows
+
+                                                // The chunks this commit keeps: the run's rows,
+                                                // and the carried rows of a whole-table snapshot.
+                                                // Every other carried period keeps its chunk.
+                                                let carriedRows, kept =
+                                                    match legacy with
+                                                    | Some snapshot -> snapshot.Rows |> List.filter (inSlice >> not), []
+                                                    | None -> [], carried
+
+                                                let chunks =
+                                                    FactTablePeriodLayout.chunk
+                                                        next
+                                                        periodOf
+                                                        FactTableSnapshot.periodDigest
+                                                        (carriedRows @ written.Rows)
+
+                                                let committedPeriods =
+                                                    kept @ (chunks |> List.collect (fun (_, _, entries) -> entries))
+                                                    |> List.sortBy (fun e -> e.From, e.To)
+
+                                                let replaced =
+                                                    head
+                                                    |> Option.map (fun h -> {
+                                                        TableId = table.Id
+                                                        Sequence = h.Sequence
+                                                        Rows = replacedRows
+                                                    })
+
+                                                let committedAt = now ()
+
+                                                let watermark: FactTableWatermark = {
+                                                    TableId = table.Id
+                                                    Sequence = next
+                                                    CommittedAt = committedAt
+                                                    ContentDigest =
+                                                        FactTablePeriodLayout.digest table.Id committedPeriods
+                                                }
+
+                                                let removed = FactTableSnapshot.removedRows replaced written
+
+                                                let drafts =
+                                                    draftsFor table runId provenance options watermark rows removed
+
+                                                // A chunk this commit wrote is read by nothing
+                                                // once the commit has failed.
+                                                let discard (names: string list) = async {
+                                                    for name in names do
+                                                        let! _ = storage.Delete(scopeId, chunkName table.Id name) // best-effort-write: an unnamed chunk is read by nothing; the head still names the table's chunks
+
+                                                        ()
+                                                }
+
+                                                match! facts.AssertBatch(scope, drafts) with
+                                                | Error e ->
+                                                    return
+                                                        Error(
+                                                            FactTableStorageFailure(
+                                                                sprintf
+                                                                    "the fact store refused the run's facts: %s"
+                                                                    (FactStoreError.describe e)
+                                                            )
+                                                        )
+                                                | Ok receipt ->
+                                                    let commit: FactTableCommit = {
+                                                        Watermark = watermark
+                                                        RowCount = rows.Length
+                                                        FactsWritten = receipt.AssertedCount + receipt.SupersedingCount
+                                                        Change =
+                                                            FactTableSnapshot.changes table.Hierarchy replaced written
+                                                        BatchDigest = receipt.Digest
+                                                    }
+
+                                                    let committed = FactTableRun.commit commit opened
+
+                                                    let newHead: FactTableStoredHead = {
+                                                        Sequence = next
+                                                        RunId = runId
+                                                        Commit = commit
+                                                        Periods = Some committedPeriods
+                                                    }
+
+                                                    let rec writeChunks remaining = async {
+                                                        match remaining with
+                                                        | [] -> return Ok()
+                                                        | (name, chunkRows: FactTableSnapshotRow list, _) :: rest ->
+                                                            match!
+                                                                FactTableBlobIo.put
+                                                                    storage
+                                                                    scopeId
+                                                                    (chunkName table.Id name)
+                                                                    chunkRows
+                                                            with
+                                                            | Error e -> return Error e
+                                                            | Ok() -> return! writeChunks rest
+                                                    }
+
+                                                    let chunkNames = chunks |> List.map (fun (name, _, _) -> name)
+
+                                                    // The swap: the table's current run moves here,
+                                                    // its periods with it, in one write.
+                                                    let! swapped = async {
+                                                        match! writeChunks chunks with
+                                                        | Error e -> return Error e
+                                                        | Ok() ->
+                                                            return!
+                                                                FactTableBlobIo.put
+                                                                    storage
+                                                                    scopeId
+                                                                    (headName table.Id)
+                                                                    newHead
+                                                    }
+
+                                                    match swapped with
+                                                    | Error e ->
+                                                        do! discard chunkNames
+                                                        return Error e
                                                     | Ok() ->
                                                         match! putRecord scopeId committed with
                                                         | Error e -> return Error e
                                                         | Ok() ->
-                                                            // The superseded snapshot is
-                                                            // read by nothing once the head moved, so
-                                                            // a table keeps one snapshot, not one per
-                                                            // commit. A refused delete leaves bytes
-                                                            // nothing reads; the commit stands.
-                                                            match head with
-                                                            | Some h ->
-                                                                let superseded = snapshotName table.Id h.Sequence
-                                                                let! _ = storage.Delete(scopeId, superseded) // best-effort-write: a surviving superseded snapshot is read by nothing; the head names the current one
+                                                            // What the head no longer names is read by
+                                                            // nothing: the chunks of the periods replaced,
+                                                            // and a carried whole-table snapshot. A refused
+                                                            // delete leaves bytes nothing reads; the commit
+                                                            // stands.
+                                                            let named =
+                                                                committedPeriods |> List.map _.Chunk |> Set.ofList
+
+                                                            match legacy, head with
+                                                            | Some _, Some h ->
+                                                                let! _ =
+                                                                    storage.Delete(
+                                                                        scopeId,
+                                                                        snapshotName table.Id h.Sequence
+                                                                    ) // best-effort-write: a surviving carried snapshot is read by nothing; the head names the table's periods
 
                                                                 ()
-                                                            | None -> ()
+                                                            | _ ->
+                                                                do!
+                                                                    periods
+                                                                    |> List.map _.Chunk
+                                                                    |> List.distinct
+                                                                    |> List.filter (named.Contains >> not)
+                                                                    |> discard
 
                                                             do! endRun scopeId
 
