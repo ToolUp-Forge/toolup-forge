@@ -163,6 +163,10 @@ module ComputeBudgetSurface =
     [<Literal>]
     let ModelFitEnqueue = "model-fit-enqueue"
 
+    /// A scoring call by the forecast tool (`ModelForecasts.BudgetSurface`).
+    [<Literal>]
+    let ModelForecast = "forecast-with-model"
+
 /// The admit → audit → settle → meter cycle, shared by both
 /// enforcement points so they cannot drift.
 ///

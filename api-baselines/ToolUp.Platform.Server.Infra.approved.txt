@@ -520,6 +520,7 @@ ToolUp.Platform.Infra.ComputeBudgetReservation.ScopeId : System.String { get }
 ToolUp.Platform.Infra.ComputeBudgetSurface (class)
 ToolUp.Platform.Infra.ComputeBudgetSurface.ExternalCompute : System.String (literal)
 ToolUp.Platform.Infra.ComputeBudgetSurface.ModelFitEnqueue : System.String (literal)
+ToolUp.Platform.Infra.ComputeBudgetSurface.ModelForecast : System.String (literal)
 ToolUp.Platform.Infra.ComputeCostModel (class)
 ToolUp.Platform.Infra.ComputeCostModel..ctor(Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.String], System.Decimal], Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.String], Microsoft.FSharp.Core.FSharpFunc`2[System.TimeSpan, System.Decimal]])
 ToolUp.Platform.Infra.ComputeCostModel.Admit : Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.String], System.Decimal] { get }

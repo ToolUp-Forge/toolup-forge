@@ -243,7 +243,7 @@ module ModelForecasts =
 
     /// The compute-budget surface a scoring call is admitted at.
     [<Literal>]
-    let BudgetSurface = "forecast-with-model"
+    let BudgetSurface = ComputeBudgetSurface.ModelForecast
 
     /// The frame's subject column.
     [<Literal>]

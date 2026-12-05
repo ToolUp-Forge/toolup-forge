@@ -1385,6 +1385,29 @@ let private fitEnqueueTests =
 // test reads the counts. Many writers race one reader here; every read must
 // answer a consistent snapshot and nothing may be lost.
 
+let private surfaceVocabularyTests =
+    testList "the enforcement points share one surface vocabulary" [
+        testCase "the forecast tool's surface is a named value in the vocabulary"
+        <| fun () ->
+            let vocabulary = [
+                ComputeBudgetSurface.ExternalCompute
+                ComputeBudgetSurface.ModelFitEnqueue
+                ComputeBudgetSurface.ModelForecast
+            ]
+
+            Expect.contains
+                vocabulary
+                ToolUp.Facts.ModelForecasts.BudgetSurface
+                "the forecast surface is in the vocabulary"
+
+            Expect.equal
+                ToolUp.Facts.ModelForecasts.BudgetSurface
+                "forecast-with-model"
+                "the recorded string is unchanged"
+
+            Expect.equal (List.distinct vocabulary) vocabulary "no two enforcement points share a name"
+    ]
+
 let private recordingStressTests =
     testList "recording doubles are safe to write from many threads" [
         testCase "many writers and a concurrent reader neither throw nor lose a row"
@@ -1442,5 +1465,6 @@ let tests =
         meteringTests
         storeTests
         fitEnqueueTests
+        surfaceVocabularyTests
         recordingStressTests
     ]
