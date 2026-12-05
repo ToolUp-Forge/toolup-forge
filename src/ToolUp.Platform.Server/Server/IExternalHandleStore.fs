@@ -195,12 +195,14 @@ type ExternalResolution =
     /// The handle's `ScopeId` disagreed with the run's. A GP 4 refusal —
     /// nothing was written.
     | ScopeMismatch of handleScope: string * runScope: string
-    /// This deployment has no in-process scheduler / no handle store, so
-    /// there is nothing to drive.
+    /// This deployment registered no completion sink (no scheduler bound to
+    /// a handle store), so there is nothing to drive.
     | SinkNotConfigured
 
-/// Phase 320 — the seam the completion-callback ingress drives a job run
-/// through, implemented by the in-process job scheduler.
+/// The seam the completion-callback ingress drives a job run through.
+/// Both shipped schedulers implement it: the in-process scheduler, which
+/// takes its handle store at construction, and the Quartz companion, which
+/// is bound one afterwards through `IExternalCompletionBinding`.
 ///
 /// **Why a separate interface rather than a member on `IJobScheduler`.**
 /// F# cannot author a default interface member, and `IJobScheduler` has in-tree and
