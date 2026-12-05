@@ -29,7 +29,9 @@ open ToolUp.Platform.Compose
 //   1. the fixtures and their recorded digests, and the profile version
 //      across the document, the registry, the manifest and the binding;
 //   2. the document's tables against the registry, in both directions,
-//      each node kind's member table in the registry's order;
+//      each node kind's member table in the registry's order, and every
+//      member's type and presence in §P3.0's closed grammar, which every
+//      vector's members are held to;
 //   3. the registered setting grammars against the vectors that must
 //      admit, or refuse, a setting value, and the content a vector
 //      declares against the files it carries under its contentRoot, and
@@ -243,6 +245,15 @@ let fixtureFindings (p: Profile) : string list = [
 ]
 
 // ── 2. the document against the registry ─────────────────────────────
+
+/// The registry's shape for each object a forecasts node holds, by the name §P3.23 and the binding give it.
+let private forecastShape =
+    function
+    | "declaration" -> "forecasts.declarations"
+    | "rounding" -> "forecasts.declarations.rounding"
+    | "format" -> "forecasts.declarations.format"
+    | "calendar" -> "forecasts.calendar"
+    | other -> other
 
 let private tokenSections = [
     "§P2.1 `appRoot.base`", "appRoot.base"
@@ -534,9 +545,9 @@ let documentFindings (p: Profile) : string list = [
     let forecastKind = p.Registry |> prop "nodeKinds" |> Option.bind (prop "forecasts")
 
     let forecastObject name =
-        forecastKind
-        |> Option.bind (prop "objects")
-        |> Option.bind (prop name)
+        p.Registry
+        |> prop "shapes"
+        |> Option.bind (prop (forecastShape name))
         |> memberNames
 
     match sectionOf doc "### §P3.23 `forecasts`" with
@@ -590,13 +601,15 @@ let documentFindings (p: Profile) : string list = [
     match sectionOf doc "### §P3.18 What declared content obliges" with
     | None -> "the document has no §P3.18 section, which the registry's declaredContent renders"
     | Some section ->
-        let entry = declared |> Option.bind (prop "entry") |> memberNames
+        for shape in [ "layoutRef.content"; "pageRef.content" ] do
+            let entry = p.Registry |> prop "shapes" |> Option.bind (prop shape) |> memberNames
 
-        if entry.IsEmpty || firstTableTokens section <> entry then
-            sprintf
-                "declared content: §P3.18 lists the entry members %A, the registry %A"
-                (firstTableTokens section)
-                entry
+            if entry.IsEmpty || firstTableTokens section <> entry then
+                sprintf
+                    "declared content: §P3.18 lists the entry members %A, the registry's %s shape %A"
+                    (firstTableTokens section)
+                    shape
+                    entry
 
         yield!
             both
@@ -2957,6 +2970,614 @@ let narrativeLearningFindings (p: Profile) (read: string -> JsonElement) : strin
         "no accepted vector carries a learning loop, so §P3.24 went untested"
 ]
 
+// ── 3n. the member grammar ───────────────────────────────────────────
+
+/// §P3.0's forms, closed here as well as in the registry's `memberGrammar`, so a form added to the registry alone is a
+/// finding rather than a widening of the grammar.
+let private grammarTypes = [
+    "string"
+    "booleanString"
+    "countString"
+    "decimalString"
+    "citation"
+    "token"
+    "array"
+    "map"
+    "shape"
+]
+
+let private grammarScalars =
+    set [ "string"; "booleanString"; "countString"; "decimalString"; "citation" ]
+
+let private grammarPresences = [ "required"; "optional"; "oneOf"; "when" ]
+let private grammarConditions = [ "present"; "member"; "all" ]
+let private grammarFaults = [ "absent"; "unfit"; "value" ]
+
+/// The faults a document can commit against the grammar, each of which some refused vector must exhibit. `only` (a
+/// registered token a member does not take) is not among them: the profile names no class for it.
+let private violableForms = [
+    "wrong-scalar"
+    "out-of-bounds"
+    "token-outside"
+    "empty"
+    "missing"
+    "unfit"
+    "one-of"
+]
+
+let private keysOf (e: JsonElement) =
+    if e.ValueKind = JsonValueKind.Object then
+        [ for x in e.EnumerateObject() -> x.Name ]
+    else
+        []
+
+let private shapesOf (p: Profile) (name: string) =
+    p.Registry |> prop "shapes" |> Option.bind (prop name)
+
+/// Every member list the registry gives, each node kind's and each shape's, named as a shape path names its owner.
+let private memberLists (p: Profile) : (string * JsonElement list) list = [
+    for kind, spec in members (prop "nodeKinds" p.Registry) -> kind, elements "members" spec
+    for shape, list in members (prop "shapes" p.Registry) ->
+        shape,
+        (if list.ValueKind = JsonValueKind.Array then
+             List.ofSeq (list.EnumerateArray())
+         else
+             [])
+]
+
+let private tokensIn (p: Profile) (vocabulary: string) =
+    tokensOf p vocabulary |> Option.bind (prop "tokens") |> strings
+
+/// What is wrong with `t` as a §P3.0 type of the member `owner`.`name`.
+let rec private typeFormFaults (p: Profile) (owner: string) (name: string) (t: JsonElement) : string list = [
+    let at = sprintf "%s.%s" owner name
+
+    let notAForm () =
+        sprintf "%s: its type %s is not a form §P3.0 admits" at (t.GetRawText())
+
+    let boundsOf (bounds: JsonElement) (allowed: string list) (valid: JsonElement -> bool) = [
+        if bounds.ValueKind <> JsonValueKind.Object then
+            notAForm ()
+        else
+            for key in keysOf bounds do
+                if not (List.contains key allowed) || not (valid (bounds.GetProperty key)) then
+                    sprintf "%s: its bound %s is not one §P3.0 admits" at key
+    ]
+
+    match t.ValueKind with
+    | JsonValueKind.String when grammarScalars.Contains(t.GetString()) -> ()
+    | JsonValueKind.Object ->
+        match keysOf t with
+        | [ "countString" ] ->
+            yield!
+                boundsOf (t.GetProperty "countString") [ "min"; "max" ] (fun b ->
+                    b.ValueKind = JsonValueKind.Number && fst (b.TryGetInt32()) && b.GetInt32() >= 0)
+        | [ "decimalString" ] ->
+            yield!
+                boundsOf (t.GetProperty "decimalString") [ "above"; "atMost"; "below" ] (fun b ->
+                    b.ValueKind = JsonValueKind.String
+                    && Option.isSome (decimalString (Some(b.GetString()))))
+        | "token" :: rest when rest = [] || rest = [ "only" ] ->
+            let vocabulary = str "token" t |> Option.defaultValue ""
+            let registered = tokensIn p vocabulary
+
+            if registered.IsEmpty then
+                sprintf "%s: its token names %s, which the registry's tokens do not hold" at vocabulary
+
+            for only in strings (prop "only" t) do
+                if not (List.contains only registered) then
+                    sprintf "%s: it takes only %s, which %s does not register" at only vocabulary
+        | collection :: rest when
+            (collection = "array" || collection = "map")
+            && (rest = [] || rest = [ "nonEmpty" ])
+            ->
+            match prop "nonEmpty" t with
+            | Some b when b.ValueKind <> JsonValueKind.True -> sprintf "%s: nonEmpty is written only as true" at
+            | _ -> ()
+
+            yield! typeFormFaults p owner name (t.GetProperty collection)
+        | [ "shape" ] ->
+            let shape = str "shape" t |> Option.defaultValue ""
+
+            if shapesOf p shape |> Option.isNone then
+                sprintf "%s: it holds the shape %s, which the registry's shapes do not hold" at shape
+            elif shape <> at then
+                sprintf "%s: it holds the shape %s, which is not named by its path" at shape
+        | _ -> notAForm ()
+    | _ -> notAForm ()
+]
+
+/// The vocabulary a member of `siblings` ranges over, when its type is a token or a boolean string.
+let private valuesOf (p: Profile) (siblings: JsonElement list) (name: string) : string list option =
+    siblings
+    |> List.tryFind (fun m -> str "name" m = Some name)
+    |> Option.bind (prop "type")
+    |> Option.bind (fun t ->
+        if t.ValueKind = JsonValueKind.String && t.GetString() = "booleanString" then
+            Some [ "true"; "false" ]
+        else
+            str "token" t |> Option.map (tokensIn p))
+
+let rec private conditionFormFaults (p: Profile) (at: string) (siblings: JsonElement list) (c: JsonElement) = [
+    let named = siblings |> List.choose (str "name")
+
+    let sibling (key: string) = [
+        match str key c with
+        | Some m when List.contains m named -> ()
+        | other -> sprintf "%s: its condition names %A, which is not a member beside it" at other
+    ]
+
+    match keysOf c with
+    | [ "present" ] -> yield! sibling "present"
+    | [ "member"; "in" ] ->
+        yield! sibling "member"
+        let values = strings (prop "in" c)
+
+        if values.IsEmpty then
+            sprintf "%s: its condition lists no value" at
+
+        match str "member" c |> Option.bind (valuesOf p siblings) with
+        | Some admitted ->
+            for v in values do
+                if not (List.contains v admitted) then
+                    sprintf "%s: its condition reads %s, which its member never holds" at v
+        | None -> ()
+    | [ "all" ] ->
+        let all = elements "all" c
+
+        if all.Length < 2 then
+            sprintf "%s: an all condition joins fewer than two" at
+
+        for x in all do
+            yield! conditionFormFaults p at siblings x
+    | _ -> sprintf "%s: its condition %s is not a form §P3.0 admits" at (c.GetRawText())
+]
+
+let rec private presenceFormFaults
+    (p: Profile)
+    (at: string)
+    (self: string)
+    (siblings: JsonElement list)
+    (inWhen: bool)
+    (pr: JsonElement)
+    : string list =
+    [
+        let notAForm () =
+            sprintf "%s: its presence %s is not a form §P3.0 admits" at (pr.GetRawText())
+
+        match pr.ValueKind with
+        | JsonValueKind.String ->
+            match pr.GetString() with
+            | "required"
+            | "optional" -> ()
+            | "absent" when inWhen -> ()
+            | _ -> notAForm ()
+        | JsonValueKind.Object ->
+            match keysOf pr with
+            | [ "optional" ] ->
+                let q = pr.GetProperty "optional"
+
+                if q.ValueKind <> JsonValueKind.Object || keysOf q |> List.isEmpty then
+                    notAForm ()
+
+                for key in keysOf q do
+                    match key, str key q with
+                    | "default", Some _ -> ()
+                    | "rule", Some rule when
+                        Regex.IsMatch(rule, @"^P4\.[0-9]+$")
+                        && p.Document.Contains(sprintf "### §%s " rule)
+                        ->
+                        ()
+                    | "rule", rule -> sprintf "%s: its rule %A is not a §P4 section of the document" at rule
+                    | _ -> notAForm ()
+            | [ "oneOf" ] ->
+                let group = strings (prop "oneOf" pr)
+                let named = siblings |> List.choose (str "name")
+
+                if group.Length < 2 || not (List.contains self group) then
+                    notAForm ()
+
+                for m in group do
+                    if not (List.contains m named) then
+                        sprintf "%s: its oneOf names %s, which is not a member beside it" at m
+            | [ "when"; "then"; "else" ] ->
+                yield! conditionFormFaults p at siblings (pr.GetProperty "when")
+                yield! presenceFormFaults p at self siblings true (pr.GetProperty "then")
+                yield! presenceFormFaults p at self siblings true (pr.GetProperty "else")
+            | _ -> notAForm ()
+        | _ -> notAForm ()
+    ]
+
+let private refusedAsFaults (p: Profile) (at: string) (r: JsonElement) = [
+    let registered = strings (prop "refusalClasses" p.Registry)
+
+    let named (c: JsonElement) = [
+        if
+            c.ValueKind <> JsonValueKind.String
+            || not (List.contains (c.GetString()) registered)
+        then
+            sprintf "%s: refusedAs names %s, which is not a refusal class the registry lists" at (c.GetRawText())
+    ]
+
+    match r.ValueKind with
+    | JsonValueKind.String -> yield! named r
+    | JsonValueKind.Object when not (keysOf r |> List.isEmpty) ->
+        for key in keysOf r do
+            if List.contains key grammarFaults then
+                yield! named (r.GetProperty key)
+            else
+                sprintf "%s: refusedAs names the fault %s, which §P3.0 does not" at key
+    | _ -> sprintf "%s: refusedAs %s is not a form §P3.0 admits" at (r.GetRawText())
+]
+
+/// The registry against §P3.0: every member of every kind and shape in the grammar, every shape held by a member, and
+/// the forms the registry's `memberGrammar` and the document's §P3.0 enumerate are this check's.
+let memberGrammarFormFindings (p: Profile) : string list = [
+    let lists = memberLists p
+
+    if lists.IsEmpty then
+        "the registry gives no member list"
+
+    for owner, list in lists do
+        let names = list |> List.choose (str "name")
+
+        for name in names |> List.countBy id |> List.filter (snd >> (<) 1) |> List.map fst do
+            sprintf "%s: the member %s is listed twice" owner name
+
+        for m in list do
+            let name = str "name" m |> Option.defaultValue "?"
+            let at = sprintf "%s.%s" owner name
+
+            match keysOf m with
+            | [ "name"; "type"; "presence" ]
+            | [ "name"; "type"; "presence"; "refusedAs" ] ->
+                yield! typeFormFaults p owner name (m.GetProperty "type")
+                yield! presenceFormFaults p at name list false (m.GetProperty "presence")
+
+                match prop "refusedAs" m with
+                | Some r -> yield! refusedAsFaults p at r
+                | None -> ()
+            | keys -> sprintf "%s: its members are %A, not name, type, presence and an optional refusedAs" at keys
+
+    for kind, spec in members (prop "nodeKinds" p.Registry) do
+        match prop "refusedAs" spec with
+        | Some r -> yield! refusedAsFaults p kind r
+        | None -> ()
+
+    // Every shape is held by a member, so none is a form nothing reads.
+    let held =
+        lists
+        |> List.collect (fun (owner, list) -> list |> List.choose (str "name") |> List.map (sprintf "%s.%s" owner))
+        |> Set.ofList
+
+    for shape, _ in members (prop "shapes" p.Registry) do
+        if not (held.Contains shape) then
+            sprintf "the shape %s is held by no member" shape
+
+    // The forms, as the registry and the document enumerate them.
+    let grammar = prop "memberGrammar" p.Registry
+
+    let section =
+        sectionOf p.Document "### §P3.0 The member grammar" |> Option.defaultValue ""
+
+    let tables = [
+        for t in Regex.Matches(section, @"(?m)(?:^\|.*(?:\n|$))+") -> firstColumnTokens t.Value
+    ]
+
+    for i, (what, forms) in
+        List.indexed [
+            "types", grammarTypes
+            "presence", grammarPresences
+            "conditions", grammarConditions
+        ] do
+        yield!
+            both
+                ("§P3.0 " + what)
+                ("this check", forms)
+                ("the registry's memberGrammar", grammar |> Option.bind (prop what) |> members |> List.map fst)
+
+        yield!
+            both
+                ("§P3.0 " + what)
+                ("this check", forms)
+                ("the document", List.tryItem i tables |> Option.defaultValue [])
+
+    yield!
+        both
+            "§P3.0 faults"
+            ("this check", grammarFaults)
+            ("the registry's memberGrammar", grammar |> Option.bind (prop "faults") |> members |> List.map fst)
+]
+
+/// A fault a composition commits against the grammar: its form, where, and the class §P3.0 refuses it under.
+type private MemberFault = {
+    Form: string
+    Path: string
+    Class: string option
+}
+
+let private classFor (refused: JsonElement option) (fault: string) =
+    match refused with
+    | Some r when r.ValueKind = JsonValueKind.String -> Some(r.GetString())
+    | Some r -> str fault r
+    | None -> None
+
+let rec private conditionHolds (c: JsonElement) (node: JsonElement) =
+    match keysOf c with
+    | [ "present" ] -> str "present" c |> Option.bind (fun m -> prop m node) |> Option.isSome
+    | [ "member"; "in" ] ->
+        match str "member" c |> Option.bind (fun m -> str m node) with
+        | Some v -> List.contains v (strings (prop "in" c))
+        | None -> false
+    | _ -> elements "all" c |> List.forall (fun x -> conditionHolds x node)
+
+let rec private conditionNames (c: JsonElement) : string list = [
+    yield! Option.toList (str "present" c)
+    yield! Option.toList (str "member" c)
+
+    for x in elements "all" c do
+        yield! conditionNames x
+]
+
+let rec private presenceNames (pr: JsonElement) : string list = [
+    match prop "when" pr with
+    | Some c ->
+        yield! conditionNames c
+        yield! presenceNames (pr.GetProperty "then")
+        yield! presenceNames (pr.GetProperty "else")
+    | None -> ()
+]
+
+/// The presence `pr` selects for `node`: required, optional or absent, or the group a oneOf names.
+let rec private presenceIn (pr: JsonElement) (node: JsonElement) : Choice<string, string list> =
+    match pr.ValueKind with
+    | JsonValueKind.String -> Choice1Of2(pr.GetString())
+    | _ ->
+        match prop "oneOf" pr, prop "when" pr with
+        | Some group, _ -> Choice2Of2(strings (Some group))
+        | None, Some c -> presenceIn (pr.GetProperty(if conditionHolds c node then "then" else "else")) node
+        | None, None -> Choice1Of2 "optional"
+
+/// The faults `v` commits against the type `t`, at `path`, refused under `refused`.
+let rec private valueFaults
+    (p: Profile)
+    (t: JsonElement)
+    (v: JsonElement)
+    (path: string)
+    (refused: JsonElement option)
+    : MemberFault list =
+    [
+        let fault form kind = {
+            Form = form
+            Path = path
+            Class = classFor refused kind
+        }
+
+        let text =
+            if v.ValueKind = JsonValueKind.String then
+                Some(v.GetString())
+            else
+                None
+
+        match t.ValueKind with
+        | JsonValueKind.String ->
+            let fits =
+                match t.GetString() with
+                | "string" -> text.IsSome
+                | "booleanString" -> text = Some "true" || text = Some "false"
+                | "countString" -> countString text |> Option.isSome
+                | "decimalString" -> decimalString text |> Option.isSome
+                | _ -> v.ValueKind = JsonValueKind.Object
+
+            if not fits then
+                fault "wrong-scalar" "value"
+        | _ ->
+            match keysOf t with
+            | "countString" :: _ ->
+                match countString text with
+                | None -> fault "wrong-scalar" "value"
+                | Some n ->
+                    let b = t.GetProperty "countString"
+                    let bound key = prop key b |> Option.map _.GetInt32()
+
+                    if
+                        (bound "min" |> Option.exists (fun m -> n < m))
+                        || (bound "max" |> Option.exists (fun m -> n > m))
+                    then
+                        fault "out-of-bounds" "value"
+            | "decimalString" :: _ ->
+                match decimalString text with
+                | None -> fault "wrong-scalar" "value"
+                | Some d ->
+                    let b = t.GetProperty "decimalString"
+                    let bound key = decimalString (str key b)
+
+                    if
+                        (bound "above" |> Option.exists (fun a -> d <= a))
+                        || (bound "atMost" |> Option.exists (fun a -> d > a))
+                        || (bound "below" |> Option.exists (fun a -> d >= a))
+                    then
+                        fault "out-of-bounds" "value"
+            | "token" :: _ ->
+                match text with
+                | None -> fault "wrong-scalar" "value"
+                | Some token when not (List.contains token (tokensIn p (str "token" t |> Option.defaultValue ""))) -> {
+                    Form = "token-outside"
+                    Path = path
+                    Class = Some "token-unregistered"
+                  }
+                | Some token when
+                    prop "only" t
+                    |> Option.exists (fun o -> not (List.contains token (strings (Some o))))
+                    ->
+                    fault "only" "value"
+                | Some _ -> ()
+            | collection :: _ when collection = "array" || collection = "map" ->
+                let kind =
+                    if collection = "array" then
+                        JsonValueKind.Array
+                    else
+                        JsonValueKind.Object
+
+                if v.ValueKind <> kind then
+                    fault "wrong-scalar" "value"
+                else
+                    let items = [
+                        if kind = JsonValueKind.Array then
+                            for i, x in Seq.indexed (v.EnumerateArray()) -> sprintf "%s[%d]" path i, x
+                        else
+                            for x in v.EnumerateObject() -> sprintf "%s.%s" path x.Name, x.Value
+                    ]
+
+                    if items.IsEmpty && prop "nonEmpty" t |> Option.isSome then
+                        fault "empty" "value"
+
+                    for at, x in items do
+                        yield! valueFaults p (t.GetProperty collection) x at refused
+            | _ ->
+                match shapesOf p (str "shape" t |> Option.defaultValue "") with
+                | Some shape when v.ValueKind = JsonValueKind.Object ->
+                    yield! objectFaults p (List.ofSeq (shape.EnumerateArray())) v path Set.empty refused
+                | _ -> fault "wrong-scalar" "value"
+    ]
+
+/// The faults `node` commits against the member list `list`: an unknown member (which a reader ignores), each member's
+/// value, and each member's presence, a presence conditioned on a member whose token is unregistered not judged.
+and private objectFaults
+    (p: Profile)
+    (list: JsonElement list)
+    (node: JsonElement)
+    (path: string)
+    (core: Set<string>)
+    (inherited: JsonElement option)
+    : MemberFault list =
+    [
+        let names = list |> List.choose (str "name")
+
+        for name in keysOf node do
+            if not (List.contains name names) && not (core.Contains name) then
+                {
+                    Form = "unknown"
+                    Path = sprintf "%s.%s" path name
+                    Class = None
+                }
+
+        let refusedOf (m: JsonElement) =
+            match prop "refusedAs" m with
+            | Some r -> Some r
+            | None -> inherited
+
+        let values = [
+            for m in list do
+                let name = str "name" m |> Option.defaultValue "?"
+
+                match prop name node with
+                | Some v -> name, valueFaults p (m.GetProperty "type") v (sprintf "%s.%s" path name) (refusedOf m)
+                | None -> ()
+        ]
+
+        for _, faults in values do
+            yield! faults
+
+        let unregistered =
+            values
+            |> List.filter (snd >> List.exists (fun f -> f.Form = "token-outside"))
+            |> List.map fst
+            |> Set.ofList
+
+        for m in list do
+            let name = str "name" m |> Option.defaultValue "?"
+            let presence = m.GetProperty "presence"
+            let at = sprintf "%s.%s" path name
+            let here = prop name node |> Option.isSome
+
+            if not (presenceNames presence |> List.exists unregistered.Contains) then
+                match presenceIn presence node with
+                | Choice2Of2 group when List.tryHead group = Some name ->
+                    match group |> List.filter (fun g -> prop g node |> Option.isSome) with
+                    | [ _ ] -> ()
+                    | [] -> {
+                        Form = "one-of"
+                        Path = at
+                        Class = classFor (refusedOf m) "absent"
+                      }
+                    | _ -> {
+                        Form = "one-of"
+                        Path = at
+                        Class = classFor (refusedOf m) "unfit"
+                      }
+                | Choice1Of2 "required" when not here -> {
+                    Form = "missing"
+                    Path = at
+                    Class = classFor (refusedOf m) "absent"
+                  }
+                | Choice1Of2 "absent" when here -> {
+                    Form = "unfit"
+                    Path = at
+                    Class = classFor (refusedOf m) "unfit"
+                  }
+                | _ -> ()
+    ]
+
+/// Every node of a profile-only kind in `doc`, held to its kind's member list.
+let private memberFaults (p: Profile) (doc: JsonElement) : MemberFault list =
+    let kinds = members (prop "nodeKinds" p.Registry) |> Map.ofList
+
+    let rec walk (n: JsonElement) = [
+        match str "kind" n |> Option.bind kinds.TryFind with
+        | Some spec ->
+            yield!
+                objectFaults
+                    p
+                    (elements "members" spec)
+                    n
+                    (sprintf "%s %s" (str "kind" n |> Option.defaultValue "?") (str "id" n |> Option.defaultValue "?"))
+                    (set [ "kind"; "id"; "children" ])
+                    (prop "refusedAs" spec)
+        | None -> ()
+
+        for c in elements "children" n do
+            yield! walk c
+    ]
+
+    walk doc
+
+/// §P3.0 over every vector: an accepted vector commits no fault, and a round-trip one carries no unknown member; every
+/// fault in a refused vector is refused under the class the vector names; and each form a document can violate has a
+/// refused vector exhibiting it.
+let memberGrammarFindings (p: Profile) (read: string -> JsonElement) : string list = [
+    yield! memberGrammarFormFindings p
+    let exhibited = Collections.Generic.HashSet<string>()
+
+    for e in vectorEntries p do
+        let id = str "id" e |> Option.defaultValue "?"
+        let faults = memberFaults p (read (str "file" e |> Option.defaultValue ""))
+
+        match str "reject" e with
+        | Some refusal ->
+            for f in faults |> List.filter (fun f -> f.Form <> "unknown") do
+                if f.Class = Some refusal then
+                    exhibited.Add f.Form |> ignore
+                else
+                    sprintf
+                        "%s: refused as %s, and its %s fault at %s is refused as %s"
+                        id
+                        refusal
+                        f.Form
+                        f.Path
+                        (f.Class |> Option.defaultValue "no class the profile names")
+        | None ->
+            for f in faults do
+                match f.Form with
+                | "unknown" when str "kind" e <> Some "round-trip" -> ()
+                | "unknown" -> sprintf "%s: %s is a member its kind does not list, which a round trip drops" id f.Path
+                | form -> sprintf "%s: accepted, and it commits a %s fault at %s" id form f.Path
+
+    for form in violableForms do
+        if not (exhibited.Contains form) then
+            sprintf "no vector is refused for a %s fault, so that form of §P3.0 went untested" form
+]
+
 let private readVector (p: Profile) (file: string) =
     readJson (Path.Combine(p.Dir, "fixtures", file))
 
@@ -3627,9 +4248,9 @@ let surfaceFindings (p: Profile) (surface: Surface) : string list = [
         yield! resolveTarget ("forecasts." + name) target
 
     let objectNames name =
-        forecastKind
-        |> Option.bind (prop "objects")
-        |> Option.bind (prop name)
+        p.Registry
+        |> prop "shapes"
+        |> Option.bind (prop (forecastShape name))
         |> memberNames
 
     for key, registered, fieldsKey in
@@ -3884,7 +4505,7 @@ let surfaceFindings (p: Profile) (surface: Surface) : string list = [
         match defaults with
         | None -> "narrativeLearning: the binding's defaults are not a NarrativeLearningPolicy forge holds"
         | Some _ ->
-            let registryPresence name =
+            let registryMember name =
                 p.Registry
                 |> prop "nodeKinds"
                 |> Option.bind (prop "narrativeLearning")
@@ -3892,8 +4513,12 @@ let surfaceFindings (p: Profile) (surface: Surface) : string list = [
                 |> Option.map (_.EnumerateArray() >> List.ofSeq)
                 |> Option.defaultValue []
                 |> List.tryFind (fun m -> str "name" m = Some name)
-                |> Option.bind (str "presence")
-                |> Option.defaultValue ""
+
+            let registryDefault name =
+                registryMember name
+                |> Option.bind (prop "presence")
+                |> Option.bind (prop "optional")
+                |> Option.bind (str "default")
 
             for name, absent in [ "window", fst learningDefaults; "threshold", snd learningDefaults ] do
                 let bound =
@@ -3909,7 +4534,7 @@ let surfaceFindings (p: Profile) (surface: Surface) : string list = [
                         absent
                         bound
 
-                if not ((registryPresence name).Contains(sprintf "absent for %d" absent)) then
+                if registryDefault name <> Some(string absent) then
                     sprintf "narrativeLearning.%s: the registry does not say an absent member means %d" name absent
 
             if field "MaxRunsKept" <> Some learningWindowMax then
@@ -3918,7 +4543,15 @@ let surfaceFindings (p: Profile) (surface: Surface) : string list = [
                     learningWindowMax
                     (field "MaxRunsKept")
 
-            if not ((registryPresence "window").Contains(sprintf "to %d" learningWindowMax)) then
+            let windowMax =
+                registryMember "window"
+                |> Option.bind (prop "type")
+                |> Option.bind (prop "countString")
+                |> Option.bind (prop "max")
+                |> Option.filter (fun m -> m.ValueKind = JsonValueKind.Number)
+                |> Option.map _.GetInt32()
+
+            if windowMax <> Some learningWindowMax then
                 sprintf "narrativeLearning.window: the registry does not bound it at %d" learningWindowMax
 
         let learningSteps = learningBinding |> Option.bind (prop "compose")
@@ -4031,6 +4664,11 @@ let tests =
             expectNone (narrativeLearningFindings p (readVector p))
         }
 
+        test "every registry member is in §P3.0's grammar, and every vector's members are held to it" {
+            let p = load ()
+            expectNone (memberGrammarFindings p (readVector p))
+        }
+
         test "§P8's facet declaration is certified against the core's facet-family vectors" {
             expectNone (facetFindings (load ()))
         }
@@ -4086,6 +4724,17 @@ let tests =
             let forecastWith = edited forecastFindings
             let navigationWith = edited navigationFindings
             let learningWith = edited narrativeLearningFindings
+            let grammarWith = edited memberGrammarFindings
+
+            // The registry, edited as text; every edit must land or the plant proves nothing.
+            let registryWith (from: string) (into: string) =
+                let text = p.Registry.GetRawText()
+                Expect.stringContains text from "the plant must land in the registry"
+
+                {
+                    p with
+                        Registry = JsonDocument.Parse(text.Replace(from, into)).RootElement
+                }
 
             // One vector's environment, edited as the manifest's text, through the rules a start answers.
             let environmentWith check (from: string) (into: string) =
@@ -4107,6 +4756,45 @@ let tests =
                 "{\"kind\":\"groundedNarrative\",\"displayName\":\"Daily insights\""
 
             let planted = [
+                // the member grammar: a member put back to prose, a form only one rendering knows, a fault refused
+                // under another class, and a vector outside the grammar or no longer exhibiting a fault.
+                "a member's type put back to prose",
+                memberGrammarFindings
+                    (registryWith
+                        "\"type\": { \"array\": { \"shape\": \"clientShell.home\" }, \"nonEmpty\": true }"
+                        "\"type\": \"array of home entry objects\"")
+                    (readVector p)
+                "a member's presence put back to prose",
+                memberGrammarFindings
+                    (registryWith
+                        "{ \"name\": \"fastPath\", \"type\": \"booleanString\", \"presence\": \"required\" }"
+                        "{ \"name\": \"fastPath\", \"type\": \"booleanString\", \"presence\": \"required; a boolean\" }")
+                    (readVector p)
+                "a form the registry's memberGrammar lists and this check does not",
+                memberGrammarFormFindings (registryWith "\"map\": \"{ map: type" "\"plantedMap\": \"{ map: type")
+                "a form the document's §P3.0 lists and this check does not",
+                memberGrammarFormFindings {
+                    p with
+                        Document = p.Document.Replace("| `map` | `{ \"map\"", "| `plantedMap` | `{ \"map\"")
+                }
+                "a refusedAs naming no registered class",
+                memberGrammarFormFindings (
+                    registryWith "\"refusedAs\": \"home-entry-malformed\"" "\"refusedAs\": \"planted-class\""
+                )
+                "a presence deferring to a rule the document does not have",
+                memberGrammarFormFindings (registryWith "\"rule\": \"P4.107\"" "\"rule\": \"P4.999\"")
+                "a shape no member holds",
+                memberGrammarFormFindings (registryWith "\"standingSubscription.parameters\": [" "\"plantedShape\": [")
+                "a kind's faults refused under another class than its vectors say",
+                memberGrammarFindings
+                    (registryWith "\"refusedAs\": \"ai-funding-malformed\"" "\"refusedAs\": \"theme-malformed\"")
+                    (readVector p)
+                "an accepted window written as a word",
+                grammarWith "narrative-learning" "\"window\":\"8\"" "\"window\":\"eight\""
+                "an unknown member in a round-trip vector",
+                grammarWith "narrative-learning" "\"threshold\":\"4\"" "\"threshold\":\"4\",\"planted\":\"4\""
+                "the wrong-scalar vector's window brought back within its type",
+                grammarWith "reject-narrative-learning-window-not-count" "\"window\":\"eight\"" "\"window\":\"8\""
                 // a forecasts vector refused, or accepted, for the wrong reason.
                 "an accepted forecast of a metric no declared table carries",
                 forecastWith "forecasts" "\"metrics\":[\"units\"]" "\"metrics\":[\"footfall\"]"
@@ -4174,7 +4862,7 @@ let tests =
                     p with
                         Document =
                             p.Document.Replace(
-                                "| `intervalLevel` | decimal string | OPTIONAL; absent when the forecast states no interval |\n",
+                                "| `intervalLevel` | decimal string | OPTIONAL, strictly between 0 and 1; absent for `linearTrend` and when the forecast states no interval (§P4.109) |\n",
                                 ""
                             )
                 }
@@ -4217,7 +4905,7 @@ let tests =
                     surface
                 "a forecasts compose step brought by a later profile",
                 surfaceFindings
-                    (withBinding (fun t -> t.Replace("\"since\": \"profile 7.18;", "\"since\": \"profile 7.99;")))
+                    (withBinding (fun t -> t.Replace("\"since\": \"profile 7.18;", "\"since\": \"profile 99.0;")))
                     surface
                 // a zone vector refused, or accepted, for the wrong reason.
                 "an accepted subscription naming a zone the database does not",
@@ -4401,7 +5089,7 @@ let tests =
                     surface
                 "an answer-gate compose step brought by a later profile",
                 surfaceFindings
-                    (withBinding (fun t -> t.Replace("\"since\": \"profile 7.15;", "\"since\": \"profile 7.99;")))
+                    (withBinding (fun t -> t.Replace("\"since\": \"profile 7.15;", "\"since\": \"profile 99.0;")))
                     surface
                 // a navigation vector refused, or accepted, for the wrong reason.
                 "the accepted navigation naming a unit whose pages are not granted",
@@ -4534,7 +5222,7 @@ let tests =
                         p with
                             Registry =
                                 JsonDocument
-                                    .Parse(p.Registry.GetRawText().Replace("absent for 5", "absent for 6"))
+                                    .Parse(p.Registry.GetRawText().Replace("\"default\": \"5\"", "\"default\": \"6\""))
                                     .RootElement
                     }
                     surface
@@ -4544,7 +5232,7 @@ let tests =
                         p with
                             Registry =
                                 JsonDocument
-                                    .Parse(p.Registry.GetRawText().Replace("from 1 to 50;", "from 1 to 60;"))
+                                    .Parse(p.Registry.GetRawText().Replace("\"max\": 50 }", "\"max\": 60 }"))
                                     .RootElement
                     }
                     surface
@@ -4573,7 +5261,7 @@ let tests =
                     surface
                 "a learning compose step brought by a later profile",
                 surfaceFindings
-                    (withBinding (fun t -> t.Replace("\"since\": \"profile 7.19;", "\"since\": \"profile 7.99;")))
+                    (withBinding (fun t -> t.Replace("\"since\": \"profile 7.19;", "\"since\": \"profile 99.0;")))
                     surface
                 // an address vector refused, or accepted, for the wrong reason.
                 "the accepted narrative selecting by a capture its page lacks",
@@ -4807,7 +5495,7 @@ let tests =
                     surface
                 "a stored page's seed-at-start step brought by a later profile",
                 surfaceFindings
-                    (withBinding (fun t -> t.Replace("\"since\": \"profile 7.14;", "\"since\": \"profile 7.99;")))
+                    (withBinding (fun t -> t.Replace("\"since\": \"profile 7.14;", "\"since\": \"profile 99.0;")))
                     surface
                 // a digest vector refused, or accepted, for the wrong reason.
                 "an undeclared section in the accepted digest vector",

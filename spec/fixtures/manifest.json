@@ -3,7 +3,7 @@
   "formatVersion": 1,
   "profile": "server-app-host",
   "profileKind": "vocabulary",
-  "profileVersion": "7.19",
+  "profileVersion": "8.0",
   "registry": "../registry.json",
   "conformanceFamilies": [
     "document",
@@ -3174,6 +3174,18 @@
       "reject": "narrative-learning-malformed",
       "detect": "profile",
       "description": "The narrative-learning vector with a window of 4 and a threshold of 6 (section P4.112): no class could be refused in more runs than the window counts, so the loop would learn while nothing ever recurs. A narrative is declared, so section P4.111 is met."
+    },
+    {
+      "id": "profile-server-app-host/reject-narrative-learning-window-not-count",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-narrative-learning-window-not-count.json",
+      "sha256": "ec7c50a375f8b8f9721c12306ed9fa6cdc7b307d674597be373f8973cce064cc",
+      "reject": "narrative-learning-malformed",
+      "detect": "profile",
+      "description": "The narrative-learning vector with its window written as a word, eight (section P3.0, section P4.112): a value outside the member's type, a count string, so the vector exhibits the grammar's value fault on a scalar. A narrative is declared, so section P4.111 is met."
     }
   ]
 }

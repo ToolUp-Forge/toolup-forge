@@ -2,8 +2,39 @@
   "specification": "app-composition-wire",
   "coreVersion": 1,
   "profile": "server-app-host",
-  "profileVersion": "7.19",
-  "note": "The machine-readable rendering of composition-profile.md sections P2, P3 and P8. Normative; the composition-profile surface check in this repository compares the two renderings and fails when they disagree. Counts appear nowhere: this file is the enumeration.",
+  "profileVersion": "8.0",
+  "note": "The machine-readable rendering of composition-profile.md sections P2, P3 and P8. Normative; the composition-profile surface check in this repository compares the two renderings and fails when they disagree. Counts appear nowhere: this file is the enumeration. Every member of every node kind, and of every named shape a member holds, states its type and its presence in the closed grammar memberGrammar enumerates (section P3.0), so a tool checks a composition's members against this file without reading prose.",
+  "memberGrammar": {
+    "note": "Section P3.0. A member is { name, type, presence } and, where a fault in it is refused under a class of its own, refusedAs; members are listed in canonical order. Every form is listed here and no other is admitted. A constraint the grammar does not state (a blank name, a duplicate, a reference to another node, a bound set by another member) is a composition rule's (section P4). A member a kind does not list is an unknown member, which a reader ignores and never refuses (core section 9.3).",
+    "types": {
+      "string": "a JSON string",
+      "booleanString": "the format's boolean spelling, true or false, as a string",
+      "countString": "a count string (section P3.23); or { countString: { min?, max? } }, the bounds inclusive",
+      "decimalString": "a decimal string (section P3.23); or { decimalString: { above?, atMost?, below? } }, each bound a decimal string",
+      "citation": "a citation object, held to core section 6",
+      "token": "{ token: vocabulary, only? }: a token of the vocabulary under tokens, and one of only when given",
+      "array": "{ array: type, nonEmpty? }: a JSON array of the type, at least one element when nonEmpty",
+      "map": "{ map: type, nonEmpty? }: a JSON object from names to the type, at least one member when nonEmpty",
+      "shape": "{ shape: name }: a JSON object whose members are the named entry of shapes, named by the path of the member that holds it"
+    },
+    "presence": {
+      "required": "carried",
+      "optional": "carried or not; or { optional: { default?, rule? } }: an absent member reads as default, which a writer omits and a reader admits written, and rule names the composition rule that decides further when it is carried",
+      "oneOf": "{ oneOf: [names] }: exactly one of the named members is carried",
+      "when": "{ when: condition, then: presence, else: presence }: the presence the condition selects, where absent says the member is not carried; a condition over a member whose token is outside its vocabulary is not judged"
+    },
+    "conditions": {
+      "present": "{ present: member }: the member is carried",
+      "member": "{ member: member, in: [values] }: the member is carried and is one of the values",
+      "all": "{ all: [conditions] }: every condition holds"
+    },
+    "faults": {
+      "absent": "a member the presence requires and the node does not carry, or none of a oneOf",
+      "unfit": "a member carried where the presence says absent, or two of a oneOf",
+      "value": "a member carried with a value outside its type"
+    },
+    "refusedAs": "A refusal class, or { absent?, unfit?, value? } naming one per fault. On a node kind it covers every member; on a member, the member and everything its value holds; the nearest one names the class. A token outside its vocabulary is token-unregistered (section P6) whatever refusedAs says. A fault none of them names a class for is a malformed node, for which the profile names no class."
+  },
   "tokens": {
     "appRoot.base": {
       "closure": "closed",
@@ -252,35 +283,35 @@
   "nodeKinds": {
     "clientShell": {
       "members": [
-        { "name": "home", "type": "array of home entry objects", "presence": "optional; absent when the shell declares none, never empty" },
-        { "name": "browserHistory", "type": "token", "presence": "optional; absent when the client has none" },
-        { "name": "adminArea", "type": "token", "presence": "optional; absent when administration modules appear inline" }
+        { "name": "home", "type": { "array": { "shape": "clientShell.home" }, "nonEmpty": true }, "presence": "optional", "refusedAs": "home-entry-malformed" },
+        { "name": "browserHistory", "type": { "token": "clientShell.browserHistory" }, "presence": "optional" },
+        { "name": "adminArea", "type": { "token": "clientShell.adminArea" }, "presence": "optional" }
       ],
       "leaf": true
     },
     "layoutRef": {
       "members": [
         { "name": "name", "type": "string", "presence": "required" },
-        { "name": "view", "type": "token", "presence": "optional; fuaranUI when present" },
-        { "name": "viewSpec", "type": "citation", "presence": "per moduleRef.view, when view is present" },
-        { "name": "content", "type": "array of content entry objects", "presence": "optional; non-empty when present" }
+        { "name": "view", "type": { "token": "moduleRef.view", "only": ["fuaranUI"] }, "presence": "optional" },
+        { "name": "viewSpec", "type": "citation", "presence": { "when": { "member": "view", "in": ["fuaranUI"] }, "then": "optional", "else": "absent" }, "refusedAs": "citation-unexpected" },
+        { "name": "content", "type": { "array": { "shape": "layoutRef.content" }, "nonEmpty": true }, "presence": "optional", "refusedAs": "content-malformed" }
       ],
       "leaf": false
     },
     "pageRef": {
       "members": [
         { "name": "route", "type": "string", "presence": "required" },
-        { "name": "audience", "type": "token", "presence": "required" },
-        { "name": "roles", "type": "array of string", "presence": "required when audience is scope; absent otherwise" },
-        { "name": "relationship", "type": "string", "presence": "required when audience is client; absent otherwise" },
-        { "name": "readers", "type": "array of string", "presence": "required when audience is publication; absent otherwise" },
-        { "name": "publishingScope", "type": "string", "presence": "required when audience is publication; absent otherwise" },
-        { "name": "view", "type": "token", "presence": "required" },
-        { "name": "viewSpec", "type": "citation", "presence": "per moduleRef.view" },
+        { "name": "audience", "type": { "token": "pageRef.audience" }, "presence": "required" },
+        { "name": "roles", "type": { "array": "string" }, "presence": { "when": { "member": "audience", "in": ["scope"] }, "then": "required", "else": "absent" } },
+        { "name": "relationship", "type": "string", "presence": { "when": { "member": "audience", "in": ["client"] }, "then": "required", "else": "absent" } },
+        { "name": "readers", "type": { "array": "string" }, "presence": { "when": { "member": "audience", "in": ["publication"] }, "then": "required", "else": "absent" }, "refusedAs": { "value": "page-publication-malformed" } },
+        { "name": "publishingScope", "type": "string", "presence": { "when": { "member": "audience", "in": ["publication"] }, "then": "required", "else": "absent" }, "refusedAs": { "value": "page-publication-malformed" } },
+        { "name": "view", "type": { "token": "moduleRef.view" }, "presence": "required" },
+        { "name": "viewSpec", "type": "citation", "presence": { "when": { "member": "view", "in": ["fuaranUI"] }, "then": "optional", "else": "absent" }, "refusedAs": "citation-unexpected" },
         { "name": "title", "type": "string", "presence": "optional" },
         { "name": "layout", "type": "string", "presence": "optional" },
-        { "name": "captures", "type": "object of token", "presence": "optional; non-empty when present" },
-        { "name": "content", "type": "array of content entry objects", "presence": "optional; non-empty when present" }
+        { "name": "captures", "type": { "map": { "token": "pageRef.captures" }, "nonEmpty": true }, "presence": "optional" },
+        { "name": "content", "type": { "array": { "shape": "pageRef.content" }, "nonEmpty": true }, "presence": "optional", "refusedAs": "content-malformed" }
       ],
       "leaf": false
     },
@@ -288,33 +319,35 @@
       "members": [
         { "name": "displayName", "type": "string", "presence": "required" },
         { "name": "moduleId", "type": "string", "presence": "required" },
-        { "name": "template", "type": "string", "presence": "optional; absent when the narrative carries its own prompt and section plan" },
+        { "name": "template", "type": "string", "presence": "optional" },
         { "name": "pageRoute", "type": "string", "presence": "optional" },
         { "name": "principal", "type": "string", "presence": "required" },
         { "name": "title", "type": "string", "presence": "required" },
-        { "name": "prompt", "type": "string", "presence": "required without template; optional beside it, a re-wording" },
-        { "name": "dependsOnMetrics", "type": "array of string", "presence": "required; may be empty" },
-        { "name": "sections", "type": "array of section objects", "presence": "required without template; optional beside it, re-wordings, never empty" },
-        { "name": "allowsConjecture", "type": "boolean string", "presence": "optional; omitted when false" },
-        { "name": "tags", "type": "array of string", "presence": "required; may be empty" },
-        { "name": "surface", "type": "token", "presence": "required" },
-        { "name": "onCommit", "type": "array of string", "presence": "required; may be empty" },
+        { "name": "prompt", "type": "string", "presence": { "when": { "present": "template" }, "then": "optional", "else": "required" } },
+        { "name": "dependsOnMetrics", "type": { "array": "string" }, "presence": "required" },
+        { "name": "sections", "type": { "array": { "shape": "groundedNarrative.sections" }, "nonEmpty": true }, "presence": { "when": { "present": "template" }, "then": "optional", "else": "required" } },
+        { "name": "allowsConjecture", "type": "booleanString", "presence": { "optional": { "default": "false" } } },
+        { "name": "tags", "type": { "array": "string" }, "presence": "required" },
+        { "name": "surface", "type": { "token": "groundedNarrative.surface" }, "presence": "required" },
+        { "name": "onCommit", "type": { "array": "string" }, "presence": "required" },
         { "name": "page", "type": "string", "presence": "optional" },
-        { "name": "address", "type": "string", "presence": "optional; absent when the narrative is published under no address" },
-        { "name": "pageCapture", "type": "string", "presence": "optional; carried only beside page and address" },
-        { "name": "cadence", "type": "string", "presence": "optional" },
-        { "name": "timeZone", "type": "string", "presence": "optional; carried only beside cadence; absent when the cadence is read in UTC" },
-        { "name": "runsAs", "type": "string", "presence": "optional" },
-        { "name": "triggers", "type": "array of trigger objects", "presence": "optional; absent when no tolerance enqueues the run, never empty" },
-        { "name": "knowledgeReads", "type": "array of string", "presence": "optional; absent when the narrative reads no knowledge, never empty" }
+        { "name": "address", "type": "string", "presence": "optional" },
+        { "name": "pageCapture", "type": "string", "presence": { "when": { "all": [{ "present": "page" }, { "present": "address" }] }, "then": "optional", "else": "absent" } },
+        { "name": "cadence", "type": "string", "presence": { "when": { "present": "runsAs" }, "then": "required", "else": "absent" } },
+        { "name": "timeZone", "type": "string", "presence": { "when": { "present": "cadence" }, "then": "optional", "else": "absent" } },
+        { "name": "runsAs", "type": "string", "presence": { "when": { "present": "cadence" }, "then": "required", "else": "absent" } },
+        { "name": "triggers", "type": { "array": { "shape": "groundedNarrative.triggers" }, "nonEmpty": true }, "presence": "optional" },
+        { "name": "knowledgeReads", "type": { "array": "string", "nonEmpty": true }, "presence": "optional" }
       ],
+      "refusedAs": "narrative-malformed",
       "leaf": false
     },
     "aiFunding": {
       "members": [
-        { "name": "policy", "type": "token", "presence": "required" },
-        { "name": "keyEnv", "type": "string", "presence": "optional" }
+        { "name": "policy", "type": { "token": "aiFunding.policy" }, "presence": "required" },
+        { "name": "keyEnv", "type": "string", "presence": { "when": { "member": "policy", "in": ["platformOnly", "permissiveWithPlatformFallback"] }, "then": "required", "else": "absent" } }
       ],
+      "refusedAs": "ai-funding-malformed",
       "parentSlot": "aiProvider",
       "leaf": true
     },
@@ -322,38 +355,40 @@
       "members": [
         { "name": "source", "type": "string", "presence": "required" },
         { "name": "contentHash", "type": "string", "presence": "required" },
-        { "name": "columns", "type": "array of column objects", "presence": "required; non-empty" }
+        { "name": "columns", "type": { "array": { "shape": "referenceData.columns" }, "nonEmpty": true }, "presence": "required" }
       ],
+      "refusedAs": "reference-data-malformed",
       "leaf": true
     },
     "dataDelivery": {
       "members": [
         { "name": "source", "type": "string", "presence": "required" },
-        { "name": "mode", "type": "profile token", "presence": "required" },
-        { "name": "module", "type": "string", "presence": "optional" },
-        { "name": "principal", "type": "string", "presence": "optional" },
-        { "name": "cadence", "type": "string", "presence": "optional" },
-        { "name": "timeZone", "type": "string", "presence": "optional; carried only by a scheduledPull; absent when the cadence is read in UTC" },
-        { "name": "location", "type": "string", "presence": "optional" },
-        { "name": "tables", "type": "array of string", "presence": "optional; non-empty when present" }
+        { "name": "mode", "type": { "token": "dataDelivery.mode" }, "presence": "required" },
+        { "name": "module", "type": "string", "presence": { "when": { "member": "mode", "in": ["upload"] }, "then": "required", "else": "absent" }, "refusedAs": { "absent": "delivery-member-absent", "unfit": "delivery-member-unfit" } },
+        { "name": "principal", "type": "string", "presence": { "when": { "member": "mode", "in": ["scheduledPull", "watched"] }, "then": "required", "else": "absent" }, "refusedAs": { "absent": "delivery-member-absent", "unfit": "delivery-member-unfit" } },
+        { "name": "cadence", "type": "string", "presence": { "when": { "member": "mode", "in": ["scheduledPull"] }, "then": "required", "else": "absent" }, "refusedAs": { "absent": "delivery-member-absent", "unfit": "delivery-member-unfit" } },
+        { "name": "timeZone", "type": "string", "presence": { "when": { "member": "mode", "in": ["scheduledPull"] }, "then": "optional", "else": "absent" }, "refusedAs": { "absent": "delivery-member-absent", "unfit": "delivery-member-unfit" } },
+        { "name": "location", "type": "string", "presence": { "when": { "member": "mode", "in": ["watched"] }, "then": "required", "else": "absent" }, "refusedAs": { "absent": "delivery-member-absent", "unfit": "delivery-member-unfit" } },
+        { "name": "tables", "type": { "array": "string", "nonEmpty": true }, "presence": { "when": { "member": "mode", "in": ["scheduledPull"] }, "then": "required", "else": "absent" }, "refusedAs": { "absent": "delivery-member-absent", "unfit": "delivery-member-unfit" } }
       ],
       "leaf": true
     },
     "entityReads": {
       "members": [
-        { "name": "reads", "type": "array of edge objects", "presence": "required; may be empty" }
+        { "name": "reads", "type": { "array": { "shape": "entityReads.reads" } }, "presence": "required" }
       ],
+      "refusedAs": "entity-reads-malformed",
       "parentSlots": ["vectorStore", "embeddingProvider"],
       "leaf": true
     },
     "reportTemplate": {
       "members": [
         { "name": "displayName", "type": "string", "presence": "required" },
-        { "name": "format", "type": "profile token", "presence": "required" },
-        { "name": "body", "type": "string", "presence": "required for a text body; absent for a binary one" },
-        { "name": "source", "type": "string", "presence": "required for a binary body; absent for a text one" },
-        { "name": "contentHash", "type": "string", "presence": "required for a binary body; absent for a text one" },
-        { "name": "placeholders", "type": "array of placeholder objects", "presence": "required; may be empty" }
+        { "name": "format", "type": { "token": "reportTemplate.format" }, "presence": "required" },
+        { "name": "body", "type": "string", "presence": { "when": { "member": "format", "in": ["markdown", "html", "pdf"] }, "then": "required", "else": "absent" }, "refusedAs": "template-body-unfit" },
+        { "name": "source", "type": "string", "presence": { "when": { "member": "format", "in": ["docx", "xlsx"] }, "then": "required", "else": "absent" }, "refusedAs": "template-body-unfit" },
+        { "name": "contentHash", "type": "string", "presence": { "when": { "member": "format", "in": ["docx", "xlsx"] }, "then": "required", "else": "absent" }, "refusedAs": "template-body-unfit" },
+        { "name": "placeholders", "type": { "array": { "shape": "reportTemplate.placeholders" } }, "presence": "required", "refusedAs": "template-placeholder-malformed" }
       ],
       "leaf": true
     },
@@ -368,9 +403,9 @@
     },
     "subscriptionPrincipal": {
       "members": [
-        { "name": "userId", "type": "string", "presence": "exactly one of userId and userIdSetting" },
+        { "name": "userId", "type": "string", "presence": { "oneOf": ["userId", "userIdSetting"] }, "refusedAs": "principal-user-malformed" },
         { "name": "displayName", "type": "string", "presence": "required" },
-        { "name": "userIdSetting", "type": "string", "presence": "exactly one of userId and userIdSetting" }
+        { "name": "userIdSetting", "type": "string", "presence": { "oneOf": ["userId", "userIdSetting"] }, "refusedAs": "principal-user-malformed" }
       ],
       "leaf": true
     },
@@ -379,24 +414,25 @@
         { "name": "displayName", "type": "string", "presence": "required" },
         { "name": "producer", "type": "string", "presence": "required" },
         { "name": "template", "type": "string", "presence": "required" },
-        { "name": "parameters", "type": "array of parameter objects", "presence": "optional; non-empty when present" },
+        { "name": "parameters", "type": { "array": { "shape": "standingSubscription.parameters" }, "nonEmpty": true }, "presence": "optional" },
         { "name": "schedule", "type": "string", "presence": "required" },
-        { "name": "timeZone", "type": "string", "presence": "optional; absent when the schedule is read in UTC" },
+        { "name": "timeZone", "type": "string", "presence": "optional" },
         { "name": "principal", "type": "string", "presence": "required" },
-        { "name": "recipients", "type": "array of string", "presence": "required unless audience is present; absent beside audience; may be empty" },
-        { "name": "audience", "type": "string", "presence": "optional; absent when the subscription names its recipients" },
-        { "name": "operationalRecipients", "type": "array of string", "presence": "optional; carried only beside audience; non-empty when present" },
-        { "name": "format", "type": "profile token", "presence": "required" },
-        { "name": "digest", "type": "digest object", "presence": "optional; absent when the email carries only where to read the report" }
+        { "name": "recipients", "type": { "array": "string", "nonEmpty": true }, "presence": { "oneOf": ["recipients", "audience"] }, "refusedAs": { "absent": "subscription-recipients-empty", "unfit": "subscription-addressed-twice", "value": "subscription-recipients-empty" } },
+        { "name": "audience", "type": "string", "presence": { "oneOf": ["recipients", "audience"] }, "refusedAs": { "absent": "subscription-recipients-empty", "unfit": "subscription-addressed-twice", "value": "subscription-recipients-empty" } },
+        { "name": "operationalRecipients", "type": { "array": "string", "nonEmpty": true }, "presence": { "when": { "present": "audience" }, "then": "optional", "else": "absent" }, "refusedAs": "subscription-operational-recipients-unfit" },
+        { "name": "format", "type": { "token": "standingSubscription.format" }, "presence": "required" },
+        { "name": "digest", "type": { "shape": "standingSubscription.digest" }, "presence": "optional", "refusedAs": "digest-malformed" }
       ],
       "leaf": true
     },
     "factBrowse": {
       "members": [
-        { "name": "mount", "type": "profile token", "presence": "optional" },
-        { "name": "label", "type": "string", "presence": "optional; absent under serverOnly" },
-        { "name": "group", "type": "string", "presence": "optional; absent under serverOnly" }
+        { "name": "mount", "type": { "token": "factBrowse.mount" }, "presence": "optional" },
+        { "name": "label", "type": "string", "presence": { "when": { "member": "mount", "in": ["serverOnly"] }, "then": "absent", "else": "optional" } },
+        { "name": "group", "type": "string", "presence": { "when": { "member": "mount", "in": ["serverOnly"] }, "then": "absent", "else": "optional" } }
       ],
+      "refusedAs": "fact-browse-malformed",
       "leaf": true
     },
     "theme": {
@@ -404,28 +440,30 @@
         { "name": "source", "type": "string", "presence": "required" },
         { "name": "contentHash", "type": "string", "presence": "required" }
       ],
+      "refusedAs": "theme-malformed",
       "leaf": true
     },
     "uiControl": {
       "members": [
-        { "name": "fastPath", "type": "boolean string", "presence": "required" },
-        { "name": "triage", "type": "boolean string", "presence": "optional; omitted when false" },
-        { "name": "triageProvider", "type": "string", "presence": "optional; only beside triage" },
-        { "name": "caseBase", "type": "boolean string", "presence": "optional; omitted when false" },
-        { "name": "voice", "type": "boolean string", "presence": "optional; omitted when false" },
-        { "name": "allow", "type": "array of allow entry objects", "presence": "required; never empty" },
-        { "name": "navigation", "type": "array of strings", "presence": "optional; absent when no unit's pages are opened from anywhere, never empty" }
+        { "name": "fastPath", "type": "booleanString", "presence": "required" },
+        { "name": "triage", "type": "booleanString", "presence": { "optional": { "default": "false" } } },
+        { "name": "triageProvider", "type": "string", "presence": { "when": { "member": "triage", "in": ["true"] }, "then": "optional", "else": "absent" }, "refusedAs": "ui-control-allow-malformed" },
+        { "name": "caseBase", "type": "booleanString", "presence": { "optional": { "default": "false" } } },
+        { "name": "voice", "type": "booleanString", "presence": { "optional": { "default": "false" } } },
+        { "name": "allow", "type": { "array": { "shape": "uiControl.allow" }, "nonEmpty": true }, "presence": "required", "refusedAs": "ui-control-allow-malformed" },
+        { "name": "navigation", "type": { "array": "string", "nonEmpty": true }, "presence": "optional", "refusedAs": "ui-control-allow-malformed" }
       ],
       "leaf": true
     },
     "datasetModel": {
       "members": [
         { "name": "module", "type": "string", "presence": "required" },
-        { "name": "tables", "type": "array of strings", "presence": "required; never empty" },
-        { "name": "relations", "type": "array of relation objects", "presence": "optional; absent when the model declares none, never empty" },
-        { "name": "measures", "type": "array of measure objects", "presence": "optional; absent when the model declares none, never empty" },
-        { "name": "views", "type": "array of view objects", "presence": "optional; absent when the unit declares none, never empty" }
+        { "name": "tables", "type": { "array": "string", "nonEmpty": true }, "presence": "required" },
+        { "name": "relations", "type": { "array": { "shape": "datasetModel.relations" }, "nonEmpty": true }, "presence": "optional" },
+        { "name": "measures", "type": { "array": { "shape": "datasetModel.measures" }, "nonEmpty": true }, "presence": "optional" },
+        { "name": "views", "type": { "array": { "shape": "datasetModel.views" }, "nonEmpty": true }, "presence": "optional" }
       ],
+      "refusedAs": "dataset-model-malformed",
       "leaf": true
     },
     "storedPage": {
@@ -434,66 +472,36 @@
         { "name": "seed", "type": "string", "presence": "required" },
         { "name": "signingKeySetting", "type": "string", "presence": "required" }
       ],
+      "refusedAs": "stored-page-malformed",
       "leaf": true
     },
     "knowledgeCollection": {
       "members": [
         { "name": "displayName", "type": "string", "presence": "required" },
         { "name": "description", "type": "string", "presence": "required" },
-        { "name": "sources", "type": "array of source objects", "presence": "required; non-empty" },
-        { "name": "audience", "type": "token", "presence": "required" },
-        { "name": "roles", "type": "array of string", "presence": "required when audience is scope; absent otherwise" },
-        { "name": "relationship", "type": "string", "presence": "required when audience is client; absent otherwise" },
-        { "name": "readers", "type": "array of string", "presence": "required when audience is publication; absent otherwise" },
-        { "name": "publishingScope", "type": "string", "presence": "required when audience is publication; absent otherwise" }
+        { "name": "sources", "type": { "array": { "shape": "knowledgeCollection.sources" }, "nonEmpty": true }, "presence": "required" },
+        { "name": "audience", "type": { "token": "knowledgeCollection.audience" }, "presence": "required" },
+        { "name": "roles", "type": { "array": "string" }, "presence": { "when": { "member": "audience", "in": ["scope"] }, "then": "required", "else": "absent" } },
+        { "name": "relationship", "type": "string", "presence": { "when": { "member": "audience", "in": ["client"] }, "then": "required", "else": "absent" } },
+        { "name": "readers", "type": { "array": "string" }, "presence": { "when": { "member": "audience", "in": ["publication"] }, "then": "required", "else": "absent" } },
+        { "name": "publishingScope", "type": "string", "presence": { "when": { "member": "audience", "in": ["publication"] }, "then": "required", "else": "absent" } }
       ],
+      "refusedAs": "knowledge-collection-malformed",
       "leaf": true
     },
     "answerGate": {
       "members": [
-        { "name": "mode", "type": "profile token", "presence": "required" }
+        { "name": "mode", "type": { "token": "answerGate.mode" }, "presence": "required" }
       ],
       "leaf": true
     },
     "forecasts": {
       "members": [
-        { "name": "declarations", "type": "array of declaration objects", "presence": "required; never empty" },
-        { "name": "calendar", "type": "calendar object", "presence": "optional; present beside a fitted declaration" },
-        { "name": "keepAsFacts", "type": "boolean string", "presence": "optional; omitted when false" }
+        { "name": "declarations", "type": { "array": { "shape": "forecasts.declarations" }, "nonEmpty": true }, "presence": "required" },
+        { "name": "calendar", "type": { "shape": "forecasts.calendar" }, "presence": { "optional": { "rule": "P4.107" } } },
+        { "name": "keepAsFacts", "type": "booleanString", "presence": { "optional": { "default": "false", "rule": "P4.109" } } }
       ],
-      "objects": {
-        "declaration": [
-          { "name": "name", "type": "string", "presence": "required" },
-          { "name": "version", "type": "count string", "presence": "required; from 1" },
-          { "name": "method", "type": "profile token", "presence": "required" },
-          { "name": "metrics", "type": "array of string", "presence": "required; never empty" },
-          { "name": "period", "type": "profile token", "presence": "required" },
-          { "name": "minimumHistory", "type": "count string", "presence": "required; from 3 to 366" },
-          { "name": "maximumHorizon", "type": "count string", "presence": "required; from 1" },
-          { "name": "maximumHorizonFraction", "type": "decimal string", "presence": "required; above 0 and at most 1" },
-          { "name": "structuralBreaks", "type": "array of string", "presence": "optional; absent when the series declares no break, never empty" },
-          { "name": "errorMeasure", "type": "profile token", "presence": "required" },
-          { "name": "label", "type": "string", "presence": "required" },
-          { "name": "rounding", "type": "rounding object", "presence": "required" },
-          { "name": "format", "type": "format object", "presence": "required" },
-          { "name": "events", "type": "array of string", "presence": "optional; absent when the forecast reads no event, never empty" },
-          { "name": "intervalLevel", "type": "decimal string", "presence": "optional; absent when the forecast states no interval" }
-        ],
-        "rounding": [
-          { "name": "places", "type": "count string", "presence": "required; from 0 to 10" },
-          { "name": "mode", "type": "profile token", "presence": "required" }
-        ],
-        "format": [
-          { "name": "kind", "type": "profile token", "presence": "required" },
-          { "name": "code", "type": "string", "presence": "required when kind is currency; absent otherwise" },
-          { "name": "scale", "type": "profile token", "presence": "required when kind is scaled; absent otherwise" }
-        ],
-        "calendar": [
-          { "name": "period", "type": "profile token", "presence": "required" },
-          { "name": "cycleLength", "type": "count string", "presence": "required; from 2" },
-          { "name": "dataset", "type": "string", "presence": "required" }
-        ]
-      },
+      "refusedAs": "forecast-malformed",
       "calendarColumns": [
         { "name": "period", "type": "text" },
         { "name": "periodIndex", "type": "integer" },
@@ -504,11 +512,161 @@
     },
     "narrativeLearning": {
       "members": [
-        { "name": "window", "type": "count string", "presence": "optional; from 1 to 50; absent for 5" },
-        { "name": "threshold", "type": "count string", "presence": "optional; from 1 to the window in force; absent for 3" }
+        { "name": "window", "type": { "countString": { "min": 1, "max": 50 } }, "presence": { "optional": { "default": "5" } } },
+        { "name": "threshold", "type": { "countString": { "min": 1 } }, "presence": { "optional": { "default": "3" } } }
       ],
+      "refusedAs": "narrative-learning-malformed",
       "leaf": true
     }
+  },
+  "shapes": {
+    "clientShell.home": [
+      { "name": "page", "type": "string", "presence": "required" },
+      { "name": "title", "type": "string", "presence": "required" },
+      { "name": "description", "type": "string", "presence": "optional" }
+    ],
+    "layoutRef.content": [
+      { "name": "source", "type": "string", "presence": "required" },
+      { "name": "contentHash", "type": "string", "presence": "required" },
+      { "name": "mode", "type": { "token": "layoutRef.content.mode" }, "presence": "required" }
+    ],
+    "pageRef.content": [
+      { "name": "source", "type": "string", "presence": "required" },
+      { "name": "contentHash", "type": "string", "presence": "required" },
+      { "name": "mode", "type": { "token": "pageRef.content.mode" }, "presence": "required" }
+    ],
+    "groundedNarrative.sections": [
+      { "name": "id", "type": "string", "presence": "required" },
+      { "name": "heading", "type": "string", "presence": "required" },
+      { "name": "guidance", "type": "string", "presence": "required" }
+    ],
+    "groundedNarrative.triggers": [
+      { "name": "table", "type": "string", "presence": "required" },
+      { "name": "metric", "type": "string", "presence": "required" },
+      { "name": "subjects", "type": { "array": "string", "nonEmpty": true }, "presence": "optional" },
+      { "name": "comparison", "type": "string", "presence": "required" },
+      { "name": "tolerance", "type": "string", "presence": "required" }
+    ],
+    "referenceData.columns": [
+      { "name": "name", "type": "string", "presence": "required" },
+      { "name": "type", "type": { "token": "referenceData.columns.type" }, "presence": "required" }
+    ],
+    "entityReads.reads": [
+      { "name": "module", "type": "string", "presence": "required" },
+      { "name": "entity", "type": "string", "presence": "required" }
+    ],
+    "reportTemplate.placeholders": [
+      { "name": "key", "type": "string", "presence": "required" },
+      { "name": "displayName", "type": "string", "presence": "required" },
+      { "name": "kind", "type": { "token": "reportTemplate.placeholders.kind" }, "presence": "required" },
+      { "name": "hint", "type": "string", "presence": { "when": { "member": "kind", "in": ["image"] }, "then": "required", "else": { "when": { "member": "kind", "in": ["number", "date"] }, "then": "optional", "else": "absent" } } },
+      { "name": "columns", "type": { "array": { "shape": "reportTemplate.placeholders.columns" }, "nonEmpty": true }, "presence": { "when": { "member": "kind", "in": ["table"] }, "then": "optional", "else": "absent" } },
+      { "name": "required", "type": "booleanString", "presence": "required" }
+    ],
+    "reportTemplate.placeholders.columns": [
+      { "name": "key", "type": "string", "presence": "required" },
+      { "name": "displayName", "type": "string", "presence": "required" },
+      { "name": "kind", "type": { "token": "reportTemplate.placeholders.columns.kind" }, "presence": "required" },
+      { "name": "hint", "type": "string", "presence": { "when": { "member": "kind", "in": ["image"] }, "then": "required", "else": { "when": { "member": "kind", "in": ["number", "date"] }, "then": "optional", "else": "absent" } } }
+    ],
+    "standingSubscription.parameters": [
+      { "name": "name", "type": "string", "presence": "required" },
+      { "name": "value", "type": "string", "presence": "required" }
+    ],
+    "standingSubscription.digest": [
+      { "name": "sections", "type": { "array": "string", "nonEmpty": true }, "presence": "required" },
+      { "name": "maxCharacters", "type": { "countString": { "min": 1, "max": 100000 } }, "presence": "required" },
+      { "name": "further", "type": { "array": { "shape": "standingSubscription.digest.further" }, "nonEmpty": true }, "presence": "optional" }
+    ],
+    "standingSubscription.digest.further": [
+      { "name": "producer", "type": "string", "presence": "required" },
+      { "name": "subjectPrefix", "type": "string", "presence": "optional" }
+    ],
+    "uiControl.allow": [
+      { "name": "tree", "type": "string", "presence": { "oneOf": ["tree", "module"] } },
+      { "name": "affordances", "type": { "array": "string" }, "presence": { "when": { "present": "tree" }, "then": "required", "else": "absent" } },
+      { "name": "navigate", "type": "booleanString", "presence": { "when": { "present": "tree" }, "then": { "optional": { "default": "false" } }, "else": "absent" } },
+      { "name": "module", "type": "string", "presence": { "oneOf": ["tree", "module"] } },
+      { "name": "fields", "type": { "array": "string" }, "presence": { "when": { "present": "module" }, "then": "required", "else": "absent" } },
+      { "name": "buttons", "type": { "array": "string" }, "presence": { "when": { "present": "module" }, "then": "required", "else": "absent" } },
+      { "name": "pages", "type": "booleanString", "presence": { "when": { "present": "module" }, "then": { "optional": { "default": "false" } }, "else": "absent" } }
+    ],
+    "datasetModel.relations": [
+      { "name": "name", "type": "string", "presence": "required" },
+      { "name": "left", "type": "string", "presence": "required" },
+      { "name": "right", "type": "string", "presence": "required" },
+      { "name": "on", "type": { "array": { "shape": "datasetModel.relations.on" }, "nonEmpty": true }, "presence": "required" }
+    ],
+    "datasetModel.relations.on": [
+      { "name": "left", "type": "string", "presence": "required" },
+      { "name": "right", "type": "string", "presence": "required" }
+    ],
+    "datasetModel.measures": [
+      { "name": "name", "type": "string", "presence": "required" },
+      { "name": "table", "type": "string", "presence": "required" },
+      { "name": "column", "type": "string", "presence": "required" },
+      { "name": "aggregate", "type": { "token": "datasetModel.measures.aggregate" }, "presence": "required" },
+      { "name": "publishes", "type": "string", "presence": "required" }
+    ],
+    "datasetModel.views": [
+      { "name": "id", "type": "string", "presence": "required" },
+      { "name": "version", "type": "string", "presence": "required" },
+      { "name": "description", "type": "string", "presence": "required" },
+      { "name": "table", "type": "string", "presence": "required" },
+      { "name": "parameters", "type": { "array": { "shape": "datasetModel.views.parameters" }, "nonEmpty": true }, "presence": "optional" },
+      { "name": "columns", "type": { "array": { "shape": "datasetModel.views.columns" }, "nonEmpty": true }, "presence": "required" },
+      { "name": "pipeline", "type": "string", "presence": "required" }
+    ],
+    "datasetModel.views.parameters": [
+      { "name": "name", "type": "string", "presence": "required" },
+      { "name": "type", "type": { "token": "datasetModel.views.parameters.type" }, "presence": "required" },
+      { "name": "description", "type": "string", "presence": "required" },
+      { "name": "required", "type": "booleanString", "presence": "required" }
+    ],
+    "datasetModel.views.columns": [
+      { "name": "name", "type": "string", "presence": "required" },
+      { "name": "description", "type": "string", "presence": "required" }
+    ],
+    "knowledgeCollection.sources": [
+      { "name": "kind", "type": { "token": "knowledgeCollection.sources.kind" }, "presence": "required" },
+      { "name": "files", "type": { "array": { "shape": "knowledgeCollection.sources.files" } }, "presence": { "when": { "member": "kind", "in": ["files"] }, "then": "required", "else": "absent" } },
+      { "name": "container", "type": "string", "presence": { "when": { "member": "kind", "in": ["uploads"] }, "then": "required", "else": "absent" } }
+    ],
+    "knowledgeCollection.sources.files": [
+      { "name": "source", "type": "string", "presence": "required" },
+      { "name": "contentHash", "type": "string", "presence": "required" }
+    ],
+    "forecasts.declarations": [
+      { "name": "name", "type": "string", "presence": "required" },
+      { "name": "version", "type": { "countString": { "min": 1 } }, "presence": "required" },
+      { "name": "method", "type": { "token": "forecasts.declarations.method" }, "presence": "required" },
+      { "name": "metrics", "type": { "array": "string", "nonEmpty": true }, "presence": "required" },
+      { "name": "period", "type": { "token": "forecasts.declarations.period" }, "presence": "required" },
+      { "name": "minimumHistory", "type": { "countString": { "min": 3, "max": 366 } }, "presence": "required" },
+      { "name": "maximumHorizon", "type": { "countString": { "min": 1 } }, "presence": "required" },
+      { "name": "maximumHorizonFraction", "type": { "decimalString": { "above": "0", "atMost": "1" } }, "presence": "required" },
+      { "name": "structuralBreaks", "type": { "array": "string", "nonEmpty": true }, "presence": "optional" },
+      { "name": "errorMeasure", "type": { "token": "forecasts.declarations.errorMeasure" }, "presence": "required" },
+      { "name": "label", "type": "string", "presence": "required" },
+      { "name": "rounding", "type": { "shape": "forecasts.declarations.rounding" }, "presence": "required" },
+      { "name": "format", "type": { "shape": "forecasts.declarations.format" }, "presence": "required" },
+      { "name": "events", "type": { "array": "string", "nonEmpty": true }, "presence": { "when": { "member": "method", "in": ["linearTrend"] }, "then": "absent", "else": { "when": { "member": "method", "in": ["linearTrendWithEvents"] }, "then": "required", "else": "optional" } } },
+      { "name": "intervalLevel", "type": { "decimalString": { "above": "0", "below": "1" } }, "presence": { "when": { "member": "method", "in": ["linearTrend"] }, "then": "absent", "else": "optional" } }
+    ],
+    "forecasts.declarations.rounding": [
+      { "name": "places", "type": { "countString": { "min": 0, "max": 10 } }, "presence": "required" },
+      { "name": "mode", "type": { "token": "forecasts.declarations.rounding.mode" }, "presence": "required" }
+    ],
+    "forecasts.declarations.format": [
+      { "name": "kind", "type": { "token": "forecasts.declarations.format.kind" }, "presence": "required" },
+      { "name": "code", "type": "string", "presence": { "when": { "member": "kind", "in": ["currency"] }, "then": "required", "else": "absent" } },
+      { "name": "scale", "type": { "token": "forecasts.declarations.format.scale" }, "presence": { "when": { "member": "kind", "in": ["scaled"] }, "then": "required", "else": "absent" } }
+    ],
+    "forecasts.calendar": [
+      { "name": "period", "type": { "token": "forecasts.calendar.period" }, "presence": "required" },
+      { "name": "cycleLength", "type": { "countString": { "min": 2 } }, "presence": "required" },
+      { "name": "dataset", "type": "string", "presence": "required" }
+    ]
   },
   "containment": {
     "appRoot": [
@@ -544,12 +702,7 @@
     "groundedNarrative": ["entityReads"]
   },
   "declaredContent": {
-    "note": "The content entry object the content member of layoutRef and pageRef holds (section P3.18), the prefix every served entry is written and served under, and the element each inline extension enters the document as.",
-    "entry": [
-      { "name": "source", "type": "string", "presence": "required" },
-      { "name": "contentHash", "type": "string", "presence": "required" },
-      { "name": "mode", "type": "profile token", "presence": "required" }
-    ],
+    "note": "What the content member of layoutRef and pageRef obliges (section P3.18): the prefix every served entry is written and served under, and the element each inline extension enters the document as. A content entry is the shape layoutRef.content or pageRef.content.",
     "servePrefix": "_declared",
     "inlineForms": { ".css": "style", ".js": "script" }
   },

@@ -1,6 +1,6 @@
 # forge composition profile
 
-This folder publishes **forge's composition profile**, `server-app-host` 7.19: the vocabulary a composition carries when
+This folder publishes **forge's composition profile**, `server-app-host` 8.0: the vocabulary a composition carries when
 forge is the evaluator it reduces to. It is a profile of the
 [App-composition wire specification](https://github.com/Fuaran-Build/fuaran-app-composition-specification), format
 version 1, which registers it in its §8.5 and names this folder as its home. forge is the evaluator Fuaran app
@@ -10,7 +10,7 @@ for forge.
 | File | What it is |
 |---|---|
 | [`composition-profile.md`](composition-profile.md) | The profile: token vocabularies (§P2), profile-only node kinds (§P3), composition rules (§P4), conformance (§P6), forward coupling (§P7) and the facet declaration (§P8). Normative. |
-| [`registry.json`](registry.json) | The same profile as data, for §P2, §P3 and §P8. Normative, and held to the document by the gate. |
+| [`registry.json`](registry.json) | The same profile as data, for §P2, §P3 and §P8: every member's type and presence in the closed grammar of §P3.0, so a tool checks a composition's members without reading prose. Normative, and held to the document by the gate. |
 | [`fixtures/manifest.json`](fixtures/manifest.json) | The enumeration of the profile's vectors with their digests, the facet declaration, and the pin of the specification's own facet-family vectors for this profile. |
 | [`fixtures/profile-server-app-host/`](fixtures/profile-server-app-host) | The profile's vectors: its tokens, its profile-only kinds and its rules, each a whole composition. Synthetic: none is a captured application. A vector that declares content carries the files it declares under `declared-content/`, named by its manifest entry's `contentRoot` (§P6), and one whose narrative names a template states the template bodies its units publish in the entry's `templates` (§P6). |
 | [`fixtures/core/`](fixtures/core) | Copies of the specification's vectors this profile is certified against, pinned by commit and digest. The specification remains their home. |
@@ -21,7 +21,8 @@ for forge.
 The profile's gate is `CompositionProfileSurfaceTests` in the Platform test pack, which `verify.ps1` runs. It fails
 when the document and the registry disagree, when a fixture does not match its recorded digest, when §P8 declares a
 facet value no pinned specification vector demonstrates (or a pinned vector demonstrates one it does not declare),
-when a vector's settings contradict the registered grammars, and when the registry and forge's reflected composable
+when a vector's settings contradict the registered grammars, when a member's type or presence is outside §P3.0's
+grammar or an accepted vector's members are outside it, and when the registry and forge's reflected composable
 surface disagree. A forge change that moves that surface therefore changes this folder in the same commit. The
 conformance statement is [`docs/platform/composition-profile.md`](../docs/platform/composition-profile.md).
 
@@ -51,6 +52,8 @@ from its directory at each send, and to operational recipients told of a failed 
 facts, and the calendar features a fitted forecast reads, from a reference dataset the composition declares.
 7.19 lets an assistant open a listed unit's pages from anywhere in the client, and lets a composition turn on the loop
 that learns from the claims its narratives' publication check refuses and proposes wording changes for approval.
+8.0 states every member's type and presence in a closed grammar and names every object a member holds as a shape; a
+composition valid at 7.19 is valid at 8.0, and a reader of the registry reads the new form (§P1).
 
 ## Licence
 
