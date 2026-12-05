@@ -141,6 +141,7 @@ module NarrativeRegenerateJob =
                             Scope = ctx.Scope
                             Access = None
                             Trigger = TriggerName
+                            Moves = []
                         }
 
                     return GroundedNarrativeOutcome.toJobResult outcome

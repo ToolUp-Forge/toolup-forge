@@ -400,6 +400,71 @@ module GroundedNarrativeTrigger =
     [<Literal>]
     let MovePrefix = "move:"
 
+    /// A change-set entry naming a move, read back: its table, metric and
+    /// subject, and the two facts that say so, as the trigger named them.
+    /// The fact ids are content addresses and never hold a `:`, so they are
+    /// read from the right; the table and the metric are the first two
+    /// segments, and the subject is the rest. `None` for any other entry.
+    let private tryParseMove (entry: string) : (string * string * string * string * string) option =
+        if not (entry.StartsWith(MovePrefix, StringComparison.Ordinal)) then
+            None
+        else
+            let rest = entry.Substring MovePrefix.Length
+            let idsAt = rest.LastIndexOf ':'
+
+            let ids =
+                if idsAt < 0 then
+                    [||]
+                else
+                    rest.Substring(idsAt + 1).Split("->", StringSplitOptions.None)
+
+            let labels =
+                if idsAt < 0 then
+                    [||]
+                else
+                    rest.Substring(0, idsAt).Split(':', 3)
+
+            match labels, ids with
+            | [| table; metric; subject |], [| from; current |] when
+                [ table; metric; subject; from; current ]
+                |> List.forall (String.IsNullOrWhiteSpace >> not)
+                ->
+                Some(table, metric, subject, from, current)
+            | _ -> None
+
+    /// What a fact a move names is when the run starts: the head of its
+    /// lineage still, superseded by another, or unreadable in `scope`.
+    let private standing (store: IFactStore) (scope: ResolvedScope) (factId: string) = async {
+        let! chain = store.QuerySupersessionChain(scope, factId) |> FactStoreResult.orRaiseAsync
+
+        match List.tryLast chain with
+        | None -> return GroundedNarrativeMoveFact.Withdrawn factId
+        | Some head when head.FactId = factId -> return GroundedNarrativeMoveFact.Current factId
+        | Some head -> return GroundedNarrativeMoveFact.Restated(factId, head.FactId)
+    }
+
+    /// The moves `change` names, each fact read as it stands now, in the
+    /// change set's order. A change naming no move gives none.
+    let movesOf (store: IFactStore) (scope: ResolvedScope) (change: string list) : Async<GroundedNarrativeMove list> = async {
+        let mutable moves: GroundedNarrativeMove list = []
+
+        for table, metric, subject, from, current in change |> List.choose tryParseMove do
+            let! from = standing store scope from
+            let! current = standing store scope current
+
+            moves <-
+                {
+                    Table = table
+                    Metric = metric
+                    Subject = subject
+                    From = from
+                    To = current
+                }
+                :: moves
+
+        return List.rev moves
+    }
+
     /// The trigger a run of this handler records, named for what enqueued
     /// its job: a job on a cron trigger is a cadence's (`"cadence"`, however
     /// this attempt was fired — a tick, a retry, or an operator's run-now), a
@@ -668,12 +733,15 @@ module GroundedNarrativeTrigger =
                                         definition.Key
                                 )
                         else
+                            let! moves = movesOf store ctx.Scope payload.InvalidatedInputs
+
                             let! outcome =
                                 run.Run {
                                     RunKey = definition.Key
                                     Scope = ctx.Scope
                                     Access = None
                                     Trigger = triggerNameOf ctx.Trigger payload.InvalidatedInputs
+                                    Moves = moves
                                 }
 
                             return GroundedNarrativeOutcome.toJobResult outcome

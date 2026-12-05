@@ -462,6 +462,79 @@ let systemPrompt (definition: GroundedNarrativeDefinition) (toolNames: string li
 
     sb.ToString()
 
+/// The fact a move names, as the instruction names it: the head when the
+/// trigger's fact was restated, and none when it is no longer readable.
+let private movedFact (fact: GroundedNarrativeMoveFact) : string =
+    match fact with
+    | GroundedNarrativeMoveFact.Current id -> sprintf "fact %s" id
+    | GroundedNarrativeMoveFact.Restated(id, head) ->
+        sprintf "fact %s (restated since the run was started: it supersedes %s, which is no longer the figure)" head id
+    | GroundedNarrativeMoveFact.Withdrawn id ->
+        sprintf "no fact (%s is no longer readable here, so nothing states this figure)" id
+
+/// Each fact a run's moves name that is no longer the one the trigger saw,
+/// one sentence each: what the run's audit row records beside its outcome.
+let overtaken (moves: GroundedNarrativeMove list) : string list = [
+    for move in moves do
+        for fact in [ move.From; move.To ] do
+            match fact with
+            | GroundedNarrativeMoveFact.Current _ -> ()
+            | GroundedNarrativeMoveFact.Restated(id, head) ->
+                sprintf "%s (%s): fact %s was superseded by %s before the run" move.Subject move.Metric id head
+            | GroundedNarrativeMoveFact.Withdrawn id ->
+                sprintf "%s (%s): fact %s was no longer readable when the run started" move.Subject move.Metric id
+]
+
+/// What a run a tolerance trigger started is told moved: one line per
+/// subject, naming the metric, the table and the two facts by id, so the
+/// model reads each figure through its tools and cites it like any other.
+/// It names no figure. `None` when the run was given no moves, so its
+/// instruction is `systemPrompt`'s byte for byte.
+let movesInstruction (moves: GroundedNarrativeMove list) : string option =
+    match moves with
+    | [] -> None
+    | moves ->
+        let sb = StringBuilder()
+        let line (s: string) = sb.AppendLine s |> ignore
+
+        line
+            "What moved: a tolerance trigger started this run, because these figures moved beyond its tolerance. Read each fact named here with your tools, say what it moved from and to, and cite both."
+
+        for move in moves do
+            line (
+                sprintf
+                    "- %s (%s, table %s): from %s to %s"
+                    move.Subject
+                    move.Metric
+                    move.Table
+                    (movedFact move.From)
+                    (movedFact move.To)
+            )
+
+        Some(sb.ToString())
+
+/// Everything the run shows the model: `systemPrompt`, then the moves it was
+/// given (`movesInstruction`) as a block of their own, and the conversation.
+/// A run given no moves carries the one block it always carried.
+let modelInput
+    (definition: GroundedNarrativeDefinition)
+    (toolNames: string list)
+    (moves: GroundedNarrativeMove list)
+    (messages: AIProviderMessage list)
+    : ModelInput =
+    let input =
+        ModelInput.ofSystemPrompt "GroundedNarrativeRun" (Some(systemPrompt definition toolNames)) messages
+
+    match movesInstruction moves with
+    | None -> input
+    | Some text ->
+        ModelInput.addBlock
+            {
+                BuilderId = "GroundedNarrativeRun.moves"
+                Text = text
+            }
+            input
+
 // ── The repair loop ──────────────────────────────────────────────
 //
 // A draft the gate refuses is repaired, not dropped: the run asks the model,
@@ -1032,7 +1105,7 @@ type internal GroundedNarrativeAuditRow = {
     CertificateDigest: string option
     Detail: string option
     /// The wording version the run's instruction was built
-    /// from; 0 is the declaration. A row written before 1111 reads as 0,
+    /// from; 0 is the declaration. A row written before wordings were versioned reads as 0,
     /// which is what those runs used.
     PromptVersion: int
     /// Set when a saved wording existed and could not be used
@@ -1044,7 +1117,7 @@ type internal GroundedNarrativeAuditRow = {
     /// How many requested projections were drawn.
     Projections: int
     /// Each requested projection refused, naming the request
-    /// and why. A row written before 1136 reads as none.
+    /// and why. A row written before runs drew projections reads as none.
     ProjectionRefusals: string list
     /// The repair rounds the run took; a row written before the repair loop
     /// existed reads as 0, which is what those runs took.
@@ -1053,6 +1126,10 @@ type internal GroundedNarrativeAuditRow = {
     /// as the gate refused it. A row written before the repair loop reads
     /// as none.
     Withheld: string list
+    /// Each fact a tolerance trigger named that was superseded or no longer
+    /// readable when the run started (`overtaken`). A row written before
+    /// runs carried their moves reads as none.
+    Overtaken: string list
 }
 
 /// One repair round, on the audit trail beside the run's outcome row.
@@ -1092,6 +1169,7 @@ module internal GroundedNarrativeAuditRow =
                             else
                                 row.ProjectionRefusals
                         Withheld = if isNull (box row.Withheld) then [] else row.Withheld
+                        Overtaken = if isNull (box row.Overtaken) then [] else row.Overtaken
                 }
         with _ ->
             None
@@ -1409,6 +1487,7 @@ type GroundedNarrativeRunner
                     ProjectionRefusals = []
                     RepairRounds = 0
                     Withheld = []
+                    Overtaken = overtaken request.Moves
                 }
 
             return result reason
@@ -1596,6 +1675,7 @@ type GroundedNarrativeRunner
     /// round can continue it.
     let converse
         (definition: GroundedNarrativeDefinition)
+        (moves: GroundedNarrativeMove list)
         (resolved: ResolvedScope)
         (scope: StorageScope)
         (provider: IAIProvider)
@@ -1621,10 +1701,7 @@ type GroundedNarrativeRunner
                         AISurface.FullPage
                         None
                         None
-                        (ModelInput.ofSystemPrompt
-                            "GroundedNarrativeRun"
-                            (Some(systemPrompt definition toolNames))
-                            messages)
+                        (modelInput definition toolNames moves messages)
                         options.CallBudget
                         SystemPromptBuilder.AgentLoopLimits.defaults
                         ignore
@@ -1660,13 +1737,16 @@ type GroundedNarrativeRunner
     /// wrote them.
     let generate
         (definition: GroundedNarrativeDefinition)
+        (moves: GroundedNarrativeMove list)
         (resolved: ResolvedScope)
         (scope: StorageScope)
         (provider: IAIProvider)
         : Async<Result<GroundedSectionDraft list * AIProviderMessage list, GenerationShortfall>> =
         async {
             match!
-                converse definition resolved scope provider [ userMessage "Write the report now, citing every figure." ]
+                converse definition moves resolved scope provider [
+                    userMessage "Write the report now, citing every figure."
+                ]
             with
             | Error shortfall -> return Error shortfall
             | Ok(content, conversation) ->
@@ -1718,6 +1798,7 @@ type GroundedNarrativeRunner
                     match!
                         converse
                             definition
+                            request.Moves
                             request.Scope
                             scope
                             (tally :> IAIProvider)
@@ -1838,6 +1919,7 @@ type GroundedNarrativeRunner
                         ProjectionRefusals = marks.ProjectionRefusals
                         RepairRounds = repairSummary.Rounds
                         Withheld = repairSummary.Withheld |> List.map GroundingOffence.describe
+                        Overtaken = overtaken request.Moves
                     }
 
                 return GroundedNarrativePublished(narrativeId, document, citations, indexed, certificate, repairSummary)
@@ -1871,6 +1953,7 @@ type GroundedNarrativeRunner
                     ProjectionRefusals = marks.ProjectionRefusals
                     RepairRounds = rounds
                     Withheld = []
+                    Overtaken = overtaken request.Moves
                 }
 
             return GroundedNarrativeRefused offences
@@ -2032,7 +2115,7 @@ type GroundedNarrativeRunner
                             match! withProjectionContext definition request.Scope scope definition.Project with
                             | Error reason -> return! failed request (sprintf "the run's projections failed: %s" reason)
                             | Ok projections ->
-                                match! generate definition request.Scope scope (tally :> IAIProvider) with
+                                match! generate definition request.Moves request.Scope scope (tally :> IAIProvider) with
                                 | Error(GenerationFailed reason) -> return! failed request reason
                                 | Error(GenerationOverBudget reason) -> return! overBudget (Some wording) request reason
                                 | Ok(drafts, conversation) ->
