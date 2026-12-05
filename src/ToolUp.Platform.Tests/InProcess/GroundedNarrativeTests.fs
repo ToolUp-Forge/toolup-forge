@@ -888,6 +888,7 @@ let private runIn (deployment: Deployment) (scope: ResolvedScope) : GroundedNarr
                 Scope = scope
                 Access = None
                 Trigger = "test"
+                Moves = []
             }
         )
     |> Async.RunSynchronously
@@ -1150,6 +1151,7 @@ let runTests =
                             Scope = deployment.Scope
                             Access = None
                             Trigger = "test"
+                            Moves = []
                         }
                     )
                 |> Async.RunSynchronously
@@ -1741,6 +1743,7 @@ let scopedProviderTests =
                             Scope = deployment.Scope
                             Access = Some named
                             Trigger = "test"
+                            Moves = []
                         }
                     )
                 |> Async.RunSynchronously
@@ -2577,6 +2580,65 @@ let wordingTests =
                 (view.LastRun |> Option.map (fun r -> r.Outcome, r.Trigger, r.PromptVersion))
                 (Some("published", NarrativePromptHandler.NarrativeRegenerateJob.TriggerName, 1))
                 "the page shows the regenerated run and its version"
+        }
+
+        test
+            "a run a tolerance trigger started is told what moved after the instruction, and its row names a restated fact" {
+            let deployment, recording, _ = deployRecording ()
+
+            let moves: GroundedNarrativeMove list = [
+                {
+                    Table = "brand.sales"
+                    Metric = "revenue"
+                    Subject = "acme"
+                    From = GroundedNarrativeMoveFact.Current "fact-from"
+                    To = GroundedNarrativeMoveFact.Restated("fact-stale", "fact-head")
+                }
+            ]
+
+            let outcome =
+                deployment.Services
+                    .GetRequiredService<IGroundedNarrativeRun>()
+                    .Run(
+                        {
+                            RunKey = summaryRun.Key
+                            Scope = deployment.Scope
+                            Access = None
+                            Trigger = "tolerance"
+                            Moves = moves
+                        }
+                    )
+                |> Async.RunSynchronously
+
+            match outcome with
+            | GroundedNarrativePublished _ -> ()
+            | other -> failtestf "the run must publish, got %s" (GroundedNarrativeOutcome.describe other)
+
+            let told = (movesInstruction moves).Value
+
+            Expect.equal
+                recording.Prompts
+                [ systemPrompt summaryRun toolNames + "\n\n" + told ]
+                "the model received the declared instruction, then what moved, and nothing else"
+
+            Expect.stringContains told "fact fact-head" "the restated move is read from its head"
+            Expect.stringContains told "fact fact-from" "the comparison is named by its fact"
+
+            Expect.isFalse (told.Contains "fact fact-stale") "the superseded fact is never handed over as the figure"
+
+            let row = lastRow deployment
+
+            Expect.equal
+                [
+                    for item in row.GetProperty("Overtaken").EnumerateArray() -> item.GetString()
+                ]
+                (overtaken moves)
+                "the run's row names the superseded fact and its head"
+
+            Expect.stringContains
+                (row.GetProperty("Overtaken").[0].GetString())
+                "fact-stale was superseded by fact-head"
+                "in a sentence"
         }
     ]
 

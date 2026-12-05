@@ -1241,9 +1241,23 @@ Several triggers may name one run. It is enqueued at most once per unit of work,
 
 The job's change set names each move as `move:<table>:<metric>:<subject>:<from fact>-><to fact>`, with the period it
 was observed at and a digest of the figures. It carries no figure itself, because a job's payload is not a disclosure
-surface. The run reads its figures through the fact tools, under each fact's disclosure stance, as every run does. The
-change set is on the job for an operator and is not put in the model's prompt, so a prompt that should cover only what
-moved asks the model to compare the same figures.
+surface. The run reads its figures through the fact tools, under each fact's disclosure stance, as every run does.
+
+**What the run is told moved.** The job hands the run its moves on `GroundedNarrativeRequest.Moves`, one
+`GroundedNarrativeMove` per subject: its table, metric and subject, and the two facts, each read as it stands when the
+job runs. The run names them after its instruction, as a block of their own in the model input, by fact id and never by
+figure: the model reads each figure through its tools and cites it, so a claim about a move passes the gate like any
+other claim.
+
+| A fact the move named, when the run starts | `GroundedNarrativeMoveFact` | What the model is told |
+|---|---|---|
+| Still the head of its lineage | `Current` | the fact, by id |
+| Superseded since the trigger named it | `Restated (fact, head)` | the head, by id, and that it supersedes the named fact |
+| No longer readable in the run's scope | `Withdrawn` | that no fact states the figure |
+
+A superseded or unreadable fact is never handed to the model as the figure. The run's audit row names each one in
+`Overtaken`, beside its outcome. A run given no moves (a data arrival, a cadence, a regeneration, a report schedule)
+builds its instruction byte for byte as before.
 
 A trigger written wrongly is refused at the call. A table no module declares, a metric the table does not carry, or
 a column that is not `Scalar` is refused by the `fact-tolerance-triggers` preflight at startup. Every other refusal on

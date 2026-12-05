@@ -25,6 +25,7 @@ let private request (runKey: string) (scope: ResolvedScope) : GroundedNarrativeR
     Scope = scope
     Access = None
     Trigger = "contract"
+    Moves = []
 }
 
 let private failure (outcome: GroundedNarrativeOutcome) : string option =

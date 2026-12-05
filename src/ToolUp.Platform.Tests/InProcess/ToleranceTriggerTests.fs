@@ -14,6 +14,8 @@ module ToolUp.Platform.Tests.InProcess.ToleranceTriggerTests
 //   5. The same moves are not enqueued twice, whichever facts state them.
 //   6. Every refusal is logged with the run key and the table, and reaches no commit.
 //   7. An undeclared table or metric refuses at compose.
+//   8. The run a move enqueued is handed the move by its facts, each read as it
+//      stands when the run starts: a superseded fact is named, never handed over.
 
 open System
 open System.Collections.Concurrent
@@ -274,6 +276,7 @@ type private World(triggers: ToleranceTrigger list, ?withScheduler: bool, ?store
             (DefaultFactTableWriter.create facts blobs events tables (Some registry))
 
     member _.Writer = writer
+    member _.Facts = facts
     member _.Warnings = logger.Warnings
     member _.Infos = logger.Infos
     member _.Fired = scheduler.Fired
@@ -729,6 +732,178 @@ let private onceTests =
         }
     ]
 
+// ─── What the run is told moved ───────────────────────────────────────
+
+/// The request the job of `registration` hands the run, read from the facts
+/// as they stand when the job runs.
+let private handed (facts: IFactStore) (registration: JobRegistration) = async {
+    let narratives = GroundedNarrativeRegistry()
+
+    narratives.Register(
+        GroundedNarrativeDefinition.create Change "Change" "sensors" "narrator" "Change" "Say what moved." []
+    )
+    |> ignore
+
+    let requests = ConcurrentQueue<GroundedNarrativeRequest>()
+
+    let run =
+        { new IGroundedNarrativeRun with
+            member _.Run request = async {
+                requests.Enqueue request
+                return GroundedNarrativeFailed "not run in this test"
+            }
+        }
+
+    let handler =
+        GroundedNarrativeTrigger.GroundedNarrativeJobHandler(facts, None, narratives, run) :> IJobHandler
+
+    let! _ = handler.Execute(jobContext (TestScope.resolved scopeId) registration.Payload Trigger.Manual)
+    return Seq.exactlyOne requests
+}
+
+/// The two fact ids a move entry names.
+let private factsOf (entry: string) =
+    match entry.Substring(entry.LastIndexOf ':' + 1).Split "->" with
+    | [| from; current |] -> from, current
+    | other -> failtestf "a move names two facts: %A" other
+
+let private movesTests =
+    testList "what the run is told moved" [
+
+        testCaseAsync "the run a move enqueued is handed each subject that moved, by its two current facts"
+        <| async {
+            let world = World [ trigger (Tolerance.Absolute 5m) ]
+            do! deliver world 1 'a' [ "north", 10m; "south", 10m ]
+            do! deliver world 2 'b' [ "north", 16m; "south", 11m ]
+            let registration = Seq.exactlyOne world.Fired |> snd
+            let from, current = factsOf (Seq.exactlyOne (moved registration))
+            let! request = handed world.Facts registration
+
+            Expect.equal request.Trigger GroundedNarrativeTrigger.ToleranceTriggerName "a tolerance's run"
+
+            Expect.equal
+                request.Moves
+                [
+                    {
+                        Table = Readings
+                        Metric = Temperature
+                        Subject = "north"
+                        From = GroundedNarrativeMoveFact.Current from
+                        To = GroundedNarrativeMoveFact.Current current
+                    }
+                ]
+                "the subject that moved, by the facts the trigger compared"
+
+            let scope = TestScope.resolved scopeId
+            let! compared = world.Facts.Get(scope, from)
+            let! newest = world.Facts.Get(scope, current)
+
+            Expect.equal
+                ((compared |> Result.toOption |> Option.flatten |> Option.get).Value,
+                 (newest |> Result.toOption |> Option.flatten |> Option.get).Value)
+                (Scalar(DecimalText.ofDecimal 10m), Scalar(DecimalText.ofDecimal 16m))
+                "the facts state the figures it moved from and to"
+        }
+
+        testCaseAsync "a newest fact superseded before the run is named restated, with the fact that now states it"
+        <| async {
+            let world = World [ trigger (Tolerance.Absolute 5m) ]
+            do! deliver world 1 'a' [ "north", 10m ]
+            do! deliver world 2 'b' [ "north", 20m ]
+            do! deliver world 2 'c' [ "north", 30m ]
+
+            let first, correction =
+                world.Fired |> List.map snd |> (fun fired -> fired[0], fired[1])
+
+            let from, stale = factsOf (Seq.exactlyOne (moved first))
+            let _, head = factsOf (Seq.exactlyOne (moved correction))
+            Expect.notEqual stale head "the correction is a new fact"
+
+            let! request = handed world.Facts first
+
+            Expect.equal
+                (request.Moves |> List.map (fun move -> move.From, move.To))
+                [
+                    GroundedNarrativeMoveFact.Current from, GroundedNarrativeMoveFact.Restated(stale, head)
+                ]
+                "the superseded fact is named, beside its head"
+
+            let told = (ToolUp.AI.GroundedNarrativeRun.movesInstruction request.Moves).Value
+            Expect.stringContains told (sprintf "fact %s (restated" head) "the run is told to read the head"
+            Expect.isFalse (told.Contains(sprintf "fact %s " stale)) "and never handed the stale fact as the figure"
+
+            Expect.equal
+                (ToolUp.AI.GroundedNarrativeRun.overtaken request.Moves)
+                [
+                    sprintf "north (%s): fact %s was superseded by %s before the run" Temperature stale head
+                ]
+                "the run's row names it"
+        }
+
+        testCaseAsync "a fact no longer readable is named withdrawn, and a job naming no move hands over none"
+        <| async {
+            let facts =
+                BlobFactStore.create (InMemoryBlobStorage()) (InMemoryEventStore.InMemoryEventStore())
+
+            let job (change: string list) = {
+                GroundedNarrativeTrigger.registrationFor scopeId Change (Set.ofList change) with
+                    Trigger = Trigger.Manual
+            }
+
+            let! request = handed facts (job [ "move:t:m:a>b:c:x->y" ])
+
+            Expect.equal
+                request.Moves
+                [
+                    {
+                        Table = "t"
+                        Metric = "m"
+                        Subject = "a>b:c"
+                        From = GroundedNarrativeMoveFact.Withdrawn "x"
+                        To = GroundedNarrativeMoveFact.Withdrawn "y"
+                    }
+                ]
+                "the ids are read from the right, and the subject keeps its own colon"
+
+            let! untouched = handed facts (job [ "delivery:x"; "move:malformed" ])
+            Expect.isEmpty untouched.Moves "an entry that names no move is no move"
+        }
+
+        test "a run given no moves builds its instruction byte for byte as before; one given moves adds them after it" {
+            let definition =
+                GroundedNarrativeDefinition.create Change "Change" "sensors" "narrator" "Change" "Say what moved." []
+
+            let tools = [ "query_facts" ]
+            let declared = ToolUp.AI.GroundedNarrativeRun.systemPrompt definition tools
+
+            let rendered moves =
+                (ToolUp.AI.GroundedNarrativeRun.modelInput definition tools moves []
+                 |> ToolUp.AI.ModelInput.render)
+                    .SystemPrompt
+
+            Expect.equal (rendered []) (Some declared) "no moves: the declared instruction, byte for byte"
+            Expect.isNone (ToolUp.AI.GroundedNarrativeRun.movesInstruction []) "and no block of its own"
+
+            let moves: GroundedNarrativeMove list = [
+                {
+                    Table = Readings
+                    Metric = Temperature
+                    Subject = "north"
+                    From = GroundedNarrativeMoveFact.Current "f1"
+                    To = GroundedNarrativeMoveFact.Current "f2"
+                }
+            ]
+
+            let told = (ToolUp.AI.GroundedNarrativeRun.movesInstruction moves).Value
+            Expect.equal (rendered moves) (Some(declared + "\n\n" + told)) "moves: the declaration, then what moved"
+
+            Expect.stringContains
+                told
+                (sprintf "- north (%s, table %s): from fact f1 to fact f2" Temperature Readings)
+                "each subject by its facts"
+        }
+    ]
+
 // ─── Refusals ─────────────────────────────────────────────────────────
 
 let private refusalTests =
@@ -1029,6 +1204,7 @@ let tests =
         comparisonTests
         gapTests
         onceTests
+        movesTests
         refusalTests
         compositionTests
     ]

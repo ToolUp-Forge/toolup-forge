@@ -2885,6 +2885,29 @@ ToolUp.Platform.Compose.GroundedNarrativeEvents.PublishedType : System.String (l
 ToolUp.Platform.Compose.GroundedNarrativeEvents.RefusedType : System.String (literal)
 ToolUp.Platform.Compose.GroundedNarrativeEvents.RepairRoundType : System.String (literal)
 ToolUp.Platform.Compose.GroundedNarrativeEvents.SourceModule : System.String (literal)
+ToolUp.Platform.Compose.GroundedNarrativeMove (class)
+ToolUp.Platform.Compose.GroundedNarrativeMove..ctor(System.String, System.String, System.String, ToolUp.Platform.Compose.GroundedNarrativeMoveFact, ToolUp.Platform.Compose.GroundedNarrativeMoveFact)
+ToolUp.Platform.Compose.GroundedNarrativeMove.From : ToolUp.Platform.Compose.GroundedNarrativeMoveFact { get }
+ToolUp.Platform.Compose.GroundedNarrativeMove.Metric : System.String { get }
+ToolUp.Platform.Compose.GroundedNarrativeMove.Subject : System.String { get }
+ToolUp.Platform.Compose.GroundedNarrativeMove.Table : System.String { get }
+ToolUp.Platform.Compose.GroundedNarrativeMove.To : ToolUp.Platform.Compose.GroundedNarrativeMoveFact { get }
+ToolUp.Platform.Compose.GroundedNarrativeMoveFact (class)
+ToolUp.Platform.Compose.GroundedNarrativeMoveFact.IsCurrent : System.Boolean { get }
+ToolUp.Platform.Compose.GroundedNarrativeMoveFact.IsRestated : System.Boolean { get }
+ToolUp.Platform.Compose.GroundedNarrativeMoveFact.IsWithdrawn : System.Boolean { get }
+ToolUp.Platform.Compose.GroundedNarrativeMoveFact.Tag : System.Int32 { get }
+ToolUp.Platform.Compose.GroundedNarrativeMoveFact+Current (class)
+ToolUp.Platform.Compose.GroundedNarrativeMoveFact+Current.factId : System.String { get }
+ToolUp.Platform.Compose.GroundedNarrativeMoveFact+Restated (class)
+ToolUp.Platform.Compose.GroundedNarrativeMoveFact+Restated.factId : System.String { get }
+ToolUp.Platform.Compose.GroundedNarrativeMoveFact+Restated.head : System.String { get }
+ToolUp.Platform.Compose.GroundedNarrativeMoveFact+Tags (class)
+ToolUp.Platform.Compose.GroundedNarrativeMoveFact+Tags.Current : System.Int32 (literal)
+ToolUp.Platform.Compose.GroundedNarrativeMoveFact+Tags.Restated : System.Int32 (literal)
+ToolUp.Platform.Compose.GroundedNarrativeMoveFact+Tags.Withdrawn : System.Int32 (literal)
+ToolUp.Platform.Compose.GroundedNarrativeMoveFact+Withdrawn (class)
+ToolUp.Platform.Compose.GroundedNarrativeMoveFact+Withdrawn.factId : System.String { get }
 ToolUp.Platform.Compose.GroundedNarrativeOutcome (class)
 ToolUp.Platform.Compose.GroundedNarrativeOutcome.IsGroundedNarrativeFailed : System.Boolean { get }
 ToolUp.Platform.Compose.GroundedNarrativeOutcome.IsGroundedNarrativeOverBudget : System.Boolean { get }
@@ -2923,8 +2946,9 @@ ToolUp.Platform.Compose.GroundedNarrativeRegistry.DependentOn(Microsoft.FSharp.C
 ToolUp.Platform.Compose.GroundedNarrativeRegistry.Register(ToolUp.Platform.Compose.GroundedNarrativeDefinition) : Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.Unit, System.String]
 ToolUp.Platform.Compose.GroundedNarrativeRegistry.TryResolve(System.String) : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Compose.GroundedNarrativeDefinition]
 ToolUp.Platform.Compose.GroundedNarrativeRequest (class)
-ToolUp.Platform.Compose.GroundedNarrativeRequest..ctor(System.String, ToolUp.Platform.ResolvedScope, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.AccessContext], System.String)
+ToolUp.Platform.Compose.GroundedNarrativeRequest..ctor(System.String, ToolUp.Platform.ResolvedScope, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.AccessContext], System.String, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Compose.GroundedNarrativeMove])
 ToolUp.Platform.Compose.GroundedNarrativeRequest.Access : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.AccessContext] { get }
+ToolUp.Platform.Compose.GroundedNarrativeRequest.Moves : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Compose.GroundedNarrativeMove] { get }
 ToolUp.Platform.Compose.GroundedNarrativeRequest.RunKey : System.String { get }
 ToolUp.Platform.Compose.GroundedNarrativeRequest.Scope : ToolUp.Platform.ResolvedScope { get }
 ToolUp.Platform.Compose.GroundedNarrativeRequest.Trigger : System.String { get }

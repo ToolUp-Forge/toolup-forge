@@ -1083,6 +1083,36 @@ type GroundedNarrativeRegistry() =
         this.Definitions
         |> List.filter (fun d -> d.DependsOnMetrics |> List.exists changed.Contains)
 
+/// One fact a move names, as it stands when the run starts. A move is named
+/// by the trigger and run later, so the fact it named may have been
+/// superseded in between; the run is told which, and never handed a stale
+/// fact as the figure.
+[<RequireQualifiedAccess>]
+type GroundedNarrativeMoveFact =
+    /// Still the head of its lineage: the figure the trigger saw.
+    | Current of factId: string
+    /// Superseded since the trigger named it. `head` is its lineage's head
+    /// when the run started, the fact that now states the figure.
+    | Restated of factId: string * head: string
+    /// No longer readable in the run's scope, so nothing states the figure.
+    | Withdrawn of factId: string
+
+/// One subject a tolerance trigger saw move beyond its tolerance, by the
+/// facts that say so. It carries no figure: the run reads each figure
+/// through its fact tools, under the fact's disclosure stance.
+type GroundedNarrativeMove = {
+    /// The declared fact table whose commit asked the question.
+    Table: string
+    /// The scalar metric that moved.
+    Metric: string
+    /// The subject's path, joined by `>`.
+    Subject: string
+    /// The fact the move is measured from.
+    From: GroundedNarrativeMoveFact
+    /// The newest fact: the figure that moved.
+    To: GroundedNarrativeMoveFact
+}
+
 /// One request to run a registered grounded narrative.
 type GroundedNarrativeRequest = {
     RunKey: string
@@ -1106,6 +1136,11 @@ type GroundedNarrativeRequest = {
     /// What started the run (`"report-subscription"`, `"data-arrival"`, …),
     /// recorded on the audit event.
     Trigger: string
+    /// What moved, when a tolerance trigger started the run: each subject
+    /// beyond its tolerance. The run names them in the model's instruction,
+    /// by fact id. Empty for every other trigger, and the instruction is
+    /// then the one a run given no moves always had, byte for byte.
+    Moves: GroundedNarrativeMove list
 }
 
 /// What one grounded run did.

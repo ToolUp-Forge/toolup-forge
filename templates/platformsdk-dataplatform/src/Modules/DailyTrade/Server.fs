@@ -468,6 +468,7 @@ let upload
                                                 Scope = scope
                                                 Access = None
                                                 Trigger = "dailytrade-upload"
+                                                Moves = []
                                             }
 
                                         return sprintf "%s: %s" key (GroundedNarrativeOutcome.describe outcome)

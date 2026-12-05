@@ -379,6 +379,7 @@ module GroundedNarrativeProducer =
                         Scope = scope
                         Access = None
                         Trigger = TriggerName
+                        Moves = []
                     }
 
                 match outcome with
