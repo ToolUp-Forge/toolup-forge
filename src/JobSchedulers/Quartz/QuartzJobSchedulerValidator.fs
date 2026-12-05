@@ -10,7 +10,7 @@ open ToolUp.Platform.ConfigValidation
 open ToolUp.Platform.JobSchedulers.QuartzStore
 open ToolUp.Platform.Config
 
-// ─── Phase 9c.E Quartz config preflight ──────────────────────────────
+// ─── Quartz config preflight ─────────────────────────────────────────
 //
 // Runs once at compose end. Two things it checks that the health probe
 // structurally cannot, because they are about CONFIGURATION rather than
