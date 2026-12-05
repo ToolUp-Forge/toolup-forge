@@ -2340,12 +2340,8 @@ type DefaultFactTableWriter
 
                                                             match legacy, head with
                                                             | Some _, Some h ->
-                                                                let! _ =
-                                                                    storage.Delete(
-                                                                        scopeId,
-                                                                        snapshotName table.Id h.Sequence
-                                                                    ) // best-effort-write: a surviving carried snapshot is read by nothing; the head names the table's periods
-
+                                                                let carried = snapshotName table.Id h.Sequence
+                                                                let! _ = storage.Delete(scopeId, carried) // best-effort-write: a carried snapshot is read by nothing once the head names periods
                                                                 ()
                                                             | _ ->
                                                                 do!

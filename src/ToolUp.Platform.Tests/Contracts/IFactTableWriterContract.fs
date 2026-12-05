@@ -1,8 +1,8 @@
 module ToolUp.Platform.Tests.Contracts.IFactTableWriterContract
 
-// One open run per table over every implementer; run inputs
-// and period slices over every writer that takes them, and refused by
-// the delegate writer, which does not.
+// One open run per table over every implementer; run inputs and period
+// slices over every writer that takes them; and the cost of a sliced
+// commit, which follows its slice, over every writer bound to that pack.
 
 open System
 open Expecto
