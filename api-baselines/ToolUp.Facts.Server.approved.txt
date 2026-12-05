@@ -2998,10 +2998,12 @@ ToolUp.Facts.ModelLineRefreshOutcome (class)
 ToolUp.Facts.ModelLineRefreshOutcome.BudgetDenied : ToolUp.Facts.ModelLineRefreshOutcome { get }
 ToolUp.Facts.ModelLineRefreshOutcome.Deferred : ToolUp.Facts.ModelLineRefreshOutcome { get }
 ToolUp.Facts.ModelLineRefreshOutcome.FitFailed : ToolUp.Facts.ModelLineRefreshOutcome { get }
+ToolUp.Facts.ModelLineRefreshOutcome.FitRefused : ToolUp.Facts.ModelLineRefreshOutcome { get }
 ToolUp.Facts.ModelLineRefreshOutcome.GateFailed : ToolUp.Facts.ModelLineRefreshOutcome { get }
 ToolUp.Facts.ModelLineRefreshOutcome.IsBudgetDenied : System.Boolean { get }
 ToolUp.Facts.ModelLineRefreshOutcome.IsDeferred : System.Boolean { get }
 ToolUp.Facts.ModelLineRefreshOutcome.IsFitFailed : System.Boolean { get }
+ToolUp.Facts.ModelLineRefreshOutcome.IsFitRefused : System.Boolean { get }
 ToolUp.Facts.ModelLineRefreshOutcome.IsGateFailed : System.Boolean { get }
 ToolUp.Facts.ModelLineRefreshOutcome.IsNoIncumbent : System.Boolean { get }
 ToolUp.Facts.ModelLineRefreshOutcome.IsNoVintage : System.Boolean { get }
@@ -3022,6 +3024,7 @@ ToolUp.Facts.ModelLineRefreshOutcome+Tags (class)
 ToolUp.Facts.ModelLineRefreshOutcome+Tags.BudgetDenied : System.Int32 (literal)
 ToolUp.Facts.ModelLineRefreshOutcome+Tags.Deferred : System.Int32 (literal)
 ToolUp.Facts.ModelLineRefreshOutcome+Tags.FitFailed : System.Int32 (literal)
+ToolUp.Facts.ModelLineRefreshOutcome+Tags.FitRefused : System.Int32 (literal)
 ToolUp.Facts.ModelLineRefreshOutcome+Tags.GateFailed : System.Int32 (literal)
 ToolUp.Facts.ModelLineRefreshOutcome+Tags.NoIncumbent : System.Int32 (literal)
 ToolUp.Facts.ModelLineRefreshOutcome+Tags.NoVintage : System.Int32 (literal)
