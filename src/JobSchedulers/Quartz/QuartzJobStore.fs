@@ -222,9 +222,13 @@ type internal QuartzDispatchContext = {
     /// through. A cell, so composition's binding reaches the dispatch the
     /// scheduler's own container resolves.
     ScopeCarrier: ScopeCarrier ref
-    /// Whether the companion was composed with an external compute
-    /// dispatcher, so a handed-off run is reconciled.
-    Reconciles: bool
+    /// The external compute dispatcher the companion was composed with: a
+    /// handed-off run is reconciled only when there is one.
+    Dispatcher: IExternalComputeDispatcher option
+    /// The handle store a hand-off is registered in, so a push completion can
+    /// route to its run. A cell, so composition's binding reaches the dispatch
+    /// the scheduler's own container resolves; `None` until one is bound.
+    HandleStore: IExternalHandleStore option ref
 }
 
 /// The system user id a scheduler-driven run is attributed to. Mirrors
@@ -350,19 +354,14 @@ type internal QuartzDispatchJob(context: QuartzDispatchContext) =
     /// external failure fired (whose awaiting row is already resolved), is
     /// not a new submission, and without a dispatcher nothing would ever
     /// resolve the run the guard waits on.
-    ///
-    /// The newest three runs: while a run awaits, this guard keeps every
-    /// newer row from being written, so the awaiting row is the newest; the
-    /// margin is for a store whose newest-first order ties on `StartedAt`.
     let outstandingHandOff (job: JobDefinition) (firstAttempt: int) (retryAttempt: int) = async {
         if
-            context.Reconciles
+            context.Dispatcher.IsSome
             && job.Status = Active
             && firstAttempt = 1
             && retryAttempt = 0
         then
-            let! recent = context.Store.GetRecentRuns(job.ScopeId, job.JobId, 3)
-            return recent |> List.tryFind (fun run -> run.Status = AwaitingExternal)
+            return! JobScheduler.ExternalReconciliation.outstandingRun context.Store job.ScopeId job.JobId
         else
             return None
     }
@@ -501,10 +500,24 @@ type internal QuartzDispatchJob(context: QuartzDispatchContext) =
 
                     let outcome = JobLifecycle.RunOutcome.ofJobResult result
                     let transition = JobLifecycle.transition origin (Some job) runningRow now outcome
-                    let! _ = JobLifecycle.apply effects JobLifecycle.ungated transition
+                    // A hand-off is registered in the bound handle store, so its
+                    // backend's push completion routes to this run.
+                    let gate =
+                        match outcome with
+                        | JobLifecycle.HandedOff handle ->
+                            JobScheduler.ExternalReconciliation.registerHandle
+                                context.HandleStore.Value
+                                context.Dispatcher
+                                context.Logger
+                                job
+                                runningRow.RunId
+                                handle
+                        | _ -> JobLifecycle.ungated
+
+                    let! _ = JobLifecycle.apply effects gate transition
 
                     match transition.Continue, outcome with
-                    | JobLifecycle.Await handle, _ when not context.Reconciles ->
+                    | JobLifecycle.Await handle, _ when context.Dispatcher.IsNone ->
                         // The handle is persisted so nothing is lost, but with
                         // no dispatcher composed nothing polls it. Said once,
                         // loudly, rather than left to a run that never ends.

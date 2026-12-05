@@ -219,6 +219,80 @@ module ExternalReconciliation =
                 deps.Logger.Warn
                     $"[JobScheduler] event=lock_release_failed lockId=%s{lease.LockId} fence=%d{lease.FenceToken}: {ex.Message} — the lease will expire via its TTL")
             deps.Lock
+
+    /// The run of job `jobId` still awaiting an external outcome, if any. A
+    /// fresh dispatch asks this before it runs the handler, under every
+    /// scheduler, because re-entering the handler would submit the same work
+    /// again.
+    let outstandingRun (store: IJobStore) (scopeId: string) (jobId: JobId) : Async<JobRun option> = async {
+        let! recent = store.GetRecentRuns(scopeId, jobId, awaitingGuardRunLookback)
+        return recent |> List.tryFind (fun r -> r.Status = AwaitingExternal)
+    }
+
+    /// Run `runId` of job `jobId`, if it is still awaiting: the re-read under
+    /// the lease that the pass and the completion path both decide on, since
+    /// another caller may have resolved the run since it was located.
+    let private stillAwaiting (store: IJobStore) (scopeId: string) (jobId: JobId) (runId: Guid) = async {
+        let! recent = store.GetRecentRuns(scopeId, jobId, awaitingGuardRunLookback)
+
+        return recent |> List.tryFind (fun r -> r.RunId = runId && r.Status = AwaitingExternal)
+    }
+
+    /// Register a handed-off run's handle and mint its callback credential:
+    /// the gate between the durable awaiting ROW and the hand-off event, the
+    /// same under every scheduler that accepts a push completion.
+    ///
+    /// Ordering is load-bearing: the awaiting row is durable first, so a
+    /// crash here leaves a run the poll loop still resolves; then the handle
+    /// record, so a callback can route; then the credential hand-off, the one
+    /// step whose failure costs nothing but latency. Skipped entirely when no
+    /// handle store is composed (GP 11 / GP 13). Never refuses: a failed
+    /// registration only means this run resolves by poll.
+    let registerHandle
+        (handleStore: IExternalHandleStore option)
+        (dispatcher: IExternalComputeDispatcher option)
+        (logger: ILogger)
+        (job: JobDefinition)
+        (runId: Guid)
+        (handle: ExternalHandle)
+        : Async<bool> =
+        async {
+            match handleStore with
+            | None -> ()
+            | Some handleStore ->
+                let secret, secretHash = ExternalCallbackSecret.mint ()
+
+                try
+                    do! handleStore.Register(handle, runId, secretHash)
+
+                    // Only a backend that DECLARED the capability is handed a
+                    // secret; one that did not is reconciled by polling.
+                    match dispatcher |> Option.bind _.Capabilities.Callback with
+                    | Some capable ->
+                        try
+                            do!
+                                capable.AcceptCallbackCredential(
+                                    handle,
+                                    {
+                                        HandleId = handle.HandleId
+                                        Secret = secret
+                                        CallbackPath = ExternalCallback.Route
+                                    }
+                                )
+                        with ex ->
+                            // Swallowed by contract (see `AcceptCallbackCredential`):
+                            // the work is accepted, the run is durable, the poll
+                            // loop resolves it.
+                            logger.Warn
+                                $"[JobScheduler] event=callback_credential_refused jobId=%O{job.JobId} runId=%O{runId} handle=%O{handle.HandleId} backend=%s{handle.Backend}: {ex.Message} — the backend cannot call back; this run will resolve by poll"
+                    | _ -> ()
+                with ex ->
+                    logger.Warn
+                        $"[JobScheduler] event=handle_registration_failed jobId=%O{job.JobId} runId=%O{runId} handle=%O{handle.HandleId}: {ex.Message} — no completion callback can route to this run; it will resolve by poll"
+
+            return true
+        }
+
     // ─── the exactly-once terminal claim ─────────────────────────
     //
     // Ask the handle store whether THIS caller may resolve `handle`.
@@ -435,13 +509,9 @@ module ExternalReconciliation =
                             // resolved the run; taking the query's word
                             // for it is how the same handle gets two
                             // terminal rows and two completion events.
-                            let! recent = deps.Store.GetRecentRuns(scope, run.JobId, awaitingGuardRunLookback)
+                            let! awaiting = stillAwaiting deps.Store scope run.JobId run.RunId
 
-                            let stillAwaiting =
-                                recent
-                                |> List.tryFind (fun r -> r.RunId = run.RunId && r.Status = AwaitingExternal)
-
-                            match stillAwaiting with
+                            match awaiting with
                             | None -> ()
                             | Some run ->
 
@@ -592,7 +662,8 @@ module ExternalReconciliation =
     // same re-verify-under-the-lease, same shared terminal-drive path —
     // the ONLY differences are that the outcome was handed to us instead
     // of polled, and that the run is located by `RunId` (from the handle
-    // store) rather than swept out of the awaiting index.
+    // store) rather than swept out of the awaiting index. Every scheduler
+    // that accepts a push completion resolves it here.
     //
     // **Why the lease is taken here too.** Without it a callback landing
     // mid-tick interleaves with the reconciliation's read-modify-write
@@ -601,12 +672,16 @@ module ExternalReconciliation =
     // already be inside a `RecordRun`. The lease is what makes the
     // winner's writes atomic against a concurrent dispatch, exactly as
     // it does for the poll.
-    let internal resolve
+
+    /// Drive the awaiting run `jobRunId` that `handle` was registered for to the
+    /// terminal state `outcome` implies, exactly once whether a completion or a
+    /// pass arrives first: every scheduler's `IExternalCompletionSink`.
+    let resolve
         (deps: ReconciliationDeps)
         (handle: ExternalHandle)
         (jobRunId: Guid)
         (outcome: ExternalOutcome)
-        =
+        : Async<ExternalResolution> =
         async {
             let now = DateTime.UtcNow
 
@@ -620,7 +695,14 @@ module ExternalReconciliation =
             // This unleased read is a *locator*, not a decision. Every
             // decision is re-taken under the lease below, exactly as the
             // reconciliation pass re-verifies after its own batch query.
-            let! located = deps.Store.AwaitingExternalRuns(handle.ScopeId, ReconciliationPolicy.defaults.PerScopeCap)
+            //
+            // It reads the WHOLE awaiting set, not the pass's per-scope cap.
+            // The cap bounds one pass's work so a saturated scope cannot
+            // starve another; a completion names one run, and capped, every
+            // run past the newest `PerScopeCap` answered `NoAwaitingRun` and
+            // waited for a pass. The read is the awaiting index, never run
+            // history (the `AwaitingExternalRuns` contract).
+            let! located = deps.Store.AwaitingExternalRuns(handle.ScopeId, Int32.MaxValue)
 
             match located |> List.tryFind (fun r -> r.RunId = jobRunId) with
             | None ->
@@ -646,12 +728,7 @@ module ExternalReconciliation =
                     // Re-verify under the lease. Between the locator read
                     // and this acquisition the reconciliation pass (or a
                     // `Cancel`) may already have resolved the run.
-                    let! recent = deps.Store.GetRecentRuns(handle.ScopeId, located.JobId, awaitingGuardRunLookback)
-
-                    match
-                        recent
-                        |> List.tryFind (fun r -> r.RunId = jobRunId && r.Status = AwaitingExternal)
-                    with
+                    match! stillAwaiting deps.Store handle.ScopeId located.JobId jobRunId with
                     | None ->
                         deps.Logger.Info(
                             sprintf
@@ -681,6 +758,21 @@ module ExternalReconciliation =
                 finally
                     release deps lease
         }
+
+/// A scheduler composition ADOPTS rather than constructs, which accepts a push
+/// completion. Under `ServerConfig.ExternalCompute = FeatureMode.Enabled`,
+/// composition builds the deployment's external-handle store, binds it here,
+/// and registers the store and the scheduler (as the `IExternalCompletionSink`
+/// the callback ingress drives), as it does for the in-process scheduler, which
+/// takes its store at construction (`SchedulerOptions.ExternalHandleStore`).
+/// Implemented by the Quartz companion.
+type IExternalCompletionBinding =
+    inherit IExternalCompletionSink
+
+    /// Bind the store this scheduler registers its hand-offs in and claims
+    /// their terminal resolution through, before it starts. Until one is
+    /// bound, a hand-off resolves by the reconciliation poll alone.
+    abstract BindExternalHandleStore: store: IExternalHandleStore -> unit
 
 
 // ─── InProcessJobScheduler ───────────────────────────────────────
@@ -1027,51 +1119,6 @@ type InProcessJobScheduler internal (deps: SchedulerDeps, options: SchedulerOpti
                     job.JobId
             )
 
-    /// Register a handed-off run's handle and mint its callback credential:
-    /// the gate between the durable awaiting ROW and the hand-off event.
-    ///
-    /// Ordering is load-bearing: the awaiting row is durable first, so a
-    /// crash here leaves a run the poll loop still resolves; then the handle
-    /// record, so a callback can route; then the credential hand-off, the one
-    /// step whose failure costs nothing but latency. Skipped entirely when no
-    /// handle store is composed (GP 11 / GP 13). Never refuses: a failed
-    /// registration only means this run resolves by poll.
-    let registerHandle (job: JobDefinition) (runId: Guid) (handle: ExternalHandle) : Async<bool> = async {
-        match externalHandleStore with
-        | None -> ()
-        | Some handleStore ->
-            let secret, secretHash = ExternalCallbackSecret.mint ()
-
-            try
-                do! handleStore.Register(handle, runId, secretHash)
-
-                // Only a backend that DECLARED the capability is handed a
-                // secret; one that did not is reconciled by polling.
-                match externalDispatcher |> Option.bind _.Capabilities.Callback with
-                | Some capable ->
-                    try
-                        do!
-                            capable.AcceptCallbackCredential(
-                                handle,
-                                {
-                                    HandleId = handle.HandleId
-                                    Secret = secret
-                                    CallbackPath = ExternalCallback.Route
-                                }
-                            )
-                    with ex ->
-                        // Swallowed by contract (see `AcceptCallbackCredential`):
-                        // the work is accepted, the run is durable, the poll
-                        // loop resolves it.
-                        logger.Warn
-                            $"[JobScheduler] event=callback_credential_refused jobId=%O{job.JobId} runId=%O{runId} handle=%O{handle.HandleId} backend=%s{handle.Backend}: {ex.Message} — the backend cannot call back; this run will resolve by poll"
-                | _ -> ()
-            with ex ->
-                logger.Warn
-                    $"[JobScheduler] event=handle_registration_failed jobId=%O{job.JobId} runId=%O{runId} handle=%O{handle.HandleId}: {ex.Message} — no completion callback can route to this run; it will resolve by poll"
-
-        return true
-    }
 
     /// Run one attempt of `job` and every retry after it, each ended by one
     /// `JobLifecycle.transition`. `state` is where the loop is: the attempt to
@@ -1171,7 +1218,14 @@ type InProcessJobScheduler internal (deps: SchedulerDeps, options: SchedulerOpti
 
                 let gate =
                     match outcome with
-                    | JobLifecycle.HandedOff handle -> registerHandle job runId handle
+                    | JobLifecycle.HandedOff handle ->
+                        ExternalReconciliation.registerHandle
+                            externalHandleStore
+                            externalDispatcher
+                            logger
+                            job
+                            runId
+                            handle
                     | _ -> JobLifecycle.ungated
 
                 let! _ = JobLifecycle.apply effects gate transition
@@ -1247,8 +1301,7 @@ type InProcessJobScheduler internal (deps: SchedulerDeps, options: SchedulerOpti
             let! outstanding = async {
                 match current, externalDispatcher with
                 | Some c, Some _ when startAttempt = 1 ->
-                    let! recent = store.GetRecentRuns(c.ScopeId, c.JobId, awaitingGuardRunLookback)
-                    return recent |> List.tryFind (fun r -> r.Status = AwaitingExternal)
+                    return! ExternalReconciliation.outstandingRun store c.ScopeId c.JobId
                 | _ -> return None
             }
 
