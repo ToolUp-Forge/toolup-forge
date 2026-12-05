@@ -4,9 +4,7 @@
 module ToolUp.Platform.Tests.PublicApiPack
 
 open System.Reflection
-open System.Threading
 open Expecto
-open ToolUp.Platform.Tests.Contracts.PublicApiApproval
 open ToolUp.Platform.Tests.InProcess
 open ToolUp.Platform.Tests.Support
 
@@ -16,51 +14,6 @@ open ToolUp.Platform.Tests.Support
 /// run, which is why the registration guard runs over it.
 let private registeredTests =
     testList "ToolUp.Platform.Tests.PublicApi" [ PublicApiApprovalTests.tests ]
-
-/// Announces each per-assembly case on the console as it starts, so a long run reads as progress
-/// rather than a hang. The index is the order cases START in (they may run in parallel); the
-/// total is the packable set. Other cases are left untouched.
-let private withProgress (tests: Test) : Test =
-    let names =
-        discoverPackable (repoRoot ()) |> List.map (fun a -> a.Name) |> Set.ofList
-
-    let total = Set.count names
-    let started = ref 0
-
-    let wrap (announce: unit -> unit) (code: TestCode) : TestCode =
-        match code with
-        | Sync f ->
-            Sync(fun () ->
-                announce ()
-                f ())
-        | SyncWithCancel f ->
-            SyncWithCancel(fun ct ->
-                announce ()
-                f ct)
-        | Async a ->
-            Async(
-                async {
-                    announce ()
-                    return! a
-                }
-            )
-        | other -> other
-
-    // Walk the tree and wrap only a labelled leaf whose label IS a packable assembly's name,
-    // leaving every label, grouping and focus state as it was.
-    let rec walk (t: Test) : Test =
-        match t with
-        | TestLabel(label, TestCase(code, focus), state) when names.Contains label ->
-            let announce () =
-                eprintfn "%s" (progressLine (Interlocked.Increment started) total label)
-
-            TestLabel(label, TestCase(wrap announce code, focus), state)
-        | TestLabel(label, inner, state) -> TestLabel(label, walk inner, state)
-        | TestList(children, state) -> TestList(List.map walk children, state)
-        | Test.Sequenced(method, inner) -> Test.Sequenced(method, walk inner)
-        | TestCase _ -> t
-
-    walk tests
 
 let private deliberatelyUnregistered: TestRegistrationGuard.Exemption list = []
 
@@ -84,6 +37,6 @@ let main argv =
             GuardFloor = 1
             Exemptions = deliberatelyUnregistered
             Lanes = laneDeclaration
-            Registered = withProgress registeredTests
+            Registered = registeredTests
         }
         argv
