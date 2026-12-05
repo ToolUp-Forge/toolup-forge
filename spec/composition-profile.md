@@ -1,6 +1,6 @@
 # forge composition profile — `server-app-host`
 
-**Profile version 7.19.** forge's evaluator profile of the **App-composition wire specification, format version 1**
+**Profile version 8.0.** forge's evaluator profile of the **App-composition wire specification, format version 1**
 (<https://github.com/Fuaran-Build/fuaran-app-composition-specification>, cited throughout as *core*). Sections §P1–§P8 are **normative** within this profile. §P0 and Appendix P-A
 are not.
 
@@ -47,7 +47,7 @@ Each shape this profile fills in is the core's, cited by its section: the root (
 | | |
 |---|---|
 | Profile identifier | `server-app-host` |
-| Profile version | 7.19 |
+| Profile version | 8.0 |
 | Profile kind | vocabulary (core §8.6) |
 | Core | App-composition wire specification, format version 1 — <https://github.com/Fuaran-Build/fuaran-app-composition-specification> |
 | Core version | 1 |
@@ -597,6 +597,23 @@ stands only where a narrative is declared (§P4.111, `narrative-learning-without
 a host can run (§P4.112, `narrative-learning-malformed`); a `navigation` that is empty or names a unit twice is
 `ui-control-allow-malformed` (§P4.74). Every 7.18 composition carries neither, so it encodes byte for byte as before and
 is valid at 7.19 with the same verdict.
+
+**7.19 → 8.0 gives every member a typed grammar, and the major number says so because the registry's form breaks.**
+Until 8.0 a member's `type` and `presence` in the registry were prose ("array of home entry objects", "required without
+template; optional beside it, a re-wording"), so a tool checking a composition's members had to read the tables and
+mirror each shape by hand. 8.0 states both in the closed grammar of §P3.0, in the registry's `memberGrammar`, and names
+every object a member holds as an entry of the registry's new `shapes`, by the path of the member that holds it. No
+node kind, member, member order, token vocabulary, composition rule or refusal class moved, and a composition valid at
+7.19 is valid at 8.0 with the same verdict: the grammar states what the tables and §P4 already said, and where the
+registry's prose said less than the rules (a delivery's members by mode, a funding's `keyEnv` by policy, a placeholder's
+`hint` and `columns` by kind, a forecast's `events` and `intervalLevel` by method), the grammar says what the rules and
+the vectors do. The version is a MAJOR for the registry's readers, as 7.0 was for its home: **a reader of the 7.19
+registry changes three things.** It reads `type` and `presence` as the forms of §P3.0, not as strings; it reads the
+objects a `forecasts` node holds from `shapes` (`forecasts.declarations`, `forecasts.declarations.rounding`,
+`forecasts.declarations.format`, `forecasts.calendar`) where it read `nodeKinds.forecasts.objects`; and it reads a
+content entry from `shapes` (`layoutRef.content`, `pageRef.content`) where it read `declaredContent.entry`, which is
+gone. A member's `refusedAs` and a kind's are new, and name the class a fault in it is refused under. A composition's
+author changes nothing.
 
 ## §P2. Token vocabularies
 
@@ -1260,6 +1277,68 @@ read in.
 All of them are declared by this profile and none exists in the core (core §5.9). A `core` reader
 encountering one refuses it as `node-kind-unknown`, which is correct (core §8.3).
 
+### §P3.0 The member grammar (8.0)
+
+Every member of every kind below, and of every object a member holds, states its **type** and its **presence** in a
+closed grammar, in the registry's `nodeKinds` and `shapes`. The tables of §P3 are the same members in prose, in the
+registry's order; the registry is the rendering a tool reads, so a composition's members are checked against this
+profile without a person reading the tables. A member is `{ "name", "type", "presence" }`, in that order, and carries
+`refusedAs` where a fault in it is refused under a class of its own. Every form is below and no other is admitted;
+the registry's `memberGrammar` enumerates the same forms.
+
+| Type | A member of this type is |
+|---|---|
+| `string` | a JSON string |
+| `booleanString` | the format's boolean spelling, `"true"` or `"false"` (core §4.5) |
+| `countString` | a count string (§P3.23), alone or as `{ "countString": { "min", "max" } }` with either bound inclusive and either omitted |
+| `decimalString` | a decimal string (§P3.23), alone or as `{ "decimalString": { "above", "atMost", "below" } }`, each bound a decimal string and each omitted when not stated |
+| `citation` | a citation object, held to core §6 |
+| `token` | `{ "token": <vocabulary> }`: a token of the vocabulary the registry's `tokens` names; with `"only"`, one of the listed tokens |
+| `array` | `{ "array": <type> }`: a JSON array of the type; with `"nonEmpty": true`, at least one element |
+| `map` | `{ "map": <type> }`: a JSON object from names to the type; with `"nonEmpty": true`, at least one member |
+| `shape` | `{ "shape": <name> }`: a JSON object whose members are the named entry of the registry's `shapes` |
+
+| Presence | The member is |
+|---|---|
+| `required` | carried |
+| `optional` | carried or not; as `{ "optional": { "default", "rule" } }`, an absent member reads as `default`, which a writer omits and a reader admits written, and `rule` names the composition rule that decides further when it is carried |
+| `oneOf` | `{ "oneOf": [<names>] }`: exactly one of the named members is carried |
+| `when` | `{ "when": <condition>, "then": <presence>, "else": <presence> }`: the presence the condition selects, where `absent` says the member is not carried |
+
+| Condition | Holds when |
+|---|---|
+| `present` | `{ "present": <member> }`: the member is carried |
+| `member` | `{ "member": <member>, "in": [<values>] }`: the member is carried and is one of the values |
+| `all` | `{ "all": [<conditions>] }`: every condition holds |
+
+A shape is named by the path of the member that holds it, as a token vocabulary is: `forecasts.declarations` is the
+object each entry of a `forecasts` node's `declarations` is, and its `method` ranges over the vocabulary
+`forecasts.declarations.method`. A condition over a member whose token is outside its vocabulary is not judged: that
+member is `token-unregistered` and no more (§P6). A constraint the grammar does not state — a blank name, an entry named
+twice, a reference to another node, a bound set by another member — is a composition rule's, in §P4, and a presence the
+grammar cannot state names the rule that decides it (`forecasts.calendar`, §P4.107).
+
+**Which class a fault is refused under.** A fault is one of three: **absent**, a member the presence requires and the
+node does not carry, or none of a `oneOf`; **unfit**, a member carried where the presence says `absent`, or two of a
+`oneOf`; and **value**, a member carried with a value outside its type. A token outside its vocabulary is
+`token-unregistered` (§P6). Every other fault is refused under the `refusedAs` of the member, or of the nearest member
+whose value holds it, or of its kind: a class, or `{ "absent", "unfit", "value" }` naming one per fault. A fault for which
+none of them names a class is a malformed node, and this profile names no class for it.
+
+**A member a kind does not list is an unknown member**, which a reader ignores and does not re-emit (core §9.3). It is
+never refused: refusing one would break every reader on the next additive version. A round-trip vector therefore
+carries no unknown member, since it would not survive the round trip.
+
+**Why this grammar and not JSON Schema.** The core publishes JSON Schema for its own kinds, and states three things that
+schema cannot express: member order, the canonical encoding and identity across the tree. Member order is the canonical
+encoding's (core §4.2), so a member list here is ordered and a JSON Schema's properties are not. JSON Schema is also an
+open vocabulary: a tool reading it must implement whatever construct a schema uses (`anyOf`, `if`/`then`,
+`patternProperties`, `unevaluatedProperties`, `$dynamicRef`), while every member here has one of nine types and one of
+four presences, so a tool maps each member to one field without a validator. A token names the registry's own
+vocabulary, so a vocabulary has one rendering rather than one per schema that copies it; and a fault names the class it
+is refused under, which a schema cannot say. A JSON Schema can be derived from the grammar mechanically, and not the
+reverse.
+
 ### §P3.1 `clientShell`
 
 | Member | Type | Presence |
@@ -1305,7 +1384,7 @@ a reader who opens an administration route meets the route's own guard.
 |---|---|---|
 | `name` | string | REQUIRED |
 | `view` | profile token (§P2.4), `fuaranUI` only | OPTIONAL |
-| `viewSpec` | citation object (core §6) | per §P2.4, when `view` is present |
+| `viewSpec` | citation object (core §6) | OPTIONAL when `view` is present, per §P2.4; absent otherwise |
 | `content` | array of content entry objects (§P3.18) | OPTIONAL (7.1); non-empty when present |
 
 Names a server-side rendering layout the composition selects. `name` MUST be non-empty. Its one
@@ -1335,7 +1414,7 @@ somebody else's schedule.
 | `readers` | array of string | REQUIRED when `audience` is `publication`; absent otherwise |
 | `publishingScope` | string | REQUIRED when `audience` is `publication`; absent otherwise |
 | `view` | profile token (§P2.4) | REQUIRED |
-| `viewSpec` | citation object (core §6) | per §P2.4, exactly as on a `moduleRef` |
+| `viewSpec` | citation object (core §6) | OPTIONAL beside a citation-bearing `view`, absent beside any other, per §P2.4, exactly as on a `moduleRef` |
 | `title` | string | OPTIONAL |
 | `layout` | string | OPTIONAL |
 | `captures` | object: capture name → profile token (§P2.11) | OPTIONAL; non-empty when present |
@@ -1551,7 +1630,7 @@ written `[]`, one spelling for one meaning.
 | Member | Type | Presence |
 |---|---|---|
 | `policy` | profile token (§P2.10) | REQUIRED |
-| `keyEnv` | string | OPTIONAL |
+| `keyEnv` | string | REQUIRED under `platformOnly` and `permissiveWithPlatformFallback`; absent under `strictBYOK` (§P4.26) |
 
 **Who pays** for the model inference the `companionSelection` holding it binds. It is the child of an
 `aiProvider` selection and of nothing else (§P4.1), and a leaf.
@@ -1571,7 +1650,7 @@ pays is §P4.26's rule rather than this table's, because the two members are rea
 |---|---|---|
 | `source` | string | REQUIRED |
 | `contentHash` | string | REQUIRED |
-| `columns` | array of column objects | REQUIRED |
+| `columns` | array of column objects | REQUIRED; never empty (§P4.32) |
 
 A column object is `{ "name": string, "type": profile token (§P2.12) }`, both REQUIRED, in that order.
 
@@ -1631,12 +1710,12 @@ there is no gate for it to govern.
 |---|---|---|
 | `source` | string | REQUIRED |
 | `mode` | profile token (§P2.15) | REQUIRED |
-| `module` | string | OPTIONAL; carried by an `upload` and no other mode (6.2, §P4.57) |
-| `principal` | string | OPTIONAL; carried by a `scheduledPull` and a `watched` delivery (6.2) |
-| `cadence` | string | OPTIONAL; carried by a `scheduledPull` (6.2) |
-| `timeZone` | string | OPTIONAL (7.16); carried only by a `scheduledPull`; absent when the cadence is read in UTC |
-| `location` | string | OPTIONAL; carried by a `watched` delivery (6.2) |
-| `tables` | array of string | OPTIONAL; non-empty when present; carried by a `scheduledPull` (6.2) |
+| `module` | string | REQUIRED for an `upload`; absent for any other mode (6.2, §P4.57) |
+| `principal` | string | REQUIRED for a `scheduledPull` and a `watched` delivery; absent for an `upload` (6.2, §P4.57) |
+| `cadence` | string | REQUIRED for a `scheduledPull`; absent for any other mode (6.2, §P4.57) |
+| `timeZone` | string | OPTIONAL (7.16) for a `scheduledPull`, absent when the cadence is read in UTC; absent for any other mode |
+| `location` | string | REQUIRED for a `watched` delivery; absent for any other mode (6.2, §P4.57) |
+| `tables` | array of string | REQUIRED for a `scheduledPull`, never empty; absent for any other mode (6.2, §P4.57) |
 
 A **delivery**: how the data of the source named by `source` — the `id` of a `connectorRef` — arrives. An
 `upload` names the `moduleRef` whose own route serves it in `module`. A `scheduledPull` and a `watched`
@@ -1695,8 +1774,8 @@ A placeholder object is, in this order:
 | `key` | string | REQUIRED |
 | `displayName` | string | REQUIRED |
 | `kind` | profile token (§P2.19) | REQUIRED |
-| `hint` | string | OPTIONAL |
-| `columns` | array of column objects | OPTIONAL; non-empty when present |
+| `hint` | string | REQUIRED on an `image` placeholder; OPTIONAL on a `number` or `date` one; absent otherwise (§P4.51) |
+| `columns` | array of column objects | OPTIONAL on a `table` placeholder, never empty; absent otherwise (§P4.51) |
 | `required` | the format's boolean string, `"true"` or `"false"` | REQUIRED |
 
 A column object is `{ "key": string, "displayName": string, "kind": profile token (§P2.20), "hint":
@@ -1799,7 +1878,7 @@ it may do with one setting.
 | `schedule` | string | REQUIRED |
 | `timeZone` | string | OPTIONAL (7.16); absent when the schedule is read in UTC |
 | `principal` | string | REQUIRED |
-| `recipients` | array of string | REQUIRED unless `audience` is present; absent beside `audience` (7.17) |
+| `recipients` | array of string | REQUIRED unless `audience` is present, never empty; absent beside `audience` (7.17, §P4.48) |
 | `audience` | string | OPTIONAL (7.17); absent when the subscription names its recipients |
 | `operationalRecipients` | array of string | OPTIONAL (7.17); carried only beside `audience`; non-empty when present |
 | `format` | profile token (§P2.18) | REQUIRED |
@@ -1839,7 +1918,7 @@ A digest object, in this order:
 | Member | Type | Presence |
 |---|---|---|
 | `sections` | array of string | REQUIRED; never empty |
-| `maxCharacters` | string | REQUIRED; a whole number from 1 to 100000 with no leading zero |
+| `maxCharacters` | count string | REQUIRED; from 1 to 100000 |
 | `further` | array of further objects | OPTIONAL; absent when no further narrative joins the email, never empty |
 
 A further object is `{ "producer": string, "subjectPrefix": string }`, `producer` REQUIRED and `subjectPrefix`
@@ -1933,10 +2012,10 @@ generates read it, and a hand-written stylesheet reaches only the code that impo
 |---|---|---|
 | `fastPath` | the format's boolean string, `"true"` or `"false"` | REQUIRED |
 | `triage` | the format's boolean string, `"true"` or `"false"` | OPTIONAL; omitted when `"false"` |
-| `triageProvider` | string | OPTIONAL |
+| `triageProvider` | string | OPTIONAL where `triage` is `"true"`; absent otherwise (§P4.74) |
 | `caseBase` | the format's boolean string, `"true"` or `"false"` | OPTIONAL; omitted when `"false"` |
 | `voice` | the format's boolean string, `"true"` or `"false"` | OPTIONAL; omitted when `"false"` |
-| `allow` | array of allow entries | REQUIRED |
+| `allow` | array of allow entries | REQUIRED; never empty (§P4.74) |
 | `navigation` | array of strings | OPTIONAL (7.19); absent when no unit's pages are opened from anywhere, never empty |
 
 **What an assistant may operate** in the application's client (6.8): the allowlist of the controls an assistant may
@@ -2266,7 +2345,7 @@ and one carrying no node reduce alike.
 |---|---|---|
 | `declarations` | array of declaration objects | REQUIRED (7.18); never empty |
 | `calendar` | calendar object | OPTIONAL (7.18); present beside a fitted declaration (§P4.107) |
-| `keepAsFacts` | boolean string | OPTIONAL (7.18); omitted when false |
+| `keepAsFacts` | boolean string | OPTIONAL (7.18); omitted when false, and `"false"` written is refused (§P4.109) |
 
 **The declared forecasts** (7.18): the forecasts a host's grounded reports and its assistant may state, each fitted by
 the host from a series of facts and never computed by a model, and the calendar features the fitted ones read. A child
@@ -2293,8 +2372,8 @@ A **declaration object** is one forecast. Its members are these, in this order:
 | `label` | string | REQUIRED |
 | `rounding` | rounding object | REQUIRED |
 | `format` | format object | REQUIRED |
-| `events` | array of string | OPTIONAL; absent when the forecast reads no event, never empty |
-| `intervalLevel` | decimal string | OPTIONAL; absent when the forecast states no interval |
+| `events` | array of string | REQUIRED for `linearTrendWithEvents`; absent for `linearTrend`; otherwise OPTIONAL, absent when the forecast reads no event; never empty (§P4.109) |
+| `intervalLevel` | decimal string | OPTIONAL, strictly between 0 and 1; absent for `linearTrend` and when the forecast states no interval (§P4.109) |
 
 - `name` names the forecast, unique in the node (§P4.108): one or more ASCII letters, digits, `-` and `_`. `version` is
   the declaration's version, which the author raises whenever another member changes; every forecast stated under the
@@ -3391,6 +3470,8 @@ A claim to this profile runs **every `core`-scope family plus `profile-server-ap
 the profile by name. It carries every `core` obligation (core §2.1) and additionally:
 
 - refuses an unregistered token in each **closed** slot of §P2;
+- holds every member of a profile-only kind, and of every shape a member holds, to §P3.0's grammar, refusing each
+  fault under the class §P3.0 says, and ignores an unknown member;
 - refuses, on a **registered** key of §P2.5, a value its grammar does not admit;
 - reads and writes `clientShell`, `layoutRef`, `pageRef`, `groundedNarrative`, `aiFunding`,
   `referenceData`, `dataDelivery`, `entityReads`, `reportTemplate`, `reportProducer`,
@@ -3452,7 +3533,9 @@ manifest's and the surface binding's — in that same change-set. A forge change
 such a change, and lands with it.
 
 The gate is the composition-profile surface check in forge's Platform test pack, run by `verify.ps1`. It compares
-this document's tables against the registry in both directions; holds every fixture to its recorded digest; certifies
+this document's tables against the registry in both directions; holds every member the registry lists to §P3.0's
+grammar, every accepted vector's members to that grammar, and every refused vector's grammar faults to its class;
+holds every fixture to its recorded digest; certifies
 §P8 against the core's facet-family vectors pinned in `fixtures/core/`; and holds the registry against forge's
 reflected composable surface through `surface-binding.json`. It fails when any of them disagree — the renderings of
 one artefact, and the surface it describes, held together by something other than care.

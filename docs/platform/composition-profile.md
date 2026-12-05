@@ -9,7 +9,7 @@ layers, companion slots and settings forge composes, registered as found on forg
 
 ## Which profile version this release satisfies
 
-**This release of forge satisfies `server-app-host` 7.19**, the version in `spec/composition-profile.md`, its
+**This release of forge satisfies `server-app-host` 8.0**, the version in `spec/composition-profile.md`, its
 registry and its fixture manifest. The profile is versioned with the surface it describes, so the version a forge
 release satisfies is the one in that release's own `spec/` folder. Pin a profile version, not a forge commit; a
 profile version moves only when its vocabulary does (§P1 of the profile).
@@ -181,6 +181,26 @@ member of each narrative because forge runs one loop over all of them under one 
 `narrative-learning-without-narrative`, and a window or threshold out of range `narrative-learning-malformed`. It is
 additive: a composition carrying neither encodes byte for byte as before, and no `ToolUp.*` package surface moves.
 
+8.0 gives every member the registry lists a typed grammar (§P3.0), so the registry is one any tool can read without
+parsing prose. A member's `type` and `presence` were sentences; each is now a form from a closed set the profile states
+in three tables: a type is a scalar (`string`, `booleanString`, `countString`, `decimalString`, `citation`), a bounded
+count or decimal, a token from a named vocabulary, an array, a map or a named shape; a presence is `required`,
+`optional` (with the default an absent member means, where it has one), `oneOf` a set of members, or `when` a condition
+over the node's other members holds. Each fault a member can carry, absent, unfit or a value outside its bounds, names
+the refusal class it is refused as, at the member or on its node kind. The objects nested in a member (a forecast
+declaration, its rounding and format, a calendar, a content entry, a page's facets) are no longer prose or a separate
+list: they are the registry's `shapes`, named by the member path they stand at, so `forecasts.objects` and
+`declaredContent.entry` are gone. It is a grammar of the profile's own rather than JSON Schema because the facts it
+must state are the profile's: which refusal class a fault is, a presence that turns on another member's token, and a
+member a reader meets but does not know, which the core specification says a reader must not refuse (core §9.3), so
+the grammar ignores it rather than closing the node. It is major because a reader of the 7.19 registry that read
+`type` or `presence` as text, or read `forecasts.objects` or `declaredContent.entry`, must read the forms and `shapes`
+instead; no composition's verdict changes and no `ToolUp.*` package surface moves. Restating the members found where
+the prose and the vectors had parted, and the profile's tables now say what the vectors already held: a data
+delivery's members by its mode, an AI funding's `keyEnv` by its policy, a placeholder's `hint` and `columns` by its
+kind, a subscription's recipients and an allow list never empty, and a digest's `maxCharacters` a count from 1 to
+100000.
+
 ## How the check works
 
 `CompositionProfileSurfaceTests`, in the Platform test pack that `verify.ps1` runs, is the profile's §P7 gate. It is a
@@ -189,7 +209,8 @@ set of checks, each a pure function that returns the disagreements it finds:
 | Check | What fails it |
 |---|---|
 | Fixtures | A vector that does not hash to the digest `spec/fixtures/manifest.json` records, a vector file the manifest does not list, or a profile version that differs between the document's header, its §P1 table, the registry, the manifest and the surface binding. |
-| Document and registry | A token, argument-taking case, citation-bearing view, registered setting, value grammar, profile-only node kind, member of a node kind (in order), declared-content entry member, inline form, serve prefix, refusal class or facet value that one rendering states and the other does not. Both directions. |
+| Document and registry | A token, argument-taking case, citation-bearing view, registered setting, value grammar, profile-only node kind, member of a node kind (in order), member of a named shape, inline form, serve prefix, refusal class or facet value that one rendering states and the other does not. Both directions. |
+| Member grammar | A registry member whose `type` or `presence` is not a form §P3.0 admits, a form, condition or fault one of the document's grammar tables and the registry states and the other does not, a refusal class or rule a member names that the profile does not register, a shape no member holds, an accepted vector whose members a form refuses, a vector a form refuses as a class other than its own, a member a round-trip vector carries that its node kind does not list, or a way of breaking a form (a wrong scalar, a value out of bounds, a token outside its vocabulary, an empty list, a missing or unfit member, a `oneOf` broken) that no vector is refused for. |
 | Setting grammars | A vector that must be accepted carrying a registered setting its grammar does not admit, a `knob-value-unregistered` vector carrying none, or a grammar no vector refuses under. |
 | Declared content | A vector that declares content and names no `contentRoot`, a declared file under its `contentRoot` that is absent or does not hash to its `contentHash`, or a `content-hash-mismatch` vector whose files all match (so §P4.81 would test nothing). |
 | Principals | A vector §P4.82 would refuse that does not say so, a `principal-user-malformed` vector whose principals each name one user, a `principal-setting-unresolved` vector whose environment gives work every user it reads (or that states none, or is not detected at the `runtime` layer), an accepted vector whose principal names a setting with no environment supplying it, or a way of failing either rule that no vector refuses. Forge executes these two rules over the vectors, as it does the setting grammars and declared content; the other §P4 rules are an evaluator's to run. |
