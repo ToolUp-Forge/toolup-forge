@@ -19,6 +19,11 @@ open ToolUp.AI
 open ToolUp.AI.AIToolRegistry
 open ToolUp.Platform.Providers
 open ToolUp.Platform.Testing
+open ToolUp.Platform.BlobStorage
+open ToolUp.Platform.Infra.DataObjectStore
+open ToolUp.Platform.Infra.EntityStore
+open ToolUp.Platform.Tests.Contracts.InMemoryBlobStorage
+open ToolUp.Remoting.Server
 
 // A module's declared classifications are the whole of what a
 // deployment writes: the compose chain registers the classifier and the egress
@@ -143,6 +148,115 @@ let private moduleTool (execute: string) : RegisteredTool =
     |> AIToolRegistry.withClassifiedResults
 
 let private orderRow = """{"Id":"o1","CustomerEmail":"a@b.example","Total":12}"""
+
+/// The entity a module stores and its route returns, named as the
+/// declaration names it.
+type Order = {
+    Id: string
+    Type: string
+    Version: int
+    CustomerEmail: string
+    Total: decimal
+}
+
+type OrderSummary = { Id: string; Total: decimal }
+
+type OrdersApi = {
+    [<TenantScoped>]
+    getOrder: string -> Async<Order>
+    [<TenantScoped>]
+    summarise: string -> Async<OrderSummary>
+}
+
+let private anOrder = {
+    Id = "o1"
+    Type = "Order"
+    Version = 0
+    CustomerEmail = "a@b.example"
+    Total = 12m
+}
+
+let private ordersApi (_: HttpContext) : OrdersApi = {
+    getOrder = fun _ -> async { return anOrder }
+    summarise = fun _ -> async { return { Id = "o1"; Total = 12m } }
+}
+
+/// Keeps a sensitive field off every route response.
+let private deniesOnResponse: EgressPolicy =
+    fun level crossing ->
+        if
+            crossing.Boundary = EgressBoundary.RpcResponse
+            && ClassificationLevel.isSensitive level
+        then
+            EgressDecision.Redact
+        else
+            EgressGate.declaredDefaultPolicy level crossing
+
+/// The default entity store over `blob`, with `Order` registered.
+let private entityStoreOver (blob: IBlobStorage) : IEntityStore =
+    let registry = EntityRegistry()
+    registry.Register(EntityTypes.EntityRegistration.create<Order> "Order")
+    BlobEntityStore(DataObjectStore(blob), blob, registry, NoOpAuditLog()) :> IEntityStore
+
+/// A read-modify-write through the composed store: the read was narrowed for
+/// a caller the policy keeps the email from, the caller changes the total and
+/// writes the result back.
+let private readModifyWrite (blob: IBlobStorage) = async {
+    let provider =
+        composed [ ordersModule ]
+        |> providerOf (TestAuditLog()) (fun services ->
+            services.AddSingleton<IEntityStore>(entityStoreOver blob) |> ignore)
+
+    let store = provider.GetRequiredService<IEntityStore>()
+    Expect.isTrue (box store :? ClassifiedWriteGuard) "the composed store is guarded"
+
+    let actor = EntityTypes.EntityPrincipal.system
+
+    match! store.Save("t1", actor, anOrder) with
+    | Error e -> failtestf "the first write was refused: %A" e
+    | Ok _ -> ()
+
+    let! read = store.Get<Order>("t1", "Order", "o1")
+    let read = Expect.wantOk read "read back"
+
+    let! narrowed =
+        provider
+            .GetRequiredService<IEgressGate>()
+            .Apply(
+                EgressContext.create EgressBoundary.aiToolResult "alice",
+                "Order",
+                Map.ofList [ "CustomerEmail", read.CustomerEmail ]
+            )
+
+    Expect.isNone (narrowed.TryFind "CustomerEmail") "the default policy keeps it from the model"
+
+    let fromTheCaller = {
+        read with
+            CustomerEmail = ClassificationGate.RedactedPlaceholder
+            Total = 20m
+    }
+
+    let! written = store.Save("t1", actor, fromTheCaller)
+    let! writtenIfVersion = store.SaveIfVersion("t1", actor, fromTheCaller, read.Version)
+
+    for result in [ written; writtenIfVersion ] do
+        match result with
+        | Error(EntityTypes.InvalidEntityShape message) ->
+            Expect.stringContains message "Order.CustomerEmail" "the field is named"
+        | other -> failtestf "expected the placeholder refused, got %A" other
+
+    let! after = store.Get<Order>("t1", "Order", "o1")
+    let after = Expect.wantOk after "read again"
+    Expect.equal after.CustomerEmail "a@b.example" "the value it stands for is still the value"
+    Expect.equal after.Version read.Version "nothing was persisted"
+
+    let! versions = store.ListVersions<Order>("t1", "Order", "o1")
+    Expect.hasLength versions 1 "no version was written for the refused writes"
+
+    match! store.Save("t1", actor, { after with Total = 20m }) with
+    | Ok saved -> Expect.equal saved.Version 2 "a write of the real value proceeds"
+    | Error e -> failtestf "the real write was refused: %A" e
+}
 
 /// Calls one client-resident tool once, then ends the turn.
 type private OneToolCallProvider(toolName: string) =
@@ -555,5 +669,80 @@ let tests =
 
             let! result = tool.Execute (requestOver provider) "{}"
             Expect.equal (withheldFields result) [ "Order.CustomerEmail" ] "gated with no call beyond the declaration"
+        }
+
+        testCase "a route returning a declared field the policy refuses on a response is refused at compose, by name"
+        <| fun () ->
+            let app =
+                composed [ ordersModule |> ServerModule.withGuardedApi ordersApi ]
+                |> ServerApp.withClassificationEgressPolicy deniesOnResponse
+
+            let refusal =
+                Expect.throwsC (fun () -> ServerApp.serviceConfig app |> ignore) _.Message
+
+            Expect.stringContains refusal "Orders: OrdersApi.getOrder returns Order.CustomerEmail" "the route is named"
+            Expect.isFalse (refusal.Contains "summarise") "a route returning a narrower shape is not"
+
+        testCase "a route that declares it narrows composes"
+        <| fun () ->
+            let app =
+                composed [
+                    ordersModule
+                    |> ServerModule.withNarrowedResponses [ "getOrder" ]
+                    |> ServerModule.withGuardedApi ordersApi
+                ]
+                |> ServerApp.withClassificationEgressPolicy deniesOnResponse
+
+            Expect.isSome (ServerApp.serviceConfig app) "admitted"
+
+        testCase "a route is admitted on a response the policy permits"
+        <| fun () ->
+            let app = composed [ ordersModule |> ServerModule.withGuardedApi ordersApi ]
+
+            Expect.isSome (ServerApp.serviceConfig app) "the default policy admits every field on a route response"
+
+        testCaseAsync "handlers the check cannot read reach the operator as a preflight warning"
+        <| async {
+            let modules = [
+                ordersModule
+                |> ServerModule.withNarrowedResponses [ "getOrder" ]
+                |> ServerModule.withGuardedApi ordersApi
+                |> ServerModule.withHandlers [ Giraffe.Core.text "ok" ]
+            ]
+
+            let warnings (app: ServerApp) = async {
+                let validators =
+                    (app |> providerOf (TestAuditLog()) ignore).GetServices<ConfigValidation.IConfigValidator>()
+                    |> Seq.filter (fun v -> v.Name = "classification-route-reach")
+                    |> List.ofSeq
+
+                let! results = validators |> List.map _.Validate() |> Async.Sequential
+                return List.ofArray results
+            }
+
+            let! refused =
+                composed modules
+                |> ServerApp.withClassificationEgressPolicy deniesOnResponse
+                |> warnings
+
+            match refused with
+            | [ ConfigValidation.ValidationResult.Warning message ] ->
+                Expect.stringContains
+                    message
+                    "Orders serves 1 route handler(s) added with ServerModule.withHandlers"
+                    "named"
+            | other -> failtestf "expected one warning, got %A" other
+
+            let! admitted = composed modules |> warnings
+            Expect.isEmpty admitted "a policy admitting the field on a route response implies nothing about them"
+        }
+
+        testCaseAsync "a read-modify-write cannot save the placeholder over the value, in memory"
+        <| readModifyWrite (InMemoryBlobStorage() :> IBlobStorage)
+
+        testCaseAsync "a read-modify-write cannot save the placeholder over the value, on disk"
+        <| async {
+            use dir = TempDir.create "classified-writes"
+            do! readModifyWrite (LocalFileStorage.LocalFileStorage(dir.Path) :> IBlobStorage)
         }
     ]

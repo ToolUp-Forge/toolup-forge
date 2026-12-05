@@ -5,13 +5,14 @@
         <TargetFramework>net10.0</TargetFramework>
         <IsPackable>false</IsPackable>
     </PropertyGroup>
-    <!-- Phase 41 — the data-classification substrate's three server-tier
-         files depend only on Core types (IAuditLog / AccessContext /
-         ClassificationLevel), so this pack source-includes them and
+    <!-- The data-classification substrate's server-tier files,
+         and the entity-store interface its write guard implements, depend
+         only on Core types, so this pack source-includes them and
          references Core directly rather than the whole Server DLL. Keeps
          the pack buildable independently of the rest of the server tier. -->
     <ItemGroup>
         <Compile Include="..\ToolUp.Platform.Tests\TestSupport\AccessContexts.fs" Link="TestSupport\AccessContexts.fs" />
+        <Compile Include="..\ToolUp.Platform.Server\Server\IEntityStore.fs" />
         <Compile Include="..\ToolUp.Platform.Server\Server\Classification\IFieldClassifier.fs" />
         <Compile Include="..\ToolUp.Platform.Server\Server\Classification\DefaultFieldClassifier.fs" />
         <Compile Include="..\ToolUp.Platform.Server\Server\Classification\ClassificationGate.fs" />
