@@ -1418,6 +1418,9 @@ ToolUp.AI.GroundedNarrativeRun.calculationRule(System.String) : System.String
 ToolUp.AI.GroundedNarrativeRun.conjectureCallout(System.String) : ToolUp.Platform.Narrative.NarrativeElement
 ToolUp.AI.GroundedNarrativeRun.forecastRule(System.String) : System.String
 ToolUp.AI.GroundedNarrativeRun.knowledgeRule(System.String) : System.String
+ToolUp.AI.GroundedNarrativeRun.modelInput(ToolUp.Platform.Compose.GroundedNarrativeDefinition, Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Compose.GroundedNarrativeMove], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.AI.AIProviderMessage]) : ToolUp.AI.ModelInput
+ToolUp.AI.GroundedNarrativeRun.movesInstruction(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Compose.GroundedNarrativeMove]) : Microsoft.FSharp.Core.FSharpOption`1[System.String]
+ToolUp.AI.GroundedNarrativeRun.overtaken(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Compose.GroundedNarrativeMove]) : Microsoft.FSharp.Collections.FSharpList`1[System.String]
 ToolUp.AI.GroundedNarrativeRun.parseOutput(System.String) : Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.AI.GroundedNarrativeRun+GroundedSectionDraft], System.String]
 ToolUp.AI.GroundedNarrativeRun.parseParagraph(System.String) : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Narrative.InlineSpan]
 ToolUp.AI.GroundedNarrativeRun.rules : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
