@@ -163,6 +163,30 @@ Compose the memo **outside** the budget —
 `MemoizedComputeDispatcher(BudgetedComputeDispatcher(backend))` — so a cache hit spends no allowance
 and holds no concurrency slot.
 
+### A tool declares the budgets it spends, if it chooses to
+
+An AI tool may list the budgets it spends as `Spend <budget>` effects on `AIToolDefinition.Effects`, as
+`forecast_with_model` does with `Spend ComputeBudget.Domain`. **Declaring is optional.** The platform
+requires no tool to declare a spend, at registration or at boot, and a tool that declares none is never
+held to anything.
+
+**Holding a tool to its declaration is optional too, and off by default.** A deployment turns it on by
+registering it:
+
+```text
+app |> ServerApp.addServiceConfig DeclaredSpend.enforce
+```
+
+With it on, a tool that declares at least one spend runs held to the budgets it declared. When its body
+charges the compute budget and `"compute-budget"` is not among them, `ComputeBudgetGuard.Admit` refuses
+the charge before it reads or reserves anything. The refusal is a `BudgetDenial` whose `Dimension` is
+`"declared-spend"` (`DeclaredSpend.Dimension`), recorded on the same `ComputeBudgetDenied` row a ceiling
+refusal is, and `ComputeBudgetGuard.describe` states it naming the tool, the budget and what the tool
+declared. A tool that declares no spend, or declares nothing at all, is not held, with enforcement on or
+off. With it off, nothing is held and every charge is decided exactly as before. The compute budget is
+the one charge point that reads the hold; the migration note
+`docs/migrations/1492-optional-spend-enforcement.md` says what it covers.
+
 ### The two budgets that stay in band, and why
 
 **Render-cost budgets are not moved onto the seam, and that is a decision rather than an omission.**

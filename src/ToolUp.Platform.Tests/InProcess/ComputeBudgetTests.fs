@@ -1408,6 +1408,249 @@ let private surfaceVocabularyTests =
             Expect.equal (List.distinct vocabulary) vocabulary "no two enforcement points share a name"
     ]
 
+// ── holding a tool to the spend it declares ──────────────────────────────
+//
+// Both halves are optional. A tool runs through `createTool`, as every
+// registered tool does, and its body charges the compute budget through the
+// guard. The switch is the deployment's registration, read from the
+// request's services, so each test builds its context with or without it.
+
+/// A request context whose services turn enforcement on, or do not.
+let private requestWith (enforced: bool) : HttpContext =
+    let services = ServiceCollection()
+
+    if enforced then
+        DeclaredSpend.enforce services |> ignore
+
+    DefaultHttpContext(RequestServices = services.BuildServiceProvider()) :> HttpContext
+
+/// A server-resident tool definition named `name`, declaring `effects`.
+let private toolDeclaring (name: string) (effects: ToolEffectDeclaration) : AIToolDefinition = {
+    Name = name
+    Description = "Charges the compute budget once."
+    Parameters = []
+    SourceModule = "metered"
+    EmitsActions = None
+    Location = ServerResident
+    Surface = Both
+    IsLiveInterface = false
+    ResultBudget = DefaultResultBudget
+    Effects = effects
+}
+
+/// What one call of a charging tool saw: the hold in force inside its body,
+/// and the guard's answer, described as the tool would state it.
+type private Charged = {
+    Hold: (string * Set<string>) option
+    Answer: Result<unit, string>
+}
+
+/// Run a tool declaring `effects` whose body makes one charge to the
+/// compute budget, under a request with or without enforcement.
+let private chargeAs (guard: ComputeBudgetGuard) (enforced: bool) (name: string) (effects: ToolEffectDeclaration) = async {
+    let seen = ref None
+
+    let tool =
+        ToolUp.AI.AIToolRegistry.createTool (toolDeclaring name effects) (fun _ _ -> async {
+            let hold = DeclaredSpend.current ()
+
+            let! admitted =
+                guard.Admit(
+                    scope,
+                    SubmitterClass.AgentInitiated,
+                    name,
+                    "analyst",
+                    ComputeBudgetSurface.ModelForecast,
+                    Map.empty,
+                    None
+                )
+
+            seen.Value <-
+                Some {
+                    Hold = hold
+                    Answer =
+                        match admitted with
+                        | Ok _ -> Ok()
+                        | Error denial -> Error(ComputeBudgetGuard.describe denial)
+                }
+
+            return "{}"
+        })
+
+    let! _ = tool.Execute (requestWith enforced) "{}"
+
+    return
+        match seen.Value with
+        | Some charged -> charged
+        | None -> failtest "the tool body never ran"
+}
+
+let private spendingCompute =
+    ToolEffectDeclaration.declare [ ReadFacts; Spend ComputeBudget.Domain ]
+
+let private spendingTokensOnly =
+    ToolEffectDeclaration.declare [ ReadFacts; Spend "ai-tokens" ]
+
+let private declaredSpendTests =
+    testList "a tool is held to the spend it declares, and both halves are optional" [
+
+        testCaseAsync
+            "enforcement off: a declaring tool and a non-declaring tool run unheld and charge exactly as before"
+            (async {
+                let clock = TestClock(DateTime(2026, 8, 5, 12, 0, 0, DateTimeKind.Utc))
+                let audit = TestAuditLog()
+
+                let store =
+                    storeWith (ComputeBudget.create BudgetPeriod.Monthly (ComputeBudgetLimits.allowance 2M)) clock
+
+                let guard = guardWith store audit clock
+
+                // The tool declaring a budget it then does not charge is the
+                // one enforcement would refuse; off, it is not even held.
+                let! declaring = chargeAs guard false "declares_tokens" spendingTokensOnly
+                let! plain = chargeAs guard false "declares_no_spend" ToolEffectDeclaration.readFacts
+                let! third = chargeAs guard false "undeclared" UndeclaredEffects
+
+                Expect.isNone declaring.Hold "off, a declaring tool runs with no hold"
+                Expect.isNone plain.Hold "a tool declaring no spend runs with no hold"
+                Expect.equal declaring.Answer (Ok()) "off, the declaring tool's charge is admitted"
+                Expect.equal plain.Answer (Ok()) "and the non-declaring tool's"
+
+                // The allowance governs as it did: the third charge is refused
+                // by the ceiling, never by a declaration.
+                match third.Answer with
+                | Error reason ->
+                    Expect.stringContains reason "period-allowance" "the third is refused by the allowance it exhausted"
+                | Ok() -> failtest "a third charge over an allowance of two must be refused"
+
+                let! usage = store.ReadUsage(scope, "2026-08")
+                Expect.equal usage.Spent 2M "both admitted charges were reserved"
+                Expect.equal (countOf "ComputeBudgetDenied" audit) 1 "one denial, the allowance's"
+            })
+
+        testCaseAsync
+            "enforcement on: a tool charging the budget it declared is held to it and admitted"
+            (async {
+                let clock = TestClock(DateTime(2026, 8, 5, 12, 0, 0, DateTimeKind.Utc))
+                let audit = TestAuditLog()
+
+                let store =
+                    storeWith (ComputeBudget.create BudgetPeriod.Monthly (ComputeBudgetLimits.allowance 2M)) clock
+
+                let! charged = chargeAs (guardWith store audit clock) true "declares_compute" spendingCompute
+
+                Expect.equal
+                    charged.Hold
+                    (Some("declares_compute", Set.singleton ComputeBudget.Domain))
+                    "on, the body runs held to the budgets it declared"
+
+                Expect.equal charged.Answer (Ok()) "the declared charge is admitted"
+                let! usage = store.ReadUsage(scope, "2026-08")
+                Expect.equal usage.Spent 1M "and reserved"
+            })
+
+        testCaseAsync
+            "enforcement on: a tool charging a budget it did not declare is refused by name, before the charge"
+            (async {
+                let clock = TestClock(DateTime(2026, 8, 5, 12, 0, 0, DateTimeKind.Utc))
+                let audit = TestAuditLog()
+
+                let store =
+                    storeWith (ComputeBudget.create BudgetPeriod.Monthly (ComputeBudgetLimits.allowance 2M)) clock
+
+                let! charged = chargeAs (guardWith store audit clock) true "declares_tokens" spendingTokensOnly
+
+                match charged.Answer with
+                | Error reason ->
+                    Expect.stringContains reason "declares_tokens" "the refusal names the tool"
+                    Expect.stringContains reason ComputeBudget.Domain "and the budget it charged"
+                    Expect.stringContains reason "spend(ai-tokens)" "and what it declared"
+                | Ok() -> failtest "a charge to an undeclared budget must be refused"
+
+                let! usage = store.ReadUsage(scope, "2026-08")
+                Expect.equal usage.Spent 0M "nothing was reserved: the refusal came before the charge"
+                Expect.equal usage.InFlight 0 "and no slot was taken"
+
+                match audit.Events with
+                | [ ComputeBudgetDenied row ] ->
+                    Expect.equal row.Denial.Dimension DeclaredSpend.Dimension "the audit row names the hold"
+                    Expect.equal row.Kind "declares_tokens" "and the work the tool submitted"
+                | other -> failtestf "one ComputeBudgetDenied row, got %A" other
+            })
+
+        testCaseAsync
+            "enforcement on: a submission brokered by a tool that did not declare the compute budget never reaches the backend"
+            (async {
+                let clock = TestClock(DateTime(2026, 8, 5, 12, 0, 0, DateTimeKind.Utc))
+                let audit = TestAuditLog()
+
+                let store =
+                    storeWith (ComputeBudget.create BudgetPeriod.Monthly ComputeBudgetLimits.unrestricted) clock
+
+                let backend = RecordingDispatcher()
+
+                let budgeted =
+                    BudgetedComputeDispatcher(backend, guardWith store audit clock) :> IExternalComputeDispatcher
+
+                let! refused =
+                    DeclaredSpend.within
+                        "declares_tokens"
+                        (Set.singleton "ai-tokens")
+                        (budgeted.Submit(scope, spec "fit" SubmitterClass.AgentInitiated))
+
+                match refused with
+                | Error e ->
+                    Expect.stringContains e.Message "declares_tokens" "the refusal names the tool"
+                    Expect.isFalse e.Retriable "and is terminal"
+                | Ok _ -> failtest "an undeclared budget must be refused even where the budget is unrestricted"
+
+                Expect.equal backend.SubmitCount 0 "the backend never saw the submission"
+            })
+
+        testCaseAsync
+            "enforcement on: a tool that declares no spend is not held, and charges as before"
+            (async {
+                let clock = TestClock(DateTime(2026, 8, 5, 12, 0, 0, DateTimeKind.Utc))
+                let audit = TestAuditLog()
+
+                let store =
+                    storeWith (ComputeBudget.create BudgetPeriod.Monthly (ComputeBudgetLimits.allowance 2M)) clock
+
+                let guard = guardWith store audit clock
+                let! reads = chargeAs guard true "declares_no_spend" ToolEffectDeclaration.readFacts
+                let! undeclared = chargeAs guard true "undeclared" UndeclaredEffects
+
+                Expect.isNone reads.Hold "a tool declaring effects but no spend is not held"
+                Expect.isNone undeclared.Hold "nor is a tool declaring nothing"
+                Expect.equal reads.Answer (Ok()) "its charge is admitted"
+                Expect.equal undeclared.Answer (Ok()) "and so is the undeclared tool's"
+            })
+
+        testCase "the budgets a definition declares it spends are its Spend effects, and nothing for no declaration"
+        <| fun () ->
+            Expect.equal
+                (AIToolEffects.declaredSpend (toolDeclaring "t" spendingCompute))
+                (Set.singleton ComputeBudget.Domain)
+                "the compute budget"
+
+            Expect.isEmpty
+                (AIToolEffects.declaredSpend (toolDeclaring "t" ToolEffectDeclaration.readFacts))
+                "a read-only declaration spends nothing"
+
+            Expect.isEmpty
+                (AIToolEffects.declaredSpend (toolDeclaring "t" UndeclaredEffects))
+                "an undeclared tool declares no spend"
+
+        testCase "with nothing registered, a deployment does not enforce"
+        <| fun () ->
+            Expect.isFalse (DeclaredSpend.enforcedBy (ServiceCollection().BuildServiceProvider())) "off by default"
+            Expect.isFalse (DeclaredSpend.enforcedBy null) "and a request with no services is not enforced"
+
+            Expect.isTrue
+                (DeclaredSpend.enforcedBy ((DeclaredSpend.enforce (ServiceCollection())).BuildServiceProvider()))
+                "the registration turns it on"
+    ]
+
 let private recordingStressTests =
     testList "recording doubles are safe to write from many threads" [
         testCase "many writers and a concurrent reader neither throw nor lose a row"
@@ -1466,5 +1709,6 @@ let tests =
         storeTests
         fitEnqueueTests
         surfaceVocabularyTests
+        declaredSpendTests
         recordingStressTests
     ]

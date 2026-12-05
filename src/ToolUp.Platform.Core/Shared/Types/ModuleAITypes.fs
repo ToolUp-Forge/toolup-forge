@@ -17,7 +17,7 @@ type ToolParameterSchema = {
     Name: string
     /// The parameter's JSON Schema. Either a bare type name —
     /// "string" | "number" | "boolean" | "object" | "array" — or
-    /// (Phase 508) a complete rendered JSON-Schema object, which is what
+    /// a complete rendered JSON-Schema object, which is what
     /// `ToolSchema.parameter` writes here so a parameter can declare a
     /// nested object, an array of objects or a closed enum. The two are
     /// told apart structurally by `ToolSchema.isRendered`; a bare type
@@ -84,7 +84,7 @@ type ActionDeclaration = {
     PayloadSchema: string option
 }
 
-/// Phase 709 — per-tool **context budget** for the JSON result a tool
+/// The per-tool **context budget** for the JSON result a tool
 /// returns to the agent loop. A tool result is serialised straight into
 /// model context, so a tool whose contract is "return the matching
 /// records" floods the conversation at high cardinality: 10⁵ records
@@ -92,7 +92,7 @@ type ActionDeclaration = {
 /// the request. The budget is a context-hygiene ceiling on ONE tool
 /// result, and it is deliberately NOT a member of the resource-
 /// *exhaustion* budget family — compute (`ComputeBudget`), AI tokens,
-/// monetary cost — that Phase 689 sets out to unify behind one seam.
+/// monetary cost — that the budget seam unifies.
 ///
 /// Keeping the two shapes apart is a decision, not an oversight, and it
 /// is worth stating before that seam lands so nobody folds this in on
@@ -119,7 +119,7 @@ type ActionDeclaration = {
 /// unchanged (GP 11).
 type AIToolResultBudget =
     /// Use the SDK-wide default ceiling. The value every tool declared
-    /// before Phase 709 carries.
+    /// before result budgets existed carries.
     | DefaultResultBudget
     /// This tool's own ceiling, in characters of the returned JSON.
     /// Must be positive; `AIToolRegistry.createTool` refuses a
@@ -131,7 +131,7 @@ type AIToolResultBudget =
     /// whole point is the payload.
     | NoResultBudget
 
-// ─── Phase 793 — the tool effect class ──────────────────────────
+// ─── The tool effect class ──────────────────────────
 //
 // A tool definition said what a tool was CALLED, what it TOOK, which
 // module supplied it, where it RAN and how large its result could be —
@@ -376,7 +376,7 @@ type AIToolDefinition = {
     /// framing, and a server-resident tool that merely happened to start
     /// with `_platform.ui.` wrongly tripped it.
     IsLiveInterface: bool
-    /// Phase 709 — the per-tool context budget applied to this tool's
+    /// The per-tool context budget applied to this tool's
     /// JSON result at agent-loop dispatch. `DefaultResultBudget` (the
     /// value every pre-709 tool carries) resolves to the generous
     /// SDK-wide ceiling and changes no existing behaviour (GP 11).
@@ -388,7 +388,7 @@ type AIToolDefinition = {
     /// exposure; the composition root that calls
     /// `AIToolRegistry.createTool` does not.
     ResultBudget: AIToolResultBudget
-    /// Phase 793 — the effects this tool's body may exercise, declared by
+    /// The effects this tool's body may exercise, declared by
     /// the module that authors it. `UndeclaredEffects` (the value every
     /// pre-793 tool carries) leaves the default policy's behaviour
     /// byte-for-byte unchanged (GP 11); a `ToolPolicy` ceiling reads the
@@ -404,7 +404,7 @@ type AIToolDefinition = {
 
 [<RequireQualifiedAccess>]
 module AIToolEffects =
-    /// Phase 793 — the effects a definition declares, with the
+    /// The effects a definition declares, with the
     /// `EmitsActions` field folded in: a tool that declares client actions
     /// on that field carries the `EmitsActions` class whether or not its
     /// `Effects` set lists it, so the older declaration is subsumed rather
@@ -415,7 +415,22 @@ module AIToolEffects =
         | DeclaredEffects effects, Some _ -> DeclaredEffects(Set.add EmitsActions effects)
         | declared, _ -> declared
 
-// ─── Phase 508 — rich (recursive) tool parameter schemas ─────────
+    /// The budgets a definition declares it spends: each `Spend` effect's
+    /// budget class. Empty for a tool that declares no spend, and for an
+    /// undeclared tool, which a deployment holding tools to their declared
+    /// spend therefore never holds.
+    let declaredSpend (def: AIToolDefinition) : Set<string> =
+        match def.Effects with
+        | UndeclaredEffects -> Set.empty
+        | DeclaredEffects effects ->
+            effects
+            |> Set.toList
+            |> List.choose (function
+                | Spend budget -> Some budget
+                | _ -> None)
+            |> Set.ofList
+
+// ─── Rich (recursive) tool parameter schemas ─────────
 //
 // A tool parameter was flat: one type NAME, one description. Anything
 // structured — a nested object, an array of objects, a closed set of
