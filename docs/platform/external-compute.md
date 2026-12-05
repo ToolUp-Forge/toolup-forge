@@ -456,7 +456,7 @@ What differs is who supplies the handle store. The in-process scheduler takes it
 
 A completion finds its run by the run id its handle record names, among every run awaiting in the handle's scope. It does not stop at `ReconciliationPolicy.PerScopeCap`: that cap bounds one pass's work so that a busy scope cannot starve another, and a completion is for one run, so a scope with more runs awaiting than the cap still resolves each of them on its push.
 
-### Observability
+### Observability of the callback
 
 - **Every resolution is audited** (`ExternalCallbackResolved`), including the idempotent duplicate. "This handle was resolved twice and the second was a no-op" is exactly the fact an incident reconstruction needs, and a trail that recorded only the first could not distinguish a well-behaved retrying backend from a forged replay.
 - **Every refusal is audited** (`ExternalCallbackRejected`) *and* emits a **rate-limited warning** naming the internal reason. A forged callback is something to alert on, and a bare 403 in an access log is not an alert. The warning is throttled per source address so a scripted probe cannot turn the log into the denial-of-service; the audit event is **not** throttled, because the trail has to stay complete precisely when the log has gone quiet.
@@ -603,7 +603,7 @@ Within the gate the **artifact-hash match precedes the signature check**. Both m
 
 A refusal **never falls through to acceptance**, and it costs latency rather than the job: the run stays `AwaitingExternal` and the reconciliation poll resolves it from the backend's own report.
 
-### Observability
+### Observability of the signature gate
 
 - **Attribution rides the resolution event.** `ExternalCallbackResolved` gained `WorkerId` / `WorkerKeyId` / `SignatureAlgorithm` / `ArtifactHash`, all `string option`. They are `None` together or `Some` together — there is no path that records a worker id without having verified a signature for it, because a presented-but-unverified signature refuses the callback rather than reaching this event. The audit trail is the queryable attribution surface, since `IExternalCompletionSink` cannot gain a field without breaking every implementation of it. The verified attribution is also stamped into `HttpContext.Items` under `SignedOutcomeVerifier.ContextItemKey`, and the `200` body echoes `workerId` so the backend can confirm the platform attributed the outcome to the node it believes produced it.
 - **Every signature refusal is audited** under the `signature-*` reason family on `ExternalCallbackRejected`, and logged with the full typed cause. That warning is deliberately *not* rate-limited by the forged-callback throttle: reaching this gate means the caller already presented a valid per-handle secret, so it is not the scripted-prober traffic the throttle bounds — it is the deployment's own worker misbehaving, or a credential-holding party signing wrongly, and both are low-volume and worth one line each. The refusal still counts toward the throttle, so a flood is still bounded.

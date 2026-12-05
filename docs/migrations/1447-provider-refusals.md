@@ -26,9 +26,11 @@ raises is still a provider failure, and is still retried exactly as before.
   worker failure the worker marked not retriable, a cancellation, an unreadable artifact descriptor, a unit mismatch) as
   a `ModelProviderRefusedException` whose inner exception is the `ExternalModelFitException` it raised before. Such a
   fit job now fails once instead of three times. A timeout and a failure the backend marks retriable are unchanged.
-- **The scoring wire does not change.** `ModelExecutionScoreRefusal` mirrors `ScoreError` on the model-execution wire,
-  and that vocabulary has its own specification. A refusal crosses it as the existing `ProviderFailed(kind, message)`
-  case, carrying the provider's reason as the message. A wire client cannot yet tell a refusal from a failure.
+- **The scoring wire did not change in this phase.** `ModelExecutionScoreRefusal` mirrors `ScoreError` on the
+  model-execution wire, and that vocabulary has its own specification. Here a refusal crossed it as the existing
+  `ProviderFailed(kind, message)` case, carrying the provider's reason as the message. Phase 1487 has since given a
+  refusal its own case on that wire, so a client can now tell a refusal from a failure: see
+  [`1487-wire-refused-case.md`](1487-wire-refused-case.md).
 
 ## Implementing a provider
 

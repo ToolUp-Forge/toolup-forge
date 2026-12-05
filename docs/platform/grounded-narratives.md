@@ -481,6 +481,10 @@ Staleness is judged against the clock at every read, so a line goes stale with n
 the line ends the staleness the last assessment measured. With no monitoring store composed
 (`ModelForecastDeps.Monitoring = None`), no line is suspended.
 
+Both acts that change what a line answers write an audit row: the monitor's suspension of a line it flags afresh
+(`ModelLineSuspended`, attributed to the monitor) and a person's clearing of the flag (`ModelLineCleared`, attributed
+to that person). The rows and what each names: [`docs/migrations/1489-monitoring-audit-rows.md`](../migrations/1489-monitoring-audit-rows.md).
+
 **Supersession is a read-time selection by the line's history.** The forecasts in force are those made under a
 promotion of the artifact the line names now (`ModelLine.promotionsOf`). A promotion of a new artifact takes the
 earlier one's forecasts out of force without writing anything, and a rollback, which promotes the earlier artifact
