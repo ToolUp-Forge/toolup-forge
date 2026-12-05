@@ -9,7 +9,7 @@ layers, companion slots and settings forge composes, registered as found on forg
 
 ## Which profile version this release satisfies
 
-**This release of forge satisfies `server-app-host` 7.18**, the version in `spec/composition-profile.md`, its
+**This release of forge satisfies `server-app-host` 7.19**, the version in `spec/composition-profile.md`, its
 registry and its fixture manifest. The profile is versioned with the surface it describes, so the version a forge
 release satisfies is the one in that release's own `spec/` folder. Pin a profile version, not a forge commit; a
 profile version moves only when its vocabulary does (§P1 of the profile).
@@ -163,6 +163,24 @@ bytes, so a fault in one is refused when the host starts. A forecast scored from
 no token. It is additive: a composition without the node encodes byte for byte as before, declares no forecast as
 before, and no `ToolUp.*` package surface moves.
 
+7.19 registers cross-module navigation and the narrative learning opt-in (§P3.17, §P3.24, §P4.74, §P4.110 to §P4.112).
+`uiControl` gains the OPTIONAL member `navigation`, the units whose pages an assistant may open from anywhere in the
+client: without it a unit entry's `pages` is consulted only while the user is in that unit. It is one list on the node,
+not a per-entry `fromAnywhere` switch, so a unit entry keeps its shape. forge holds no field for an allowlist, which a
+reduction enforces through seams that are given the active module: the client's direct-path resolver
+(`FastPathBridge.setResolver`) and the authorizer of an assistant's client-resident tool calls
+(`IClientToolAuthorizer.Authorize`). forge's triage addresses a navigation to the active module's own targets, so a
+move into another unit is resolved directly or takes the ordinary path. A listed unit no entry grants `pages` is
+`ui-control-navigation-ungranted`, and an empty or repeating list `ui-control-allow-malformed`. The new node kind
+`narrativeLearning`, at most one, turns on the learning loop over a composition's grounded narratives, with an OPTIONAL
+`window` (5 when absent, at most 50) and `threshold` (3 when absent, at most the window); it is one node rather than a
+member of each narrative because forge runs one loop over all of them under one policy. It reduces to
+`NarrativeOffenceLearning.compose` in `ToolUp.AI.Server`, given the `NarrativeLearningPolicy` its members make over
+`NarrativeLearningPolicy.defaults`; proposals are decided in the wording admin
+(`NarrativePromptHandler.withPromptAdmin`), which the node does not compose. A loop beside no narrative is
+`narrative-learning-without-narrative`, and a window or threshold out of range `narrative-learning-malformed`. It is
+additive: a composition carrying neither encodes byte for byte as before, and no `ToolUp.*` package surface moves.
+
 ## How the check works
 
 `CompositionProfileSurfaceTests`, in the Platform test pack that `verify.ps1` runs, is the profile's §P7 gate. It is a
@@ -182,6 +200,8 @@ set of checks, each a pure function that returns the disagreements it finds:
 | Narrative knowledge | A vector §P4.98 or §P4.99 would refuse that does not say so, a vector refused under one of those classes that meets its rule or also fails the other or §P4.24's `knowledgeReads` clause, either rule with no vector refused under it, no `narrative-malformed` vector failing that clause, or no accepted vectors carrying a narrative reading an `authenticated` collection inside the deployment, one reading a `public` collection at a surface that leaves it, and one reading none. Forge executes both rules and the clause over the vectors, as it does the template rules, reading a narrative's readers from its surface, its page's audience and any digest that emails it. |
 | Narrative addresses | A vector §P4.23 or §P4.24's `address` clause would refuse that does not say so, a `narrative-page-invalid` vector that meets §P4.23 or also fails the clause, a `narrative-malformed` vector that fails §P4.23, no `narrative-page-invalid` vector selecting by a capture its page cannot carry, no `narrative-malformed` vector failing the clause, or no accepted vectors carrying a narrative that selects its page's narrative by a capture and one published under an address beside no page. Forge executes §P4.23 and the clause over the vectors, as it does the knowledge rules. |
 | Answer gates | A vector §P2.28, §P4.101 or §P4.102 would refuse that does not say so, a vector refused under one of those that meets it or also fails another of the three, an answer-gate vector refused as `token-unregistered` whose mode is registered, any of the three with no vector refused under it or either class not listed by the registry, or no accepted vector carrying a gate that verifies. Forge executes the mode vocabulary and both rules over the vectors, as it does the stored-page rules. |
+| Navigation | A vector §P4.110, or §P4.74's `navigation` clause, would refuse that does not say so, a vector refused under one of them, while carrying a `navigation`, that meets it or also fails the other, either with no vector refused under it, `ui-control-navigation-ungranted` not listed by the registry, or no accepted vector opening a unit from anywhere. Forge executes both rules over the vectors, as it does the answer-gate rules. |
+| Learning loops | A vector §P4.111 or §P4.112 would refuse that does not say so, a vector refused under one of them that meets it or also fails the other, either with no vector refused under it or not listed by the registry, or no accepted vector carrying a learning loop. Forge executes both rules over the vectors, as it does the answer-gate rules. |
 | Schedule zones | A vector §P4.103, or the zone clauses of §P4.24 and §P4.57, would refuse that does not say so, a `schedule-zone-unknown` vector naming only known zones or whose zone also stands beside no schedule, a vector refused under a zone clause whose zone also fails §P4.103, any of the three kinds with no accepted vector naming a known zone or no vector refused for an unknown one, either clause with no vector placing a zone where it fails, or the class not listed by the registry. Forge executes the rule with its own resolver, `CronExpression.tryScheduleZone`, so a vector's zone is judged as a forge host would judge it at startup. |
 | Facet declaration | A §P8 value no pinned specification vector for this profile demonstrates, or a pinned vector demonstrating a value §P8 does not honour (core §11.3), or a declaration missing an axis or a note (core §11.4). The vectors are the specification's own facet-family vectors, copied to `spec/fixtures/core/` and held to the digests the specification's manifest records at the pinned commit. Whether each vector's content exhibits what it claims is checked by the specification's own suite, where the vectors live. |
 | Root bases | A duplicated `appRoot.base` token, or a pinned `vocabulary-unresolved` vector whose root names a base this profile registers (it would then resolve, and falsify nothing). The specification checks base ownership only where a vocabulary registry is published, which is here. |
@@ -240,6 +260,17 @@ resolve.
 case a composition with no gate means, which must be the case `off` is bound to. Every case of that union must be one of
 the two, so a new mode fails the check until the profile registers it. The compose step,
 `AICompose.withNumericFidelityGate`, must resolve, be one §P3.22 names, and take that union as its first argument.
+
+**A unit opened from anywhere.** `uiControl.navigation` is bound to the seams its reduction fills: each must resolve, be
+one §P3.17 names, and be given the active module under the parameter the binding names (`IClientToolAuthorizer.Authorize`'s
+`activeModule`). The client's direct-path resolver is named there and in §P3.17 and not resolved, because the check runs
+on the server and does not load the client's assembly.
+
+**A narrative learning loop.** Each member the registry gives `narrativeLearning` is bound to a field of
+`NarrativeLearningPolicy`, and every field of that record is a member's or named unregistered with its reason, so a field
+forge adds fails the check until the profile registers it or says why not. What an absent member means, as the registry
+states it, must be the value `NarrativeLearningPolicy.defaults` holds, and the window's bound the runs those defaults keep.
+The compose step, `NarrativeOffenceLearning.compose`, must resolve, be one §P3.24 names, and take the policy first.
 
 **A knowledge collection.** Every member the registry gives `knowledgeCollection` is bound to a member of
 `KnowledgeCollection` or a case of `KnowledgeCollectionAudience`, each of which must resolve, and so must the compose step
