@@ -48,16 +48,23 @@ open ToolUp.Platform.Infra
 // validates it against the payload (`ModelSpecRef.ofPayload` would
 // re-hash, so it is deliberately NOT used here).
 
-/// Total refusal mapping for the scoring envelope's typed error.
-let private mapScoreError (e: ScoreError) : ModelExecutionScoreRefusal =
+/// Total refusal mapping for the scoring envelope's typed error. A
+/// provider that declined to score answered, so its refusal is
+/// `ProviderRefused` and never a failed score: the two differ in exactly
+/// what a caller does next. The in-process refusal is stated in prose only,
+/// so it crosses with the `Unstated` reason and the prose as its detail.
+let private mapScoreError (e: ScoreError) : ModelExecutionRefusal =
     match e with
-    | ScoreError.ProviderNotFound k -> ModelExecutionScoreRefusal.ProviderNotFound k
-    | ScoreError.NotApproved s -> ModelExecutionScoreRefusal.NotApproved s
-    | ScoreError.InputSchemaMismatch r -> ModelExecutionScoreRefusal.InputSchemaMismatch r
-    | ScoreError.InputUnavailable r -> ModelExecutionScoreRefusal.InputUnavailable r
-    | ScoreError.ProviderFailed(k, m) -> ModelExecutionScoreRefusal.ProviderFailed(k, m)
-    | ScoreError.ProviderRefused(k, r) -> ModelExecutionScoreRefusal.ProviderFailed(k, r)
-    | ScoreError.StorageFailure r -> ModelExecutionScoreRefusal.StorageFailure r
+    | ScoreError.ProviderRefused(_, reason) ->
+        ModelExecutionRefusal.ProviderRefused(ModelExecutionProviderRefusal.ofStatement reason)
+    | ScoreError.ProviderNotFound k -> ModelExecutionRefusal.ScoreRefused(ModelExecutionScoreRefusal.ProviderNotFound k)
+    | ScoreError.NotApproved s -> ModelExecutionRefusal.ScoreRefused(ModelExecutionScoreRefusal.NotApproved s)
+    | ScoreError.InputSchemaMismatch r ->
+        ModelExecutionRefusal.ScoreRefused(ModelExecutionScoreRefusal.InputSchemaMismatch r)
+    | ScoreError.InputUnavailable r -> ModelExecutionRefusal.ScoreRefused(ModelExecutionScoreRefusal.InputUnavailable r)
+    | ScoreError.ProviderFailed(k, m) ->
+        ModelExecutionRefusal.ScoreRefused(ModelExecutionScoreRefusal.ProviderFailed(k, m))
+    | ScoreError.StorageFailure r -> ModelExecutionRefusal.ScoreRefused(ModelExecutionScoreRefusal.StorageFailure r)
 
 /// Total refusal mapping for a per-item enqueue failure.
 ///
@@ -134,6 +141,9 @@ let private toWireOutcome (a: ModelArtifact) : ModelExecutionOutcome = {
     Status = ModelArtifactStatus.name a.Status
     Annotations = a.Annotations
     RegisteredAt = a.RegisteredAt
+    // The registry holds fitted artifacts only: a refused fit registers no
+    // artifact, so no outcome projected from one carries a refusal.
+    Refusal = None
 }
 
 /// The wire projection of a dataset version.
@@ -543,9 +553,7 @@ let modelExecutionApi (ctx: HttpContext) : ModelExecutionApi =
                                                 }
 
                                                 match! scorer.Score scoreRequest with
-                                                | Error e ->
-                                                    return
-                                                        Error(ModelExecutionRefusal.ScoreRefused(mapScoreError e))
+                                                | Error e -> return Error(mapScoreError e)
                                                 | Ok outputRef ->
                                                     match!
                                                         datasets.GetVersion(

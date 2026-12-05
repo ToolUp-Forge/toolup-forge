@@ -202,6 +202,13 @@ a specification you cannot read and a dataset format you do not implement are re
 of a fit (an envelope you do not accept, a scope mismatch, an unreadable artifact descriptor) are terminal in the same
 way. See [`../migrations/1447-provider-refusals.md`](../migrations/1447-provider-refusals.md).
 
+On the model-execution wire a refusal is its own case, never a failure. A score a provider declines answers
+`ModelExecutionRefusal.ProviderRefused`, whose `Detail` is the provider's text and whose `Reason` is `"unstated"`
+until a provider can state an identifier of its own; a provider that failed still answers
+`ScoreRefused(ProviderFailed …)`. A fit you refuse fails its job and registers no outcome, so a submitter polling for
+it sees none. The wire's outcome can carry a refusal (`ModelExecutionOutcome.Refusal`), but no fit fills it yet. See
+[`../migrations/1487-wire-refused-case.md`](../migrations/1487-wire-refused-case.md).
+
 The route sits outside the session-auth and CSRF envelope precisely so a service with no browser and no cookie jar can reach it. It is paid for by the per-handle secret, a uniform refusal, a per-source throttle, and an audit row on every outcome.
 
 ### Idempotency: re-delivering the same handle

@@ -136,11 +136,35 @@ type ModelExecutionScoreRefusal =
     | NotApproved of status: string
     | InputSchemaMismatch of reason: string
     | InputUnavailable of reason: string
-    /// The provider failed, or refused: the wire vocabulary has no refused
-    /// case, so a provider's refusal (`ScoreError.ProviderRefused`) crosses
-    /// as this case, carrying its reason as the message.
+    /// The provider did not answer: it raised, timed out or was
+    /// unreachable, and the same request may succeed later. A provider that
+    /// answered no is not this case — it is `ModelExecutionRefusal.ProviderRefused`.
     | ProviderFailed of kind: string * message: string
     | StorageFailure of reason: string
+
+/// A provider's stated refusal: it understood the work and declined it.
+/// Terminal — the identical request gets the identical answer, so it is
+/// not retried unchanged. Distinct from a failure, which is the absence of
+/// an answer and may be retried.
+type ModelExecutionProviderRefusal = {
+    /// The provider's stable identifier for why, under the common lexical
+    /// rule (lowercase letters, digits and interior hyphens). The member a
+    /// program branches on.
+    Reason: string
+    /// Diagnostic text. Its wording is not stable and is never matched on.
+    Detail: string
+}
+
+module ModelExecutionProviderRefusal =
+    /// The reason carried for a provider that stated its refusal in prose
+    /// and named no identifier for it — the only statement an in-process
+    /// provider can make today. Stable and lexically valid, so a program can
+    /// branch on "refused, reason not stated" without reading the prose.
+    [<Literal>]
+    let Unstated = "unstated"
+
+    /// A refusal a provider stated only in prose: the prose is the detail.
+    let ofStatement (detail: string) : ModelExecutionProviderRefusal = { Reason = Unstated; Detail = detail }
 
 /// The closed typed-refusal DU for the submitter surface (interface-plan
 /// D6): every denial an endpoint can produce is one of these cases — a
@@ -227,9 +251,14 @@ type ModelExecutionRefusal =
     /// is refused too, because a threshold read in a unit nobody stated can
     /// silently pass.
     ///
-    /// Declared LAST so the cases before it keep their positions on the
-    /// positional wire.
+    /// Declared after the cases that predate it so they keep their positions
+    /// on the positional wire.
     | GateUnitMismatch of name: string * unit: string option * reported: string option
+    /// The provider declined the work and said why. An answer, not a
+    /// failure: it is terminal, and a scoring provider that did not answer
+    /// is `ScoreRefused` with `ProviderFailed` instead. Declared last for the
+    /// same positional reason as the case before it.
+    | ProviderRefused of ModelExecutionProviderRefusal
 
 /// The one rule every gate-evaluating path applies to units.
 module ModelExecutionUnits =
@@ -285,6 +314,7 @@ module ModelExecutionRefusal =
         | ModelExecutionRefusal.Unexpected m -> $"unexpected server failure: {m}"
         | ModelExecutionRefusal.GateUnitMismatch(name, unit, reported) ->
             $"gate '{name}' is stated in {ModelExecutionUnits.describe unit} but its diagnostic is reported in {ModelExecutionUnits.describe reported}"
+        | ModelExecutionRefusal.ProviderRefused refusal -> $"the provider refused ({refusal.Reason}): {refusal.Detail}"
 
 /// One enqueued item's job reference — the poll handle for its fit run.
 ///
@@ -377,6 +407,12 @@ type ModelExecutionOutcome = {
     Cost: ModelExecutionCost option
     Annotations: Map<string, string>
     RegisteredAt: DateTimeOffset
+    /// The provider's refusal, carried when, and only when, the fit was
+    /// refused: the provider declined it and said why, which is an answer
+    /// and is terminal, where a failed fit is the absence of one. `None` on
+    /// every other outcome. Declared last so the members before it keep
+    /// their positions on the positional wire.
+    Refusal: ModelExecutionProviderRefusal option
 }
 
 /// Multi-key outcome filter (conjunctive; empty list / `None` = any) —

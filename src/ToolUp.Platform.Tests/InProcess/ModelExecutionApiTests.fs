@@ -511,6 +511,52 @@ let private unitTests =
         }
     ]
 
+/// A score provider under the reference kind whose every `Predict` raises
+/// `failure`, so an artifact the reference provider fitted resolves to it.
+let private scorerRaising (failure: exn) : IModelScoreProvider =
+    { new IModelScoreProvider with
+        member _.Kind = ReferenceModelScoreProvider.Kind
+        member _.ProviderVersion = "1"
+        member _.RequiredInputColumns() = []
+        member _.Predict(_, _, _) = async { return raise failure }
+    }
+
+/// Fit one artifact with the reference provider, then ask `scorer` to score
+/// it through the API, and answer what the API answered.
+let private scoreAnArtifact (userId: string) (scorer: IModelScoreProvider) = async {
+    let fixture = freshFixture ()
+    let! _ = seedInput fixture userId
+
+    let fitter =
+        ModelExecutionApiHandler.modelExecutionApi (ctxFor fixture userId false)
+
+    let! receipt = fitter.SubmitFit(submission 31L)
+    okv "submit" receipt |> ignore
+    do! awaitOutcomes fixture userId "single/submitter-minted-hash-31/31" 1
+
+    let query: ModelExecutionOutcomeQuery = {
+        SpecHashes = [ "submitter-minted-hash-31" ]
+        DatasetVersions = []
+        Statuses = []
+        BatchId = None
+    }
+
+    let! page = fitter.QueryOutcomes(query, None, 10)
+    let outcome = (okv "query" page).Outcomes |> List.exactlyOne
+    Expect.isNone outcome.Refusal "a fitted outcome carries no refusal"
+
+    let scoring =
+        ModelExecutionApiHandler.modelExecutionApi (ctxWith fixture userId (Some [ scorer ]) None)
+
+    return!
+        scoring.RequestScore {
+            ArtifactKeyHash = outcome.CompositeKeyHash
+            InputDatasetId = "input"
+            InputVersion = 1
+            OutputDatasetId = "predictions"
+        }
+}
+
 let tests =
     testList "ModelExecutionApi" [
         unitTests
@@ -897,4 +943,37 @@ let tests =
                     "the failing gate is named in the refusal"
             | other -> failtestf "expected GateFailed under the policy; got %A" other
         }
+
+        testList "a provider's refusal to score crosses as its own case" [
+            testCaseAsync "a declined score answers ProviderRefused, carrying the provider's text as the detail"
+            <| async {
+                let refusing =
+                    scorerRaising (ModelProviderRefusedException "this model is not scored here")
+
+                let! answer = scoreAnArtifact "op-refused" refusing
+
+                match answer with
+                | Error(ModelExecutionRefusal.ProviderRefused refusal) ->
+                    Expect.equal
+                        refusal
+                        {
+                            Reason = ModelExecutionProviderRefusal.Unstated
+                            Detail = "this model is not scored here"
+                        }
+                        "the reason is the platform's 'stated no identifier', the detail the provider's own text"
+                | other -> failtestf "expected the refused case; got %A" other
+            }
+
+            testCaseAsync "a score provider that fails is still ScoreRefused(ProviderFailed), never the refused case"
+            <| async {
+                let failing = scorerRaising (exn "the scorer went away")
+                let! answer = scoreAnArtifact "op-failed" failing
+
+                match answer with
+                | Error(ModelExecutionRefusal.ScoreRefused(ModelExecutionScoreRefusal.ProviderFailed(kind, message))) ->
+                    Expect.equal kind ReferenceModelScoreProvider.Kind "the failure names the provider"
+                    Expect.stringContains message "the scorer went away" "and carries its message"
+                | other -> failtestf "expected ScoreRefused(ProviderFailed); got %A" other
+            }
+        ]
     ]

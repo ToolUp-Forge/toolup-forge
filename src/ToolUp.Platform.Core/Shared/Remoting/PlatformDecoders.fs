@@ -2646,6 +2646,15 @@ module PlatformDecoders =
         |> Decode.apply (Decode.field "Observed" 4 Decode.asFloat)
         |> Decode.apply (Decode.field "Passed" 5 Decode.asBool)
 
+    /// Generated decoder for `ModelExecutionProviderRefusal` — one combinator per field or case, read off the type's own shape.
+    let modelExecutionProviderRefusal: Decoder<ModelExecutionProviderRefusal> =
+        Decode.succeed (fun reason detail -> ({
+            Reason = reason
+            Detail = detail
+        }: ModelExecutionProviderRefusal))
+        |> Decode.apply (Decode.field "Reason" 0 Decode.asString)
+        |> Decode.apply (Decode.field "Detail" 1 Decode.asString)
+
     /// Generated decoder for `ModelExecutionRefusal` — one combinator per field or case, read off the type's own shape.
     let modelExecutionRefusal: Decoder<ModelExecutionRefusal> =
         Decode.union "ModelExecutionRefusal" (function
@@ -2687,6 +2696,7 @@ module PlatformDecoders =
                          |> Decode.apply (Decode.field "unit" 1 (Decode.option Decode.asString))
                          |> Decode.apply (Decode.field "reported" 2 (Decode.option Decode.asString)))
                 )
+            | 16 -> Some(Decode.payload (modelExecutionProviderRefusal |> Decode.map ModelExecutionRefusal.ProviderRefused))
             | _ -> None)
 
     /// Generated decoder for `ModelExecutionReceipt` — one combinator per field or case, read off the type's own shape.
@@ -2737,7 +2747,7 @@ module PlatformDecoders =
 
     /// Generated decoder for `ModelExecutionOutcome` — one combinator per field or case, read off the type's own shape.
     let modelExecutionOutcome: Decoder<ModelExecutionOutcome> =
-        Decode.succeed (fun compositeKeyHash specHash datasetVersion seed providerId providerVersion artifact diagnostics diagnosticUnits gateVerdicts status timing cost annotations registeredAt -> ({
+        Decode.succeed (fun compositeKeyHash specHash datasetVersion seed providerId providerVersion artifact diagnostics diagnosticUnits gateVerdicts status timing cost annotations registeredAt refusal -> ({
             CompositeKeyHash = compositeKeyHash
             SpecHash = specHash
             DatasetVersion = datasetVersion
@@ -2753,6 +2763,7 @@ module PlatformDecoders =
             Cost = cost
             Annotations = annotations
             RegisteredAt = registeredAt
+            Refusal = refusal
         }: ModelExecutionOutcome))
         |> Decode.apply (Decode.field "CompositeKeyHash" 0 Decode.asString)
         |> Decode.apply (Decode.field "SpecHash" 1 Decode.asString)
@@ -2769,6 +2780,7 @@ module PlatformDecoders =
         |> Decode.apply (Decode.field "Cost" 12 (Decode.option modelExecutionCost))
         |> Decode.apply (Decode.field "Annotations" 13 (Decode.asMap Decode.asString Decode.asString))
         |> Decode.apply (Decode.field "RegisteredAt" 14 Decode.asDateTimeOffset)
+        |> Decode.apply (Decode.field "Refusal" 15 (Decode.option modelExecutionProviderRefusal))
 
     /// Generated decoder for `ModelExecutionOutcomePage` — one combinator per field or case, read off the type's own shape.
     let modelExecutionOutcomePage: Decoder<ModelExecutionOutcomePage> =
@@ -3176,6 +3188,7 @@ module PlatformDecoders =
         typeof<ModelExecutionScoreRefusal>.FullName
         typeof<BudgetDenial>.FullName
         typeof<ModelExecutionGateVerdict>.FullName
+        typeof<ModelExecutionProviderRefusal>.FullName
         typeof<ModelExecutionRefusal>.FullName
         typeof<ModelExecutionReceipt>.FullName
         typeof<ModelExecutionArtifactRef>.FullName
@@ -3510,6 +3523,7 @@ module PlatformDecoders =
         Codecs.register<ModelExecutionScoreRefusal> Scope.Unscoped (Codec.msgPack modelExecutionScoreRefusal)
         Codecs.register<BudgetDenial> Scope.Unscoped (Codec.msgPack budgetDenial)
         Codecs.register<ModelExecutionGateVerdict> Scope.Unscoped (Codec.msgPack modelExecutionGateVerdict)
+        Codecs.register<ModelExecutionProviderRefusal> Scope.Unscoped (Codec.msgPack modelExecutionProviderRefusal)
         Codecs.register<ModelExecutionRefusal> Scope.Unscoped (Codec.msgPack modelExecutionRefusal)
         Codecs.register<ModelExecutionReceipt> Scope.Unscoped (Codec.msgPack modelExecutionReceipt)
         Codecs.register<ModelExecutionArtifactRef> Scope.Unscoped (Codec.msgPack modelExecutionArtifactRef)
@@ -3845,6 +3859,7 @@ module PlatformDecoders =
         RemotingDecoders.verifyThrough<ModelExecutionScoreRefusal> gate draws seed modelExecutionScoreRefusal
         RemotingDecoders.verifyThrough<BudgetDenial> gate draws seed budgetDenial
         RemotingDecoders.verifyThrough<ModelExecutionGateVerdict> gate draws seed modelExecutionGateVerdict
+        RemotingDecoders.verifyThrough<ModelExecutionProviderRefusal> gate draws seed modelExecutionProviderRefusal
         RemotingDecoders.verifyThrough<ModelExecutionRefusal> gate draws seed modelExecutionRefusal
         RemotingDecoders.verifyThrough<ModelExecutionReceipt> gate draws seed modelExecutionReceipt
         RemotingDecoders.verifyThrough<ModelExecutionArtifactRef> gate draws seed modelExecutionArtifactRef

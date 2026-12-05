@@ -133,12 +133,12 @@ module Pin =
     /// The corpus revision this harness is certified against. CI checks
     /// the corpus out at exactly this revision. Bumping it is a
     /// deliberate commit with a diff review — never an incidental edit.
-    let commit = "3da2b3eae2ff4ea7d3b0fc873ffd624222b0dc8e"
+    let commit = "de98eb837954e8cf6068b2bf541e893d10d222b8"
 
     /// SHA-256 over the corpus manifest's bytes. See the header: this is
     /// the value that moves whenever anything in the corpus moves.
     let manifestDigest =
-        "7c15eb590d064f70a399fcd503ce3fb150dc7e8b42d6b5ce8077c8fd77afdf1f"
+        "704dcb688a54b5d69b201c2f23542be4bcfa5645608967ca658f34f6b2135974"
 
     /// The specification this harness certifies against, as the corpus
     /// names itself. Used to identify a corpus by content rather than by
@@ -609,6 +609,33 @@ type SpecResolvedVintage = {
 
 /// `Unit` is a late member (§3.1 rule 5): `None` is encoded by omission,
 /// never as `null`.
+/// §5.8 — what a model says, as a value read off a fitted artifact.
+/// The kinds are closed (§7.10).
+[<RequireQualifiedAccess>]
+type SpecQuantityValue =
+    | Scalar of value: float
+    | Interval of low: float * high: float
+    /// Ordinal-sorted keys on the wire; carried, never compared.
+    | Distribution of buckets: (string * float) list
+    | Categorical of label: string
+
+type SpecQuantity = {
+    Name: string
+    /// Late: omitted for the whole model.
+    Scope: string option
+    /// Late: omitted where the quantity states no unit.
+    Unit: string option
+    Value: SpecQuantityValue
+}
+
+/// §5.9 — the quantity a row read: its address in the snapshot and its
+/// unit. Its optional members are late from its first day.
+type SpecQuantityRef = {
+    Name: string
+    Scope: string option
+    Unit: string option
+}
+
 type SpecGate = {
     Name: string
     Threshold: float
@@ -649,6 +676,10 @@ type SpecRefusal =
     /// Registered after version 1 (§5.7.1), so its members are declared
     /// from its first day: an absent unit is `null`, not omitted.
     | GateUnitMismatch of name: string * unit: string option * reported: string option
+    /// The provider declined the work and said why (§5.7.1): an answer,
+    /// terminal, distinct from a failure. Registered after version 1, so
+    /// its members are declared from its first day.
+    | ProviderRefused of reason: string * detail: string
     | UnrecognisedClass of className: string * message: string
 
 type SpecFitSubmission = {
@@ -701,6 +732,51 @@ type SpecTiming = {
 
 type SpecCost = { Unit: string; Amount: float }
 
+type SpecOutputSnapshot = {
+    CompositeKeyHash: string
+    CompositeKey: SpecCompositeKey
+    Quantities: SpecQuantity list
+    RecordedAt: DateTimeOffset
+}
+
+/// §5.9 — what the judging party does with a verdict. Closed (§7.10).
+[<RequireQualifiedAccess>]
+type SpecForce =
+    | Hard
+    | Soft of weight: float
+    | Report
+
+/// §5.9 — a verdict as recorded, never recomputed. Closed (§7.10).
+[<RequireQualifiedAccess>]
+type SpecVerdict =
+    | Pass
+    | Fail
+    | Unevaluated of reason: string
+
+type SpecScoreRow = {
+    CriterionId: string
+    Force: SpecForce
+    /// Opaque: carried, never resolved.
+    Source: string
+    Strength: string
+    Verdict: SpecVerdict
+    /// Late.
+    Value: SpecQuantityValue option
+    /// Late, and always absent on an `unevaluated` row.
+    Margin: float option
+    /// Late.
+    Quantity: SpecQuantityRef option
+}
+
+type SpecScorecard = {
+    CompositeKeyHash: string
+    CompositeKey: SpecCompositeKey
+    /// Opaque: the criteria set does not cross, so nothing recomputes it.
+    CriteriaHash: string
+    Rows: SpecScoreRow list
+    RecordedAt: DateTimeOffset
+}
+
 type SpecFitOutcome = {
     CompositeKeyHash: string
     CompositeKey: SpecCompositeKey
@@ -710,6 +786,9 @@ type SpecFitOutcome = {
     DiagnosticUnits: (string * string) list
     GateVerdicts: SpecGateVerdict list
     Status: string
+    /// A late member (§3.1 rule 5): the provider's refusal, carried when,
+    /// and only when, the status is `refused` (§5.4).
+    Refusal: SpecRefusal option
     Timing: SpecTiming
     Cost: SpecCost option
     Annotations: (string * string) list
@@ -749,6 +828,8 @@ type SpecBody =
     | BOutcomePage of SpecOutcomePage
     | BScoreRequest of SpecScoreRequest
     | BRefusal of SpecRefusal
+    | BOutputSnapshot of SpecOutputSnapshot
+    | BScorecard of SpecScorecard
 
 type SpecEnvelope = {
     EnvelopeVersion: int
@@ -774,6 +855,8 @@ module Registry =
         "outcomePage"
         "scoreRequest"
         "refusal"
+        "outputSnapshot"
+        "scorecard"
     ]
 
     /// §7.5 — closed. An unrecognised direction is refused, never
@@ -783,6 +866,20 @@ module Registry =
 
     /// §7.6 — closed at version 1.
     let submitterClasses = [ "human"; "scheduled"; "agent" ]
+
+    /// §7.7 — the registered outcome lifecycle statuses. Open for addition,
+    /// so a query naming one outside it is refused (`query-status-unknown`)
+    /// while an outcome is read whatever its status.
+    let lifecycleStatuses = [ "registered"; "accepted"; "approved"; "retired"; "failed"; "refused" ]
+
+    /// §7.10 — the output vocabularies, each closed at version 1.
+    let quantityValueKinds = [ "scalar"; "interval"; "distribution"; "categorical" ]
+
+    let forceKinds = [ "hard"; "soft"; "report" ]
+
+    let strengths = [ "firm"; "typical"; "weak" ]
+
+    let verdictKinds = [ "pass"; "fail"; "unevaluated" ]
 
     /// §7.2 / §7.3 — the common lexical rule for a registered
     /// identifier: lowercase, digits, interior hyphens.
@@ -1133,6 +1230,7 @@ module Encode =
         | Unspecified message -> tagged "unspecified" [ "message", JStr message ]
         | GateUnitMismatch(name, unit, reported) ->
             tagged "gateUnitMismatch" [ "name", JStr name; "unit", jOpt JStr unit; "reported", jOpt JStr reported ]
+        | ProviderRefused(reason, detail) -> tagged "providerRefused" [ "reason", JStr reason; "detail", JStr detail ]
         | UnrecognisedClass(cls, message) ->
             // Never emitted by a conformant party — §5.7.2 rule 4. It
             // exists so a decoded unknown class is a value, and encoding
@@ -1192,10 +1290,78 @@ module Encode =
                      | units -> Some(JMap(units |> List.map (fun (k, u) -> k, JStr u))))
             "gateVerdicts", JArr(o.GateVerdicts |> List.map gateVerdict)
             "status", JStr o.Status
+            yield! late "refusal" (o.Refusal |> Option.map refusal)
             "timing", timing o.Timing
             "cost", jOpt cost o.Cost
             "annotations", JMap(o.Annotations |> List.map (fun (k, v) -> k, JStr v))
             "registeredAt", jInstant o.RegisteredAt
+        ]
+
+    /// §3.4 — a tagged shape, `kind` first.
+    let quantityValue (v: SpecQuantityValue) =
+        let tagged kind members = JRec(("kind", JStr kind) :: members)
+
+        match v with
+        | SpecQuantityValue.Scalar value -> tagged "scalar" [ "value", jReal value ]
+        | SpecQuantityValue.Interval(low, high) -> tagged "interval" [ "low", jReal low; "high", jReal high ]
+        | SpecQuantityValue.Distribution buckets ->
+            tagged "distribution" [ "buckets", JMap(buckets |> List.map (fun (k, b) -> k, jReal b)) ]
+        | SpecQuantityValue.Categorical label -> tagged "categorical" [ "label", JStr label ]
+
+    let quantity (q: SpecQuantity) =
+        JRec [
+            "name", JStr q.Name
+            yield! late "scope" (q.Scope |> Option.map JStr)
+            yield! late "unit" (q.Unit |> Option.map JStr)
+            "value", quantityValue q.Value
+        ]
+
+    let outputSnapshot (s: SpecOutputSnapshot) =
+        JRec [
+            "compositeKeyHash", JStr s.CompositeKeyHash
+            "compositeKey", compositeKey s.CompositeKey
+            "quantities", JArr(s.Quantities |> List.map quantity)
+            "recordedAt", jInstant s.RecordedAt
+        ]
+
+    let force (f: SpecForce) =
+        match f with
+        | SpecForce.Hard -> JRec [ "kind", JStr "hard" ]
+        | SpecForce.Soft weight -> JRec [ "kind", JStr "soft"; "weight", jReal weight ]
+        | SpecForce.Report -> JRec [ "kind", JStr "report" ]
+
+    let verdict (v: SpecVerdict) =
+        match v with
+        | SpecVerdict.Pass -> JRec [ "kind", JStr "pass" ]
+        | SpecVerdict.Fail -> JRec [ "kind", JStr "fail" ]
+        | SpecVerdict.Unevaluated reason -> JRec [ "kind", JStr "unevaluated"; "reason", JStr reason ]
+
+    let quantityRef (q: SpecQuantityRef) =
+        JRec [
+            "name", JStr q.Name
+            yield! late "scope" (q.Scope |> Option.map JStr)
+            yield! late "unit" (q.Unit |> Option.map JStr)
+        ]
+
+    let scoreRow (r: SpecScoreRow) =
+        JRec [
+            "criterionId", JStr r.CriterionId
+            "force", force r.Force
+            "source", JStr r.Source
+            "strength", JStr r.Strength
+            "verdict", verdict r.Verdict
+            yield! late "value" (r.Value |> Option.map quantityValue)
+            yield! late "margin" (r.Margin |> Option.map jReal)
+            yield! late "quantity" (r.Quantity |> Option.map quantityRef)
+        ]
+
+    let scorecard (c: SpecScorecard) =
+        JRec [
+            "compositeKeyHash", JStr c.CompositeKeyHash
+            "compositeKey", compositeKey c.CompositeKey
+            "criteriaHash", JStr c.CriteriaHash
+            "rows", JArr(c.Rows |> List.map scoreRow)
+            "recordedAt", jInstant c.RecordedAt
         ]
 
     let registryQuery (q: SpecRegistryQuery) =
@@ -1249,6 +1415,8 @@ module Encode =
             ]
         | BScoreRequest s -> scoreRequest s
         | BRefusal r -> refusal r
+        | BOutputSnapshot s -> outputSnapshot s
+        | BScorecard c -> scorecard c
 
     let envelope (e: SpecEnvelope) =
         JRec [
@@ -1524,6 +1692,25 @@ module Decode =
         | "unspecified" -> Unspecified(str e "message")
         | "gateUnitMismatch" ->
             GateUnitMismatch(str e "name", optional e "unit" _.GetString(), optional e "reported" _.GetString())
+        | "providerRefused" ->
+            // §7.9 `refusal-provider-refused-malformed` — a reason a program
+            // cannot branch on. A pre-emit obligation (§2): no request path
+            // receives a refusal, so the executor that would emit one is
+            // the party that must catch it. Checked wherever a refusal
+            // rides — on its own, on a receipt, on an outcome — and the
+            // platform's own emission is certified by the wire-face arm.
+            let stringMember (name: string) =
+                match e.TryGetProperty name with
+                | true, v when v.ValueKind = JsonValueKind.String -> Some(v.GetString())
+                | _ -> None
+
+            match stringMember "reason", stringMember "detail" with
+            | Some reason, Some detail when Registry.isLexical reason -> ProviderRefused(reason, detail)
+            | reason, _ ->
+                refuse
+                    "refusal-provider-refused-malformed"
+                    (InvalidSubmission
+                        $"a providerRefused states a reason under the lexical rule and a detail (§5.7.1), not reason {reason}")
         | unknown ->
             // §5.7.2 rule 2 — a reader MUST NOT fail on an unrecognised
             // class. It reads it as `unspecified`, keeps whatever
@@ -1562,31 +1749,39 @@ module Decode =
         Amount = real e "amount"
     }
 
-    let private fitOutcome (e: JsonElement) : SpecFitOutcome =
+    /// The composite key a document names its fit by, and the hash it
+    /// states for it, refused under `rejectClass` when the two disagree.
+    ///
+    /// §4.3 consequence 3 — a document whose hash does not equal a
+    /// recomputation over its own composite key is CORRUPT and must never
+    /// be stored. It is a different condition from an unknown key and is
+    /// reported differently: the join that names this fit across two
+    /// parties is exactly the value that does not hold. An outcome, a
+    /// snapshot (§5.8) and a scorecard (§5.9) name their fit by the same
+    /// rule.
+    ///
+    /// Note this is a rule the receiving party is not merely allowed but
+    /// REQUIRED to check, which is the opposite posture from `specHash`
+    /// (§4.2 rule 2). The difference is who minted it: a composite-key hash
+    /// is computed from members that all cross the wire, so a receiver can
+    /// recompute it without interpreting anything it was not given.
+    let private keyed (rejectClass: string) (e: JsonElement) =
         let key =
             compositeKey (expect JsonValueKind.Object "compositeKey" (prop e "compositeKey"))
 
         let declared = str e "compositeKeyHash"
         let recomputed = Digest.contentAddress (Canonical.toBytes (Encode.compositeKey key))
 
-        // §4.3 consequence 3 — an outcome whose hash does not equal a
-        // recomputation over its own composite key is CORRUPT and must
-        // never be stored. It is a different condition from an unknown
-        // key and is reported differently: the join that names this fit
-        // across two parties is exactly the value that does not hold.
-        //
-        // Note this is a rule the receiving party is not merely allowed
-        // but REQUIRED to check, which is the opposite posture from
-        // `specHash` (§4.2 rule 2). The difference is who minted it: a
-        // composite-key hash is computed from members that all cross the
-        // wire, so a receiver can recompute it without interpreting
-        // anything it was not given.
         if declared <> recomputed then
             refuse
-                "outcome-composite-key-mismatch"
+                rejectClass
                 (InvalidSubmission
-                    $"compositeKeyHash '{declared}' is not a recomputation over the outcome's own compositeKey (which addresses '{recomputed}')")
+                    $"compositeKeyHash '{declared}' is not a recomputation over the document's own compositeKey (which addresses '{recomputed}')")
 
+        declared, key
+
+    let private fitOutcome (e: JsonElement) : SpecFitOutcome =
+        let declared, key = keyed "outcome-composite-key-mismatch" e
         let diagnostics = mapOf e "diagnostics" _.GetDouble()
 
         let diagnosticUnits =
@@ -1640,6 +1835,21 @@ module Decode =
                     $"the verdict on '{v.Name}' is stated in {v.Unit} where its diagnostic is in {reportedFor v.Name} (§5.3)")
         | None -> ()
 
+        let status = str e "status"
+        let refusal' = late e "refusal" refusal
+
+        // §7.9 `outcome-refusal-mismatch` — a refused outcome says why, and
+        // only a refused outcome carries a refusal: a provider's answer
+        // recorded as a fault would be retried, and a fault recorded as an
+        // answer would strand work that would succeed on a second attempt.
+        if (status = "refused") <> Option.isSome refusal' then
+            let carried = if Option.isSome refusal' then "carries" else "carries no"
+
+            refuse
+                "outcome-refusal-mismatch"
+                (InvalidSubmission
+                    $"a '{status}' outcome {carried} refusal: one is carried when, and only when, the status is 'refused' (§5.4)")
+
         {
             CompositeKeyHash = declared
             CompositeKey = key
@@ -1647,7 +1857,8 @@ module Decode =
             Diagnostics = diagnostics
             DiagnosticUnits = diagnosticUnits
             GateVerdicts = gateVerdicts
-            Status = str e "status"
+            Status = status
+            Refusal = refusal'
             Timing = timing (expect JsonValueKind.Object "timing" (prop e "timing"))
             Cost = optional e "cost" cost
             Annotations = mapOf e "annotations" _.GetString()
@@ -1665,13 +1876,28 @@ module Decode =
             Limit = limit
         }
 
-    let private registryQuery (e: JsonElement) : SpecRegistryQuery = {
-        SpecHashes = strList e "specHashes"
-        Vintages = array e "vintages" vintageRef
-        Statuses = strList e "statuses"
-        BatchId = optional e "batchId" _.GetString()
-        Page = page (expect JsonValueKind.Object "page" (prop e "page"))
-    }
+    let private registryQuery (e: JsonElement) : SpecRegistryQuery =
+        let statuses = strList e "statuses"
+
+        // §7.9 `query-status-unknown` — a filter on a status nothing can
+        // have matches nothing, which reads exactly like an empty result.
+        match
+            statuses
+            |> List.tryFind (fun s -> not (List.contains s Registry.lifecycleStatuses))
+        with
+        | Some unknown ->
+            refuse
+                "query-status-unknown"
+                (InvalidQuery $"status '{unknown}' is not one of {Registry.lifecycleStatuses} (§7.7)")
+        | None -> ()
+
+        {
+            SpecHashes = strList e "specHashes"
+            Vintages = array e "vintages" vintageRef
+            Statuses = statuses
+            BatchId = optional e "batchId" _.GetString()
+            Page = page (expect JsonValueKind.Object "page" (prop e "page"))
+        }
 
     let private outcomePage (e: JsonElement) : SpecOutcomePage = {
         Outcomes = array e "outcomes" fitOutcome
@@ -1693,6 +1919,158 @@ module Decode =
             ArtifactKeyHash = str e "artifactKeyHash"
             Input = input
             OutputDatasetId = output
+        }
+
+    /// §5.8 — a tagged shape whose kinds are closed (§7.10).
+    let private quantityValue (e: JsonElement) : SpecQuantityValue =
+        match str e "kind" with
+        | "scalar" -> SpecQuantityValue.Scalar(real e "value")
+        | "interval" ->
+            let low = real e "low"
+            let high = real e "high"
+
+            if low > high then
+                refuse
+                    "snapshot-interval-inverted"
+                    (InvalidSubmission $"an interval's low {low} is above its high {high} (§5.8)")
+
+            SpecQuantityValue.Interval(low, high)
+        | "distribution" ->
+            let buckets = mapOf e "buckets" _.GetDouble()
+
+            if List.isEmpty buckets then
+                refuse
+                    "snapshot-distribution-empty"
+                    (InvalidSubmission "a distribution states at least one bucket (§5.8)")
+
+            SpecQuantityValue.Distribution buckets
+        | "categorical" -> SpecQuantityValue.Categorical(str e "label")
+        | kind ->
+            refuse
+                "snapshot-value-kind-unknown"
+                (InvalidSubmission $"quantity value kind '{kind}' is not one of {Registry.quantityValueKinds} (§7.10)")
+
+    let private quantity (e: JsonElement) : SpecQuantity =
+        let unit = late e "unit" (lateStr "unit")
+
+        // §7.9 `snapshot-unit-invalid` — refused rather than normalised:
+        // two texts for one unit would give one quantity two encodings.
+        match unit |> Option.bind UnitText.violation with
+        | Some why -> refuse "snapshot-unit-invalid" (InvalidSubmission $"quantity unit: {why} (§3.5)")
+        | None -> ()
+
+        {
+            Name = str e "name"
+            Scope = late e "scope" (lateStr "scope")
+            Unit = unit
+            Value = quantityValue (expect JsonValueKind.Object "value" (prop e "value"))
+        }
+
+    let private outputSnapshot (e: JsonElement) : SpecOutputSnapshot =
+        let declared, key = keyed "snapshot-composite-key-mismatch" e
+        let quantities = array e "quantities" quantity
+
+        // §5.8 — a quantity is addressed by its fit, its name and its
+        // scope, so a snapshot that answers twice answers nothing.
+        match
+            quantities
+            |> List.countBy (fun q -> q.Name, q.Scope)
+            |> List.tryFind (fun (_, n) -> n > 1)
+        with
+        | Some((name, scope), _) ->
+            refuse
+                "snapshot-quantity-duplicate"
+                (InvalidSubmission $"quantity '{name}' is reported twice in scope {scope} (§5.8)")
+        | None -> ()
+
+        {
+            CompositeKeyHash = declared
+            CompositeKey = key
+            Quantities = quantities
+            RecordedAt = instant e "recordedAt"
+        }
+
+    let private unknownVocabulary (what: string) (value: string) (known: string list) =
+        refuse "scorecard-vocabulary-unknown" (InvalidSubmission $"{what} '{value}' is not one of {known} (§7.10)")
+
+    let private force (e: JsonElement) : SpecForce =
+        match str e "kind" with
+        | "hard" -> SpecForce.Hard
+        | "soft" -> SpecForce.Soft(real e "weight")
+        | "report" -> SpecForce.Report
+        | kind -> unknownVocabulary "force" kind Registry.forceKinds
+
+    let private verdict (e: JsonElement) : SpecVerdict =
+        match str e "kind" with
+        | "pass" -> SpecVerdict.Pass
+        | "fail" -> SpecVerdict.Fail
+        | "unevaluated" -> SpecVerdict.Unevaluated(str e "reason")
+        | kind -> unknownVocabulary "verdict" kind Registry.verdictKinds
+
+    let private quantityRef (e: JsonElement) : SpecQuantityRef =
+        let unit = late e "unit" (lateStr "unit")
+
+        // §7.9 `scorecard-unit-invalid` — a row's unit is compared as text
+        // with the snapshot's, so it is canonical text or nothing.
+        match unit |> Option.bind UnitText.violation with
+        | Some why -> refuse "scorecard-unit-invalid" (InvalidSubmission $"row quantity unit: {why} (§3.5)")
+        | None -> ()
+
+        {
+            Name = str e "name"
+            Scope = late e "scope" (lateStr "scope")
+            Unit = unit
+        }
+
+    let private scoreRow (e: JsonElement) : SpecScoreRow =
+        let strength = str e "strength"
+
+        if not (List.contains strength Registry.strengths) then
+            unknownVocabulary "strength" strength Registry.strengths
+
+        let verdict' = verdict (expect JsonValueKind.Object "verdict" (prop e "verdict"))
+
+        let margin =
+            late e "margin" (fun v -> (expect JsonValueKind.Number "margin" v).GetDouble())
+
+        // §7.9 `scorecard-unevaluated-margin` — a margin is the distance a
+        // comparison measured, and an unevaluated row made none.
+        match verdict', margin with
+        | SpecVerdict.Unevaluated _, Some m ->
+            refuse
+                "scorecard-unevaluated-margin"
+                (InvalidSubmission $"an unevaluated row carries a margin of {m} (§5.9)")
+        | _ -> ()
+
+        {
+            CriterionId = str e "criterionId"
+            Force = force (expect JsonValueKind.Object "force" (prop e "force"))
+            Source = str e "source"
+            Strength = strength
+            Verdict = verdict'
+            Value = late e "value" quantityValue
+            Margin = margin
+            Quantity = late e "quantity" quantityRef
+        }
+
+    let private scorecard (e: JsonElement) : SpecScorecard =
+        let declared, key = keyed "scorecard-composite-key-mismatch" e
+        let rows = array e "rows" scoreRow
+
+        // §5.9 — one criterion has one verdict on one snapshot.
+        match rows |> List.countBy _.CriterionId |> List.tryFind (fun (_, n) -> n > 1) with
+        | Some(criterion, _) ->
+            refuse
+                "scorecard-criterion-duplicate"
+                (InvalidSubmission $"criterion '{criterion}' has more than one row (§5.9)")
+        | None -> ()
+
+        {
+            CompositeKeyHash = declared
+            CompositeKey = key
+            CriteriaHash = str e "criteriaHash"
+            Rows = rows
+            RecordedAt = instant e "recordedAt"
         }
 
     /// The receiving path. Everything an executor is obliged to refuse
@@ -1744,6 +2122,8 @@ module Decode =
             | "outcomePage" -> BOutcomePage(outcomePage body)
             | "scoreRequest" -> BScoreRequest(scoreRequest body)
             | "refusal" -> BRefusal(refusal body)
+            | "outputSnapshot" -> BOutputSnapshot(outputSnapshot body)
+            | "scorecard" -> BScorecard(scorecard body)
             | other -> malformed $"unhandled kind '{other}'"
 
         {
@@ -2025,6 +2405,7 @@ module Bridge =
         | StorageFailure _ -> "storageFailure"
         | Unspecified _ -> "unspecified"
         | GateUnitMismatch _ -> "gateUnitMismatch"
+        | ProviderRefused _ -> "providerRefused"
         | UnrecognisedClass(cls, _) -> cls
 
     let parseDatasetKey (key: string) =
@@ -2046,6 +2427,15 @@ module Bridge =
     /// so that the next class registered against the specification lands
     /// here first, as `gateUnitMismatch` (§5.3's gate rule) last did.
     let unmappedRefusalClasses: string list = []
+
+    /// The corpus families no record on the platform's wire face carries.
+    /// An output snapshot (§5.8) is emitted by whoever can read a fitted
+    /// artifact and a scorecard (§5.9) by whoever judges one; this face is
+    /// an executor's and emits neither. Their vectors are certified against
+    /// the specification's own model above — every round-trip, hash and
+    /// reject class — and the set is pinned, so a family the face starts
+    /// carrying, or a new family nothing carries, fails by name.
+    let uncarriedFamilies: string list = [ "output-snapshot"; "scorecard" ]
 
     let emptyRefusalResidue = {
         UnknownProviderKnown = []
@@ -2135,6 +2525,13 @@ module Bridge =
         | PolicyRefused rule -> Some(ModelExecutionRefusal.PolicyRefused rule, emptyRefusalResidue)
         | GateUnitMismatch(name, unit, reported) ->
             Some(ModelExecutionRefusal.GateUnitMismatch(name, unit, reported), emptyRefusalResidue)
+        | ProviderRefused(reason, detail) ->
+            Some(
+                ModelExecutionRefusal.ProviderRefused(
+                    ({ Reason = reason; Detail = detail }: ModelExecutionProviderRefusal)
+                ),
+                emptyRefusalResidue
+            )
         // Unmapped on purpose: §5.7.2 rule 2 says a reader treats an
         // unregistered class AS `unspecified`, so the platform's DU is
         // right not to have a case for it. It is not a carry gap — it is
@@ -2181,6 +2578,8 @@ module Bridge =
         | ModelExecutionRefusal.StorageFailure reason -> StorageFailure reason
         | ModelExecutionRefusal.Unexpected message -> Unspecified message
         | ModelExecutionRefusal.GateUnitMismatch(name, unit, reported) -> GateUnitMismatch(name, unit, reported)
+        | ModelExecutionRefusal.ProviderRefused refusal -> ProviderRefused(refusal.Reason, refusal.Detail)
+
     // ── fit submission ───────────────────────────────────────────────
 
     let toSubmission (s: SpecFitSubmission) : ModelExecutionFitSubmission * SubmissionResidue =
@@ -2339,6 +2738,13 @@ module Bridge =
             Status = o.Status
             Annotations = Map.ofList o.Annotations
             RegisteredAt = o.RegisteredAt
+            // §5.4 — the refusal an outcome carries is the provider's.
+            Refusal =
+                o.Refusal
+                |> Option.map (function
+                    | ProviderRefused(reason, detail) ->
+                        ({ Reason = reason; Detail = detail }: ModelExecutionProviderRefusal)
+                    | other -> failwithf "an outcome carries the provider's refusal (§5.4), not %A" other)
         }
 
         let residue: OutcomeResidue = {
@@ -2385,6 +2791,7 @@ module Bridge =
                     Passed = v.Passed
                 })
             Status = f.Status
+            Refusal = f.Refusal |> Option.map (fun r -> ProviderRefused(r.Reason, r.Detail))
             Timing = {
                 SubmittedAt = f.Timing.SubmittedAt
                 StartedAt = f.Timing.StartedAt
@@ -2659,6 +3066,20 @@ let private hashTests =
 
                 let digest = Option.get v.Digest
 
+                // An outcome, a snapshot (§5.8) and a scorecard (§5.9)
+                // name their fit alike: the manifest's digest is the
+                // composite-key address, and so is the hash the document
+                // states.
+                let expectKeyed (key: SpecCompositeKey) (stated: string) =
+                    let recomputed = Digest.contentAddress (Canonical.toBytes (Encode.compositeKey key))
+
+                    Expect.equal recomputed digest "the manifest's digest must be the recomputed composite-key address"
+
+                    Expect.equal
+                        stated
+                        recomputed
+                        "a document whose hash does not equal a recomputation over its own composite key is corrupt (§4.3)"
+
                 match v.Family, (decoded v).Body with
                 // §9.4 — a fit-outcome hash vector recomputes the
                 // composite-key content address from the document's own
@@ -2668,16 +3089,10 @@ let private hashTests =
                         (Digest.contentAddress (Canonical.toBytes (Encode.compositeKey key)))
                         digest
                         "the composite key's content address must be reproducible from the key itself (§4.3)"
-                | "fit-outcome", BFitOutcome outcome ->
-                    let recomputed =
-                        Digest.contentAddress (Canonical.toBytes (Encode.compositeKey outcome.CompositeKey))
-
-                    Expect.equal recomputed digest "the manifest's digest must be the recomputed composite-key address"
-
-                    Expect.equal
-                        outcome.CompositeKeyHash
-                        recomputed
-                        "an outcome whose hash does not equal a recomputation over its own composite key is corrupt (§4.3)"
+                | "fit-outcome", BFitOutcome outcome -> expectKeyed outcome.CompositeKey outcome.CompositeKeyHash
+                | "output-snapshot", BOutputSnapshot snapshot ->
+                    expectKeyed snapshot.CompositeKey snapshot.CompositeKeyHash
+                | "scorecard", BScorecard card -> expectKeyed card.CompositeKey card.CompositeKeyHash
                 // §9.4 — a spec-hash vector recomputes the minted
                 // specHash from the document's own payload. A different
                 // recomputation from the one above, on the same vector
@@ -2987,6 +3402,52 @@ let private bridgeTests =
                 "the mapped and unmapped refusal classes must account for every class in the closed vocabulary"
         }
 
+        test "the families the wire face does not carry are declared, never skipped" {
+            let uncarried =
+                manifest.Value.Vectors
+                |> List.choose (fun v ->
+                    match Decode.envelope (Corpus.bytes v.File) with
+                    | Ok { Body = BOutputSnapshot _ }
+                    | Ok { Body = BScorecard _ } -> Some v.Family
+                    | _ -> None)
+                |> List.distinct
+                |> List.sort
+
+            Expect.equal
+                uncarried
+                (List.sort Bridge.uncarriedFamilies)
+                "a family whose documents no wire record carries must be declared in Bridge.uncarriedFamilies, and a declared one must still be in the corpus"
+        }
+
+        test "the platform never emits a malformed provider refusal (§5.7.1, §2)" {
+            // The executor's pre-emit obligation: no request path receives
+            // a refusal, so the party that would emit a malformed one is
+            // the only one placed to catch it. The platform's refusal is
+            // stated in prose, and crosses with a reason it fixes.
+            Expect.isTrue
+                (Registry.isLexical ModelExecutionProviderRefusal.Unstated)
+                "the reason the platform emits obeys the lexical rule"
+
+            let emitted =
+                ModelExecutionRefusal.ProviderRefused(
+                    ModelExecutionProviderRefusal.ofStatement "Input outside the fitted range."
+                )
+
+            let document: SpecEnvelope = {
+                EnvelopeVersion = Pin.envelopeVersion
+                Kind = "refusal"
+                Body = BRefusal(Bridge.ofRefusal emitted Bridge.emptyRefusalResidue)
+            }
+
+            match Decode.envelope (Encode.bytes document) with
+            | Ok {
+                     Body = BRefusal(ProviderRefused(reason, detail))
+                 } ->
+                Expect.equal reason ModelExecutionProviderRefusal.Unstated "the reason is the stable identifier"
+                Expect.equal detail "Input outside the fitted range." "the provider's prose is the detail, unchanged"
+            | other -> failtestf "the platform's provider refusal must be a conformant document: %A" other
+        }
+
         test "no document carries a scope, tenant or user identifier (§6.2)" {
             // A wire-supplied scope is an impersonation primitive. This
             // is asserted over the corpus rather than assumed, because
@@ -3273,8 +3734,14 @@ let private carryGapTests =
                     "Cost"
                     "Annotations"
                     "RegisteredAt"
+                    "Refusal"
                 ]
                 "the outcome record moved — re-derive OutcomeResidue against the specification's fitOutcome"
+
+            Expect.equal
+                (recordFieldNames<ModelExecutionProviderRefusal> ())
+                [ "Reason"; "Detail" ]
+                "the provider-refusal record moved — re-derive the refusal and outcome bridges against §5.7.1's providerRefused"
 
             // The artifact-ref, timing and cost records are pinned for
             // exactly the reason the ones above are. An optional
@@ -3360,6 +3827,7 @@ let private carryGapTests =
                     "StorageFailure"
                     "Unexpected"
                     "GateUnitMismatch"
+                    "ProviderRefused"
                 ])
                 "the refusal DU moved — re-derive Bridge.unmappedRefusalClasses against §5.7.1"
 
@@ -3396,6 +3864,7 @@ let private carryGapTests =
                 StorageFailure "r"
                 Unspecified "m"
                 GateUnitMismatch("rmse", Some "g", Some "kg")
+                ProviderRefused("seed-not-supported", "d")
             ]
 
             for r in registered do
@@ -3430,7 +3899,7 @@ let private nonVacuityTests =
         }
 
         test "a mutated document makes this harness go red" {
-            // Three mutations, one per vector kind, each proving a
+            // Mutations, one per arm, each proving a
             // different arm can fail. Without this the suite is a
             // decoration.
             let original = Corpus.bytes "envelope/v1.json"
@@ -3481,6 +3950,16 @@ let private nonVacuityTests =
                 |> Encoding.UTF8.GetBytes
 
             Expect.isOk (Decode.envelope agreed) "the gate-unit arm must distinguish the mismatch from the document"
+
+            // 5. The same for §5.4's refusal rule: the refusal on a failed
+            //    outcome stops being refused once the status says refused.
+            let refused =
+                Encoding.UTF8
+                    .GetString(Corpus.bytes "fit-outcome/reject-refusal-on-failed.json")
+                    .Replace("\"status\":\"failed\"", "\"status\":\"refused\"")
+                |> Encoding.UTF8.GetBytes
+
+            Expect.isOk (Decode.envelope refused) "the refusal arm must distinguish the mismatch from the document"
         }
 
         test "the unit reader accepts canonical unit text and names the canonical text of what is not (§3.5)" {
