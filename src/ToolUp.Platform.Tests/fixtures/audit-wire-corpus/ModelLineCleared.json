@@ -1,0 +1,15 @@
+{
+  "kind": "ModelLineCleared",
+  "samples": [
+    {
+      "row": "{\"ScopeId\":\"\",\"Line\":\"\",\"ClearedBy\":\"\",\"Reason\":\"\",\"ClearanceId\":\"\",\"ClearedAt\":\"2020-01-01T00:00:00+00:00\"}",
+      "rowWithActor": "{\"ScopeId\":\"\",\"Line\":\"\",\"ClearedBy\":\"\",\"Reason\":\"\",\"ClearanceId\":\"\",\"ClearedAt\":\"2020-01-01T00:00:00+00:00\",\"_actor\":{\"TeamAudit\":[\"corpus-user\",\"corpus-team\"]}}",
+      "archive": "{\"ModelLineCleared\":{\"ScopeId\":\"\",\"Line\":\"\",\"ClearedBy\":\"\",\"Reason\":\"\",\"ClearanceId\":\"\",\"ClearedAt\":\"2020-01-01T00:00:00+00:00\"}}"
+    },
+    {
+      "row": "{\"ScopeId\":\"s\",\"Line\":\"s\",\"ClearedBy\":\"s\",\"Reason\":\"s\",\"ClearanceId\":\"s\",\"ClearedAt\":\"2021-02-03T04:05:06+00:00\"}",
+      "rowWithActor": "{\"ScopeId\":\"s\",\"Line\":\"s\",\"ClearedBy\":\"s\",\"Reason\":\"s\",\"ClearanceId\":\"s\",\"ClearedAt\":\"2021-02-03T04:05:06+00:00\",\"_actor\":{\"TeamAudit\":[\"corpus-user\",\"corpus-team\"]}}",
+      "archive": "{\"ModelLineCleared\":{\"ScopeId\":\"s\",\"Line\":\"s\",\"ClearedBy\":\"s\",\"Reason\":\"s\",\"ClearanceId\":\"s\",\"ClearedAt\":\"2021-02-03T04:05:06+00:00\"}}"
+    }
+  ]
+}

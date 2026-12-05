@@ -505,12 +505,13 @@ let suspensionTests =
             Expect.isNonEmpty (statusOf w 1) "still suspended"
 
             Expect.isError
-                (ModelLineMonitoring.clear w.DataObjects w.Scope.ScopeId lineName "" "fixed" (now w ())
+                (ModelLineMonitoring.clear w.DataObjects w.Audit w.Scope.ScopeId lineName "" "fixed" (now w ())
                  |> Async.RunSynchronously)
                 "a clearance names its person"
 
             ModelLineMonitoring.clear
                 w.DataObjects
+                w.Audit
                 w.Scope.ScopeId
                 lineName
                 "analyst-1"
@@ -741,5 +742,144 @@ let declarationTests =
                 "an assessment with nowhere to record is refused"
     ]
 
+/// The monitoring rows the world's audit log holds, oldest first, with the
+/// subject each is attributed to.
+let private monitoringRows (w: World) =
+    w.Audit.Records
+    |> List.choose (fun r ->
+        ModelLineMonitoringAudit.tryRead r.Event
+        |> Option.map (fun row -> r.Scope, r.Actor, row))
+
+/// An audit log that refuses every row, as a deployment composed to refuse
+/// an act whose row cannot be written answers.
+let private refusing =
+    { new IAuditLog with
+        member _.Record(_, _, _) = async { return Error(AuditWriteError.Refused "test-refuses-every-row") }
+
+        member _.GetAuditTrail(_, _, _) = async { return [] }
+    }
+
+let auditTests =
+    testList "suspension and clearance reach the audit log" [
+
+        testCase "a monitor's suspension writes one row naming the line, the monitor, the breach and the instant"
+        <| fun () ->
+            let w, artifact, monitor, assessment = breached ModelLineClearance.ByPerson
+
+            match monitoringRows w with
+            | [ scope, actor, ModelLineSuspended row ] ->
+                Expect.equal scope (AuditScope.shard w.Scope.ScopeId) "written to the line's scope"
+                Expect.equal actor (AuditSubject.system ModelLineAccuracy.Actor) "attributed to the monitor"
+
+                Expect.equal
+                    row
+                    {
+                        ScopeId = w.Scope.ScopeId
+                        Line = lineName
+                        Monitor = ModelLineAccuracy.Actor
+                        AssessmentId = assessment.RecordId
+                        ArtifactKey = Some artifact.CompositeKey.Hash
+                        Promotion = Some 1
+                        Error = assessment.Error
+                        Band = 5m
+                        Paired = 1
+                        SuspendedAt = now w ()
+                    }
+                    "the row names the line, the monitor, the breach it read and the instant"
+            | rows -> failtestf "expected one suspension row; got %A" rows
+
+            // Still flagged: a later assessment holds the suspension and
+            // writes no second row.
+            at w 2026 4 20
+            let held = assess w monitor
+            Expect.isSome held.FlaggedSince "the flag holds"
+            Expect.hasLength (monitoringRows w) 1 "a held flag is not a second suspension"
+
+        testCase "a person's clearance writes one row naming the line, the person and the instant"
+        <| fun () ->
+            let w, _, _, _ = breached ModelLineClearance.ByPerson
+            let clearedAt = now w ()
+
+            let cleared =
+                ModelLineMonitoring.clear
+                    w.DataObjects
+                    w.Audit
+                    w.Scope.ScopeId
+                    lineName
+                    "analyst-1"
+                    "the March actual was a stock-take error"
+                    clearedAt
+                |> Async.RunSynchronously
+                |> ok
+
+            match monitoringRows w with
+            | [ _; scope, actor, ModelLineCleared row ] ->
+                Expect.equal scope (AuditScope.shard w.Scope.ScopeId) "written to the line's scope"
+                Expect.equal actor (AuditSubject.UserAudit(UserId "analyst-1")) "attributed to the person"
+
+                Expect.equal
+                    row
+                    {
+                        ScopeId = w.Scope.ScopeId
+                        Line = lineName
+                        ClearedBy = "analyst-1"
+                        Reason = "the March actual was a stock-take error"
+                        ClearanceId = cleared.RecordId
+                        ClearedAt = clearedAt
+                    }
+                    "the row names the line, the person, the reason and the instant"
+            | rows -> failtestf "expected the suspension row and one clearance row; got %A" rows
+
+            Expect.isError
+                (ModelLineMonitoring.clear w.DataObjects w.Audit w.Scope.ScopeId lineName "analyst-1" "" clearedAt
+                 |> Async.RunSynchronously)
+                "a refused clearance"
+
+            Expect.hasLength (monitoringRows w) 2 "a refused clearance writes no row"
+
+        testCase "a refused row leaves the line as it was: not suspended, and not cleared"
+        <| fun () ->
+            let w, _ = seeded ()
+            let monitor = monitorOf ModelLineClearance.ByPerson
+
+            let refusingDeps = {
+                monitoringDeps w [] with
+                    Models = {
+                        bound w with
+                            Deps = { deps w with Audit = refusing }
+                    }
+            }
+
+            at w 2026 3 5
+            assess w monitor |> ignore
+            at w 2026 4 5
+            assertFact w "units" "2026-03" 60m |> ignore
+
+            Expect.isError
+                (ModelLineAccuracy.assess refusingDeps w.Scope monitor |> Async.RunSynchronously)
+                "a suspension whose row is refused is not recorded"
+
+            Expect.isEmpty (statusOf w 1) "the line is not suspended without its row"
+
+            let suspended = assess w monitor
+            Expect.isSome suspended.FlaggedSince "suspended once the row can be written"
+            Expect.hasLength (monitoringRows w) 1 "one row, for the suspension that was recorded"
+
+            Expect.isError
+                (ModelLineMonitoring.clear
+                    w.DataObjects
+                    refusing
+                    w.Scope.ScopeId
+                    lineName
+                    "analyst-1"
+                    "a stock-take error"
+                    (now w ())
+                 |> Async.RunSynchronously)
+                "a clearance whose row is refused is not recorded"
+
+            w.Clock.Value <- w.Clock.Value.AddHours 1.0
+            Expect.isNonEmpty (statusOf w 1) "the line is not cleared without its row"
+    ]
+
 let tests =
-    testList "Model line monitoring" [ suspensionTests; evolutionTests; declarationTests ]
+    testList "Model line monitoring" [ suspensionTests; evolutionTests; declarationTests; auditTests ]
