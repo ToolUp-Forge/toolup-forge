@@ -205,12 +205,15 @@ no extra wiring:
   run under the `_facts` source. The facts themselves go through one `AssertBatch`, whose single
   summarised receipt row the run record cites by digest. Nothing is audited per row.
 - **Atomicity:** validation is all-or-nothing and runs before the first write. The table's current
-  run (head, snapshot and summary) moves in one write after the batch succeeds. A storage failure
+  run (its head, which names its committed rows by period, and its summary) moves in one write after
+  the batch succeeds. A storage failure
   part-way through the batch leaves the head where it was and the run open, and re-committing is
   exact because facts are content-addressed. A deployment that wants one physical transaction
   composes a table store behind the same seam.
-- **Size:** correct at any size, and efficient at small. The cost is linear in the run plus the
-  previous run's snapshot.
+- **Size:** correct at any size. The committed rows are kept by period, so a run that declares a
+  period slice reads and writes only the committed rows inside it, plus a head that grows with the
+  periods the table holds; a whole-table run costs the table. A table committed by an earlier release
+  is carried into periods by its next commit, which re-stamps no fact.
 
 ## Portability (GP 12)
 
