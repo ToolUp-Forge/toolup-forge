@@ -3330,6 +3330,15 @@ module PlatformClientProxies =
         |> JsonDecode.apply (JsonDecode.field "Observed" JsonDecode.asFloat)
         |> JsonDecode.apply (JsonDecode.field "Passed" JsonDecode.asBool)
 
+    /// Generated JSON decoder for `ModelExecutionProviderRefusal` — members by name, cases by case name, read off the type's own shape.
+    let decodeModelExecutionProviderRefusal: JsonDecoder<ModelExecutionProviderRefusal> =
+        JsonDecode.succeed (fun reason detail -> ({
+            Reason = reason
+            Detail = detail
+        }: ModelExecutionProviderRefusal))
+        |> JsonDecode.apply (JsonDecode.field "Reason" JsonDecode.asString)
+        |> JsonDecode.apply (JsonDecode.field "Detail" JsonDecode.asString)
+
     /// Generated JSON decoder for `ModelExecutionRefusal` — members by name, cases by case name, read off the type's own shape.
     let decodeModelExecutionRefusal: JsonDecoder<ModelExecutionRefusal> =
         JsonDecode.union "ModelExecutionRefusal" (function
@@ -3371,6 +3380,7 @@ module PlatformClientProxies =
                          |> JsonDecode.apply (JsonDecode.index 1 (JsonDecode.option JsonDecode.asString))
                          |> JsonDecode.apply (JsonDecode.index 2 (JsonDecode.option JsonDecode.asString)))
                 )
+            | "ProviderRefused" -> Some(JsonDecode.payload (decodeModelExecutionProviderRefusal |> JsonDecode.map ModelExecutionRefusal.ProviderRefused))
             | _ -> None)
 
     /// Generated JSON decoder for `ModelExecutionReceipt` — members by name, cases by case name, read off the type's own shape.
@@ -3421,7 +3431,7 @@ module PlatformClientProxies =
 
     /// Generated JSON decoder for `ModelExecutionOutcome` — members by name, cases by case name, read off the type's own shape.
     let decodeModelExecutionOutcome: JsonDecoder<ModelExecutionOutcome> =
-        JsonDecode.succeed (fun compositeKeyHash specHash datasetVersion seed providerId providerVersion artifact diagnostics diagnosticUnits gateVerdicts status timing cost annotations registeredAt -> ({
+        JsonDecode.succeed (fun compositeKeyHash specHash datasetVersion seed providerId providerVersion artifact diagnostics diagnosticUnits gateVerdicts status timing cost annotations registeredAt refusal -> ({
             CompositeKeyHash = compositeKeyHash
             SpecHash = specHash
             DatasetVersion = datasetVersion
@@ -3437,6 +3447,7 @@ module PlatformClientProxies =
             Cost = cost
             Annotations = annotations
             RegisteredAt = registeredAt
+            Refusal = refusal
         }: ModelExecutionOutcome))
         |> JsonDecode.apply (JsonDecode.field "CompositeKeyHash" JsonDecode.asString)
         |> JsonDecode.apply (JsonDecode.field "SpecHash" JsonDecode.asString)
@@ -3453,6 +3464,7 @@ module PlatformClientProxies =
         |> JsonDecode.apply (JsonDecode.optionalField "Cost" decodeModelExecutionCost)
         |> JsonDecode.apply (JsonDecode.field "Annotations" (JsonDecode.asMap JsonDecode.Key.string JsonDecode.asString))
         |> JsonDecode.apply (JsonDecode.field "RegisteredAt" JsonDecode.asDateTimeOffset)
+        |> JsonDecode.apply (JsonDecode.optionalField "Refusal" decodeModelExecutionProviderRefusal)
 
     /// Generated JSON decoder for `ModelExecutionOutcomePage` — members by name, cases by case name, read off the type's own shape.
     let decodeModelExecutionOutcomePage: JsonDecoder<ModelExecutionOutcomePage> =
