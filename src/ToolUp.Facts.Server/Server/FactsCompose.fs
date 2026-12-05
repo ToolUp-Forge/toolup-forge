@@ -958,6 +958,7 @@ module FactsCompose =
             }
             |> contribute register
             |> ServerApp.withAuditEvents (AuditEventFamily.registration FactsAuditEvents.FactsAuditEvent.family)
+            |> ServerApp.withAuditEvents (AuditEventFamily.registration ModelLineMonitoringAudit.family)
 
     /// Registers `value` as the one `'T` of the composition; a second
     /// registration, from a second `withOptions` setting the same field, is

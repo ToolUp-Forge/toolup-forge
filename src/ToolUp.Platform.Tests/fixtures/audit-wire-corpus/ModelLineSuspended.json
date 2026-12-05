@@ -1,0 +1,15 @@
+{
+  "kind": "ModelLineSuspended",
+  "samples": [
+    {
+      "row": "{\"ScopeId\":\"\",\"Line\":\"\",\"Monitor\":\"\",\"AssessmentId\":\"\",\"ArtifactKey\":null,\"Promotion\":null,\"Error\":null,\"Band\":0,\"Paired\":0,\"SuspendedAt\":\"2020-01-01T00:00:00+00:00\"}",
+      "rowWithActor": "{\"ScopeId\":\"\",\"Line\":\"\",\"Monitor\":\"\",\"AssessmentId\":\"\",\"ArtifactKey\":null,\"Promotion\":null,\"Error\":null,\"Band\":0,\"Paired\":0,\"SuspendedAt\":\"2020-01-01T00:00:00+00:00\",\"_actor\":{\"TeamAudit\":[\"corpus-user\",\"corpus-team\"]}}",
+      "archive": "{\"ModelLineSuspended\":{\"ScopeId\":\"\",\"Line\":\"\",\"Monitor\":\"\",\"AssessmentId\":\"\",\"ArtifactKey\":null,\"Promotion\":null,\"Error\":null,\"Band\":0,\"Paired\":0,\"SuspendedAt\":\"2020-01-01T00:00:00+00:00\"}}"
+    },
+    {
+      "row": "{\"ScopeId\":\"s\",\"Line\":\"s\",\"Monitor\":\"s\",\"AssessmentId\":\"s\",\"ArtifactKey\":\"s\",\"Promotion\":7,\"Error\":7,\"Band\":7,\"Paired\":7,\"SuspendedAt\":\"2021-02-03T04:05:06+00:00\"}",
+      "rowWithActor": "{\"ScopeId\":\"s\",\"Line\":\"s\",\"Monitor\":\"s\",\"AssessmentId\":\"s\",\"ArtifactKey\":\"s\",\"Promotion\":7,\"Error\":7,\"Band\":7,\"Paired\":7,\"SuspendedAt\":\"2021-02-03T04:05:06+00:00\",\"_actor\":{\"TeamAudit\":[\"corpus-user\",\"corpus-team\"]}}",
+      "archive": "{\"ModelLineSuspended\":{\"ScopeId\":\"s\",\"Line\":\"s\",\"Monitor\":\"s\",\"AssessmentId\":\"s\",\"ArtifactKey\":\"s\",\"Promotion\":7,\"Error\":7,\"Band\":7,\"Paired\":7,\"SuspendedAt\":\"2021-02-03T04:05:06+00:00\"}}"
+    }
+  ]
+}

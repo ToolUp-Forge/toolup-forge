@@ -7,6 +7,7 @@ open System
 open System.Globalization
 open ToolUp.Platform
 open ToolUp.Platform.Infra
+open ToolUp.Platform.Audit.AuditLog
 
 // ─── A model line monitored, and suspended when it stops working ─────────
 //
@@ -38,6 +39,13 @@ open ToolUp.Platform.Infra
 // against the clock at every read, so a line goes stale without an
 // assessment; a refresh that moves the line ends the staleness the last
 // assessment measured.
+//
+// The two acts that change whether a line is suspended for its accuracy
+// reach the audit log as kinds of the facts companion: the monitor's
+// assessment that flags the line (`ModelLineSuspended`, attributed to the
+// monitor as a system emitter) and a person's clearance (`ModelLineCleared`,
+// attributed to the person). Each row is written before its record, so a
+// refused row leaves the line as it was.
 //
 // Six portability rules (GP 12): identity by value (line names, record ids
 // over their content); async at every boundary; the monitor and every record
@@ -180,6 +188,85 @@ module ModelLineSuspension =
             line
             (suspensions |> List.map describe |> String.concat "; ")
 
+/// The audit row of a monitor suspending a line: the assessment that first
+/// found its rolling accuracy outside the band.
+type ModelLineSuspendedPayload = {
+    ScopeId: string
+    Line: string
+    /// The monitor that suspended the line: the principal its assessments
+    /// run as.
+    Monitor: string
+    /// The assessment that read the breach (`ModelLineAssessment.RecordId`).
+    AssessmentId: string
+    /// The artifact the line named, and its promotion, when it named one.
+    ArtifactKey: string option
+    Promotion: int option
+    /// The breach read: the rolling mean absolute error, the band it is
+    /// outside, and how many landed pairs it was measured over.
+    Error: decimal option
+    Band: decimal
+    Paired: int
+    SuspendedAt: DateTimeOffset
+}
+
+/// The audit row of a person clearing a line's accuracy flag.
+type ModelLineClearedPayload = {
+    ScopeId: string
+    Line: string
+    ClearedBy: string
+    Reason: string
+    /// The clearance record (`ModelLineClearanceRecord.RecordId`).
+    ClearanceId: string
+    ClearedAt: DateTimeOffset
+}
+
+/// The model-line monitoring audit events: kinds of the open registry that
+/// the facts companion declares.
+type ModelLineMonitoringAuditEvent =
+    /// A monitor's assessment found the line's accuracy outside its band,
+    /// and the line is suspended from published use.
+    | ModelLineSuspended of ModelLineSuspendedPayload
+    /// A person cleared the line's accuracy flag.
+    | ModelLineCleared of ModelLineClearedPayload
+
+/// The model-line monitoring audit family: its kinds and its codec.
+[<RequireQualifiedAccess>]
+module ModelLineMonitoringAudit =
+
+    [<Literal>]
+    let SuspendedKind = "ModelLineSuspended"
+
+    [<Literal>]
+    let ClearedKind = "ModelLineCleared"
+
+    let private kind name : AuditEventKindInfo = {
+        Kind = name
+        Registrant = FactsAuditEvents.FactsAuditEvent.Registrant
+        Severity = Some AuditMedium
+    }
+
+    /// The family the facts companion registers beside its own.
+    let family: AuditEventFamily<ModelLineMonitoringAuditEvent> = {
+        Registrant = FactsAuditEvents.FactsAuditEvent.Registrant
+        Kinds = [ kind SuspendedKind; kind ClearedKind ]
+        Encode =
+            function
+            | ModelLineSuspended p -> SuspendedKind, AuditPayloadJson.write p
+            | ModelLineCleared p -> ClearedKind, AuditPayloadJson.write p
+        Decode =
+            fun kind payload ->
+                match kind with
+                | SuspendedKind -> ModelLineSuspended(AuditPayloadJson.read payload)
+                | ClearedKind -> ModelLineCleared(AuditPayloadJson.read payload)
+                | other -> failwithf "not a model-line monitoring audit kind: %s" other
+    }
+
+    /// The `AuditEvent` one of these events is recorded as.
+    let event (value: ModelLineMonitoringAuditEvent) : AuditEvent = AuditEventFamily.event family value
+
+    /// The event an `AuditEvent` carries, if it carries one of these.
+    let tryRead (audit: AuditEvent) : ModelLineMonitoringAuditEvent option = AuditEventFamily.tryRead family audit
+
 /// The line monitoring's records and the suspension they amount to.
 [<RequireQualifiedAccess>]
 module ModelLineMonitoring =
@@ -288,13 +375,57 @@ module ModelLineMonitoring =
         return flagBefore (List.tryLast past) cleared
     }
 
-    /// Store `assessment`.
+    /// Write `row` before the act it records, so an act whose row is refused
+    /// by the composed audit failure policy is not stored at all. A store
+    /// failure after the row is written leaves a row naming a record that
+    /// was not kept; the act's result says it failed, and the row's record
+    /// id finds nothing.
+    let private auditedSave
+        (audit: IAuditLog)
+        (scopeId: string)
+        (actor: AuditSubject)
+        (row: ModelLineMonitoringAuditEvent option)
+        (save: unit -> Async<Result<'T, string>>)
+        : Async<Result<'T, string>> =
+        async {
+            match row with
+            | None -> return! save ()
+            | Some row ->
+                match! AuditRow.emit audit (AuditScope.shard scopeId) actor (ModelLineMonitoringAudit.event row) with
+                | Error e -> return Error(sprintf "the audit row could not be written: %s" (AuditWriteError.describe e))
+                | Ok() -> return! save ()
+        }
+
+    /// Store `assessment`, written by `actor`. An assessment that flags the
+    /// line afresh — its accuracy outside the band, with no flag in force
+    /// before it — is the monitor suspending the line, and writes one
+    /// `ModelLineSuspended` audit row before it is stored.
     let record
         (dataObjects: IDataObjectStore)
+        (audit: IAuditLog)
         (actor: string)
         (assessment: ModelLineAssessment)
         : Async<Result<ModelLineAssessment, string>> =
-        async {
+        let suspension =
+            match assessment.FlaggedSince with
+            | Some since when since = assessment.AssessedAt ->
+                Some(
+                    ModelLineSuspended {
+                        ScopeId = assessment.ScopeId
+                        Line = assessment.Line
+                        Monitor = actor
+                        AssessmentId = assessment.RecordId
+                        ArtifactKey = assessment.ArtifactKey
+                        Promotion = assessment.Promotion
+                        Error = assessment.Error
+                        Band = assessment.Band
+                        Paired = List.length assessment.Pairs
+                        SuspendedAt = assessment.AssessedAt
+                    }
+                )
+            | _ -> None
+
+        auditedSave audit assessment.ScopeId (AuditSubject.system actor) suspension (fun () -> async {
             match!
                 (assessments dataObjects)
                     .Save(
@@ -307,12 +438,15 @@ module ModelLineMonitoring =
             with
             | Ok _ -> return Ok assessment
             | Error e -> return Error(sprintf "the assessment could not be stored: %A" e)
-        }
+        })
 
     /// A person's act clearing `line`'s accuracy flag at `now`, with the
-    /// reason. A clearance names a person and a reason, or it is refused.
+    /// reason. A clearance names a person and a reason, or it is refused;
+    /// one that is not refused writes one `ModelLineCleared` audit row,
+    /// attributed to the person, before it is stored.
     let clear
         (dataObjects: IDataObjectStore)
+        (audit: IAuditLog)
         (scopeId: string)
         (line: string)
         (person: string)
@@ -337,12 +471,31 @@ module ModelLineMonitoring =
                     ClearedAt = now
                 }
 
-                match!
-                    (clearances dataObjects)
-                        .Save(scopeId, cleared.RecordId, SidecarStore.encode cleared, person, Map [ LineKey, line ])
-                with
-                | Ok _ -> return Ok cleared
-                | Error e -> return Error(sprintf "the clearance could not be stored: %A" e)
+                let row =
+                    ModelLineCleared {
+                        ScopeId = scopeId
+                        Line = line
+                        ClearedBy = person
+                        Reason = reason
+                        ClearanceId = cleared.RecordId
+                        ClearedAt = now
+                    }
+
+                return!
+                    auditedSave audit scopeId (AuditSubject.UserAudit(UserId person)) (Some row) (fun () -> async {
+                        match!
+                            (clearances dataObjects)
+                                .Save(
+                                    scopeId,
+                                    cleared.RecordId,
+                                    SidecarStore.encode cleared,
+                                    person,
+                                    Map [ LineKey, line ]
+                                )
+                        with
+                        | Ok _ -> return Ok cleared
+                        | Error e -> return Error(sprintf "the clearance could not be stored: %A" e)
+                    })
         }
 
     /// Why `line` is suspended at `now`, read from its records, for a

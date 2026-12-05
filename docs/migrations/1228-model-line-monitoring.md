@@ -67,6 +67,8 @@ rendering ends with
 A stale line says `model last refreshed 2026-01-15`, the instant the data its current artifact was fitted on were
 read. The accuracy flag holds until `ModelLineMonitoring.clear` records a person and a reason, or, under
 `ByPersonOrRecovery`, until an assessment finds the accuracy back inside the band. Staleness is judged at every read.
+The assessment that first flags a line and every clearance also write an audit row: see
+[1489-monitoring-audit-rows.md](1489-monitoring-audit-rows.md).
 
 ## Supersession, rollback and the evolution
 
