@@ -7,7 +7,7 @@ open ToolUp.Platform
 
 open System
 
-// ─── Phase 449 — IModelFitProvider companion seam + registry ────────────
+// ─── IModelFitProvider companion seam + registry ────────────
 //
 // The one execution binding for a fit (plan D9): a provider owns the
 // modelling math, forge owns identity + gate comparison + audit. A
@@ -33,6 +33,29 @@ open System
 // 6. *Precision at the lower bound* — `Seed: int64` + provider-declared
 //    gates make reproducibility explicit; a provider whose fit is only
 //    reproducible-to-tolerance documents that in its README.
+
+/// The refusal a model provider raises when its request cannot succeed on
+/// any retry: the request, the vintage it names or the provider's own rules
+/// rule it out, and asking again changes none of them.
+///
+/// Raised from `IModelFitProvider.Fit`, `IModelScoreProvider.Predict` or an
+/// evaluation surface, it is reported as the `ProviderRefused` case of
+/// `ModelFitError`, `ScoreError` or `EvaluationError`, and the job running it
+/// fails once, terminally, with `Reason` in its failure text. Any other
+/// exception a provider raises is a provider failure, which the job layer
+/// retries: raise this only when a retry is certain to be refused again. A
+/// provider keeps its own typed cause as the inner exception.
+type ModelProviderRefusedException =
+    inherit exn
+
+    /// A refusal stated by its reason.
+    new(reason: string) = { inherit exn(reason) }
+
+    /// A refusal stated by its reason, carrying the provider's typed cause.
+    new(reason: string, cause: exn) = { inherit exn(reason, cause) }
+
+    /// Why the provider refused, exactly as it said it.
+    member this.Reason: string = this.Message
 
 /// A model-fit provider — the execution binding for one `Kind` of fit
 /// (plan D9). Implemented by a companion under `src/ModelProviders/`;
@@ -87,7 +110,7 @@ type ModelFitProviderRegistry(providers: IModelFitProvider list) =
 
         if not (List.isEmpty duplicates) then
             failwithf
-                "Multiple IModelFitProvider implementations registered for kind(s): %s. Phase 449 permits one provider per kind."
+                "Multiple IModelFitProvider implementations registered for kind(s): %s. One provider per kind is permitted."
                 (String.concat ", " duplicates)
 
     let byKind = providers |> List.map (fun p -> p.Kind, p) |> Map.ofList

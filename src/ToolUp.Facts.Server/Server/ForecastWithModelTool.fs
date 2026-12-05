@@ -31,7 +31,12 @@ open ToolUp.Platform.Compose
 //    approved and allowlisted, because the gate could not score it again;
 //  - every input is a Fact of the series' subject at the period ahead, read
 //    through the disclosure gate: an input the caller may not see is
-//    refused, naming the Fact and the policy, never its value.
+//    refused, naming the Fact and the policy, never its value;
+//  - the model is never extrapolated: every value the score reads must lie
+//    inside the support the artifact declares (`FitSupport`), and an input
+//    outside it is refused, naming the input, the bound it crossed and the
+//    line. An artifact in the earlier format declares no support, and its
+//    line is refused until it is refitted.
 //
 // The frame scored for each period ahead is `subject`, `period_from`,
 // `period_to` and one decimal column per declared input metric, scored with
@@ -127,6 +132,10 @@ type ModelForecastRefusal =
     | InputMissing of metric: string * period: string
     | CompetingInputs of metric: string * period: string * factIds: string list
     | InputNotANumber of factId: string
+    /// The artifact records no support: its line needs a refit.
+    | NoSupport of line: string * artifactKey: string
+    /// A value the score reads lies outside the artifact's declared support.
+    | OutsideSupport of line: string * breach: FitSupportBreach
     | NoFitSigma of artifactKey: string
     | ScoringFailed of line: string * reason: string
     | BudgetDenied of reason: string
@@ -177,6 +186,16 @@ module ModelForecastRefusal =
         | ModelForecastRefusal.CompetingInputs(metric, period, ids) ->
             sprintf "input '%s' has more than one fact for %s (%s)" metric period (String.concat ", " ids)
         | ModelForecastRefusal.InputNotANumber id -> sprintf "the input fact '%s' is not a single number" id
+        | ModelForecastRefusal.NoSupport(line, key) ->
+            sprintf
+                "model line '%s' names artifact '%s', which declares no support: it records nothing of the inputs it was trained on, so the line needs a refit before it forecasts"
+                line
+                key
+        | ModelForecastRefusal.OutsideSupport(line, breach) ->
+            sprintf
+                "model line '%s' is not forecast outside its training: %s; a model is never extrapolated past its support"
+                line
+                (FitSupport.describe breach)
         | ModelForecastRefusal.NoFitSigma key ->
             sprintf "model artifact '%s' states no fit sigma, so its forecast could not state its uncertainty" key
         | ModelForecastRefusal.ScoringFailed(line, reason) ->
@@ -196,6 +215,9 @@ type ModelForecastRecord = {
     /// The sequence of the line entry that made the artifact current.
     Promotion: int
     Artifact: FitCompositeKey
+    /// The support the artifact declares, every input of which the scored
+    /// values lay inside.
+    Support: FitInputSupport list
 }
 
 /// The gate's reading of a model-backed `fcst:` reference.
@@ -508,9 +530,10 @@ module ModelForecasts =
         |> collect
         |> Result.map (fun rows -> schema, rows)
 
-    /// The artifact `key` checked for forecasting: approved, not retired, and
-    /// fitted by the Compute fit provider.
-    let private artifactOf (deps: ModelForecastDeps) (scopeId: string) (key: string) = async {
+    /// The artifact `key` on `line` checked for forecasting: approved, not
+    /// retired, fitted by the Compute fit provider and declaring a support,
+    /// with that support.
+    let private artifactOf (deps: ModelForecastDeps) (scopeId: string) (line: string) (key: string) = async {
         match! deps.Registry.Get(scopeId, key) with
         | Error e -> return Error(ModelForecastRefusal.ArtifactUnavailable(key, ModelRegistryError.describe e))
         | Ok artifact when artifact.CompositeKey.ProviderId <> ComputeFitModelProvider.Kind ->
@@ -519,7 +542,12 @@ module ModelForecasts =
             return Error(ModelForecastRefusal.Retired key)
         | Ok artifact when artifact.Status <> ModelArtifactStatus.Approved ->
             return Error(ModelForecastRefusal.NotApproved(key, ModelArtifactStatus.name artifact.Status))
-        | Ok artifact -> return Ok artifact
+        | Ok artifact ->
+            match! ComputeFitModelProvider.support deps.Artifacts scopeId artifact.ArtifactRef with
+            | Error refusal ->
+                return Error(ModelForecastRefusal.ArtifactUnavailable(key, ComputeFitRefusal.describe refusal))
+            | Ok(FitSupport.Undeclared _) -> return Error(ModelForecastRefusal.NoSupport(line, key))
+            | Ok(FitSupport.Declared support) -> return Ok(artifact, support)
     }
 
     /// The forecast of `series` for the `horizon` periods after `after`, from
@@ -549,16 +577,22 @@ module ModelForecasts =
             | Ok(ModelLineResolution.NoCurrentArtifact(_, _, vacancy)) ->
                 return Error(ModelForecastRefusal.VacantLine(line, vacancy))
             | Ok(ModelLineResolution.Resolved(_, _, key, promotion)) ->
-                match! artifactOf deps scope.ScopeId key with
+                match! artifactOf deps scope.ScopeId line key with
                 | Error refusal -> return Error refusal
-                | Ok artifact ->
+                | Ok(artifact, support) ->
                     match artifact.Diagnostics.TryFind SigmaDiagnostic with
                     | None -> return Error(ModelForecastRefusal.NoFitSigma key)
                     | Some sigma ->
                         match! readInputs store disclosure scope principal surfaces entry series targets inputsAsOf with
                         | Error refusal -> return Error refusal
                         | Ok inputs ->
-                            match frame entry series targets inputs with
+                            match
+                                frame entry series targets inputs
+                                |> Result.bind (fun (schema, rows) ->
+                                    match FitSupport.breach support schema rows with
+                                    | Some breach -> Error(ModelForecastRefusal.OutsideSupport(line, breach))
+                                    | None -> Ok(schema, rows))
+                            with
                             | Error refusal -> return Error refusal
                             | Ok(schema, rows) ->
                                 let context = {
@@ -674,6 +708,7 @@ module ModelForecasts =
                                                         Line = line
                                                         Promotion = promotion.Sequence
                                                         Artifact = k
+                                                        Support = support
                                                     }
         }
 
@@ -897,7 +932,8 @@ module ModelForecasts =
 
     /// The certificate admission sealing `record`, cited at `location`: the
     /// line, the artifact's composite key and the as-of, with the inputs,
-    /// the horizon, the points, the fit sigma and the address.
+    /// the horizon, the points, the fit sigma, the declared support the
+    /// inputs lay inside, and the address.
     let admission (location: string) (record: ModelForecastRecord) : CertificateAdmission =
         let r = record.Record
         let declaration = r.Declaration
@@ -922,6 +958,7 @@ module ModelForecasts =
             r.Points
             |> List.map (fun p -> sprintf "%s=%s" p.Period (ForecastDeclaration.fixedText declaration p.Display))
             CertificateAdmission.FitSigmaAttribute, [ ForecastDeclaration.fixedText declaration r.Error ]
+            CertificateAdmission.SupportAttribute, record.Support |> List.map FitSupport.statement
             CertificateAdmission.AddressAttribute, [ r.Address ]
         ]
 
@@ -951,8 +988,11 @@ module ModelForecasts =
              | [] -> ""
              | inputs -> sprintf "; reads %s" (String.concat ", " inputs))
 
-    /// The tool's declaration, listing the allowed lines. Read-and-compute:
-    /// it reads facts and scores a model, and writes nothing.
+    /// The tool's declaration, listing the allowed lines. It reads facts,
+    /// scores a model, writes nothing, and spends the compute budget: each
+    /// scoring call is charged to it where a guard is composed. The spend is
+    /// declared always, because the definition is fixed before the
+    /// substrate is bound and a tool that may spend declares it.
     let definition (allow: ModelForecastLine list) : AIToolDefinition = {
         Name = ToolName
         Description =
@@ -977,7 +1017,7 @@ module ModelForecasts =
         Surface = Both
         IsLiveInterface = false
         ResultBudget = DefaultResultBudget
-        Effects = ToolEffectDeclaration.declare [ ReadFacts; ComputeFacts ]
+        Effects = ToolEffectDeclaration.declare [ ReadFacts; ComputeFacts; Spend ComputeBudget.Domain ]
     }
 
     let private arguments =

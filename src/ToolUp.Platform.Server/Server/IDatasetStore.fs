@@ -7,7 +7,7 @@ open ToolUp.Platform
 
 open System
 
-// ─── Phase 448 — IDatasetStore ──────────────────────────────────────────
+// ─── IDatasetStore ──────────────────────────────────────────────────────
 //
 // Server-side seam for **immutable, versioned, rectangular typed datasets**.
 // A dataset version ("vintage") is the addressable unit downstream work pins
@@ -49,6 +49,353 @@ open System
 // 6. *Precision at the lower bound* — timestamps are `DateTimeOffset`; a
 //    codec coarser than its inputs documents that in its companion README.
 //    `Int` cells are `int64`; a narrower backend documents any narrowing.
+//
+// **Two reads, one row-shaped and one column-shaped.** `ReadPage` answers
+// typed rows; `ReadColumns` answers a vintage's named columns as typed
+// arrays with a validity mask, for a consumer that touches a few columns of
+// a wide vintage (a cross-tab over four of a survey's thousand variables).
+// A codec that can decode single columns from bounded ranged reads
+// (`IColumnarDatasetCodec`) lets the store fetch only the bytes those
+// columns occupy; every other codec answers the same block by decoding the
+// whole version and projecting it, so every store is correct and only a
+// columnar codec is fast.
+
+/// Which columns a column read names: one column by its name, or every
+/// column carrying a role (in schema order).
+[<RequireQualifiedAccess>]
+type DatasetColumnSelector =
+    | Named of name: string
+    | WithRole of role: DatasetColumnRole
+
+/// A window of rows in stored insertion order: `Count` rows from `Offset`.
+/// A window that runs past the last row is clipped there.
+type DatasetRowRange = { Offset: int64; Count: int }
+
+/// A column read: the columns, in the order the answer carries them (a column
+/// two selectors both name is answered once, at its first position), and an
+/// optional row window (`None` reads every row).
+type DatasetColumnQuery = {
+    Columns: DatasetColumnSelector list
+    Rows: DatasetRowRange option
+}
+
+/// One column's values as a typed array. The slot of an absent row holds the
+/// type's default (`0`, `false`, `""`, `DateTimeOffset.MinValue`); read the
+/// column's `Present` mask before the value. `Decimal` holds canonical
+/// decimal text, as `DatasetValue.Decimal` does.
+[<RequireQualifiedAccess>]
+type DatasetColumnValues =
+    | Float of float[]
+    | Int of int64[]
+    | Bool of bool[]
+    | Text of string[]
+    | Timestamp of DateTimeOffset[]
+    | Categorical of string[]
+    | Decimal of digits: string[]
+
+/// One column of a column read: its declared column, its values, and its
+/// validity mask (`true` where the row is present), positionally aligned.
+type DatasetColumnData = {
+    Column: DatasetColumn
+    Values: DatasetColumnValues
+    Present: bool[]
+}
+
+/// The answer to a column read: one entry per requested column, each
+/// `RowCount` long, covering the rows from `Offset`. `ContentHash` is the
+/// version's content hash, so a consumer can key what it derives from the
+/// block; `None` for a read with no stored content (a virtual binding).
+type DatasetColumns = {
+    Columns: DatasetColumnData list
+    Offset: int64
+    RowCount: int
+    ContentHash: string option
+}
+
+/// Building and reading column blocks. The validation every `ReadColumns`
+/// implementer applies, and the projection a store without a columnar codec
+/// answers with, live here so every implementer refuses and answers alike.
+[<RequireQualifiedAccess>]
+module DatasetColumnRead =
+
+    /// The most cells (rows times columns) one column read answers. A wider
+    /// read is refused naming the cap; read it in row windows instead.
+    [<Literal>]
+    let MaxCells = 10_000_000L
+
+    /// The schema indices a query names, in answer order, each once.
+    /// `SchemaMismatch` naming the column and the available set for an
+    /// unknown name, or naming the role for a role no column carries;
+    /// `InvalidPage` for an empty selector list or a malformed row window.
+    let resolve (schema: DatasetSchema) (query: DatasetColumnQuery) : Result<int list, DatasetError> =
+        let available () =
+            schema.Columns |> List.map _.Name |> String.concat ", "
+
+        let selected (selector: DatasetColumnSelector) =
+            match selector with
+            | DatasetColumnSelector.Named name ->
+                match DatasetSchema.indexOf name schema with
+                | Some i -> Ok [ i ]
+                | None ->
+                    Error(
+                        DatasetError.SchemaMismatch $"column '{name}' is not in the schema; available: {available ()}"
+                    )
+            | DatasetColumnSelector.WithRole role ->
+                match
+                    schema.Columns
+                    |> List.indexed
+                    |> List.filter (fun (_, c) -> c.Role = role)
+                    |> List.map fst
+                with
+                | [] -> Error(DatasetError.SchemaMismatch $"no column carries the role {DatasetColumnRole.name role}")
+                | indices -> Ok indices
+
+        match query.Rows with
+        | Some r when r.Offset < 0L -> Error(DatasetError.InvalidPage "row offset must be non-negative")
+        | Some r when r.Count <= 0 -> Error(DatasetError.InvalidPage "row count must be positive")
+        | _ when List.isEmpty query.Columns -> Error(DatasetError.InvalidPage "a column read names at least one column")
+        | _ ->
+            let rec gather (acc: int list) (selectors: DatasetColumnSelector list) =
+                match selectors with
+                | [] -> Ok(acc |> List.rev |> List.distinct)
+                | s :: rest ->
+                    match selected s with
+                    | Error e -> Error e
+                    | Ok indices -> gather (List.rev indices @ acc) rest
+
+            gather [] query.Columns
+
+    /// The row window a query reads over a version of `rowCount` rows: the
+    /// first row and the most rows to read. `InvalidPage` naming the cap when
+    /// the window times `columnCount` exceeds `MaxCells`.
+    let window (rowCount: int64) (columnCount: int) (query: DatasetColumnQuery) : Result<int64 * int, DatasetError> =
+        let offset, requested =
+            match query.Rows with
+            | Some r -> r.Offset, int64 r.Count
+            | None -> 0L, Int64.MaxValue
+
+        let rows = max 0L (min requested (rowCount - offset))
+        let cells = rows * int64 columnCount
+
+        if cells > MaxCells then
+            Error(
+                DatasetError.InvalidPage
+                    $"the read asks for {cells} cells ({rows} rows by {columnCount} columns); the cap is {MaxCells}"
+            )
+        else
+            Ok(offset, int (min requested (int64 Int32.MaxValue)))
+
+    /// One column's block from its decoded cells. A cell is assumed to fit the
+    /// column (the store validated it at `Create`, the codec at decode); one
+    /// that does not reads as absent.
+    let ofCells (column: DatasetColumn) (cells: DatasetValue[]) : DatasetColumnData =
+        let typed (pick: DatasetValue -> 'T option) (absent: 'T) =
+            cells |> Array.map (pick >> Option.defaultValue absent)
+
+        let present =
+            cells
+            |> Array.map (fun c ->
+                match c with
+                | DatasetValue.Null -> false
+                | c -> DatasetValue.dtypeOf c = Some column.DType)
+
+        let values =
+            match column.DType with
+            | DatasetDType.Float ->
+                DatasetColumnValues.Float(
+                    typed
+                        (function
+                        | DatasetValue.Float v -> Some v
+                        | _ -> None)
+                        0.0
+                )
+            | DatasetDType.Int ->
+                DatasetColumnValues.Int(
+                    typed
+                        (function
+                        | DatasetValue.Int v -> Some v
+                        | _ -> None)
+                        0L
+                )
+            | DatasetDType.Bool ->
+                DatasetColumnValues.Bool(
+                    typed
+                        (function
+                        | DatasetValue.Bool v -> Some v
+                        | _ -> None)
+                        false
+                )
+            | DatasetDType.Text ->
+                DatasetColumnValues.Text(
+                    typed
+                        (function
+                        | DatasetValue.Text v -> Some v
+                        | _ -> None)
+                        ""
+                )
+            | DatasetDType.Timestamp ->
+                DatasetColumnValues.Timestamp(
+                    typed
+                        (function
+                        | DatasetValue.Timestamp v -> Some v
+                        | _ -> None)
+                        DateTimeOffset.MinValue
+                )
+            | DatasetDType.Categorical ->
+                DatasetColumnValues.Categorical(
+                    typed
+                        (function
+                        | DatasetValue.Categorical v -> Some v
+                        | _ -> None)
+                        ""
+                )
+            | DatasetDType.Decimal ->
+                DatasetColumnValues.Decimal(
+                    typed
+                        (function
+                        | DatasetValue.Decimal v -> Some v
+                        | _ -> None)
+                        ""
+                )
+
+        {
+            Column = column
+            Values = values
+            Present = present
+        }
+
+    /// Row `i` of a column block as the cell `ReadPage` answers for it.
+    let cell (data: DatasetColumnData) (i: int) : DatasetValue =
+        if not data.Present[i] then
+            DatasetValue.Null
+        else
+            match data.Values with
+            | DatasetColumnValues.Float a -> DatasetValue.Float a[i]
+            | DatasetColumnValues.Int a -> DatasetValue.Int a[i]
+            | DatasetColumnValues.Bool a -> DatasetValue.Bool a[i]
+            | DatasetColumnValues.Text a -> DatasetValue.Text a[i]
+            | DatasetColumnValues.Timestamp a -> DatasetValue.Timestamp a[i]
+            | DatasetColumnValues.Categorical a -> DatasetValue.Categorical a[i]
+            | DatasetColumnValues.Decimal a -> DatasetValue.Decimal a[i]
+
+    /// The whole-decode answer: project the columns at `indices` out of a
+    /// version's decoded rows, over the window `offset` / `count`.
+    let project
+        (schema: DatasetSchema)
+        (indices: int list)
+        (offset: int64)
+        (count: int)
+        (contentHash: string option)
+        (rows: DatasetRow list)
+        : DatasetColumns =
+        let window =
+            let all = Array.ofList rows
+            let start = int (min offset (int64 all.Length))
+            Array.sub all start (min count (all.Length - start))
+
+        {
+            Columns =
+                indices
+                |> List.map (fun i ->
+                    ofCells (List.item i schema.Columns) (window |> Array.map (fun r -> List.item i r.Cells)))
+            Offset = offset
+            RowCount = window.Length
+            ContentHash = contentHash
+        }
+
+/// Row filtering and paging shared by the stored and the virtual read paths,
+/// so a filtered page reads the same over either.
+module internal DatasetRows =
+
+    /// Whether a comparison `sign` satisfies a filter op. `Null`-literal
+    /// equality is handled before this is reached.
+    let private opHolds (op: DatasetFilterOp) (sign: int) : bool =
+        match op with
+        | DatasetFilterOp.Eq -> sign = 0
+        | DatasetFilterOp.Ne -> sign <> 0
+        | DatasetFilterOp.Lt -> sign < 0
+        | DatasetFilterOp.Lte -> sign <= 0
+        | DatasetFilterOp.Gt -> sign > 0
+        | DatasetFilterOp.Gte -> sign >= 0
+
+    /// Validate the filters against the schema, then apply them (AND-combined)
+    /// preserving row order. `Error` on a filter whose column is absent or
+    /// whose literal dtype does not match its column.
+    let applyFilters
+        (schema: DatasetSchema)
+        (filters: DatasetFilter list)
+        (rows: DatasetRow list)
+        : Result<DatasetRow list, string> =
+        let resolved =
+            filters
+            |> List.map (fun f ->
+                match DatasetSchema.indexOf f.Column schema with
+                | None -> Error $"filter column '{f.Column}' is not in the schema"
+                | Some idx ->
+                    let col = List.item idx schema.Columns
+
+                    match f.Value with
+                    | DatasetValue.Null -> Ok(idx, f.Op, f.Value)
+                    | _ when DatasetValue.dtypeOf f.Value = Some col.DType -> Ok(idx, f.Op, f.Value)
+                    | _ -> Error $"filter literal for column '{f.Column}' does not match its dtype")
+
+        match
+            resolved
+            |> List.tryPick (fun r ->
+                match r with
+                | Error e -> Some e
+                | Ok _ -> None)
+        with
+        | Some reason -> Error reason
+        | None ->
+            let preds =
+                resolved
+                |> List.choose (fun r ->
+                    match r with
+                    | Ok v -> Some v
+                    | Error _ -> None)
+
+            let rowPasses (row: DatasetRow) =
+                preds
+                |> List.forall (fun (idx, op, literal) ->
+                    let cell = List.item idx row.Cells
+
+                    match op, literal with
+                    | DatasetFilterOp.Eq, DatasetValue.Null -> cell = DatasetValue.Null
+                    | DatasetFilterOp.Ne, DatasetValue.Null -> cell <> DatasetValue.Null
+                    | _ ->
+                        match DatasetValue.compare cell literal with
+                        | Some sign -> opHolds op sign
+                        | None -> false)
+
+            Ok(rows |> List.filter rowPasses)
+
+    /// Filter, then page, a version's whole row set: the in-memory page every
+    /// whole-decode read answers. `SchemaMismatch` on a filter that does not
+    /// fit the schema.
+    let page
+        (schema: DatasetSchema)
+        (maxLimit: int)
+        (query: DatasetPageQuery)
+        (rows: DatasetRow list)
+        : Result<DatasetPage, DatasetError> =
+        match applyFilters schema query.Filters rows with
+        | Error reason -> Error(DatasetError.SchemaMismatch reason)
+        | Ok filtered ->
+            let count = List.length filtered
+
+            let skipN =
+                if query.Offset >= int64 count then
+                    count
+                else
+                    int query.Offset
+
+            Ok {
+                Schema = schema
+                Rows = filtered |> List.skip skipN |> List.truncate (min query.Limit maxLimit)
+                Offset = query.Offset
+                TotalRows = int64 count
+            }
 
 /// Pluggable dataset wire-format codec (GP 1 — keeps the vendor Parquet
 /// dependency in a companion). Encodes a schema + rows to opaque content
@@ -71,14 +418,12 @@ type IDatasetCodec =
     /// — for content it recognises as its own format but cannot parse.
     abstract Decode: content: byte[] -> Result<DatasetSchema * DatasetRow list, string>
 
-/// Optional streaming capability a codec MAY additionally implement (the
-/// Phase 448.D verdict-#3 follow-on, unblocked by Phase 455 ranged reads):
-/// decode rows **incrementally** from bounded ranged reads, so a paged read
-/// over a multi-GB vintage never materialises the whole content blob.
-/// Detected by type test at the read site — the BCL `JsonFrameDatasetCodec`
-/// does not implement it (a JSON frame is not range-decodable), so the
-/// default composition takes the whole-blob path unchanged; a Parquet
-/// companion codec implements it over row groups.
+/// Optional streaming capability a codec MAY additionally implement: decode
+/// rows **incrementally** from bounded ranged reads, so a paged read over a
+/// multi-GB vintage never materialises the whole content blob. Detected by
+/// type test at the read site — the BCL `JsonFrameDatasetCodec` does not
+/// implement it (a JSON frame is not range-decodable), so the default
+/// composition takes the whole-blob path unchanged.
 type IStreamingDatasetCodec =
     inherit IDatasetCodec
 
@@ -101,6 +446,30 @@ type IStreamingDatasetCodec =
     abstract DecodeChunk:
         readRange: (int64 -> int -> Async<Result<byte[], string>>) * size: int64 * cursor: string option ->
             Async<Result<DatasetSchema * DatasetRow list * string option, string>>
+
+/// Optional columnar capability a codec MAY additionally implement: decode
+/// only the named columns of a row window from bounded ranged reads, so a
+/// column read fetches the bytes those columns occupy and never the whole
+/// content blob. Detected by type test at the read site; a codec without it
+/// answers a column read by decoding whole and projecting. The Parquet
+/// companion codec implements it over its column chunks.
+type IColumnarDatasetCodec =
+    inherit IDatasetCodec
+
+    /// Decode the columns named `columns`, in that order, over the rows
+    /// `offset` to `offset + count` (clipped at the last row). `readRange` and
+    /// `size` are as for `IStreamingDatasetCodec.DecodeChunk`. `Error reason`
+    /// on malformed content, a column the content does not hold, or a failed
+    /// or refused range read; the store treats any error as "columnar read
+    /// unavailable" and falls back to the whole decode, which is always
+    /// correct.
+    abstract DecodeColumns:
+        readRange: (int64 -> int -> Async<Result<byte[], string>>) *
+        size: int64 *
+        columns: string list *
+        offset: int64 *
+        count: int ->
+            Async<Result<DatasetColumnData list, string>>
 
 /// A value-typed reference to a dataset version's content blob, for handing a
 /// vintage to an external compute worker (the plan's `GetParquetRef`, made
@@ -182,6 +551,19 @@ type IDatasetStore =
     abstract ReadPage:
         scopeId: string * datasetId: string * version: int * query: DatasetPageQuery ->
             Async<Result<DatasetPage, DatasetError>>
+
+    /// Read the named columns of one version as typed arrays with a validity
+    /// mask, without materialising the row set where the composed codec can
+    /// decode single columns. Each column equals the same column of
+    /// `ReadPage` over the same rows. An unknown column or a role no column
+    /// carries is `SchemaMismatch` naming it; a read wider than
+    /// `DatasetColumnRead.MaxCells` is `InvalidPage` naming the cap; a format
+    /// the composed codec cannot read is `UnreadableFormat`. An implementer
+    /// with no faster route answers with `DatasetColumnRead.resolve`,
+    /// `window` and `project` over its own decoded rows.
+    abstract ReadColumns:
+        scopeId: string * datasetId: string * version: int * query: DatasetColumnQuery ->
+            Async<Result<DatasetColumns, DatasetError>>
 
     /// A content reference for compute handoff — the blob coordinates +
     /// format tag for a worker to fetch the raw bytes (via `IDataObjectStore`

@@ -914,6 +914,173 @@ let probeTests =
         }
     ]
 
+// ─── External compute hand-off ───────────────────────────────────────
+
+/// Compose the companion with `dispatcher`, started, over a fresh store. The
+/// internal job runs the pass every `cadence`.
+let private composeHandingOff (dispatcher: IExternalComputeDispatcher) (cadence: TimeSpan) =
+    let quartzConfig = {
+        QuartzConfig.defaults with
+            SchedulerName = "toolup-test-" + uniqueSuffix ()
+            StartScheduler = true
+    }
+
+    let companion =
+        QuartzJobScheduler.createWithExternalCompute
+            dispatcher
+            {
+                JobScheduler.ReconciliationPolicy.defaults with
+                    Cadence = cadence
+            }
+            InProcessDistributedLock.shared
+            ignore
+            (tempJobStore ())
+            silentChannel
+            ServerConfig.defaults
+            quartzConfig
+            Logger.silent
+        |> Async.RunSynchronously
+
+    composed.Add companion
+
+    (companion :> Microsoft.Extensions.Hosting.IHostedService).StartAsync CancellationToken.None
+    |> Async.AwaitTask
+    |> Async.RunSynchronously
+
+    companion
+
+let private stopCompanion (companion: QuartzJobScheduler) =
+    (companion :> Microsoft.Extensions.Hosting.IHostedService).StopAsync CancellationToken.None
+    |> Async.AwaitTask
+    |> Async.RunSynchronously
+
+let handOffTests =
+    testList "QuartzJobScheduler — external compute hand-off" [
+        // The pack's arms, with a cadence no case outlives: each pass is the
+        // one the case runs.
+        IJobSchedulerContract.handOffTests "QuartzJobScheduler" (fun dispatcher ->
+            let companion = composeHandingOff dispatcher (TimeSpan.FromHours 1.0)
+
+            {
+                Scheduler = companion :> IJobScheduler
+                ScopeId = "team-handoff-" + uniqueSuffix ()
+                Reconcile = fun perScopeCap -> companion.ReconcileAwaitingExternal perScopeCap
+                Close = fun () -> stopCompanion companion
+            })
+
+        testCaseAsync "with no external compute dispatcher composed, no internal job is registered"
+        <| async {
+            let companion = compose false
+
+            let! exists =
+                companion.QuartzScheduler.Exists(reconciliationJobKey).AsTask()
+                |> Async.AwaitTask
+
+            Expect.isFalse exists "a composition with no dispatcher pays for no reconciliation job (GP 13)"
+        }
+
+        testCaseAsync "the internal job sits in the reserved group, repeats at the cadence, and is not a listed job"
+        <| async {
+            let cadence = TimeSpan.FromMinutes 7.0
+
+            let companion =
+                composeHandingOff (IJobSchedulerContract.ScriptedExternalDispatcher()) cadence
+
+            try
+                let quartz = companion.QuartzScheduler
+                let! exists = quartz.Exists(reconciliationJobKey).AsTask() |> Async.AwaitTask
+                Expect.isTrue exists "the reconciliation job is registered"
+                Expect.equal reconciliationJobKey.Group ReservedGroup "in the reserved group"
+
+                let! triggers = quartz.GetTriggersOfJob(reconciliationJobKey).AsTask() |> Async.AwaitTask
+
+                match List.ofSeq triggers with
+                | [ (:? ISimpleTrigger as trigger) ] ->
+                    Expect.equal trigger.RepeatInterval cadence "it repeats at the policy's cadence"
+                | other -> failtestf "expected one simple trigger, got %A" other
+
+                let! listed = (companion :> IJobScheduler).ListJobs ReservedGroup
+                Expect.isEmpty listed "the internal job is no job a deployment can list"
+            finally
+                stopCompanion companion
+        }
+
+        testCaseAsync "the internal job drives a handed-off run to Succeeded with nobody calling a pass"
+        <| async {
+            let dispatcher = IJobSchedulerContract.ScriptedExternalDispatcher()
+            let companion = composeHandingOff dispatcher (TimeSpan.FromMilliseconds 200.0)
+            let scheduler = companion :> IJobScheduler
+            let scope = "team-timer-" + uniqueSuffix ()
+
+            try
+                scheduler.RegisterHandler(
+                    "handing-off",
+                    { new IJobHandler with
+                        member _.Execute ctx = async {
+                            match!
+                                (dispatcher :> IExternalComputeDispatcher)
+                                    .Submit(ctx.ScopeId, ExternalWorkSpec.create "timer-work" ctx.Payload)
+                            with
+                            | Ok handle -> return HandedOff handle
+                            | Error e -> return PermanentFailure e.Message
+                        }
+                    }
+                )
+
+                let registration: JobRegistration = {
+                    ScopeId = scope
+                    Handler = "handing-off"
+                    Payload = "{}"
+                    Trigger = Manual
+                    Idempotency = None
+                    RetryPolicy = JobRetryPolicy.defaults
+                    ShardKey = None
+                    Precision = Minute
+                    CreatedBy = "alice"
+                    Tags = Map.empty
+                }
+
+                let! scheduled = scheduler.Schedule registration
+
+                let jobId =
+                    match scheduled with
+                    | Ok outcome -> ScheduleOutcome.jobId outcome
+                    | Error e -> failtestf "Schedule: %A" e
+
+                match! scheduler.TriggerOnce(scope, jobId, UserId "alice") with
+                | Ok() -> ()
+                | Error e -> failtestf "TriggerOnce: %A" e
+
+                let runsNow () =
+                    scheduler.GetRecentRuns(scope, jobId, 10) |> Async.RunSynchronously
+
+                let waitFor (predicate: unit -> bool) =
+                    let deadline = DateTime.UtcNow + fireDeadline
+                    let mutable ok = predicate ()
+
+                    while not ok && DateTime.UtcNow < deadline do
+                        Thread.Sleep 25
+                        ok <- predicate ()
+
+                    ok
+
+                Expect.isTrue
+                    (waitFor (fun () -> runsNow () |> List.exists (fun run -> run.Status = AwaitingExternal)))
+                    "the run was handed off"
+
+                let awaiting = runsNow () |> List.find (fun run -> run.Status = AwaitingExternal)
+                dispatcher.Resolve(awaiting.ExternalHandle.Value.HandleId, ExternalOutcome.Succeeded "result-ref")
+
+                Expect.isTrue
+                    (waitFor (fun () ->
+                        runsNow ()
+                        |> List.exists (fun run -> run.RunId = awaiting.RunId && run.Status = Succeeded)))
+                    "the internal job's pass resolved the run"
+            finally
+                stopCompanion companion
+        }
+    ]
+
 /// The pack-level teardown. It is a test case rather than a silent
 /// `finally` so that the shutdown is ASSERTED: a companion that refused
 /// to stop is a leak this file is responsible for, and a leak nothing
@@ -964,5 +1131,6 @@ let tests =
         zonedTests
         dispatchTests
         probeTests
+        handOffTests
         teardownTests
     ]

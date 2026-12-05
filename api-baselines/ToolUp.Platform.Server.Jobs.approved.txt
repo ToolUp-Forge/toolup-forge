@@ -764,10 +764,13 @@ ToolUp.Platform.Jobs.JobScheduler (class)
 ToolUp.Platform.Jobs.JobScheduler.JobsSourceModule : System.String (literal)
 ToolUp.Platform.Jobs.JobScheduler.create(ToolUp.Platform.Jobs.JobScheduler+SchedulerDeps, ToolUp.Platform.Jobs.JobScheduler+SchedulerOptions) : ToolUp.Platform.Jobs.JobScheduler+InProcessJobScheduler
 ToolUp.Platform.Jobs.JobScheduler.progressSinkFor(ToolUp.Platform.Jobs.JobScheduler+SchedulerDeps) : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Jobs.IJobProgressSink]
+ToolUp.Platform.Jobs.JobScheduler+ExternalReconciliation (class)
+ToolUp.Platform.Jobs.JobScheduler+ExternalReconciliation.pass(ToolUp.Platform.Jobs.JobScheduler+ReconciliationDeps, ToolUp.Platform.Infra.IExternalComputeDispatcher, System.Int32, System.DateTime) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.Unit]
 ToolUp.Platform.Jobs.JobScheduler+InProcessJobScheduler (class)
 ToolUp.Platform.Jobs.JobScheduler+InProcessJobScheduler.ExecuteAsync(System.Threading.CancellationToken) : System.Threading.Tasks.Task
 ToolUp.Platform.Jobs.JobScheduler+InProcessJobScheduler.ProgressSink : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Jobs.IJobProgressSink] { get }
 ToolUp.Platform.Jobs.JobScheduler+InProcessJobScheduler.ReconcileAwaitingExternal() : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.Unit]
+ToolUp.Platform.Jobs.JobScheduler+InProcessJobScheduler.ReconcileAwaitingExternal(System.Int32) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.Unit]
 ToolUp.Platform.Jobs.JobScheduler+InProcessJobScheduler.RunCatchUpScan(System.Boolean) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.Unit]
 ToolUp.Platform.Jobs.JobScheduler+InProcessJobScheduler.RunTick(System.DateTime) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.Unit]
 ToolUp.Platform.Jobs.JobScheduler+InProcessJobScheduler.StopAsync(System.Threading.CancellationToken) : System.Threading.Tasks.Task
@@ -801,6 +804,22 @@ ToolUp.Platform.Jobs.JobScheduler+JobTriggerCatchUpPayload.ScanStartedAt : Syste
 ToolUp.Platform.Jobs.JobScheduler+JobTriggerCatchUpPayload.ScopesScanned : System.Int32 { get }
 ToolUp.Platform.Jobs.JobScheduler+JobTriggerCatchUpPayload.Startup : System.Boolean { get }
 ToolUp.Platform.Jobs.JobScheduler+JobTriggerCatchUpPayload.TriggersDispatched : System.Int32 { get }
+ToolUp.Platform.Jobs.JobScheduler+ReconciliationDeps (class)
+ToolUp.Platform.Jobs.JobScheduler+ReconciliationDeps..ctor(ToolUp.Platform.Jobs.IJobStore, ToolUp.Platform.Jobs.IDistributedLock, ToolUp.Platform.Jobs.JobLifecycle+LeasePolicy, ToolUp.Platform.Jobs.JobLifecycle+LifecycleEffects, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Infra.IExternalHandleStore], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Jobs.IJobProgressSink], ToolUp.Platform.ILogger, Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Platform.JobDefinition, Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Platform.JobRun, Microsoft.FSharp.Core.FSharpFunc`2[System.Int32, Microsoft.FSharp.Core.FSharpFunc`2[System.DateTime, Microsoft.FSharp.Core.Unit]]]])
+ToolUp.Platform.Jobs.JobScheduler+ReconciliationDeps.Effects : ToolUp.Platform.Jobs.JobLifecycle+LifecycleEffects { get }
+ToolUp.Platform.Jobs.JobScheduler+ReconciliationDeps.HandleStore : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Infra.IExternalHandleStore] { get }
+ToolUp.Platform.Jobs.JobScheduler+ReconciliationDeps.Leases : ToolUp.Platform.Jobs.JobLifecycle+LeasePolicy { get }
+ToolUp.Platform.Jobs.JobScheduler+ReconciliationDeps.Lock : ToolUp.Platform.Jobs.IDistributedLock { get }
+ToolUp.Platform.Jobs.JobScheduler+ReconciliationDeps.Logger : ToolUp.Platform.ILogger { get }
+ToolUp.Platform.Jobs.JobScheduler+ReconciliationDeps.ProgressSink : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Jobs.IJobProgressSink] { get }
+ToolUp.Platform.Jobs.JobScheduler+ReconciliationDeps.Retry : Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Platform.JobDefinition, Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Platform.JobRun, Microsoft.FSharp.Core.FSharpFunc`2[System.Int32, Microsoft.FSharp.Core.FSharpFunc`2[System.DateTime, Microsoft.FSharp.Core.Unit]]]] { get }
+ToolUp.Platform.Jobs.JobScheduler+ReconciliationDeps.Store : ToolUp.Platform.Jobs.IJobStore { get }
+ToolUp.Platform.Jobs.JobScheduler+ReconciliationPolicy (class)
+ToolUp.Platform.Jobs.JobScheduler+ReconciliationPolicy..ctor(System.Int32, System.TimeSpan)
+ToolUp.Platform.Jobs.JobScheduler+ReconciliationPolicy.Cadence : System.TimeSpan { get }
+ToolUp.Platform.Jobs.JobScheduler+ReconciliationPolicy.PerScopeCap : System.Int32 { get }
+ToolUp.Platform.Jobs.JobScheduler+ReconciliationPolicyModule (class)
+ToolUp.Platform.Jobs.JobScheduler+ReconciliationPolicyModule.defaults : ToolUp.Platform.Jobs.JobScheduler+ReconciliationPolicy { get }
 ToolUp.Platform.Jobs.JobScheduler+SchedulerDeps (class)
 ToolUp.Platform.Jobs.JobScheduler+SchedulerDeps..ctor(ToolUp.Platform.Jobs.IJobStore, ToolUp.Platform.IEventStore, ToolUp.Platform.INotificationChannel, ToolUp.Platform.ServerConfig, ToolUp.Platform.ILogger, ToolUp.Platform.Infra.Tracing.IActivitySink)
 ToolUp.Platform.Jobs.JobScheduler+SchedulerDeps.ActivitySink : ToolUp.Platform.Infra.Tracing.IActivitySink { get }

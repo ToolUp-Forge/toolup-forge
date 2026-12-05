@@ -16,8 +16,8 @@ open ToolUp.Platform.Infra
 
 // ─── ParquetDatasetCodec ────────────────────────────────────
 //
-// The Parquet companion implementation of the `IDatasetCodec` seam (Phase
-// 448): encodes a typed dataset vintage as **native Parquet**, so a
+// The Parquet companion implementation of the `IDatasetCodec` seam: encodes
+// a typed dataset vintage as **native Parquet**, so a
 // deployment composing it via `BlobDatasetStore.createWithCodec` hands
 // external compute workers a blob any Python / R Parquet reader parses with
 // no ToolUp code (plan D7). The BCL `JsonFrameDatasetCodec` stays the
@@ -540,9 +540,154 @@ module private ParquetMapping =
                 | Some reason -> Error reason
                 | None -> Ok()
 
+    /// The declared dataset schema a ToolUp-tagged Parquet file carries in
+    /// its custom metadata, verified against the file's physical schema. Its
+    /// absence means the bytes are not a ToolUp-tagged Parquet frame.
+    let declaredSchema (reader: ParquetReader) : Result<DatasetSchema, string> =
+        match reader.CustomMetadata.TryGetValue SchemaMetadataKey with
+        | false, _ -> Error "parquet content carries no declared dataset schema metadata"
+        | true, json ->
+            let declared = JsonSerializer.Deserialize<DatasetSchema>(json, jsonOptions)
+
+            verifyPhysicalSchema declared reader.Schema.DataFields
+            |> Result.map (fun () -> declared)
+
+    /// Decode the columns named `names`, in that order, over the rows
+    /// `offset` to `offset + count` (clipped at the last row). Only the row
+    /// groups the window overlaps are opened, and in them only the named
+    /// columns' chunks are read.
+    let decodeColumns
+        (stream: Stream)
+        (names: string list)
+        (offset: int64)
+        (count: int)
+        : Threading.Tasks.Task<Result<DatasetColumnData list, string>> =
+        task {
+            use! reader = ParquetReader.CreateAsync(stream, ParquetDecimal.readerOptions ())
+
+            match declaredSchema reader with
+            | Error reason -> return Error reason
+            | Ok declared ->
+                let found =
+                    names
+                    |> List.map (fun n ->
+                        DatasetSchema.indexOf n declared
+                        |> Option.map (fun i -> i, List.item i declared.Columns))
+
+                match List.tryFindIndex Option.isNone found with
+                | Some missing -> return Error $"parquet content holds no column '{List.item missing names}'"
+                | None ->
+                    let wanted = List.choose id found
+                    let cells = wanted |> List.map (fun _ -> ResizeArray<DatasetValue>())
+                    let windowEnd = offset + int64 count
+                    let mutable groupStart = 0L
+                    let mutable failure = None
+
+                    for groupIndex in 0 .. reader.RowGroupCount - 1 do
+                        if Option.isNone failure then
+                            use rowGroup = reader.OpenRowGroupReader groupIndex
+                            let groupRows = rowGroup.RowCount
+                            let groupEnd = groupStart + groupRows
+
+                            if groupEnd > offset && groupStart < windowEnd then
+                                let first = int (max 0L (offset - groupStart))
+                                let last = int (min groupRows (windowEnd - groupStart))
+
+                                for (index, col), acc in List.zip wanted cells do
+                                    if Option.isNone failure then
+                                        let! decoded =
+                                            readColumn rowGroup reader.Schema.DataFields[index] col (int groupRows)
+
+                                        match decoded with
+                                        | Error reason -> failure <- Some reason
+                                        | Ok values -> acc.AddRange(Array.sub values first (last - first))
+
+                            groupStart <- groupEnd
+
+                    match failure with
+                    | Some reason -> return Error reason
+                    | None ->
+                        return
+                            Ok(
+                                List.map2
+                                    (fun (_, col) (acc: ResizeArray<DatasetValue>) ->
+                                        DatasetColumnRead.ofCells col (acc.ToArray()))
+                                    wanted
+                                    cells
+                            )
+        }
+
+/// A read-only, seekable stream over bounded range reads of a content blob,
+/// so the Parquet reader fetches the footer and the column chunks it reads
+/// and nothing else. Reads are served from one small read-ahead block, which
+/// keeps the reader's small reads to a handful of range requests while a
+/// narrow column chunk does not drag its neighbours' bytes in with it. A
+/// failed range read raises `IOException`, which the codec returns as an
+/// `Error`.
+type internal RangedReadStream(readRange: int64 -> int -> Async<Result<byte[], string>>, size: int64) =
+    inherit Stream()
+
+    [<Literal>]
+    static let BlockSize = 8192
+
+    let mutable position = 0L
+    let mutable blockStart = 0L
+    let mutable block: byte[] = [||]
+
+    override _.CanRead = true
+    override _.CanSeek = true
+    override _.CanWrite = false
+    override _.Length = size
+
+    override _.Position
+        with get () = position
+        and set value = position <- value
+
+    override _.Flush() = ()
+
+    override _.Seek(offset: int64, origin: SeekOrigin) =
+        position <-
+            match origin with
+            | SeekOrigin.Begin -> offset
+            | SeekOrigin.Current -> position + offset
+            | _ -> size + offset
+
+        position
+
+    override _.SetLength _ =
+        raise (NotSupportedException "the stream is read-only")
+
+    override _.Write(_: byte[], _: int, _: int) =
+        raise (NotSupportedException "the stream is read-only")
+
+    override _.Read(buffer: byte[], offset: int, count: int) =
+        let mutable copied = 0
+        let mutable atEnd = false
+
+        while copied < count && not atEnd && position < size do
+            if position < blockStart || position >= blockStart + int64 block.Length then
+                match readRange position (max (count - copied) BlockSize) |> Async.RunSynchronously with
+                | Ok bytes ->
+                    blockStart <- position
+                    block <- bytes
+                | Error reason -> raise (IOException reason)
+
+            if block.Length = 0 then
+                atEnd <- true
+            else
+                let from = int (position - blockStart)
+                let n = min (count - copied) (block.Length - from)
+                Array.blit block from buffer (offset + copied) n
+                copied <- copied + n
+                position <- position + int64 n
+
+        copied
+
 /// Parquet implementation of the `IDatasetCodec` seam
-/// (`Format = "parquet"`). Stateless and pure with respect to its inputs
-/// (GP 12 rule 4). Compose via `BlobDatasetStore.createWithCodec`.
+/// (`Format = "parquet"`), and of `IColumnarDatasetCodec`: a column read
+/// fetches the footer and the named columns' chunks through bounded range
+/// reads. Stateless and pure with respect to its inputs (GP 12 rule 4).
+/// Compose via `BlobDatasetStore.createWithCodec`.
 type ParquetDatasetCodec() =
 
     interface IDatasetCodec with
@@ -580,61 +725,61 @@ type ParquetDatasetCodec() =
                     use stream = new MemoryStream(content)
                     use! reader = ParquetReader.CreateAsync(stream, ParquetDecimal.readerOptions ())
 
-                    // The declared schema travels in the custom metadata; its
-                    // absence means the bytes are not a ToolUp-tagged Parquet
-                    // frame.
-                    match reader.CustomMetadata.TryGetValue ParquetMapping.SchemaMetadataKey with
-                    | false, _ -> return Error "parquet content carries no declared dataset schema metadata"
-                    | true, json ->
-                        let declared =
-                            JsonSerializer.Deserialize<DatasetSchema>(json, ParquetMapping.jsonOptions)
+                    match ParquetMapping.declaredSchema reader with
+                    | Error reason -> return Error reason
+                    | Ok declared ->
+                        let rows = ResizeArray<DatasetRow>()
+                        let mutable failure = None
 
-                        match ParquetMapping.verifyPhysicalSchema declared reader.Schema.DataFields with
-                        | Error reason -> return Error reason
-                        | Ok() ->
-                            let rows = ResizeArray<DatasetRow>()
-                            let mutable failure = None
+                        for groupIndex in 0 .. reader.RowGroupCount - 1 do
+                            if Option.isNone failure then
+                                use rowGroup = reader.OpenRowGroupReader groupIndex
+                                let rowCount = int rowGroup.RowCount
 
-                            for groupIndex in 0 .. reader.RowGroupCount - 1 do
-                                if Option.isNone failure then
-                                    use rowGroup = reader.OpenRowGroupReader groupIndex
-                                    let rowCount = int rowGroup.RowCount
+                                let columns =
+                                    Array.zeroCreate<Result<DatasetValue[], string>> (List.length declared.Columns)
 
-                                    let columns =
-                                        Array.zeroCreate<Result<DatasetValue[], string>> (List.length declared.Columns)
+                                for c, col in List.indexed declared.Columns do
+                                    let! decoded =
+                                        ParquetMapping.readColumn rowGroup reader.Schema.DataFields[c] col rowCount
 
-                                    for c, col in List.indexed declared.Columns do
-                                        let! decoded =
-                                            ParquetMapping.readColumn rowGroup reader.Schema.DataFields[c] col rowCount
+                                    columns[c] <- decoded
 
-                                        columns[c] <- decoded
-
-                                    match
+                                match
+                                    columns
+                                    |> Array.tryPick (fun r ->
+                                        match r with
+                                        | Error e -> Some e
+                                        | Ok _ -> None)
+                                with
+                                | Some e -> failure <- Some e
+                                | None ->
+                                    let decoded =
                                         columns
-                                        |> Array.tryPick (fun r ->
+                                        |> Array.map (fun r ->
                                             match r with
-                                            | Error e -> Some e
-                                            | Ok _ -> None)
-                                    with
-                                    | Some e -> failure <- Some e
-                                    | None ->
-                                        let decoded =
-                                            columns
-                                            |> Array.map (fun r ->
-                                                match r with
-                                                | Ok arr -> arr
-                                                | Error _ -> [||])
+                                            | Ok arr -> arr
+                                            | Error _ -> [||])
 
-                                        for r in 0 .. rowCount - 1 do
-                                            rows.Add {
-                                                Cells = decoded |> Array.toList |> List.map (fun c -> c[r])
-                                            }
+                                    for r in 0 .. rowCount - 1 do
+                                        rows.Add {
+                                            Cells = decoded |> Array.toList |> List.map (fun c -> c[r])
+                                        }
 
-                            match failure with
-                            | Some reason -> return Error reason
-                            | None -> return Ok(declared, List.ofSeq rows)
+                        match failure with
+                        | Some reason -> return Error reason
+                        | None -> return Ok(declared, List.ofSeq rows)
                 }
 
                 read.GetAwaiter().GetResult()
             with ex ->
                 Error ex.Message
+
+    interface IColumnarDatasetCodec with
+        member _.DecodeColumns(readRange, size, columns, offset, count) = async {
+            try
+                use stream = new RangedReadStream(readRange, size)
+                return! ParquetMapping.decodeColumns stream columns offset count |> Async.AwaitTask
+            with ex ->
+                return Error ex.Message
+        }

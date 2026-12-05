@@ -186,14 +186,7 @@ the empty string or a default. That is the whole of what a non-sharding implemen
 to. The cell turns ✅ when a sharding companion lands and can be asked the routing question; until
 then the ⚠️ is the honest reading, and a green tick there would have been the more expensive mistake.
 
-**One documented gap, recorded rather than closed.** The Quartz companion does not participate in the
-external-compute hand-off: a handler returning `JobResult.HandedOff` has its `ExternalHandle`
-persisted — the store is the canonical record and loses nothing — but the companion runs no
-reconciliation pass, so such a run stays `AwaitingExternal` until something else drives it. The
-adapter warns, naming the remedy, rather than leaving a never-finishing run to be inferred. This is a
-companion-capability gap, not a portability-rule violation: the contract packs pass unmodified
-because the hand-off index is store-side, and both implementations satisfy it. Deployments using
-external compute want the in-process scheduler.
+**External-compute hand-off runs the same on both.** The reconciliation pass that drives an `AwaitingExternal` run is the platform's, and the Quartz companion runs it from an internal Quartz job as the in-process scheduler runs it on its tick, so `IJobSchedulerContract.handOffTests` binds both with no backend-specific arm.
 
 **There is no list of current packs here, deliberately.** This section carried one until Phase 259, and it named five packs against the 97 the tree was by then shipping — a prose registry of a growing set is wrong by the time it is read, and a reader who trusted it would have concluded that ninety-two seams were unproven when they were not. `src/ToolUp.Platform.Tests/Contracts/` is the list, and the paragraph below is what keeps it honest.
 

@@ -16,14 +16,14 @@ open ToolUp.ArtefactSigning
 open ToolUp.Platform.Infra
 open ToolUp.Platform.Compose
 
-// ─── Grounding certificates (Phase 565) ──────────────────────────────
+// ─── Grounding certificates ──────────────────────────────────────────
 //
-// A **grounding certificate** seals an answer's provenance chain (Phase
-// 524) into a signed, third-party-checkable artifact: "this number came
+// A **grounding certificate** seals an answer's provenance chain into a
+// signed, third-party-checkable artifact: "this number came
 // from these facts, computed by these methods, under these disclosure
 // policies" — verifiable without access to the deployment ("proof-carrying
-// data"). It rides the shipped artefact-signing substrate (Phase 40's
-// `IArtefactSigner` / `IArtefactVerifier`, GP 1): the certificate body is
+// data"). It rides the shipped artefact-signing substrate
+// (`IArtefactSigner` / `IArtefactVerifier`, GP 1): the certificate body is
 // a canonical, versioned JSON shape; the seal is a detached JWS over its
 // exact bytes; verification needs only the certificate + the deployment's
 // public key (no store access, offline-checkable).
@@ -32,8 +32,8 @@ open ToolUp.Platform.Compose
 // chain *structure* — node ids, kinds, method identities, disclosure
 // stances, policy refs, and per-node hashes — and never a fact's *value*
 // (the chain carries no values in the first place). Beyond that structural
-// guarantee, every fact node passes the one disclosure predicate (Phase
-// 525) at the `FactExport` egress surface, like any other egress: a
+// guarantee, every fact node passes the one disclosure predicate at
+// the `FactExport` egress surface, like any other egress: a
 // **disclosable** fact contributes its method identity (and, for an
 // imported fact, its deployment-independent certificate ref); a **withheld**
 // fact collapses to id + policy ref + stance only, so even the method that
@@ -187,6 +187,12 @@ module CertificateAdmission =
     [<Literal>]
     let FitSigmaAttribute = "fitSigma"
 
+    /// The support a model-backed forecast's inputs lay inside: one value per
+    /// input the artifact's score reads, with what its training vintage held
+    /// (`spend=[7,14]`, `region={north,south}`, `period_from=unbounded`).
+    [<Literal>]
+    let SupportAttribute = "support"
+
     let private ofDeclared
         (kind: string)
         (location: string)
@@ -232,7 +238,7 @@ module CertificateAdmission =
 type CertificateSubject =
     | AnswerCertificate of messageId: string * citedFactIds: string list
     | FactCertificate of factId: string
-    /// Phase 985 — a published grounded narrative plus the Fact ids it
+    /// A published grounded narrative plus the Fact ids it
     /// cites; the chain is rooted at the narrative (a `NarrativeDocument`
     /// node) with a `CitesFact` edge to each cited Fact, whose upstream is
     /// then walked exactly as an answer's is.
@@ -269,7 +275,7 @@ type CertificateNode = {
     /// or a withheld fact (whose method could itself leak identity).
     Method: string option
     /// An imported fact's own certificate ref — its deployment-independent
-    /// identity (Phase 520 `Imported`). `None` unless the disclosable fact's
+    /// identity (`Imported`). `None` unless the disclosable fact's
     /// method is `Imported`.
     CertificateRef: string option
     /// SHA-256 over the node's certificate representation — a per-node
@@ -350,7 +356,7 @@ module CertificateError =
         | SigningFailed reason -> sprintf "signing failed: %s" reason
         | EmptyChain -> "the subject resolved to an empty provenance chain; nothing to certify"
 
-/// Server-side issue surface (Phase 565.C). Issues a signed certificate
+/// Server-side issue surface. Issues a signed certificate
 /// over an answer or a fact id; a deployment without a composed
 /// `IArtefactSigner` refuses with `SigningUnavailable` (GP 13). Registered
 /// in DI by `FactsCompose.withOptions` whenever the fact store is
@@ -433,7 +439,7 @@ type IAttestedGroundingCertificateIssuer =
         scope: ResolvedScope * principal: string * subject: CertificateSubject * depth: int ->
             Async<Result<AttestedGroundingCertificate, CertificateError>>
 
-// ─── Issuance transparency (Phase 685) ───────────────────────────────────
+// ─── Issuance transparency ───────────────────────────────────────────────
 //
 // Both issuers above produce a document that verifies in the holder's hand
 // and is otherwise unlisted. That leaves one question unanswerable and
@@ -570,7 +576,7 @@ module GroundingCertificate =
         | NarrativeDocument -> "NarrativeDocument"
         | ConversationMessage -> "ConversationMessage"
         | AnswerPlanNode -> "AnswerPlan"
-        // Phase 646 — a promoted model artifact and the opaque provenance
+        // A promoted model artifact and the opaque provenance
         // records it carries. A certificate that names one of these is
         // making the claim the promotion transfer exists to support: the
         // number was produced by THIS artifact, whose spec payload and
@@ -722,7 +728,7 @@ module GroundingCertificate =
         + JsonSerializer.Serialize(certificate.Envelope, jsonOptions)
         + "}"
 
-    // ── issuance transparency (Phase 685) ───────────────────────────────
+    // ── issuance transparency ───────────────────────────────────────────
 
     /// The seal discriminator for the direct `IArtefactSigner` path.
     [<Literal>]
@@ -778,7 +784,7 @@ module GroundingCertificate =
                 |> AuditRow.orRefuse
         }
 
-    /// Verify a certificate **offline** (Phase 565.C): needs only the
+    /// Verify a certificate **offline**: needs only the
     /// certificate and a verifier that can resolve the public key for the
     /// signature's key id — no fact store, no deployment access. `Ok ()`
     /// means every byte of the body is intact and the key was discoverable;
@@ -792,8 +798,8 @@ module GroundingCertificate =
     // ── issuer ──────────────────────────────────────────────────────────
 
     /// Everything an issuer does BEFORE it signs: materialises the
-    /// subject's provenance chain (Phase 524), applies the disclosure
-    /// predicate to fact nodes at the `FactExport` surface (Phase 525), and
+    /// subject's provenance chain, applies the disclosure predicate to
+    /// fact nodes at the `FactExport` surface, and
     /// projects it to a structure-only canonical body.
     ///
     /// Shared by both issue paths, and shared rather than duplicated for a
@@ -811,7 +817,7 @@ module GroundingCertificate =
         ) =
 
         // Materialise the chain for the subject. For an answer, the recorded
-        // answer plan(s) (Phase 560) are stitched in as `AnswerPlanNode`s
+        // answer plan(s) are stitched in as `AnswerPlanNode`s
         // with `PlannedBy` / `CitesFact` edges, and both the answer's own
         // citations and the plans' cited facts are walked upstream.
         let materialise
@@ -945,7 +951,7 @@ module GroundingCertificate =
                     return Error EmptyChain
                 else
                     // The disclosure predicate over the fact nodes at
-                    // the export egress surface (Phase 525): one gate
+                    // the export egress surface: one gate
                     // call, fact ids only.
                     let factIds =
                         chain.Nodes
@@ -997,7 +1003,7 @@ module GroundingCertificate =
     /// `IArtefactSigner`. Behaviour is unchanged from before the body
     /// builder was extracted — same body, same bytes, same signature.
     ///
-    /// Phase 685: `audit` is where the issuance row lands. Both issuers
+    /// `audit` is where the issuance row lands. Both issuers
     /// carry it because both ARE issue choke points — the attested path is
     /// not composed by `FactsCompose` today (GP 13), and an issuance that
     /// happened to travel the path a composition root wired by hand would
@@ -1063,8 +1069,8 @@ module GroundingCertificate =
         : IGroundingCertificateIssuer =
         createIssuerWithClock graph store gate events signer (fun () -> DateTime.UtcNow)
 
-    /// The direct-path issuer, logging every issuance to `audit` (Phase
-    /// 685). Identical in every other respect to `createIssuerWithClock`:
+    /// The direct-path issuer, logging every issuance to `audit`.
+    /// Identical in every other respect to `createIssuerWithClock`:
     /// same body, same bytes, same signature, same refusals.
     ///
     /// A SEPARATE entry point rather than an optional argument on the one
@@ -1123,11 +1129,10 @@ module GroundingCertificate =
         : IAttestedGroundingCertificateIssuer =
         createAttestedIssuerWithClock graph store gate events signer (fun () -> DateTime.UtcNow)
 
-    /// The attested issuer, logging every issuance to `audit` (Phase 685).
+    /// The attested issuer, logging every issuance to `audit`.
     ///
-    /// The attested path is not composed by `FactsCompose` — that is Phase
-    /// 682's deliberate posture (GP 13), and this phase does not disturb
-    /// it. A composition root that wires the attested issuer by hand gets
+    /// The attested path is not composed by `FactsCompose`, deliberately
+    /// (GP 13). A composition root that wires the attested issuer by hand gets
     /// the logging entry point here, so the log's claim to enumerate
     /// issuance holds on both paths rather than only the composed one.
     let createAttestedIssuerWithClockAudited
@@ -1201,7 +1206,7 @@ module GroundingCertificate =
             | verdict -> return verdict
         }
 
-    // ── the issuance log: enumeration + inclusion (Phase 685) ───────────
+    // ── the issuance log: enumeration + inclusion ───────────────────────
 
     /// Project the recorded rows for one scope. Reads only
     /// `CertificateIssued` events, so a caller handing over an unfiltered
@@ -1333,7 +1338,7 @@ module GroundingCertificate =
         (certificate: AttestedGroundingCertificate)
         : Async<CertificateInclusionVerdict> =
         checkInclusionOfDigest log scopeId (certificateDigest certificate.Body)
-    // ─── Phase 686 — the deployment verification report's source ─────
+    // ─── the deployment verification report's source ─────────────────
     //
     // The report lives in `ToolUp.Platform.Server`, upstream of this
     // assembly, so it cannot reach `listIssued` by reference without
@@ -1349,9 +1354,8 @@ module GroundingCertificate =
     // hand out the property nobody checked. `ICertificateIssuanceLog`
     // erases which constructor built it, so a single function taking the
     // log plus a boolean would let a caller claim a gate it never wired.
-    // Here the shape of the call IS the claim. (Separate arities are also
-    // what Phase 685 chose for the audited issuers, and for the same
-    // public-surface reason.)
+    // Here the shape of the call IS the claim. (The audited issuers are
+    // separate arities too, for the same public-surface reason.)
 
     /// How many issuance identifiers the report's section carries. The
     /// report truncates as well; this bounds the read.

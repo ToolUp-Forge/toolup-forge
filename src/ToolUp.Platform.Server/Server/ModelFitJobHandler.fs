@@ -29,7 +29,7 @@ module ModelFitEnvelope =
     /// (and `ModelFitGateFailed` when any gate fails). Returns the assembled
     /// outcome regardless of gate pass/fail — a failed gate is a verdict in
     /// the outcome, not an `Error`. `Error` is reserved for envelope-level
-    /// failures (unknown kind, provider raised).
+    /// failures (unknown kind, provider refused or raised).
     let runFit
         (registry: ModelFitProviderRegistry)
         (audit: IAuditLog)
@@ -67,12 +67,14 @@ module ModelFitEnvelope =
                     try
                         let! outcome = provider.Fit request
                         return Ok outcome
-                    with ex ->
-                        return Error ex.Message
+                    with
+                    | :? ModelProviderRefusedException as refused ->
+                        return Error(ModelFitError.ProviderRefused(provider.Kind, refused.Reason))
+                    | ex -> return Error(ModelFitError.ProviderFailed(provider.Kind, ex.Message))
                 }
 
                 match raw with
-                | Error message -> return Error(ModelFitError.ProviderFailed(provider.Kind, message))
+                | Error error -> return Error error
                 | Ok providerOutcome ->
                     // Forge owns the composite key + gate verdicts — overwrite
                     // whatever the provider set so identity + gate outcome are
@@ -135,12 +137,14 @@ module ModelFitJobHandler =
     [<Literal>]
     let HandlerName = "_platform.modelfit.run"
 
-    /// A fit failure as the scheduler acts on it. An unknown provider kind
-    /// and a gate-unit mismatch are terminal — the same request against the
-    /// same providers fails the same way; a provider exception may clear.
+    /// A fit failure as the scheduler acts on it. An unknown provider kind, a
+    /// provider's refusal and a gate-unit mismatch are terminal — the same
+    /// request against the same providers fails the same way; any other
+    /// provider exception may clear.
     let failureOf (error: ModelFitError) : RunFailure =
         match error with
         | ModelFitError.ProviderNotFound _
+        | ModelFitError.ProviderRefused _
         | ModelFitError.GateUnitMismatch _ -> RunFailure.Terminal(ModelFitError.describe error)
         | ModelFitError.ProviderFailed _ -> RunFailure.Retryable(ModelFitError.describe error)
 

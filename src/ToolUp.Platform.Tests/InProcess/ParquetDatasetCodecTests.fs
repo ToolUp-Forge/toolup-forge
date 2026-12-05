@@ -15,9 +15,9 @@ open ToolUp.Platform.Tests.Contracts
 open ToolUp.Platform.Infra
 open ToolUp.Platform.Testing
 
-// ─── Phase 598 — ParquetDatasetCodec conformance ────────────────────────
+// ─── ParquetDatasetCodec conformance ────────────────────────────────────
 //
-// Re-binds the Phase 448.E `IDatasetStoreContract` pack to the blob-backed
+// Re-binds the `IDatasetStoreContract` pack to the blob-backed
 // store composed with the Parquet companion codec (`createWithCodec`), then
 // adds the codec-specific cases: cross-codec parity (same rows through both
 // codecs → identical `ReadPage` results), the `"parquet"` format tag on
@@ -36,7 +36,7 @@ let private parquetStore (dir: TempDir) =
 let private t0 = DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero)
 
 /// All six dtypes, mixed nullability, panel roles — the exhaustive-mapping
-/// schema (598.A: all six `DatasetDType`s + nullability + roles).
+/// schema (every `DatasetDType`, nullability and roles).
 let private allTypesSchema: DatasetSchema = {
     Columns = [
         {
@@ -112,7 +112,7 @@ let private allTypesRows: DatasetRow list = [
 ]
 
 let contractTests =
-    // The full 448.E pack against the Parquet composition (598.C).
+    // The full contract pack against the Parquet composition.
     IDatasetStoreContract.testsWithCodec
         "BlobDatasetStore (blob-backed, Parquet codec)"
         (fun () -> ParquetDatasetCodec() :> IDatasetCodec)
@@ -358,9 +358,242 @@ let private decimalTests =
         }
     ]
 
+// ─── Column-addressed reads over Parquet column chunks ─────────────────
+//
+// The column-read contract over the Parquet codec, and the cases only a
+// columnar codec has: a read fetches the named columns' bytes rather than the
+// content blob, and a refused ranged read falls back to the whole decode with
+// the same answer. The contract and its helpers are the dataset store's own
+// (`DatasetStoreTests`, linked into this pack).
+
+module Ds = ToolUp.Platform.Tests.InProcess.DatasetStoreTests
+
+/// A Parquet vintage of `rows` rows of `cols` integer code columns, each
+/// value one of `codes`, written straight through `Parquet.Net` in row groups
+/// of `groupRows`: the shape of a survey extract when `codes` is small. The
+/// declared schema travels in the file's metadata, as the codec writes it.
+let private surveyParquet (rows: int) (cols: int) (groupRows: int) (codes: int) : DatasetSchema * byte[] =
+    let schema: DatasetSchema = {
+        Columns = List.init cols (fun c -> Ds.column $"v{c}" DatasetDType.Int false DatasetColumnRole.Plain)
+    }
+
+    let fields =
+        schema.Columns
+        |> List.map (fun c -> Parquet.Schema.DataField<int64>(c.Name) :> Parquet.Schema.Field)
+        |> Array.ofList
+
+    let parquetSchema = Parquet.Schema.ParquetSchema(fields)
+    use stream = new IO.MemoryStream()
+
+    let write = task {
+        use! writer = Parquet.ParquetWriter.CreateAsync(parquetSchema, stream)
+
+        writer.CustomMetadata <-
+            Collections.Generic.Dictionary(
+                dict [
+                    "toolup.dataset.schema",
+                    Text.Json.JsonSerializer.Serialize(schema, ToolUp.Remoting.Json.SystemTextJson.PlatformJson.options)
+                ]
+            )
+
+        let mutable start = 0
+
+        while start < rows do
+            let n = min groupRows (rows - start)
+            use group = writer.CreateRowGroup()
+
+            for c in 0 .. cols - 1 do
+                let values =
+                    Array.init n (fun r -> (int64 (start + r) * int64 (c + 3) * 7919L) % int64 codes)
+
+                do! group.WriteAsync(parquetSchema.DataFields[c], ReadOnlyMemory values)
+
+            start <- start + n
+    }
+
+    write.GetAwaiter().GetResult()
+    schema, stream.ToArray()
+
+let private columnChunkTests =
+    testList "Parquet column chunks" [
+        testCaseAsync "a Parquet column read fetches the columns' bytes, not the content blob"
+        <| async {
+            use dir = TempDir.forRun "parquet-cols"
+            let instr = Ds.InstrumentedDataObjectStore(baseDataObjects dir, false, false)
+
+            let store = BlobDatasetStore.createWithCodec instr (ParquetDatasetCodec())
+
+            let schema, bytes = surveyParquet 4000 60 1000 1_000_003
+
+            let! created =
+                store.CreateFromContent(
+                    "scope-a",
+                    "survey",
+                    schema,
+                    bytes,
+                    "parquet",
+                    4000L,
+                    "u1",
+                    Map.empty,
+                    StrictlyVersioned
+                )
+
+            Ds.okv created |> ignore
+            let names = [ "v3"; "v17"; "v40"; "v59" ]
+
+            let! columns =
+                store.ReadColumns("scope-a", "survey", 1, Ds.named names (Some { Offset = 1500L; Count = 1200 }))
+
+            let columnBytes = instr.BytesRead
+            Expect.equal instr.ContentReads 0 "the whole content blob is never downloaded"
+            Expect.isGreaterThan instr.RangeReads 0 "the read is served by bounded ranged reads"
+
+            Expect.isLessThan
+                columnBytes
+                (int64 bytes.Length / 4L)
+                $"four of sixty columns read under a quarter of the blob ({columnBytes} of {bytes.Length} bytes)"
+
+            let! page =
+                store.ReadPage(
+                    "scope-a",
+                    "survey",
+                    1,
+                    {
+                        Offset = 1500L
+                        Limit = 1200
+                        Filters = []
+                    }
+                )
+
+            Ds.expectMatchesPage (Ds.okv columns) (Ds.okv page) names
+        }
+
+        testCaseAsync "refused ranged reads fall back to the whole decode, with the same answer"
+        <| async {
+            use dir = TempDir.forRun "parquet-cols"
+            let! ranged, rangedInstr = Ds.wideStore dir (ParquetDatasetCodec()) false
+            use dir2 = TempDir.forRun "parquet-cols"
+            let! refused, refusedInstr = Ds.wideStore dir2 (ParquetDatasetCodec()) true
+            use dir3 = TempDir.forRun "parquet-cols"
+            let! json, _ = Ds.wideStore dir3 (JsonFrameDatasetCodec()) false
+            let names = [ "note"; "amount"; "at" ]
+            let window = Some { Offset = 3L; Count = 20 }
+            let! a = ranged.ReadColumns("scope-a", "wide", 1, Ds.named names window)
+            let! b = refused.ReadColumns("scope-a", "wide", 1, Ds.named names window)
+            let! c = json.ReadColumns("scope-a", "wide", 1, Ds.named names window)
+            let strip (r: Result<DatasetColumns, DatasetError>) = { Ds.okv r with ContentHash = None }
+            Expect.equal (strip b) (strip a) "the fallback answers what the columnar path answers"
+            Expect.equal (strip c) (strip a) "the JSON-frame codec answers what the Parquet codec answers"
+            Expect.equal rangedInstr.ContentReads 0 "the columnar path downloads no whole blob"
+            Expect.equal refusedInstr.ContentReads 1 "the fallback downloads the blob once"
+        }
+    ]
+
+/// The measurement, printed in the run's output; about five seconds, so it
+/// runs in the default list, and it asserts nothing about time. Over a survey
+/// extract of 200,000 rows by 1,000 code columns it reports the wall time and
+/// the content bytes of a four-column `ReadColumns`, and the bytes a
+/// `ReadPage` downloads (the whole blob: the Parquet codec has no streamed
+/// page). `ReadPage` is not run there, because it decodes all 200 million
+/// cells into rows. Its wall time is measured against `ReadColumns` over the
+/// same 1,000 columns at 2,000 rows, where both run.
+let private measurementTests =
+    let measure (label: string) (instr: Ds.InstrumentedDataObjectStore) (read: Async<'T>) = async {
+        let before = instr.BytesRead
+        let clock = Diagnostics.Stopwatch.StartNew()
+        let! result = read
+        clock.Stop()
+
+        printfn
+            "[column-read measurement] %s: %d ms, %d content bytes read"
+            label
+            clock.ElapsedMilliseconds
+            (instr.BytesRead - before)
+
+        return result
+    }
+
+    let vintage (dir: TempDir) (rows: int) = async {
+        let instr = Ds.InstrumentedDataObjectStore(baseDataObjects dir, false, false)
+
+        let store = BlobDatasetStore.createWithCodec instr (ParquetDatasetCodec())
+        let build = Diagnostics.Stopwatch.StartNew()
+        let schema, bytes = surveyParquet rows 1000 50_000 9
+
+        printfn
+            "[column-read measurement] fixture %d rows by 1,000 columns: %d bytes, built in %d ms"
+            rows
+            bytes.Length
+            build.ElapsedMilliseconds
+
+        let! created =
+            store.CreateFromContent(
+                "scope-a",
+                "survey",
+                schema,
+                bytes,
+                "parquet",
+                int64 rows,
+                "u1",
+                Map.empty,
+                StrictlyVersioned
+            )
+
+        Ds.okv created |> ignore
+        return store, instr, bytes.Length
+    }
+
+    let names = [ "v12"; "v345"; "v678"; "v999" ]
+
+    testCaseAsync "measurement: four columns of a 1,000-column vintage, ReadColumns against ReadPage"
+    <| async {
+        use dir = TempDir.forRun "parquet-measure"
+        let! store, instr, size = vintage dir 200_000
+
+        let! columns =
+            measure
+                "200k rows: ReadColumns, 4 columns, every row"
+                instr
+                (store.ReadColumns("scope-a", "survey", 1, Ds.named names None))
+
+        Expect.equal (Ds.okv columns).RowCount 200_000 "every row of the four columns"
+        printfn "[column-read measurement] 200k rows: ReadPage downloads the whole blob, %d content bytes" size
+
+        use smallDir = TempDir.forRun "parquet-measure"
+        let! small, smallInstr, _ = vintage smallDir 2_000
+
+        let! smallColumns =
+            measure
+                "2k rows: ReadColumns, 4 columns, every row"
+                smallInstr
+                (small.ReadColumns("scope-a", "survey", 1, Ds.named names None))
+
+        let! page =
+            measure
+                "2k rows: ReadPage, first 1,000 rows"
+                smallInstr
+                (small.ReadPage(
+                    "scope-a",
+                    "survey",
+                    1,
+                    {
+                        Offset = 0L
+                        Limit = 1000
+                        Filters = []
+                    }
+                ))
+
+        Expect.equal (Ds.okv smallColumns).RowCount 2_000 "every row of the four columns"
+        Expect.equal (Ds.okv page).Rows.Length 1000 "the first page"
+    }
+
 let codecTests =
     testList "ParquetDatasetCodec — codec-specific" [
         decimalTests
+        Ds.columnReadContract "Column-addressed reads (Parquet codec)" (fun () ->
+            ParquetDatasetCodec() :> IDatasetCodec)
+        columnChunkTests
+        measurementTests
 
         testCase "All six dtypes + nullability + roles round-trip through the codec"
         <| fun () ->

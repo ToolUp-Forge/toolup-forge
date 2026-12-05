@@ -14,6 +14,7 @@ open ToolUp.Platform.JobSchedulers.QuartzStore
 open ToolUp.Platform.Infra
 open ToolUp.Platform.Config
 open ToolUp.Platform.Jobs
+open ToolUp.Platform.Jobs.JobScheduler
 open ToolUp.Platform.Compose
 
 // ─── IJobScheduler over Quartz.NET ───────────────────────────────────
@@ -50,6 +51,36 @@ let private SchedulerUserId = "_system"
 [<Literal>]
 let private MaxRunsPerJob = 100
 
+/// The Quartz group the companion's own internal jobs live in. Under the
+/// platform's reserved `_platform.` prefix, so no deployment's scope (a
+/// deployment job's group is its scope id) can collide with it, and never read
+/// by `ListJobs`, which answers from the canonical store, not from Quartz.
+[<Literal>]
+let ReservedGroup = "_platform.jobs"
+
+/// The key of the internal job that runs the external hand-off
+/// reconciliation pass.
+let reconciliationJobKey = JobKey("external-reconciliation", ReservedGroup)
+
+/// What the internal reconciliation job runs: the companion's pass, bound once
+/// the companion exists. Held as a singleton in the Quartz scheduler's own
+/// service container, as the dispatch context is.
+type internal QuartzReconciliationPass() =
+    let mutable run: unit -> Async<unit> = fun () -> async.Return()
+
+    member _.Bind(pass: unit -> Async<unit>) = run <- pass
+    member _.Run() = run ()
+
+/// The internal repeating job that drives the external hand-off reconciliation
+/// pass. Never two at once: a pass still running when the next interval comes
+/// would hand the same awaiting runs out twice. Under a clustered persistent
+/// Quartz store the trigger fires on one node per interval.
+[<DisallowConcurrentExecution>]
+type internal QuartzReconciliationJob(pass: QuartzReconciliationPass) =
+    interface IJob with
+        member _.Execute(_: IJobExecutionContext, cancellationToken: CancellationToken) : ValueTask =
+            ValueTask(Async.StartAsTask(pass.Run(), cancellationToken = cancellationToken) :> Task)
+
 /// `IJobScheduler` over a Quartz `IScheduler`, with the deployment's own
 /// `IJobStore` as the canonical record of definitions and run history.
 ///
@@ -70,7 +101,10 @@ type QuartzJobScheduler
         config: ServerConfig,
         logger: ILogger,
         scopeCarrier: ScopeCarrier ref,
-        claim: IDistributedLock
+        claim: IDistributedLock,
+        effects: JobLifecycle.LifecycleEffects,
+        dispatcher: IExternalComputeDispatcher option,
+        policy: ReconciliationPolicy
     ) =
 
     let jobStore = store :> IJobStore
@@ -112,6 +146,44 @@ type QuartzJobScheduler
         do! awaitVoid (quartz.TriggerJob(jobKey, data))
     }
 
+    /// The external hand-off reconciliation pass, the platform's own
+    /// (`ExternalReconciliation`), over this companion's store, lock and
+    /// effects. A retriable external failure continues its retry sequence by
+    /// firing the job at the next attempt, as the in-process scheduler
+    /// dispatches it there.
+    let reconciliation: ReconciliationDeps = {
+        Store = jobStore
+        Lock = claim
+        Leases = JobLifecycle.LeasePolicy.defaults
+        Effects = effects
+        HandleStore = None
+        ProgressSink = None
+        Logger = logger
+        Retry =
+            fun job run next _ ->
+                let data = JobDataMap()
+                data.Add(QuartzDataKeys.TriggerSource, "event")
+                data.Add(QuartzDataKeys.EventType, "_external-retry")
+                data.Add(QuartzDataKeys.EventId, run.RunId.ToString())
+                data.Add(QuartzDataKeys.Attempt, string next)
+
+                Async.Start(
+                    async {
+                        try
+                            do! fireNow job data
+                        with ex ->
+                            logger.Warn
+                                $"[QuartzJobScheduler] event=external_retry_fire_failed jobId={job.JobId} runId={run.RunId} attempt=%d{next}: {ex.Message}"
+                    }
+                )
+    }
+
+    let reconcile (perScopeCap: int) = async {
+        match dispatcher with
+        | None -> ()
+        | Some dispatcher -> do! ExternalReconciliation.pass reconciliation dispatcher perScopeCap DateTime.UtcNow
+    }
+
     /// The Quartz scheduler this companion drives. Read by the
     /// companion's health check and config validator; a deployment can
     /// also use it to inspect trigger state directly.
@@ -125,6 +197,16 @@ type QuartzJobScheduler
 
     /// The deployment settings this scheduler was composed with.
     member _.Config: QuartzConfig = quartzConfig
+
+    /// Run one external hand-off reconciliation pass now, as the internal
+    /// job does at each interval: poll every `AwaitingExternal` run's handle
+    /// and drive the terminal ones to their status. A no-op when the
+    /// companion was composed with no external compute dispatcher.
+    member _.ReconcileAwaitingExternal() : Async<unit> = reconcile policy.PerScopeCap
+
+    /// `ReconcileAwaitingExternal()`, resolving at most `perScopeCap` runs in
+    /// each scope: the rest stay awaiting for the next pass.
+    member _.ReconcileAwaitingExternal(perScopeCap: int) : Async<unit> = reconcile perScopeCap
 
     interface IJobScheduler with
         member _.RegisterHandler(name, handler) = handlers.Register(name, handler)
@@ -291,6 +373,7 @@ module QuartzJobScheduler =
     /// start does that, honouring `QuartzConfig.StartScheduler`.
     let private buildSchedulerWith
         (context: QuartzDispatchContext)
+        (pass: QuartzReconciliationPass)
         (quartzConfig: QuartzConfig)
         (configure: IQuartzBuilder -> unit)
         : Async<IScheduler> =
@@ -311,17 +394,48 @@ module QuartzJobScheduler =
                     // context rather than captured state.
                     b.Services.AddSingleton<QuartzDispatchContext>(context) |> ignore
                     b.Services.AddTransient<QuartzDispatchJob>() |> ignore
+                    b.Services.AddSingleton<QuartzReconciliationPass>(pass) |> ignore
+                    b.Services.AddTransient<QuartzReconciliationJob>() |> ignore
 
                     configure b)
 
             return! await (builder.BuildScheduler())
         }
 
-    /// `createWith`, claiming each idempotency key `Schedule` is handed on
-    /// `distributedLock`. A deployment running replicas over a shared job
-    /// store passes its shared lock (the one `ServerApp.withDistributedLock`
-    /// composes), so two replicas presenting one key at once leave one job.
-    let createWithLock
+    /// Register the internal job that runs the reconciliation pass every
+    /// `cadence`, its first run one interval after now. Replacing, so a node of
+    /// a clustered persistent store that starts again does not add a second.
+    let private scheduleReconciliation (quartz: IScheduler) (cadence: TimeSpan) = async {
+        let detail =
+            JobBuilder
+                .Create<QuartzReconciliationJob>()
+                .WithIdentity(reconciliationJobKey)
+                .WithDescription("external compute hand-off reconciliation")
+                .StoreDurably(true)
+                .Build()
+
+        let trigger =
+            TriggerBuilder
+                .Create()
+                .WithIdentity(reconciliationJobKey.Name, ReservedGroup)
+                .ForJob(reconciliationJobKey)
+                .StartAt(DateTimeOffset.UtcNow + cadence)
+                .WithSimpleSchedule(fun schedule ->
+                    schedule
+                        .WithInterval(cadence)
+                        .RepeatForever()
+                        .WithMisfireInstruction(SimpleTriggerMisfireInstruction.NextWithRemainingCount)
+                    |> ignore)
+                .Build()
+
+        let! _ = await (quartz.ScheduleJob(detail, trigger, ScheduleJobOptions.Replacing))
+        ()
+    }
+
+    /// Every factory below: the companion, and the internal reconciliation job
+    /// only when a dispatcher is composed (GP 13).
+    let private build
+        (external: (IExternalComputeDispatcher * ReconciliationPolicy) option)
         (distributedLock: IDistributedLock)
         (configure: IQuartzBuilder -> unit)
         (inner: IJobStore)
@@ -344,14 +458,72 @@ module QuartzJobScheduler =
                 Config = config
                 Logger = logger
                 ScopeCarrier = scopeCarrier
+                Reconciles = external.IsSome
             }
 
-            let! quartz = buildSchedulerWith context quartzConfig configure
+            let pass = QuartzReconciliationPass()
+            let! quartz = buildSchedulerWith context pass quartzConfig configure
             let store = QuartzJobStore.create inner quartz logger
 
-            return
-                QuartzJobScheduler(quartz, store, handlers, quartzConfig, config, logger, scopeCarrier, distributedLock)
+            let policy =
+                external |> Option.map snd |> Option.defaultValue ReconciliationPolicy.defaults
+
+            let scheduler =
+                QuartzJobScheduler(
+                    quartz,
+                    store,
+                    handlers,
+                    quartzConfig,
+                    config,
+                    logger,
+                    scopeCarrier,
+                    distributedLock,
+                    dispatchEffects context,
+                    external |> Option.map fst,
+                    policy
+                )
+
+            match external with
+            | None -> ()
+            | Some _ ->
+                pass.Bind(fun () -> scheduler.ReconcileAwaitingExternal())
+                do! scheduleReconciliation quartz policy.Cadence
+
+            return scheduler
         }
+
+    /// `createWithLock`, with the deployment's external compute backend: a
+    /// handler's `JobResult.HandedOff` is reconciled by the platform's own pass,
+    /// which an internal Quartz job runs every `policy.Cadence`, resolving at
+    /// most `policy.PerScopeCap` runs per scope each time. The job sits in
+    /// `ReservedGroup` and never appears in `ListJobs`.
+    let createWithExternalCompute
+        (dispatcher: IExternalComputeDispatcher)
+        (policy: ReconciliationPolicy)
+        (distributedLock: IDistributedLock)
+        (configure: IQuartzBuilder -> unit)
+        (inner: IJobStore)
+        (notificationChannel: INotificationChannel)
+        (config: ServerConfig)
+        (quartzConfig: QuartzConfig)
+        (logger: ILogger)
+        : Async<QuartzJobScheduler> =
+        build (Some(dispatcher, policy)) distributedLock configure inner notificationChannel config quartzConfig logger
+
+    /// `createWith`, claiming each idempotency key `Schedule` is handed on
+    /// `distributedLock`. A deployment running replicas over a shared job
+    /// store passes its shared lock (the one `ServerApp.withDistributedLock`
+    /// composes), so two replicas presenting one key at once leave one job.
+    let createWithLock
+        (distributedLock: IDistributedLock)
+        (configure: IQuartzBuilder -> unit)
+        (inner: IJobStore)
+        (notificationChannel: INotificationChannel)
+        (config: ServerConfig)
+        (quartzConfig: QuartzConfig)
+        (logger: ILogger)
+        : Async<QuartzJobScheduler> =
+        build None distributedLock configure inner notificationChannel config quartzConfig logger
 
     /// Compose the whole companion over a Quartz scheduler this function
     /// builds: the projecting store over `inner`, and the
