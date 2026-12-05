@@ -568,6 +568,25 @@ let registerJobScheduler
                 )
             | _ -> ()
 
+            // A companion that accepts a push completion gets what the
+            // in-process arm composes: the handle store, bound into the
+            // scheduler and registered beside it as the completion sink the
+            // callback ingress drives. Only beside a dispatcher, as there.
+            match config.ExternalCompute, box scheduler with
+            | FeatureMode.Enabled, (:? JobScheduler.IExternalCompletionBinding as binding) when
+                (match box scheduler with
+                 | :? IExternalHandOffReconciler as reconciler -> reconciler.ReconcilesExternalHandOffs
+                 | _ -> true)
+                ->
+                tryResolveExternalHandleStore config resolvedBlobStorage resolvedLogger
+                |> Option.iter (fun store ->
+                    binding.BindExternalHandleStore store
+                    services.AddSingleton<IExternalHandleStore>(store) |> ignore
+
+                    services.AddSingleton<IExternalCompletionSink>(binding :> IExternalCompletionSink)
+                    |> ignore)
+            | _ -> ()
+
             // The store is the companion's projecting decorator, and the
             // Job API, the status board and the maintenance surface all
             // read it. Its absence is recoverable (the scheduler still
