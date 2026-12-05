@@ -169,6 +169,12 @@ let activeConfig () =
     let parent = DirectoryInfo(dir).Parent // net10.0 → Config
     if isNull parent then "Debug" else parent.Name
 
+/// The one progress line a per-assembly case prints as it starts: its 1-based start
+/// order, the total, and the assembly. It is console output only: the gate reads its tally from the
+/// structured JUnit summary, never from the console, so a line here cannot move a count.
+let progressLine (index: int) (total: int) (assemblyName: string) =
+    sprintf "[public-api %d/%d] %s" index total assemblyName
+
 /// `toolup-forge/api-baselines/` — the committed `.approved.txt` files.
 let baselineDir (root: string) = Path.Combine(root, "api-baselines")
 

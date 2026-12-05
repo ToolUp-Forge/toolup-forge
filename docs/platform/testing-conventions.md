@@ -423,6 +423,15 @@ each referencing only its part's closure.
 | `Platform` | `src/ToolUp.Platform.Tests/` | the residue: the lists that reach the umbrella (Compose, Lifecycle, Files) or a companion built on it |
 | `Platform.PublicApi` | `src/ToolUp.Platform.Tests.PublicApi/` | the public-API approval gate, built over every packable project |
 
+**What the `Platform.PublicApi` pack prints while it runs.** One line per packable assembly, as that assembly's case
+starts, on the pack's console output (written with `eprintfn`; a scoped run showed it among the console lines): `[public-api 17/192] ToolUp.Platform.Core` reads "the 17th case to start, of 192 packable
+assemblies". The index is the START order, so a run whose cases overlap can print the lines out of numeric
+order, and a line says a case began, not that it passed. A pack that has printed no new line for several minutes is
+stuck or starved; one that is still printing lines is working, and a full run takes tens of minutes when the
+machine is contended. A case whose assembly is not built still announces itself and then defers to the solution-built
+precondition. The gate's tally never reads these lines: it comes from the structured JUnit summary, so the lines
+cannot move a count.
+
 `src/ToolUp.Platform.Tests.Support/` is the harness every member references (the lane filter, the registration guard,
 the corpus anchor, the shared entry point `PackEntry.run`). It holds no cases and is a named exclusion. The suite
 consuming `ToolUp.Platform.Testing` (Phase 1100) absorbs it.
