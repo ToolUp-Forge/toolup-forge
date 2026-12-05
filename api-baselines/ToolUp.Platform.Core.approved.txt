@@ -458,6 +458,7 @@ ToolUp.Platform.AIToolDefinition.SourceModule : System.String { get }
 ToolUp.Platform.AIToolDefinition.Surface : ToolUp.Platform.AISurfaceFilter { get }
 ToolUp.Platform.AIToolEffects (class)
 ToolUp.Platform.AIToolEffects.declaredOf(ToolUp.Platform.AIToolDefinition) : ToolUp.Platform.ToolEffectDeclaration
+ToolUp.Platform.AIToolEffects.declaredSpend(ToolUp.Platform.AIToolDefinition) : Microsoft.FSharp.Collections.FSharpSet`1[System.String]
 ToolUp.Platform.AIToolResultBudget (class)
 ToolUp.Platform.AIToolResultBudget.DefaultResultBudget : ToolUp.Platform.AIToolResultBudget { get }
 ToolUp.Platform.AIToolResultBudget.IsDefaultResultBudget : System.Boolean { get }

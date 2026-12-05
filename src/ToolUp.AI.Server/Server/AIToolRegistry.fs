@@ -9,6 +9,7 @@ open ToolUp.Platform.Audit
 open ToolUp.AI
 open ToolUp.Platform.Scope
 open ToolUp.Platform.Compose
+open ToolUp.Platform.Infra
 
 /// A registered tool: metadata + executable function.
 /// The Execute function receives JSON arguments and HttpContext
@@ -999,7 +1000,7 @@ module ToolResultBudget =
 /// compose time (built-ins at module init, module tools inside
 /// `composeAI`), so the failure lands at startup, beside the tool-name
 /// collision check, and never mid-turn.
-let createTool (def: AIToolDefinition) (execute: HttpContext -> string -> Async<string>) : RegisteredTool =
+let private registered (def: AIToolDefinition) (execute: HttpContext -> string -> Async<string>) : RegisteredTool =
     match def.ResultBudget with
     | ResultBudgetChars n when n <= 0 ->
         failwithf
@@ -1017,6 +1018,40 @@ let createTool (def: AIToolDefinition) (execute: HttpContext -> string -> Async<
         ExecuteTyped = None
     }
 
+/// Hold a tool that declares its spend to that declaration where the
+/// deployment turned enforcement on (`DeclaredSpend.enforce`): each of its
+/// executor forms runs inside `DeclaredSpend.within`, so the compute budget
+/// refuses a charge to a budget it did not declare. The switch is read from
+/// the request's services on each call. A tool that declares no spend is
+/// returned unwrapped, and is never held.
+let private heldToDeclaredSpend (tool: RegisteredTool) : RegisteredTool =
+    let budgets = AIToolEffects.declaredSpend tool.Definition
+
+    if Set.isEmpty budgets then
+        tool
+    else
+        let held (ctx: HttpContext) (body: Async<'T>) : Async<'T> =
+            if not (isNull ctx) && DeclaredSpend.enforcedBy ctx.RequestServices then
+                DeclaredSpend.within tool.Definition.Name budgets body
+            else
+                body
+
+        {
+            tool with
+                Execute = fun ctx args -> held ctx (tool.Execute ctx args)
+                Answer =
+                    tool.Answer
+                    |> Option.map (fun answer -> fun ctx args -> held ctx (answer ctx args))
+                ExecuteTyped =
+                    tool.ExecuteTyped
+                    |> Option.map (fun run -> fun context args -> held context.Request (run context args))
+        }
+
+/// Create a RegisteredTool from an AIToolDefinition and an Execute function:
+/// `registered`, held to its declared spend where the deployment asks.
+let createTool (def: AIToolDefinition) (execute: HttpContext -> string -> Async<string>) : RegisteredTool =
+    registered def execute |> heldToDeclaredSpend
+
 /// Create a RegisteredTool whose executor answers the record
 /// form: the text the model reads and the parts the assistant message
 /// carries. `Execute` is derived from `answer` (its text), so the two
@@ -1033,12 +1068,13 @@ let createAnsweringTool
             def.Name
 
     {
-        createTool def (fun ctx args -> async {
+        registered def (fun ctx args -> async {
             let! answered = answer ctx args
             return answered.Text
         }) with
             Answer = Some answer
     }
+    |> heldToDeclaredSpend
 
 /// Create a RegisteredTool from a typed executor. The loop runs `execute`
 /// directly; `Execute` is derived from it for the string contract: the
@@ -1046,22 +1082,21 @@ let createAnsweringTool
 /// parsed, a fault raised as `ToolHelpers.ToolFaulted` (the classification
 /// every string reader already applies) and a refusal rendered.
 let createTypedTool (def: AIToolDefinition) (execute: ToolContext -> ToolArgs -> Async<ToolOutcome>) : RegisteredTool =
-    let typed (context: ToolContext) (args: ToolArgs) = execute context args
-
     let asString (ctx: HttpContext) (argsJson: string) = async {
         match ToolArgs.parse argsJson with
         | Error detail -> return raise (ToolHelpers.ToolFaulted(ToolFault.InvalidArguments(def.Name, detail)))
         | Ok args ->
-            match! typed (ToolContext.ofRequest ctx) args with
+            match! execute (ToolContext.ofRequest ctx) args with
             | ToolOutcome.Produced text -> return text
             | ToolOutcome.Faulted fault -> return raise (ToolHelpers.ToolFaulted fault)
             | refused -> return ToolOutcome.toModel refused
     }
 
     {
-        createTool def asString with
-            ExecuteTyped = Some typed
+        registered def asString with
+            ExecuteTyped = Some execute
     }
+    |> heldToDeclaredSpend
 
 /// Mutable registry of AI-callable tools, populated at startup.
 /// Modules register their tools via compose; the registry is immutable after startup.

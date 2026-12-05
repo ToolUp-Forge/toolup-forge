@@ -7,6 +7,9 @@ open ToolUp.Platform
 
 open System
 open System.Collections.Concurrent
+open System.Threading
+open Microsoft.Extensions.DependencyInjection
+open Microsoft.Extensions.DependencyInjection.Extensions
 open ToolUp.Platform.Usage
 
 // ─── Enforcing the budget ────────────────────────────────────
@@ -167,6 +170,90 @@ module ComputeBudgetSurface =
     [<Literal>]
     let ModelForecast = "forecast-with-model"
 
+// ─── Holding a tool to the spend it declares ──────────────────
+//
+// A tool declares the budgets it spends as `Spend <budget>` effects on its
+// `AIToolDefinition.Effects`. Both halves of holding it to that are
+// optional. Declaring is the tool author's choice: a tool that declares no
+// spend is never held, whatever the deployment says. Enforcing is the
+// deployment's choice, and it is off until the deployment registers it
+// (`DeclaredSpend.enforce`).
+//
+// **Where a charge meets the tool that caused it.** A tool body runs on
+// one async chain, and every charge it makes to the compute budget goes
+// through `ComputeBudgetGuard.Admit` on that chain. The tool registry, when
+// enforcement is on, runs a spend-declaring tool's body inside
+// `DeclaredSpend.within`, which stamps the tool's name and its declared
+// budgets on the chain (GP 7). `Admit` reads the stamp before it reads or
+// reserves anything, and refuses a charge to a budget the held tool did
+// not declare. Off, nothing is stamped and `Admit` is what it was.
+
+/// The registration that turns enforcement on. Its presence is the whole
+/// setting.
+[<Sealed>]
+type internal DeclaredSpendEnforcement() = class end
+
+/// Holding a tool to the spend it declares: the deployment switch, the
+/// hold a running tool is stamped with, and the refusal it produces.
+[<RequireQualifiedAccess>]
+module DeclaredSpend =
+
+    /// The `BudgetDenial.Dimension` of a refusal for a budget the running
+    /// tool did not declare.
+    [<Literal>]
+    let Dimension = "declared-spend"
+
+    let private held = AsyncLocal<(string * Set<string>) option>()
+
+    /// Turn enforcement on: a deployment composes
+    /// `ServerApp.addServiceConfig DeclaredSpend.enforce`. Absent, a tool is
+    /// never held, and every charge is decided exactly as before.
+    let enforce (services: IServiceCollection) : IServiceCollection =
+        services.TryAddSingleton<DeclaredSpendEnforcement>(DeclaredSpendEnforcement())
+        services
+
+    /// Whether `services` turned enforcement on. A null provider has not.
+    let enforcedBy (services: IServiceProvider) : bool =
+        not (isNull services)
+        && not (isNull (services.GetService typeof<DeclaredSpendEnforcement>))
+
+    /// The tool held on the current async chain and the budgets it
+    /// declared. `None` outside every held tool.
+    let current () : (string * Set<string>) option =
+        match box held.Value with
+        | null -> None
+        | _ -> held.Value
+
+    /// Run `body` holding `tool` to `budgets`, restoring whatever was in
+    /// force before when it completes, normally or by exception.
+    let within (tool: string) (budgets: Set<string>) (body: Async<'T>) : Async<'T> = async {
+        let previous = current ()
+        held.Value <- Some(tool, budgets)
+
+        try
+            return! body
+        finally
+            held.Value <- previous
+    }
+
+    /// The hold that refuses a charge to `budget`: the held tool and what
+    /// it declared. `None` when no tool is held, or the held tool declared
+    /// `budget`.
+    let refusing (budget: string) : (string * Set<string>) option =
+        current ()
+        |> Option.filter (fun (_, budgets) -> not (Set.contains budget budgets))
+
+    /// The refusal, naming the tool, the budget it charged and what it
+    /// declared.
+    let describe (tool: string) (budget: string) (declared: Set<string>) : string =
+        let named =
+            declared
+            |> Set.toList
+            |> List.map (ToolEffect.Spend >> ToolEffect.describe)
+            |> String.concat ", "
+
+        $"tool '{tool}' declares the budgets it spends ({named}) and charged '{budget}', which it did not declare. This deployment holds a tool to the spend it declares, so the charge was refused before it was made. Declare Spend \"{budget}\" on the tool's AIToolDefinition.Effects to permit it."
+
 /// The admit → audit → settle → meter cycle, shared by both
 /// enforcement points so they cannot drift.
 ///
@@ -214,6 +301,49 @@ type ComputeBudgetGuard
     /// has never been latched).
     let warned = BudgetWarningLatch()
 
+    /// Refuse a charge the held tool did not declare, before anything is
+    /// read from the ledger or reserved in it. Audited on the same row a
+    /// ceiling refusal is, with the dimension saying which this is.
+    let refuseUndeclared
+        (scopeId: string)
+        (submitter: SubmitterClass)
+        (kind: string)
+        (submittedBy: string)
+        (surface: string)
+        (hints: Map<string, string>)
+        (budget: ComputeBudget)
+        (tool: string, declared: Set<string>)
+        =
+        async {
+            let denial: BudgetDenial = {
+                Domain = ComputeBudget.Domain
+                ScopeId = scopeId
+                ClassLabel = SubmitterClass.label submitter
+                Dimension = DeclaredSpend.Dimension
+                Quota = 0M
+                Spent = 0M
+                Requested = costModel.Admit hints
+                PeriodKey = BudgetPeriod.key budget.Period (now ())
+            }
+
+            do!
+                record
+                    scopeId
+                    (ComputeBudgetDenied {
+                        Denial = ComputeBudgetDeniedFigures.ofDenial denial
+                        Surface = surface
+                        Kind = kind
+                        SubmittedBy = submittedBy
+                        RefusedAt = now ()
+                    })
+
+            match logger with
+            | Some log -> log.Warn(DeclaredSpend.describe tool ComputeBudget.Domain declared)
+            | None -> ()
+
+            return Error denial
+        }
+
     /// The denial as an `ExternalComputeError`, for the one seam whose
     /// signature predates this phase and cannot carry the typed shape.
     ///
@@ -224,7 +354,17 @@ type ComputeBudgetGuard
     /// convert one refusal into a hot loop against a budget that is by
     /// definition already exhausted.
     static member toComputeError(denial: BudgetDenial) : ExternalComputeError =
-        ExternalComputeError.terminal (ComputeBudgetPolicy.describe denial)
+        ExternalComputeError.terminal (ComputeBudgetGuard.describe denial)
+
+    /// One line for a refusal this guard returned: a declared-spend refusal
+    /// names the tool held on the current chain, the budget and what the
+    /// tool declared; every other refusal is `ComputeBudgetPolicy.describe`.
+    static member describe(denial: BudgetDenial) : string =
+        match denial.Dimension, DeclaredSpend.current () with
+        | DeclaredSpend.Dimension, Some(tool, declared) -> DeclaredSpend.describe tool denial.Domain declared
+        | DeclaredSpend.Dimension, None ->
+            $"compute budget refused for scope '{denial.ScopeId}': the running tool did not declare a spend of '{denial.Domain}', and this deployment holds a tool to the spend it declares"
+        | _ -> ComputeBudgetPolicy.describe denial
 
     /// The cost model in force — exposed so a caller can reason about
     /// what a reservation will cost before making one.
@@ -252,115 +392,120 @@ type ComputeBudgetGuard
         ) : Async<Result<ComputeBudgetReservation * TimeSpan option, BudgetDenial>> =
         async {
             let! budget = store.GetBudget scopeId
-            let limits = ComputeBudget.limitsFor submitter budget
 
-            if ComputeBudgetLimits.isUnrestricted limits then
-                // Nothing constrains this class. One map lookup, then the
-                // caller's own path — no usage read, no write, no audit
-                // (GP 13). This is the branch every deployment that
-                // enables budgets for ONE class takes for the others.
-                return
-                    Ok(
-                        {
-                            ScopeId = scopeId
-                            PeriodKey = BudgetPeriod.key budget.Period (now ())
-                            ReservedCost = 0M
-                            Hints = hints
-                            AdmittedAt = now ()
-                        },
-                        declaredDuration
-                    )
-            else
+            match DeclaredSpend.refusing ComputeBudget.Domain with
+            | Some hold -> return! refuseUndeclared scopeId submitter kind submittedBy surface hints budget hold
+            | None ->
 
-                let periodKey = BudgetPeriod.key budget.Period (now ())
-                let cost = costModel.Admit hints
-                let ledgerKey = ComputeBudgetLayout.ledgerKey scopeId periodKey
+                let limits = ComputeBudget.limitsFor submitter budget
 
-                let decide (usage: BudgetUsage) =
-                    ComputeBudgetPolicy.admit scopeId submitter limits usage declaredDuration cost
-
-                // The two accounting effects as data
-                // (`BudgetAccount`), closed over the surface and the
-                // submission facts the seam deliberately knows nothing
-                // about. What was inline branching in this method is now
-                // the shape a token or spend budget supplies its own
-                // version of.
-                let account: BudgetAccount = {
-                    OnRefused =
-                        fun denial -> async {
-                            do!
-                                record
-                                    scopeId
-                                    (ComputeBudgetDenied {
-                                        Denial = ComputeBudgetDeniedFigures.ofDenial denial
-                                        Surface = surface
-                                        Kind = kind
-                                        SubmittedBy = submittedBy
-                                        RefusedAt = now ()
-                                    })
-
-                            // The compute-shaped description, not the
-                            // seam's: this line is what an operator greps
-                            // for and it predates the seam.
-                            match logger with
-                            | Some log -> log.Warn(ComputeBudgetPolicy.describe denial)
-                            | None -> ()
-                        }
-                    OnNearLimit =
-                        fun warning -> async {
-                            do!
-                                record
-                                    scopeId
-                                    (ComputeBudgetWarning {
-                                        ScopeId = warning.ScopeId
-                                        SubmitterClass = warning.ClassLabel
-                                        PeriodKey = warning.PeriodKey
-                                        Quota = warning.Quota
-                                        Spent = warning.Spent
-                                        Threshold = warning.Threshold
-                                        Surface = surface
-                                        ObservedAt = now ()
-                                    })
-                        }
-                }
-
-                match! store.Admit(scopeId, periodKey, cost, decide) with
-                | Error denial ->
-                    do! account.OnRefused denial
-                    return Error denial
-                | Ok usage ->
-                    // Threshold warning on the ADMITTED path — a leading
-                    // indicator, emitted once per scope+period crossing.
-                    // The consumption is the row the store handed back, so
-                    // the claim's `Spent` is already post-reservation and
-                    // `crossedThreshold` reads it directly.
-                    let allowanceClaim =
-                        BudgetClaim.create
-                            (ComputeBudgetDimension.label ComputeBudgetDimension.PeriodAllowance)
-                            limits.PeriodAllowance
-                            usage.Spent
-                            0M
-
-                    if
-                        BudgetPolicy.crossedThreshold warnThreshold allowanceClaim
-                        && warned.ShouldReport ledgerKey
-                    then
-                        let subject =
-                            BudgetSubject.create ComputeBudget.Domain scopeId (SubmitterClass.label submitter)
-
-                        do! account.OnNearLimit(BudgetPolicy.warn subject periodKey warnThreshold allowanceClaim)
-
+                if ComputeBudgetLimits.isUnrestricted limits then
+                    // Nothing constrains this class. One map lookup, then the
+                    // caller's own path — no usage read, no write, no audit
+                    // (GP 13). This is the branch every deployment that
+                    // enables budgets for ONE class takes for the others.
                     return
                         Ok(
                             {
                                 ScopeId = scopeId
-                                PeriodKey = periodKey
-                                ReservedCost = cost
+                                PeriodKey = BudgetPeriod.key budget.Period (now ())
+                                ReservedCost = 0M
                                 Hints = hints
                                 AdmittedAt = now ()
                             },
-                            ComputeBudgetPolicy.effectiveDuration limits declaredDuration
+                            declaredDuration
                         )
+                else
+
+                    let periodKey = BudgetPeriod.key budget.Period (now ())
+                    let cost = costModel.Admit hints
+                    let ledgerKey = ComputeBudgetLayout.ledgerKey scopeId periodKey
+
+                    let decide (usage: BudgetUsage) =
+                        ComputeBudgetPolicy.admit scopeId submitter limits usage declaredDuration cost
+
+                    // The two accounting effects as data
+                    // (`BudgetAccount`), closed over the surface and the
+                    // submission facts the seam deliberately knows nothing
+                    // about. What was inline branching in this method is now
+                    // the shape a token or spend budget supplies its own
+                    // version of.
+                    let account: BudgetAccount = {
+                        OnRefused =
+                            fun denial -> async {
+                                do!
+                                    record
+                                        scopeId
+                                        (ComputeBudgetDenied {
+                                            Denial = ComputeBudgetDeniedFigures.ofDenial denial
+                                            Surface = surface
+                                            Kind = kind
+                                            SubmittedBy = submittedBy
+                                            RefusedAt = now ()
+                                        })
+
+                                // The compute-shaped description, not the
+                                // seam's: this line is what an operator greps
+                                // for and it predates the seam.
+                                match logger with
+                                | Some log -> log.Warn(ComputeBudgetPolicy.describe denial)
+                                | None -> ()
+                            }
+                        OnNearLimit =
+                            fun warning -> async {
+                                do!
+                                    record
+                                        scopeId
+                                        (ComputeBudgetWarning {
+                                            ScopeId = warning.ScopeId
+                                            SubmitterClass = warning.ClassLabel
+                                            PeriodKey = warning.PeriodKey
+                                            Quota = warning.Quota
+                                            Spent = warning.Spent
+                                            Threshold = warning.Threshold
+                                            Surface = surface
+                                            ObservedAt = now ()
+                                        })
+                            }
+                    }
+
+                    match! store.Admit(scopeId, periodKey, cost, decide) with
+                    | Error denial ->
+                        do! account.OnRefused denial
+                        return Error denial
+                    | Ok usage ->
+                        // Threshold warning on the ADMITTED path — a leading
+                        // indicator, emitted once per scope+period crossing.
+                        // The consumption is the row the store handed back, so
+                        // the claim's `Spent` is already post-reservation and
+                        // `crossedThreshold` reads it directly.
+                        let allowanceClaim =
+                            BudgetClaim.create
+                                (ComputeBudgetDimension.label ComputeBudgetDimension.PeriodAllowance)
+                                limits.PeriodAllowance
+                                usage.Spent
+                                0M
+
+                        if
+                            BudgetPolicy.crossedThreshold warnThreshold allowanceClaim
+                            && warned.ShouldReport ledgerKey
+                        then
+                            let subject =
+                                BudgetSubject.create ComputeBudget.Domain scopeId (SubmitterClass.label submitter)
+
+                            do! account.OnNearLimit(BudgetPolicy.warn subject periodKey warnThreshold allowanceClaim)
+
+                        return
+                            Ok(
+                                {
+                                    ScopeId = scopeId
+                                    PeriodKey = periodKey
+                                    ReservedCost = cost
+                                    Hints = hints
+                                    AdmittedAt = now ()
+                                },
+                                ComputeBudgetPolicy.effectiveDuration limits declaredDuration
+                            )
         }
 
     /// Give `reservation` back in full — the run never started.

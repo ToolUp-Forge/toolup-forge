@@ -1047,6 +1047,8 @@ type ToolUp.Platform DeclaredForecast ToolUp.Platform.Compose
 type ToolUp.Platform DeclaredPrincipalResolver ToolUp.Platform.Jobs
 type ToolUp.Platform DeclaredRouteEffects ToolUp.Platform.Compose
 type ToolUp.Platform DeclaredRouteRecord ToolUp.Platform.Compose
+type ToolUp.Platform DeclaredSpend ToolUp.Platform.Infra
+type ToolUp.Platform DeclaredSpendEnforcement ToolUp.Platform.Infra
 type ToolUp.Platform DefaultDeployPipeline ToolUp.Platform.Infra
 type ToolUp.Platform DefaultEvidenceChainWalker ToolUp.Platform.Audit
 type ToolUp.Platform DefaultEvidencePackGenerator ToolUp.Platform.Audit
