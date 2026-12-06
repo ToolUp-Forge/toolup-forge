@@ -4,7 +4,9 @@
 no union gains a case. A deployment that does not compose the new reference kind is unchanged.
 
 **Affected:** a deployment that declares views, draws them as series (`ViewRegistry.withSeries`) and wants a published
-narrative to state one of those figures.
+narrative to state one of those figures. A consumer whose narrative prompts name tables today changes nothing: a
+figure read from a table is still cited by its fact id. Only a figure the narrative takes from a view's series is cited
+by the new reference, and requesting a narrative's table or chart over a view is not part of this change.
 
 ## What changes
 
