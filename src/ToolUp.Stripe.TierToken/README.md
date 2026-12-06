@@ -31,7 +31,7 @@ type CookieConfig =
       InsecureCookiesEnvVar: string option }
 
 module Cookie =
-    val issue              : config:CookieConfig -> ctx:HttpContext -> tier:Tier -> lifetimeSeconds:int -> secret:byte[] -> Result<unit, MintError>
+    val issueFor           : config:CookieConfig -> ctx:HttpContext -> tier:Tier -> subject:string -> epoch:int64 -> lifetimeSeconds:int -> secret:byte[] -> Result<unit, MintError>
     val clear              : config:CookieConfig -> ctx:HttpContext -> unit
     val resolveFromRequest : config:CookieConfig -> ctx:HttpContext -> now:DateTimeOffset -> secret:byte[] -> Tier option
 ```

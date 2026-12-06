@@ -60,7 +60,11 @@ Constructor variants (mirroring the OIDC provider):
 - `fromConfigWith httpClient logger secretStore config` — inject a custom / stub `HttpClient` (tests).
 - `fromConfigMetered logger metrics secretStore config` — emit `toolup.auth.validate.*` counters tagged `provider=github`.
 - `fromConfigWithMetrics httpClient logger metrics secretStore config` — both of the above.
-- `fromEnv logger secretStore clientId` / `fromEnvMetered logger metrics secretStore clientId` — gated on `TOOLUP_GITHUB_AUTH`; returns `IAuthProvider option`.
+- `fromEnv logger secretStore clientId` / `fromEnvMetered logger metrics secretStore clientId` — gated on `TOOLUP_GITHUB_AUTH`; returns `IAuthProvider option`. A blank `clientId` binds to `TOOLUP_GITHUB_CLIENT_ID`.
+
+`GitHubAuthValidator.tryFromEnvWithSecretStore secretStore` returns the environment-driven
+preflights (the API reachability probe and `clientSecretValidator`) for registration with
+`ServerApp.withConfigValidator`; it is empty when `TOOLUP_GITHUB_AUTH` is not enabled.
 
 ### Personal access tokens and machine callers
 
@@ -116,6 +120,7 @@ The token validator reads the same key to authenticate its check-token call.
 | Var | Purpose | Default |
 |---|---|---|
 | `TOOLUP_GITHUB_AUTH` | Opt-in flag for `fromEnv` (`1`/`true`/…). | unset ⇒ `fromEnv` returns `None` |
+| `TOOLUP_GITHUB_CLIENT_ID` | The OAuth app's client id; used when `fromEnv` is given a blank one. The client secret is never an env var. | unset ⇒ the provider refuses to build |
 | `TOOLUP_GITHUB_ALLOWED_ORGS` | Comma-separated org allow-list. | empty ⇒ any GitHub user |
 | `TOOLUP_GITHUB_API_BASE_URL` | Override for GitHub Enterprise Server (`https://<host>/api/v3`). | `https://api.github.com` |
 | `TOOLUP_GITHUB_CACHE_TTL_SECONDS` | Identity-cache TTL; `0` disables. Set-but-invalid fails fast. | `300` |
