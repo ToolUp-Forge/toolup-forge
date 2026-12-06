@@ -705,6 +705,36 @@ carelessly.
 > (concurrent redemptions, already-member, failed consume, failed add)
 > (Phase 1362)
 
+> **AN-16 — A revoked session is refused however its token arrives.**
+> *Enablement:* Active wherever a session registry is composed
+> (`ServerConfig.Stores.SessionRegistry`).
+> The provider that validates a token stamps it on the request: the token's
+> `jti`, or a SHA-256 of it, and whether it came in a header or a cookie, never
+> the token itself. The revocation check derives the session from that stamp
+> and reads no header or cookie of its own, so a token is one session whether it
+> arrives as a bearer header or in the `HttpOnly` session cookie, and when both
+> are present the session is the one the provider accepted. A revoked token is
+> refused by either carrier, and a sign-in that keeps its token in the cookie
+> is recorded, listed and revocable. The check runs on every route a principal
+> is resolved on: the API and its event streams, the diagnostics routes, and
+> page routes (server-rendered pages, the application shell, media and the
+> sign-in routes). Refusing a cookie-carried session also expires the cookie,
+> so the browser is signed out rather than refused until the token expires.
+> The OIDC and GitHub providers stamp; a provider that does not records no
+> sessions and has none refused.
+> **Evidence:**
+> `src/ToolUp.Platform.Core/Shared/Interfaces/IAuthProvider.fs`
+> (`AcceptedCredential`) ·
+> `src/ToolUp.Platform.Server/Server/SessionRevocationMiddleware.fs` ·
+> `src/ToolUp.Platform.Server/Server/SessionRegistry.fs`
+> (`SessionIdentity.ofAccepted`) ·
+> `src/AuthProviders/Oidc/OidcAuthProvider.fs` ·
+> `src/AuthProviders/GitHub/GitHubAuthProvider.fs` ·
+> `src/ToolUp.Platform.Tests/SessionRevocationCookieTests.fs` (header,
+> cookie and both present; page routes) ·
+> `docs/migrations/1293-session-revocation-reads-the-credential-the-provider-accepted.md`
+> (Phase 1293)
+
 ---
 
 ## 3. Authorisation
