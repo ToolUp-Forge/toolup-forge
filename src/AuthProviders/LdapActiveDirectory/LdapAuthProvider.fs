@@ -11,6 +11,7 @@ open Microsoft.AspNetCore.Http
 open ToolUp.Platform
 open ToolUp.Platform.Auth
 open ToolUp.Platform.Metrics
+open ToolUp.Platform.Scope
 open ToolUp.Platform.Secrets
 open ToolUp.AuthProviders.LdapConfig
 open ToolUp.AuthProviders.LdapDirectory
@@ -48,6 +49,12 @@ open ToolUp.Platform.Config.Auth
 // `LdapConnection.fs`).
 
 // ─── LDAP-specific metric names (shared `toolup.auth.validate.*`) ────
+
+/// What a caller is told when the directory did not accept the
+/// credentials, whatever the cause.
+[<Literal>]
+let private NotRecognisedMessage =
+    "the directory did not accept the presented credentials"
 
 let private ldapTags = Map.ofList [ AuthMetrics.ProviderTag, "ldap" ]
 
@@ -108,6 +115,55 @@ let private extractBasicCredentials (ctx: HttpContext) : BasicCredentials =
 let private hashCredentials (username: string) (password: string) : string =
     SHA256.HashData(Encoding.UTF8.GetBytes(username + ":" + password))
     |> Convert.ToHexString
+
+// ─── Failed-sign-in throttle ─────────────────────────────────────────
+//
+// Two in-process counters, one per source address and one per login
+// name, so a guessing run is stopped before it reaches the directory's
+// own lockout threshold. Both count the same failures and neither is
+// cleared by a success. An unknown name counts exactly like a known one,
+// so the throttle is no oracle for which names exist.
+
+/// The two failure counters one provider instance owns.
+type private Throttles = {
+    PerSource: TokenAttemptThrottle
+    PerUsername: TokenAttemptThrottle
+}
+
+module private Throttles =
+    let create () : Throttles =
+        let window = TimeSpan.FromSeconds(float LdapConfig.ThrottleWindowSeconds)
+
+        {
+            PerSource = TokenAttemptThrottle(LdapConfig.MaxFailuresPerSource, window)
+            PerUsername = TokenAttemptThrottle(LdapConfig.MaxFailuresPerUsername, window)
+        }
+
+    /// A login name is attacker-chosen, so the key is a bounded digest of
+    /// its lower-cased form rather than the name itself.
+    let usernameKey (username: string) : string =
+        SHA256.HashData(Encoding.UTF8.GetBytes(username.Trim().ToLowerInvariant()))
+        |> Convert.ToHexString
+
+    let sourceKey (ctx: HttpContext) : string =
+        match ctx.Connection.RemoteIpAddress with
+        | null -> "unknown"
+        | address -> address.ToString()
+
+    let isThrottled (t: Throttles) (ctx: HttpContext) (username: string) (now: DateTime) : bool =
+        t.PerSource.IsThrottled(sourceKey ctx, now)
+        || t.PerUsername.IsThrottled(usernameKey username, now)
+
+    let recordFailure (t: Throttles) (ctx: HttpContext) (username: string) (now: DateTime) : unit =
+        // Sweep elapsed windows before the maps grow past a fixed size.
+        if t.PerUsername.Count > 10000 then
+            t.PerUsername.Prune now
+
+        if t.PerSource.Count > 10000 then
+            t.PerSource.Prune now
+
+        t.PerSource.RecordFailure(sourceKey ctx, now) |> ignore
+        t.PerUsername.RecordFailure(usernameKey username, now) |> ignore
 
 // ─── No-op logger fallback ───────────────────────────────────────────
 
@@ -199,6 +255,7 @@ let private validate
     (config: LdapConfig)
     (groupMap: GroupRoleMap)
     (cache: ConcurrentDictionary<string, DateTimeOffset * AuthenticatedUser>)
+    (throttles: Throttles)
     (metrics: IMetricsSink)
     (log: ILogger)
     (ctx: HttpContext)
@@ -211,6 +268,14 @@ let private validate
     let refuse (counter: string) (reasonClass: string) (message: string) =
         incr counter
         Error(Some reasonClass, message)
+
+    // The answer for every credential the directory did not accept. An
+    // unknown login name, a name two entries answer to, a wrong password and
+    // a throttled attempt read the same to the caller; what actually
+    // happened goes to the log and the metric counter.
+    let refuseNotRecognised (counter: string) (detail: string) =
+        log.Warn $"LDAP credential not recognised: {detail}"
+        refuse counter CredentialRefusal.NotRecognised NotRecognisedMessage
 
     async {
         match extractBasicCredentials ctx with
@@ -249,6 +314,11 @@ let private validate
                 | Some user ->
                     incr ValidateCacheHit
                     return Ok user
+                | None when Throttles.isThrottled throttles ctx username DateTime.UtcNow ->
+                    return
+                        refuseNotRecognised
+                            ValidateInvalidCredentials
+                            "too many failed sign-ins from this source address or for this login name"
                 | None ->
                     match! factory.OpenServiceBound() with
                     | Error msg ->
@@ -289,18 +359,20 @@ let private validate
                                     CredentialRefusal.IssuerUnavailable
                                     (sprintf "directory search failed: %s" msg)
                         | Ok [] ->
+                            Throttles.recordFailure throttles ctx username DateTime.UtcNow
+
                             return
-                                refuse
+                                refuseNotRecognised
                                     ValidateUserNotFound
-                                    CredentialRefusal.NotRecognised
                                     "no directory user matches the presented username"
                         | Ok(_ :: _ :: _) ->
                             // More than one match — an ambiguous login
                             // attribute. Fail closed rather than guess.
+                            Throttles.recordFailure throttles ctx username DateTime.UtcNow
+
                             return
-                                refuse
+                                refuseNotRecognised
                                     ValidateAmbiguous
-                                    CredentialRefusal.NotRecognised
                                     "the presented username matches more than one directory entry"
                         | Ok [ userEntry ] ->
                             let userDn = userEntry.Dn
@@ -313,10 +385,11 @@ let private validate
                                         CredentialRefusal.IssuerUnavailable
                                         (sprintf "could not verify credentials: %s" msg)
                             | Ok false ->
+                                Throttles.recordFailure throttles ctx username DateTime.UtcNow
+
                                 return
-                                    refuse
+                                    refuseNotRecognised
                                         ValidateInvalidCredentials
-                                        CredentialRefusal.NotRecognised
                                         "the directory rejected the presented credentials"
                             | Ok true ->
                                 match deriveUserId config username userEntry with
@@ -346,9 +419,16 @@ let private validate
                                     }
 
                                     if config.CacheTtlSeconds > 0 then
-                                        let expiry = DateTimeOffset.UtcNow.AddSeconds(float config.CacheTtlSeconds)
+                                        let now = DateTimeOffset.UtcNow
 
-                                        cache[cacheKey] <- (expiry, user)
+                                        // Entries are only ever read by their own key, so
+                                        // an expired one would otherwise sit until restart.
+                                        if cache.Count > 1000 then
+                                            for KeyValue(key, (expiry, _)) in cache do
+                                                if expiry <= now then
+                                                    cache.TryRemove key |> ignore
+
+                                        cache[cacheKey] <- (now.AddSeconds(float config.CacheTtlSeconds), user)
 
                                     incr AuthMetrics.ValidateSuccess
                                     return Ok user
@@ -377,11 +457,12 @@ let private buildProvider
         metrics |> Option.defaultWith (fun () -> NoOpMetricsSink() :> IMetricsSink)
 
     let cache = ConcurrentDictionary<string, DateTimeOffset * AuthenticatedUser>()
+    let throttles = Throttles.create ()
 
     { new IAuthProvider with
         member _.GetUser ctx = async {
             let httpCtx = RequestContext.value ctx :?> HttpContext
-            let! result = validate factory config groupMap cache sink log httpCtx
+            let! result = validate factory config groupMap cache throttles sink log httpCtx
 
             match result with
             | Ok user ->
@@ -399,7 +480,7 @@ let private buildProvider
 
         member _.ValidateRequest ctx = async {
             let httpCtx = RequestContext.value ctx :?> HttpContext
-            let! result = validate factory config groupMap cache sink log httpCtx
+            let! result = validate factory config groupMap cache throttles sink log httpCtx
 
             match result with
             | Ok user ->

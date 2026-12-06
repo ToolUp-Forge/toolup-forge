@@ -786,6 +786,14 @@ The companion's [README](https://github.com/ToolUp-Forge/toolup-forge/blob/main/
 has the builders and the configuration table; [`docs/migrations/1292-the-github-provider-accepts-only-tokens-issued-to-this-deployment.md`](../migrations/1292-the-github-provider-accepts-only-tokens-issued-to-this-deployment.md)
 has the adoption steps.
 
+### `ToolUp.AuthProviders.LdapActiveDirectory` (LDAP / Active Directory)
+
+Binds to the directory as the user over HTTP Basic. Three behaviours worth knowing before you point it at a production directory:
+
+- **One answer for every refused credential.** An unknown login name, a name two entries answer to, a wrong password and a throttled attempt all return the same message (`the directory did not accept the presented credentials`) and the same audit class (`credential_not_recognised`), so a caller cannot tell which login names exist. The distinction is in the server log and in the per-cause `toolup.auth.validate.*` counters.
+- **Failed sign-ins are throttled in process.** Per login name (case-insensitive) the provider stops asking the directory after 3 failures in 15 minutes, and per source address after 10 failures in 15 minutes, using `TokenAttemptThrottle`. The caps sit below the lockout threshold directories commonly use (5 to 10), so the provider refuses before the directory locks the account. The counters are per process and do not survive a restart; a success does not clear them. Behind a proxy, configure forwarded headers so the source address is the client's.
+- **The identity cache is short.** `CacheTtlSeconds` defaults to 30 seconds. A password changed or revoked at the directory is still honoured for up to that long. Set it to `0` to bind on every request, or raise it knowingly through `TOOLUP_LDAP_CACHE_TTL_SECONDS`.
+
 ## Directory companions
 
 A *directory* companion is not an `IAuthProvider`. It implements `IUserDirectory`, a separate substrate the SDK's team-management surface uses to look people up rather than to sign them in: a typeahead over the identity provider's directory (`SearchUsers`), a reverse batch lookup that turns stored user ids into names and emails in the admin tables (`ResolveUsers`), and a branded invitation email (`NotifyInvitation`).
