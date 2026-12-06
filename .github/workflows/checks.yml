@@ -65,13 +65,15 @@
 # loudly instead of burning the 6-hour default — which is exactly how
 # the `ToolUp.Cli.Tests` hang above was caught rather than missed.
 #
-# The concurrency group cancels superseded runs (PR force-push, branch
-# updates) so CI minutes don't pile up on rapid iteration:
-# `cancel-in-progress: true` is the cheap auto-cancel of stale CI. The
-# group keys on the ref, so runs on two different branches never cancel
-# each other: two landings gated at once, each on its own branch, run
-# side by side. Only a newer run on the SAME ref cancels an older one,
-# and a cancelled run is a red, never a green.
+# The concurrency group cancels superseded runs on a branch (PR
+# force-push, branch updates) so CI minutes don't pile up on rapid
+# iteration: `cancel-in-progress: true` is the cheap auto-cancel of stale
+# CI. The group keys on the ref, so runs on two different branches never
+# cancel each other: two landings gated at once, each on its own branch,
+# run side by side. On a branch a newer run cancels an older one, and a
+# cancelled run is a red, never a green. On `main` every run is a group
+# of its own and runs to completion: each landed commit gets its own
+# verdict (the block below says why, with the measurement).
 #
 # ─── Authentication ──────────────────────────────────────────────────
 #
@@ -113,7 +115,18 @@ concurrency:
   # with later runs on that same branch. A push to `main` must not cancel
   # the scheduled run, which is on the same ref and records the map; it
   # gets a group of its own.
-  group: checks-${{ github.ref }}${{ github.event_name == 'schedule' && '-schedule' || '' }}
+  #
+  # Every run on `main` is a group of its own (keyed on the run id), so a
+  # later push never cancels it. A run cancelled by the next push leaves
+  # its commit with no verdict, and a red the cancelled commit introduced
+  # is then first reported against a later one. Measured over the 105
+  # `main` runs from 2026-11-25 to 2026-12-06: 15 were cancelled by the
+  # next push, most of them 33 to 58 minutes into `verify-all`, so the
+  # minutes were spent and the verdict thrown away; letting them finish
+  # would have cost about 435 job-minutes more, about 4 % of the 10,557
+  # those runs used. A pending run is not replaced either, because no
+  # two runs on `main` share a group.
+  group: checks-${{ github.ref }}${{ github.event_name == 'schedule' && '-schedule' || '' }}${{ github.ref == 'refs/heads/main' && format('-{0}', github.run_id) || '' }}
   cancel-in-progress: true
 
 permissions:
@@ -354,6 +367,20 @@ jobs:
   # must fail loudly rather than burn the 6-hour default, which is
   # exactly how (1) was caught.
   #
+  # The limit is 90 minutes outside the weekly schedule. Measured over
+  # the 111 green jobs from 2026-11-25 to 2026-12-06: median 50 minutes,
+  # 95th percentile 58, longest 59.8, and the times fall in two bands by
+  # runner speed (about 37-50 and 55-60; the solution build alone is 8
+  # to 14 minutes). Three more jobs were killed at the old 60-minute
+  # limit with every pack green so far, the run reading red for no
+  # defect. 90 leaves 30 minutes over the slowest green job, for the
+  # suite's growth and a slow runner, and a hang still fails in an
+  # hour and a half. Splitting the job instead was weighed and not
+  # taken: its build-heavy legs are `Samples` (median 12.8 minutes,
+  # longest 16.8) and `FuaranCoBuild` (5.9, 7.5), a second job would
+  # pay its own checkout, restore and build of what they reference,
+  # and `VerifyAll` has no way to leave a `Local` row to another job.
+  #
   # ── The CloudParity emulator legs are NOT armed IN THIS JOB ─────────
   #
   # `CloudParity` is one of the fourteen packs below, so it RUNS here on
@@ -408,7 +435,7 @@ jobs:
   verify-all:
     runs-on: ubuntu-latest
     # The scheduled run records the coverage map before the suite.
-    timeout-minutes: ${{ github.event_name == 'schedule' && 210 || 60 }}
+    timeout-minutes: ${{ github.event_name == 'schedule' && 210 || 90 }}
     steps:
       - uses: actions/checkout@v6
 
@@ -698,9 +725,9 @@ jobs:
           # between this number and the manifest, and `Gate --render`
           # rewrites it; a new row moves it without a hand count.
           EXPECTED_PACKS: 61
-          # Part of the memory-headroom block above. Since Phase 731
-          # VerifyAll builds ONCE and then launches each pack's built dll
-          # directly, so the per-pack inner builds this originally guarded
+          # Part of the memory-headroom block above. VerifyAll builds
+          # ONCE and then launches each pack's built dll directly, so
+          # the per-pack inner builds this originally guarded
           # against are gone; the single up-front build still spawns
           # reusable MSBuild workers that would otherwise sit idle holding
           # fsc compile state while the test hosts run. With node reuse

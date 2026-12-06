@@ -47,7 +47,7 @@ let private mountCounter (id: string) (attach: Attach) (view: int -> (CounterMsg
         (Component.plain init update (fun _ -> Map.empty) (ElementView.ofView view))
         RemoteEffect.interpreter
         ()
-    |> ignore
+    |> fun mounted -> NodeTest.atCaseEnd (fun () -> mounted.Unmount())
 
 // ─── A throwing view keeps the last good tree ──────────────────────────
 
@@ -80,6 +80,7 @@ let private heldViewTests =
                         Html.p [ prop.id "held-t-out"; prop.text (sprintf "count %d" model) ])
 
             let mounted = Client.mountAt "held-t" Fresh (ModelStore()) program
+            NodeTest.atCaseEnd (fun () -> mounted.Unmount())
             JS.setTimeout (fun () -> mounted.Dispatch Bump |> ignore) 80 |> ignore
 
             fun () ->

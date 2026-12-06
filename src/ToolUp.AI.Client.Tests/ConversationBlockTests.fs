@@ -736,6 +736,67 @@ let private themeTests =
                 Fuaran.UI.Charts.clearChartStyle ()
     ]
 
+// ─── A case's mounts end with the case ─────────────────────────────────
+
+[<Emit("new Promise(r => setTimeout(() => r($0), $1))")>]
+let private resolvesAfter (value: obj) (ms: int) : JS.Promise<obj> = jsNative
+
+let mutable private lateCaseEnded = false
+let mutable private lateRendersAfterEnd = 0
+let mutable private plainTeardownRan = false
+
+let private lateBody (_props: {| Title: string |}) : ReactElement =
+    if lateCaseEnded then
+        lateRendersAfterEnd <- lateRendersAfterEnd + 1
+
+    Html.p "late surface"
+
+/// Mounting as the pack's shell mounts do, with the runtime's names in scope
+/// here only.
+module private CaseEndMount =
+    open Fuaran.MVU
+    open Fuaran.MVU.React
+
+    /// Mount `view` on the runtime at `id`, and unmount it when the case ends.
+    let untilCaseEnd (id: string) (view: unit -> ReactElement) =
+        let init () : int * Step<int, RemoteEffect<int>> list = 0, []
+        let update (_: int) (model: int) : int * Step<int, RemoteEffect<int>> list = model, []
+
+        Live.elements
+            id
+            Fresh
+            (Host.create (fun () -> 0L) 0UL ignore)
+            (Component.plain init update (fun _ -> Map.empty) (ElementView.ofView (fun _ _ -> view ())))
+            RemoteEffect.interpreter
+            ()
+        |> fun mounted -> atCaseEnd (fun () -> mounted.Unmount())
+
+/// A deferred surface whose code arrives after its case has ended renders
+/// nothing in the case that runs next: the case's mount ends with it.
+let private caseEndTests =
+    testList "a case's mounts end with the case" [
+        testCaseDeferred "a deferred surface is mounted and its case ends before its code arrives" 50
+        <| fun () ->
+            installDom "late-a" |> ignore
+
+            CaseEndMount.untilCaseEnd "late-a" (fun () ->
+                TreeSurface.deferred "test.late-surface" (fun () -> resolvesAfter (box lateBody) 200) {|
+                    Title = "late"
+                |})
+
+            fun () -> lateCaseEnded <- true
+
+        testCaseDeferred "nothing of the case before renders while this one runs" 500
+        <| fun () ->
+            installDom "late-b" |> ignore
+            fun () -> Expect.equal lateRendersAfterEnd 0 "the earlier case's deferred surface rendered after it ended"
+
+        testCase "a plain case registers a teardown" (fun () -> atCaseEnd (fun () -> plainTeardownRan <- true))
+
+        testCase "and it ran when that case ended" (fun () ->
+            Expect.isTrue plainTeardownRan "the teardown a plain case registered ran when it ended")
+    ]
+
 let tests =
     testList "Conversation block render (Phase 1130)" [
         noBlockTests
@@ -745,4 +806,5 @@ let tests =
         mountedTests
         panelTests
         themeTests
+        caseEndTests
     ]

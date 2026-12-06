@@ -450,6 +450,7 @@ let mount (state: RailState) : MountedRail =
 
     let root = createRoot host
     act (fun () -> root?render element |> ignore)
+    NodeTest.atCaseEnd (fun () -> act (fun () -> root?unmount () |> ignore))
     { Window = dom.window; Host = host }
 
 /// Dispatch one DOM event of `kind` at `target`, inside React's `act`.
