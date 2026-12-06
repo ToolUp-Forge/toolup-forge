@@ -1321,6 +1321,362 @@ let fittedTests =
         }
     ]
 
+// ── A series published at a finer grain ───────────────────────────
+
+let private rollUpMetric (id: string) (rollUp: RollUp option) : MetricRegistration = {
+    Module = "TestModule"
+    Definition = {
+        KernelFixtures.metric id id "GBP" "currency" "N0" with
+            RollUp = rollUp
+    }
+}
+
+/// Revenue adds up, a share does not, and units declare no roll-up.
+let private rollUps: IMetricRegistry =
+    MetricRegistry.build [
+        rollUpMetric "revenue" (Some(Additive(DecimalText.ofDecimal 1m)))
+        rollUpMetric "share" (Some NonAdditive)
+        rollUpMetric "units" None
+    ] []
+
+let private anyMetric = {
+    trend with
+        Metrics = [ "revenue"; "share"; "units" ]
+}
+
+let private periodIn (grain: ForecastPeriod) (index: int64) : TemporalExtent =
+    KernelFixtures.period
+        (ForecastPeriodIndex.start grain index)
+        (ForecastPeriodIndex.start grain (index + 1L))
+        (Some(ForecastPeriodIndex.label grain index))
+
+let private factIn (f: Fixture) (metric: string) (grain: ForecastPeriod) (index: int64) (value: decimal) : Fact =
+    assertFact f {
+        draft 0L value Surfaceable with
+            Metric = MetricRef metric
+            Period = periodIn grain index
+    }
+
+/// The index of 2026-W01's Monday, 2025-12-29.
+let private firstDay =
+    ForecastPeriodIndex.tryParse ForecastPeriod.Day "2025-12-29"
+    |> Option.defaultWith (fun () -> failtest "a day")
+
+/// The days of 2026-W01 to W04, whose weeks sum to the worked example's 10,
+/// 13, 13 and 17; the day at `skip` (counted from 2025-12-29) is left out.
+let private dailyHistoryWithout (skip: int option) (f: Fixture) (metric: string) : Fact list =
+    [
+        [ 1; 1; 1; 1; 2; 2; 2 ]
+        [ 1; 2; 2; 2; 2; 2; 2 ]
+        [ 1; 2; 2; 2; 2; 2; 2 ]
+        [ 2; 2; 2; 2; 3; 3; 3 ]
+    ]
+    |> List.concat
+    |> List.indexed
+    |> List.filter (fun (k, _) -> Some k <> skip)
+    |> List.map (fun (k, v) -> factIn f metric ForecastPeriod.Day (firstDay + int64 k) (decimal v))
+
+let private dailyHistory = dailyHistoryWithout None
+
+let private requestFor (metric: string) (name: string) (from: string) (to': string) (horizon: int) : obj =
+    box {|
+        forecast = name
+        metric = metric
+        subject_hierarchy = "brand"
+        subject_path = "acme"
+        from = from
+        ``to`` = to'
+        horizon = horizon
+    |}
+
+/// Ask the `forecast` tool over `registry`.
+let private askOver (registry: IMetricRegistry option) (f: Fixture) (declared: NarrativeForecasts) (args: obj) =
+    let json =
+        NarrativeForecasts.executeWith
+            declared
+            f.Store
+            f.Disclosure
+            registry
+            (TestScope.resolved f.Scope)
+            "analyst"
+            (JsonSerializer.Serialize args)
+        |> Async.RunSynchronously
+
+    JsonDocument.Parse(json).RootElement.Clone()
+
+let private refusedOver (registry: IMetricRegistry option) (f: Fixture) declared args : string =
+    let root = askOver registry f declared args
+
+    match property "error" root with
+    | Some error -> error
+    | None -> failtestf "the forecast must be refused, got %s" (root.GetRawText())
+
+let private gateOverRegistry (f: Fixture) (declared: NarrativeForecasts) =
+    FactNarrativeGroundingGate.createWithDeclarations
+        NarrativeCalculations.empty
+        declared
+        f.Store
+        f.Disclosure
+        (Some rollUps)
+        []
+        f.Issuer
+
+let private inputsOf (root: JsonElement) : string list = [
+    for i in root.GetProperty("history").GetProperty("inputs").EnumerateArray() -> i.GetString()
+]
+
+/// The tool's answer with every value a run mints (Fact ids, as-of,
+/// address) replaced by a name, so two runs compare byte for byte.
+let private normalised (facts: Fact list) (root: JsonElement) : string =
+    let reference = property "reference" root |> Option.defaultValue ""
+    let address = reference.Substring(reference.LastIndexOf '/' + 1)
+    let asOf = facts |> List.map _.AsOf |> List.max
+
+    facts
+    |> List.indexed
+    |> List.fold (fun (text: string) (k, fact) -> text.Replace(fact.FactId, sprintf "<fact %d>" k)) (root.GetRawText())
+    |> _.Replace(address, "<address>")
+    |> _.Replace(string asOf.Ticks, "<as-of ticks>")
+    |> _.Replace(Instant.toWire asOf, "<as-of>")
+
+let rollUpTests =
+    testList "a series published at a finer grain" [
+
+        test "a series at the declared grain answers byte for byte as it always has, address and all" {
+            let f = fixture ()
+            let facts = history f
+
+            let root =
+                askOver (Some rollUps) f forecasts (request "weekly-trend" "2026-W01" "2026-W04" 2)
+
+            Expect.equal
+                (normalised facts root)
+                """{"backtest":"backtest MAE 2","fit":{"n":4,"rSquared":0.8909,"sigma":1},"forecast":"weekly-trend","history":{"asOf":"<as-of>","from":"2026-W01","inputs":["<fact 0>","<fact 1>","<fact 2>","<fact 3>"],"to":"2026-W04"},"method":"linearTrend","points":[{"cite":"[[forecast|Forecast for 2026-W05: 18 (backtest MAE 2)|fcst:weekly-trend@1/revenue~brand~acme/2026-W01..2026-W04/2/<as-of ticks>/<address>]]","interval":null,"period":"2026-W05","rendering":"Forecast for 2026-W05: 18 (backtest MAE 2)"},{"cite":"[[forecast|Forecast for 2026-W06: 21 (backtest MAE 2)|fcst:weekly-trend@1/revenue~brand~acme/2026-W01..2026-W04/2/<as-of ticks>/<address>]]","interval":null,"period":"2026-W06","rendering":"Forecast for 2026-W06: 21 (backtest MAE 2)"}],"reference":"fcst:weekly-trend@1/revenue~brand~acme/2026-W01..2026-W04/2/<as-of ticks>/<address>"}"""
+                "the answer as before"
+
+            let reference = property "reference" root |> Option.defaultValue ""
+
+            let expected =
+                match
+                    ForecastDeclaration.evaluate
+                        trend
+                        (series [ 10m; 13m; 13m; 17m ])
+                        (targetsAfter (series [ 10m; 13m; 13m; 17m ]) 2)
+                with
+                | Ok result ->
+                    ForecastDeclaration.address
+                        trend
+                        acme
+                        "2026-W01..2026-W04"
+                        2
+                        (facts |> List.map _.AsOf |> List.max)
+                        (facts |> List.map _.FactId)
+                        result
+                | Error e -> failtestf "the worked example must fit: %s" (ForecastRefusal.describe e)
+
+            Expect.stringEnds reference ("/" + expected) "the canonical tuple is unchanged"
+        }
+
+        test "a weekly forecast over an additive metric published daily sums each week's days, and the gate admits it" {
+            let f = fixture ()
+            let days = dailyHistory f "revenue"
+
+            let root =
+                askOver (Some rollUps) f forecasts (request "weekly-trend" "2026-W01" "2026-W04" 2)
+
+            match property "reference" root with
+            | None -> failtestf "the forecast must be computed, got %s" (root.GetRawText())
+            | Some reference ->
+                let rendering = root.GetProperty("points").[0].GetProperty("rendering").GetString()
+
+                Expect.equal rendering "Forecast for 2026-W05: 18 (backtest MAE 2)" "the worked example, from its days"
+
+                Expect.stringStarts
+                    reference
+                    "fcst:weekly-trend@1/revenue~brand~acme/2026-W01..2026-W04/2/"
+                    "the reference reads as a weekly forecast"
+
+                Expect.stringEnds reference "/day" "and names the grain its points were summed from"
+                Expect.equal (inputsOf root) (days |> List.map _.FactId) "every day summed, in period order"
+
+                match check f (gateOverRegistry f forecasts) (stating rendering reference) with
+                | Grounded citations ->
+                    Expect.contains
+                        citations
+                        {
+                            ReferenceKind = DeclaredForecast.ReferenceKind
+                            Reference = reference
+                        }
+                        "cited as a forecast"
+                | other -> failtestf "the gate must admit what it sums and fits again, got %A" other
+
+                // Weekly figures land beside the days: the reference still reads
+                // the grain it names, so the forecast as cited holds.
+                history f |> ignore
+
+                Expect.isEmpty
+                    (reasonsOf (check f (gateOverRegistry f forecasts) (stating rendering reference)))
+                    "the cited forecast still holds"
+
+                Expect.isNonEmpty
+                    (reasonsOf (check f (gateOver f forecasts) (stating rendering reference)))
+                    "a gate with no registry cannot say the days add up, so it never admits their sum"
+        }
+
+        test "a weekly forecast at its own grain is read at it, whatever finer facts the series also holds" {
+            let f = fixture ()
+            dailyHistory f "revenue" |> ignore
+            let weeks = history f
+
+            let root =
+                askOver (Some rollUps) f forecasts (request "weekly-trend" "2026-W01" "2026-W04" 2)
+
+            Expect.equal (inputsOf root) (weeks |> List.map _.FactId) "the weekly facts, never the days"
+
+            Expect.isFalse
+                ((property "reference" root |> Option.defaultValue "").EndsWith "/day")
+                "and the reference names no source grain"
+        }
+
+        test "a metric that does not add up is never summed, and the refusal says why" {
+            let f = fixture ()
+            let declared' = declared [ anyMetric ]
+            dailyHistory f "share" |> ignore
+            dailyHistory f "units" |> ignore
+            dailyHistory f "revenue" |> ignore
+
+            Expect.stringContains
+                (refusedOver (Some rollUps) f declared' (requestFor "share" "weekly-trend" "2026-W01" "2026-W04" 1))
+                "metric 'share' is published by day and is not declared additive, so its days are never summed into an ISO week"
+                "a non-additive metric"
+
+            Expect.stringContains
+                (refusedOver (Some rollUps) f declared' (requestFor "units" "weekly-trend" "2026-W01" "2026-W04" 1))
+                "metric 'units' is published by day and is not declared additive"
+                "a metric that declares no roll-up adds up no more than a non-additive one"
+
+            Expect.stringContains
+                (refusedOver None f declared' (requestFor "revenue" "weekly-trend" "2026-W01" "2026-W04" 1))
+                "metric 'revenue' is published by day, and no metric registry is composed to say whether it adds up"
+                "no registry, no sum"
+        }
+
+        test "a week missing a day is a gap, never a partial sum; the newest, still-open week is never read" {
+            let f = fixture ()
+            // 2026-01-14, the Wednesday of W03.
+            dailyHistoryWithout (Some 16) f "revenue" |> ignore
+
+            Expect.equal
+                (refusedOver (Some rollUps) f forecasts (request "weekly-trend" "2026-W01" "2026-W04" 1))
+                "forecast 'weekly-trend' has no point for 2026-W03; a gap is never filled in"
+                "the declaration's gap rule"
+
+            let g = fixture ()
+            dailyHistory g "revenue" |> ignore
+
+            // W05 so far: Monday to Wednesday.
+            for k in 28..30 do
+                factIn g "revenue" ForecastPeriod.Day (firstDay + int64 k) 2m |> ignore
+
+            Expect.equal
+                (refusedOver (Some rollUps) g forecasts (request "weekly-trend" "2026-W02" "2026-W05" 1))
+                "forecast 'weekly-trend' has no point for 2026-W05; a gap is never filled in"
+                "an open week is incomplete"
+
+            Expect.isSome
+                (property
+                    "reference"
+                    (askOver (Some rollUps) g forecasts (request "weekly-trend" "2026-W01" "2026-W04" 1)))
+                "a history that ends before it answers"
+        }
+
+        test "a forecast declared finer than its facts, or at a grain they do not nest in, is refused by name" {
+            let f = fixture ()
+            history f |> ignore
+
+            let daily = {
+                trend with
+                    Name = "daily-trend"
+                    Period = ForecastPeriod.Day
+                    StructuralBreaks = []
+            }
+
+            let monthly = {
+                trend with
+                    Name = "monthly-trend"
+                    Period = ForecastPeriod.Month
+                    MinimumHistory = 3
+                    StructuralBreaks = []
+            }
+
+            let declared' = declared [ daily; monthly ]
+
+            Expect.stringContains
+                (refusedOver (Some rollUps) f declared' (requestFor "revenue" "daily-trend" "2025-12-29" "2026-01-25" 1))
+                "metric 'revenue' is published by ISO week, coarser than the forecast's day; a period is never split"
+                "a declared grain finer than the facts"
+
+            Expect.stringContains
+                (refusedOver (Some rollUps) f declared' (requestFor "revenue" "monthly-trend" "2025-12" "2026-02" 1))
+                "metric 'revenue' is published by ISO week, and an ISO week is not a part of a month"
+                "a grain pair with no exact containment"
+        }
+
+        testCaseAsync "the certificate names the grain a forecast was summed from and seals every fact summed"
+        <| async {
+            let f = fixture ()
+            let days = dailyHistory f "revenue"
+
+            let root =
+                askOver (Some rollUps) f forecasts (request "weekly-trend" "2026-W01" "2026-W04" 1)
+
+            let reference =
+                property "reference" root
+                |> Option.defaultWith (fun () -> failtestf "computed, got %s" (root.GetRawText()))
+
+            let rendering = root.GetProperty("points").[0].GetProperty("rendering").GetString()
+
+            let gate = gateOverRegistry f forecasts
+            let document = stating rendering reference
+            let scope = TestScope.resolved f.Scope
+            let! verdict = gate.Check(scope, "reader", FactToolResult, document)
+
+            let citations =
+                match verdict with
+                | Grounded citations -> citations
+                | other -> failtestf "must pass first, got %A" other
+
+            match!
+                (gate :?> IInstructedNarrativeGroundingGate)
+                    .CertifyWith(
+                        scope,
+                        "reader",
+                        FactToolResult,
+                        "narrative-fcst-days",
+                        document,
+                        GroundingCheckOptions.none,
+                        citations
+                    )
+            with
+            | Error reason -> failtestf "the certificate must issue: %s" reason
+            | Ok issued ->
+                Expect.containsAll issued.CitedFactIds (days |> List.map _.FactId) "the chain reaches every day"
+
+                let sealedCert =
+                    JsonSerializer.Deserialize<GroundingCertificate>(issued.CertificateJson, PlatformJson.options)
+
+                match sealedCert.Body.Admissions with
+                | Some [ admission ] ->
+                    let attribute name =
+                        CertificateAdmission.attribute name admission |> Option.defaultValue []
+
+                    Expect.equal (attribute CertificateAdmission.InputsAttribute) (days |> List.map _.FactId) "its days"
+                    Expect.equal (attribute NarrativeForecasts.SourceGrainAttribute) [ "day" ] "the grain summed from"
+                    Expect.equal (attribute CertificateAdmission.HistoryAttribute) [ "2026-W01"; "2026-W04" ] "in weeks"
+                | other -> failtestf "one admission must be sealed, got %A" other
+        }
+    ]
+
 let tests =
     testList "declared narrative forecasts" [
         declarationTests
@@ -1330,4 +1686,5 @@ let tests =
         compositionTests
         promptTests
         signingTests
+        rollUpTests
     ]

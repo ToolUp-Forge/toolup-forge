@@ -1,6 +1,6 @@
 # forge composition profile
 
-This folder publishes **forge's composition profile**, `server-app-host` 8.0: the vocabulary a composition carries when
+This folder publishes **forge's composition profile**, `server-app-host` 8.1: the vocabulary a composition carries when
 forge is the evaluator it reduces to. It is a profile of the
 [App-composition wire specification](https://github.com/Fuaran-Build/fuaran-app-composition-specification), format
 version 1, which registers it in its §8.5 and names this folder as its home. forge is the evaluator Fuaran app
@@ -54,6 +54,8 @@ facts, and the calendar features a fitted forecast reads, from a reference datas
 that learns from the claims its narratives' publication check refuses and proposes wording changes for approval.
 8.0 states every member's type and presence in a closed grammar and names every object a member holds as a shape; a
 composition valid at 7.19 is valid at 8.0, and a reader of the registry reads the new form (§P1).
+8.1 states that a forecast sums an additive metric published at a finer grain into each declared period, complete
+periods only, where its series holds no fact at its own grain.
 
 ## Licence
 
