@@ -416,8 +416,20 @@ what opens each prose path and the move: [`docs/migrations/1395-prose-lane.md`](
 
 How long the gate takes is a committed record, not a figure to quote: read `gate-timings.json` at the repository root.
 It is the fold of the admission journal, and it states its window (`since`, `until`), the runs it folds and the
-machines that ran them. Per lane it gives the median and p90 wall clock of the green `VerifyAll` runs. Per row it gives
-the median seconds over the green full-lane runs. A run is green when its exit code is 0 and no leg failed.
+machines that ran them. Per lane it gives, over the green `VerifyAll` runs, the median and p90 wall clock and beside
+them `body`, the median and p90 of the run under the gate. Per row it gives the median seconds over the green full-lane
+runs. A run is green when its exit code is 0 and no leg failed.
+
+Which figure to read:
+
+- **To plan how long a landing holds the machine, read a lane's `median` and `p90` when the lane carries `body`.** They
+  are `wallSeconds`, from the run's `startedAt` to its `endedAt`: the admission wait and every leg, and, when the
+  launcher set `TOOLUP_VERIFY_STARTED_AT`, its restore, format check and solution build too. Without the stamp the
+  clock starts with the `VerifyAll` process, so those earlier steps are not in it. They fold only the runs whose
+  journal line records a wall clock.
+- **To compare a lane with its rows, read `body`.** It is `elapsedSeconds`, which is what the row medians sum to.
+- **A lane without `body` has no run that recorded a wall clock**, and its `median` and `p90` are the body.
+- **A row's budget is always a body figure.** The stale-holder bound sums row medians and never a lane figure.
 
 - `dotnet run --project Build.fsproj -- GateTimings --record` writes it. The window is seven days (`--since <days>`
   widens it) ending at the newest recorded run, so the same journal folds to the same record whenever it is folded. A
@@ -441,9 +453,10 @@ machine-local, the record is published.
 A change to the journal line is tested through `VerifyGate.journalled`, the seam `VerifyGate.around` runs every gated
 target through. It takes the journal directory, the legs the run recorded and the lock's name: the driver passes the
 clone's common git directory, `Gate.lastRun` and the named mutex; a test passes a scratch directory, legs of its own
-and a minted name, so it never contends for the gate the `VerifyAll` running it holds. The record is built in that one
-place, and `VerifyGateTests` asserts on the line it journals (the exit a returned or thrown failure records, a failed
-leg under `exit 0` that is not green at fold, the admission names the fold reads), never on a hand-written fixture.
+and a minted name, so it never contends for the gate the `VerifyAll` running it holds. The driver also passes the
+run's start, and a test passes a start of its own. The record is built in that one place, and `VerifyGateTests` asserts
+on the line it journals (the exit a returned or thrown failure records, a failed leg under `exit 0` that is not green at
+fold, the admission names the fold reads, a wall clock never below the body), never on a hand-written fixture.
 
 ## What the gate reads: `gate-reads.json`, and what belongs in `reads` versus `notRead`
 

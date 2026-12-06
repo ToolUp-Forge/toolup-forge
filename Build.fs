@@ -2313,7 +2313,9 @@ let main args =
     ]
 
     let blobDownloadAllowList = [
-        // Excluded from the move by Phase 1061's own rule until 976 and 979 ship.
+        // Excluded from the move by the move's own rule until range predicates
+        // evaluate on the head's value and the outbox withdraw binds to the
+        // save it witnessed.
         "EntityOutbox.fs"
     ]
 
@@ -5276,7 +5278,8 @@ let main args =
     // per-lane and per-row medians. `--record` writes the fold to
     // `gate-timings.json`, the committed record the rows' budgets are read
     // from: the window is `--since` days (default seven) ending at the
-    // newest recorded run, so the same journal folds to the same record.
+    // newest recorded run, so the same journal folds to the same record,
+    // and a record that already renders to that fold is left as it is.
     //
     //   dotnet run -- GateTimings [--since <days>] [--record]
     Target.create "GateTimings" (fun _ ->
@@ -5315,12 +5318,12 @@ let main args =
                 | Ok folded ->
                     let existing =
                         if File.Exists path then
-                            GateManifest.parseTimings (File.ReadAllText path) |> Result.toOption
+                            Some(File.ReadAllText path)
                         else
                             None
 
                     match existing with
-                    | Some e when { e with FoldedAt = None } = folded ->
+                    | Some text when GateManifest.holdsFold text folded ->
                         Trace.tracefn
                             "▶ GateTimings --record: %s already holds this fold (%d run(s)); not rewritten."
                             GateManifest.GateTimingsFile

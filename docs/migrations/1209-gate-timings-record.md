@@ -108,6 +108,54 @@ Two readings of the table:
 
 The `fast` lane has two green runs. Three other fast runs in the window had a failed leg and are not green.
 
+## A lane's wall clock beside its body
+
+Until this change a lane's `median` and `p90` were labelled wall clock and were not. They folded `elapsedSeconds`, which
+a Stopwatch measures from the moment the gate is acquired to the moment the body returns: the admission wait is not in
+it, nor is anything that ran before the `VerifyAll` process. `GateTimings`' printed table called the same figure "median
+wall clock".
+
+Now:
+
+- **The journal line gains `startedAt`, `endedAt` (ISO-8601 UTC, to the second) and `wallSeconds` (seconds, one
+  decimal)**, the difference between the two instants measured before rounding. `at` is still written, equal to
+  `endedAt`, as an alias for one release. `elapsedSeconds` is unchanged. A line written before this carries none of the
+  three, and nothing reads a wall clock from it: never zero, never `at` less `at`.
+- **What `wallSeconds` covers.** `endedAt` is taken when the record is appended. `startedAt` is the instant a launcher
+  stamped in `TOOLUP_VERIFY_STARTED_AT` (ISO-8601) when it set one, no later than the `VerifyAll` process started and
+  no more than an hour before; otherwise it is the `VerifyAll` process's own start. From the process's start, the wall
+  clock holds the admission wait and every leg, and not the steps `verify.ps1` runs before that process: tool restore,
+  the format check, the SPDX headers and the solution build. `verify.ps1` sets no stamp today, so every new line reads
+  from the process's start until it does.
+- **Per lane the record carries both figures.** `median` and `p90` are the wall clock, what a landing waits, folded over
+  the green runs whose line records one; `body: { median, p90 }` is `elapsedSeconds` over every green run, which is what
+  the rows sum to; `runs` counts the green runs. A lane none of whose runs records a wall clock carries no `body`, and
+  its `median` and `p90` are the body, as before. So a wall figure is never written without `body`, and a reader that
+  finds no `body` reads `median` as the body. The record's `_` note says the same. A planner wants the wall clock.
+- **`until` is the newest run's `endedAt`.** `since`, `runs`, `machines`, `foldedAt` and `rows` are unchanged.
+- **Budgets stay body figures.** A row's budget is its median over the green full-lane runs, as before, and the
+  stale-holder bound sums those. No lane figure reaches a row budget, and `VerifyGateTests` holds that.
+- **`GateTimings --record` compares the text it would write, not the parsed figures**, so a change to how the record is
+  written (its note, a member) rewrites a record whose figures did not move. A second `--record` over the same journal
+  is still a no-op.
+
+### Wall against body for the window
+
+No journal line in the current record's window carries a wall clock yet, so the table below pairs each landing's own
+gate record (the elapsed time of the whole `verify.ps1` run) with the journal line its `VerifyAll` wrote. These are
+the 16 green full-lane landings this machine gated between 2026-11-30 and 2026-12-06, the window the current record
+folds.
+
+| Figure | Median | p90 |
+|---|---|---|
+| Whole `verify.ps1` run, what a landing waits | 1730.1 s (28.8 min) | 1836.8 s (30.6 min) |
+| `VerifyAll` body (`elapsedSeconds`) | 1587.3 s (26.5 min) | 1799.7 s (30.0 min) |
+| Before the `VerifyAll` process: restore, format check, headers, solution build | 148.0 s | 33.3 s to 198.4 s (range) |
+
+No run in the window waited for admission (`waitedSeconds` 0 on every line). So the wall clock the journal records from
+the process's start reads close to the body on this machine today, and lies about 2 to 10 per cent below what a landing
+waits, until `verify.ps1` stamps its own start.
+
 ## Rollback
 
 Delete `gate-timings.json` and its `notRead` entry, and drop the `timingsFindings` call from `GateReconcile` and

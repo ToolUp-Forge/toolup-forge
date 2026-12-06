@@ -69,9 +69,10 @@
 /// (`dotnet <pack>.dll --filter …`) never passes through this driver.
 ///
 /// **The admission record.** Every gated run appends one line to
-/// `<common git dir>/fuaran-gate/verify-runs.jsonl` — when, which target
-/// and lane, how it was admitted and how long it waited, how long it ran,
-/// how it exited, which machine ran it, and each row's verdict and
+/// `<common git dir>/fuaran-gate/verify-runs.jsonl` — when it started and
+/// ended, which target and lane, how it was admitted and how long it
+/// waited, how long its body ran and how long the whole run took, how it
+/// exited, which machine ran it, and each row's verdict and
 /// seconds — and `dotnet run -- GateTimings [--since <days>]` folds those
 /// lines into per-lane and per-row medians. With `--record` it writes them
 /// to `gate-timings.json` (`Runs.fold`), the committed record the budgets
@@ -104,6 +105,34 @@ let OptOutVariable = "TOOLUP_VERIFY_NO_GATE_MUTEX"
 /// The stale-holder bound in whole minutes; unset ⇒ `defaultWaitBound`.
 [<Literal>]
 let WaitBoundVariable = "TOOLUP_VERIFY_GATE_WAIT_MINUTES"
+
+/// The instant a launcher started, ISO-8601 UTC, when it sets one: the
+/// journal's `startedAt` then covers the steps the launcher ran before
+/// this process (restore, format check, the solution build). Unset, the
+/// run starts at this process's own start (`startedAt`).
+[<Literal>]
+let StartedAtVariable = "TOOLUP_VERIFY_STARTED_AT"
+
+/// How far before this process's start a launcher's stamp may lie and
+/// still be read as this run's. A launcher's own steps take minutes; a
+/// stamp hours older is one an interactive shell kept from an earlier run,
+/// and reading it would charge this run for the time between.
+let LauncherStampBound = TimeSpan.FromHours 1.
+
+/// When a gated run started: the launcher's `stamp` when it parses as an
+/// ISO-8601 instant no later than `processStart` and no more than
+/// `LauncherStampBound` before it, else `processStart`, the instant this
+/// process started.
+let startedAt (stamp: string) (processStart: DateTimeOffset) : DateTimeOffset =
+    match
+        DateTimeOffset.TryParse(
+            (if isNull stamp then "" else stamp.Trim()),
+            Globalization.CultureInfo.InvariantCulture,
+            Globalization.DateTimeStyles.AssumeUniversal
+        )
+    with
+    | true, launched when launched <= processStart && processStart - launched <= LauncherStampBound -> launched
+    | _ -> processStart
 
 /// The manifest's rows, bodies unbound, with the budgets the timings
 /// record at the repository root `root` measures: the data this module
@@ -500,14 +529,28 @@ module Runs =
         Seconds: float
     }
 
+    /// A run's wall clock: from `StartedAt`, taken before the admission
+    /// wait, to the run's `At`, when its record was appended.
+    type Wall = {
+        StartedAt: DateTimeOffset
+        Seconds: float
+    }
+
     type Run = {
+        /// When the record was appended: the line's `endedAt`, and its
+        /// `at`, which is kept beside `endedAt` as an alias for one release.
         At: DateTimeOffset
         Target: string
         Lane: string
         /// `acquired` | `recovered` | `disabled` | `past-stale-holder` | `unavailable`.
         Admission: string
         WaitedSeconds: float
+        /// The body: the run under the gate, after the admission wait.
         ElapsedSeconds: float
+        /// `None` on a line written before the journal recorded a wall
+        /// clock. Such a line has no start, so the fold reads no wall
+        /// figure from it: never zero, never `at` less `at`.
+        Wall: Wall option
         Exit: int
         /// The machine that ran it. `None` on a line written before the
         /// journal recorded it; the fold reads such a line as the folding
@@ -559,13 +602,27 @@ module Runs =
 
         do
             use w = new Text.Json.Utf8JsonWriter(stream)
+
+            let stamp (t: DateTimeOffset) =
+                t.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ", Globalization.CultureInfo.InvariantCulture)
+
             w.WriteStartObject()
-            w.WriteString("at", run.At.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ"))
+            w.WriteString("at", stamp run.At)
+
+            run.Wall
+            |> Option.iter (fun wall ->
+                w.WriteString("startedAt", stamp wall.StartedAt)
+                w.WriteString("endedAt", stamp run.At))
+
             w.WriteString("target", run.Target)
             w.WriteString("lane", run.Lane)
             w.WriteString("admission", run.Admission)
             w.WriteNumber("waitedSeconds", Math.Round(run.WaitedSeconds, 1))
             w.WriteNumber("elapsedSeconds", Math.Round(run.ElapsedSeconds, 1))
+
+            run.Wall
+            |> Option.iter (fun wall -> w.WriteNumber("wallSeconds", Math.Round(wall.Seconds, 1)))
+
             w.WriteNumber("exit", run.Exit)
             run.Machine |> Option.iter (fun m -> w.WriteString("machine", m))
             w.WriteStartArray "legs"
@@ -606,6 +663,11 @@ module Runs =
                         | true, v -> v.GetDouble()
                         | _ -> 0.
 
+                    let instant (name: string) =
+                        DateTimeOffset.Parse(str name, Globalization.CultureInfo.InvariantCulture)
+
+                    let has (name: string) = fst (r.TryGetProperty name)
+
                     let legs =
                         match r.TryGetProperty "legs" with
                         | true, arr -> [
@@ -623,12 +685,20 @@ module Runs =
                         | _ -> []
 
                     Some {
-                        At = DateTimeOffset.Parse(str "at", Globalization.CultureInfo.InvariantCulture)
+                        At = instant (if has "endedAt" then "endedAt" else "at")
                         Target = str "target"
                         Lane = str "lane"
                         Admission = str "admission"
                         WaitedSeconds = num "waitedSeconds"
                         ElapsedSeconds = num "elapsedSeconds"
+                        Wall =
+                            if has "startedAt" && has "wallSeconds" then
+                                Some {
+                                    StartedAt = instant "startedAt"
+                                    Seconds = num "wallSeconds"
+                                }
+                            else
+                                None
                         Exit = int (num "exit")
                         Machine =
                             match r.TryGetProperty "machine" with
@@ -679,8 +749,9 @@ module Runs =
             run.Exit
 
     /// The fold `GateTimings` prints: the runs since `since` (all when
-    /// `None`), each run's admission line, then per lane the count and
-    /// median wall clock, then per row the median seconds over the runs
+    /// `None`), each run's admission line, then per lane the count, the
+    /// median body and, over the runs that recorded one, the median wall
+    /// clock, then per row the median seconds over the runs
     /// that ran it — the figure a row's `Budget` is re-derived from.
     let report (now: DateTimeOffset) (since: TimeSpan option) (runs: Run list) : string list =
         let runs =
@@ -696,18 +767,22 @@ module Runs =
             for run in runs do
                 "  " + admissionLine run
 
-            "Per lane (median wall clock over the runs that completed, exit 0):"
+            "Per lane (median body and wall clock over the runs that completed, exit 0):"
 
             for lane, group in runs |> List.groupBy _.Lane do
-                let green = group |> List.filter (fun r -> r.Exit = 0) |> List.map _.ElapsedSeconds
+                let completed = group |> List.filter (fun r -> r.Exit = 0)
+                let walls = completed |> List.choose (fun r -> r.Wall |> Option.map _.Seconds)
 
                 sprintf
-                    "  %-9s %d run(s), %d green, median %s, median wait %s"
+                    "  %-9s %d run(s), %d green, median body %s, median wait %s%s"
                     lane
                     group.Length
-                    green.Length
-                    (clock (median green))
+                    completed.Length
+                    (clock (median (completed |> List.map _.ElapsedSeconds)))
                     (clock (median (group |> List.map _.WaitedSeconds)))
+                    (match walls with
+                     | [] -> ""
+                     | walls -> sprintf ", median wall %s over %d run(s)" (clock (median walls)) walls.Length)
 
             "Per row (median seconds over the runs that ran it):"
 
@@ -739,9 +814,11 @@ module Runs =
         Math.Round(x, 1, MidpointRounding.AwayFromZero)
 
     /// The record `GateTimings --record` writes, folded from `runs`: the
-    /// window is `width` ending at the newest run (so the same journal folds
-    /// to the same record whenever it is folded); lanes are the green
-    /// `VerifyAll` runs per lane; rows are the passing legs of the green
+    /// window is `width` ending at the newest run's end (so the same journal
+    /// folds to the same record whenever it is folded); lanes are the green
+    /// `VerifyAll` runs per lane, their wall clock folded over the runs whose
+    /// line records one and their body over all of them, and a lane none of
+    /// whose runs records a wall clock carries its body alone; rows are the passing legs of the green
     /// full-lane `VerifyAll` runs, for the rows named in `rowNames` (the
     /// rows `VerifyAll` runs in the full lane). A run with no machine on
     /// its line is `machine`'s. Machines are written as `machineLabel`s,
@@ -773,14 +850,28 @@ module Runs =
                     |> List.sort
                 Lanes = [
                     for lane, group in verifyAll |> List.groupBy _.Lane |> List.sortBy fst do
-                        let wall = group |> List.map _.ElapsedSeconds
+                        let body = group |> List.map _.ElapsedSeconds
+                        let walls = group |> List.choose (fun r -> r.Wall |> Option.map _.Seconds)
+
+                        let bodyTiming: GateManifest.BodyTiming = {
+                            Median = tenth (median body)
+                            P90 = tenth (p90 body)
+                        }
 
                         lane,
-                        {
-                            GateManifest.LaneTiming.Median = tenth (median wall)
-                            GateManifest.LaneTiming.P90 = tenth (p90 wall)
-                            GateManifest.LaneTiming.Runs = wall.Length
-                        }
+                        match walls with
+                        | [] -> {
+                            GateManifest.LaneTiming.Median = bodyTiming.Median
+                            GateManifest.LaneTiming.P90 = bodyTiming.P90
+                            GateManifest.LaneTiming.Runs = body.Length
+                            GateManifest.LaneTiming.Body = None
+                          }
+                        | walls -> {
+                            GateManifest.LaneTiming.Median = tenth (median walls)
+                            GateManifest.LaneTiming.P90 = tenth (p90 walls)
+                            GateManifest.LaneTiming.Runs = body.Length
+                            GateManifest.LaneTiming.Body = Some bodyTiming
+                          }
                 ]
                 Rows = [
                     let legs =
@@ -845,11 +936,15 @@ let aroundWith
 /// Run the driver's `body` under the gate `name` and journal the run in
 /// `journal` (a common git directory; `None` journals nothing). The seam a
 /// change to the journal line is tested through: the driver passes the
-/// clone's common git directory, the named mutex and the legs the run
-/// recorded; a test passes a scratch directory, a minted name and legs of
-/// its own. The one place a journal record is built.
+/// clone's common git directory, the named mutex, the legs the run
+/// recorded and the run's start (`startedAt`); a test passes a scratch
+/// directory, a minted name and legs and a start of its own. The one place
+/// a journal record is built. The run's wall clock runs from `started`, or
+/// from the moment this is called when that is earlier, to the moment the
+/// record is appended, so it holds the admission wait and the body.
 let journalled
     (journal: string option)
+    (started: DateTimeOffset)
     (target: string)
     (legs: unit -> (string * Verdict * TimeSpan) list)
     (name: string)
@@ -861,17 +956,25 @@ let journalled
     // The driver reports a failed target by its exit code, not by
     // throwing, so the record takes the code the body returned.
     let code = ref 0
+    let started = min started DateTimeOffset.UtcNow
 
     let record (admission, elapsed: TimeSpan, thrown) =
         journal
         |> Option.iter (fun dir ->
+            let ended = DateTimeOffset.UtcNow
+
             Runs.append dir {
-                At = DateTimeOffset.UtcNow
+                At = ended
                 Target = target
                 Lane = TestLane.name TestLane.current
                 Admission = Runs.admissionName admission
                 WaitedSeconds = (Runs.waited admission).TotalSeconds
                 ElapsedSeconds = elapsed.TotalSeconds
+                Wall =
+                    Some {
+                        StartedAt = started
+                        Seconds = (ended - started).TotalSeconds
+                    }
                 Exit = if thrown <> 0 then thrown else code.Value
                 Machine = Some Environment.MachineName
                 Legs = Runs.legsOf (legs ())
@@ -929,4 +1032,13 @@ let around (workingDir: string) (argv: string[]) (body: unit -> int) : int =
                     | None -> "holder unknown — not a git repository"
         }
 
-        journalled commonDir target Gate.lastRun (mutexName key) notePath options workingDir body
+        let processStart =
+            try
+                DateTimeOffset(Process.GetCurrentProcess().StartTime.ToUniversalTime(), TimeSpan.Zero)
+            with _ ->
+                DateTimeOffset.UtcNow
+
+        let started =
+            startedAt (Environment.GetEnvironmentVariable StartedAtVariable) processStart
+
+        journalled commonDir started target Gate.lastRun (mutexName key) notePath options workingDir body

@@ -16,7 +16,7 @@ open ToolUp.Forge
 // row reconciles the manifest's pack rows and `GateManifest.exclusions`
 // against the solution and the disk; this reads the same two lists and
 // hands them to the SAME function (`Gate.reconcile`). On the tree as
-// found in Phase 1096 it was red, naming four dormant packs; removing a
+// first found it was red, naming four dormant packs; removing a
 // row with the project still in the solution makes it red again (the
 // last case below), so the green is not vacuous.
 
