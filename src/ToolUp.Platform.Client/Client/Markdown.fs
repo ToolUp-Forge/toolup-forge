@@ -7,7 +7,8 @@ open Feliz
 
 // Minimal markdown renderer for AI chat bubbles.
 //
-// Supports: **bold**, *italic*, `code`, [text](url); headings #/##/###;
+// Supports: **bold**, *italic*, `code`, [text](url) (a refused URL scheme
+// renders as the text alone); headings #/##/###;
 // bullet (-/*) and ordered (1.) lists; fenced code ``` ``` ```; blockquotes
 // (> ); horizontal rules (---); soft line breaks inside paragraphs;
 // GFM-style pipe tables with `:---` / `---:` / `:---:` alignment markers.
@@ -430,6 +431,8 @@ let rec private renderInline (node: Inline) : ReactElement =
             prop.className "font-mono text-[0.92em] px-1 py-[1px] bg-black/10 rounded"
             prop.text s
         ]
+    | Link(children, url) when not (ToolUp.Platform.SafeUrl.isSafe url) ->
+        Html.span [ prop.children (children |> List.map renderInline) ]
     | Link(children, url) ->
         Html.a [
             prop.href url
@@ -560,7 +563,9 @@ let private renderBlock (block: Block) : ReactElement option =
 
 /// Parse the given markdown text and return a container element whose
 /// children are the rendered blocks. Safe for untrusted input: the
-/// parser never injects raw HTML, and links always open with
+/// parser never injects raw HTML, a link whose URL carries a refused
+/// scheme (`javascript:` and every scheme but http, https, mailto and tel)
+/// renders as its text, and links always open with
 /// `rel="noopener noreferrer"`.
 let render (text: string) : ReactElement =
     let blocks = parseBlocks text

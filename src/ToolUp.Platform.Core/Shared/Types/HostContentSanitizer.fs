@@ -5,19 +5,19 @@ namespace ToolUp.Platform
 
 open System.Text
 
-// ─── Phase 274 — hosted-tree content sanitization seam (CSP-aligned) ────
+// ─── Hosted-tree content sanitization seam (CSP-aligned) ───────────────
 //
-// A hosted tree (Phase 110 / 111) carries rich content — markdown, code
+// A hosted tree carries rich content — markdown, code
 // blocks, raw HTML — and once an AI or an untrusted server emits the tree,
 // that content can inject unsafe HTML (a `<script>`, an `<iframe>`, a
-// `javascript:` URL) or otherwise violate the deployment's Phase 9j CSP.
+// `javascript:` URL) or otherwise violate the deployment's CSP.
 // The host surface shipped no sanitization seam, so safety was left to the
 // tree language. This file ships the neutral `IHostContentSanitizer`:
 // hosted content is sanitized against an allow-list BEFORE render —
 // **default-deny** on untrusted HTML — so a hosted view can't become an
 // injection vector regardless of who emitted the tree.
 //
-// **Aligned to the Phase 9j CSP (default-deny mirrors the header).** The
+// **Aligned to the hardened CSP (default-deny mirrors the header).** The
 // default policy strips exactly what a hardened CSP forbids: no inline
 // `<script>` / `<style>` (mirrors `script-src` / `style-src` without
 // `'unsafe-inline'`), no `javascript:` / `vbscript:` / `data:` URL in an
@@ -33,15 +33,15 @@ open System.Text
 // operates on content STRINGS + a neutral `HostContentKind` tag
 // (markdown / html / code / plain); no tree-language type appears. It is
 // BCL-only (no Feliz, no regex — a hand-rolled scanner exactly like
-// `HydrationParity`) so it compiles under BOTH Fable (client, Phase 110)
-// and .NET (SSR, Phase 111) and produces BYTE-IDENTICAL output on both
+// `HydrationParity`) so it compiles under BOTH Fable (client) and
+// .NET (SSR) and produces BYTE-IDENTICAL output on both
 // legs — no sanitize-on-one-side hydration mismatch. Lives in
 // `ToolUp.Platform.Core` (the shared floor) because both render paths call
 // the same code.
 //
 // **Zero cost when unused (GP 13) + byte-for-byte unchanged (GP 11).** A
 // deployment that renders no hosted content never constructs a sanitizer
-// and pays nothing; nothing about the pre-274 render path changes.
+// and pays nothing; nothing about a render path without it changes.
 
 /// The neutral kind of a hosted content string — enough for the sanitizer
 /// to pick the right safe transform, without naming any tree-language type
@@ -133,7 +133,7 @@ module HostSanitizePolicy =
                 "ul"
             ]
         AllowedAttributes = Set.ofList [ "alt"; "class"; "colspan"; "href"; "rowspan"; "src"; "title" ]
-        AllowedUrlSchemes = Set.ofList [ "http"; "https"; "mailto"; "tel" ]
+        AllowedUrlSchemes = SafeUrl.defaultSchemes
     }
 
 /// Sanitize hosted-tree content against a policy before render. Composed
@@ -142,7 +142,7 @@ module HostSanitizePolicy =
 type IHostContentSanitizer =
     /// Sanitize `content` of the given `kind`, returning safe HTML plus a
     /// flag of whether anything was removed/neutralised. Must be pure and
-    /// deterministic so the client (Phase 110) and SSR (Phase 111) legs
+    /// deterministic so the client and SSR legs
     /// produce byte-identical output.
     abstract Sanitize: kind: HostContentKind -> content: string -> SanitizedContent
 
@@ -156,45 +156,6 @@ module HostContentSanitizer =
     /// can break out into markup.
     let escape (s: string) : string =
         s.Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;").Replace("\"", "&quot;").Replace("'", "&#39;")
-
-    // ─── URL-scheme safety ────────────────────────────────────────────
-
-    /// Is a URL attribute value safe under `schemes`? A relative / anchor
-    /// value (no scheme) is always safe; a scheme-bearing value is safe
-    /// only when its scheme is allow-listed. Control characters and
-    /// whitespace are stripped before the scheme is read, so obfuscations
-    /// like `java\tscript:` are neutralised.
-    let private isSafeUrl (schemes: Set<string>) (raw: string) : bool =
-        // Drop whitespace + control chars entirely, then lower-case.
-        let cleaned =
-            raw
-            |> Seq.filter (fun c -> c > ' ')
-            |> Seq.toArray
-            |> System.String
-            |> _.ToLowerInvariant()
-
-        if cleaned = "" then
-            true
-        else
-            let colon = cleaned.IndexOf ':'
-
-            if colon < 0 then
-                true // no scheme → relative
-            else
-                let scheme = cleaned.Substring(0, colon)
-                // A ':' after a '/', '#' or '?' is a path/query colon, not a
-                // scheme separator — treat as relative.
-                let slash = cleaned.IndexOfAny([| '/'; '#'; '?' |])
-
-                if slash >= 0 && slash < colon then
-                    true
-                elif
-                    scheme
-                    |> Seq.forall (fun c -> System.Char.IsLetterOrDigit c || c = '+' || c = '-' || c = '.')
-                then
-                    schemes.Contains scheme
-                else
-                    true
 
     /// Attribute names whose value is a URL and must pass the scheme check.
     let private urlAttributes =
@@ -351,7 +312,7 @@ module HostContentSanitizer =
                     None // event handlers + inline style always dropped
                 elif urlAttributes.Contains l then
                     match value with
-                    | Some v when isSafeUrl policy.AllowedUrlSchemes v -> Some(l, value)
+                    | Some v when SafeUrl.isSafeWith policy.AllowedUrlSchemes v -> Some(l, value)
                     | _ ->
                         modified <- true
                         None // unsafe / schemeless-blocked URL dropped
@@ -482,7 +443,7 @@ module HostContentSanitizer =
                         let url = s.Substring(closeText + 2, closeUrl - closeText - 2)
                         modified <- true
 
-                        if isSafeUrl policy.AllowedUrlSchemes url then
+                        if SafeUrl.isSafeWith policy.AllowedUrlSchemes url then
                             sb.Append("<a href=\"").Append(url).Append("\">").Append(text).Append("</a>")
                             |> ignore
                         else

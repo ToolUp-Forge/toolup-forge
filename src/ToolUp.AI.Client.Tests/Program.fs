@@ -178,6 +178,9 @@ let allTests =
         // policy through the performer, one message per effect, and the
         // ported modules' stated effects.
         RemoteEffectTests.tests
+        // A rendered link carries only a safe scheme: chat markdown and the
+        // client narrative renderer render a refused URL as text.
+        MarkdownLinkTests.tests
     ]
 
 // `output/Program.js ClientBench` runs the browser-runtime
