@@ -1712,15 +1712,30 @@ module ServerApp =
             | Some store ->
                 services.Remove store.Descriptor |> ignore
 
-                services.Add(
-                    ServiceDescriptor(
-                        typeof<IEntityStore.IEntityStore>,
-                        (fun (sp: IServiceProvider) ->
-                            ClassifiedWriteGuard(sp.GetRequiredService<IFieldClassifier>(), store.Resolve sp)
-                            |> box),
-                        store.Descriptor.Lifetime
+                // Re-registered at the lifetime the inner store declared, through
+                // the registration forms the containment analyzer recognises.
+                let guard (classifier: IFieldClassifier) (sp: IServiceProvider) : IEntityStore.IEntityStore =
+                    ClassifiedWriteGuard(classifier, store.Resolve sp)
+
+                match store.Descriptor.Lifetime with
+                | ServiceLifetime.Scoped ->
+                    services.AddScoped<IEntityStore.IEntityStore>(
+                        Func<IServiceProvider, IEntityStore.IEntityStore>(fun sp ->
+                            guard (sp.GetRequiredService<IFieldClassifier>()) sp)
                     )
-                )
+                    |> ignore
+                | ServiceLifetime.Transient ->
+                    services.AddTransient<IEntityStore.IEntityStore>(
+                        Func<IServiceProvider, IEntityStore.IEntityStore>(fun sp ->
+                            guard (sp.GetRequiredService<IFieldClassifier>()) sp)
+                    )
+                    |> ignore
+                | _ ->
+                    services.AddSingleton<IEntityStore.IEntityStore>(
+                        Func<IServiceProvider, IEntityStore.IEntityStore>(fun sp ->
+                            guard (sp.GetRequiredService<IFieldClassifier>()) sp)
+                    )
+                    |> ignore
             | None -> ()
 
         services
