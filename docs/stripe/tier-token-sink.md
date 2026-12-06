@@ -41,8 +41,11 @@ type BillingTierSink(signingKey: byte[]) =
                     | SubscriptionUpdated p when p.Status = "active" -> Tier.Personal
                     | _ -> Tier.Free
 
-                // Re-issue the HMAC tier cookie on the response.
-                Cookie.issue cookieConfig ctx tier 3600 signingKey |> ignore
+                // Re-issue the HMAC tier cookie on the response, bound to the
+                // user the event maps to and that user's current epoch.
+                let userId = "user-1" // your domain lookup
+                let epoch = 0L // the user's current epoch from your store
+                Cookie.issueFor cookieConfig ctx tier userId epoch 3600 signingKey |> ignore
             }
 ```
 
