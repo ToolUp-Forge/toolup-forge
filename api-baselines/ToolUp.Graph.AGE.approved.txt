@@ -50,6 +50,7 @@ ToolUp.Graph.AGE.CypherToAgeSql.graphValueOfJson(System.Text.Json.JsonElement) :
 ToolUp.Graph.AGE.CypherToAgeSql.injectScopeGuard(System.String) : System.String
 ToolUp.Graph.AGE.CypherToAgeSql.isMalformedSqlState(System.String) : System.Boolean
 ToolUp.Graph.AGE.CypherToAgeSql.isTransientSqlState(System.String) : System.Boolean
+ToolUp.Graph.AGE.CypherToAgeSql.missingParameters(System.String, Microsoft.FSharp.Collections.FSharpSet`1[System.String]) : Microsoft.FSharp.Core.FSharpOption`1[System.String]
 ToolUp.Graph.AGE.CypherToAgeSql.nodeOfVertex(System.Text.Json.JsonElement) : ToolUp.Graph.GraphNode
 ToolUp.Graph.AGE.CypherToAgeSql.ofScalars(Microsoft.FSharp.Collections.FSharpMap`2[System.String, ToolUp.Graph.PropertyValue]) : Microsoft.FSharp.Collections.FSharpMap`2[System.String, ToolUp.Graph.AGE.CypherToAgeSql+AgtypeArg]
 ToolUp.Graph.AGE.CypherToAgeSql.paramsJson(Microsoft.FSharp.Collections.FSharpMap`2[System.String, ToolUp.Graph.AGE.CypherToAgeSql+AgtypeArg]) : System.String

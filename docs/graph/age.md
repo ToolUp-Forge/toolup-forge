@@ -157,13 +157,18 @@ supervision semantics never leak through the signature.
 
 ## Safe parameter binding
 
-Parameters ride a **single bound Npgsql parameter** (`@p`, cast `::agtype`) — an
+Parameters ride a **single bound Npgsql parameter** (`@p`, bare, never cast) — an
 agtype map the Cypher body reads via `$name`. Parameter *values* are never
 string-interpolated into the `cypher(…)` body, so an injection-attempt value
 (`'; DROP TABLE …`) is a literal map entry, never executed. The graph name
 embedded in the SQL literal is a derived `[a-z0-9_]` identifier (never raw scope
 text), injection-safe by construction. Covered by an always-on unit test and the
 live conformance arm.
+
+AGE reads a `$name` the map does not bind as null rather than refusing the
+query, so the store checks first: a `Query` that references a parameter the call
+does not supply answers `MalformedQuery` naming it (`missing query parameter
+$name`), never `Ok` with no rows.
 
 ## Full Cypher vs the subset floor
 

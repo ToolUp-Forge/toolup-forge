@@ -458,6 +458,10 @@
       "Value": "(unset)"
     },
     {
+      "Name": "TOOLUP_GITHUB_CLIENT_ID",
+      "Value": "(unset)"
+    },
+    {
       "Name": "TOOLUP_GITHUB_FETCH_PRIMARY_EMAIL",
       "Value": "false"
     },
