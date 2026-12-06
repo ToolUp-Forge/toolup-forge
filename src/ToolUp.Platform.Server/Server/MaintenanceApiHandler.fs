@@ -134,11 +134,15 @@ module WriteGate =
             return verdict |> Result.mapError (describe act)
         }
 
-    /// The `ITeamStore` the request's services compose, if any.
+    /// The `ITeamStore` the request's services compose, if any. A context
+    /// carrying no services composes none.
     let teamsOf (ctx: HttpContext) : ITeamStore option =
-        match ctx.RequestServices.GetService(typeof<ITeamStore>) with
-        | :? ITeamStore as teams -> Some teams
-        | _ -> None
+        match ctx.RequestServices with
+        | null -> None
+        | services ->
+            match services.GetService(typeof<ITeamStore>) with
+            | :? ITeamStore as teams -> Some teams
+            | _ -> None
 
 /// Builds the `MaintenanceApi` ToolUp.Remoting handler, gated by
 /// `WriteGate.require`. The two concrete stores (`PersistentEventStore`,

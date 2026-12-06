@@ -671,3 +671,41 @@ ToolUp.Platform.Config.UnknownConfigKeyValidator+UnknownConfigKeyValidator..ctor
 ToolUp.Platform.Config.UnknownConfigKeyValidator+UnknownConfigKeyValidator.Name : System.String { get }
 ToolUp.Platform.Config.UserSchemaApiHandler (class)
 ToolUp.Platform.Config.UserSchemaApiHandler.userSchemaApi(Microsoft.AspNetCore.Http.HttpContext) : ToolUp.Platform.IUserSchemaApi
+ToolUp.Platform.Config.WriteGate (class)
+ToolUp.Platform.Config.WriteGate.describe(System.String, ToolUp.Platform.Config.WriteGate+Refusal) : System.String
+ToolUp.Platform.Config.WriteGate.require(Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Config.TeamManagement+ITeamStore], System.String, ToolUp.Platform.AccessContext) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.Unit, ToolUp.Platform.Config.WriteGate+Refusal]]
+ToolUp.Platform.Config.WriteGate.requireDescribed(Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Config.TeamManagement+ITeamStore], System.String, System.String, ToolUp.Platform.AccessContext) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.Unit, System.String]]
+ToolUp.Platform.Config.WriteGate.teamsOf(Microsoft.AspNetCore.Http.HttpContext) : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Config.TeamManagement+ITeamStore]
+ToolUp.Platform.Config.WriteGate+Refusal (class)
+ToolUp.Platform.Config.WriteGate+Refusal.ClaimBearer : ToolUp.Platform.Config.WriteGate+Refusal { get }
+ToolUp.Platform.Config.WriteGate+Refusal.IsClaimBearer : System.Boolean { get }
+ToolUp.Platform.Config.WriteGate+Refusal.IsInsufficientRole : System.Boolean { get }
+ToolUp.Platform.Config.WriteGate+Refusal.IsNotAMember : System.Boolean { get }
+ToolUp.Platform.Config.WriteGate+Refusal.IsPermissionNotDeclared : System.Boolean { get }
+ToolUp.Platform.Config.WriteGate+Refusal.IsPublicationReader : System.Boolean { get }
+ToolUp.Platform.Config.WriteGate+Refusal.IsTeamsUnavailable : System.Boolean { get }
+ToolUp.Platform.Config.WriteGate+Refusal.NotAMember : ToolUp.Platform.Config.WriteGate+Refusal { get }
+ToolUp.Platform.Config.WriteGate+Refusal.PublicationReader : ToolUp.Platform.Config.WriteGate+Refusal { get }
+ToolUp.Platform.Config.WriteGate+Refusal.Tag : System.Int32 { get }
+ToolUp.Platform.Config.WriteGate+Refusal.TeamsUnavailable : ToolUp.Platform.Config.WriteGate+Refusal { get }
+ToolUp.Platform.Config.WriteGate+Refusal+InsufficientRole (class)
+ToolUp.Platform.Config.WriteGate+Refusal+InsufficientRole.Item : ToolUp.Platform.TeamRole { get }
+ToolUp.Platform.Config.WriteGate+Refusal+PermissionNotDeclared (class)
+ToolUp.Platform.Config.WriteGate+Refusal+PermissionNotDeclared.surface : System.String { get }
+ToolUp.Platform.Config.WriteGate+Refusal+Tags (class)
+ToolUp.Platform.Config.WriteGate+Refusal+Tags.ClaimBearer : System.Int32 (literal)
+ToolUp.Platform.Config.WriteGate+Refusal+Tags.InsufficientRole : System.Int32 (literal)
+ToolUp.Platform.Config.WriteGate+Refusal+Tags.NotAMember : System.Int32 (literal)
+ToolUp.Platform.Config.WriteGate+Refusal+Tags.PermissionNotDeclared : System.Int32 (literal)
+ToolUp.Platform.Config.WriteGate+Refusal+Tags.PublicationReader : System.Int32 (literal)
+ToolUp.Platform.Config.WriteGate+Refusal+Tags.TeamsUnavailable : System.Int32 (literal)
+ToolUp.Platform.Config.WriteGate+Surface (class)
+ToolUp.Platform.Config.WriteGate+Surface.Configuration : System.String (literal)
+ToolUp.Platform.Config.WriteGate+Surface.DataMigrations : System.String (literal)
+ToolUp.Platform.Config.WriteGate+Surface.DataSources : System.String (literal)
+ToolUp.Platform.Config.WriteGate+Surface.FeatureFlags : System.String (literal)
+ToolUp.Platform.Config.WriteGate+Surface.Jobs : System.String (literal)
+ToolUp.Platform.Config.WriteGate+Surface.Maintenance : System.String (literal)
+ToolUp.Platform.Config.WriteGate+Surface.ModelExecution : System.String (literal)
+ToolUp.Platform.Config.WriteGate+Surface.ModuleVisibility : System.String (literal)
+ToolUp.Platform.Config.WriteGate+Surface.UserSchemas : System.String (literal)
