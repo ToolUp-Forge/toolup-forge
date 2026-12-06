@@ -129,6 +129,7 @@ case ToolUp.Platform Countersigned ToolUp.Platform.Compose
 case ToolUp.Platform Created ToolUp.Platform.Infra
 case ToolUp.Platform CriticalAuthorizationDrift ToolUp.Platform.Compose
 case ToolUp.Platform Csv ToolUp.Platform.Infra
+case ToolUp.Platform Current ToolUp.Platform.Compose
 case ToolUp.Platform CustomBoundary ToolUp.Platform.Audit
 case ToolUp.Platform DailyBudget ToolUp.Platform.Compose
 case ToolUp.Platform DataObjectRef ToolUp.Platform.Infra
@@ -469,6 +470,7 @@ case ToolUp.Platform Resample ToolUp.Platform.Infra
 case ToolUp.Platform ReservedParameter ToolUp.Platform.Infra
 case ToolUp.Platform Resolved ToolUp.Platform.Infra
 case ToolUp.Platform ResolverMissing ToolUp.Platform.Infra
+case ToolUp.Platform Restated ToolUp.Platform.Compose
 case ToolUp.Platform ResultRef ToolUp.Platform.Infra
 case ToolUp.Platform Retired ToolUp.Platform.Compose
 case ToolUp.Platform Retired ToolUp.Platform.Infra
@@ -640,6 +642,7 @@ case ToolUp.Platform WellFormednessDefect ToolUp.Platform.Compose
 case ToolUp.Platform WholeHoldout ToolUp.Platform.Infra
 case ToolUp.Platform Window ToolUp.Platform.Infra
 case ToolUp.Platform WithRole ToolUp.Platform.Infra
+case ToolUp.Platform Withdrawn ToolUp.Platform.Compose
 case ToolUp.Platform WithholdCharged ToolUp.Platform.Compose
 case ToolUp.Platform WithholdFree ToolUp.Platform.Compose
 case ToolUp.Platform WithinBudget ToolUp.Platform.Compose
@@ -839,6 +842,9 @@ type ToolUp.Platform ClassificationDecision ToolUp.Platform.Audit
 type ToolUp.Platform ClassificationGate ToolUp.Platform.Audit
 type ToolUp.Platform ClassificationPolicy ToolUp.Platform.Audit
 type ToolUp.Platform ClassifiedCompositionRule ToolUp.Platform.Compose
+type ToolUp.Platform ClassifiedRoutes ToolUp.Platform.Audit
+type ToolUp.Platform ClassifiedWriteGuard ToolUp.Platform.Audit
+type ToolUp.Platform ClassifiedWrites ToolUp.Platform.Audit
 type ToolUp.Platform ColumnMappingApiHandler ToolUp.Platform.Files
 type ToolUp.Platform ColumnMappingStore ToolUp.Platform.Infra
 type ToolUp.Platform CompanionTier ToolUp.Platform.Compose
@@ -1240,6 +1246,8 @@ type ToolUp.Platform GrantPrincipalClass ToolUp.Platform.Compose
 type ToolUp.Platform GrantWritePath ToolUp.Platform.Compose
 type ToolUp.Platform GroundedNarrativeDefinition ToolUp.Platform.Compose
 type ToolUp.Platform GroundedNarrativeEvents ToolUp.Platform.Compose
+type ToolUp.Platform GroundedNarrativeMove ToolUp.Platform.Compose
+type ToolUp.Platform GroundedNarrativeMoveFact ToolUp.Platform.Compose
 type ToolUp.Platform GroundedNarrativeOutcome ToolUp.Platform.Compose
 type ToolUp.Platform GroundedNarrativeRegistry ToolUp.Platform.Compose
 type ToolUp.Platform GroundedNarrativeRequest ToolUp.Platform.Compose
@@ -1677,6 +1685,7 @@ type ToolUp.Platform ModuleGraphReferences ToolUp.Platform.Compose
 type ToolUp.Platform ModuleLoadOutcome ToolUp.Platform.Compose
 type ToolUp.Platform ModuleOpaqueSurface ToolUp.Platform.Compose
 type ToolUp.Platform ModuleQueryBus ToolUp.Platform.Compose
+type ToolUp.Platform ModuleRoutes ToolUp.Platform.Audit
 type ToolUp.Platform ModuleSurface ToolUp.Platform.Compose
 type ToolUp.Platform ModuleSurfaceCoverage ToolUp.Platform.Compose
 type ToolUp.Platform ModuleSurfaceDrift ToolUp.Platform.Compose

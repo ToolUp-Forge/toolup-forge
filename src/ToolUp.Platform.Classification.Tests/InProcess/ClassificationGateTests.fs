@@ -214,10 +214,297 @@ let private registryTests =
                 "one declaration"
     ]
 
+/// A response shape a module's route returns: its type name is the
+/// declared entity's.
+type Order = {
+    Id: string
+    Type: string
+    Version: int
+    CustomerEmail: string
+    Total: decimal
+    Contact: Contact option
+}
+
+and Contact = { Phone: string }
+
+type OrderPage = {
+    Items: Order list
+    Next: string option
+}
+
+type OrderSummary = { Id: string; Total: decimal }
+
+type OrdersApi = {
+    getOrder: string -> Async<Order>
+    listOrders: int -> int -> Async<Result<OrderPage, string>>
+    summarise: string -> Async<OrderSummary>
+}
+
+/// Another module's `Order`, which has no `CustomerEmail`.
+module Elsewhere =
+    type Order = { Id: string; Total: decimal }
+
+    type ElsewhereApi = { getOrder: string -> Async<Order> }
+
+let private orderEmail = FieldClassification.create "Order" "CustomerEmail" Pii
+let private orderPhone = FieldClassification.create "Order" "Contact.Phone" Pii
+let private orderTotal = FieldClassification.create "Order" "Total" Public
+
+/// Denies a sensitive field on a route response, as a deployment that keeps
+/// personal data off its routes would.
+let private deniesOnResponse: EgressPolicy =
+    fun level crossing ->
+        if
+            crossing.Boundary = EgressBoundary.RpcResponse
+            && ClassificationLevel.isSensitive level
+        then
+            EgressDecision.Redact
+        else
+            EgressDecision.Allow
+
+let private routes (narrowed: string list) = [
+    {
+        Module = "Orders"
+        Routes = {
+            Apis = [ typeof<OrdersApi> ]
+            Narrowed = narrowed
+        }
+        UnreadHandlers = 0
+    }
+]
+
+let private routeTests =
+    testList "ClassifiedRoutes" [
+        testCase "a response carries a declared field through every shape that can hold it"
+        <| fun () ->
+            let declared = [ orderEmail; orderPhone; orderTotal ]
+
+            Expect.equal
+                (ClassifiedRoutes.carried declared typeof<Async<Order>>)
+                declared
+                "the entity itself, its nested path through an option included"
+
+            Expect.equal
+                (ClassifiedRoutes.carried declared typeof<Async<Result<OrderPage, string>>>)
+                declared
+                "inside a page, a list and a result"
+
+            Expect.isEmpty
+                (ClassifiedRoutes.carried declared typeof<Async<OrderSummary>>)
+                "a narrower shape carries none"
+
+            Expect.equal
+                (ClassifiedRoutes.carried declared typeof<Async<Elsewhere.Order>>)
+                [ orderTotal ]
+                "a type of the same name carries only the declared fields it has"
+
+        testCase "the methods of an API record and what each finally returns"
+        <| fun () ->
+            Expect.equal
+                (ClassifiedRoutes.methods typeof<OrdersApi>)
+                [
+                    "getOrder", typeof<Async<Order>>
+                    "listOrders", typeof<Async<Result<OrderPage, string>>>
+                    "summarise", typeof<Async<OrderSummary>>
+                ]
+                "every field, through its curried arguments"
+
+        testCase "a route returning a field the policy denies on a response is refused, by name"
+        <| fun () ->
+            let refusals =
+                ClassifiedRoutes.refusals deniesOnResponse [ orderEmail; orderTotal ] (routes [])
+
+            Expect.hasLength refusals 2 "getOrder and listOrders; summarise carries none"
+            Expect.stringContains refusals[0] "Orders: OrdersApi.getOrder returns Order.CustomerEmail" "named"
+            Expect.stringContains refusals[0] "withNarrowedResponses [ \"getOrder\" ]" "the remedy names the method"
+            Expect.isFalse (refusals[0].Contains "Order.Total") "a field the policy admits is not named"
+            Expect.stringContains refusals[1] "OrdersApi.listOrders" "the page carries it too"
+
+        testCase "a route that declares it narrows passes"
+        <| fun () ->
+            Expect.isEmpty
+                (ClassifiedRoutes.refusals deniesOnResponse [ orderEmail ] (routes [ "getOrder"; "listOrders" ]))
+                "both narrow"
+
+        testCase "the policy is asked about the route's crossing, for any caller"
+        <| fun () ->
+            let asked = ref []
+
+            let recording: EgressPolicy =
+                fun level crossing ->
+                    asked.Value <- crossing :: asked.Value
+                    deniesOnResponse level crossing
+
+            ClassifiedRoutes.refusals recording [ orderEmail ] (routes [ "listOrders" ])
+            |> ignore
+
+            Expect.equal
+                asked.Value
+                [
+                    EgressContext.create EgressBoundary.RpcResponse ClassifiedRoutes.AnyCaller
+                    |> EgressContext.withDestination "OrdersApi.getOrder"
+                ]
+                "one crossing per carried field of an unnarrowed method"
+
+        testCase "a route is admitted on a surface the policy permits"
+        <| fun () ->
+            Expect.isEmpty
+                (ClassifiedRoutes.refusals EgressGate.declaredDefaultPolicy [ orderEmail ] (routes []))
+                "the default policy denies only the model boundary"
+
+            Expect.isEmpty
+                (ClassifiedRoutes.refusals deniesOnResponse [] (routes []))
+                "nothing declared, nothing refused"
+
+        testCase "a policy refusing a field on a route response names the handlers nothing checked"
+        <| fun () ->
+            let withUnread =
+                routes []
+                @ [
+                    {
+                        Module = "Uploads"
+                        Routes = ClassifiedRoutes.empty
+                        UnreadHandlers = 2
+                    }
+                ]
+
+            Expect.equal
+                (ClassifiedRoutes.unkeptClaims deniesOnResponse [ orderEmail; orderTotal ] withUnread)
+                [
+                    "Uploads serves 2 route handler(s) added with ServerModule.withHandlers, which the classification check cannot read; the policy refuses Order.CustomerEmail on a route response, and nothing checked that these handlers do not return them."
+                ]
+                "only the module with unread handlers, and only the refused field"
+
+            Expect.isEmpty
+                (ClassifiedRoutes.unkeptClaims EgressGate.declaredDefaultPolicy [ orderEmail ] withUnread)
+                "a policy that admits every field on a route response implies nothing about them"
+
+        testCase "a narrowing declaration naming no method of the module is refused"
+        <| fun () ->
+            Expect.equal
+                (ClassifiedRoutes.refusals EgressGate.declaredDefaultPolicy [] (routes [ "getOrdr" ]))
+                [
+                    "Orders: withNarrowedResponses names 'getOrdr', which no guarded API of the module has"
+                ]
+                "a typo cannot stand for a narrowing"
+    ]
+
+/// An entity store that records what reached it and answers nothing else.
+type private RecordingStore() =
+    let saved = System.Collections.Generic.List<obj>()
+    member _.Saved = List.ofSeq saved
+
+    interface ToolUp.Platform.Infra.IEntityStore.IEntityStore with
+        member _.Save<'T>(_, _, entity: 'T) = async {
+            saved.Add(box entity)
+
+            return
+                Ok {
+                    EntityTypes.EntityRef.Id = "o1"
+                    EntityTypes.EntityRef.Type = "Order"
+                    EntityTypes.EntityRef.Version = 1
+                }
+        }
+
+        member _.SaveIfVersion<'T>(_, _, entity: 'T, expected) = async {
+            saved.Add(box entity)
+
+            return
+                Ok {
+                    EntityTypes.EntityRef.Id = "o1"
+                    EntityTypes.EntityRef.Type = "Order"
+                    EntityTypes.EntityRef.Version = expected + 1
+                }
+        }
+
+        member _.Get<'T>(_, _, _) : Async<Result<'T, EntityTypes.EntityError>> = failwith "unused"
+        member _.GetVersion<'T>(_, _, _, _) : Async<Result<'T, EntityTypes.EntityError>> = failwith "unused"
+        member _.ListVersions<'T>(_, _, _) : Async<EntityTypes.EntityRef<'T> list> = failwith "unused"
+        member _.Delete(_, _, _, _) = failwith "unused"
+        member _.DeleteIfVersion(_, _, _, _, _) = failwith "unused"
+
+        member _.FindByIndex<'T>(_, _, _, _) : Async<Result<EntityTypes.EntityRef<'T> list, EntityTypes.EntityError>> =
+            failwith "unused"
+
+        member _.Count(_, _) = failwith "unused"
+        member _.ListAll<'T>(_, _, _, _) : Async<EntityTypes.EntityRef<'T> list> = failwith "unused"
+        member _.Query<'T>(_, _) : Async<Result<'T list, EntityTypes.EntityError>> = failwith "unused"
+
+let private order = {
+    Id = "o1"
+    Type = "Order"
+    Version = 1
+    CustomerEmail = "a@b.example"
+    Total = 12m
+    Contact = Some { Phone = "0123" }
+}
+
+let private writeTests =
+    let classifier =
+        DefaultFieldClassifier.create [ orderEmail; orderPhone; orderTotal ]
+
+    let actor = EntityTypes.EntityPrincipal.system
+
+    testList "ClassifiedWriteGuard" [
+        testCaseAsync "a write carrying the placeholder in a classified field is refused, named and not persisted"
+        <| async {
+            let inner = RecordingStore()
+
+            let guarded =
+                ClassifiedWriteGuard(classifier, inner) :> ToolUp.Platform.Infra.IEntityStore.IEntityStore
+
+            let redacted = {
+                order with
+                    CustomerEmail = ClassificationGate.RedactedPlaceholder
+                    Contact =
+                        Some {
+                            Phone = ClassificationGate.RedactedPlaceholder
+                        }
+            }
+
+            let! saved = guarded.Save("t1", actor, redacted)
+            let! savedIfVersion = guarded.SaveIfVersion("t1", actor, redacted, 1)
+
+            for result in [ saved; savedIfVersion ] do
+                match result with
+                | Error(EntityTypes.InvalidEntityShape message) ->
+                    Expect.stringContains message "Order.CustomerEmail, Order.Contact.Phone" "each field named"
+                | other -> failtestf "expected the write refused, got %A" other
+
+            Expect.isEmpty inner.Saved "nothing reached the store"
+        }
+
+        testCaseAsync "a write of real values, or of the placeholder in an unclassified field, passes"
+        <| async {
+            let inner = RecordingStore()
+
+            let guarded =
+                ClassifiedWriteGuard(classifier, inner) :> ToolUp.Platform.Infra.IEntityStore.IEntityStore
+
+            let! real = guarded.Save("t1", actor, order)
+
+            let! notDeclared =
+                guarded.Save(
+                    "t1",
+                    actor,
+                    {
+                        order with
+                            Id = ClassificationGate.RedactedPlaceholder
+                    }
+                )
+
+            Expect.isOk real "real values are written"
+            Expect.isOk notDeclared "no classification, no refusal"
+            Expect.hasLength inner.Saved 2 "both reached the store"
+        }
+    ]
+
 [<Tests>]
 let tests =
     testList "ToolUp.Platform.Classification" [
         IFieldClassifierContract.tests "DefaultFieldClassifier" fixture
         gateTests
         registryTests
+        routeTests
+        writeTests
     ]

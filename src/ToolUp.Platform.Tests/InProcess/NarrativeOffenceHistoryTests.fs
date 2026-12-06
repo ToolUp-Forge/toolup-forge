@@ -564,6 +564,7 @@ let private runOnce (deployment: Deployment) : GroundedNarrativeOutcome =
                 Scope = deployment.Scope
                 Access = None
                 Trigger = "test"
+                Moves = []
             }
         )
     |> Async.RunSynchronously
