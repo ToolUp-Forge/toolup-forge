@@ -21,9 +21,15 @@ open ToolUp.Platform.Infra
 //
 // **Production-ready, not dev-only.** Stateless between calls: the
 // client is rebuilt per call from credentials resolved through the
-// `ISecretStore` thunk (or the ambient AWS credential chain), so a
-// rotated key takes effect without reconstructing the connector
-// (portability rule 4).
+// `ISecretStore` thunk, so a rotated key takes effect without
+// reconstructing the connector (portability rule 4).
+//
+// **The host's AWS identity is the deployment's to grant, never a
+// source's.** A source with no stored credential is refused unless the
+// connector was composed to let that call use the AWS default
+// credential chain (`createWithAmbientCredentials`, or
+// `createWithDefaultCredentials` for a deployment with no secret
+// store), so a saved config cannot borrow the server's instance role.
 //
 // **The async query model maps onto `IDataSource.Query` directly.**
 // `StartQueryExecution` returns immediately with an id;
@@ -132,11 +138,9 @@ let private overrides (normalised: string) : ColumnType option =
 /// `ColumnType`. The RAW name is stored on `ColumnInfo.DataType`.
 let toColumnType (nativeType: string) : ColumnType = TypeMap.classify overrides nativeType
 
-/// Build AWS credentials from a JSON credential blob. `None` when no
-/// credential is configured, which means "fall through to the AWS
-/// default credential chain" — env vars, the shared credentials file,
-/// an instance profile, an IRSA/ECS task role. That is how most AWS
-/// deployments want it, so an absent credential is NOT an error here.
+/// Build AWS credentials from a stored JSON credential blob. Whether a
+/// source with NO stored credential may use the AWS default credential
+/// chain instead is the composition's decision, not this parser's.
 let parseAwsCredentials (label: string) (json: string) : Result<AWSCredentials, IngestionError> =
     CredentialJson.parseObject label json
     |> Result.bind (fun fields ->
@@ -157,17 +161,24 @@ let parseAwsCredentials (label: string) (json: string) : Result<AWSCredentials, 
         | _ ->
             Error(
                 SchemaMismatch
-                    $"credential '%s{label}' must carry accessKeyId + secretAccessKey (sessionToken optional); leave the credential unset to use the AWS default credential chain"
+                    $"credential '%s{label}' must carry accessKeyId + secretAccessKey (sessionToken optional)"
             ))
 
-type private AthenaDataSourceImpl(secretStore: ISecretStore option) =
+/// The refusal for a call that would have run under the host's AWS
+/// identity without the composition granting it.
+let private ambientRefused (ctx: DataSourceCallContext) : IngestionError =
+    SchemaMismatch
+        $"Athena source '%s{ctx.Config.Id}' has no stored credential under '%s{ctx.Config.CredentialKey}', and this connector was not composed to let it use the host's AWS identity: store an access-key credential, or compose the connector with AthenaDataSource.createWithAmbientCredentials"
+
+type private AthenaDataSourceImpl(secretStore: ISecretStore option, mayUseAmbient: DataSourceCallContext -> bool) =
 
     let buildClient (ctx: DataSourceCallContext) (settings: AthenaSourceSettings) = async {
         let config = AmazonAthenaConfig()
         config.RegionEndpoint <- RegionEndpoint.GetBySystemName settings.Region
 
         match! Credentials.resolveOptional secretStore ctx with
-        | None -> return Ok(new AmazonAthenaClient(config))
+        | None when mayUseAmbient ctx -> return Ok(new AmazonAthenaClient(config))
+        | None -> return Error(ambientRefused ctx)
         | Some json ->
             match parseAwsCredentials ctx.Config.CredentialKey json with
             | Error err -> return Error err
@@ -327,19 +338,20 @@ type private AthenaDataSourceImpl(secretStore: ISecretStore option) =
         return Csv.toBytes header (rows |> Seq.map Seq.ofList)
     }
 
-    // Phase 834 — `Query` emits RFC 4180 CSV; declared, not implied.
+    // `Query` emits RFC 4180 CSV; declared, not implied.
     interface IDeclaresPayloadFormat with
         member _.PayloadFormat = PayloadFormat.Csv
 
-    // Phase 1017 — OPTIONAL: with no stored access-key triple the client
-    // falls back to the AWS default credential chain.
+    // OPTIONAL: with no stored access-key triple the client uses the AWS
+    // default credential chain where the composition grants it, and
+    // refuses the call by name where it does not.
     interface IDeclaresCredentialNeed with
         member _.CredentialNeed = CredentialNeed.Optional
 
     interface IDataSource with
         member _.Kind = Kind
 
-        // Phase 1095 — a query against Athena has no location a delivery can
+        // A query against Athena has no location a delivery can
         // watch, and it emits only the CSV it declares: nothing beyond the five
         // members (what the capability probes answered before the record).
         member _.Capabilities = ConnectorCapabilities.none
@@ -426,13 +438,28 @@ type private AthenaDataSourceImpl(secretStore: ISecretStore option) =
 
 /// Build the connector with an `ISecretStore`. A source whose
 /// `CredentialKey` resolves to a JSON access-key blob uses it; a
-/// source with no stored credential falls through to the AWS default
-/// credential chain, which is what an instance-profile or IRSA
-/// deployment wants.
+/// source with no stored credential is REFUSED by name,
+/// never run under the host's AWS identity.
 let create (secretStore: ISecretStore) : IDataSource =
-    AthenaDataSourceImpl(Some secretStore) :> IDataSource
+    AthenaDataSourceImpl(Some secretStore, (fun _ -> false)) :> IDataSource
 
-/// Build the connector for a deployment that authenticates entirely
-/// through the AWS default credential chain.
+/// Build the connector with an `ISecretStore`, and let a call whose
+/// source has no stored credential use the AWS default credential chain
+/// (an instance profile, IRSA, an ECS task role) when `mayUseAmbient`
+/// answers true for it. A stored credential is always used first.
+/// Restrict the grant to the sources the deployment itself declared:
+/// `fun ctx -> declared |> List.exists (fun d -> d.Source = ctx.Config)`
+/// admits only a call whose whole config is the declared one, so a
+/// request that saves a look-alike config is still refused.
+let createWithAmbientCredentials
+    (secretStore: ISecretStore)
+    (mayUseAmbient: DataSourceCallContext -> bool)
+    : IDataSource =
+    AthenaDataSourceImpl(Some secretStore, mayUseAmbient) :> IDataSource
+
+/// Build the connector for a deployment with no secret store that
+/// authenticates EVERY source through the AWS default credential chain.
+/// Every source wired to it runs as the host, so compose it only where
+/// no request can save a source of this kind.
 let createWithDefaultCredentials () : IDataSource =
-    AthenaDataSourceImpl(None) :> IDataSource
+    AthenaDataSourceImpl(None, (fun _ -> true)) :> IDataSource
