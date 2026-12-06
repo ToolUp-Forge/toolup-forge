@@ -14,11 +14,11 @@ type MintError =
     /// Signing secret was empty or below the 32-byte minimum strength —
     /// too weak to sign a token with. Fails closed.
     | SecretMissing
-    /// Phase 340 — `mintFor` was handed an empty / whitespace subject.
+    /// `mintFor` was handed an empty / whitespace subject.
     /// A revocable token must name whose epoch to check; a blank subject
     /// would produce a token no revocation lookup could ever match.
     | InvalidSubject
-    /// Phase 340 — `mintFor` was handed a negative epoch. Epochs are
+    /// `mintFor` was handed a negative epoch. Epochs are
     /// monotonic non-negative counters.
     | InvalidEpoch
 
@@ -39,22 +39,29 @@ type ValidateError =
     | Expired
     /// Tier claim didn't parse to a known case.
     | UnknownTier
-    /// Phase 340 — a revocable (epoch-bearing) token was handed to the
+    /// A revocable (epoch-bearing) token was handed to the
     /// revocation-UNAWARE `Token.validate`. Fails closed rather than
     /// silently granting the tier: the whole point of stamping an epoch
     /// is that somebody checks it, and a caller that cannot check it must
     /// not be the one to decide the token is good.
     | RevocationCheckRequired
-    /// Phase 340 — the token's stamped epoch is below the subject's
+    /// The token's stamped epoch is below the subject's
     /// current server-side epoch: the grant was revoked (cancellation,
     /// chargeback, credential rotation after a leak) before `exp`.
     | Revoked
-    /// Phase 340 — the revocation lookup did not recognise the token's
+    /// The revocation lookup did not recognise the token's
     /// subject. Fails closed: an unknown subject is indistinguishable
     /// from a deleted one, and a deleted user must not keep a paid tier.
     | SubjectUnknown
+    /// A legacy (three-part) token reached the revocation-aware path. It
+    /// names no holder and no epoch, so nothing can bind it to a subject
+    /// and no epoch advance can withdraw it; it is refused outright.
+    | UnboundToken
+    /// A well-formed bound token was presented by a subject other than the
+    /// one it was issued to.
+    | SubjectMismatch
 
-/// Phase 340 — everything a validated token asserts, before any
+/// Everything a validated token asserts, before any
 /// revocation decision is applied. `Subject` / `Epoch` are `None` for a
 /// legacy three-part token and `Some` for a revocable five-part one.
 type TokenClaims = {
@@ -64,7 +71,7 @@ type TokenClaims = {
     ExpiresAt: DateTimeOffset
 }
 
-/// Phase 340 — the server-side half of revocation: given a token's
+/// The server-side half of revocation: given a token's
 /// subject, the subject's CURRENT epoch. `None` means "no such subject",
 /// which fails closed.
 ///
@@ -82,7 +89,7 @@ type EpochLookup = string -> Async<int64 option>
 ///   * **Legacy (v1, three parts)** — `{tierClaim}.{expUnix}.{sig}`,
 ///     `sig = HMAC-SHA256("{tierClaim}.{expUnix}", secret)`. Stateless:
 ///     the only bound on a leaked or superseded token is `exp`.
-///   * **Revocable (v2, five parts — Phase 340)** —
+///   * **Revocable (v2, five parts)** —
 ///     `{tierClaim}.{expUnix}.{subjectB64Url}.{epoch}.{sig}`,
 ///     `sig = HMAC-SHA256("{tierClaim}.{expUnix}.{subjectB64Url}.{epoch}", secret)`.
 ///     The subject is base64-url encoded so a subject containing a `.`
@@ -98,8 +105,9 @@ type EpochLookup = string -> Async<int64 option>
 /// The epoch, not the token, is the authority (GP 4).
 ///
 /// Both shapes are minted and verified with the same secret and the same
-/// constant-time compare; a deployment that never calls `mintFor` is
-/// byte-for-byte unchanged (GP 11).
+/// constant-time compare. Only the revocable shape is accepted by the
+/// revocation-aware validators (`validateWithEpoch`, `validateForSubject`):
+/// a legacy token names no holder, so no epoch can reach it and it is refused.
 ///
 /// Why this rather than full JWT: zero extra NuGet dependencies +
 /// same security guarantee for the single-issuer / single-audience
@@ -195,7 +203,7 @@ module Token =
             let sig' = hmac secret payload |> base64UrlEncode
             Ok(sprintf "%s.%s" payload sig')
 
-    /// Phase 340 — mint a **revocable** token binding the tier to a
+    /// Mint a **revocable** token binding the tier to a
     /// subject and that subject's current epoch. Same secret, same
     /// signature algorithm, same constant-time verification as `mint`;
     /// what it adds is a server-checkable handle, so the grant can be
@@ -229,14 +237,14 @@ module Token =
             let sig' = hmac secret payload |> base64UrlEncode
             Ok(sprintf "%s.%s" payload sig')
 
-    /// Phase 340 — verify a token's signature, shape and expiry and
+    /// Verify a token's signature, shape and expiry and
     /// return everything it claims, WITHOUT applying any revocation
     /// decision. The shared core of `validate` / `validateWithEpoch`, and
     /// the entry point for a consumer that wants to route on the subject
     /// itself (audit, "which account is this cookie for") rather than
     /// merely resolve a tier.
     ///
-    /// Ordering is signature → expiry → tier, unchanged from Phase 141:
+    /// Ordering is signature → expiry → tier, unchanged:
     /// nothing a token asserts is read as data until the HMAC says the
     /// deployment wrote it.
     let inspect (now: DateTimeOffset) (token: string) (secret: byte[]) : Result<TokenClaims, ValidateError> =
@@ -316,12 +324,16 @@ module Token =
     /// on bad format, bad signature, or expired. Caller falls back to
     /// `Tier.Anonymous` on `Error`.
     ///
-    /// Phase 340: a **revocable** token reaches this function only when a
+    /// A **revocable** token reaches this function only when a
     /// deployment minted with `mintFor` and then verified with a code
     /// path that cannot check epochs. That is a wiring mistake, so it
     /// fails closed with `RevocationCheckRequired` rather than granting a
-    /// tier nobody confirmed is still live. Legacy three-part tokens are
-    /// unaffected — same inputs, same outputs, same errors as before.
+    /// tier nobody confirmed is still live.
+    ///
+    /// A legacy three-part token still validates here, but it names no
+    /// holder and no epoch can withdraw it: it is a bearer value for
+    /// anyone who copies it until `exp`. Use `validateWithEpoch` or
+    /// `validateForSubject`, which refuse it.
     let validate (now: DateTimeOffset) (token: string) (secret: byte[]) : Result<Tier, ValidateError> =
         match inspect now token secret with
         | Error e -> Error e
@@ -330,16 +342,34 @@ module Token =
             | Some _ -> Error RevocationCheckRequired
             | None -> Ok claims.Tier
 
-    /// Phase 340 — validate a token and apply the revocation check.
+    /// The revocation check over inspected claims. A token must name a
+    /// subject and an epoch: a legacy token has neither, so no epoch
+    /// advance could ever revoke it, and it is refused (`UnboundToken`).
+    let private checkEpoch (currentEpochFor: EpochLookup) (claims: TokenClaims) : Async<Result<Tier, ValidateError>> = async {
+        match claims.Subject, claims.Epoch with
+        | Some subject, Some stamped ->
+            let! current = currentEpochFor subject
+
+            match current with
+            | None -> return Error SubjectUnknown
+            | Some c when stamped < c -> return Error Revoked
+            | Some _ -> return Ok claims.Tier
+        | _ -> return Error UnboundToken
+    }
+
+    /// Validate a token and apply the revocation check.
     ///
     /// A revocable token resolves its tier only when the subject's
     /// current epoch is at or below the epoch stamped into the signature;
     /// a bumped epoch yields `Revoked` and an unrecognised subject yields
     /// `SubjectUnknown`, both before `exp`. A legacy three-part token
-    /// carries no subject to look up, so it passes through with its tier
-    /// and the lookup is never called — an upgrading deployment can move
-    /// its resolve path here first and start minting revocable tokens
-    /// afterwards, with no flag day.
+    /// carries no subject to look up, so it is refused with
+    /// `UnboundToken` and the lookup is never called: advancing an epoch
+    /// must invalidate every outstanding token, and a token that names no
+    /// subject is one the epoch cannot reach.
+    ///
+    /// This does not say WHO presented the token; where the caller knows
+    /// the requesting subject, use `validateForSubject`.
     let validateWithEpoch
         (currentEpochFor: EpochLookup)
         (now: DateTimeOffset)
@@ -349,14 +379,31 @@ module Token =
         async {
             match inspect now token secret with
             | Error e -> return Error e
-            | Ok claims ->
-                match claims.Subject, claims.Epoch with
-                | Some subject, Some stamped ->
-                    let! current = currentEpochFor subject
+            | Ok claims -> return! checkEpoch currentEpochFor claims
+        }
 
-                    match current with
-                    | None -> return Error SubjectUnknown
-                    | Some c when stamped < c -> return Error Revoked
-                    | Some _ -> return Ok claims.Tier
-                | _ -> return Ok claims.Tier
+    /// Validate a token for a named holder: `validateWithEpoch`, and in
+    /// addition the token must have been issued to `presentedSubject`.
+    /// A token issued to someone else is refused with `SubjectMismatch`
+    /// before the epoch lookup is made, so a copied cookie is useless to
+    /// every subject but its own. The comparison is ordinal.
+    let validateForSubject
+        (currentEpochFor: EpochLookup)
+        (presentedSubject: string)
+        (now: DateTimeOffset)
+        (token: string)
+        (secret: byte[])
+        : Async<Result<Tier, ValidateError>> =
+        async {
+            match inspect now token secret with
+            | Error e -> return Error e
+            | Ok claims ->
+                match claims.Subject with
+                | Some s when
+                    not (isNull presentedSubject)
+                    && String.Equals(s, presentedSubject, StringComparison.Ordinal)
+                    ->
+                    return! checkEpoch currentEpochFor claims
+                | Some _ -> return Error SubjectMismatch
+                | None -> return Error UnboundToken
         }

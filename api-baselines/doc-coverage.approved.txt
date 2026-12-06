@@ -180,7 +180,7 @@ ToolUp.Storage.AwsS3 8/19
 ToolUp.Storage.AzureBlob 9/19
 ToolUp.Storage.GoogleCloud 9/20
 ToolUp.Stripe.Server 69/128
-ToolUp.Stripe.TierToken 25/94
+ToolUp.Stripe.TierToken 40/101
 ToolUp.Stripe.Webhook 30/88
 ToolUp.Tabular 103/273
 ToolUp.TelemetrySinks.Ga4 2/4
