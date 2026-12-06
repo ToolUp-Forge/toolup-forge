@@ -5000,7 +5000,9 @@ let main args =
     //                                     gate-reads.json
     //   dotnet run -- Gate --run <row>    run one row (build what it names,
     //                                     apply its floor), which is how the
-    //                                     CI-only jobs invoke theirs
+    //                                     CI-only jobs invoke theirs and the
+    //                                     command gate-reads.json gives each
+    //                                     `ciOnly` leg
     Target.create "Gate" (fun _ ->
         let root = __SOURCE_DIRECTORY__
         let checksPath = Path.Combine(root, ".github", "workflows", "checks.yml")
