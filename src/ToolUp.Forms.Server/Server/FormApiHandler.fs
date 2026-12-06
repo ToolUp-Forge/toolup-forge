@@ -5,7 +5,6 @@ open Microsoft.AspNetCore.Http
 open ToolUp.Platform
 open ToolUp.Forms.FormsAuditEvents
 open ToolUp.Platform.BlobStorage
-open ToolUp.Platform.Config.TeamManagement
 open ToolUp.Platform.EntityTypes
 open ToolUp.Platform.EntityQueryTypes
 open ToolUp.Platform.EntityQuery
@@ -26,16 +25,18 @@ open ToolUp.Platform.Scope
 open ToolUp.Platform.Jobs
 open ToolUp.Platform.Compose
 
-// ─── Phase 21 — ToolUp.Remoting handler ──────────────────────────
+// ─── ToolUp.Remoting handler ─────────────────────────────────────
 //
 // Builds a per-request `IFormApi` from the resolved `AccessContext`
 // (scopeId / userId / role) and the DI-resolved `IFormStore` /
 // `IWorkflowEngine` / `CustomValidatorRegistry` / `ITeamStore` /
 // `IAuditLog`.
 //
-// **Permission gating** (mirrors ConfigHandler / HealthMonitorApiHandler):
-//   - SaveSchema / DeleteSchema: Owner/Admin in Team mode; ungated
-//     in user-scoped modes (Individual / AuthenticatedEphemeral)
+// **Permission gating:**
+//   - SaveSchema / DeleteSchema: `WriteGate.require` on `WriteSurface` —
+//     Owner/Admin in a team, a signed-in user in its own scope, a service
+//     account that declares `Write` there; any other claim bearer and a
+//     publication reader are refused
 //   - GetSchema / ListSchemas: any authenticated caller
 //   - Submit / UpdateDraft / GetSubmission / ApplyTransition: any
 //     authenticated caller
@@ -56,19 +57,14 @@ let private resolveScopeId (ctx: HttpContext) (accessContext: AccessContext) : s
     | Some scope -> scope.ScopeId
     | _ -> accessContext.UserId
 
-let private isWriteAllowed (ctx: HttpContext) (accessContext: AccessContext) : Async<bool> = async {
-    match accessContext.Subject with
-    | TeamMember(userId, teamId) ->
-        match ctx.RequestServices.GetService(typeof<ITeamStore>) with
-        | :? ITeamStore as ts ->
-            let! role = ts.GetMemberRole(TeamId teamId, UserId userId)
+/// The module name a service account declares `Write` on to author forms
+/// through this API (`WriteGate.require`).
+[<Literal>]
+let WriteSurface = "_platform.forms"
 
-            return
-                match role with
-                | Some r -> TeamRoles.canWriteTeamConfig r
-                | None -> false
-        | _ -> return false
-    | _ -> return true
+let private isWriteAllowed (ctx: HttpContext) (accessContext: AccessContext) : Async<bool> = async {
+    let! verdict = WriteGate.require (WriteGate.teamsOf ctx) WriteSurface accessContext
+    return Result.isOk verdict
 }
 
 let formApi
@@ -77,33 +73,33 @@ let formApi
     (validatorRegistry: CustomValidatorRegistry)
     (auditLog: IAuditLog)
     (workflows: Map<WorkflowId, WorkflowDefinition>)
-    /// Phase 21b — `Some` when `ServerConfig.Stores.ShareTokenStore =
+    /// `Some` when `ServerConfig.Stores.ShareTokenStore =
     /// FeatureMode.Enabled`. `None` causes `IssueTokens` to fail
     /// with a clear error rather than crashing on a null DI lookup.
     (shareTokenStore: IShareTokenStore option)
-    /// Phase 21b — `Some` when `ServerConfig.PublicBaseUrl` is set.
+    /// `Some` when `ServerConfig.PublicBaseUrl` is set.
     /// `None` causes `IssueTokens` to fail with a clear error rather
     /// than building broken `https:///r/{token}` URLs.
     (publicBaseUrl: string option)
-    /// Phase 21b (slice 6) — `Some` when the deployment registered at
+    /// `Some` when the deployment registered at
     /// least one transactional notification sink. `None` causes
     /// `DispatchInvitationsByEmail` to fail with a clear error
     /// rather than queueing emails that nothing will deliver.
     (notificationChannel: INotificationChannel option)
-    /// Phase 21b (slice 6) — passed through for synthesised-respondent
+    /// Passed through for synthesised-respondent
     /// address-book writes. Always `Some` for any deployment that
     /// composes the Forms companion (the base SDK requires `IBlobStorage`),
     /// but typed `option` here lets the handler refuse cleanly if
     /// somehow absent rather than null-ref'ing.
     (blobStorage: IBlobStorage option)
-    /// Phase 21c follow-up — analyser-output cache. `NoOpAnalyserCache`
+    /// Analyser-output cache. `NoOpAnalyserCache`
     /// when no deployment opt-in via `withAnalyserCache` AND no
     /// `IResultStore` is wired (preserves pre-cache behaviour
     /// byte-for-byte); `ResultStoreAnalyserCache` auto-constructed
     /// when an `IResultStore` is in DI but the consumer didn't call
     /// `withAnalyserCache`; the consumer's instance when they did.
     (analyserCache: AnalyserCache.IAnalyserCache)
-    /// Phase 21c follow-up — registered submission analysers. Empty
+    /// Registered submission analysers. Empty
     /// list when no consumer registered any (default); each registered
     /// analyser is invoked per-field via `Analyse` and the results are
     /// folded into `AggregationSummary.AnalyserOutputs`. Resolved at
@@ -121,7 +117,7 @@ let formApi
     let accessContext = resolveAccessContext ctx
     let scopeId = resolveScopeId ctx accessContext
     let userId = accessContext.UserId
-    // Phase 814 — the caller, as the schema seam records it.
+    // The caller, as the schema seam records it.
     let principal = AccessContext.entityPrincipal accessContext
 
     let withWriteGate (op: unit -> Async<Result<'T, FormError>>) : Async<Result<'T, FormError>> = async {
@@ -206,7 +202,7 @@ let formApi
                         match saveResult with
                         | Error err -> return Error err
                         | Ok saved ->
-                            // Phase 21c follow-up A — a fresh submission
+                            // A fresh submission
                             // makes the cached analyser outputs stale.
                             // Mark the entry stale at the submitted
                             // schema version so the next
@@ -311,7 +307,7 @@ let formApi
 
         ListPossibleTransitions = fun id -> workflowEngine.ListPossibleTransitions(scopeId, id)
 
-        // ─── Phase 21b — aggregation dashboard ─────────────────────
+        // ─── Aggregation dashboard ─────────────────────
         GetAggregations =
             fun schemaId ->
                 withWriteGate (fun () -> async {
@@ -380,7 +376,7 @@ let formApi
                                 |> List.map (fun f -> f.Key, Aggregations.aggregateField f committed)
                                 |> Map.ofList
 
-                            // Phase 21c follow-up A — fold registered
+                            // Fold registered
                             // `IFormSubmissionAnalyser` outputs through the
                             // cache. One cache entry per `(schemaId,
                             // analyserName, schemaVersion)` triple; the
@@ -450,7 +446,7 @@ let formApi
                                 }
                 })
 
-        // ─── Phase 21b — bulk share-link issuance ──────────────────
+        // ─── Bulk share-link issuance ──────────────────
         IssueTokens =
             fun req ->
                 withWriteGate (fun () -> async {
@@ -532,7 +528,7 @@ let formApi
                                 | Ok _ -> Ok(List.ofSeq issued)
                 })
 
-        // ─── Phase 21b (slice 7) — multi-survey admin ──────────────
+        // ─── Multi-survey admin ──────────────
         ListSchemasOverview =
             fun () -> async {
                 let! schemas = formStore.ListSchemas scopeId
@@ -654,7 +650,7 @@ let formApi
                             }
                 })
 
-        // ─── Phase 21b (slice 6) — email-dispatch convenience ──────
+        // ─── Email-dispatch convenience ──────
         DispatchInvitationsByEmail =
             fun req ->
                 withWriteGate (fun () -> async {
@@ -781,7 +777,7 @@ let formApi
                                 }
                 })
 
-        // ─── Phase 21c — analyser-output cache control ─────────────
+        // ─── Analyser-output cache control ─────────────
         //
         // Owner/Admin-gated. Marks every cached entry for the schema
         // (all versions, all analyser names) stale so the next

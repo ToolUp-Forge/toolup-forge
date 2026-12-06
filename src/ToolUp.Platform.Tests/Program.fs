@@ -755,6 +755,7 @@ let private registeredTests =
         LanguageProfileTests.tests
         IdentitySeamCensusTests.tests
         JobApiHandlerNamespaceTests.tests
+        WriteGateSubjectKindTests.tests
     ]
 
 let private deliberatelyUnregistered: TestRegistrationGuard.Exemption list = []

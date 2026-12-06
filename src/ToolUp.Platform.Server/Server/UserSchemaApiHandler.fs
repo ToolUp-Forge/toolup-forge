@@ -5,10 +5,9 @@ module ToolUp.Platform.Config.UserSchemaApiHandler
 
 open Microsoft.AspNetCore.Http
 open ToolUp.Platform
-open ToolUp.Platform.Config.TeamManagement
 open ToolUp.Platform.Infra
 
-// ─── Phase 7b — IUserSchemaApi ToolUp.Remoting handler ─────────────────
+// ─── IUserSchemaApi ToolUp.Remoting handler ────────────────────────────
 //
 // Builds a per-request `IUserSchemaApi` from the resolved `AccessContext`
 // (scope / userId / role) and the DI-resolved `IUserSchemaStore`. Mirrors
@@ -20,9 +19,10 @@ open ToolUp.Platform.Infra
 //     scope the handler resolves server-side; GP 4).
 //   - Reads (List / Get / GetVersion / History) are open to any
 //     authenticated caller in the scope.
-//   - Writes (Save / Migrate / Delete) require `TeamRoles.canWriteTeamConfig`
-//     (Owner / Admin) in Team / MultiTeam modes; Individual /
-//     AuthenticatedEphemeral users own their user scope outright.
+//   - Writes (Save / Migrate / Delete) pass `WriteGate.require` on
+//     `WriteGate.Surface.UserSchemas`: Owner / Admin in a team, a signed-in
+//     user in its own scope, a service account that declares `Write` there;
+//     any other claim bearer and a publication reader are refused.
 //   - `Owner` on a submitted schema is server-set from the resolved scope
 //     — client-supplied identity is never trusted.
 
@@ -36,21 +36,6 @@ let private resolveScopeId (ctx: HttpContext) (accessContext: AccessContext) : s
     | Some scope -> scope.ScopeId
     | _ -> accessContext.UserId
 
-let private isWriteAllowed (ctx: HttpContext) (accessContext: AccessContext) : Async<bool> = async {
-    match accessContext.Subject with
-    | TeamMember(userId, teamId) ->
-        match ctx.RequestServices.GetService(typeof<ITeamStore>) with
-        | :? ITeamStore as ts ->
-            let! role = ts.GetMemberRole(TeamId teamId, UserId userId)
-
-            return
-                match role with
-                | Some r -> TeamRoles.canWriteTeamConfig r
-                | None -> false
-        | _ -> return false
-    | _ -> return true
-}
-
 /// Build the `IUserSchemaApi` handler. Resolves `IUserSchemaStore` +
 /// `AccessContext` lazily from DI per request.
 let userSchemaApi (ctx: HttpContext) : IUserSchemaApi =
@@ -62,12 +47,11 @@ let userSchemaApi (ctx: HttpContext) : IUserSchemaApi =
     let actor = accessContext.UserId
 
     let withWrite (f: unit -> Async<Result<'a, UserSchemaError>>) : Async<Result<'a, UserSchemaError>> = async {
-        let! allowed = isWriteAllowed ctx accessContext
+        let! verdict = WriteGate.require (WriteGate.teamsOf ctx) WriteGate.Surface.UserSchemas accessContext
 
-        if allowed then
-            return! f ()
-        else
-            return Error(UserSchemaUnauthorized "Owner/Admin role required to author schemas")
+        match verdict with
+        | Ok() -> return! f ()
+        | Error refusal -> return Error(UserSchemaUnauthorized(WriteGate.describe "author schemas" refusal))
     }
 
     {

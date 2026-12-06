@@ -5,7 +5,6 @@ open Microsoft.AspNetCore.Http
 open Microsoft.Extensions.DependencyInjection
 open Microsoft.Extensions.DependencyInjection.Extensions
 open ToolUp.Platform
-open ToolUp.Platform.Config.TeamManagement
 open ToolUp.Platform.Config
 
 // ─── JobApi handler factory ──────────────────────────────────────
@@ -21,8 +20,8 @@ open ToolUp.Platform.Config
 // — background jobs require a persistent scope to be useful.
 //
 // **Write gating.** `Schedule` / `Cancel` / `Disable` / `Enable` /
-// `TriggerOnce` require Owner / Admin in `Team` / `MultiTeam` mode
-// (via `TeamRoles.canWriteTeamConfig`). Read paths (`ListJobs`,
+// `TriggerOnce` pass `WriteGate.require` on `WriteGate.Surface.Jobs`,
+// which states the verdict for every subject kind. Read paths (`ListJobs`,
 // `GetJob`, `GetRecentRuns`) are ungated within the caller's scope
 // — any team member can inspect the team's jobs.
 //
@@ -192,27 +191,8 @@ let jobApi (ctx: HttpContext) : JobApi =
         | true, (:? ResolvedScope as scope) -> Some scope
         | _ -> None
 
-    // Team-mode write gate — Owner/Admin only. Mirrors
-    // ConfigHandler.ensureWriteAllowed verbatim because the policy
-    // is identical: team-scoped writes require admin in Team mode,
-    // user-scope users own their own jobs.
-    let ensureWriteAllowed () : Async<Result<unit, string>> = async {
-        match accessContext.Subject with
-        | TeamMember(userId, teamId) ->
-            match ctx.RequestServices.GetService(typeof<ITeamStore>) with
-            | :? ITeamStore as ts ->
-                let! role = ts.GetMemberRole(TeamId teamId, UserId userId)
-
-                match role with
-                | Some r when TeamRoles.canWriteTeamConfig r -> return Ok()
-                | Some r ->
-                    return
-                        Error
-                            $"Only team owners and admins can manage scheduled jobs. Your role: {TeamRoles.displayName r}."
-                | None -> return Error "You are not a member of this team."
-            | _ -> return Error "Team management is not available in this deployment."
-        | _ -> return Ok()
-    }
+    let ensureWriteAllowed () : Async<Result<unit, string>> =
+        WriteGate.requireDescribed (WriteGate.teamsOf ctx) WriteGate.Surface.Jobs "manage scheduled jobs" accessContext
 
     /// Run a status transition, rendering the scheduler's typed
     /// refusal (an in-flight dispatch holds the job's lease, typically asleep
