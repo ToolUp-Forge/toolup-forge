@@ -842,6 +842,45 @@ let aroundWith
 
         record (held.Admission, clock.Elapsed, exit)
 
+/// Run the driver's `body` under the gate `name` and journal the run in
+/// `journal` (a common git directory; `None` journals nothing). The seam a
+/// change to the journal line is tested through: the driver passes the
+/// clone's common git directory, the named mutex and the legs the run
+/// recorded; a test passes a scratch directory, a minted name and legs of
+/// its own. The one place a journal record is built.
+let journalled
+    (journal: string option)
+    (target: string)
+    (legs: unit -> (string * Verdict * TimeSpan) list)
+    (name: string)
+    (notePath: string option)
+    (options: Options)
+    (workingDir: string)
+    (body: unit -> int)
+    : int =
+    // The driver reports a failed target by its exit code, not by
+    // throwing, so the record takes the code the body returned.
+    let code = ref 0
+
+    let record (admission, elapsed: TimeSpan, thrown) =
+        journal
+        |> Option.iter (fun dir ->
+            Runs.append dir {
+                At = DateTimeOffset.UtcNow
+                Target = target
+                Lane = TestLane.name TestLane.current
+                Admission = Runs.admissionName admission
+                WaitedSeconds = (Runs.waited admission).TotalSeconds
+                ElapsedSeconds = elapsed.TotalSeconds
+                Exit = if thrown <> 0 then thrown else code.Value
+                Machine = Some Environment.MachineName
+                Legs = Runs.legsOf (legs ())
+            })
+
+    aroundWith name notePath options workingDir record (fun () ->
+        code.Value <- body ()
+        code.Value)
+
 /// Run `body` under the gate when `argv` requests a gated target, else
 /// run it plainly. The key is resolved from `workingDir` — the directory
 /// `Build.fsproj` was run in, which `verify.ps1` sets to the repository
@@ -890,27 +929,4 @@ let around (workingDir: string) (argv: string[]) (body: unit -> int) : int =
                     | None -> "holder unknown — not a git repository"
         }
 
-        // The driver reports a failed target by its exit code, not by
-        // throwing, so the record takes the code the body returned.
-        let code = ref 0
-
-        let record (admission, elapsed: TimeSpan, thrown) =
-            let exit = if thrown <> 0 then thrown else code.Value
-
-            commonDir
-            |> Option.iter (fun dir ->
-                Runs.append dir {
-                    At = DateTimeOffset.UtcNow
-                    Target = target
-                    Lane = TestLane.name TestLane.current
-                    Admission = Runs.admissionName admission
-                    WaitedSeconds = (Runs.waited admission).TotalSeconds
-                    ElapsedSeconds = elapsed.TotalSeconds
-                    Exit = exit
-                    Machine = Some Environment.MachineName
-                    Legs = Runs.legsOf (Gate.lastRun ())
-                })
-
-        aroundWith (mutexName key) notePath options workingDir record (fun () ->
-            code.Value <- body ()
-            code.Value)
+        journalled commonDir target Gate.lastRun (mutexName key) notePath options workingDir body

@@ -11,7 +11,7 @@ open ToolUp.Platform.Testing
 open ToolUp.Forge
 open ToolUp.Forge.VerifyGate
 
-// ─── Phase 735 — the VerifyAll gate's admission rules ─────────────────
+// ─── The VerifyAll gate's admission rules ─────────────────────────────
 //
 // The gate runs once per `VerifyAll`, in the FAKE driver, against a
 // kernel object whose other holders are other processes. This pack runs
@@ -127,6 +127,29 @@ let private expectedRecord =
         "}"
         ""
     ]
+
+let private journalledRun (legs: (string * Verdict * TimeSpan) list) (body: unit -> int) =
+    use scratch = TempDir.create "verify-gate-journal"
+
+    let result =
+        try
+            Ok(
+                journalled
+                    (Some scratch.Path)
+                    "VerifyAll"
+                    (fun () -> legs)
+                    (uniqueName ())
+                    None
+                    (quick (ResizeArray()))
+                    Environment.CurrentDirectory
+                    body
+            )
+        with e ->
+            Error e
+
+    let runs, skipped = Runs.parse (IO.File.ReadAllText(Runs.path scratch.Path))
+    Expect.equal skipped 0 "every journal line is a record"
+    result, List.exactlyOne runs
 
 let tests =
     testList "VerifyGate" [
@@ -668,6 +691,62 @@ let tests =
                 | other -> failtestf "the gate should be free after a failing body; got %A" other
 
                 probe.Release()
+
+            testCase "a body that returns 1 is journalled with exit 1"
+            <| fun () ->
+                let result, run = journalledRun [] (fun () -> 1)
+                Expect.equal (Result.toOption result) (Some 1) "the body's code is returned"
+                Expect.equal run.Exit 1 "and journalled"
+                Expect.equal run.Target "VerifyAll" "under the target"
+                Expect.isFalse (Runs.green run) "a red run is not green at fold"
+
+            testCase "a body that throws is journalled with the thrown code"
+            <| fun () ->
+                let result, run = journalledRun [] (fun () -> failwith "red")
+                Expect.isError result "the failure propagates"
+                Expect.equal run.Exit 1 "a throw is journalled as exit 1"
+
+            testCase "a body that returns 0 with a failed leg is not green at fold"
+            <| fun () ->
+                let legs = [
+                    "Platform", Verdict.Pass(Some 3), TimeSpan.FromSeconds 2.
+                    "Forms", Verdict.Fail "exit 1", TimeSpan.FromSeconds 1.
+                ]
+
+                let _, run = journalledRun legs (fun () -> 0)
+                Expect.equal run.Exit 0 "the exit line says 0"
+                Expect.equal (run.Legs |> List.map _.Verdict) [ "pass"; "fail" ] "the legs are journalled"
+                Expect.isFalse (Runs.green run) "and the failed leg keeps it from green"
+
+            testCase "a green body is green at fold, admitted under a name the fold reads"
+            <| fun () ->
+                let _, run = journalledRun [] (fun () -> 0)
+                Expect.isTrue (Runs.green run) "exit 0, no failed leg"
+                Expect.equal run.Admission "acquired" "an uncontended gate is acquired"
+
+            testCase "the admission names are the ones the fold reads"
+            <| fun () ->
+                let w = TimeSpan.FromSeconds 1.
+
+                let names =
+                    [ Admission.Acquired w; Admission.PastStaleHolder w; Admission.Recovered w ]
+                    |> List.map Runs.admissionName
+
+                Expect.equal names [ "acquired"; "past-stale-holder"; "recovered" ] "the journalled names"
+
+                let journal =
+                    names
+                    |> List.map (fun a ->
+                        sprintf
+                            """{"at":"2026-01-01T00:00:00Z","target":"VerifyAll","lane":"full","admission":"%s","waitedSeconds":1,"elapsedSeconds":2,"exit":0,"legs":[]}"""
+                            a)
+                    |> String.concat
+                        "
+"
+
+                let runs, skipped = Runs.parse journal
+                Expect.equal skipped 0 "the fold reads each line"
+                Expect.equal (runs |> List.map _.Admission) names "and each admission round-trips"
 
             testCase "the real driver key resolves from this checkout's common git directory"
             <| fun () ->
