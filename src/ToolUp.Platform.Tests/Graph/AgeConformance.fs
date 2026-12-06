@@ -254,6 +254,65 @@ let pureTests =
             <| fun _ ->
                 let out = injectScopeGuard "MATCH (n:Person) RETURN count(n)"
                 Expect.stringContains out "count(n)" "count(n) not rewritten as a node pattern"
+
+            testCase "scopes a node pattern whose property map holds a function call"
+            <| fun _ ->
+                let out = injectScopeGuard "MATCH (n:Doc {d: toString($x)}) RETURN n"
+
+                Expect.equal
+                    out
+                    "MATCH (n:Doc {_scope: $__scope, d: toString($x)}) RETURN n"
+                    "the map is scoped, the call kept"
+
+            testCase "scopes a node pattern written against its keyword"
+            <| fun _ ->
+                let out = injectScopeGuard "MATCH(n) RETURN n"
+                Expect.equal out "MATCH(n {_scope: $__scope}) RETURN n" "MATCH(n) is a node pattern, not a call"
+
+            testCase "refuses a query that names the reserved scope key"
+            <| fun _ ->
+                for text in
+                    [
+                        "MATCH (n {_scope: toString('victim')}) RETURN n"
+                        "MATCH (n {_scope: 'victim'}) RETURN n"
+                        "MATCH (n) WHERE n.`_scope` = 'victim' RETURN n"
+                    ] do
+                    Expect.throwsT<AgeScopeGuardException>
+                        (fun () -> injectScopeGuard text |> ignore)
+                        $"refused: {text}"
+
+            testCase "refuses a node pattern whose properties come from a parameter"
+            <| fun _ ->
+                Expect.throwsT<AgeScopeGuardException>
+                    (fun () -> injectScopeGuard "MATCH (n $props) RETURN n" |> ignore)
+                    "a parameter map cannot carry the scope key"
+        ]
+
+        // ── unbound parameters (AGE reads them as null, never refuses) ────
+        testList "missing query parameters" [
+            testCase "names a referenced parameter the call does not bind"
+            <| fun _ ->
+                Expect.equal
+                    (missingParameters "MATCH (n:Person {city: $missing}) RETURN n" (set [ ScopeParam ]))
+                    (Some "missing query parameter $missing")
+                    "the scope parameter alone does not bind $missing"
+
+            testCase "names every missing parameter, and none that is bound"
+            <| fun _ ->
+                Expect.equal
+                    (missingParameters "MATCH (n {a: $a, b: $b, c: $`c`}) RETURN n" (set [ "b" ]))
+                    (Some "missing query parameters $a, $c")
+                    "a and c are unbound"
+
+            testCase "answers None when every referenced parameter is bound"
+            <| fun _ -> Expect.equal (missingParameters "MATCH (n {a: $a}) RETURN n" (set [ "a" ])) None "all bound"
+
+            testCase "a dollar inside a string literal or a comment names no parameter"
+            <| fun _ ->
+                Expect.equal
+                    (missingParameters "MATCH (n {a: '$x'}) // $y\nRETURN n" Set.empty)
+                    None
+                    "literal and comment text is not a reference"
         ]
 
         // ── transient / malformed classification (GP 12 rule 3) ────
@@ -305,4 +364,19 @@ let liveTests =
         // in-memory floor refuses — the four cases Phase 607's first live run
         // reported red were the pack asserting interpreter-subset laws here,
         // not AGE defects.
-        IGraphStoreContract.tests "AgeGraphStore" IGraphStoreContract.FullEngine factory
+        // The same pack again under property-partition over one shared graph,
+        // so the cross-scope laws meet the query-text scope guard.
+        let partitioned =
+            AgeGraphStore.connectWith (AgeGraphStoreConfig.propertyPartition "toolup_partitioned") connString
+
+        let partitionedFactory () =
+            let suffix = Guid.NewGuid().ToString("N").Substring(0, 8)
+            partitioned, "teama" + suffix, "teamb" + suffix
+
+        testList "Phase 68c — AgeGraphStore (live)" [
+            IGraphStoreContract.tests "AgeGraphStore" IGraphStoreContract.FullEngine factory
+            IGraphStoreContract.tests
+                "AgeGraphStore (property-partition)"
+                IGraphStoreContract.FullEngine
+                partitionedFactory
+        ]
