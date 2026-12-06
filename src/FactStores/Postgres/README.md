@@ -89,7 +89,7 @@ CREATE INDEX IF NOT EXISTS toolup_facts_txtime_idx ON toolup_facts (scope, as_of
 CREATE TABLE IF NOT EXISTS toolup_facts_taint (scope text NOT NULL, fact_id text NOT NULL, node text NOT NULL, PRIMARY KEY (scope, fact_id));
 ```
 
-**The disclosure-taint index (Phase 1093).** `toolup_facts_taint` holds one row
+**The disclosure-taint index.** `toolup_facts_taint` holds one row
 per stored fact, inserted in the fact's own transaction: what the disclosure
 gate's taint walk reads of it. The gate reads a scope's rows instead of every
 fact in the scope; the first read after an upgrade records a row for every
@@ -97,11 +97,11 @@ stored fact that has none. A `VerifyOnly` deployment provisions the table out of
 band; until it does, the store reports it through `Trace` and the gate lists
 the scope per check, as before.
 
-**The population index (Phase 962).** `toolup_facts_population_idx` covers the
+**The population index.** `toolup_facts_population_idx` covers the
 population read: the current heads of one metric, keyed by the period's END so
 the latest period is a narrow range, and carrying every column the summary, the
 method mix and the top k read, so the read is an index-only scan of the asked
-period's heads. It replaces Phase 888's `toolup_facts_pop_idx`
+period's heads. It replaces the original `toolup_facts_pop_idx`
 `(scope, metric, is_head)`, which `AutoMigrate` drops once the new index exists.
 
 - **`VerifyOnly` checks only that the table exists**, not its indexes. A
@@ -153,11 +153,11 @@ and the test pack asserts each one binds it.
 - **AsOf reads (law L4)** come from the same table: the current heads written
   by `t`, plus the predecessors of successors written after `t` (driven from
   the transaction-time index by the statement's shape, not by the planner's
-  statistics, since Phase 962). No separate read model, so a head dated ahead
+  statistics). No separate read model, so a head dated ahead
   of the reading clock is simply not yet visible.
 - **Population reads** push down the subject set, the metric, the period,
   visibility, a single named method and — when no canonical selection can
-  apply — the value threshold. Since Phase 940 the statistics and the top k
+  apply — the value threshold. The statistics and the top k
   are computed in the database too, in one repeatable-read snapshot, so a
   summary row, the method mix and k members cross the wire instead of every
   member. Each statistic is computed with the shared pipeline's arithmetic:
@@ -199,12 +199,12 @@ and the test pack asserts each one binds it.
 statement — which index answered, and how many rows it touched. At 300,000
 subjects in one scope a subject-and-metric point read touched 5 rows, with
 no sequential scan. `ExplainPopulation(scope, query)` does the same for a
-population read's summary statement (Phase 962): on a correctly indexed table
+population read's summary statement: on a correctly indexed table
 it is an `Index Only Scan` on `toolup_facts_population_idx` touching one row per
 subject of the asked period.
 
-**The population read is linear in the population, not flat (Phase 940,
-measured).** Measured on one local PostgreSQL 17 with four concurrent callers,
+**The population read is linear in the population, not flat
+(measured).** Measured on one local PostgreSQL 17 with four concurrent callers,
 the same table and statement shapes the load harness runs. Each population is
 `N x 1 metric x 4 weeks`, and the read ranks the latest week (top 10). Each
 cell is the p50 / p95 in ms:
@@ -223,8 +223,8 @@ per-query read can therefore touch fewer rows than the population. A flat read
 needs an aggregate maintained on every write, and this companion does not build
 one. `docs/rag/performance.md` has the breakdown and the reasoning.
 
-**History no longer costs the read anything (Phase 962, measured).** Phase 940's
-cell had 4 weeks of history. At 3 metrics x 52 weeks, one metric's latest week is
+**History no longer costs the read anything (measured).** The cell above
+had 4 weeks of history. At 3 metrics x 52 weeks, one metric's latest week is
 1/156 of the table, and before the population index every statement scanned the
 whole table. Population read p50 / p95 in ms, four concurrent callers:
 
@@ -241,7 +241,7 @@ period queued on its row, tripling their median assert. So it was not built. The
 index costs about 247 bytes a row and about 8% of bulk-seed throughput, with no
 measurable change per assert. The performance document has the full tables.
 
-## Migrating from `BlobFactStore` (Phase 941)
+## Migrating from `BlobFactStore`
 
 `FactStoreMigration.migrate` moves a deployment's facts from its
 `BlobFactStore` into the table without losing history, and proves the copy.
@@ -287,7 +287,7 @@ replayed from the start writes nothing, because the content address is the
 primary key. A scope an earlier run verified over the same source facts (a
 digest of their content addresses) is skipped.
 
-**Memory (Phase 964).** A scope is read whole, and so is the target's copy
+**Memory.** A scope is read whole, and so is the target's copy
 of it during the verification: the source check and the differential both
 need every fact of a lineage at once. One scope therefore costs roughly twice
 its facts in memory, and the blob store has no bound of its own to lean on.
@@ -378,8 +378,15 @@ string:
 ```powershell
 docker run -d --name toolup-pg -e POSTGRES_PASSWORD=<password> -p 5432:5432 postgres:17
 $env:TOOLUP_TEST_POSTGRES = "Host=localhost;Port=5432;Username=postgres;Password=<password>;Database=postgres"
-dotnet run --project src/ToolUp.Platform.Tests -- --filter-test-list "Phase 888"
+dotnet run --project src/ToolUp.Platform.Tests -- --filter-test-list "PostgresFactStore (live)"
+dotnet run --project src/ToolUp.Cli.Tests -- --filter-test-list "the task over a composed provider (live)"
 ```
 
 Unset, the live arm reports one Pending case; the options, statement-shape,
-scale-guard and composition tests run regardless.
+scale-guard and composition tests run regardless. Read the passed count, not
+the exit code: an unarmed arm and a filter that matches nothing both exit 0.
+
+CI runs the same two lists on every push, in the `postgres-live` job of
+`.github/workflows/checks.yml`, against a `postgres:16` service; the job
+fails when a pack passes fewer cases than its floor, or fails or errors any.
+It is not yet a required check.

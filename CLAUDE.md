@@ -208,6 +208,7 @@ The lanes, what each runs and what each costs: [`docs/platform/testing-conventio
 | `templates` | Templates, PackagedModuleTemplate, DataPlatformTemplate | Tree, Network, Node | yes |
 | `browser-smoke` | BrowserSmoke | Tree, Node, Browser, 1 env var(s) | yes |
 | `perf-budget` | PerfBudget | Tree, Node | runs; not yet a required check |
+| `postgres-live` | Platform, Cli | Tree, Git, Docker, 22 env var(s) | runs; not yet a required check |
 <!-- gate-manifest:ci-table:end -->
 
 **A new gate is a row.** Every list of what the gate runs (`BuildConfig.TestPacks`, the pure-lane set, CI's `EXPECTED_PACKS`, this table, `VerifyGate`'s gated targets) is a render of `GateManifest.rows`. `dotnet run -- Gate --run <row>` runs one row on its own.

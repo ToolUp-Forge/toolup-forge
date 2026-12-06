@@ -254,6 +254,16 @@ messages of a PR. `fantomas` runs in `verify.ps1` too. The `source-citations` jo
 `UploadResults`, are not on this list: they are `Local` rows of every reading lane and of `preflight`, and the job
 runs them again for its early red.
 
+The `postgres-live` job is the other way round: its rows, `Platform` and `Cli`, are `Local`, but the lists it runs are
+not armed there. The Postgres fact store's contract and migration lists, and the CLI's `facts migrate` task over a
+composed provider, run against a real database only when `TOOLUP_TEST_POSTGRES` holds a connection string, and report
+one Pending case otherwise, so `verify.ps1` on a machine without PostgreSQL passes them without running them. The job
+starts a `postgres:16` service, sets the variable, and runs each pack's Postgres lists by `--filter-test-list`; its gate
+is each pack's count of passed cases against a floor, because an unarmed list and a filter that matches nothing both
+exit 0. Before pushing a change to the store, the migration or a fact contract pack, run the same lists against a
+local database (`src/FactStores/Postgres/README.md`, "Testing"). The job runs on every push and is not yet a required
+check.
+
 Which of them a change needs is a question about what it touches, not a ritual. Run `DocSnippets` when a change
 moves a public signature a documentation block may call or edits a fenced block. Run a `templates` or `browser-smoke` row when a change touches the client
 tier, the templates or the package closure they restore.

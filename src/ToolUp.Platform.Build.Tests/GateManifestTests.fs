@@ -213,6 +213,34 @@ let tests =
                 "a drifted floor reads back different from the manifest's, which is what `Gate --check` refuses"
         }
 
+        test "the live-Postgres job arms the connection its rows read, against a PostgreSQL service" {
+            let checks = workflows () |> List.find (fst >> (=) "checks.yml") |> snd
+
+            let mine =
+                rows
+                |> List.filter (fun r -> Set.contains (Site.Ci GateManifest.PostgresLiveJob) r.Where)
+
+            Expect.equal (mine |> List.map _.Name) [ "Platform"; "Cli" ] "the two packs that host the Postgres lists"
+
+            for r in mine do
+                Expect.contains
+                    r.Reads
+                    (Input.Env "TOOLUP_TEST_POSTGRES")
+                    (sprintf "row `%s` reads the connection" r.Name)
+
+            match PublishedSmoke.jobBlock GateManifest.PostgresLiveJob checks with
+            | None -> failtest "checks.yml declares no postgres-live job"
+            | Some block ->
+                let body = String.concat "\n" block
+
+                Expect.stringContains
+                    body
+                    "TOOLUP_TEST_POSTGRES:"
+                    "the job sets the connection, or every list is Pending"
+
+                Expect.stringContains body "image: postgres:" "the connection names a PostgreSQL service"
+        }
+
         test "a Pending verdict is never counted as a pass" {
             let token = Gate.statusToken (Verdict.Pending "ANTHROPIC_API_KEY unset")
             Expect.isFalse (token.Contains "PASS") "not a PASS token"
