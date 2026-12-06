@@ -739,6 +739,7 @@ ToolUp.AI.AIRequest.principal(Microsoft.AspNetCore.Http.HttpContext) : Microsoft
 ToolUp.AI.AIRequest.scope(Microsoft.AspNetCore.Http.HttpContext) : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.StorageScope]
 ToolUp.AI.AIRequest.scopeOf(ToolUp.Platform.AccessContext) : ToolUp.Platform.StorageScope
 ToolUp.AI.AISettingsHandler (class)
+ToolUp.AI.AISettingsHandler.WriteSurface : System.String (literal)
 ToolUp.AI.AISettingsHandler.aiSettingsApi(ToolUp.AI.IAIProviderFactory, ToolUp.Platform.Providers+IProviderProfile, Microsoft.AspNetCore.Http.HttpContext) : ToolUp.AI.AISettingsApi
 ToolUp.AI.AISurfaceCapability (class)
 ToolUp.AI.AISurfaceCapability.CookieName : System.String (literal)

@@ -2,7 +2,6 @@ module ToolUp.Platform.Config.ConfigHandler
 
 open Microsoft.AspNetCore.Http
 open ToolUp.Platform
-open ToolUp.Platform.Config.TeamManagement
 
 /// Build the `IConfigApi` ToolUp.Remoting handler. Resolves
 /// `IConfigStore`, `AccessContext`, and `ITeamStore` lazily from DI per
@@ -14,9 +13,10 @@ open ToolUp.Platform.Config.TeamManagement
 /// Scope isolation and write gating:
 /// - Read and write paths both resolve `AccessContext.configScope`;
 ///   `Anonymous` (no persistent config) short-circuits to an error.
-/// - Writes additionally require `TeamRoles.canWriteTeamConfig` in
-///   Team mode (Owner/Admin only). Individual and AuthenticatedEphemeral
-///   users own their user-scope config.
+/// - Writes additionally pass `WriteGate.require`, which states the verdict
+///   for every subject kind (Owner/Admin in a team; a signed-in user owns
+///   its personal scope; a service account needs `Write` declared on
+///   `WriteGate.Surface.Configuration`; any other claim bearer is refused).
 /// - Reads are ungated within the caller's resolved scope — a team
 ///   member can see team config, a user can see their own. Cross-scope
 ///   reads are impossible; the handler never resolves another scope.
@@ -44,26 +44,12 @@ let configApi (entries: ModuleConfigEntry list) (ctx: HttpContext) : IConfigApi 
     let findEntry (moduleKey: string) =
         entries |> List.tryFind (fun e -> e.ModuleKey = moduleKey)
 
-    /// Team-mode write gate. Mirrors AISettingsHandler.ensureWriteAllowed:
-    /// Owner/Admin may write team config; Member is read-only; other
-    /// modes are ungated (user-scope users own their config).
-    let ensureWriteAllowed () : Async<Result<unit, string>> = async {
-        match accessContext.Subject with
-        | TeamMember(userId, teamId) ->
-            match ctx.RequestServices.GetService(typeof<ITeamStore>) with
-            | :? ITeamStore as ts ->
-                let! role = ts.GetMemberRole(TeamId teamId, UserId userId)
-
-                match role with
-                | Some r when TeamRoles.canWriteTeamConfig r -> return Ok()
-                | Some r ->
-                    return
-                        Error
-                            $"Only team owners and admins can modify team configuration. Your role: {TeamRoles.displayName r}."
-                | None -> return Error "You are not a member of this team."
-            | _ -> return Error "Team management is not available in this deployment."
-        | _ -> return Ok()
-    }
+    let ensureWriteAllowed () : Async<Result<unit, string>> =
+        WriteGate.requireDescribed
+            (WriteGate.teamsOf ctx)
+            WriteGate.Surface.Configuration
+            "modify team configuration"
+            accessContext
 
     let withScope (f: StorageScope -> Async<Result<_, string>>) = async {
         match scopeOpt with

@@ -5,9 +5,8 @@ module ToolUp.Platform.Config.MigrationApiHandler
 
 open Microsoft.AspNetCore.Http
 open ToolUp.Platform
-open ToolUp.Platform.Config.TeamManagement
 
-// ─── IDataMigrationApi handler factory (Phase 10a) ───────────────
+// ─── IDataMigrationApi handler factory ───────────────
 //
 // Builds the `IDataMigrationApi` ToolUp.Remoting handler. Resolves the
 // `MigrationRegistry`, `IMigrationStatusStore` and `MigrationRunner`
@@ -25,10 +24,9 @@ open ToolUp.Platform.Config.TeamManagement
 // on `PlatformRole.PlatformAdmin`, returning `[]` rather than throwing
 // for everyone else so the admin UI can simply not render the section.
 //
-// **Write gating.** `TriggerMigration` requires Owner / Admin in
-// `Team` / `MultiTeam` mode (`TeamRoles.canWriteTeamConfig`); modes
-// with no role concept are ungated, exactly as the ingestion admin
-// behaves.
+// **Write gating.** `TriggerMigration` passes `WriteGate.require` on
+// `WriteGate.Surface.DataMigrations`, exactly as the ingestion admin
+// does.
 
 let dataMigrationApi (ctx: HttpContext) : IDataMigrationApi =
 
@@ -53,23 +51,12 @@ let dataMigrationApi (ctx: HttpContext) : IDataMigrationApi =
 
     let scopeOpt = AccessContext.configScope accessContext
 
-    let ensureWriteAllowed () : Async<Result<unit, string>> = async {
-        match accessContext.Subject with
-        | TeamMember(userId, teamId) ->
-            match ctx.RequestServices.GetService(typeof<ITeamStore>) with
-            | :? ITeamStore as ts ->
-                let! role = ts.GetMemberRole(TeamId teamId, UserId userId)
-
-                match role with
-                | Some r when TeamRoles.canWriteTeamConfig r -> return Ok()
-                | Some r ->
-                    return
-                        Error
-                            $"Only team owners and admins can run data migrations. Your role: {TeamRoles.displayName r}."
-                | None -> return Error "You are not a member of this team."
-            | _ -> return Error "Team management is not available in this deployment."
-        | _ -> return Ok()
-    }
+    let ensureWriteAllowed () : Async<Result<unit, string>> =
+        WriteGate.requireDescribed
+            (WriteGate.teamsOf ctx)
+            WriteGate.Surface.DataMigrations
+            "run data migrations"
+            accessContext
 
     /// Every registered data type's status for one scope, with an
     /// `MigrationIdle` placeholder for pairs no pass has visited — the
