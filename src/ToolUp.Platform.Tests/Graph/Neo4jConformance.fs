@@ -120,6 +120,55 @@ let pureTests =
                 let out = CypherTranslation.injectScopeGuard "MATCH (n:Person) RETURN count(n)"
                 Expect.stringContains out "count(n)" "count(n) not rewritten as a node pattern"
                 Expect.stringContains out "(n:Person {_scope: $__scope})" "the actual node pattern is scoped"
+
+            testCase "scopes a node pattern whose property map holds a function call"
+            <| fun _ ->
+                let out = CypherTranslation.injectScopeGuard "MATCH (n:Doc {d: date($x)}) RETURN n"
+
+                Expect.equal
+                    out
+                    "MATCH (n:Doc {_scope: $__scope, d: date($x)}) RETURN n"
+                    "the map is scoped, the call kept"
+
+            testCase "scopes a node pattern written against its keyword"
+            <| fun _ ->
+                let out = CypherTranslation.injectScopeGuard "MATCH(n) RETURN n"
+                Expect.equal out "MATCH(n {_scope: $__scope}) RETURN n" "MATCH(n) is a node pattern, not a call"
+
+            testCase "refuses a query that names the reserved scope key"
+            <| fun _ ->
+                for text in
+                    [
+                        "MATCH (n {_scope: toString('victim')}) RETURN n"
+                        "MATCH (n {_scope: 'victim'}) RETURN n"
+                        "MATCH (n) WHERE n.`_scope` = 'victim' RETURN n"
+                        "MATCH (n) SET n._scope = 'victim'"
+                    ] do
+                    Expect.throwsT<CypherScopeGuardException>
+                        (fun () -> CypherTranslation.injectScopeGuard text |> ignore)
+                        $"refused: {text}"
+
+            testCase "refuses what it cannot scope: a parameter map, a procedure, a dynamic property write"
+            <| fun _ ->
+                for text in
+                    [
+                        "MATCH (n $props) RETURN n"
+                        "CALL db.index.fulltext.queryNodes('idx', 'x') YIELD node RETURN node"
+                        "MATCH (n) SET n[$key] = 'victim'"
+                    ] do
+                    Expect.throwsT<CypherScopeGuardException>
+                        (fun () -> CypherTranslation.injectScopeGuard text |> ignore)
+                        $"refused: {text}"
+
+            testCase "leaves string literals and parenthesised expressions alone"
+            <| fun _ ->
+                let out =
+                    CypherTranslation.injectScopeGuard "MATCH (n {name: 'a (b) c'}) WHERE (n.age > 3) RETURN n"
+
+                Expect.equal
+                    out
+                    "MATCH (n {_scope: $__scope, name: 'a (b) c'}) WHERE (n.age > 3) RETURN n"
+                    "only the node pattern is rewritten"
         ]
 
         testList "database-name derivation (build-once/read-per-call seam)" [
