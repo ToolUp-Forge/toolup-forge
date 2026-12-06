@@ -438,6 +438,13 @@ replaces the record with that machine's window, and `machines` says which machin
 labels (the first eight hex digits of the SHA-256 of the upper-cased host name), never host names: the journal is
 machine-local, the record is published.
 
+A change to the journal line is tested through `VerifyGate.journalled`, the seam `VerifyGate.around` runs every gated
+target through. It takes the journal directory, the legs the run recorded and the lock's name: the driver passes the
+clone's common git directory, `Gate.lastRun` and the named mutex; a test passes a scratch directory, legs of its own
+and a minted name, so it never contends for the gate the `VerifyAll` running it holds. The record is built in that one
+place, and `VerifyGateTests` asserts on the line it journals (the exit a returned or thrown failure records, a failed
+leg under `exit 0` that is not green at fold, the admission names the fold reads), never on a hand-written fixture.
+
 ## What the gate reads: `gate-reads.json`, and what belongs in `reads` versus `notRead`
 
 `gate-reads.json` at the repository root says which NON-CODE files the gate reads. The landing tooling treats the
