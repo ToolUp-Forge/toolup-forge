@@ -125,6 +125,47 @@ ToolUp.Tabular.MissingColumnPolicy.TreatAsEmpty : ToolUp.Tabular.MissingColumnPo
 ToolUp.Tabular.MissingColumnPolicy+Tags (class)
 ToolUp.Tabular.MissingColumnPolicy+Tags.Reject : System.Int32 (literal)
 ToolUp.Tabular.MissingColumnPolicy+Tags.TreatAsEmpty : System.Int32 (literal)
+ToolUp.Tabular.PackageBounds (class)
+ToolUp.Tabular.PackageBounds.copyBounded(System.IO.Stream, System.Int64, System.IO.Stream) : Microsoft.FSharp.Core.FSharpOption`1[System.Int64]
+ToolUp.Tabular.PackageBounds.openPresentation(ToolUp.Tabular.PackageBounds+PackageLimits, System.IO.Stream) : Microsoft.FSharp.Core.FSharpResult`2[DocumentFormat.OpenXml.Packaging.PresentationDocument, ToolUp.Tabular.PackageBounds+PackageViolation]
+ToolUp.Tabular.PackageBounds.openSettings(ToolUp.Tabular.PackageBounds+PackageLimits) : DocumentFormat.OpenXml.Packaging.OpenSettings
+ToolUp.Tabular.PackageBounds.openSpreadsheet(ToolUp.Tabular.PackageBounds+PackageLimits, System.IO.Stream) : Microsoft.FSharp.Core.FSharpResult`2[DocumentFormat.OpenXml.Packaging.SpreadsheetDocument, ToolUp.Tabular.PackageBounds+PackageViolation]
+ToolUp.Tabular.PackageBounds.openWordprocessing(ToolUp.Tabular.PackageBounds+PackageLimits, System.IO.Stream) : Microsoft.FSharp.Core.FSharpResult`2[DocumentFormat.OpenXml.Packaging.WordprocessingDocument, ToolUp.Tabular.PackageBounds+PackageViolation]
+ToolUp.Tabular.PackageBounds.readBounded(System.IO.Stream, System.Int64) : Microsoft.FSharp.Core.FSharpOption`1[System.Byte[]]
+ToolUp.Tabular.PackageBounds.scan(ToolUp.Tabular.PackageBounds+PackageLimits, System.IO.Stream) : Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.Unit, ToolUp.Tabular.PackageBounds+PackageViolation]
+ToolUp.Tabular.PackageBounds+PackageLimits (class)
+ToolUp.Tabular.PackageBounds+PackageLimits..ctor(System.Int32, System.Int64, System.Int64, System.Double)
+ToolUp.Tabular.PackageBounds+PackageLimits.MaxCompressionRatio : System.Double { get }
+ToolUp.Tabular.PackageBounds+PackageLimits.MaxEntries : System.Int32 { get }
+ToolUp.Tabular.PackageBounds+PackageLimits.MaxPartBytes : System.Int64 { get }
+ToolUp.Tabular.PackageBounds+PackageLimits.MaxTotalBytes : System.Int64 { get }
+ToolUp.Tabular.PackageBounds+PackageLimitsModule (class)
+ToolUp.Tabular.PackageBounds+PackageLimitsModule.RatioFloorBytes : System.Int64 (literal)
+ToolUp.Tabular.PackageBounds+PackageLimitsModule.defaults : ToolUp.Tabular.PackageBounds+PackageLimits { get }
+ToolUp.Tabular.PackageBounds+PackageViolation (class)
+ToolUp.Tabular.PackageBounds+PackageViolation.IsPartTooLarge : System.Boolean { get }
+ToolUp.Tabular.PackageBounds+PackageViolation.IsRatioExceeded : System.Boolean { get }
+ToolUp.Tabular.PackageBounds+PackageViolation.IsTooManyEntries : System.Boolean { get }
+ToolUp.Tabular.PackageBounds+PackageViolation.IsTotalTooLarge : System.Boolean { get }
+ToolUp.Tabular.PackageBounds+PackageViolation.Tag : System.Int32 { get }
+ToolUp.Tabular.PackageBounds+PackageViolation+PartTooLarge (class)
+ToolUp.Tabular.PackageBounds+PackageViolation+PartTooLarge.limit : System.Int64 { get }
+ToolUp.Tabular.PackageBounds+PackageViolation+PartTooLarge.part : System.String { get }
+ToolUp.Tabular.PackageBounds+PackageViolation+RatioExceeded (class)
+ToolUp.Tabular.PackageBounds+PackageViolation+RatioExceeded.limit : System.Double { get }
+ToolUp.Tabular.PackageBounds+PackageViolation+RatioExceeded.packageBytes : System.Int64 { get }
+ToolUp.Tabular.PackageBounds+PackageViolation+Tags (class)
+ToolUp.Tabular.PackageBounds+PackageViolation+Tags.PartTooLarge : System.Int32 (literal)
+ToolUp.Tabular.PackageBounds+PackageViolation+Tags.RatioExceeded : System.Int32 (literal)
+ToolUp.Tabular.PackageBounds+PackageViolation+Tags.TooManyEntries : System.Int32 (literal)
+ToolUp.Tabular.PackageBounds+PackageViolation+Tags.TotalTooLarge : System.Int32 (literal)
+ToolUp.Tabular.PackageBounds+PackageViolation+TooManyEntries (class)
+ToolUp.Tabular.PackageBounds+PackageViolation+TooManyEntries.entries : System.Int32 { get }
+ToolUp.Tabular.PackageBounds+PackageViolation+TooManyEntries.limit : System.Int32 { get }
+ToolUp.Tabular.PackageBounds+PackageViolation+TotalTooLarge (class)
+ToolUp.Tabular.PackageBounds+PackageViolation+TotalTooLarge.limit : System.Int64 { get }
+ToolUp.Tabular.PackageBounds+PackageViolationModule (class)
+ToolUp.Tabular.PackageBounds+PackageViolationModule.describe(ToolUp.Tabular.PackageBounds+PackageViolation) : System.String
 ToolUp.Tabular.RowError (class)
 ToolUp.Tabular.RowError..ctor(System.Int32, ToolUp.Tabular.RowErrorKind)
 ToolUp.Tabular.RowError.Kind : ToolUp.Tabular.RowErrorKind { get }
@@ -238,6 +279,7 @@ ToolUp.Tabular.TabularValue+Text.Item : System.String { get }
 ToolUp.Tabular.Xlsx (class)
 ToolUp.Tabular.Xlsx.columnIndexOfReference(System.String) : Microsoft.FSharp.Core.FSharpOption`1[System.Int32]
 ToolUp.Tabular.Xlsx.readRows(ToolUp.Tabular.SheetSelection, System.IO.Stream) : System.Collections.Generic.IEnumerable`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Tabular.Xlsx+XlsxRow, System.String]]
+ToolUp.Tabular.Xlsx.readRowsWithin(ToolUp.Tabular.PackageBounds+PackageLimits, ToolUp.Tabular.SheetSelection, System.IO.Stream) : System.Collections.Generic.IEnumerable`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Tabular.Xlsx+XlsxRow, System.String]]
 ToolUp.Tabular.Xlsx+CellContent (class)
 ToolUp.Tabular.Xlsx+CellContent.IsBool : System.Boolean { get }
 ToolUp.Tabular.Xlsx+CellContent.IsCellError : System.Boolean { get }
