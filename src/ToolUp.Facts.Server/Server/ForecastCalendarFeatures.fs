@@ -186,10 +186,19 @@ module internal ForecastRollUp =
         | other -> name other
 
     /// The grain with its article (`an ISO week`).
-    let private one (grain: ForecastPeriod) : string =
+    let one (grain: ForecastPeriod) : string =
         match grain with
         | ForecastPeriod.IsoWeek -> "an ISO week"
         | other -> "a " + prose other
+
+    /// A period's label in the grain, as a description shows one.
+    let example (grain: ForecastPeriod) : string =
+        match grain with
+        | ForecastPeriod.Day -> "2026-08-03"
+        | ForecastPeriod.IsoWeek -> "2026-W32"
+        | ForecastPeriod.Month -> "2026-08"
+        | ForecastPeriod.Quarter -> "2026-Q3"
+        | ForecastPeriod.Year -> "2026"
 
     /// The grain `extent` is exactly one period of, if any.
     let grainOf (extent: TemporalExtent) : ForecastPeriod option =

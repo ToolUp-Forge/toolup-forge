@@ -1815,12 +1815,7 @@ module NarrativeForecasts =
         let parse = ForecastPeriodIndex.tryParse declaration.Period
 
         let grain =
-            match declaration.Period with
-            | ForecastPeriod.Day -> "a day (2026-08-03)"
-            | ForecastPeriod.IsoWeek -> "an ISO week (2026-W32)"
-            | ForecastPeriod.Month -> "a month (2026-08)"
-            | ForecastPeriod.Quarter -> "a quarter (2026-Q3)"
-            | ForecastPeriod.Year -> "a year (2026)"
+            sprintf "%s (%s)" (ForecastRollUp.one declaration.Period) (ForecastRollUp.example declaration.Period)
 
         match parse from, parse to' with
         | None, _ -> Error(MalformedRequest(sprintf "'%s' is not %s" from grain))
@@ -2300,16 +2295,12 @@ module NarrativeForecasts =
 
     let private describeDeclaration (declaration: ForecastDeclaration) =
         sprintf
-            "%s (%s over %s, by %s; at least %d periods of history; at most %d ahead%s)"
+            "%s (%s over %s, by %s, %s; at least %d periods of history; at most %d ahead%s)"
             declaration.Name
             (ForecastMethod.name declaration.Method)
             (String.concat ", " declaration.Metrics)
-            (match declaration.Period with
-             | ForecastPeriod.Day -> "day, 2026-08-03"
-             | ForecastPeriod.IsoWeek -> "ISO week, 2026-W32"
-             | ForecastPeriod.Month -> "month, 2026-08"
-             | ForecastPeriod.Quarter -> "quarter, 2026-Q3"
-             | ForecastPeriod.Year -> "year, 2026")
+            (ForecastRollUp.prose declaration.Period)
+            (ForecastRollUp.example declaration.Period)
             declaration.MinimumHistory
             declaration.MaximumHorizon
             (match declaration.IntervalLevel with
