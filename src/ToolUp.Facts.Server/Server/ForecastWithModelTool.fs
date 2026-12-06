@@ -974,15 +974,11 @@ module ModelForecasts =
 
     let private describeLine (entry: ModelForecastLine) =
         sprintf
-            "%s (%s, by %s; at most %d ahead%s)"
+            "%s (%s, by %s, %s; at most %d ahead%s)"
             entry.Line
             entry.Metric
-            (match entry.Period with
-             | ForecastPeriod.Day -> "day, 2026-08-03"
-             | ForecastPeriod.IsoWeek -> "ISO week, 2026-W32"
-             | ForecastPeriod.Month -> "month, 2026-08"
-             | ForecastPeriod.Quarter -> "quarter, 2026-Q3"
-             | ForecastPeriod.Year -> "year, 2026")
+            (ForecastRollUp.prose entry.Period)
+            (ForecastRollUp.example entry.Period)
             entry.MaximumHorizon
             (match entry.Inputs with
              | [] -> ""

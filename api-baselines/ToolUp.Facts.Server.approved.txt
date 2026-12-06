@@ -3145,6 +3145,7 @@ ToolUp.Facts.NarrativeForecasts.Declarations : Microsoft.FSharp.Collections.FSha
 ToolUp.Facts.NarrativeForecastsModule (class)
 ToolUp.Facts.NarrativeForecastsModule.FactOperationId : System.String (literal)
 ToolUp.Facts.NarrativeForecastsModule.MaxHistory : System.Int32 (literal)
+ToolUp.Facts.NarrativeForecastsModule.SourceGrainAttribute : System.String (literal)
 ToolUp.Facts.NarrativeForecastsModule.admission(System.String, ToolUp.Facts.ForecastRecord) : ToolUp.Facts.CertificateAdmission
 ToolUp.Facts.NarrativeForecastsModule.compute(ToolUp.Facts.NarrativeForecasts, ToolUp.Facts.IFactStore, ToolUp.Platform.VectorKnowledgeTypes+IFactDisclosureGate, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Grounding.IMetricRegistry], ToolUp.Platform.ResolvedScope, System.String, System.String, ToolUp.Facts.ForecastSeries, System.String, System.String, System.Int32) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.ForecastRecord, ToolUp.Facts.ForecastRefusal]]
 ToolUp.Facts.NarrativeForecastsModule.declare(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.ForecastDeclaration]) : Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.NarrativeForecasts, Microsoft.FSharp.Collections.FSharpList`1[System.String]]
