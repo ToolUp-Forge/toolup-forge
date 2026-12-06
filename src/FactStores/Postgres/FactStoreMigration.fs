@@ -39,7 +39,8 @@ open ToolUp.Platform.Compose
 // `BlobFactStore.ExportScope` (the blob store itself reads a whole scope
 // for a population read or an assert, so this is no larger than what it
 // already does), checked (every chain linear, one head per lineage,
-// transaction time strictly increasing along a chain), ordered by
+// transaction time strictly increasing along a chain, every fact under its
+// canonical content address), ordered by
 // (transaction time, content address) and written a page per transaction.
 // Each page stages its rows with a binary COPY and inserts them with
 // `ON CONFLICT (scope, fact_id) DO NOTHING`: the content-address primary
@@ -56,7 +57,11 @@ open ToolUp.Platform.Compose
 // column, lineage hash (recomputed from the stored payload, as the server
 // computes it) and head flag; every lineage's chain as the target's
 // columns walk it; and the AsOf reads of both stores at sampled
-// transaction times. Each difference names its fact id.
+// transaction times. Each difference names its fact id. A source holding
+// unreadable blobs the operator allowed cannot answer an AsOf read (the
+// blob store fails a read over a blob that does not read), so its side of
+// those reads is law L4 over the facts that did read: what a store holding
+// exactly them answers.
 //
 // **Audit.** One `FactStoreMigrated` record per scope per run, under the
 // reserved `_facts` source module, carrying the source, the target, the
@@ -90,8 +95,9 @@ type FactStoreMigrationOptions = {
     AsOfSamples: int
     /// Migrate a scope whose source holds blobs that do not read, parse or
     /// sit under their own content address. `false` (the default) refuses
-    /// such a scope and names each blob. The blob store's own reads skip
-    /// them, so accepting them preserves every read — but that is an
+    /// such a scope and names each blob. The blob store fails every read of
+    /// such a scope, so accepting them migrates the facts that do read, and
+    /// the verification reads the source by law L4 over them — but that is an
     /// operator's decision, never a default.
     AllowUnreadableSource: bool
     /// The source's name in progress rows and audit records.
@@ -409,11 +415,17 @@ module FactStoreMigration =
     let private ordinal = StringComparer.Ordinal
 
     /// The fact-base laws a copy must be able to keep, checked over one
-    /// scope's facts: content addresses are unique; a `Supersedes` link
-    /// names a fact of the same lineage whose transaction time is strictly
-    /// earlier; no fact is superseded twice; and each lineage has exactly
-    /// one current head. Together these make every lineage one linear
-    /// chain. Empty when the facts are a valid fact base.
+    /// scope's facts: content addresses are unique and canonical; a
+    /// `Supersedes` link names a fact of the same lineage whose transaction
+    /// time is strictly earlier; no fact is superseded twice; and each
+    /// lineage has exactly one current head. Together these make every
+    /// lineage one linear chain. Empty when the facts are a valid fact base.
+    ///
+    /// A fact the blob store holds under a pre-canonical content address is
+    /// refused: a row is written in the specification's encoding, which
+    /// cannot carry that address, so the copy would fail at its page and
+    /// leave the pages before it written. The blob store's own id migration
+    /// (`BlobFactStore.MigrateIds`) moves such a scope first.
     let validateSource (facts: Fact list) : MigrationDifference list =
         let byId = Dictionary<string, Fact>(ordinal)
         let differences = ResizeArray<MigrationDifference>()
@@ -423,6 +435,18 @@ module FactStoreMigration =
                 differences.Add(InvalidSource(f.FactId, "the content address occurs more than once"))
             else
                 byId[f.FactId] <- f
+
+            let canonical = Fact.computeFor f
+
+            if canonical <> f.FactId then
+                differences.Add(
+                    InvalidSource(
+                        f.FactId,
+                        sprintf
+                            "is stored under a pre-canonical content address (the frame gives %s); run the blob store's id migration (MigrateIds) first"
+                            canonical
+                    )
+                )
 
         let successors = Dictionary<string, string>(ordinal)
 
@@ -591,15 +615,41 @@ module FactStoreMigration =
         return HashSet<string>(facts |> List.map _.FactId, ordinal)
     }
 
+    // The ids a store holding exactly `facts` answers an AsOf read at `t`
+    // with (law L4): every fact written by `t`, or, for a current-heads
+    // read, those no fact written by `t` supersedes, resolved to each
+    // metric's canonical method as a method-less read is.
+    let private visibleIds
+        (registry: Grounding.IMetricRegistry option)
+        (facts: Fact list)
+        (t: DateTime)
+        (history: bool)
+        : HashSet<string> =
+        let at = Instant.ofDateTime t
+        let written = facts |> List.filter (fun f -> f.AsOf <= at)
+
+        let listed =
+            if history then
+                written
+            else
+                let superseded = HashSet<string>(written |> List.choose _.Supersedes, ordinal)
+
+                written
+                |> List.filter (fun f -> not (superseded.Contains f.FactId))
+                |> FactCompetition.selectCanonical registry
+
+        HashSet<string>(listed |> List.map _.FactId, ordinal)
+
     // The differential check: rows, columns, head flags, chains, AsOf reads.
     let private differential
         (source: BlobFactStore)
         (target: PostgresFactStore)
         (options: FactStoreMigrationOptions)
         (scope: string)
-        (facts: Fact list)
+        (export: FactScopeExport)
         : Async<MigrationDifference list * int> =
         async {
+            let facts = export.Facts
             let! rows = readTargetRows target scope
             let differences = ResizeArray<MigrationDifference>()
             let sourceById = Dictionary<string, Fact>(ordinal)
@@ -705,10 +755,18 @@ module FactStoreMigration =
                 if s <> t then
                     differences.Add(ChainDiffers(lineage, s, t))
 
-            // The AsOf reads, through each store's own read path.
+            // The AsOf reads, through each store's own read path. The blob
+            // store fails a read over a blob that does not read, so a source
+            // holding unreadable blobs the operator allowed is read by law L4
+            // over the facts that did.
             for t in sampleInstants facts options.AsOfSamples do
                 for history in [ false; true ] do
-                    let! onSource = readIds (fun q -> source.QueryShard(scope, q)) t history
+                    let! onSource =
+                        if List.isEmpty export.Unreadable then
+                            readIds (fun q -> source.QueryShard(scope, q)) t history
+                        else
+                            async.Return(visibleIds target.Registry facts t history)
+
                     let! onTarget = readIds (fun q -> target.QueryShard(scope, q)) t history
 
                     for id in onSource |> Seq.filter (onTarget.Contains >> not) |> Seq.sort do
@@ -1062,7 +1120,7 @@ module FactStoreMigration =
 
                         return! audit events target options failed detail
                     | None ->
-                        let! differences, targetFacts = differential source target options scope facts
+                        let! differences, targetFacts = differential source target options scope export
 
                         let verified = {
                             written with
@@ -1134,7 +1192,7 @@ module FactStoreMigration =
                 match! checkSource source options scope with
                 | Error refused -> results.Add refused
                 | Ok(export, report) ->
-                    let! differences, targetFacts = differential source target options scope export.Facts
+                    let! differences, targetFacts = differential source target options scope export
 
                     results.Add {
                         report with

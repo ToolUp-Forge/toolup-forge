@@ -378,8 +378,15 @@ string:
 ```powershell
 docker run -d --name toolup-pg -e POSTGRES_PASSWORD=<password> -p 5432:5432 postgres:17
 $env:TOOLUP_TEST_POSTGRES = "Host=localhost;Port=5432;Username=postgres;Password=<password>;Database=postgres"
-dotnet run --project src/ToolUp.Platform.Tests -- --filter-test-list "Phase 888"
+dotnet run --project src/ToolUp.Platform.Tests -- --filter-test-list "PostgresFactStore (live)"
+dotnet run --project src/ToolUp.Cli.Tests -- --filter-test-list "the task over a composed provider (live)"
 ```
 
 Unset, the live arm reports one Pending case; the options, statement-shape,
-scale-guard and composition tests run regardless.
+scale-guard and composition tests run regardless. Read the passed count, not
+the exit code: an unarmed arm and a filter that matches nothing both exit 0.
+
+CI runs the same two lists on every push, in the `postgres-live` job of
+`.github/workflows/checks.yml`, against a `postgres:16` service; the job
+fails when a pack passes fewer cases than its floor, or fails or errors any.
+It is not yet a required check.

@@ -1545,6 +1545,9 @@ type PostgresFactStore
 
     member internal _.Options: PostgresFactStoreOptions = options
 
+    /// The registry the canonical-method selection reads.
+    member internal _.Registry: Grounding.IMetricRegistry option = registry
+
     interface IDisposable with
         member _.Dispose() =
             if ownsDataSource then

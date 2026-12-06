@@ -418,6 +418,35 @@ let private migrationOfflineTests =
                 [ successor.FactId ]
                 "the successor whose transaction time does not advance is named"
         }
+
+        testCaseAsync "the source check names a fact held under a pre-canonical content address, and the remedy"
+        <| async {
+            let source, _ = blobSource ()
+            let scope = newScope ()
+            do! migrationSeed source scope
+            let! export = source.ExportScope scope
+
+            // A head, so no link names the id it is re-keyed to.
+            let linked = export.Facts |> List.choose _.Supersedes |> Set.ofList
+            let head = export.Facts |> List.find (fun f -> not (linked.Contains f.FactId))
+            let legacyId = IFactStoreContract.legacyFactId head
+
+            let found =
+                export.Facts
+                |> List.map (fun f ->
+                    if f.FactId = head.FactId then
+                        { f with FactId = legacyId }
+                    else
+                        f)
+                |> FactStoreMigration.validateSource
+
+            match found with
+            | [ InvalidSource(id, reason) ] ->
+                Expect.equal id legacyId "the fact is named by the address it is held under"
+                Expect.stringContains reason head.FactId "the reason names the canonical address"
+                Expect.stringContains reason "MigrateIds" "and the blob store's id migration that moves it"
+            | other -> failtestf "expected one InvalidSource, got %A" other
+        }
     ]
 
 let offlineTests =
@@ -1655,8 +1684,13 @@ let private liveTests (conn: string) =
         ()
     }
 
+    // The writer packs freeze the writer's clock; the store keeps the wall
+    // clock, as the blob store does where `DefaultFactTableWriter` binds
+    // them. A store on the frozen clock stamps a second write one tick past
+    // the first and, reading at the frozen instant, rightly does not see it.
     let writerFactory =
-        IFactTableWriterContract.defaultWriterOver (fun metrics clock -> store (Some metrics) clock :> IFactStore)
+        IFactTableWriterContract.defaultWriterOver (fun metrics _ ->
+            store (Some metrics) (fun () -> DateTime.UtcNow) :> IFactStore)
 
     testList "Phase 888 — PostgresFactStore (live)" [
 
@@ -1711,9 +1745,10 @@ let private liveTests (conn: string) =
         // Migrating a blob store into the table.
         migrationLiveTests dataSource
 
-        // Phase 1089 — the id migration law, the same one BlobFactStore
-        // binds. Legacy rows are seeded raw through the Phase 941 copy,
-        // which keeps each fact's content address as it is.
+        // The id migration law, the same one BlobFactStore binds, over
+        // rows an earlier store wrote under their old ids, in the legacy
+        // saved shape. Not through the blob-store migration, which refuses
+        // a pre-canonical id rather than copy it.
         IFactStoreContract.idMigrationTests "PostgresFactStore"
         <| fun () ->
             let target = store None (fun () -> DateTime.UtcNow)
@@ -1722,20 +1757,7 @@ let private liveTests (conn: string) =
             {
                 IFactStoreContract.Store = target :> IFactStore
                 Scope = scope
-                SeedRaw =
-                    fun facts -> async {
-                        let source, storage = blobSource ()
-                        // The shape a blob store held its facts in before it wrote the
-                        // specification's encoding, keyed by their old ids.
-                        do! IFactStoreContract.AtRest.toBlob storage scope false facts
-
-                        let! copied =
-                            FactStoreMigration.migrate source target (events ()) FactStoreMigrationOptions.defaults [
-                                scope
-                            ]
-
-                        Expect.isTrue copied.Passed "the legacy rows were copied as they are"
-                    }
+                SeedRaw = insertAtRest scope
                 Stored =
                     fun () -> async {
                         use cmd =
