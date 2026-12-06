@@ -157,6 +157,38 @@ A key is also redacted when its name holds `password`, `pwd`, `secret`, `token`,
 one registered under another `Kind`, is covered by the same rule. Credentials proper never travel in
 `ConnectionScope`: a connector reads them from `ISecretStore` by `CredentialKey`, which is why the table is short.
 
+## The host's cloud identity is the deployment's grant
+
+Four connectors can run under the server's own cloud identity rather than a stored credential: `Athena` and
+`Redshift` through the AWS default credential chain (an instance profile, IRSA, an ECS task role), `BigQuery`
+through Google application-default credentials, and `Synapse` through `DefaultAzureCredential` (a managed identity).
+That identity reaches whatever the server can reach, so **a saved config never selects it**. Each connector's
+`create secretStore` refuses, with `SchemaMismatch` naming the source and the opt-in, before any client is built:
+
+| Connector | What `create` refuses |
+|---|---|
+| `Athena`, `Redshift` | a source with no credential stored under its `CredentialKey`, an empty key included |
+| `BigQuery` | a source that sets `use_default_credentials` |
+| `Synapse` | a source that sets `auth = aad-default` |
+
+A stored credential is always used first, and a source that needs one and lacks it is refused as before.
+
+**The opt-in is the composition's, per call.** `createWithAmbientCredentials secretStore mayUseAmbient` grants the
+host's identity to a call when `mayUseAmbient` answers true for its `DataSourceCallContext`. Restrict it to the
+sources the deployment itself declared by comparing the whole config, so a request that saves a look-alike under
+the same id is still refused:
+
+```fsharp skip=fragment
+let declaredConfigs = declared.Sources |> List.map (fun d -> d.Source)
+
+let athena =
+    AthenaDataSource.createWithAmbientCredentials secretStore (fun ctx ->
+        declaredConfigs |> List.contains ctx.Config)
+```
+
+`createWithDefaultCredentials ()`, for a deployment with no secret store, grants it to every source wired to that
+instance; compose it only where no request can save a source of that `Kind`.
+
 ## Authoring a connector
 
 The general companion rules apply (see the companion-authoring guide in the repository's `CLAUDE.md`): its own `.fsproj` and vendor `PackageReference`s, credentials read per call through `ISecretStore` (never env vars or config files), a packed `README.md`, and an explicit dev-only vs production-ready statement in the file header. Specific to `IDataSource`:

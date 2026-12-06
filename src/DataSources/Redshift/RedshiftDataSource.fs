@@ -32,8 +32,14 @@ open ToolUp.Platform.Infra
 //
 // **Production-ready, not dev-only.** Stateless between calls; the
 // client is rebuilt per call from credentials resolved through the
-// `ISecretStore` thunk or the AWS default credential chain
-// (portability rule 4).
+// `ISecretStore` thunk (portability rule 4).
+//
+// **The host's AWS identity is the deployment's to grant, never a
+// source's.** A source with no stored credential is refused unless the
+// connector was composed to let that call use the AWS default
+// credential chain (`createWithAmbientCredentials`, or
+// `createWithDefaultCredentials` for a deployment with no secret
+// store), so a saved config cannot borrow the server's instance role.
 //
 // **Two credentials, and they are not the same thing.** The
 // `ISecretStore` credential signs the AWS API call. The DATABASE
@@ -182,7 +188,7 @@ let parseAwsCredentials (label: string) (json: string) : Result<AWSCredentials, 
         | _ ->
             Error(
                 SchemaMismatch
-                    $"credential '%s{label}' must carry accessKeyId + secretAccessKey (sessionToken optional); leave the credential unset to use the AWS default credential chain"
+                    $"credential '%s{label}' must carry accessKeyId + secretAccessKey (sessionToken optional); a source of a connector composed with RedshiftDataSource.createWithAmbientCredentials may instead store none and use the AWS default credential chain"
             ))
 
 /// Render one Data API `Field` as a CSV cell. The Data API returns a
@@ -216,14 +222,21 @@ let renderField (field: Field) : string =
             | null -> null
             | blob -> Convert.ToBase64String(blob.ToArray())
 
-type private RedshiftDataSourceImpl(secretStore: ISecretStore option) =
+/// The refusal for a call that would have run under the host's AWS
+/// identity without the composition granting it.
+let private ambientRefused (ctx: DataSourceCallContext) : IngestionError =
+    SchemaMismatch
+        $"Redshift source '%s{ctx.Config.Id}' has no stored credential under '%s{ctx.Config.CredentialKey}', and this connector was not composed to let it use the host's AWS identity: store an access-key credential, or compose the connector with RedshiftDataSource.createWithAmbientCredentials"
+
+type private RedshiftDataSourceImpl(secretStore: ISecretStore option, mayUseAmbient: DataSourceCallContext -> bool) =
 
     let buildClient (ctx: DataSourceCallContext) (settings: RedshiftSourceSettings) = async {
         let config = AmazonRedshiftDataAPIServiceConfig()
         config.RegionEndpoint <- RegionEndpoint.GetBySystemName settings.Region
 
         match! Credentials.resolveOptional secretStore ctx with
-        | None -> return Ok(new AmazonRedshiftDataAPIServiceClient(config))
+        | None when mayUseAmbient ctx -> return Ok(new AmazonRedshiftDataAPIServiceClient(config))
+        | None -> return Error(ambientRefused ctx)
         | Some json ->
             match parseAwsCredentials ctx.Config.CredentialKey json with
             | Error err -> return Error err
@@ -399,19 +412,20 @@ type private RedshiftDataSourceImpl(secretStore: ISecretStore option) =
         return Csv.toBytes header (rows |> Seq.map Seq.ofList)
     }
 
-    // Phase 834 — `Query` emits RFC 4180 CSV; declared, not implied.
+    // `Query` emits RFC 4180 CSV; declared, not implied.
     interface IDeclaresPayloadFormat with
         member _.PayloadFormat = PayloadFormat.Csv
 
-    // Phase 1017 — OPTIONAL: with no stored credential the connector falls
-    // back to the AWS default credential chain.
+    // OPTIONAL: with no stored credential the connector uses the AWS
+    // default credential chain where the composition grants it, and
+    // refuses the call by name where it does not.
     interface IDeclaresCredentialNeed with
         member _.CredentialNeed = CredentialNeed.Optional
 
     interface IDataSource with
         member _.Kind = Kind
 
-        // Phase 1095 — a query against Redshift has no location a delivery can
+        // A query against Redshift has no location a delivery can
         // watch, and it emits only the CSV it declares: nothing beyond the five
         // members (what the capability probes answered before the record).
         member _.Capabilities = ConnectorCapabilities.none
@@ -503,12 +517,29 @@ type private RedshiftDataSourceImpl(secretStore: ISecretStore option) =
 
 /// Build the connector with an `ISecretStore`. The credential signs
 /// the AWS API call; the DATABASE credential is named by
-/// `secret_arn` / `db_user` in each source's `ConnectionScope`.
+/// `secret_arn` / `db_user` in each source's `ConnectionScope`. A
+/// source with no stored credential is REFUSED by name, never run under
+/// the host's AWS identity.
 let create (secretStore: ISecretStore) : IDataSource =
-    RedshiftDataSourceImpl(Some secretStore) :> IDataSource
+    RedshiftDataSourceImpl(Some secretStore, (fun _ -> false)) :> IDataSource
 
-/// Build the connector for a deployment that authenticates entirely
-/// through the AWS default credential chain (instance profile, IRSA,
-/// ECS task role).
+/// Build the connector with an `ISecretStore`, and let a call whose
+/// source has no stored credential sign with the AWS default credential
+/// chain (an instance profile, IRSA, an ECS task role) when
+/// `mayUseAmbient` answers true for it. A stored credential is always
+/// used first. Restrict the grant to the sources the deployment itself
+/// declared: `fun ctx -> declared |> List.exists (fun d -> d.Source = ctx.Config)`
+/// admits only a call whose whole config is the declared one, so a
+/// request that saves a look-alike config is still refused.
+let createWithAmbientCredentials
+    (secretStore: ISecretStore)
+    (mayUseAmbient: DataSourceCallContext -> bool)
+    : IDataSource =
+    RedshiftDataSourceImpl(Some secretStore, mayUseAmbient) :> IDataSource
+
+/// Build the connector for a deployment with no secret store that signs
+/// EVERY source's calls with the AWS default credential chain. Every
+/// source wired to it runs as the host, so compose it only where no
+/// request can save a source of this kind.
 let createWithDefaultCredentials () : IDataSource =
-    RedshiftDataSourceImpl(None) :> IDataSource
+    RedshiftDataSourceImpl(None, (fun _ -> true)) :> IDataSource
