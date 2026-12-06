@@ -751,24 +751,25 @@ let private lateBody (_props: {| Title: string |}) : ReactElement =
 
     Html.p "late surface"
 
-/// Mount `view` on the runtime at `id` as the pack's shell mounts do, and
-/// unmount it when the case ends.
-let private mountUntilCaseEnd (id: string) (view: unit -> ReactElement) =
-    let init () : int * Fuaran.MVU.Step<int, RemoteEffect<int>> list = 0, []
-    let update (_: int) (model: int) : int * Fuaran.MVU.Step<int, RemoteEffect<int>> list = model, []
+/// Mounting as the pack's shell mounts do, with the runtime's names in scope
+/// here only.
+module private CaseEndMount =
+    open Fuaran.MVU
+    open Fuaran.MVU.React
 
-    Fuaran.MVU.React.Live.elements
-        id
-        Fuaran.MVU.React.Fresh
-        (Fuaran.MVU.Host.create (fun () -> 0L) 0UL ignore)
-        (Fuaran.MVU.Component.plain
-            init
-            update
-            (fun _ -> Map.empty)
-            (Fuaran.MVU.React.ElementView.ofView (fun _ _ -> view ())))
-        RemoteEffect.interpreter
-        ()
-    |> fun mounted -> atCaseEnd (fun () -> mounted.Unmount())
+    /// Mount `view` on the runtime at `id`, and unmount it when the case ends.
+    let untilCaseEnd (id: string) (view: unit -> ReactElement) =
+        let init () : int * Step<int, RemoteEffect<int>> list = 0, []
+        let update (_: int) (model: int) : int * Step<int, RemoteEffect<int>> list = model, []
+
+        Live.elements
+            id
+            Fresh
+            (Host.create (fun () -> 0L) 0UL ignore)
+            (Component.plain init update (fun _ -> Map.empty) (ElementView.ofView (fun _ _ -> view ())))
+            RemoteEffect.interpreter
+            ()
+        |> fun mounted -> atCaseEnd (fun () -> mounted.Unmount())
 
 /// A deferred surface whose code arrives after its case has ended renders
 /// nothing in the case that runs next: the case's mount ends with it.
@@ -778,7 +779,7 @@ let private caseEndTests =
         <| fun () ->
             installDom "late-a" |> ignore
 
-            mountUntilCaseEnd "late-a" (fun () ->
+            CaseEndMount.untilCaseEnd "late-a" (fun () ->
                 TreeSurface.deferred "test.late-surface" (fun () -> resolvesAfter (box lateBody) 200) {|
                     Title = "late"
                 |})
