@@ -745,6 +745,7 @@ let private registeredTests =
         LayoutToolsTests.tests
         NarrativeCalculationTests.tests
         NarrativeForecastTests.tests
+        NarrativeViewCitationTests.tests
         ForecastAccuracyTests.tests
         FactSliceVintageTests.tests
         ComputeFitModelProviderTests.tests
