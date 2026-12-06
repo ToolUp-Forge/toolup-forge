@@ -283,7 +283,7 @@ let run (route: Route) (report: Run -> unit) : unit =
                 send <- Some(fun i -> dispatchers.Dispatch messages[i])
                 Client.viewSliced store config modules Client.emptyChrome model dispatchers)
         |> Client.mountAt placeholder Fresh store
-        |> ignore
+        |> fun mounted -> NodeTest.atCaseEnd (fun () -> mounted.Unmount())
     | Route.ComposerWholeTree
     | Route.ComposerStore ->
         let messages = [|
@@ -324,7 +324,7 @@ let run (route: Route) (report: Run -> unit) : unit =
                 AIClientConfig.composerDispatchersFor
                 (capture (Client.viewSlicedOver shell config modules))
             |> Client.mountAt placeholder Fresh store
-            |> ignore
+            |> fun mounted -> NodeTest.atCaseEnd (fun () -> mounted.Unmount())
         else
             Client.programOver
                 config
@@ -334,7 +334,7 @@ let run (route: Route) (report: Run -> unit) : unit =
                 AIClientConfig.composerDispatchersFor
                 (capture (Client.viewWithSignIn config modules))
             |> Client.mountAt placeholder Fresh (ModelStore())
-            |> ignore
+            |> fun mounted -> NodeTest.atCaseEnd (fun () -> mounted.Unmount())
 
     let routeName =
         match route with
