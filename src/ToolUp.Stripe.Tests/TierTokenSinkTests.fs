@@ -68,7 +68,7 @@ let private customerBody =
     """{"id":"evt_cust","type":"customer.created","data":{"object":{"id":"cus_2"}}}"""
 
 /// Worked example: a sink that re-stamps the tier cookie via
-/// `ToolUp.Stripe.TierToken.Cookie.issue` — proving `Server` and
+/// `ToolUp.Stripe.TierToken.Cookie.issueFor` — proving `Server` and
 /// `TierToken` compose in consumer code with no direct dependency
 /// between the two packages.
 type CookieIssuingSink(calls: int ref) =
@@ -88,7 +88,7 @@ type CookieIssuingSink(calls: int ref) =
                 | SubscriptionDeleted _ -> Tier.Free
                 | _ -> Tier.Personal
 
-            Cookie.issue cookieConfig ctx tier 3600 signingKey |> ignore
+            Cookie.issueFor cookieConfig ctx tier "user-1" 1L 3600 signingKey |> ignore
         }
 
 [<Tests>]

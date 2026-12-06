@@ -8,7 +8,7 @@ open ToolUp.Stripe.Webhook
 /// billing event **without** `ToolUp.Stripe.Server` depending on cookie
 /// internals. The handler owns HTTP + verification; the consumer's sink
 /// implementation owns the cookie crypto (typically by calling
-/// `ToolUp.Stripe.TierToken.Cookie.issue`). The interface deliberately
+/// `ToolUp.Stripe.TierToken.Cookie.issueFor`). The interface deliberately
 /// references no `TierToken` type, so the `Server` package stays
 /// cookie-agnostic and the two packages compose only in consumer code
 /// (GP 1).
