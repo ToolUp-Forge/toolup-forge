@@ -5,6 +5,7 @@ module ToolUp.AuthProviders.GitHubAuthConfig
 
 open System
 open ToolUp.Platform
+open ToolUp.Platform.Secrets
 open ToolUp.Platform.Compose
 
 // ─── GitHub auth-provider config + builders ──────────────────────────
@@ -13,10 +14,12 @@ open ToolUp.Platform.Compose
 // *opaque* access token (`gho_…`), never a JWT / JWKS-verifiable
 // id_token. So the generic `OidcAuthProvider` cannot validate a GitHub
 // bearer: there is no local signature to check. Instead the provider
-// establishes identity by calling GitHub's authoritative REST API
-// (`GET {ApiBaseUrl}/user`) with the presented bearer — a token GitHub
-// did not mint fails that call, so the identity is proven remotely
-// rather than trusted from a spoofable header.
+// first asks GitHub's check-token endpoint, authenticated as this
+// deployment's OAuth app (`ClientId` + the client secret from
+// `ISecretStore`), whether the bearer was issued to that app, and only
+// then reads the identity from `GET {ApiBaseUrl}/user`. A token minted
+// for another app, or a personal access token, fails the first call, so
+// the identity is proven remotely AND bound to this deployment.
 //
 // This module carries only the *validator* config (how to read + verify
 // an inbound bearer). The browser sign-in leg (authorize-URL + the
@@ -24,10 +27,22 @@ open ToolUp.Platform.Compose
 // secret) lives in `GitHubOAuth.fs` — GitHub OAuth Apps have no PKCE, so
 // the exchange must run server-side, unlike the OIDC client package.
 
-/// Declarative configuration for the GitHub `IAuthProvider`. Only
-/// `AllowedOrgs` shapes *who* is admitted; everything else has a
-/// well-defined default via `GitHubAuthConfig.defaults`.
+/// Declarative configuration for the GitHub `IAuthProvider`. `ClientId`
+/// has no default and must be set; `AllowedOrgs` shapes *who* is
+/// admitted; everything else has a well-defined default via
+/// `GitHubAuthConfig.defaults`.
 type GitHubAuthConfig = {
+    /// The OAuth App (or GitHub App) client id this deployment signs
+    /// users in through. Only a token GitHub issued to this client is
+    /// accepted; one minted for any other app, or a personal access
+    /// token, is refused. Required: an empty value is refused when the
+    /// provider is built.
+    ClientId: string
+    /// Secret-store key (under the reserved `_platform` scope) holding
+    /// the client secret that authenticates the check-token call. The
+    /// same key the sign-in leg's code exchange reads. Read per check,
+    /// so a rotated secret flows through without rebuilding anything.
+    ClientSecretKey: string
     /// GitHub REST API base URL. `https://api.github.com` for github.com;
     /// `https://<host>/api/v3` for a GitHub Enterprise Server install.
     /// Trailing slashes are trimmed by the provider. Must be https
@@ -46,13 +61,14 @@ type GitHubAuthConfig = {
     /// misses, not on every request.
     AllowedOrgs: string list
     /// TTL (seconds) for the per-token validated-identity cache. Each
-    /// successful validation is cached keyed by a SHA-256 of the token,
-    /// so a busy client costs GitHub one API round-trip per TTL window
+    /// successful validation (the check-token verdict, the identity and
+    /// any org gate together) is cached keyed by a SHA-256 of the token,
+    /// so a busy client costs GitHub one round-trip per TTL window
     /// rather than one per request (GitHub's authenticated rate limit is
-    /// 5000/hr/token). **Trade-off:** a token revoked at GitHub is still
-    /// honoured for up to TTL. `0` disables the cache — every request
-    /// validates live (correct-but-chatty; only safe under low traffic).
-    /// Default 300 (5 min).
+    /// 5000/hr/token). A refusal is never cached. **Trade-off:** a token
+    /// revoked at GitHub is still honoured for up to TTL. `0` disables
+    /// the cache — every request validates live (correct-but-chatty;
+    /// only safe under low traffic). Default 300 (5 min).
     CacheTtlSeconds: int
     /// When `true`, and `GET /user` returned no public email, the
     /// provider makes a second best-effort call to `GET /user/emails`
@@ -79,10 +95,18 @@ module GitHubAuthConfig =
     [<Literal>]
     let DefaultCacheTtlSeconds = 300
 
+    /// The secret-store key both the provider and the sign-in leg read the
+    /// OAuth app's client secret from.
+    [<Literal>]
+    let DefaultClientSecretKey = "github-client-secret"
+
     /// Sensible defaults — public github.com, bearer-header transport, no
     /// org restriction, 5-minute identity cache, no extra email call.
-    /// Callers override the fields they care about with `{ defaults with … }`.
+    /// `ClientId` is empty and must be set: callers override the fields
+    /// they care about with `{ defaults with ClientId = "…"; … }`.
     let defaults: GitHubAuthConfig = {
+        ClientId = ""
+        ClientSecretKey = DefaultClientSecretKey
         ApiBaseUrl = DefaultApiBaseUrl
         TokenLocation = BearerHeader
         AllowedOrgs = []
@@ -113,10 +137,26 @@ module GitHubAuthConfig =
         |> Array.filter (fun s -> s <> "")
         |> Array.toList
 
+    /// Read the OAuth app's client secret from `secretStore` under the
+    /// reserved `_platform` scope. An absent or blank secret is an error
+    /// that names the key and scope, so the operator knows what to store.
+    let readClientSecret (secretStore: ISecretStore) (clientSecretKey: string) : Async<Result<string, string>> = async {
+        match! secretStore.GetSecret(ScopeKey.PlatformContainer, clientSecretKey) with
+        | Some secret when not (String.IsNullOrWhiteSpace secret) -> return Ok secret
+        | _ ->
+            return
+                Error(
+                    sprintf
+                        "GitHub OAuth client secret not found in the secret store under key '%s' (scope %s)."
+                        clientSecretKey
+                        ScopeKey.PlatformContainer
+                )
+    }
+
     /// Read a `GitHubAuthConfig` from the standard `TOOLUP_GITHUB_*`
     /// environment variables, layered over `defaults`. Every var is
-    /// optional — a deployment can enable GitHub auth with no env config
-    /// at all and get the identity-only, any-GitHub-user posture.
+    /// optional. `ClientId` is not read from the environment: the caller
+    /// sets it (`GitHubAuthProvider.fromEnv` takes it as an argument).
     ///
     ///   - `TOOLUP_GITHUB_API_BASE_URL`      — override for GHES.
     ///   - `TOOLUP_GITHUB_ALLOWED_ORGS`      — comma-separated org allow-list.
@@ -128,6 +168,8 @@ module GitHubAuthConfig =
     ///                                          `/user/emails` fallback.
     ///   - `TOOLUP_GITHUB_USER_AGENT`        — override the API User-Agent.
     let fromEnv () : GitHubAuthConfig = {
+        ClientId = defaults.ClientId
+        ClientSecretKey = defaults.ClientSecretKey
         ApiBaseUrl =
             envVar ConfigKeys.Names.githubApiBaseUrl
             |> Option.defaultValue defaults.ApiBaseUrl

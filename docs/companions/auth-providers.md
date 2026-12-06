@@ -762,6 +762,30 @@ restart. The companion's [README](https://github.com/ToolUp-Forge/toolup-forge/b
 has the configuration table; [`docs/migrations/1285-passkey-registration-proves-who-is-enrolling.md`](../migrations/1285-passkey-registration-proves-who-is-enrolling.md)
 has the adoption steps.
 
+### `ToolUp.AuthProviders.GitHub` (GitHub OAuth)
+
+GitHub's OAuth access token is opaque, so the provider validates it remotely, and in two steps. GitHub's
+check-token endpoint, authenticated with the deployment's OAuth app client id (`GitHubAuthConfig.ClientId`) and
+client secret, must first confirm the token was issued to that app; only then is the identity read from
+`GET /user`. `/user` alone answers for any token GitHub minted, whichever app holds it, so without the check
+the operator of another GitHub app the user signed into could replay that app's token here. The check covers
+a token carried in a cookie as well as a bearer header.
+
+- **The client secret comes from `ISecretStore`**, under the `_platform` scope by
+  `GitHubAuthConfig.ClientSecretKey` (default `github-client-secret`, the key the sign-in leg reads too).
+  Register `GitHubAuthProvider.clientSecretValidator secretStore config` with `ServerApp.withConfigValidator`,
+  and a deployment with no secret stored fails preflight with an error naming the key. Without the secret the
+  provider refuses every token.
+- **Caching.** A confirmed token is cached with its identity for `CacheTtlSeconds` (default 300 seconds); a
+  refusal is never cached.
+- **Personal access tokens are refused.** A personal access token was not issued to the app, so it does not
+  sign anyone in. A machine caller uses a platform service account instead, a named, scoped, revocable
+  identity with its own bearer tokens ([`platform/agent-hosting.md`](../platform/agent-hosting.md#1-enable-service-accounts)).
+
+The companion's [README](https://github.com/ToolUp-Forge/toolup-forge/blob/main/src/AuthProviders/GitHub/README.md)
+has the builders and the configuration table; [`docs/migrations/1292-the-github-provider-accepts-only-tokens-issued-to-this-deployment.md`](../migrations/1292-the-github-provider-accepts-only-tokens-issued-to-this-deployment.md)
+has the adoption steps.
+
 ## Directory companions
 
 A *directory* companion is not an `IAuthProvider`. It implements `IUserDirectory`, a separate substrate the SDK's team-management surface uses to look people up rather than to sign them in: a typeahead over the identity provider's directory (`SearchUsers`), a reverse batch lookup that turns stored user ids into names and emails in the admin tables (`ResolveUsers`), and a branded invitation email (`NotifyInvitation`).
