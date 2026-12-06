@@ -15,6 +15,7 @@ let private registeredTests =
         XlsmTests.tests
         ReaderTests.tests
         WorkedExampleTests.tests
+        PatternTimeoutTests.tests
     ]
 
 /// Phase 722 — the registered list plus the guard that makes an
