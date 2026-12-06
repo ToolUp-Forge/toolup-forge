@@ -5,11 +5,10 @@ namespace ToolUp.Graph.Neo4j
 
 open System
 open System.Collections.Generic
-open System.Text.RegularExpressions
 open Neo4j.Driver
 open ToolUp.Graph
 
-// ─── Phase 68b — Cypher translation + value mapping (pure, unit-testable) ─────
+// ─── Cypher translation + value mapping (pure, unit-testable) ──────────────
 //
 // The seam between the portable `IGraphStore` value model (`GraphNode` /
 // `GraphEdge` / `PropertyValue` / `GraphResultSet`) and the Neo4j wire. Every
@@ -27,19 +26,27 @@ open ToolUp.Graph
 // stamped on both, so a single shared database still isolates tenants.
 
 /// Raised by `CypherTranslation.injectScopeGuard` when a `Query` in
-/// property-partition mode contains a node pattern the guard cannot safely
-/// scope. Fail-closed: refusing the query is safer than running it unscoped
-/// against a shared multi-tenant database. Compose `MultiDatabase` isolation
-/// (the default) to run arbitrary Cypher verbatim.
-type CypherScopeGuardException(cypher: string) =
+/// property-partition mode holds anything the scope guard cannot prove scoped
+/// (`Reason` says what): a node pattern it cannot read, the reserved `_scope`
+/// key named in the text, a procedure call, or a write that could set the
+/// scope. The query is refused and never reaches the database. Compose
+/// `MultiDatabase` isolation (the default) to run arbitrary Cypher verbatim.
+type CypherScopeGuardException(cypher: string, reason: string) =
     inherit
         System.Exception(
             sprintf
-                "property-partition scope guard could not safely scope a node pattern in this query; refusing rather than running it unscoped. Query: %s. Use MultiDatabase isolation for full arbitrary-Cypher support."
+                "property-partition scope guard refused this query: %s. It runs no query it cannot prove scoped. Query: %s. Use MultiDatabase isolation for full arbitrary-Cypher support."
+                reason
                 cypher
         )
 
+    /// The query was refused because a node pattern in it could not be scoped.
+    new(cypher: string) = CypherScopeGuardException(cypher, "a node pattern could not be scoped")
+
     member _.Cypher = cypher
+
+    /// Why the guard refused the query.
+    member _.Reason = reason
 
 [<RequireQualifiedAccess>]
 module CypherTranslation =
@@ -189,43 +196,15 @@ module CypherTranslation =
 
     // ── Property-partition scope guard for arbitrary Query Cypher ────
 
-    // A node pattern is `(` … `)` whose `(` is NOT immediately preceded by an
-    // identifier char (that would be a function call, e.g. `count(n)`), and
-    // whose interior contains no nested parens. We inject `_scope: $__scope`
-    // into each such pattern's inline property map (merging with any existing
-    // map). Relationship patterns live in `[...]`, so they are untouched.
-    let private nodePatternRegex =
-        Regex(@"(^|[^\w`])\(([^()]*)\)", RegexOptions.Compiled)
-
-    /// Inject a `_scope` constraint into every node pattern of `cypher`
-    /// (property-partition mode). Fail-closed: a pattern the guard cannot
-    /// confidently rewrite raises `CypherScopeGuardException` rather than run
-    /// unscoped, so a single shared database never leaks across tenants. In
-    /// `MultiDatabase` mode this is never called — isolation is the database.
+    /// Inject `_scope: $__scope` into every node pattern of `cypher`
+    /// (property-partition mode), through the shared `CypherScopeGuard`. A
+    /// query the guard cannot prove scoped raises `CypherScopeGuardException`
+    /// naming why, and is never run. In `MultiDatabase` mode this is never
+    /// called — isolation is the database.
     let injectScopeGuard (cypher: string) : string =
-        nodePatternRegex.Replace(
-            cypher,
-            fun (m: Match) ->
-                let lead = m.Groups.[1].Value
-                let inner = m.Groups.[2].Value.Trim()
-                let scopeClause = sprintf "%s: $%s" ScopeKey ScopeParam
-
-                if inner.Contains "{" then
-                    // Existing inline property map — merge into it. Guard against
-                    // a brace the simple splitter cannot handle (a `{` inside a
-                    // string literal): fail closed.
-                    if inner.LastIndexOf '}' < inner.IndexOf '{' then
-                        raise (CypherScopeGuardException cypher)
-
-                    let braceIdx = inner.IndexOf '{'
-                    let head = inner.Substring(0, braceIdx + 1)
-                    let tail = inner.Substring(braceIdx + 1)
-                    sprintf "%s(%s%s, %s)" lead head scopeClause tail
-                elif inner = "" then
-                    sprintf "%s({%s})" lead scopeClause
-                else
-                    sprintf "%s(%s {%s})" lead inner scopeClause
-        )
+        match CypherScopeGuard.rewrite ScopeKey ScopeParam cypher with
+        | Ok scoped -> scoped
+        | Error reason -> raise (CypherScopeGuardException(cypher, reason))
 
     // ── Transient-fault classification (GP 12 rule 3) ────────────────
 
@@ -250,15 +229,13 @@ module CypherTranslation =
     /// `ClientException` in the `Neo.ClientError.Statement.*` family is a
     /// `MalformedQuery`. Everything else maps to `StorageFailure`.
     ///
-    /// **The `AggregateException` unwrap is load-bearing (Phase 752).** The
-    /// store reaches the driver through `Async.AwaitTask`, which surfaces a
-    /// faulted task as an `AggregateException`, so before this the driver's
-    /// exception arrived WRAPPED and every arm below fell through to
-    /// `StorageFailure` — the entire classification, including the
-    /// retryable/non-retryable split GP 12 rule 3 requires callers to act on,
-    /// was silently dead. Phase 607 found and fixed exactly this in the AGE
-    /// binding and predicted the twin here; the first live Neo4j run
-    /// (Phase 752) confirmed it.
+    /// **The `AggregateException` unwrap is load-bearing.** The store reaches
+    /// the driver through `Async.AwaitTask`, which surfaces a faulted task as an
+    /// `AggregateException`, so without it the driver's exception arrives
+    /// WRAPPED and every arm below falls through to `StorageFailure` — the
+    /// entire classification, including the retryable/non-retryable split
+    /// GP 12 rule 3 requires callers to act on, is silently dead. The AGE
+    /// binding carries the same unwrap for the same reason.
     let rec classifyError (ex: exn) : GraphError =
         match ex with
         | :? AggregateException as agg when not (isNull agg.InnerException) ->

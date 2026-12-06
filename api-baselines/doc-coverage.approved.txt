@@ -102,10 +102,10 @@ ToolUp.FeatureFlagProviders.OpenFeature 5/9
 ToolUp.Forms.Client 4/19
 ToolUp.Forms.Core 169/533
 ToolUp.Forms.Server 88/174
-ToolUp.Graph.AGE 47/75
-ToolUp.Graph.Core 39/133
+ToolUp.Graph.AGE 49/77
+ToolUp.Graph.Core 41/135
 ToolUp.Graph.InMemory 6/14
-ToolUp.Graph.Neo4j 34/49
+ToolUp.Graph.Neo4j 36/51
 ToolUp.Graph.Projection 28/48
 ToolUp.Hosts.AwsLambda 9/10
 ToolUp.Hosts.AzureFunctions 3/4
