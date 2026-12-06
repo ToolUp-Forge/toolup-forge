@@ -1901,7 +1901,7 @@ module ServerApp =
     let ensureCompanionNotAlreadyComposed (companionName: string) (app: ServerApp) : unit =
         if List.contains companionName app.ComposedCompanions then
             failwithf
-                "%s: companion already composed on this ServerApp pipeline. The same companion cannot be stacked twice (each call re-registers its DI services, re-appends its metric declarations, and re-mounts its routes — the cascading failures land at sink construction or first request). Combine all your %s configuration in a single call (e.g. one withForms invocation that builds up every schema/workflow/action), or rebuild the pipeline from ServerApp.empty. (Phase 1h)"
+                "%s: companion already composed on this ServerApp pipeline. The same companion cannot be stacked twice (each call re-registers its DI services, re-appends its metric declarations, and re-mounts its routes — the cascading failures land at sink construction or first request). Combine all your %s configuration in a single call (e.g. one withForms invocation that builds up every schema/workflow/action), or rebuild the pipeline from ServerApp.empty."
                 companionName
                 companionName
 
