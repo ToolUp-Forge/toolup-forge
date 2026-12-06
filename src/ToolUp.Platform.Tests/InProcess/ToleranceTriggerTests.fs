@@ -999,7 +999,7 @@ let private compositionTests =
         |> fun v -> v.Validate() |> Async.RunSynchronously
 
     let declared () =
-        ServiceCollection().AddSingleton<IFactTableRegistry>(tables) :> IServiceCollection
+        ServiceCollection().AddSingleton<IFactTableRegistry>(tables)
 
     let refusedNaming (fragment: string) (result: ConfigValidation.ValidationResult) =
         match result with

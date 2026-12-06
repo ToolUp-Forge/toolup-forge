@@ -50,7 +50,7 @@ let private embedder =
         member _.GenerateEmbedding _ = async { return Array.zeroCreate 8 }
 
         member this.GenerateEmbeddings texts =
-            batchedFallback (this :> IEmbeddingProvider).GenerateEmbedding texts
+            batchedFallback this.GenerateEmbedding texts
 
         member _.Dimensions = 8
         member _.ProviderId = "test"
