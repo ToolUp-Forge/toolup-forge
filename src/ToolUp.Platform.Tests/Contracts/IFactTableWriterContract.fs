@@ -592,13 +592,18 @@ let defaultWriterFactory: FactTableWriterFactory =
 
 /// The default writer over a fact store the binding builds — how a fact
 /// store companion binds the writer packs: `store` takes the
-/// metric registry and the clock, and the writer keeps its runs in a fresh
-/// in-memory blob store beside it.
+/// metric registry and the store's clock, and the writer keeps its runs in a
+/// fresh in-memory blob store beside it.
+///
+/// The packs freeze the writer's clock; the store is handed the wall clock,
+/// as `defaultWriterFactory` leaves its blob store on it. A store on the
+/// frozen clock stamps a second write one tick past the first and, reading
+/// at the frozen instant, rightly does not see it.
 let defaultWriterOver (store: IMetricRegistry -> (unit -> DateTime) -> IFactStore) : FactTableWriterFactory =
     fun clock tables metrics ->
         let storage = InMemoryBlobStorage.InMemoryBlobStorage()
         let events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
-        let facts = store metrics clock
+        let facts = store metrics (fun () -> DateTime.UtcNow)
 
         let tableRegistry =
             FactTableRegistry.build
@@ -615,6 +620,16 @@ let defaultWriterOver (store: IMetricRegistry -> (unit -> DateTime) -> IFactStor
             ScopeA = newScope ()
             ScopeB = newScope ()
         }
+
+/// `defaultWriterOver` bound over a blob store the binding builds on the
+/// clock the helper hands it, as a fact store companion binds it.
+let defaultWriterOverBlobFactory: FactTableWriterFactory =
+    defaultWriterOver (fun metrics clock ->
+        BlobFactStore.createWithRegistryAndClock
+            (InMemoryBlobStorage.InMemoryBlobStorage())
+            (InMemoryEventStore.InMemoryEventStore())
+            (Some metrics)
+            clock)
 
 let private runEvents (events: IEventStore) (scope: string) : ModuleEvent list =
     events.ReadBySource(scope, FactEvents.SourceModule) |> Async.RunSynchronously

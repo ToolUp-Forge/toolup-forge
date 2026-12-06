@@ -15,7 +15,7 @@ open ToolUp.Platform
 open ToolUp.Platform.BlobStorage
 open ToolUp.Platform.Infra
 
-// ─── BlobFactStore (Phase 520) ───────────────────────────────────────
+// ─── BlobFactStore ───────────────────────────────────────
 //
 // The default `IFactStore` — each fact is one immutable JSON blob at
 // `<scope>/_facts/{factId}.json`. Append-only and stateless between
@@ -24,7 +24,7 @@ open ToolUp.Platform.Infra
 // **distributed-ready** (multiple replicas over one shared blob backend
 // converge, because the content-addressed id makes writes idempotent).
 //
-// Below the point-read index threshold (Phase 890) every read scans the
+// Below the point-read index threshold every read scans the
 // blobs under the scope's `_facts/` prefix (O(n) downloads per query /
 // assert), which is fine for a small scope. At or above it, a point read,
 // a lineage-head lookup and a supersession-chain walk read the facts they
@@ -35,8 +35,8 @@ open ToolUp.Platform.Infra
 // resolved storage scope, so one scope's facts are unreachable from
 // another.
 //
-// **Reads that walk one metric across subjects ride the metric surface
-// (Phase 702).** The population read does, and since Phase 1122 so does a
+// **Reads that walk one metric across subjects ride the metric surface.**
+// The population read does, and so does a
 // current-heads query naming a metric and no subject — the fact browse's
 // series read. The surface's rows carry each head's subject, period,
 // method and `AsOf`, so such a query downloads the heads the rows admit
@@ -63,7 +63,7 @@ open ToolUp.Platform.Infra
 /// What the write core hands back: the plan it executed,
 /// and — when it read the whole scope to find lineage heads — the scope's
 /// facts as it read them, so the batch path can build an absent metric
-/// surface with no further read (Phase 1124). `ScopeInHand` is `None` when
+/// surface with no further read. `ScopeInHand` is `None` when
 /// the core read only the touched lineages through a complete index, or
 /// read nothing (every draft already stored).
 type internal DraftsWritten = {
@@ -72,7 +72,7 @@ type internal DraftsWritten = {
 }
 
 /// The concurrency bound every parallel blob fan-out in `BlobFactStore`
-/// runs under (Phase 890). Sixteen is well inside the per-client
+/// runs under. Sixteen is well inside the per-client
 /// connection budget of every shipped storage backend, and far above the
 /// point where an in-memory or local backend stops getting faster.
 module internal BlobFanOut =
@@ -84,9 +84,9 @@ module internal BlobFanOut =
     /// as the unbounded form's is.
     let run (computations: Async<'T> seq) : Async<'T array> = Async.Parallel(computations, Bound)
 
-// ─── The point-read index (Phase 890) ────────────────────────────────
+// ─── The point-read index ────────────────────────────────
 //
-// One empty `.ref` leaf per fact, in the Phase 9f blob-index layout
+// One empty `.ref` leaf per fact, in the blob-index layout
 // (`{prefix}/{key}/{value}.ref`), nested one level deeper so that ONE leaf
 // set carries both indexes the point reads need:
 //
@@ -128,12 +128,12 @@ module internal BlobFanOut =
 // hold no fact data, and deleting every leaf loses nothing.
 
 /// How a `BlobFactStore` maintains and consults its point-read index
-/// (Phase 890) — the by-lineage and by-subject-and-metric index that lets
+/// — the by-lineage and by-subject-and-metric index that lets
 /// a point read, a lineage-head lookup and a supersession-chain walk read
 /// the facts they concern and no others.
 type FactIndexOptions = {
     /// Whether the index is maintained and consulted at all. `false`
-    /// reproduces the pre-890 read and write paths byte-for-byte and
+    /// reproduces the unindexed read and write paths byte-for-byte and
     /// writes no index blob.
     Enabled: bool
     /// The scope's fact count at or above which the index is written and
@@ -146,18 +146,18 @@ type FactIndexOptions = {
 /// Standard point-read index policies.
 module FactIndexOptions =
 
-    /// No index: the pre-890 enumeration, byte-for-byte, with no index
+    /// No index: the unindexed enumeration, byte-for-byte, with no index
     /// blob written and no index listing on any path.
     let disabled: FactIndexOptions = { Enabled = false; MinimumFacts = 0 }
 
-    /// The default policy. Enabled at 512 facts — the size Phase 702 chose
-    /// for its surface, below which a whole-scope enumeration is still a
+    /// The default policy. Enabled at 512 facts — the size the metric surface
+    /// is enabled at, below which a whole-scope enumeration is still a
     /// fraction of a second and the index would be pure overhead.
     ///
     /// **On GP 11.** The index changes how a large scope's point reads
     /// execute, never what they return: the contract pack runs against
     /// both paths, and every indexed read is the enumeration's pipeline
-    /// applied to a narrower read. A deployment that wants the pre-890
+    /// applied to a narrower read. A deployment that wants the unindexed
     /// mechanism as well as its answers composes `disabled`.
     let defaults: FactIndexOptions = { Enabled = true; MinimumFacts = 512 }
 
@@ -166,7 +166,7 @@ module FactIndexOptions =
     /// rather than only at a scale a test suite cannot reach.
     let always: FactIndexOptions = { defaults with MinimumFacts = 0 }
 
-/// The point-read index's on-disk footprint (Phase 890).
+/// The point-read index's on-disk footprint.
 module FactIndex =
 
     /// Blob-name prefix every index leaf in a scope lives under. A sibling
@@ -360,10 +360,11 @@ module FactReadFault =
 exception FactReadFailed of fault: FactReadFault with
     override this.Message = FactReadFault.describe this.fault
 
-/// Every fact blob of one scope, read for export (Phase 941 — the
-/// migration into an indexed store reads its source through this). The
-/// query paths skip a blob that will not read or parse; an export must not
-/// lose one silently, so it names each instead.
+/// Every fact blob of one scope, read for export (the migration into an
+/// indexed store reads its source through this). The query paths fault
+/// (`FactReadFailed`) on a blob that will not read or parse; an export
+/// reads past one instead, and names each, so the scope's readable facts
+/// can still be taken out.
 type FactScopeExport = {
     /// Every fact that read, parsed and sits under its own content address,
     /// in census (listing) order.
@@ -372,7 +373,7 @@ type FactScopeExport = {
     Unreadable: (string * string) list
 }
 
-/// Phase 1126 — a store that can answer the browse's series read from its
+/// A store that can answer the browse's series read from its
 /// own projection of the current heads, as rows. Internal by construction,
 /// like the surface it reads: `IFactStore` is the contract, and a store
 /// without it (or a decorator over one) is read through `Query`, which
@@ -384,11 +385,11 @@ type internal IFactSeriesRowRead =
     abstract QuerySeriesRows: scope: ResolvedScope * query: FactQuery -> Async<FactSurfaceRow list option>
 
 /// Blob-backed default `IFactStore`. Construct via `BlobFactStore.create`
-/// (or `createWithRegistry` to enable Phase 566 canonical-method
+/// (or `createWithRegistry` to enable canonical-method
 /// selection — `registry = None` preserves the registry-less behaviour
-/// byte-for-byte, GP 11; or `createWithSurface` to choose the Phase 702
+/// byte-for-byte, GP 11; or `createWithSurface` to choose the
 /// metric-surface policy explicitly; or `createWithIndex` to choose the
-/// Phase 890 point-read index policy as well).
+/// point-read index policy as well).
 type BlobFactStore
     (
         storage: IBlobStorage,
@@ -423,7 +424,7 @@ type BlobFactStore
     let factsPrefix = "_facts/"
     let blobName (factId: string) = sprintf "%s%s.json" factsPrefix factId
 
-    // The blob name IS the fact id (Phase 702's census rests on this):
+    // The blob name IS the fact id (the census rests on this):
     // `_facts/{factId}.json`, so listing the prefix enumerates every fact
     // that exists without downloading one.
     let factIdOfBlob (name: string) =
@@ -438,15 +439,15 @@ type BlobFactStore
         else
             stem
 
-    // Phase 702 — the derived current-heads read model. Constructed
+    // The derived current-heads read model. Constructed
     // eagerly and consulted only when the policy says so, so a disabled
     // policy costs one unused object per store and nothing per call. Its
     // census is sized to decode the largest difference the policy will
-    // fold incrementally (Phase 891).
+    // fold incrementally.
     let surface =
         BlobFactSurface(storage, FactCensus.widthFor surfaceOptions.MaxIncrementalFold) :> IFactSurface
 
-    // Phase 891 — the parse cache over the surface. It does not exist when
+    // The parse cache over the surface. It does not exist when
     // the surface is disabled, so a disabled policy holds nothing.
     let surfaceCache =
         if surfaceOptions.Enabled then
@@ -459,7 +460,7 @@ type BlobFactStore
         | Some cache -> cache.Store(scopeId, metric, snapshot)
         | None -> ()
 
-    // Phase 1134 — concurrent convergences of one (scope, metric, census)
+    // Concurrent convergences of one (scope, metric, census)
     // share one run. A cold page fires several series reads of one metric at
     // once, and each used to rebuild the same snapshot: a scope read and a PUT
     // apiece. The first reader starts the convergence and later readers await
@@ -723,7 +724,7 @@ type BlobFactStore
 
     let periodsOverlap (a: TemporalExtent) (b: TemporalExtent) : bool = a.From < b.To && b.From < a.To
 
-    // ─── The point-read index (Phase 890) ─────────────────────────────
+    // ─── The point-read index ─────────────────────────────
     //
     // The layout, the census rule and why the two agree with the
     // enumeration are in the note above `FactIndexOptions`.
@@ -851,10 +852,10 @@ type BlobFactStore
     // The supersession edges are collected into a set FIRST rather than
     // re-scanned per candidate. Same answer in the same order — a fact is
     // hidden exactly when some by-`t` fact names it — at O(n) instead of
-    // O(n²). Phase 701 wrote the nested scan and measured the read at 500
+    // O(n²). The nested scan was first measured at 500
     // heads, where the quadratic term is invisible; at the 100,000 this
     // tier is for it is the whole cost, and it made the *enumeration*
-    // baseline this phase is measured against unrunnable rather than
+    // baseline the index is measured against unrunnable rather than
     // merely slow. Worth stating because it is the trap in every
     // "extrapolate the per-item cost" measurement: the per-item cost was
     // not constant.
@@ -870,7 +871,7 @@ type BlobFactStore
 
         byT |> List.filter (fun f -> not (superseded.Contains f.FactId))
 
-    // ─── Canonical-method selection (Phase 566 — D19 closure) ─────────
+    // ─── Canonical-method selection ─────────
 
     // The competition key and canonical selection are `FactCompetition`'s
     // (Facts.Core): one definition every store reads.
@@ -882,9 +883,9 @@ type BlobFactStore
     // current heads at `t` (the competition base every returned fact's
     // indicator derives from) alongside the sorted listing.
     //
-    // Phase 890 — `all` is every fact, or, for a subject-and-metric query
+    // `all` is every fact, or, for a subject-and-metric query
     // over a complete index, the census-ordered facts of that (subject,
-    // metric)'s lineages. Phase 1122 — or, for a current-heads query naming
+    // metric)'s lineages; or, for a current-heads query naming
     // a metric and no subject, the census-ordered heads the metric surface
     // admits. Every step below filters to that set anyway, so the inputs
     // produce the same answer.
@@ -933,7 +934,7 @@ type BlobFactStore
         listing
         |> List.sortBy (fun f -> f.Subject.Hierarchy, f.Metric.Value, f.Period.From)
 
-    // ─── Population read (Phase 701) ──────────────────────────────────
+    // ─── Population read ──────────────────────────────────
     //
     // The reference implementation of the cross-subject read: enumerate
     // the scope's heads, filter to the query's subject set, rank, and
@@ -1017,7 +1018,7 @@ type BlobFactStore
             }
         }
 
-    // ─── The metric surface (Phase 702) ───────────────────────────────
+    // ─── The metric surface ───────────────────────────────
     //
     // The same read, executed against the derived current-heads snapshot
     // instead of the log. Every decidable step below is the SAME function
@@ -1036,7 +1037,7 @@ type BlobFactStore
     // A head is a fact no other fact supersedes — the surface's
     // population, unconstrained by any visibility instant. `visibleAt`
     // narrows that same set to an `AsOf`, which needs the superseded
-    // facts a heads-only surface does not carry; hence task 702.D.
+    // facts a heads-only surface does not carry; hence a historical read bypasses the surface.
     let currentHeadsFor (metric: MetricRef) (all: Fact list) : Fact list =
         let superseded = HashSet<string>(StringComparer.Ordinal)
 
@@ -1050,7 +1051,7 @@ type BlobFactStore
 
     /// Replace the metric's snapshot from `all`, the scope's facts in
     /// census (listing) order. The read-time rebuild below and the
-    /// assert-time build (Phase 1124) both come through here, so a snapshot
+    /// assert-time build both come through here, so a snapshot
     /// built at assert is the one a read would build over the same log —
     /// the same heads selection, the same row order, the same census.
     let rebuildSurfaceFrom (scopeId: string) (metric: MetricRef) (all: Fact list) : Async<FactSurfaceSnapshot option> = async {
@@ -1228,7 +1229,7 @@ type BlobFactStore
     /// the parse cache when the census matches, otherwise read, folded or
     /// rebuilt. `None` means "could not produce a trustworthy snapshot":
     /// the caller enumerates, which is always available and always right.
-    /// Shared by the population read and, since Phase 1122, the series read.
+    /// Shared by the population read and the series read.
     let convergedSurface
         (scopeId: string)
         (metric: MetricRef)
@@ -1239,7 +1240,7 @@ type BlobFactStore
         let logIds = names |> List.map factIdOfBlob
         let logCensus = FactCensus.valueOfIds logIds
 
-        // Phase 1134 — one convergence per (scope, metric, census) in flight.
+        // One convergence per (scope, metric, census) in flight.
         sharedConvergence struct (scopeId, metric.Value, logCensus)
         <| async {
             let! cached = async {
@@ -1302,7 +1303,7 @@ type BlobFactStore
                 | Some snapshot -> return! answerFromSnapshot scopeId query direction metricDef snapshot
         }
 
-    // ─── The series read through the surface (Phase 1122) ─────────────
+    // ─── The series read through the surface ─────────────
     //
     // A current-heads query that names a metric and no subject — the fact
     // browse's chart read, one metric across a subject branch over a period
@@ -1311,10 +1312,10 @@ type BlobFactStore
     // metric surface already holds exactly that walk: one row per current
     // head of the metric, carrying the head's subject, period, `AsOf`,
     // method identity and fact id. So the read takes the rows the query's
-    // period, method and subject branch (Phase 1123) admit, and downloads
+    // period, method and subject branch admit, and downloads
     // those heads and no others.
     //
-    // **Why the surface and not a by-metric leaf set beside Phase 890's.**
+    // **Why the surface and not a by-metric leaf set beside the point-read index's.**
     // The deciding case is a slice-scoped run that supersedes one period.
     // A leaf set gains one leaf per new fact and keeps the superseded
     // fact's, so a read through it downloads every fact of the metric in
@@ -1377,7 +1378,7 @@ type BlobFactStore
                             query.Method |> Option.map Fact.methodIdentity
 
                     // The rows carry the subject, so a subject branch
-                    // (Phase 1123) narrows before anything downloads.
+                    // narrows before anything downloads.
                     let admitsSubject = FactQuery.admitsSubject query
 
                     let admitted =
@@ -1434,7 +1435,7 @@ type BlobFactStore
                         None
         }
 
-    // ─── The series read answered from the rows (Phase 1126) ──────────
+    // ─── The series read answered from the rows ──────────
     //
     // The browse's chart read is a current-heads query naming a metric, a
     // method and no subject. `surfaceCandidates` above downloads each head
@@ -1492,7 +1493,7 @@ type BlobFactStore
     }
 
     /// Answer a fact query: the candidates — through the metric surface for
-    /// a current-heads query naming a metric and no subject (Phase 1122),
+    /// a current-heads query naming a metric and no subject,
     /// through the point-read index or the enumeration otherwise — then the
     /// shared pipeline over them.
     let answerQuery (scopeId: string) (query: FactQuery) (competition: bool) : Async<Fact list * Fact list> = async {
@@ -1524,7 +1525,7 @@ type BlobFactStore
         match PopulationOrdering.resolve query.Metric.Value query.Ordering (metricDef |> Option.map _.Direction) with
         | Error refusal -> return Error refusal
         | Ok direction ->
-            // Task 702.D — a historical read bypasses the surface. The
+            // A historical read bypasses the surface. The
             // surface holds current heads; reconstructing what was current
             // at `t` needs the facts a later assertion superseded, which is
             // precisely what a heads-only projection has dropped.
@@ -1544,7 +1545,7 @@ type BlobFactStore
                 return Ok enumerated
     }
 
-    // Assert-time maintenance (task 702.B). Best effort by construction:
+    // Assert-time maintenance. Best effort by construction:
     // the fact is already durable when this runs, the surface is derived,
     // and the read path reconciles against the log regardless — so every
     // failure here costs a slower read and never a different answer. The
@@ -1581,7 +1582,7 @@ type BlobFactStore
                     surfaceFault scopeId fact.Metric.Value "stale mark" ex
     }
 
-    // Assert-time maintenance for a BATCH (task 704.B). The same seam,
+    // Assert-time maintenance for a BATCH. The same seam,
     // the same fold, and the same best-effort ladder as `maintainSurface`
     // above — one round trip per metric the batch touched, instead of one
     // per fact.
@@ -1611,7 +1612,7 @@ type BlobFactStore
     // against the log regardless — so every failure costs a slower read
     // and never a different answer.
     //
-    // **An absent snapshot (Phase 1124).** With no snapshot there is
+    // **An absent snapshot.** With no snapshot there is
     // nothing to fold into, and in general nothing to build from: the
     // batch knows its own facts, not the metric's earlier ones. Except
     // when the write core loaded the whole scope to find lineage heads —
@@ -1672,7 +1673,7 @@ type BlobFactStore
                     // scope is in hand, otherwise left to the first read.
                     | None -> absent.Add metric
                     | Some snapshot ->
-                        // Linear in the batch (Phase 891): one walk of the
+                        // Linear in the batch: one walk of the
                         // snapshot's rows, however many heads the batch
                         // supersedes.
                         let folded, _ = FactSurfaceFold.applyFacts metric.Value ordered snapshot
@@ -1723,7 +1724,7 @@ type BlobFactStore
         : Async<Result<DraftsWritten, FactStoreError>> =
         async {
             // The census. The blob name IS the fact id (the same property
-            // Phase 702's surface rests on), so presence is decided by a
+            // the metric surface rests on), so presence is decided by a
             // single `List` call — no download per draft, at any batch size.
             // This is what makes re-running an unchanged population cost one
             // round trip rather than one per subject.
@@ -1743,11 +1744,11 @@ type BlobFactStore
             else
                 let! index = readIndex scopeId names
 
-                // Phase 1124 — the scope as read, when this call reads all of
+                // The scope as read, when this call reads all of
                 // it (the enumerating branch below).
                 let scopeInHand: Fact list option ref = ref None
 
-                // Phase 1122 — a batch that takes the scope from below the index
+                // A batch that takes the scope from below the index
                 // threshold to at or above it indexes the scope as it goes. It
                 // used to decide "not consulted" from the census it STARTED with
                 // and write no leaf, so a first upload of thousands of facts left
@@ -1881,7 +1882,7 @@ type BlobFactStore
                         })
                         |> BlobFanOut.run
 
-                    // Phase 890 — the index leaves, with the fact writes and after
+                    // The index leaves, with the fact writes and after
                     // them: a leaf is written only for a fact that is durable, so no
                     // leaf ever names a fact this call failed to store. A leaf that
                     // fails is noticed by the next consulting read's census check,
@@ -1949,7 +1950,7 @@ type BlobFactStore
                             )
         }
 
-    /// The pre-702 four-argument shape, on the default surface policy.
+    /// The four-argument shape, from before the metric surface, on the default surface policy.
     /// An explicit secondary constructor rather than an optional parameter
     /// on the primary: an optional argument folds into one widened
     /// constructor and the four-argument token disappears, which is a
@@ -1957,7 +1958,7 @@ type BlobFactStore
     new(storage: IBlobStorage, events: IEventStore, registry: Grounding.IMetricRegistry option, clock: unit -> DateTime) =
         BlobFactStore(storage, events, registry, clock, FactSurfaceOptions.defaults)
 
-    /// The pre-890 five-argument shape, on the default point-read index
+    /// The five-argument shape, from before the point-read index, on the default point-read index
     /// policy — a secondary constructor for the same reason as the one
     /// above.
     new
@@ -1997,8 +1998,8 @@ type BlobFactStore
     /// scope's facts because none was stored. Each was logged.
     member _.TaintIndexRebuilds = Interlocked.Read(&taintIndexRebuilds[0])
 
-    /// Rebuild the point-read index (Phase 890) from the scope's facts —
-    /// the Phase 9f `Rebuild` shape. Idempotent, safe to run concurrently
+    /// Rebuild the point-read index from the scope's facts —
+    /// the blob index's `Rebuild` shape. Idempotent, safe to run concurrently
     /// with writes, and it deletes nothing: a leaf whose fact is gone is
     /// ignored by every read, because reads consult only census members.
     /// Writes regardless of the size threshold — an operator asking for a
@@ -2019,7 +2020,7 @@ type BlobFactStore
         return listing
     }
 
-    /// How many fact blobs the scope holds (Phase 964) — one listing, no
+    /// How many fact blobs the scope holds — one listing, no
     /// download, so a caller can refuse a scope too large to read whole
     /// before reading any of it.
     member _.CountScope(scopeId: string) : Async<int> = async {
@@ -2027,7 +2028,7 @@ type BlobFactStore
         return names.Length
     }
 
-    /// Every fact blob in the scope, read whole (Phase 941): the facts
+    /// Every fact blob in the scope, read whole: the facts
     /// exactly as stored — content address, transaction time, supersession
     /// link — and, unlike every query path, a named entry for each blob
     /// that failed to download, failed to parse, or holds a fact whose id
@@ -2067,7 +2068,7 @@ type BlobFactStore
         }
     }
 
-    /// Phase 1089 — move the scope's persisted fact ids onto the canonical
+    /// Move the scope's persisted fact ids onto the canonical
     /// frame, once. Each fact whose stored id is not `Fact.computeFor` of
     /// its own fields is re-keyed: written under its recomputed id with its
     /// `Supersedes` link mapped the same way (`FactIdMigration.plan`), given
@@ -2167,7 +2168,7 @@ type BlobFactStore
     }
 
     /// Sample the scope's facts and index leaves and check each side
-    /// resolves to the other — the Phase 9f consistency check. A sampled
+    /// resolves to the other — the blob index's consistency check. A sampled
     /// fact with no leaf describing it is `UnindexedCanonicals`; a sampled
     /// leaf naming a fact the census does not hold is
     /// `OrphanedIndexEntries`. Neither ever changes an answer (the census
@@ -2219,12 +2220,12 @@ type BlobFactStore
                 return [ entry sampled.Length consistent orphans (sampled.Length - consistent) ]
         }
 
-    /// The metric surface's parse cache (Phase 891), or `None` when the
+    /// The metric surface's parse cache, or `None` when the
     /// surface policy is disabled. Internal: exposed to the test pack so
     /// "the cache is off when the surface is" is asserted, not assumed.
     member internal _.SurfaceCache: FactSurfaceCache option = surfaceCache
 
-    /// Registry-less construction — the pre-566 shape, byte-for-byte.
+    /// Registry-less construction — the shape from before canonical-method selection, byte-for-byte.
     new(storage: IBlobStorage, events: IEventStore, clock: unit -> DateTime) =
         BlobFactStore(storage, events, None, clock)
 
@@ -2427,7 +2428,7 @@ module BlobFactStore =
     /// audit events into `events` (the `IEventStore` under the reserved
     /// `_facts` source module). Transaction time is `DateTime.UtcNow`.
     /// Registry-less: method-less queries surface every competing head
-    /// (use `createWithRegistry` for Phase 566 canonical-method selection).
+    /// (use `createWithRegistry` for canonical-method selection).
     let create (storage: IBlobStorage) (events: IEventStore) : IFactStore =
         BlobFactStore(storage, events, None, (fun () -> DateTime.UtcNow)) :> IFactStore
 
@@ -2436,11 +2437,11 @@ module BlobFactStore =
     let createWithClock (storage: IBlobStorage) (events: IEventStore) (clock: unit -> DateTime) : IFactStore =
         BlobFactStore(storage, events, None, clock) :> IFactStore
 
-    /// `create` with the metric registry (Phase 566): a metric whose
+    /// `create` with the metric registry: a metric whose
     /// registration declares a `CanonicalMethod` resolves method-less
     /// queries to the canonical lineage's head among the competitors.
     /// `registry = None` — and any metric with no declaration — preserves
-    /// the pre-566 behaviour byte-for-byte (GP 11).
+    /// the registry-less behaviour byte-for-byte (GP 11).
     let createWithRegistry
         (storage: IBlobStorage)
         (events: IEventStore)
@@ -2458,11 +2459,11 @@ module BlobFactStore =
         : IFactStore =
         BlobFactStore(storage, events, registry, clock) :> IFactStore
 
-    /// `createWithRegistryAndClock` with an explicit Phase 702 metric-
+    /// `createWithRegistryAndClock` with an explicit metric-
     /// surface policy. The population read's answers do not depend on it —
     /// the surface and the enumeration are held byte-equal by the shared
     /// decidable pipeline — so this chooses *how* the read executes, not
-    /// what it returns: `FactSurfaceOptions.disabled` for the pre-702
+    /// what it returns: `FactSurfaceOptions.disabled` for the unsurfaced
     /// enumeration exactly, `always` to index at every size,
     /// `defaults` (already in force via the other factories) to index
     /// above the size at which enumeration stops being interactive.
@@ -2475,10 +2476,10 @@ module BlobFactStore =
         : IFactStore =
         BlobFactStore(storage, events, registry, clock, surface) :> IFactStore
 
-    /// `createWithSurface` with an explicit Phase 890 point-read index
+    /// `createWithSurface` with an explicit point-read index
     /// policy as well. Like the surface policy, it chooses how reads
     /// execute and never what they return: `FactIndexOptions.disabled` for
-    /// the pre-890 enumeration exactly, `always` to index at every size,
+    /// the unindexed enumeration exactly, `always` to index at every size,
     /// `defaults` (already in force via the other factories) to index from
     /// the size at which a whole-scope read stops being cheap.
     let createWithIndex
