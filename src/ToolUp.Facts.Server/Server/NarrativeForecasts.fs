@@ -62,6 +62,21 @@ open ToolUp.Platform.Compose
 // superseded, naming the reference the same forecast has now; any other
 // difference is an address mismatch.
 //
+// **A finer grain, summed.** A series published only at a finer grain the
+// declared one holds exactly (days into weeks, months, quarters or years;
+// months into quarters or years; quarters into years) is read by summing
+// each declared period's finer Facts, when the metric's registered roll-up
+// is additive (`ForecastRollUp`). A declared period is a point only when
+// every finer period it spans is present, so an incomplete period, the
+// newest still-open one among them, is a gap and never a partial sum. The
+// reference then names the grain in a last segment past the address
+// (`…/<content address>/day`), the canonical tuple carries it, the inputs
+// are every Fact summed, and the certificate's admission names it
+// (`NarrativeForecasts.SourceGrainAttribute`). A series that holds any Fact
+// at the declared grain is read at it, exactly as before. A non-additive
+// metric, a declared grain finer than the Facts, and an ISO week under a
+// month, quarter or year are each refused, naming why.
+//
 // **Two evaluations, held equal.** The tool fits `linearTrend` through
 // `Fuaran.Compute`'s exact decimal column operations (`ForecastCompute`):
 // `Derive`d t·y and t², a `GroupBy` of exact decimal `Sum`s, and one
@@ -1540,9 +1555,17 @@ module internal ForecastFit =
 
 module NarrativeForecasts =
 
-    /// The most periods of history a forecast is fitted over.
+    /// The most periods of history a forecast is fitted over: periods of the
+    /// declared grain, however fine the Facts summed into them.
     [<Literal>]
     let MaxHistory = 366
+
+    /// The certificate attribute naming the grain a forecast's points were
+    /// summed from (`day`), on the admission of a forecast whose series is
+    /// published at a finer grain than it is declared at. Its inputs are then
+    /// every Fact summed, in period order.
+    [<Literal>]
+    let SourceGrainAttribute = "sourceGrain"
 
     /// No forecasts: no tool, no kind.
     let empty: NarrativeForecasts = { ByName = Map.empty; Calendar = None }
@@ -1853,9 +1876,69 @@ module NarrativeForecasts =
                 | Some label -> Error(StructuralBreak(name, label))
                 | None -> Ok(first, last)
 
+    /// The grain the series' Facts are summed from at the declared grain, or
+    /// `None` to read them at it: a finer grain only for a metric the
+    /// registry declares additive.
+    let private additive
+        (registry: Grounding.IMetricRegistry option)
+        (declaration: ForecastDeclaration)
+        (series: ForecastSeries)
+        (source: ForecastPeriod option)
+        : Result<ForecastPeriod option, ForecastRefusal> =
+        match source, registry with
+        | None, _ -> Ok None
+        | Some fine, None ->
+            Error(
+                EvaluationFailed(
+                    declaration.Name,
+                    sprintf
+                        "metric '%s' is published by %s, and no metric registry is composed to say whether it adds up"
+                        series.Metric
+                        (ForecastRollUp.prose fine)
+                )
+            )
+        | Some fine, Some registry ->
+            match registry.TryGetMetric series.Metric with
+            | None -> Error(MetricUnregistered series.Metric)
+            | Some definition when (Grounding.RollUp.additiveTolerance definition.RollUp).IsSome -> Ok(Some fine)
+            | Some _ ->
+                Error(
+                    EvaluationFailed(
+                        declaration.Name,
+                        ForecastRollUp.describeNotAdditive series.Metric declaration.Period fine
+                    )
+                )
+
+    /// The grain the tool reads the series from, judged from the Facts it
+    /// holds over the history (`ForecastRollUp.sourceOf`).
+    let private detected
+        (registry: Grounding.IMetricRegistry option)
+        (declaration: ForecastDeclaration)
+        (series: ForecastSeries)
+        (facts: Fact list)
+        : Result<ForecastPeriod option, ForecastRefusal> =
+        match ForecastRollUp.sourceOf declaration.Period (facts |> List.map _.Period) with
+        | Error mismatch ->
+            Error(
+                EvaluationFailed(
+                    declaration.Name,
+                    ForecastRollUp.describeMismatch series.Metric declaration.Period mismatch
+                )
+            )
+        | Ok source -> additive registry declaration series source
+
+    let private valueOf (fact: Fact) =
+        match fact.Value with
+        | Scalar d -> DecimalText.toDecimal d
+        | _ -> 0m
+
     /// The series' points from `first` to `last` in period order (index,
-    /// Fact) as the store holds them `asOf` (`None`: now), every one present,
-    /// a single number, and disclosable at every one of `surfaces`.
+    /// value, the Facts it reads) as the store holds them `asOf` (`None`:
+    /// now), every one present, a single number, and disclosable at every one
+    /// of `surfaces`; with the grain `sourceFor` reads it from, given the
+    /// Facts over the history: `None`, a point is one Fact of the declared
+    /// grain; a finer grain, a point is the sum of the Facts of every finer
+    /// period it spans.
     let private readSeries
         (store: IFactStore)
         (disclosure: IFactDisclosureGate)
@@ -1867,7 +1950,8 @@ module NarrativeForecasts =
         (first: int64)
         (last: int64)
         (asOf: DateTime option)
-        : Async<Result<(int64 * Fact) list, ForecastRefusal>> =
+        (sourceFor: Fact list -> Result<ForecastPeriod option, ForecastRefusal>)
+        : Async<Result<ForecastPeriod option * (int64 * decimal * Fact list) list, ForecastRefusal>> =
         async {
             let grain = declaration.Period
 
@@ -1886,64 +1970,81 @@ module NarrativeForecasts =
 
             let! facts = store.Query(scope, query) |> FactStoreResult.orRaiseAsync
 
-            // A Fact of another extent, or an asserted forecast, is not a
-            // point of this series.
-            let points =
-                facts
-                |> List.filter (isAssertedForecast >> not)
-                |> List.choose (fun fact ->
-                    ForecastPeriodIndex.ofExtent grain fact.Period
-                    |> Option.filter (fun i -> i >= first && i <= last)
-                    |> Option.map (fun i -> i, fact))
+            // An asserted forecast is never a point of the series.
+            let facts = facts |> List.filter (isAssertedForecast >> not)
 
-            let ids = points |> List.map (fun (_, f) -> f.FactId)
+            match sourceFor facts with
+            | Error refusal -> return Error refusal
+            | Ok source ->
+                // A Fact of another extent is not a point of this series.
+                let read, low, high =
+                    match source with
+                    | None -> grain, first, last
+                    | Some fine ->
+                        fine, fst (ForecastRollUp.span grain fine first), snd (ForecastRollUp.span grain fine last)
 
-            let! verdicts =
-                surfaces
-                |> List.map (fun surface -> disclosure.Check(scope, principal, surface, ids))
-                |> Async.Sequential
+                let points =
+                    facts
+                    |> List.choose (fun fact ->
+                        ForecastPeriodIndex.ofExtent read fact.Period
+                        |> Option.filter (fun i -> i >= low && i <= high)
+                        |> Option.map (fun i -> i, fact))
 
-            // An id a surface returned no verdict for is denied: the door
-            // never fails open.
-            let withheld =
-                points
-                |> List.tryPick (fun (_, fact) ->
-                    verdicts
-                    |> Array.tryPick (fun byId ->
-                        match Map.tryFind fact.FactId byId with
-                        | Some FactDisclosable -> None
-                        | Some(FactNotDisclosable policyRef) -> Some(fact.FactId, policyRef)
-                        | None -> Some(fact.FactId, "unknown-fact")))
+                let ids = points |> List.map (fun (_, f) -> f.FactId)
 
-            let byIndex = points |> List.groupBy fst |> Map.ofList
-            let label = ForecastPeriodIndex.label grain
+                let! verdicts =
+                    surfaces
+                    |> List.map (fun surface -> disclosure.Check(scope, principal, surface, ids))
+                    |> Async.Sequential
 
-            match withheld with
-            | Some(id, policyRef) -> return Error(PointWithheld(id, policyRef))
-            | None ->
-                return
-                    [ first..last ]
-                    |> List.fold
-                        (fun acc i ->
-                            match acc with
-                            | Error e -> Error e
-                            | Ok xs ->
-                                match byIndex.TryFind i |> Option.defaultValue [] with
-                                | [] -> Error(GapInHistory(declaration.Name, label i))
-                                | [ _, fact ] ->
-                                    match fact.Value with
-                                    | Scalar _ -> Ok((i, fact) :: xs)
-                                    | Absent _ -> Error(GapInHistory(declaration.Name, label i))
-                                    | _ -> Error(PointNotANumber fact.FactId)
-                                | many -> Error(CompetingPoints(label i, many |> List.map (fun (_, f) -> f.FactId))))
-                        (Ok [])
-                    |> Result.map List.rev
+                // An id a surface returned no verdict for is denied: the door
+                // never fails open.
+                let withheld =
+                    points
+                    |> List.tryPick (fun (_, fact) ->
+                        verdicts
+                        |> Array.tryPick (fun byId ->
+                            match Map.tryFind fact.FactId byId with
+                            | Some FactDisclosable -> None
+                            | Some(FactNotDisclosable policyRef) -> Some(fact.FactId, policyRef)
+                            | None -> Some(fact.FactId, "unknown-fact")))
+
+                let byIndex = points |> List.groupBy fst |> Map.ofList
+                let label = ForecastPeriodIndex.label grain
+
+                let pointAt (i: int64) : Result<decimal * Fact list, ForecastRefusal> =
+                    match source with
+                    | None ->
+                        match byIndex.TryFind i |> Option.defaultValue [] with
+                        | [] -> Error(GapInHistory(declaration.Name, label i))
+                        | [ _, fact ] ->
+                            match fact.Value with
+                            | Scalar _ -> Ok(valueOf fact, [ fact ])
+                            | Absent _ -> Error(GapInHistory(declaration.Name, label i))
+                            | _ -> Error(PointNotANumber fact.FactId)
+                        | many -> Error(CompetingPoints(label i, many |> List.map (fun (_, f) -> f.FactId)))
+                    | Some fine ->
+                        match ForecastRollUp.periodOf grain fine (byIndex |> Map.map (fun _ -> List.map snd)) i with
+                        | Ok(summed, total) -> Ok(total, summed)
+                        // An incomplete period is a gap, never a partial sum.
+                        | Error ForecastRollUp.Missing -> Error(GapInHistory(declaration.Name, label i))
+                        | Error(ForecastRollUp.Competing(period, ids)) -> Error(CompetingPoints(period, ids))
+                        | Error(ForecastRollUp.NotANumber id) -> Error(PointNotANumber id)
+                        | Error ForecastRollUp.TooLarge -> Error(ResultOutOfRange declaration.Name)
+
+                match withheld with
+                | Some(id, policyRef) -> return Error(PointWithheld(id, policyRef))
+                | None ->
+                    return
+                        [ first..last ]
+                        |> List.fold
+                            (fun acc i ->
+                                match acc with
+                                | Error e -> Error e
+                                | Ok xs -> pointAt i |> Result.map (fun (value, read) -> (i, value, read) :: xs))
+                            (Ok [])
+                        |> Result.map (fun xs -> source, List.rev xs)
         }
-
-    let private valueOf (fact: Fact) =
-        match fact.Value with
-        | Scalar d -> DecimalText.toDecimal d
-        | _ -> 0m
 
     /// The evaluation the tool (`gate = false`) or the gate fits
     /// `declaration` through: `linearTrend`'s two independent exact
@@ -1964,7 +2065,10 @@ module NarrativeForecasts =
         | _, None -> fun _ _ _ -> Error(EvaluationFailed(declaration.Name, "no calendar features are declared"))
 
     /// The record of the series `points` under `evaluate` — the tool's
-    /// evaluation or the gate's.
+    /// evaluation or the gate's. A series summed from a finer grain enters
+    /// that grain into the content address and names it in the reference's
+    /// last segment; one read at its own grain keeps the address and the
+    /// reference it always had.
     let private recordOver
         (evaluate: int64 -> (int64 * decimal) list -> int64 list -> Result<ForecastResult, ForecastRefusal>)
         (declaration: ForecastDeclaration)
@@ -1972,17 +2076,57 @@ module NarrativeForecasts =
         (first: int64)
         (last: int64)
         (horizon: int)
-        (points: (int64 * Fact) list)
+        (source: ForecastPeriod option, points: (int64 * decimal * Fact list) list)
         : Result<ForecastRecord, ForecastRefusal> =
         // The period index runs from 0 at the history's first period, so the
         // sums stay small whatever the calendar.
-        let history = points |> List.map (fun (i, fact) -> i - first, valueOf fact)
+        let history = points |> List.map (fun (i, value, _) -> i - first, value)
         let targets = [ for k in 1..horizon -> last - first + int64 k ]
-        let asOf = points |> List.map (fun (_, f) -> f.AsOf) |> List.max
-        let inputs = points |> List.map (fun (_, f) -> f.FactId)
+        let read = points |> List.collect (fun (_, _, facts) -> facts)
+        let asOf = read |> List.map _.AsOf |> List.max
+        let inputs = read |> List.map _.FactId
+
+        let extra =
+            source
+            |> Option.map (fun fine -> [ "source " + ForecastRollUp.name fine ])
+            |> Option.defaultValue []
 
         evaluate first history targets
-        |> Result.bind (ForecastDeclaration.record declaration series first last horizon asOf inputs history)
+        |> Result.bind (ForecastDeclaration.recordWith extra declaration series first last horizon asOf inputs history)
+        |> Result.map (fun record ->
+            match source with
+            | None -> record
+            | Some fine -> {
+                record with
+                    Reference = record.Reference + "/" + ForecastRollUp.name fine
+              })
+
+    /// A declared forecast's reference id read with the grain its points
+    /// were summed from, which a last segment past the address names.
+    let private parseSummed (referenceId: string) =
+        match ForecastDeclaration.parseReference referenceId with
+        | Some parts -> Some(parts, None)
+        | None ->
+            let cut = referenceId.LastIndexOf '/'
+
+            if cut < 0 then
+                None
+            else
+                match
+                    ForecastRollUp.tryParseName (referenceId.Substring(cut + 1)),
+                    ForecastDeclaration.parseReference (referenceId.Substring(0, cut))
+                with
+                | Some fine, Some parts -> Some(parts, Some fine)
+                | _ -> None
+
+    /// The grain `record`'s points were summed from, when they were.
+    let internal summedFrom (record: ForecastRecord) : ForecastPeriod option =
+        let prefix = DeclaredForecast.ReferenceKind + ":"
+
+        if record.Reference.StartsWith prefix then
+            parseSummed (record.Reference.Substring prefix.Length) |> Option.bind snd
+        else
+            None
 
     /// The tool's path: fit the forecast `name` over `series` through
     /// `Fuaran.Compute`, reading every point at the tool-result and the
@@ -2019,6 +2163,7 @@ module NarrativeForecasts =
                         first
                         last
                         None
+                        (detected registry declaration series)
 
                 return
                     points
@@ -2043,18 +2188,36 @@ module NarrativeForecasts =
         let reference = sprintf "%s:%s" DeclaredForecast.ReferenceKind referenceId
 
         async {
-            match ForecastDeclaration.parseReference referenceId with
+            match parseSummed referenceId with
             | None -> return ForecastRefused(MalformedReference reference)
-            | Some(name, version, series, from, to', horizon, asOfTicks, address) ->
+            | Some((name, version, series, from, to', horizon, asOfTicks, address), source) ->
                 match
                     declared forecasts name
                     |> Result.bind (fun d -> window d registry series from to' horizon |> Result.map (fun w -> d, w))
                 with
                 | Error refusal -> return ForecastRefused refusal
+                | Ok(declaration, _) when source |> Option.exists (ForecastRollUp.contains declaration.Period >> not) ->
+                    return ForecastRefused(MalformedReference reference)
                 | Ok(declaration, (first, last)) ->
+                    // The grain the reference names, read again: the forecast
+                    // as cited, whatever else the series has gained since.
+                    let pinned _ =
+                        additive registry declaration series source
+
                     let fit asOf = async {
                         let! points =
-                            readSeries store disclosure scope principal [ surface ] declaration series first last asOf
+                            readSeries
+                                store
+                                disclosure
+                                scope
+                                principal
+                                [ surface ]
+                                declaration
+                                series
+                                first
+                                last
+                                asOf
+                                pinned
 
                         return
                             points
@@ -2126,6 +2289,11 @@ module NarrativeForecasts =
                 ForecastDeclaration.fixedText declaration record.Error
             ]
             CertificateAdmission.AddressAttribute, [ record.Address ]
+            // Only a forecast summed from a finer grain names one, so every
+            // other admission keeps its bytes.
+            match summedFrom record with
+            | Some fine -> SourceGrainAttribute, [ ForecastRollUp.name fine ]
+            | None -> ()
         ]
 
     // ── The `forecast` tool ───────────────────────────────────────
