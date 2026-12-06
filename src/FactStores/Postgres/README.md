@@ -261,7 +261,8 @@ listing, no download) and refuses a scope that holds more than
 1. Reads every fact blob (`BlobFactStore.ExportScope`). A blob that does not
    read, parse, or sit under its own content address refuses the scope and is
    named, unless `AllowUnreadableSource` says otherwise (the blob store's own
-   reads skip such a blob, so accepting it preserves every read).
+   reads of such a scope fail, so accepting it migrates the facts that do read,
+   and the verification compares against those).
 2. Checks the source is a fact base the table can hold: content addresses
    unique, every chain linear with strictly increasing transaction time, one
    current head per lineage. A violation refuses the scope, naming each fact.

@@ -48,6 +48,18 @@ let private registeredTests =
         DurableIngestionQueueTests.tests
         MetricRegistryTests.tests
         IFactTableWriterContract.tests "DefaultFactTableWriter" IFactTableWriterContract.defaultWriterFactory
+        IFactTableWriterContract.tests
+            "DefaultFactTableWriter over a store the binding builds"
+            IFactTableWriterContract.defaultWriterOverBlobFactory
+        IFactTableWriterContract.exclusivityTests
+            "DefaultFactTableWriter over a store the binding builds"
+            IFactTableWriterContract.defaultWriterOverBlobFactory
+        IFactTableWriterContract.provenanceTests
+            "DefaultFactTableWriter over a store the binding builds"
+            IFactTableWriterContract.defaultWriterOverBlobFactory
+        IFactTableWriterContract.runOptionsTests
+            "DefaultFactTableWriter over a store the binding builds"
+            IFactTableWriterContract.defaultWriterOverBlobFactory
         IFactTableWriterContract.defaultWriterObligationTests
         IFactTableWriterContract.latestRunReadTests
             "DefaultFactTableWriter"

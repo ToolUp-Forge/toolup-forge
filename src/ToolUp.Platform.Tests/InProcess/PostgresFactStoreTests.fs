@@ -1684,13 +1684,8 @@ let private liveTests (conn: string) =
         ()
     }
 
-    // The writer packs freeze the writer's clock; the store keeps the wall
-    // clock, as the blob store does where `DefaultFactTableWriter` binds
-    // them. A store on the frozen clock stamps a second write one tick past
-    // the first and, reading at the frozen instant, rightly does not see it.
     let writerFactory =
-        IFactTableWriterContract.defaultWriterOver (fun metrics _ ->
-            store (Some metrics) (fun () -> DateTime.UtcNow) :> IFactStore)
+        IFactTableWriterContract.defaultWriterOver (fun metrics clock -> store (Some metrics) clock :> IFactStore)
 
     testList "Phase 888 — PostgresFactStore (live)" [
 
