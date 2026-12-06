@@ -41,7 +41,12 @@ open ToolUp.Platform.Compose
 //   • `aad-default` — `DefaultAzureCredential` mints a token per
 //     call (managed identity in Azure, developer credentials
 //     locally). No stored secret at all, which is the mode a managed
-//     -identity deployment wants.
+//     -identity deployment wants. A source's `auth = aad-default` is a
+//     REQUEST: the connector honours it only for a call the composition
+//     grants the host's identity (`createWithAmbientCredentials`, or
+//     `createWithDefaultCredentials` for a deployment with no secret
+//     store) and refuses it by name otherwise, so a saved config cannot
+//     borrow the server's managed identity.
 //
 // **Query output is RFC 4180 CSV** with a header row.
 //
@@ -453,7 +458,13 @@ module SynapseDataSource =
         else
             Ok sql
 
-    type private SynapseDataSourceImpl(secretStore: ISecretStore option) =
+    /// The refusal for a call that asks for the host's Azure identity
+    /// without the composition granting it.
+    let private ambientRefused (ctx: DataSourceCallContext) : IngestionError =
+        SchemaMismatch
+            $"Synapse source '%s{ctx.Config.Id}' sets auth = aad-default, and this connector was not composed to let it use the host's Azure identity: use auth = sql or aad-token with a credential stored under '%s{ctx.Config.CredentialKey}', or compose the connector with SynapseDataSource.createWithAmbientCredentials"
+
+    type private SynapseDataSourceImpl(secretStore: ISecretStore option, mayUseAmbient: DataSourceCallContext -> bool) =
 
         let openConnection (ctx: DataSourceCallContext) (settings: SynapseSourceSettings) = async {
             let! ct = Async.CancellationToken
@@ -464,7 +475,8 @@ module SynapseDataSource =
                 | AadToken ->
                     let! resolved = Credentials.resolve secretStore ctx
                     return resolved |> Result.map Some
-                | AadDefault -> return Ok None
+                | AadDefault when mayUseAmbient ctx -> return Ok None
+                | AadDefault -> return Error(ambientRefused ctx)
             }
 
             match credential with
@@ -599,7 +611,8 @@ module SynapseDataSource =
 
         // OPTIONAL: `sql-login` and `aad-token` read the stored secret (and
         // refuse its absence themselves); `aad-default` takes
-        // `DefaultAzureCredential` and consults none.
+        // `DefaultAzureCredential` where the composition grants it and
+        // consults none.
         interface IDeclaresCredentialNeed with
             member _.CredentialNeed = CredentialNeed.Optional
 
@@ -699,12 +712,29 @@ module SynapseDataSource =
     /// Build the connector with an `ISecretStore`. Under `auth = sql`
     /// the credential is the password; under `auth = aad-token` it is
     /// a ready-minted AAD access token. Either is re-read per call, so
-    /// rotation takes effect without reconstructing the connector.
+    /// rotation takes effect without reconstructing the connector. A
+    /// source that sets `auth = aad-default` is REFUSED by name, never run
+    /// under the host's Azure identity.
     let create (secretStore: ISecretStore) : IDataSource =
-        SynapseDataSourceImpl(Some secretStore) :> IDataSource
+        SynapseDataSourceImpl(Some secretStore, (fun _ -> false)) :> IDataSource
 
-    /// Build the connector for a deployment authenticating entirely
-    /// through `DefaultAzureCredential`. Every source wired to this
-    /// instance must set `auth = aad-default`.
+    /// Build the connector with an `ISecretStore`, and honour a source's
+    /// `auth = aad-default` (`DefaultAzureCredential`: a managed identity
+    /// in Azure) for a call when `mayUseAmbient` answers true for it.
+    /// Restrict the grant to the sources the deployment itself declared:
+    /// `fun ctx -> declared |> List.exists (fun d -> d.Source = ctx.Config)`
+    /// admits only a call whose whole config is the declared one, so a
+    /// request that saves a look-alike config is still refused.
+    let createWithAmbientCredentials
+        (secretStore: ISecretStore)
+        (mayUseAmbient: DataSourceCallContext -> bool)
+        : IDataSource =
+        SynapseDataSourceImpl(Some secretStore, mayUseAmbient) :> IDataSource
+
+    /// Build the connector for a deployment with no secret store
+    /// authenticating entirely through `DefaultAzureCredential`. Every
+    /// source wired to this instance must set `auth = aad-default`, and
+    /// every such source runs as the host, so compose it only where no
+    /// request can save a source of this kind.
     let createWithDefaultCredentials () : IDataSource =
-        SynapseDataSourceImpl(None) :> IDataSource
+        SynapseDataSourceImpl(None, (fun _ -> true)) :> IDataSource

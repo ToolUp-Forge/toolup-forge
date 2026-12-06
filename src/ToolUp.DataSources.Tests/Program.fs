@@ -30,6 +30,7 @@ let private registeredTests =
         DeclaredDeliveryTests.tests
         FileSourceScopeTests.tests
         ResultCapTests.tests
+        AmbientCredentialTests.tests
     ]
 
 /// The registered list plus the guard that makes an
