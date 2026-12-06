@@ -97,29 +97,34 @@ module WebhookRoutes =
 
                         return! finish (statusForError err) "verification failed" next ctx
                     | Ok verified ->
-                        // Dedup only when the scheme yielded an event id;
-                        // an idless delivery is processed without dedup
-                        // (a redelivery would re-run) — surfaced once.
-                        let! claimed =
-                            match verified.EventId with
-                            | Some id -> dedup.TryClaim(kind, id) |> Async.StartImmediateAsTask
-                            | None ->
-                                logger.LogWarning(
-                                    "Inbound webhook '{Kind}' has no event id (scheme.EventIdHeader unset or absent) — processing WITHOUT dedup; a redelivery will be processed again.",
-                                    kind
-                                )
+                        // Dedup only when the scheme names a delivery id, and
+                        // then on the signed body, never the unsigned id header.
+                        let dedupKey =
+                            scheme.EventIdHeader |> Option.map (fun _ -> WebhookVerifier.dedupKey verified)
 
-                                Task.FromResult true
+                        let! claimed =
+                            match dedupKey with
+                            | Some key -> dedup.TryClaim(kind, key) |> Async.StartImmediateAsTask
+                            | None -> Task.FromResult true
 
                         if not claimed then
                             logger.LogInformation("Inbound webhook '{Kind}' replay ignored — short-circuit 200", kind)
                             return! finish 200 "ok (replay)" next ctx
                         else
-                            let! ack = handler.Handle verified |> Async.StartImmediateAsTask
+                            // The claim is kept only once the handler returns: a
+                            // throw releases it, so the provider's retry is
+                            // processed instead of answered as a replay.
+                            let! outcome = task {
+                                try
+                                    let! ack = handler.Handle verified |> Async.StartImmediateAsTask
+                                    return Ok ack
+                                with ex ->
+                                    return Error ex
+                            }
 
-                            match ack with
-                            | Acknowledged -> return! finish 200 "ok" next ctx
-                            | Ignored reason ->
+                            match outcome with
+                            | Ok Acknowledged -> return! finish 200 "ok" next ctx
+                            | Ok(Ignored reason) ->
                                 logger.LogInformation(
                                     "Inbound webhook '{Kind}' ignored by handler: {Reason}",
                                     kind,
@@ -127,14 +132,30 @@ module WebhookRoutes =
                                 )
 
                                 return! finish 200 "ok (ignored)" next ctx
+                            | Error ex ->
+                                match dedupKey with
+                                | Some key -> do! dedup.Release(kind, key) |> Async.StartImmediateAsTask
+                                | None -> ()
+
+                                logger.LogError(
+                                    ex,
+                                    "Inbound webhook '{Kind}' handler failed; its dedup claim is released so the provider's retry is processed",
+                                    kind
+                                )
+
+
+                                return! finish 500 "handler error" next ctx
         }
 
     /// Mount `POST /webhooks/{kind}` for every registered handler. The
     /// `kind` route segment selects the handler; an unknown kind → 404.
+    /// Refuses, at compose, a scheme `WebhookScheme.validate` refuses.
     let routes
         (scheme: WebhookScheme)
         (resolveSecret: string -> Async<string option>)
         (dedup: IWebhookDedupStore)
         (registry: WebhookRegistry)
         : HttpHandler =
-        POST >=> routef "/webhooks/%s" (handleKind scheme resolveSecret dedup registry)
+        match WebhookScheme.validate scheme with
+        | Error reason -> invalidArg (nameof scheme) reason
+        | Ok() -> POST >=> routef "/webhooks/%s" (handleKind scheme resolveSecret dedup registry)
