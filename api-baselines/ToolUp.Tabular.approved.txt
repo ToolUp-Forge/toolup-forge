@@ -238,6 +238,7 @@ ToolUp.Tabular.TabularValue+Text.Item : System.String { get }
 ToolUp.Tabular.Xlsx (class)
 ToolUp.Tabular.Xlsx.columnIndexOfReference(System.String) : Microsoft.FSharp.Core.FSharpOption`1[System.Int32]
 ToolUp.Tabular.Xlsx.readRows(ToolUp.Tabular.SheetSelection, System.IO.Stream) : System.Collections.Generic.IEnumerable`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Tabular.Xlsx+XlsxRow, System.String]]
+ToolUp.Tabular.Xlsx.readRowsWithin(ToolUp.OpenXml.PackageBounds+PackageLimits, ToolUp.Tabular.SheetSelection, System.IO.Stream) : System.Collections.Generic.IEnumerable`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Tabular.Xlsx+XlsxRow, System.String]]
 ToolUp.Tabular.Xlsx+CellContent (class)
 ToolUp.Tabular.Xlsx+CellContent.IsBool : System.Boolean { get }
 ToolUp.Tabular.Xlsx+CellContent.IsCellError : System.Boolean { get }

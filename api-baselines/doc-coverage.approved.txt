@@ -134,7 +134,7 @@ ToolUp.OcrProviders.Tesseract 24/37
 ToolUp.Offline.Client 47/101
 ToolUp.Offline.Core 59/151
 ToolUp.Offline.Server 16/33
-ToolUp.OpenXml 107/298
+ToolUp.OpenXml 128/339
 ToolUp.OpenXml.Spreadsheet 45/141
 ToolUp.OpenXml.SvgRasterizer.Skia 3/3
 ToolUp.Platform.Build 596/1076
@@ -182,7 +182,7 @@ ToolUp.Storage.GoogleCloud 9/20
 ToolUp.Stripe.Server 69/128
 ToolUp.Stripe.TierToken 25/94
 ToolUp.Stripe.Webhook 30/88
-ToolUp.Tabular 103/273
+ToolUp.Tabular 119/274
 ToolUp.TelemetrySinks.Ga4 2/4
 ToolUp.TimeSeriesStores.Timescale 3/5
 ToolUp.VectorStores.Hnsw 8/30
