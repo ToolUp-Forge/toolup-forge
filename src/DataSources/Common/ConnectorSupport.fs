@@ -50,7 +50,7 @@ exception ResultCapExceeded of limit: ResultCapLimit * maximum: int64
 
 /// The deployment-level maximum on rows and bytes a connector drains from
 /// one result set. The defaults hold a runaway statement; a deployment
-/// that needs more raises them through the environment.
+/// that needs more declares them through `ResultCap.configure`.
 type ResultCap = { MaxRows: int64; MaxBytes: int64 }
 
 module ResultCap =
@@ -63,40 +63,29 @@ module ResultCap =
     [<Literal>]
     let DefaultMaxBytes = 268435456L
 
-    /// Environment variable that sets the row maximum.
-    [<Literal>]
-    let MaxRowsVariable = "TOOLUP_DATASOURCE_MAX_ROWS"
-
-    /// Environment variable that sets the byte maximum.
-    [<Literal>]
-    let MaxBytesVariable = "TOOLUP_DATASOURCE_MAX_BYTES"
-
     let defaults = {
         MaxRows = DefaultMaxRows
         MaxBytes = DefaultMaxBytes
     }
 
-    let private positive (name: string) (fallback: int64) : int64 =
-        match
-            Int64.TryParse(Environment.GetEnvironmentVariable name, NumberStyles.None, CultureInfo.InvariantCulture)
-        with
-        | true, value when value > 0L -> value
-        | _ -> fallback
+    let mutable private declared = defaults
 
-    /// The cap this deployment declares: each environment variable when it
-    /// holds a positive integer, the default otherwise.
-    let current () : ResultCap = {
-        MaxRows = positive MaxRowsVariable DefaultMaxRows
-        MaxBytes = positive MaxBytesVariable DefaultMaxBytes
-    }
+    /// Declare the deployment's cap, once, at composition. A limit that is
+    /// not positive is refused.
+    let configure (cap: ResultCap) : unit =
+        if cap.MaxRows <= 0L || cap.MaxBytes <= 0L then
+            invalidArg "cap" "a result cap's row and byte maximums must be positive"
+
+        declared <- cap
+
+    /// The cap this deployment declares; `defaults` until `configure` runs.
+    let current () : ResultCap = declared
 
     /// The refusal text an operator reads.
     let describe (limit: ResultCapLimit) (maximum: int64) : string =
         match limit with
-        | Rows ->
-            $"the result set exceeds the deployment maximum of %d{maximum} rows; narrow the statement or raise %s{MaxRowsVariable}"
-        | Bytes ->
-            $"the result set exceeds the deployment maximum of %d{maximum} bytes; narrow the statement or raise %s{MaxBytesVariable}"
+        | Rows -> $"the result set exceeds the deployment maximum of %d{maximum} rows; narrow the statement"
+        | Bytes -> $"the result set exceeds the deployment maximum of %d{maximum} bytes; narrow the statement"
 
 /// Maps connector exceptions onto the SDK's `IngestionError` taxonomy.
 /// Connectors call `Errors.guard` around their vendor-SDK calls so a

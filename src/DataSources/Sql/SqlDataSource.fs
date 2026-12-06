@@ -84,27 +84,23 @@ let Kind = "Sql"
 
 /// The deployment's ceiling on a command timeout, in seconds. A source's
 /// tenant-set `command_timeout_seconds`, and a per-call timeout, never
-/// exceed it. A deployment moves it through `TOOLUP_SQL_MAX_COMMAND_TIMEOUT_SECONDS`.
+/// exceed it. A deployment moves it, once at composition, with
+/// `configureMaxCommandTimeout`.
 [<Literal>]
 let DefaultMaxCommandTimeoutSeconds = 600
 
-[<Literal>]
-let MaxCommandTimeoutVariable = "TOOLUP_SQL_MAX_COMMAND_TIMEOUT_SECONDS"
+let mutable private maxCommandTimeoutSeconds = DefaultMaxCommandTimeoutSeconds
+
+/// Declare the deployment's command-timeout ceiling in seconds; a value that
+/// is not positive is refused.
+let configureMaxCommandTimeout (seconds: int) : unit =
+    if seconds <= 0 then
+        invalidArg "seconds" "the command-timeout ceiling must be positive"
+
+    maxCommandTimeoutSeconds <- seconds
 
 /// `seconds` held to the deployment ceiling.
-let clampCommandTimeout (seconds: int) : int =
-    let ceiling =
-        match
-            Int32.TryParse(
-                Environment.GetEnvironmentVariable MaxCommandTimeoutVariable,
-                NumberStyles.None,
-                CultureInfo.InvariantCulture
-            )
-        with
-        | true, value when value > 0 -> value
-        | _ -> DefaultMaxCommandTimeoutSeconds
-
-    min seconds ceiling
+let clampCommandTimeout (seconds: int) : int = min seconds maxCommandTimeoutSeconds
 
 /// Read and validate one call's `ConnectionScope`. Pure — no
 /// connection is opened, nothing is resolved from `ISecretStore`.
