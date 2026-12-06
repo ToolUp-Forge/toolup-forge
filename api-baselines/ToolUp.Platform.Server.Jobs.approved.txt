@@ -8,6 +8,8 @@ ToolUp.Platform.Jobs.AutoBootstrapDevAdminModeValidator+AutoBootstrapDevAdminMod
 ToolUp.Platform.Jobs.AutoBootstrapDevAdminModeValidator+AutoBootstrapDevAdminModeValidator..ctor(ToolUp.Platform.ServerConfig, Microsoft.FSharp.Core.FSharpOption`1[System.TimeSpan])
 ToolUp.Platform.Jobs.BlobCrdtDocumentStore (class)
 ToolUp.Platform.Jobs.BlobCrdtDocumentStore..ctor(ToolUp.Platform.BlobStorage+IBlobStorage, ToolUp.Platform.CrdtSnapshotPolicy, Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, System.DateTime]])
+ToolUp.Platform.Jobs.BlobCrdtLimits (class)
+ToolUp.Platform.Jobs.BlobCrdtLimits.MaxPayloadBytes : System.Int32 (literal)
 ToolUp.Platform.Jobs.BlobNotificationPreferenceStore (class)
 ToolUp.Platform.Jobs.BlobNotificationPreferenceStore.create(ToolUp.Platform.BlobStorage+IBlobStorage, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.ILogger]) : ToolUp.Platform.Jobs.INotificationPreferenceStore
 ToolUp.Platform.Jobs.BlobNotificationPreferenceStore+BlobNotificationPreferenceStore (class)
