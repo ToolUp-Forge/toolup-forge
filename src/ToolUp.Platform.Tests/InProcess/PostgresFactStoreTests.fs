@@ -23,7 +23,7 @@ open ToolUp.Platform.Config
 open ToolUp.Platform.Jobs
 open ToolUp.Platform.Compose
 
-// ─── Phase 888 — PostgresFactStore ───────────────────────────────────
+// ─── PostgresFactStore ───────────────────────────────────────────────
 //
 // Two halves.
 //
@@ -149,7 +149,7 @@ let private seedCensus (storage: IBlobStorage) (scope: string) (n: int) = async 
         ()
 }
 
-// ─── Phase 941 — migrating a BlobFactStore into the table ────────────
+// ─── Migrating a BlobFactStore into the table ────────────────────────
 //
 // The source is a `BlobFactStore` seeded with supersession chains (three
 // versions of most lineages), competing methods and a second metric —
@@ -538,7 +538,7 @@ let offlineTests =
             let _, many = composed 3 (FactsCompose.withOptions FactsComposeOptions.defaults)
             Expect.hasLength (scaleValidators many) 1 "three replicas compose the guard"
 
-        // Phase 946 — the blob fact store's index check (Phase 890) reaches
+        // The blob fact store's index check reaches
         // /dev/inspect through the DI-registered inspector seam.
         testCaseAsync "the fact store's index check is one of /dev/inspect's inspectors (Phase 946)"
         <| async {
@@ -572,7 +572,7 @@ let offlineTests =
             | other -> failtestf "expected the one registered inspector, got %d" other.Length
         }
 
-        // Phase 946 — the compose-time preflight reads every validator as
+        // The compose-time preflight reads every validator as
         // an INSTANCE registration and refuses a factory, so a guard
         // registered through a factory made a multi-replica composition
         // raise at preflight instead of validating.
@@ -667,7 +667,7 @@ let offlineTests =
         // The differential pack, self-bound: the enumerating blob path held
         // to the indexed-and-surfaced one. Proves the pack on every run.
         //
-        // Phase 946 — timed against Phase 762's slow-lane rule (a list
+        // Timed against the slow-lane rule (a list
         // costing >= 10 s whose slowest case is >= 2 s) and LEFT in every
         // lane: five runs (Debug, a loaded shared machine, 2026-10-01) cost
         // 10.6 s cold, then 7.1, 7.6, 7.4 and 6.8 s over its 4 cases,
@@ -675,7 +675,7 @@ let offlineTests =
         // the list clause (median 7.4 s). Re-time before moving it.
         IFactStoreContract.differentialTests "BlobFactStore (index + surface)" blobReference blobIndexed
 
-        // Phase 941 — the migration's option, statement, export and
+        // The migration's option, statement, export and
         // source-law checks.
         migrationOfflineTests
     ]
@@ -693,7 +693,7 @@ let private liveOptions = {
 /// The rows a plan touched: every scan node's rows returned plus the rows
 /// its filter or recheck discarded, times its loops — and whether any node
 /// was a sequential scan. A scan of a sub-select's output, a function's or
-/// a CTE's reads no table row, so it is not counted (Phase 962: the
+/// a CTE's reads no table row, so it is not counted (the
 /// population summary's UNION branches plan as sub-query scans).
 let private touchedRows (planJson: string) : int64 * bool =
     use doc = JsonDocument.Parse planJson
@@ -736,7 +736,7 @@ let private touchedRows (planJson: string) : int64 * bool =
 
     touched, sequential
 
-/// Phase 962 — every scan node of an executed plan as (node type, index
+/// Every scan node of an executed plan as (node type, index
 /// name), so a case can say WHICH index answered and whether it was
 /// index-only.
 let private scanNodes (planJson: string) : (string * string) list =
@@ -765,7 +765,7 @@ let private scanNodes (planJson: string) : (string * string) list =
 
     List.ofSeq found
 
-/// Phase 962 — the population index cases: subjects x weekly periods of
+/// The population index cases: subjects x weekly periods of
 /// one metric, so the latest week is one 52nd of the scope's history.
 [<Literal>]
 let private HistorySubjects = 400
@@ -787,7 +787,7 @@ let private historyDraft (subject: int) (w: int) (tag: string) : FactDraft = {
 [<Literal>]
 let private ScaleSubjects = 300_000
 
-// ─── Phase 940 — the aggregated population read ──────────────────────
+// ─── The aggregated population read ──────────────────────────────────
 //
 // The population read now answers its statistics and its top k in the
 // database, and falls back to the member read when that answer would not
@@ -1339,7 +1339,7 @@ let private migrationLiveTests (dataSource: NpgsqlDataSource) =
             Expect.hasLength kinds 2 "a record for the refusal and one for the migration"
         }
 
-        // Phase 964 — a scope is read and verified whole, so one over the
+        // A scope is read and verified whole, so one over the
         // bound is refused before any fact is read, by count and bound.
         testCaseAsync
             "a scope above MaxScopeFacts is refused by name before it is read, and migrates under a raised bound"
@@ -1705,10 +1705,10 @@ let private liveTests (conn: string) =
         // A write meeting a fact at rest it matches only by rendering.
         IFactStoreContract.atRestTests "PostgresFactStore" (fun () -> candidate None (fun () -> DateTime.UtcNow))
 
-        // The shapes the differential seed does not reach (Phase 940).
+        // The shapes the differential seed does not reach.
         aggregateTests blobReference candidate
 
-        // Migrating a blob store into the table (Phase 941).
+        // Migrating a blob store into the table.
         migrationLiveTests dataSource
 
         // Phase 1089 — the id migration law, the same one BlobFactStore
@@ -1762,7 +1762,7 @@ let private liveTests (conn: string) =
                 Migrate = fun dryRun -> FactStoreMigration.migrateIds target scope dryRun
             }
 
-        // The default fact-table writer over the companion (Phase 994): the
+        // The default fact-table writer over the companion: the
         // writer contract, one open run per table, run provenance, and run
         // inputs and period slices, unmodified.
         IFactTableWriterContract.tests "DefaultFactTableWriter over PostgresFactStore" writerFactory
@@ -1866,7 +1866,7 @@ let private liveTests (conn: string) =
 
             testCaseAsync "a future-dated head is not yet visible; its predecessor is, from the same table"
             <| async {
-                // The Phase 702 case: the head's transaction time is ahead
+                // The head's transaction time is ahead
                 // of the clock that reads it (a skewed or coarse clock).
                 // There is no separate read model for that head to be
                 // missing from, so the read simply answers "as of now".
@@ -1943,7 +1943,7 @@ let private liveTests (conn: string) =
 
                 Expect.stringContains message "toolup_facts_absent" "the missing table is named"
 
-            // Phase 968 (c) — the VerifyOnly probe reads `to_regclass` back as
+            // The VerifyOnly probe reads `to_regclass` back as
             // text, so a table that IS present is accepted. Run live with the
             // table present: the absent case above alone cannot tell a
             // working probe from one that refuses everything.

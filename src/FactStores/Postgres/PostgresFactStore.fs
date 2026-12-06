@@ -20,16 +20,16 @@ open ToolUp.Platform.Infra
 open ToolUp.Platform.Jobs
 open ToolUp.Platform.Compose
 
-// ─── Phase 888 — PostgreSQL-backed IFactStore ────────────────────────
+// ─── PostgreSQL-backed IFactStore ────────────────────────────────────
 //
-// The indexed `IFactStore` the contract has anticipated since Phase 520.
+// The indexed `IFactStore` the contract has anticipated.
 // Facts are rows; every read is a keyed query, so the cost of a question
 // scales with its answer and not with the scope's history:
 //
 //   point read       (scope, hierarchy, path, metric, period_from)  index
 //   lineage head     (scope, lineage_hash) WHERE is_head             unique index
 //   population read  (scope, metric, hierarchy, period_to) WHERE is_head
-//                    INCLUDE the read's columns (Phase 962)       covering index
+//                    INCLUDE the read's columns                   covering index
 //   supersession     (scope, supersedes)                             index
 //   transaction time (scope, as_of_ticks)                            index
 //
@@ -56,7 +56,7 @@ open ToolUp.Platform.Compose
 // read "as of now" costs nothing extra. A head whose transaction time is in
 // the future (a coarse or skewed clock) is simply not yet visible and its
 // predecessor is — there is no separate read model for such a head to be
-// missing from, so nothing declines (the Phase 702 case). Transaction and
+// missing from, so nothing declines. Transaction and
 // valid time are stored as `DateTime` ticks, so the one-tick successor rule
 // (`AsOf` strictly increasing within a lineage) survives the round trip.
 //
@@ -70,7 +70,7 @@ open ToolUp.Platform.Compose
 //                value threshold (`numeric` comparison is exact decimal
 //                comparison, and a non-scalar has no magnitude, so it
 //                fails every threshold in both places).
-//   aggregated   (Phase 940) — when no canonical selection can move the
+//   aggregated   when no canonical selection can move the
 //                population — the statistics and the top k:
 //                  counts, and the distinct-subject count (a hash count
 //                    first; an exact `count(DISTINCT path)` only when the
@@ -100,7 +100,7 @@ open ToolUp.Platform.Compose
 //                freshness window at the edge of `DateTime`). Then every
 //                visible member row is read and the whole shared pipeline
 //                runs over the projected rows through
-//                `PopulationQueryTypes`, as it did before Phase 940.
+//                `PopulationQueryTypes`.
 //
 // Only the top-k facts are read in full. A point read's listing order is
 // the contract's (hierarchy, metric, period start); ties, which the
@@ -253,10 +253,10 @@ module Sql =
         $"CREATE INDEX IF NOT EXISTS {table}_point_idx ON {table} (scope, hierarchy, path, metric, period_from_ticks)"
         $"CREATE INDEX IF NOT EXISTS {table}_lineage_idx ON {table} (scope, lineage_hash)"
         $"CREATE UNIQUE INDEX IF NOT EXISTS {table}_head_idx ON {table} (scope, lineage_hash) WHERE is_head"
-        // Phase 962 — the population read's covering index: the current
+        // The population read's covering index: the current
         // heads of one metric, keyed by period END so the latest period is a
         // narrow range, carrying every column the summary, the method mix and
-        // the top k read, so the read is index-only. It replaces Phase 888's
+        // the top k read, so the read is index-only. It replaces the original
         // `pop_idx` (scope, metric, is_head), which every one of those
         // statements now plans past, so that index is dropped once this one
         // exists.
@@ -338,7 +338,7 @@ module Sql =
     /// from the transaction-time index. The two are disjoint (a branch-two
     /// row has a successor, so it is not a head).
     ///
-    /// Phase 962 — branch two is DRIVEN from the successors written after
+    /// Branch two is DRIVEN from the successors written after
     /// `@t`: their `supersedes` ids are read once from the transaction-time
     /// range (the sub-select names no `supersedes IS NOT NULL` predicate, so
     /// the partial supersession index cannot answer it), and each id is
@@ -365,7 +365,7 @@ CROSS JOIN LATERAL (SELECT * FROM {table} x WHERE x.scope = @scope AND x.fact_id
 WHERE NOT f.is_head AND f.as_of_ticks <= @t{clauses}
   AND NOT EXISTS (SELECT 1 FROM {table} s2 WHERE s2.scope = @scope AND s2.supersedes = f.fact_id AND s2.as_of_ticks <= @t)"""
 
-    // ─── Population aggregates (Phase 940) ───────────────────────────
+    // ─── Population aggregates ───────────────────────────────────────
     //
     // The population read's statistics and top-k, answered in the database
     // over the same visible set `visibleAt` defines, so only a summary row,
@@ -523,7 +523,7 @@ LIMIT @k"""
     ]
 
 /// The one row projection every write uses — the store's own write core
-/// and the Phase 941 migration from `BlobFactStore` — so a migrated row
+/// and the migration from `BlobFactStore` — so a migrated row
 /// and an asserted row are the same bytes for the same fact.
 module internal FactRow =
 
@@ -589,7 +589,7 @@ module internal FactRow =
 /// A lost race inside a write transaction — retried, never reported.
 exception internal LostWriteRace of string
 
-/// The PostgreSQL-backed `IFactStore` (Phase 888). Construct through
+/// The PostgreSQL-backed `IFactStore`. Construct through
 /// `PostgresFactStore.create` / `createWithDataSource`, which validate the
 /// options and probe (or migrate) the schema first.
 type PostgresFactStore
@@ -772,7 +772,7 @@ type PostgresFactStore
         FactCompetition.selectCanonical registry heads
 
     // A named subject is the narrowest subject clause, so it fills the
-    // filter; a subject branch (Phase 1123) fills it only alone. A query
+    // filter; a subject branch fills it only alone. A query
     // naming both is answered here only when the subject lies in the branch
     // (`runQuery` answers nothing otherwise), so the branch adds nothing.
     let pointFilter (query: FactQuery) : RowFilter =
@@ -839,8 +839,8 @@ type PostgresFactStore
             |> List.sortBy (fun f -> f.Subject.Hierarchy, f.Metric.Value, f.Period.From)
     }
 
-    // A query naming a subject outside its own branch matches nothing
-    // (Phase 1123); every other query is one filtered read.
+    // A query naming a subject outside its own branch matches nothing;
+    // every other query is one filtered read.
     let runQuery (scopeId: string) (query: FactQuery) : Async<Fact list * Fact list> =
         match query.Subject with
         | Some subject when not (FactQuery.admitsSubject query subject) -> async.Return([], [])
@@ -901,7 +901,7 @@ type PostgresFactStore
             else
                 None)
 
-    /// The member read (Phase 888): every visible member row crosses the
+    /// The member read: every visible member row crosses the
     /// wire and the shared pipeline decides everything in memory. Runs
     /// when the aggregate read below cannot answer identically — a
     /// canonical-method selection over competing methods, a sum `decimal`
@@ -972,7 +972,7 @@ type PostgresFactStore
             }
         }
 
-    /// The aggregate read (Phase 940): the summary, the method mix and the
+    /// The aggregate read: the summary, the method mix and the
     /// top k computed in the database, in ONE repeatable-read snapshot so
     /// the three agree with each other under concurrent writers. `None`
     /// when the answer would not be the shared pipeline's — the caller
@@ -1199,7 +1199,7 @@ type PostgresFactStore
     // ─── Writes ───────────────────────────────────────────────────────
 
     // Any cause counts: the attempt is awaited through `Async.AwaitTask`, so
-    // the race arrives wrapped (Phase 972's shared `causes` sees through it).
+    // the race arrives wrapped (the shared `causes` sees through it).
     let isRaceLost (ex: exn) : bool =
         causes ex
         |> List.exists (function
@@ -1507,7 +1507,7 @@ type PostgresFactStore
             return string plan
         })
 
-    /// Phase 962 — the query plan PostgreSQL chose for `query`'s population
+    /// The query plan PostgreSQL chose for `query`'s population
     /// summary (the statement that visits the whole selected population),
     /// executed (`EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)`), as JSON text.
     /// The operator's check that the covering population index is in place
@@ -1531,7 +1531,7 @@ type PostgresFactStore
         })
 
     /// The pool and options this store reads and writes through — the
-    /// Phase 941 migration writes its rows into the same table, through
+    /// migration writes its rows into the same table, through
     /// the same connection pool, as the store it verifies them with.
     /// The store's own answer to `query` in the shard `scopeId`, through the
     /// read path `IFactStore.Query` takes — for the migration's differential
@@ -1797,7 +1797,7 @@ module PostgresFactStore =
 
         new PostgresFactStore(dataSource, options, events, registry, clock, true)
 
-/// Composition for `PostgresFactStore` (Phase 888).
+/// Composition for `PostgresFactStore`.
 module PostgresFactStoreCompose =
 
     /// Replace the composed fact store with a `PostgresFactStore` over
