@@ -2446,6 +2446,8 @@ ToolUp.Facts.IHeldFactRowDisclosureGate (interface)
 ToolUp.Facts.IHeldFactRowDisclosureGate.CheckHeldRows(ToolUp.Platform.ResolvedScope, System.String, ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface, Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.HeldFactRow]) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpMap`2[System.String, ToolUp.Platform.VectorKnowledgeTypes+FactDisclosureVerdict]]
 ToolUp.Facts.IPlannedAnswerRecorder (interface)
 ToolUp.Facts.IPlannedAnswerRecorder.RecordPlanned(ToolUp.Platform.ResolvedScope, System.String, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[System.Boolean]
+ToolUp.Facts.IViewCitationKind (interface)
+ToolUp.Facts.IViewCitationKind.Recheck(ToolUp.Platform.ResolvedScope, System.String, ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[ToolUp.Facts.ViewCitationCheck]
 ToolUp.Facts.ImportedFactOffer (class)
 ToolUp.Facts.ImportedFactOffer..ctor(Fuaran.Facts.SubjectRef, Fuaran.Facts.MetricRef, Fuaran.Facts.FactValue, Fuaran.Facts.TemporalExtent, Fuaran.Facts.MethodRef, Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[Fuaran.Facts.Confidence])
 ToolUp.Facts.ImportedFactOffer.Confidence : Microsoft.FSharp.Core.FSharpOption`1[Fuaran.Facts.Confidence] { get }
@@ -3595,6 +3597,89 @@ ToolUp.Facts.UndescribedDeclarations.Metrics : Microsoft.FSharp.Collections.FSha
 ToolUp.Facts.UndescribedDeclarations.ModuleName : System.String { get }
 ToolUp.Facts.UndescribedDeclarations.Subjects : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
 ToolUp.Facts.UndescribedDeclarations.Tables : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
+ToolUp.Facts.ViewCitation (class)
+ToolUp.Facts.ViewCitation.ArgumentsAttribute : System.String (literal)
+ToolUp.Facts.ViewCitation.ColumnAttribute : System.String (literal)
+ToolUp.Facts.ViewCitation.IdentityAttribute : System.String (literal)
+ToolUp.Facts.ViewCitation.InputCountAttribute : System.String (literal)
+ToolUp.Facts.ViewCitation.PointAttribute : System.String (literal)
+ToolUp.Facts.ViewCitation.ReadAttribute : System.String (literal)
+ToolUp.Facts.ViewCitation.ReferenceKind : System.String (literal)
+ToolUp.Facts.ViewCitation.ViewAttribute : System.String (literal)
+ToolUp.Facts.ViewCitation.admission(System.String, ToolUp.Facts.ViewCitationRecord) : ToolUp.Facts.CertificateAdmission
+ToolUp.Facts.ViewCitation.describe(ToolUp.Facts.ViewCitationRefusal) : System.String
+ToolUp.Facts.ViewCitation.instant(System.DateTime) : System.String
+ToolUp.Facts.ViewCitationCheck (class)
+ToolUp.Facts.ViewCitationCheck.IsViewCitationHolds : System.Boolean { get }
+ToolUp.Facts.ViewCitationCheck.IsViewCitationMoved : System.Boolean { get }
+ToolUp.Facts.ViewCitationCheck.IsViewCitationRefused : System.Boolean { get }
+ToolUp.Facts.ViewCitationCheck.IsViewCitationWithheld : System.Boolean { get }
+ToolUp.Facts.ViewCitationCheck.Tag : System.Int32 { get }
+ToolUp.Facts.ViewCitationCheck+Tags (class)
+ToolUp.Facts.ViewCitationCheck+Tags.ViewCitationHolds : System.Int32 (literal)
+ToolUp.Facts.ViewCitationCheck+Tags.ViewCitationMoved : System.Int32 (literal)
+ToolUp.Facts.ViewCitationCheck+Tags.ViewCitationRefused : System.Int32 (literal)
+ToolUp.Facts.ViewCitationCheck+Tags.ViewCitationWithheld : System.Int32 (literal)
+ToolUp.Facts.ViewCitationCheck+ViewCitationHolds (class)
+ToolUp.Facts.ViewCitationCheck+ViewCitationHolds.Item : ToolUp.Facts.ViewCitationRecord { get }
+ToolUp.Facts.ViewCitationCheck+ViewCitationMoved (class)
+ToolUp.Facts.ViewCitationCheck+ViewCitationMoved.version : System.String { get }
+ToolUp.Facts.ViewCitationCheck+ViewCitationRefused (class)
+ToolUp.Facts.ViewCitationCheck+ViewCitationRefused.Item : ToolUp.Facts.ViewCitationRefusal { get }
+ToolUp.Facts.ViewCitationCheck+ViewCitationWithheld (class)
+ToolUp.Facts.ViewCitationCheck+ViewCitationWithheld.policyRef : System.String { get }
+ToolUp.Facts.ViewCitationRecord (class)
+ToolUp.Facts.ViewCitationRecord..ctor(System.String, ToolUp.Facts.FactSeriesViewIdentity, System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[System.String], System.DateTime, System.DateTime, Microsoft.FSharp.Collections.FSharpList`1[System.String], System.DateTime, System.DateTime, System.Decimal, System.String, System.Boolean, Microsoft.FSharp.Collections.FSharpList`1[System.String], System.Int32, System.Boolean)
+ToolUp.Facts.ViewCitationRecord.Arguments : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
+ToolUp.Facts.ViewCitationRecord.Column : System.String { get }
+ToolUp.Facts.ViewCitationRecord.InputCount : System.Int32 { get }
+ToolUp.Facts.ViewCitationRecord.Inputs : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
+ToolUp.Facts.ViewCitationRecord.PercentAsFraction : System.Boolean { get }
+ToolUp.Facts.ViewCitationRecord.PeriodFrom : System.DateTime { get }
+ToolUp.Facts.ViewCitationRecord.PeriodTo : System.DateTime { get }
+ToolUp.Facts.ViewCitationRecord.PointLocal : System.Boolean { get }
+ToolUp.Facts.ViewCitationRecord.ReadFrom : System.DateTime { get }
+ToolUp.Facts.ViewCitationRecord.ReadPrefix : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
+ToolUp.Facts.ViewCitationRecord.ReadTo : System.DateTime { get }
+ToolUp.Facts.ViewCitationRecord.Reference : System.String { get }
+ToolUp.Facts.ViewCitationRecord.Rendering : System.String { get }
+ToolUp.Facts.ViewCitationRecord.Subject : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
+ToolUp.Facts.ViewCitationRecord.Value : System.Decimal { get }
+ToolUp.Facts.ViewCitationRecord.View : ToolUp.Facts.FactSeriesViewIdentity { get }
+ToolUp.Facts.ViewCitationRefusal (class)
+ToolUp.Facts.ViewCitationRefusal.IsArgumentsNotTaken : System.Boolean { get }
+ToolUp.Facts.ViewCitationRefusal.IsMalformedReference : System.Boolean { get }
+ToolUp.Facts.ViewCitationRefusal.IsNoSuchPoint : System.Boolean { get }
+ToolUp.Facts.ViewCitationRefusal.IsPointWithoutValue : System.Boolean { get }
+ToolUp.Facts.ViewCitationRefusal.IsReadRefused : System.Boolean { get }
+ToolUp.Facts.ViewCitationRefusal.IsUndeclaredView : System.Boolean { get }
+ToolUp.Facts.ViewCitationRefusal.Tag : System.Int32 { get }
+ToolUp.Facts.ViewCitationRefusal+ArgumentsNotTaken (class)
+ToolUp.Facts.ViewCitationRefusal+ArgumentsNotTaken.reason : System.String { get }
+ToolUp.Facts.ViewCitationRefusal+ArgumentsNotTaken.view : System.String { get }
+ToolUp.Facts.ViewCitationRefusal+MalformedReference (class)
+ToolUp.Facts.ViewCitationRefusal+MalformedReference.reference : System.String { get }
+ToolUp.Facts.ViewCitationRefusal+NoSuchPoint (class)
+ToolUp.Facts.ViewCitationRefusal+NoSuchPoint.period : System.String { get }
+ToolUp.Facts.ViewCitationRefusal+NoSuchPoint.subject : System.String { get }
+ToolUp.Facts.ViewCitationRefusal+NoSuchPoint.view : System.String { get }
+ToolUp.Facts.ViewCitationRefusal+PointWithoutValue (class)
+ToolUp.Facts.ViewCitationRefusal+PointWithoutValue.period : System.String { get }
+ToolUp.Facts.ViewCitationRefusal+PointWithoutValue.subject : System.String { get }
+ToolUp.Facts.ViewCitationRefusal+PointWithoutValue.view : System.String { get }
+ToolUp.Facts.ViewCitationRefusal+ReadRefused (class)
+ToolUp.Facts.ViewCitationRefusal+ReadRefused.reason : System.String { get }
+ToolUp.Facts.ViewCitationRefusal+ReadRefused.view : System.String { get }
+ToolUp.Facts.ViewCitationRefusal+Tags (class)
+ToolUp.Facts.ViewCitationRefusal+Tags.ArgumentsNotTaken : System.Int32 (literal)
+ToolUp.Facts.ViewCitationRefusal+Tags.MalformedReference : System.Int32 (literal)
+ToolUp.Facts.ViewCitationRefusal+Tags.NoSuchPoint : System.Int32 (literal)
+ToolUp.Facts.ViewCitationRefusal+Tags.PointWithoutValue : System.Int32 (literal)
+ToolUp.Facts.ViewCitationRefusal+Tags.ReadRefused : System.Int32 (literal)
+ToolUp.Facts.ViewCitationRefusal+Tags.UndeclaredView : System.Int32 (literal)
+ToolUp.Facts.ViewCitationRefusal+UndeclaredView (class)
+ToolUp.Facts.ViewCitationRefusal+UndeclaredView.declared : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
+ToolUp.Facts.ViewCitationRefusal+UndeclaredView.view : System.String { get }
 ToolUp.Facts.ViewRefusal (class)
 ToolUp.Facts.ViewRefusal.IsColumnsDisagree : System.Boolean { get }
 ToolUp.Facts.ViewRefusal.IsModel : System.Boolean { get }
@@ -3642,9 +3727,12 @@ ToolUp.Facts.ViewRegistry.bindings(Microsoft.FSharp.Collections.FSharpList`1[Too
 ToolUp.Facts.ViewRegistry.card(ToolUp.Facts.RegisteredView) : Fuaran.MethodCards.Card
 ToolUp.Facts.ViewRegistry.check(ToolUp.Facts.DatasetModelRegistry, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Grounding.FactViewRegistration]) : Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.RegisteredView], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.ViewRefusal]]
 ToolUp.Facts.ViewRegistry.checkView(ToolUp.Facts.RegisteredDatasetModel, ToolUp.Platform.Grounding.FactViewDefinition) : Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.RegisteredView, ToolUp.Facts.ViewRefusal]
+ToolUp.Facts.ViewRegistry.citationOf(ToolUp.Facts.FactSeries, ToolUp.Facts.FactSeriesViewSource, ToolUp.Facts.FactSeriesPoint) : Microsoft.FSharp.Core.FSharpResult`2[System.String, System.String]
+ToolUp.Facts.ViewRegistry.citations(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.RegisteredView], ToolUp.Facts.FactBrowseHandler+FactBrowseDeps) : ToolUp.Facts.IViewCitationKind
 ToolUp.Facts.ViewRegistry.evaluate(ToolUp.Facts.RegisteredView, Microsoft.FSharp.Collections.FSharpMap`2[System.String, Fuaran.Core.Cell], ToolUp.Facts.PipelineToolRequest, ToolUp.Facts.FactSlice, Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[System.String, ToolUp.Facts.FactSlice]], System.DateTime) : Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.ViewResult, ToolUp.Facts.PipelineRefusal]
 ToolUp.Facts.ViewRegistry.evaluator(ToolUp.Facts.RegisteredView) : ToolUp.Facts.MethodEvaluator
 ToolUp.Facts.ViewRegistry.joinedTables(Microsoft.FSharp.Collections.FSharpList`1[Fuaran.Compute.Transform]) : Microsoft.FSharp.Collections.FSharpList`1[System.String]
+ToolUp.Facts.ViewRegistry.recheck(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.RegisteredView], Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Facts.FactSliceQuery, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.FactSlice, System.String]]], System.DateTime, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[ToolUp.Facts.ViewCitationCheck]
 ToolUp.Facts.ViewRegistry.register(ToolUp.Platform.Compose.ServerApp) : Microsoft.FSharp.Core.FSharpResult`2[System.Tuple`2[ToolUp.Facts.DatasetModelRegistry, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.RegisteredView]], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.ViewRefusal]]
 ToolUp.Facts.ViewRegistry.registerOrRefuse(ToolUp.Platform.Compose.ServerApp) : System.Tuple`2[ToolUp.Facts.DatasetModelRegistry, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.RegisteredView]]
 ToolUp.Facts.ViewRegistry.series(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.RegisteredView], Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Facts.FactSliceQuery, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.FactSlice, System.String]]], System.DateTime, ToolUp.Facts.FactSeriesQuery, ToolUp.Facts.FactSeriesViewSource) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.FactSeries, System.String]]
@@ -3653,6 +3741,7 @@ ToolUp.Facts.ViewRegistry.seriesColumns : Microsoft.FSharp.Collections.FSharpLis
 ToolUp.Facts.ViewRegistry.seriesOf(ToolUp.Facts.FactSeriesQuery, System.String, ToolUp.Facts.ViewResult) : Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.FactSeries, System.String]
 ToolUp.Facts.ViewRegistry.seriesReader(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.RegisteredView]) : ToolUp.Facts.IFactViewSeriesReader
 ToolUp.Facts.ViewRegistry.summary(ToolUp.Facts.ViewResult) : System.String
+ToolUp.Facts.ViewRegistry.withCitations(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.RegisteredView], ToolUp.Platform.Compose.ServerApp) : ToolUp.Platform.Compose.ServerApp
 ToolUp.Facts.ViewRegistry.withSeries(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.RegisteredView], ToolUp.Platform.Compose.ServerApp) : ToolUp.Platform.Compose.ServerApp
 ToolUp.Facts.ViewResult (class)
 ToolUp.Facts.ViewResult..ctor(System.String, System.String, System.String, System.String, ToolUp.Facts.PipelineToolResult)
