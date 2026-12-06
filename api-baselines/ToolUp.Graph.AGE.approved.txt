@@ -22,7 +22,9 @@ ToolUp.Graph.AGE.AgeGraphStoreModule.graphNameFor(ToolUp.Graph.AGE.AgeGraphStore
 ToolUp.Graph.AGE.AgeGraphStoreModule.ofDataSource(ToolUp.Graph.AGE.AgeGraphStoreConfig, Npgsql.NpgsqlDataSource) : ToolUp.Graph.IGraphStore
 ToolUp.Graph.AGE.AgeScopeGuardException (class)
 ToolUp.Graph.AGE.AgeScopeGuardException..ctor(System.String)
+ToolUp.Graph.AGE.AgeScopeGuardException..ctor(System.String, System.String)
 ToolUp.Graph.AGE.AgeScopeGuardException.Cypher : System.String { get }
+ToolUp.Graph.AGE.AgeScopeGuardException.Reason : System.String { get }
 ToolUp.Graph.AGE.AgeSessionPreamble (class)
 ToolUp.Graph.AGE.AgeSessionPreamble.Sql : System.String (literal)
 ToolUp.Graph.AGE.AgeSessionPreamble.applyAsync(Npgsql.NpgsqlConnection) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.Unit]

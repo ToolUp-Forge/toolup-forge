@@ -77,6 +77,7 @@ type AgeScopeGuardException(cypher: string, reason: string) =
                 cypher
         )
 
+    /// The query was refused because a node pattern in it could not be scoped.
     new(cypher: string) = AgeScopeGuardException(cypher, "a node pattern could not be scoped")
 
     member _.Cypher = cypher

@@ -40,6 +40,7 @@ type CypherScopeGuardException(cypher: string, reason: string) =
                 cypher
         )
 
+    /// The query was refused because a node pattern in it could not be scoped.
     new(cypher: string) = CypherScopeGuardException(cypher, "a node pattern could not be scoped")
 
     member _.Cypher = cypher
