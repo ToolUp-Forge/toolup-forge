@@ -508,6 +508,26 @@ module CypherToAgeSql =
         | Ok scoped -> scoped
         | Error reason -> raise (AgeScopeGuardException(cypher, reason))
 
+    /// The refusal for a query that references a parameter the call does not
+    /// bind, or `None` when every referenced parameter is bound. AGE reads an
+    /// unbound `$name` out of the bound agtype map as null instead of refusing
+    /// the query, so the store must refuse it before sending; otherwise the
+    /// query answers `Ok` with no rows. A text the guard's scanner cannot read
+    /// is left to the engine.
+    let missingParameters (cypher: string) (bound: Set<string>) : string option =
+        match CypherScopeGuard.parameters cypher with
+        | Ok referenced when not (Set.isSubset referenced bound) ->
+            let missing =
+                Set.difference referenced bound |> Seq.map (sprintf "$%s") |> List.ofSeq
+
+            Some(
+                sprintf
+                    "missing query parameter%s %s"
+                    (if missing.Length = 1 then "" else "s")
+                    (String.concat ", " missing)
+            )
+        | _ -> None
+
     // ── Transient-fault classification (GP 12 rule 3) ────────────────
 
     /// A `PostgresException.SqlState` that names a retryable transient condition:
