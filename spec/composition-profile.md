@@ -1,6 +1,6 @@
 # forge composition profile — `server-app-host`
 
-**Profile version 8.0.** forge's evaluator profile of the **App-composition wire specification, format version 1**
+**Profile version 8.1.** forge's evaluator profile of the **App-composition wire specification, format version 1**
 (<https://github.com/Fuaran-Build/fuaran-app-composition-specification>, cited throughout as *core*). Sections §P1–§P8 are **normative** within this profile. §P0 and Appendix P-A
 are not.
 
@@ -47,7 +47,7 @@ Each shape this profile fills in is the core's, cited by its section: the root (
 | | |
 |---|---|
 | Profile identifier | `server-app-host` |
-| Profile version | 8.0 |
+| Profile version | 8.1 |
 | Profile kind | vocabulary (core §8.6) |
 | Core | App-composition wire specification, format version 1 — <https://github.com/Fuaran-Build/fuaran-app-composition-specification> |
 | Core version | 1 |
@@ -614,6 +614,15 @@ objects a `forecasts` node holds from `shapes` (`forecasts.declarations`, `forec
 content entry from `shapes` (`layoutRef.content`, `pageRef.content`) where it read `declaredContent.entry`, which is
 gone. A member's `refusedAs` and a kind's are new, and name the class a fault in it is refused under. A composition's
 author changes nothing.
+
+**8.0 → 8.1 states that a forecast sums an additive metric published at a finer grain, additively.** Until 8.1 a point
+of a forecast's series was a fact whose period is exactly one period of the declaration's grain, so a forecast declared
+at a coarser grain than its facts had no point, and a host refused every request for it. 8.1 states the summed case
+(§P2.29.2): where a series holds no fact at the declaration's grain, a host reads each declared period as the sum of the
+facts of the finer periods it spans, complete periods only, for a metric whose roll-up is `additive` (§P2.8.8) and a
+finer grain the declaration's holds a whole number of, and refuses by name a series it cannot read so. No node kind,
+member, token, composition rule or refusal class moves: a composition valid at 8.0 is valid at 8.1 with the same
+verdict, and a series holding a fact at its declaration's own grain is read as it was.
 
 ## §P2. Token vocabularies
 
@@ -1240,6 +1249,17 @@ A label's year is from 1900 to 2199, and a label is written in its grain's own f
 is a fact whose period is exactly one period of the declaration's grain. This is not §P2.6's vocabulary: a fact table's
 grain says which period a row describes in its hierarchy's calendar, and a forecast's says which periods its series is
 read in.
+
+**A point summed from a finer grain (8.1).** A series that holds no fact at the declaration's grain may be read from a
+finer grain the declaration's holds a whole number of: a `day` makes up every other grain, a `month` a `quarter` and a
+`year`, a `quarter` a `year`, and an `isoWeek` none, since a week is a part of no month, quarter or year. Where the
+series' facts are at such a grain and its metric's roll-up is `additive` (§P2.8.8), a point is the sum of the facts of
+every finer period it spans, read from the coarsest such grain the series holds. A period is summed only when each
+finer period it spans has exactly one fact, a single number; anything less is a gap, never a partial sum, so a period
+still open is never read as history. A host refuses such a series by name when its metric's roll-up is not `additive`
+or is not declared, when its facts are at a finer grain the declaration's holds no whole number of, and when they are
+at a coarser grain, since a period is never split. A series holding any fact at the declaration's own grain is read at
+that grain alone, as it was before 8.1.
 
 #### §P2.29.3 A declaration's `errorMeasure`
 
