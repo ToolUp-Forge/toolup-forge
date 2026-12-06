@@ -118,7 +118,7 @@ ToolUp.KnowledgeBase.Client 58/396
 ToolUp.KnowledgeBase.Core 198/472
 ToolUp.KnowledgeBase.Server 326/570
 ToolUp.Media.CloudTranscode 2/3
-ToolUp.Media.FFmpeg 4/5
+ToolUp.Media.FFmpeg 13/33
 ToolUp.MediaLibrary 279/658
 ToolUp.Metrics.OpenTelemetry 4/10
 ToolUp.ModelProviders.Reference 7/12

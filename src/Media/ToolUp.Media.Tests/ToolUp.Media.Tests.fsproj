@@ -25,6 +25,7 @@
         <Compile Include="..\..\ToolUp.Platform.Tests\Contracts\IEdgeCacheContract.fs" Link="Contracts\IEdgeCacheContract.fs" />
         <Compile Include="..\..\ToolUp.Platform.Tests\InProcess\DataObjectStoreTests.fs" Link="InProcess\DataObjectStoreTests.fs" />
         <Compile Include="MediaLibraryTests.fs" />
+        <Compile Include="FFmpegRunTests.fs" />
         <Compile Include="..\..\ToolUp.Platform.Tests\Support\TestRegistrationGuard.fs" Link="Support\TestRegistrationGuard.fs" />
         <Compile Include="Program.fs" />
     </ItemGroup>

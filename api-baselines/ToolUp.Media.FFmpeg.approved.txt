@@ -6,5 +6,33 @@
 ToolUp.Media.FFmpeg.FFmpegMediaProvider (class)
 ToolUp.Media.FFmpeg.FFmpegMediaProvider.create(Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[System.String]) : ToolUp.MediaLibrary.IMediaDerivation
 ToolUp.Media.FFmpeg.FFmpegMediaProvider.createTranscoder(Microsoft.FSharp.Core.FSharpOption`1[System.String]) : ToolUp.MediaLibrary.IMediaTranscoder
+ToolUp.Media.FFmpeg.FFmpegMediaProvider.createTranscoderWithLimits(ToolUp.Media.FFmpeg.FFmpegMediaProvider+FFmpegLimits, Microsoft.FSharp.Core.FSharpOption`1[System.String]) : ToolUp.MediaLibrary.IMediaTranscoder
+ToolUp.Media.FFmpeg.FFmpegMediaProvider.createWithLimits(ToolUp.Media.FFmpeg.FFmpegMediaProvider+FFmpegLimits, Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[System.String]) : ToolUp.MediaLibrary.IMediaDerivation
 ToolUp.Media.FFmpeg.FFmpegMediaProvider.hlsArgs(System.String, System.String, Microsoft.FSharp.Core.FSharpOption`1[System.String]) : Microsoft.FSharp.Collections.FSharpList`1[System.String]
 ToolUp.Media.FFmpeg.FFmpegMediaProvider.keyInfoContent(System.String, System.String, Microsoft.FSharp.Core.FSharpOption`1[System.Byte[]]) : System.String
+ToolUp.Media.FFmpeg.FFmpegMediaProvider+FFmpegLimits (class)
+ToolUp.Media.FFmpeg.FFmpegMediaProvider+FFmpegLimits..ctor(System.TimeSpan, System.Int32)
+ToolUp.Media.FFmpeg.FFmpegMediaProvider+FFmpegLimits.Default : ToolUp.Media.FFmpeg.FFmpegMediaProvider+FFmpegLimits { get }
+ToolUp.Media.FFmpeg.FFmpegMediaProvider+FFmpegLimits.MaxConcurrentDerivations : System.Int32 { get }
+ToolUp.Media.FFmpeg.FFmpegMediaProvider+FFmpegLimits.RunTimeout : System.TimeSpan { get }
+ToolUp.Media.FFmpeg.FFmpegMediaProvider+FFmpegRunFailure (class)
+ToolUp.Media.FFmpeg.FFmpegMediaProvider+FFmpegRunFailure.IsExited : System.Boolean { get }
+ToolUp.Media.FFmpeg.FFmpegMediaProvider+FFmpegRunFailure.IsLaunchFailed : System.Boolean { get }
+ToolUp.Media.FFmpeg.FFmpegMediaProvider+FFmpegRunFailure.IsTimedOut : System.Boolean { get }
+ToolUp.Media.FFmpeg.FFmpegMediaProvider+FFmpegRunFailure.Tag : System.Int32 { get }
+ToolUp.Media.FFmpeg.FFmpegMediaProvider+FFmpegRunFailure+Exited (class)
+ToolUp.Media.FFmpeg.FFmpegMediaProvider+FFmpegRunFailure+Exited.exe : System.String { get }
+ToolUp.Media.FFmpeg.FFmpegMediaProvider+FFmpegRunFailure+Exited.exitCode : System.Int32 { get }
+ToolUp.Media.FFmpeg.FFmpegMediaProvider+FFmpegRunFailure+Exited.stderrTail : System.String { get }
+ToolUp.Media.FFmpeg.FFmpegMediaProvider+FFmpegRunFailure+LaunchFailed (class)
+ToolUp.Media.FFmpeg.FFmpegMediaProvider+FFmpegRunFailure+LaunchFailed.exe : System.String { get }
+ToolUp.Media.FFmpeg.FFmpegMediaProvider+FFmpegRunFailure+LaunchFailed.reason : System.String { get }
+ToolUp.Media.FFmpeg.FFmpegMediaProvider+FFmpegRunFailure+Tags (class)
+ToolUp.Media.FFmpeg.FFmpegMediaProvider+FFmpegRunFailure+Tags.Exited : System.Int32 (literal)
+ToolUp.Media.FFmpeg.FFmpegMediaProvider+FFmpegRunFailure+Tags.LaunchFailed : System.Int32 (literal)
+ToolUp.Media.FFmpeg.FFmpegMediaProvider+FFmpegRunFailure+Tags.TimedOut : System.Int32 (literal)
+ToolUp.Media.FFmpeg.FFmpegMediaProvider+FFmpegRunFailure+TimedOut (class)
+ToolUp.Media.FFmpeg.FFmpegMediaProvider+FFmpegRunFailure+TimedOut.exe : System.String { get }
+ToolUp.Media.FFmpeg.FFmpegMediaProvider+FFmpegRunFailure+TimedOut.limit : System.TimeSpan { get }
+ToolUp.Media.FFmpeg.FFmpegMediaProvider+FFmpegRunFailureModule (class)
+ToolUp.Media.FFmpeg.FFmpegMediaProvider+FFmpegRunFailureModule.describe(ToolUp.Media.FFmpeg.FFmpegMediaProvider+FFmpegRunFailure) : System.String

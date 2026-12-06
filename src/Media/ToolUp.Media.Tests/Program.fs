@@ -8,7 +8,11 @@ open Expecto
 open ToolUp.Platform.Tests.Support
 
 let private registeredTests =
-    testList "ToolUp.Media.Tests" [ MediaLibraryTests.tests; MediaLibraryTests.phase971Tests ]
+    testList "ToolUp.Media.Tests" [
+        MediaLibraryTests.tests
+        MediaLibraryTests.phase971Tests
+        FFmpegRunTests.tests
+    ]
 
 /// Phase 722 - the registered list plus the guard that makes an
 /// unregistered `[<Tests>]` binding fail loudly instead of vanishing:
