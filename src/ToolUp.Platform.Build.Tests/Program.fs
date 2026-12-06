@@ -50,6 +50,7 @@ let private registeredTests =
         // the under-bump refusal. Pure over strings; no git, no network.
         SemVerBumpTests.tests
         DocGatesTests.tests
+        GateExceptionsTests.tests
         // The VerifyAll gate's admission rules (free / held /
         // stale holder / abandoned / opt-out) over minted mutex names, and
         // the corpus-anchor memoisation's constant-spawn property. Named

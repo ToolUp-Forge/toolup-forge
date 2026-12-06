@@ -61,6 +61,11 @@
         <Compile Include="SemVerBumpTests.fs" />
         <Compile Include="..\..\DocGates.fs" Link="DocGates.fs" />
         <Compile Include="DocGatesTests.fs" />
+        <!-- The gate's held lists (gate-exceptions.json) and the scope-literal
+             scan, source-linked from the repo root so the VerifyScopeLiterals
+             target and these go-red proofs run one implementation. Its tests
+             compile after GateReadsCensusTests.fs, whose repoRoot they read. -->
+        <Compile Include="..\..\GateExceptions.fs" Link="GateExceptions.fs" />
         <!-- The conformance-pack coverage gate. Pure file
              scanning over the checkout (api-baselines, the Contracts
              directory, the `.fs` tree), so it belongs beside the other
@@ -134,6 +139,7 @@
              the manifest's rows. The census of what the gate reads comes first:
              GateReconcileTests registers it. -->
         <Compile Include="GateReadsCensusTests.fs" />
+        <Compile Include="GateExceptionsTests.fs" />
         <Compile Include="GateReconcileTests.fs" />
         <Compile Include="PureLaneTests.fs" />
         <Compile Include="TestDoubleCensusTests.fs" />
