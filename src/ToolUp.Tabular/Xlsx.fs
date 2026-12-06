@@ -9,7 +9,7 @@ open DocumentFormat.OpenXml
 open DocumentFormat.OpenXml.Packaging
 open DocumentFormat.OpenXml.Spreadsheet
 
-// ─── Phase 123 — XLSX leg (DocumentFormat.OpenXml) ──────────────
+// ─── XLSX leg (DocumentFormat.OpenXml) ───────────────────────────
 //
 // Row-streaming reads over `OpenXmlReader` — one `Row` element is
 // materialised at a time, never the worksheet DOM, so a 100k-row
@@ -24,7 +24,7 @@ open DocumentFormat.OpenXml.Spreadsheet
 // The vendor dependency stays in this companion (GP 1) — nothing
 // in ToolUp.Platform.* references OpenXml.
 //
-// ─── Phase 639 — macro-enabled workbooks (.xlsm) ────────────────
+// ─── Macro-enabled workbooks (.xlsm) ─────────────────────────────
 //
 // A macro-enabled workbook is the SAME OPC package with two
 // differences: `[Content_Types].xml` declares the workbook part as
@@ -39,10 +39,11 @@ open DocumentFormat.OpenXml.Spreadsheet
 // promise: the reader resolves exactly four parts — the workbook
 // part, the shared-string table part, the workbook styles part, and
 // the selected worksheet part. `vbaProject.bin` is not among them.
-// Nothing here resolves its relationship, opens its stream, or
-// inspects a byte of it; the package enumeration the OpenXml reader
-// performs to find the workbook part is the only place its existence
-// is even observable, and that enumeration reads part names, not
+// Nothing here resolves its relationship or interprets a byte of it.
+// The bounds scan that runs before the open (`PackageBounds.scan`)
+// decompresses every entry, this one included, only to count its
+// bytes, and discards them; the package enumeration the OpenXml
+// reader performs to find the workbook part reads part names, not
 // part contents. There is no interpreter, no formula evaluator and
 // no VBA host in this package to run it with.
 //
@@ -54,6 +55,8 @@ open DocumentFormat.OpenXml.Spreadsheet
 /// `TabularReader.readXlsx` (schema validation + typed binding);
 /// this module is public for consumers that need raw rows.
 module Xlsx =
+
+    module PackageBounds = ToolUp.OpenXml.PackageBounds
 
     /// What a cell carried, with enough provenance for typed
     /// validation: text stays text, numbers keep their raw double
@@ -372,89 +375,106 @@ module Xlsx =
     /// Stream the selected sheet's rows. Accepts both `.xlsx` and
     /// macro-enabled `.xlsm` packages — the grid reads identically
     /// and any `vbaProject.bin` part is ignored, never executed
-    /// (Phase 639; see the file header). Lazy and row-at-a-time:
+    /// (see the file header). Lazy and row-at-a-time:
     /// the workbook is opened when enumeration starts and closed
     /// when it completes (or is disposed early); only one `Row`
     /// element is held at a time. A fatal problem — not a
     /// workbook, sheet missing, corrupt part mid-read — yields a
     /// single `Error message` and ends the sequence; data-shaped
-    /// problems never throw (Phase 123 acceptance criterion).
+    /// problems never throw.
     ///
     /// The 1904 date system (`workbookPr date1904`) is honoured:
     /// serials from such workbooks are shifted so the same
     /// wall-clock date round-trips. Serials below 61 in the 1900
     /// system inherit the historical Excel leap-year-1900
     /// off-by-one; dates from 1900-03-01 onward are exact.
-    let readRows (selection: SheetSelection) (stream: Stream) : seq<Result<XlsxRow, string>> = seq {
-        let opened =
-            try
-                Ok(SpreadsheetDocument.Open(stream, false))
-            with ex ->
-                Error(sprintf "not a readable XLSX/XLSM workbook: %s" ex.Message)
+    ///
+    /// The package is held to `limits` before it is opened
+    /// (`PackageBounds`): a workbook that passes one yields a single
+    /// `Error` naming it, never an out-of-memory.
+    let readRowsWithin
+        (limits: PackageBounds.PackageLimits)
+        (selection: SheetSelection)
+        (stream: Stream)
+        : seq<Result<XlsxRow, string>> =
+        seq {
+            let opened =
+                try
+                    PackageBounds.openSpreadsheet limits stream
+                    |> Result.mapError (fun violation ->
+                        sprintf
+                            "not a readable XLSX/XLSM workbook: %s"
+                            (PackageBounds.PackageViolation.describe violation))
+                with ex ->
+                    Error(sprintf "not a readable XLSX/XLSM workbook: %s" ex.Message)
 
-        match opened with
-        | Error message -> Error message
-        | Ok document ->
-            use document = document
+            match opened with
+            | Error message -> Error message
+            | Ok document ->
+                use document = document
 
-            match document.WorkbookPart with
-            | null -> Error "not a readable XLSX/XLSM workbook: no workbook part"
-            | workbookPart ->
-                match resolveSheet workbookPart selection with
-                | Error message -> Error message
-                | Ok worksheetPart ->
-                    let sharedStrings = loadSharedStrings workbookPart
-                    let isDateStyle = buildDateStyleLookup workbookPart
+                match document.WorkbookPart with
+                | null -> Error "not a readable XLSX/XLSM workbook: no workbook part"
+                | workbookPart ->
+                    match resolveSheet workbookPart selection with
+                    | Error message -> Error message
+                    | Ok worksheetPart ->
+                        let sharedStrings = loadSharedStrings workbookPart
+                        let isDateStyle = buildDateStyleLookup workbookPart
 
-                    let date1904 =
-                        match workbookPart.Workbook with
-                        | null -> false
-                        | workbook ->
-                            match workbook.WorkbookProperties with
+                        let date1904 =
+                            match workbookPart.Workbook with
                             | null -> false
-                            | properties ->
-                                match properties.Date1904 with
+                            | workbook ->
+                                match workbook.WorkbookProperties with
                                 | null -> false
-                                | date1904 -> date1904.Value
+                                | properties ->
+                                    match properties.Date1904 with
+                                    | null -> false
+                                    | date1904 -> date1904.Value
 
-                    use reader = OpenXmlReader.Create worksheetPart
-                    let mutable rowCounter = 0
-                    let mutable go = true
+                        use reader = OpenXmlReader.Create worksheetPart
+                        let mutable rowCounter = 0
+                        let mutable go = true
 
-                    while go do
-                        // F# cannot yield inside try/with, so
-                        // each step is computed under the guard
-                        // and yielded outside it.
-                        let step =
-                            try
-                                if not (reader.Read()) then
-                                    Ok Step.Finished
-                                elif reader.ElementType = typeof<Row> && reader.IsStartElement then
-                                    let row = reader.LoadCurrentElement() :?> Row
-                                    rowCounter <- rowCounter + 1
+                        while go do
+                            // F# cannot yield inside try/with, so
+                            // each step is computed under the guard
+                            // and yielded outside it.
+                            let step =
+                                try
+                                    if not (reader.Read()) then
+                                        Ok Step.Finished
+                                    elif reader.ElementType = typeof<Row> && reader.IsStartElement then
+                                        let row = reader.LoadCurrentElement() :?> Row
+                                        rowCounter <- rowCounter + 1
 
-                                    let rowIndex =
-                                        match row.RowIndex with
-                                        | null -> rowCounter
-                                        | index -> int index.Value
+                                        let rowIndex =
+                                            match row.RowIndex with
+                                            | null -> rowCounter
+                                            | index -> int index.Value
 
-                                    let cells =
-                                        row.Elements<Cell>()
-                                        |> Seq.choose (convertCell sharedStrings isDateStyle date1904)
-                                        |> Seq.toArray
+                                        let cells =
+                                            row.Elements<Cell>()
+                                            |> Seq.choose (convertCell sharedStrings isDateStyle date1904)
+                                            |> Seq.toArray
 
-                                    rowCounter <- max rowCounter rowIndex
-                                    Ok(Step.RowRead { RowIndex = rowIndex; Cells = cells })
-                                else
-                                    Ok Step.Skip
-                            with ex ->
-                                Error(sprintf "failed reading worksheet row: %s" ex.Message)
+                                        rowCounter <- max rowCounter rowIndex
+                                        Ok(Step.RowRead { RowIndex = rowIndex; Cells = cells })
+                                    else
+                                        Ok Step.Skip
+                                with ex ->
+                                    Error(sprintf "failed reading worksheet row: %s" ex.Message)
 
-                        match step with
-                        | Ok Step.Finished -> go <- false
-                        | Ok Step.Skip -> ()
-                        | Ok(Step.RowRead row) -> Ok row
-                        | Error message ->
-                            Error message
-                            go <- false
-    }
+                            match step with
+                            | Ok Step.Finished -> go <- false
+                            | Ok Step.Skip -> ()
+                            | Ok(Step.RowRead row) -> Ok row
+                            | Error message ->
+                                Error message
+                                go <- false
+        }
+
+    /// `readRowsWithin` under `PackageBounds.PackageLimits.defaults`.
+    let readRows (selection: SheetSelection) (stream: Stream) : seq<Result<XlsxRow, string>> =
+        readRowsWithin PackageBounds.PackageLimits.defaults selection stream

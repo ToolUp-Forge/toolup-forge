@@ -16,6 +16,7 @@ open DataManagementTypes
 open ToolUp.Platform.Infra
 
 module CsvWire = ToolUp.DataSources.Common.Csv
+module PackageBounds = ToolUp.OpenXml.PackageBounds
 
 // ─── ToolUp.DataSources.Excel ─────────────────────────────────────
 //
@@ -489,11 +490,19 @@ let private withWorkbook
     : Result<'T, IngestionError> =
     try
         use stream = new MemoryStream(bytes, writable = false)
-        use document = SpreadsheetDocument.Open(stream, false)
 
-        match document.WorkbookPart with
-        | null -> Error(SchemaMismatch $"%s{context}: the package carries no workbook part")
-        | workbookPart -> body workbookPart
+        match PackageBounds.openSpreadsheet PackageBounds.PackageLimits.defaults stream with
+        | Error violation ->
+            Error(
+                SchemaMismatch
+                    $"%s{context}: not a readable XLSX/XLSM workbook: %s{PackageBounds.PackageViolation.describe violation}"
+            )
+        | Ok document ->
+            use document = document
+
+            match document.WorkbookPart with
+            | null -> Error(SchemaMismatch $"%s{context}: the package carries no workbook part")
+            | workbookPart -> body workbookPart
     with ex ->
         Error(SchemaMismatch $"%s{context}: not a readable XLSX/XLSM workbook: %s{ex.Message}")
 
@@ -529,17 +538,17 @@ type private ExcelDataSourceImpl(storage: IBlobStorage) =
                         |> Result.map (fun region -> bytes, region))
         }
 
-    // Phase 834 — `Query` emits RFC 4180 CSV; declared, not implied.
+    // `Query` emits RFC 4180 CSV; declared, not implied.
     interface IDeclaresPayloadFormat with
         member _.PayloadFormat = PayloadFormat.Csv
 
-    // Phase 1017 — reads the stored workbook through `IBlobStorage` and
+    // Reads the stored workbook through `IBlobStorage` and
     // never consults a credential, so the ingestor does not read the secret
     // store.
     interface IDeclaresCredentialNeed with
         member _.CredentialNeed = CredentialNeed.NoCredential
 
-    // Phase 1015 — a watched delivery lists the objects this connector
+    // A watched delivery lists the objects this connector
     // reads, under the connector's own naming.
     interface IWatchableFileSource with
         member _.ListObjects(ctx) =
@@ -551,8 +560,8 @@ type private ExcelDataSourceImpl(storage: IBlobStorage) =
     interface IDataSource with
         member _.Kind = Kind
 
-        // Phase 1095 — a watched delivery can watch this connector's location
-        // (Phase 1015); it has no native format (what the probes answered before
+        // A watched delivery can watch this connector's location; it has no
+        // native format (what the probes answered before
         // the record).
         member this.Capabilities = {
             ConnectorCapabilities.none with

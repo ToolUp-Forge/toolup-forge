@@ -15,6 +15,8 @@ open SharedTypes
 open ToolUp.Platform.Config
 open ToolUp.Platform.Compose
 
+module PackageBounds = ToolUp.OpenXml.PackageBounds
+
 // NOTE: `ToolUp.Platform.ConfigValidation` is referenced QUALIFIED below
 // rather than opened. Its `ValidationResult` carries `Ok` / `Error`
 // cases, which shadow `Result`'s — and this file is built on
@@ -89,38 +91,6 @@ let entryLeafName (entryName: string) : string =
     entryName.Replace('\\', '/').Split('/') |> Array.last
 
 // ─── Archive expansion ────────────────────────────────────────────
-
-/// Read at most `limit + 1` bytes from `stream`. Returns `None` when the
-/// stream produced more than `limit`.
-///
-/// **This is the guard that actually holds.** `ZipArchiveEntry.Length` is
-/// a number the archive declares about itself; a crafted archive can
-/// declare 1 KB and stream gigabytes. So every declared-size check below
-/// is a cheap pre-filter and this bounded read is the enforcement — the
-/// stream is never copied wholesale into memory and is abandoned the
-/// moment it exceeds what the policy permits.
-let private readBounded (stream: Stream) (limit: int64) : byte[] option =
-    use buffer = new MemoryStream()
-    let chunk = Array.zeroCreate<byte> 81920
-    let mutable total = 0L
-    let mutable overrun = false
-    let mutable finished = false
-
-    while not finished do
-        let read = stream.Read(chunk, 0, chunk.Length)
-
-        if read <= 0 then
-            finished <- true
-        else
-            total <- total + int64 read
-
-            if total > limit then
-                overrun <- true
-                finished <- true
-            else
-                buffer.Write(chunk, 0, read)
-
-    if overrun then None else Some(buffer.ToArray())
 
 /// Expand a zip archive into items under `policy`.
 ///
@@ -235,7 +205,10 @@ let expandArchive (policy: ArchiveImportPolicy) (archiveName: string) (archiveBy
                         | _ ->
                             use entryStream = entry.Open()
 
-                            match readBounded entryStream entryLimit with
+                            // The bounded read is the guard that holds: the declared
+                            // sizes checked above are a cheap pre-filter, and a crafted
+                            // archive can declare 1 KB and stream gigabytes.
+                            match PackageBounds.readBounded entryStream entryLimit with
                             | None ->
                                 yield
                                     Rejected(
@@ -411,7 +384,7 @@ type HttpUrlContentFetcher(client: HttpClient) =
                     let! stream = response.Content.ReadAsStreamAsync(cts.Token) |> Async.AwaitTask
                     use stream = stream
 
-                    match readBounded stream maxBytes with
+                    match PackageBounds.readBounded stream maxBytes with
                     | None -> return Error(sprintf "URL response exceeded the %d-byte fetch limit" maxBytes)
                     | Some content -> return Ok(Body content)
             with

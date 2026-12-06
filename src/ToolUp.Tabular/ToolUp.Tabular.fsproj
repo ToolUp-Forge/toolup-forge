@@ -19,6 +19,10 @@
         <PackageReference Include="DocumentFormat.OpenXml" />
     </ItemGroup>
     <ItemGroup>
+        <!-- The package bounds every XLSX open is held to. -->
+        <ProjectReference Include="..\ToolUp.OpenXml\ToolUp.OpenXml.fsproj" />
+    </ItemGroup>
+    <ItemGroup>
         <Compile Include="TabularTypes.fs" />
         <Compile Include="Csv.fs" />
         <Compile Include="Xlsx.fs" />
