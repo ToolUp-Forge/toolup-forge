@@ -1,0 +1,38 @@
+{
+  "kind": "gateExceptions",
+  "_": "Hand-kept: the gate's held counts, one section per gate keyed by its target name, each row { path, count, reason }. A gate excuses exactly `count` sites of the file at `path` (repo-relative), never more, and prints the count to record when the file holds fewer. Edit a row here, never a literal in Build.fs: this file is read by GateExceptions.fs and held by GateExceptionsTests (a row naming a file that is gone, or a count its file has outgrown, is red there).",
+  "gates": {
+    "VerifyScopeLiterals": [
+      {
+        "path": "src/EmbeddingProviders/Local/LocalEmbeddingProvider.fs",
+        "count": 2,
+        "reason": "the local embedder's persisted per-scope STATE key, built over an escaped id; not a storage container, and it must not move if the container grammar does"
+      },
+      {
+        "path": "src/ToolUp.Cli/Commands/Users.fs",
+        "count": 1,
+        "reason": "the CLI depends on FSharp.Core alone and reads a deployment over its wire; it names the container the deployment stores a user under"
+      },
+      {
+        "path": "src/ToolUp.Cli/Cli/MembershipsDoctorCommand.fs",
+        "count": 1,
+        "reason": "the CLI depends on FSharp.Core alone; it opens the platform container's directory under a file-storage data root"
+      },
+      {
+        "path": "src/ToolUp.Platform.Core/Shared/ComponentRequirements.fs",
+        "count": 1,
+        "reason": "compiles ahead of ScopeKey.fs in the Core project; ScopeKeyTests pins it equal to ScopeKey.PlatformContainer"
+      },
+      {
+        "path": "src/ToolUp.Platform.Core/Shared/Types/ConfigKeyDescriptor.fs",
+        "count": 1,
+        "reason": "the module key of the platform-defaults configuration SCHEMA, not a scope container"
+      },
+      {
+        "path": "src/ToolUp.Platform.Core/Shared/Types/EgressPolicyTypes.fs",
+        "count": 1,
+        "reason": "a ComponentId (the platform as the component an outbound call is attributed to), not a scope; it compiles ahead of ScopeKey.fs"
+      }
+    ]
+  }
+}

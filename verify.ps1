@@ -23,6 +23,11 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 
+# The run's start, so the gate journal's startedAt (and so gate-timings.json's lane wall clock) covers the
+# restore, format check, headers and solution build below, not only the VerifyAll process. Child-process
+# scoped: a `pwsh -File` run sets it for its own children only.
+$env:TOOLUP_VERIFY_STARTED_AT = [DateTimeOffset]::UtcNow.ToString('o')
+
 # Machine quirk: dotnet may not be on the default shell PATH.
 if (-not (Get-Command dotnet -CommandType Application -ErrorAction SilentlyContinue)) {
     $candidates = @('C:\Program Files\dotnet\x64', 'C:\Program Files\dotnet')

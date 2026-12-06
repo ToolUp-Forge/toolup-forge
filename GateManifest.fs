@@ -928,6 +928,7 @@ let rowReads: (string * string list) list = [
         "docs/migrations/**"
         "feliz-census.json"
         "fuaran-ui-floors.json"
+        "gate-exceptions.json"
         "perf-budgets.json"
         "proofs.json"
         "release-channel.json"
@@ -936,6 +937,8 @@ let rowReads: (string * string list) list = [
         "v1-readiness.json"
         "version-groups.json"
     ]
+    // The held counts its scan excuses: the record's `VerifyScopeLiterals` section.
+    "ScopeLiterals", [ "gate-exceptions.json" ]
     // The declared Fuaran leads it holds the floors against.
     "FuaranCoResolution", [ "docs/platform/open-core-boundary.md" ]
     "Samples", [ "samples/**" ]

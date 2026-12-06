@@ -79,6 +79,12 @@
          the targets and their go-red proofs run one implementation. After
          SurfaceDiff.fs, whose parse is how it reads the api-baselines. -->
     <Compile Include="DocGates.fs" />
+    <!-- The gate's held lists, read from gate-exceptions.json, and the
+         scope-literal scan behind the VerifyScopeLiterals target. FAKE-free
+         and source-linked into ToolUp.Platform.Build.Tests
+         (GateExceptionsTests.fs), so the target and its go-red proofs run one
+         implementation. After DocGates.fs, whose Sink it prints through. -->
+    <Compile Include="GateExceptions.fs" />
     <!-- The TOOLUP_TEST_LANE vocabulary. Source-linked from
          the Platform test pack rather than copied: the VerifyAll target
          below selects PACKS by lane and that pack's entry point selects
