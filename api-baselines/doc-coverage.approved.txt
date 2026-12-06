@@ -165,8 +165,8 @@ ToolUp.Reporting.HtmlPdf 15/31
 ToolUp.Reporting.Server 206/352
 ToolUp.Reporting.Xlsx 6/11
 ToolUp.Rerankers.Local 9/19
-ToolUp.Scheduling.Core 106/324
-ToolUp.Scheduling.Server 75/134
+ToolUp.Scheduling.Core 120/355
+ToolUp.Scheduling.Server 76/135
 ToolUp.Sdk 0/0
 ToolUp.Secrets.AwsSecretsManager 6/11
 ToolUp.Secrets.AzureKeyVault 6/12
