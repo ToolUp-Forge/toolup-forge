@@ -1,0 +1,653 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) Andrew J. Willshire / ToolUp Analytics Ltd (UK)
+
+module ToolUp.Platform.Tests.InProcess.NarrativeViewCitationTests
+
+// ─── A grounded narrative cites a figure read through a declared view ──
+//
+// What this pack pins:
+//
+//   1. **Before a view kind is registered** a `view:` reference is refused as
+//      an unregistered kind, and a view figure stated with no reference is
+//      refused, as every other figure is.
+//   2. **With it registered** a figure a page drew through a view, cited by
+//      the reference `ViewRegistry.citationOf` mints, is admitted when it
+//      states the point and refused when it does not; a facts-only
+//      narrative is checked as before.
+//   3. **The point traces to its facts**: read again for the reader, the
+//      point is the page's own, and over a view that keeps each point one
+//      fact's figure its inputs are that fact.
+//   4. **Refusals, by name**: a withheld point is never citable, a point
+//      the reader may not see is undisclosable, and an undeclared view,
+//      arguments the view does not take, a column it does not declare and a
+//      moved version are each refused for that reason.
+//   5. **The certificate** seals the view admission, with its inputs among
+//      the cited facts, and verifies.
+//   6. **Composition**: `ViewRegistry.withCitations` registers the kind the
+//      gate is built with, composes nothing without a fact store or a view,
+//      and refuses a second kind.
+
+open System
+open System.Text.Json
+open Microsoft.Extensions.DependencyInjection
+open Expecto
+open ToolUp.Remoting.Json.SystemTextJson
+open Fuaran.Core
+open Fuaran.Compute
+open ToolUp.Platform
+open ToolUp.Platform.Compose
+open ToolUp.Platform.Grounding
+open ToolUp.Platform.Narrative
+open ToolUp.Platform.Secrets
+open ToolUp.Platform.VectorKnowledgeTypes
+open ToolUp.Platform.Scope.StorageScopeResolver
+open ToolUp.ArtefactSigning
+open Fuaran.Facts
+open ToolUp.Facts
+open ToolUp.Platform.Tests
+open ToolUp.Platform.Tests.Contracts.InMemoryBlobStorage
+open ToolUp.Platform.Infra
+open ToolUp.Platform.Audit
+open ToolUp.Platform.Testing
+
+module Dm = ToolUp.Platform.Tests.InProcess.DatasetModelRegistryTests
+module Rf = ToolUp.Platform.Tests.InProcess.FactRenderToolTests.RenderFixtures
+
+// ─── Fixtures ───────────────────────────────────────────────────────
+
+let private columnsOf (names: string list) : FactViewColumn list =
+    names
+    |> List.map (fun name -> {
+        Name = name
+        Description = sprintf "The view's %s." name
+    })
+
+let private seriesKeys = [
+    FactBrowseSlice.SubjectColumn, FactBrowseSlice.SubjectColumn
+    FactBrowseSlice.PathColumn, FactBrowseSlice.PathColumn
+    FactBrowseSlice.FromColumn, FactBrowseSlice.FromColumn
+    FactBrowseSlice.ToColumn, FactBrowseSlice.ToColumn
+]
+
+/// Revenue per site and day above `min`: each point is one fact's figure.
+let private trading: FactViewDefinition = {
+    Dm.view "trade_revenue" Rf.trade.Id [
+        Filter(Binary(Gt, Col "revenue", Param "min"))
+        Project(seriesKeys @ [ "revenue", "revenue" ])
+    ] with
+        Columns = columnsOf [ "subject"; "subject_path"; "period_from"; "period_to"; "revenue" ]
+}
+
+/// Revenue, the restricted margin and revenue less margin per site and day,
+/// above `min`: the margin and the net are withheld from every reader.
+let private netting: FactViewDefinition = {
+    Dm.view "trade_net" Rf.trade.Id [
+        Join(Ref Rf.margins.Id, Dm.keys, JoinKind.Left)
+        Filter(Binary(Gt, Col "revenue", Param "min"))
+        Project(seriesKeys @ [ "revenue", "revenue"; "margin", "margin" ])
+        Derive("net", Binary(Sub, Col "revenue", Col "margin"))
+    ] with
+        Columns =
+            columnsOf [
+                "subject"
+                "subject_path"
+                "period_from"
+                "period_to"
+                "revenue"
+                "margin"
+                "net"
+            ]
+}
+
+let private registered () : RegisteredView list =
+    Dm.viewsOf (Dm.composition Dm.model Dm.described [ trading; netting ])
+
+/// The world a narrative is checked in: the fact browse over the trade and
+/// margin tables, the narrative gate's own disclosure gate and its issuer.
+type private ViewWorld = {
+    World: Rf.World
+    Views: RegisteredView list
+    Disclosure: IFactDisclosureGate
+    Issuer: IGroundingCertificateIssuer
+    Secrets: ISecretStore
+}
+
+let private viewWorld () : ViewWorld =
+    let storage = InMemoryBlobStorage()
+    let events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
+    let ticks = ref 0
+
+    let clock () =
+        ticks.Value <- ticks.Value + 1
+        Rf.day1.AddDays(10.0).AddSeconds(float ticks.Value)
+
+    let store =
+        BlobFactStore.createWithRegistryAndClock storage events (Some Rf.registry) clock
+
+    let writer =
+        DefaultFactTableWriter.createWithClock store storage events Rf.tables (Some Rf.registry) clock
+
+    let inner = FactDisclosureGate(store, events)
+    let gate = Rf.OverlayGate inner
+    let scopeId = "team-" + Guid.NewGuid().ToString "N"
+    let views = registered ()
+
+    let w: Rf.World = {
+        Deps = {
+            Tables = Rf.tables
+            Writer = Some writer
+            Store = store
+            Gate = gate
+            Registry = Some Rf.registry
+            Clock = clock
+            Views = Some(ViewRegistry.seriesReader views)
+        }
+        Gate = gate
+        Scope =
+            ScopeResolution.ofStorageScope {
+                ScopeId = scopeId
+                Container = "container-" + scopeId
+                Persist = true
+            }
+    }
+
+    Rf.seed writer w.Scope Rf.trade "revenue"
+    Rf.seed writer w.Scope Rf.margins "margin"
+
+    let lineage = LineageStore.EventStoreLineageStore(events) :> ILineageStore
+
+    let graph =
+        ProvenanceGraph.createWithFacts lineage (FactStoreEvidenceSource.create store)
+
+    let secrets = Fakes.TestSecretStore() :> ISecretStore
+
+    let signer =
+        DefaultArtefactSigner.createSystem secrets (NoOpAuditLog() :> IAuditLog) "grounding-view" Ed25519
+
+    {
+        World = w
+        Views = views
+        Disclosure = inner
+        Issuer = GroundingCertificate.createIssuer graph store inner events (Some signer)
+        Secrets = secrets
+    }
+
+let private source (view: string) : FactSeriesViewSource = {
+    ViewId = view
+    Arguments = Map.ofList [ "min", FactViewArgument.Integer 0 ]
+}
+
+/// The series a page draws: the view's column over the three days.
+let private pageQuery (view: string) (column: string) : FactSeriesQuery = {
+    TableId = Rf.trade.Id
+    Metric = column
+    SubjectPrefix = []
+    SubjectLevel = None
+    PeriodFrom = Rf.day1
+    PeriodTo = Rf.day1.AddDays 3.0
+    MaxPoints = FactBrowseApi.MaxSeriesPoints
+    View = Some(source view)
+}
+
+let private pageSeries (vw: ViewWorld) (view: string) (column: string) : FactSeries =
+    match
+        FactBrowseHandler.querySeries vw.World.Deps vw.World.Scope "reader" (pageQuery view column)
+        |> Async.RunSynchronously
+    with
+    | Ok series -> series
+    | Error e -> failtestf "the page's series: %s" e
+
+/// The point a page draws for site `site` on day `day` (0-based).
+let private pointAt (series: FactSeries) (site: string) (day: int) : FactSeriesPoint =
+    series.Points
+    |> List.find (fun p -> List.last p.SubjectPath = site && p.PeriodFrom = Rf.day1.AddDays(float day))
+
+let private docOf (spans: InlineSpan list) : NarrativeDocument = {
+    Title = "Trading"
+    Subtitle = None
+    Sections = [
+        {
+            Id = "summary"
+            Heading = "Yesterday"
+            Subheading = None
+            Elements = [ NarrativeElement.Paragraph spans ]
+        }
+    ]
+    Provenance = None
+    Lang = None
+    CanonicalUrl = None
+}
+
+let private stating (value: string) (reference: string option) =
+    docOf [
+        InlineSpan.Text "The second site took "
+        InlineSpan.Metric("revenue", value, reference)
+        InlineSpan.Text "."
+    ]
+
+let private gateOf (vw: ViewWorld) (kinds: ICitableReferenceKind list) : INarrativeGroundingGate =
+    FactNarrativeGroundingGate.create vw.World.Deps.Store vw.Disclosure (Some Rf.registry) kinds vw.Issuer
+
+let private check (vw: ViewWorld) (gate: INarrativeGroundingGate) (document: NarrativeDocument) =
+    gate.Check(vw.World.Scope, "reader", FactNarrativePublication, document)
+    |> Async.RunSynchronously
+
+let private reasonsOf (verdict: NarrativeGroundingVerdict) : GroundingOffenceReason list =
+    match verdict with
+    | Ungrounded offences -> offences |> List.map _.Reason
+    | Grounded _ -> []
+
+/// The page's point of the table itself, read with no view: its fact id is
+/// the one the view's point is that fact's figure.
+let private factIdOf (vw: ViewWorld) (site: string) (day: int) : string =
+    let tableQuery = {
+        pageQuery "trade_revenue" "revenue" with
+            View = None
+    }
+
+    match
+        FactBrowseHandler.querySeries vw.World.Deps vw.World.Scope "reader" tableQuery
+        |> Async.RunSynchronously
+    with
+    | Ok series -> (pointAt series site day).FactId
+    | Error e -> failtestf "the table's series: %s" e
+
+let private kindOf (vw: ViewWorld) : IViewCitationKind =
+    ViewRegistry.citations vw.Views vw.World.Deps
+
+let private recheck (vw: ViewWorld) (reference: string) : ViewCitationCheck =
+    (kindOf vw)
+        .Recheck(vw.World.Scope, "reader", FactNarrativePublication, snd (NarrativeGrounding.referenceKind reference))
+    |> Async.RunSynchronously
+
+/// The reference a page's point of `view`'s `column` is cited by.
+let private minted (vw: ViewWorld) (view: string) (column: string) (site: string) (day: int) =
+    let series = pageSeries vw view column
+    let point = pointAt series site day
+
+    match ViewRegistry.citationOf series (source view) point with
+    | Ok reference -> reference, point
+    | Error reason -> failtestf "the point must be citable: %s" reason
+
+/// A view reference written by hand.
+let private handWritten =
+    "view:trade_revenue@1.0.0/revenue//2026-10-01/2026-10-04/north%3Es2/2026-10-02/2026-10-03/min=i%3A0"
+
+// ─── Before a view kind is registered ───────────────────────────────
+
+let private beforeTests =
+    testList "before a view kind is registered" [
+
+        test "a figure equal to a view point, cited as a view, is refused as an unregistered kind" {
+            let vw = viewWorld ()
+            let point = pointAt (pageSeries vw "trade_revenue" "revenue") "s2" 1
+            let rendering = Option.get point.Rendering
+            let verdict = check vw (gateOf vw []) (stating rendering (Some handWritten))
+
+            Expect.equal
+                (reasonsOf verdict)
+                [ UnregisteredReferenceKind("view", handWritten) ]
+                "an unregistered kind, named"
+        }
+
+        test "a figure equal to a view point, stated with no reference, is refused" {
+            let vw = viewWorld ()
+            let point = pointAt (pageSeries vw "trade_revenue" "revenue") "s2" 1
+            let verdict = check vw (gateOf vw []) (stating (Option.get point.Rendering) None)
+
+            Expect.equal (reasonsOf verdict) [ MetricWithoutReference ] "a metric with no reference"
+        }
+    ]
+
+// ─── With the view kind registered ──────────────────────────────────
+
+let private citingTests =
+    testList "with the view kind registered" [
+
+        test "a view figure cited by its reference is admitted" {
+            let vw = viewWorld ()
+            let reference, point = minted vw "trade_revenue" "revenue" "s2" 1
+
+            match check vw (gateOf vw [ kindOf vw ]) (stating (Option.get point.Rendering) (Some reference)) with
+            | Grounded citations ->
+                Expect.contains
+                    (citations |> List.map _.ReferenceKind)
+                    ViewCitation.ReferenceKind
+                    "cited as a view figure"
+            | other -> failtestf "the figure must be admitted, got %A" other
+        }
+
+        test "the reference is the one the hand-written form names" {
+            let vw = viewWorld ()
+            let reference, _ = minted vw "trade_revenue" "revenue" "s2" 1
+            Expect.equal reference handWritten "the view, its column, the read, the point and the arguments"
+        }
+
+        test "a view figure stated with no reference is still refused" {
+            let vw = viewWorld ()
+            let _, point = minted vw "trade_revenue" "revenue" "s2" 1
+
+            let verdict =
+                check vw (gateOf vw [ kindOf vw ]) (stating (Option.get point.Rendering) None)
+
+            Expect.equal (reasonsOf verdict) [ MetricWithoutReference ] "a metric with no reference"
+        }
+
+        test "a figure other than the point's is misstated" {
+            let vw = viewWorld ()
+            let reference, point = minted vw "trade_revenue" "revenue" "s2" 1
+
+            match reasonsOf (check vw (gateOf vw [ kindOf vw ]) (stating "£1.00" (Some reference))) with
+            | [ MisstatedValue(cited, "£1.00", current) ] ->
+                Expect.equal cited reference "the reference"
+                Expect.equal current (Option.get point.Rendering) "the point's own rendering"
+            | other -> failtestf "a misstated value, got %A" other
+        }
+
+        test "a narrative citing facts alone is checked as before" {
+            let vw = viewWorld ()
+            let factId = factIdOf vw "s2" 1
+
+            let rendering =
+                (minted vw "trade_revenue" "revenue" "s2" 1 |> snd).Rendering |> Option.get
+
+            let document = stating rendering (Some factId)
+            let without = check vw (gateOf vw []) document
+            let viewing = check vw (gateOf vw [ kindOf vw ]) document
+
+            Expect.isTrue (NarrativeGroundingVerdict.isGrounded without) "grounded on the fact"
+            Expect.equal viewing without "the view kind changes nothing for a fact"
+        }
+    ]
+
+// ─── The point traces to its facts ──────────────────────────────────
+
+let private tracingTests =
+    testList "the point traces to its facts" [
+
+        test "read again, the point is the page's own and its input is its one fact" {
+            let vw = viewWorld ()
+            let reference, point = minted vw "trade_revenue" "revenue" "s2" 1
+
+            match recheck vw reference with
+            | ViewCitationHolds record ->
+                Expect.equal (Some record.Value) point.Value "the page's value"
+                Expect.equal (Some record.Rendering) point.Rendering "the page's rendering"
+                Expect.equal record.Subject point.SubjectPath "the point's subject"
+                Expect.equal record.Inputs [ factIdOf vw "s2" 1 ] "the one fact behind it"
+                Expect.equal record.InputCount 1 "one fact"
+                Expect.isTrue record.PointLocal "the point's own fact"
+            | other -> failtestf "the point must hold, got %A" other
+        }
+
+        test "over a view that joins, the inputs are every fact the read read" {
+            let vw = viewWorld ()
+            let reference, _ = minted vw "trade_net" "revenue" "s2" 1
+
+            match recheck vw reference with
+            | ViewCitationHolds record ->
+                Expect.isFalse record.PointLocal "not the point's own"
+                Expect.contains record.Inputs (factIdOf vw "s2" 1) "a superset, never a subset"
+                Expect.isGreaterThan record.InputCount 1 "more than the point's fact"
+            | other -> failtestf "the point must hold, got %A" other
+        }
+    ]
+
+// ─── Refusals, by name ──────────────────────────────────────────────
+
+let private withVersion (version: string) (reference: string) =
+    reference.Replace("@1.0.0/", "@" + version + "/")
+
+let private refusalTests =
+    testList "refusals, by name" [
+
+        test "a withheld point is never citable" {
+            let vw = viewWorld ()
+            let series = pageSeries vw "trade_net" "net"
+            let point = pointAt series "s2" 1
+            Expect.isTrue point.Withheld "the net reads the restricted margin"
+
+            match ViewRegistry.citationOf series (source "trade_net") point with
+            | Error reason -> Expect.stringContains reason "withheld" "refused as withheld"
+            | Ok reference -> failtestf "a withheld point must not be citable, got %s" reference
+
+            let written =
+                handWritten.Replace("trade_revenue@", "trade_net@").Replace("/revenue/", "/net/")
+
+            match reasonsOf (check vw (gateOf vw [ kindOf vw ]) (stating "£1.00" (Some written))) with
+            | [ UndisclosableReference(cited, _) ] -> Expect.equal cited written "the reference, not the value"
+            | other -> failtestf "undisclosable, got %A" other
+        }
+
+        test "a point the reader may not see is undisclosable" {
+            let vw = viewWorld ()
+            let reference, point = minted vw "trade_revenue" "revenue" "s2" 1
+            vw.World.Gate.Deny [ factIdOf vw "s2" 1 ]
+
+            Expect.equal
+                (reasonsOf (check vw (gateOf vw [ kindOf vw ]) (stating (Option.get point.Rendering) (Some reference))))
+                [ UndisclosableReference(reference, "trade-figures") ]
+                "withheld from this reader"
+        }
+
+        test "an undeclared view is refused by name" {
+            let vw = viewWorld ()
+            let written = handWritten.Replace("trade_revenue@", "trade_missing@")
+
+            match recheck vw written with
+            | ViewCitationRefused(ViewCitationRefusal.UndeclaredView("trade_missing", declared)) ->
+                Expect.equal declared [ "trade_revenue"; "trade_net" ] "the declared views"
+            | other -> failtestf "an undeclared view, got %A" other
+
+            Expect.equal
+                (reasonsOf (check vw (gateOf vw [ kindOf vw ]) (stating "£1.00" (Some written))))
+                [ UnresolvedReference written ]
+                "unresolved at the gate"
+        }
+
+        test "arguments the view does not take are refused by name" {
+            let vw = viewWorld ()
+            let written = handWritten.Replace("/min=", "/max=")
+
+            match recheck vw written with
+            | ViewCitationRefused(ViewCitationRefusal.ArgumentsNotTaken("trade_revenue", _)) -> ()
+            | other -> failtestf "arguments not taken, got %A" other
+        }
+
+        test "a column the view does not declare is refused by name" {
+            let vw = viewWorld ()
+            let written = handWritten.Replace("/revenue/", "/margin/")
+
+            match recheck vw written with
+            | ViewCitationRefused(ViewCitationRefusal.ReadRefused("trade_revenue", _)) -> ()
+            | other -> failtestf "a read refused, got %A" other
+        }
+
+        test "a malformed reference is refused by name" {
+            let vw = viewWorld ()
+
+            match recheck vw "view:trade_revenue@1.0.0/revenue" with
+            | ViewCitationRefused(ViewCitationRefusal.MalformedReference _) -> ()
+            | other -> failtestf "malformed, got %A" other
+        }
+
+        test "a reference to a version the view has moved from is superseded" {
+            let vw = viewWorld ()
+            let reference, point = minted vw "trade_revenue" "revenue" "s2" 1
+            let earlier = withVersion "0.9.0" reference
+
+            match recheck vw earlier with
+            | ViewCitationMoved "1.0.0" -> ()
+            | other -> failtestf "moved to the declared version, got %A" other
+
+            Expect.equal
+                (reasonsOf (check vw (gateOf vw [ kindOf vw ]) (stating (Option.get point.Rendering) (Some earlier))))
+                [ SupersededReference(earlier, None) ]
+                "superseded at the gate"
+        }
+    ]
+
+// ─── The certificate ────────────────────────────────────────────────
+
+let private certificateTests =
+    testList "the certificate" [
+
+        testAsync "the view admission is sealed with its inputs, and verifies" {
+            let vw = viewWorld ()
+            let reference, point = minted vw "trade_revenue" "revenue" "s2" 1
+            let factId = factIdOf vw "s2" 1
+            let gate = gateOf vw [ kindOf vw ]
+            let document = stating (Option.get point.Rendering) (Some reference)
+
+            let citations =
+                match check vw gate document with
+                | Grounded citations -> citations
+                | other -> failtestf "must pass first, got %A" other
+
+            match!
+                (gate :?> IInstructedNarrativeGroundingGate)
+                    .CertifyWith(
+                        vw.World.Scope,
+                        "reader",
+                        FactNarrativePublication,
+                        "narrative-view",
+                        document,
+                        GroundingCheckOptions.none,
+                        citations
+                    )
+            with
+            | Error reason -> failtestf "the certificate must issue: %s" reason
+            | Ok issued ->
+                Expect.contains issued.CitedFactIds factId "the chain reaches the point's fact"
+
+                let sealedCert =
+                    JsonSerializer.Deserialize<GroundingCertificate>(issued.CertificateJson, PlatformJson.options)
+
+                let admission =
+                    match sealedCert.Body.Admissions with
+                    | Some [ admission ] -> admission
+                    | other -> failtestf "one admission must be sealed, got %A" other
+
+                Expect.equal admission.Kind ViewCitation.ReferenceKind "Kind=view"
+                Expect.equal admission.Reference reference "as cited"
+
+                let attribute name =
+                    CertificateAdmission.attribute name admission |> Option.defaultValue []
+
+                Expect.equal (attribute ViewCitation.ViewAttribute) [ "trade_revenue"; "1.0.0" ] "the view"
+                Expect.equal (attribute ViewCitation.ColumnAttribute) [ "revenue" ] "its column"
+                Expect.equal (attribute ViewCitation.ArgumentsAttribute) [ "min=i:0" ] "its arguments"
+
+                Expect.equal
+                    (attribute ViewCitation.PointAttribute)
+                    [ "north>s2"; "2026-10-02"; "2026-10-03" ]
+                    "the point"
+
+                Expect.equal (attribute CertificateAdmission.InputsAttribute) [ factId ] "its input"
+                Expect.equal (attribute ViewCitation.InputCountAttribute) [ "1"; "point" ] "the point's own"
+
+                Expect.equal
+                    (attribute CertificateAdmission.ResultAttribute)
+                    [ Option.get point.Rendering ]
+                    "its figure"
+
+                let verifier = DefaultArtefactVerifier.create vw.Secrets
+
+                match! GroundingCertificate.verify verifier sealedCert with
+                | Ok() -> ()
+                | Error e -> failtestf "the certificate must verify: %s" (VerificationError.describe e)
+        }
+    ]
+
+// ─── Composition ────────────────────────────────────────────────────
+
+let private enabledApp () = {
+    ServerApp.empty with
+        Config = {
+            ServerConfig.defaults with
+                Stores = {
+                    ServerConfig.defaults.Stores with
+                        FactStore = FeatureMode.Enabled
+                }
+        }
+}
+
+/// The services `app`'s contributions register over `vw`'s fact browse.
+let private servicesOf (vw: ViewWorld) (app: ServerApp) : IServiceCollection =
+    let services = ServiceCollection() :> IServiceCollection
+    let deps = vw.World.Deps
+
+    services
+        .AddSingleton<IFactStore>(deps.Store)
+        .AddSingleton<IHeldFactDisclosureGate>(deps.Gate)
+        .AddSingleton<IFactTableRegistry>(deps.Tables)
+        .AddSingleton<IMetricRegistry>(Rf.registry)
+        .AddSingleton<IFactViewSeriesReader>(ViewRegistry.seriesReader vw.Views)
+    |> ignore
+
+    for contribution in app.Contributions do
+        match contribution.Kind with
+        | Service register -> register services |> ignore
+        | _ -> ()
+
+    services
+
+let private compositionTests =
+    testList "composition" [
+
+        test "withCitations registers the view kind the gate is built with" {
+            let vw = viewWorld ()
+            let reference, point = minted vw "trade_revenue" "revenue" "s2" 1
+
+            use provider =
+                (servicesOf vw (ViewRegistry.withCitations vw.Views (enabledApp ()))).BuildServiceProvider()
+
+            let kinds = provider.GetServices<ICitableReferenceKind>() |> List.ofSeq
+            Expect.equal (kinds |> List.map _.Kind) [ ViewCitation.ReferenceKind ] "the view kind, once"
+
+            Expect.isTrue
+                (check vw (gateOf vw kinds) (stating (Option.get point.Rendering) (Some reference))
+                 |> NarrativeGroundingVerdict.isGrounded)
+                "the composed kind admits the figure"
+        }
+
+        test "withCitations composes nothing without a fact store or a view" {
+            let views = registered ()
+
+            Expect.isTrue
+                (Object.ReferenceEquals(ViewRegistry.withCitations views ServerApp.empty, ServerApp.empty))
+                "no fact store: nothing"
+
+            let app = enabledApp ()
+            Expect.isTrue (Object.ReferenceEquals(ViewRegistry.withCitations [] app, app)) "no view: nothing"
+        }
+
+        test "a second view kind is refused" {
+            let vw = viewWorld ()
+
+            let twice =
+                enabledApp ()
+                |> ViewRegistry.withCitations vw.Views
+                |> ViewRegistry.withCitations vw.Views
+
+            match
+                (try
+                    servicesOf vw twice |> ignore
+                    None
+                 with CompositionRefused refusal ->
+                     Some refusal)
+            with
+            | Some(CompositionRefusal.InvalidDeclaration("ViewRegistry.withCitations", _)) -> ()
+            | other -> failtestf "a second kind must be refused, got %A" other
+        }
+    ]
+
+let tests =
+    testList "A grounded narrative cites a figure read through a declared view" [
+        beforeTests
+        citingTests
+        tracingTests
+        refusalTests
+        certificateTests
+        compositionTests
+    ]

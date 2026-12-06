@@ -34,6 +34,10 @@ open ToolUp.Platform.Scope
 open ToolUp.Platform.Jobs.SmokeTests
 open ToolUp.Platform.Audit
 open ToolUp.Platform.Compose
+open ToolUp.Platform.Compose.Middleware
+open ToolUp.Platform.Config
+open ToolUp.Platform.Scope.SurfaceEnforcement
+open ToolUp.Facts.Presentation
 open Microsoft.Extensions.DependencyInjection
 
 // ── Trees ──────────────────────────────────────────────────────────────
@@ -1248,6 +1252,122 @@ let private routeTests =
         }
     ]
 
+// ── Who reads a stored page ────────────────────────────────────────────
+
+/// A deployment serving its users and team members, composed as a stored
+/// page composes it: the page store, then the page request resolvers over a
+/// fact tier.
+let private composedStoredPage () =
+    {
+        ServerApp.empty with
+            Config = {
+                ServerConfig.defaults with
+                    Surfaces = Surfaces.team
+                    Stores = {
+                        ServerConfig.defaults.Stores with
+                            FactStore = FeatureMode.Enabled
+                    }
+            }
+    }
+    |> PageDocumentStoreCompose.withPageDocumentStore PageStoreOptions.defaults
+    |> PresentationCompose.withPageRequests
+
+/// The registry a host composed from `app` enforces: the config's bridge,
+/// overlaid with what the app's modules declared, as `ComposeScopeResolver`
+/// builds it.
+let private registryOf (app: ServerApp) =
+    SurfaceRequirementRegistry.fromServerConfig app.Config
+    |> SurfaceRequirementRegistry.merge app.ModuleSurfaceDefaults app.RouteSurfaceOverrides
+
+let private reader = PublicationReader "reader-1"
+
+let private readerTests =
+    testList "who reads a stored page" [
+
+        test "a composed stored page's two routes run under the strict fallback" {
+            let registry = registryOf (composedStoredPage ())
+
+            Expect.equal
+                (SurfaceRequirementRegistry.resolve registry "GET" (PageDocumentRoute.path page))
+                SurfaceRequirement.userOrTeam
+                "the page route: users and team members"
+
+            Expect.equal
+                (SurfaceRequirementRegistry.resolve registry "POST" PageRequestRoute.Path)
+                SurfaceRequirement.userOrTeam
+                "the page-request route: users and team members"
+        }
+
+        test "a publication reader is refused both routes, whatever requirement the path declares" {
+            let readersOnly = {
+                SurfaceRequirement.AcceptedSubjects = Set.ofList [ PublicationReaderKind ]
+            }
+
+            for requirement in
+                [
+                    SurfaceRequirement.userOrTeam
+                    SurfaceRequirement.authenticated
+                    SurfaceRequirement.public_
+                    readersOnly
+                ] do
+                for admission in [ Auth.PrincipalAdmission.PublicationReader; Auth.PrincipalAdmission.Member ] do
+                    Expect.equal
+                        (SurfaceEnforcement.evaluateAdmitted reader admission requirement)
+                        (Reject(403, "publication_reader_not_admitted", None))
+                        (sprintf "refused under %A (admission %A)" requirement.AcceptedSubjects admission)
+        }
+
+        test "a publication reader holds no scope, and the page store holds no layer for a caller without one" {
+            Expect.isNone (StorageScopeDerivation.tryKeyFromSubject reader) "no scope of its own"
+
+            Expect.isTrue
+                (StorageScopeResolver.ScopeResolution.forRequest (Microsoft.AspNetCore.Http.DefaultHttpContext()))
+                    .IsAnonymous
+                "a request with no scope stashed resolves the anonymous scope"
+
+            let rig = seeded PageStoreOptions.defaults
+
+            let status, body =
+                get rig.Store ResolvedScope.anonymous (AccessContexts.forSubject reader) (PageDocumentRoute.path page)
+
+            Expect.equal status 403 "refused"
+            Expect.equal (readJson body |> memberOf "refused" |> memberOf "code") (JStr "scope-refused") "named"
+        }
+
+        test
+            "a hand-composed host declares a requirement for one page's path through a module, and none for one page's requests" {
+            let declared =
+                composedStoredPage ()
+                |> ServerApp.addModule (
+                    ServerModule.create "Readers"
+                    |> ServerModule.withRouteSurfaceRequirement
+                        "GET"
+                        (PageDocumentRoute.path page)
+                        SurfaceRequirement.authenticated
+                )
+
+            let registry = registryOf declared
+
+            Expect.equal
+                (SurfaceRequirementRegistry.resolve registry "GET" (PageDocumentRoute.path page))
+                SurfaceRequirement.authenticated
+                "the declared page"
+
+            Expect.equal
+                (SurfaceRequirementRegistry.resolve
+                    registry
+                    "GET"
+                    (PageDocumentRoute.path { page with Page = "weekly" }))
+                SurfaceRequirement.userOrTeam
+                "another page keeps the fallback"
+
+            Expect.equal
+                (SurfaceRequirementRegistry.resolve registry "POST" PageRequestRoute.Path)
+                SurfaceRequirement.userOrTeam
+                "one path answers every page's requests, so no declaration names one page's"
+        }
+    ]
+
 // ── The start-time seed ────────────────────────────────────────────────
 
 /// A logger that keeps what it was told, by level.
@@ -1620,4 +1740,12 @@ let private seedTests =
 
 [<Tests>]
 let tests =
-    testList "Page store and layer fold" [ foldTests; inverseTests; storeTests; documentTests; routeTests; seedTests ]
+    testList "Page store and layer fold" [
+        foldTests
+        inverseTests
+        storeTests
+        documentTests
+        routeTests
+        readerTests
+        seedTests
+    ]

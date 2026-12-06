@@ -568,5 +568,121 @@ let accuracyTests =
         }
     ]
 
+// ── A forecast summed from daily facts ────────────────────────────
+
+/// Revenue adds up.
+let private rollUps: Grounding.IMetricRegistry =
+    Grounding.MetricRegistry.build [
+        {
+            Module = "TestModule"
+            Definition = {
+                KernelFixtures.metric "revenue" "revenue" "GBP" "currency" "N0" with
+                    RollUp = Some(Additive(DecimalText.ofDecimal 1m))
+            }
+        }
+    ] []
+
+/// The index of 2026-W01's Monday, 2025-12-29.
+let private firstDay =
+    ForecastPeriodIndex.tryParse ForecastPeriod.Day "2025-12-29"
+    |> Option.defaultWith (fun () -> failtest "a day")
+
+let private daily (f: Fixture) (k: int) (value: decimal) : Fact =
+    assertFact f {
+        actual "2026-W01" value analyst Surfaceable with
+            Period =
+                KernelFixtures.period
+                    (ForecastPeriodIndex.start ForecastPeriod.Day (firstDay + int64 k))
+                    (ForecastPeriodIndex.start ForecastPeriod.Day (firstDay + int64 k + 1L))
+                    None
+    }
+
+/// The days of 2026-W01 to W04, whose weeks sum to 10, 13, 13 and 17.
+let private dailyHistory (f: Fixture) : Fact list =
+    [
+        [ 1; 1; 1; 1; 2; 2; 2 ]
+        [ 1; 2; 2; 2; 2; 2; 2 ]
+        [ 1; 2; 2; 2; 2; 2; 2 ]
+        [ 2; 2; 2; 2; 3; 3; 3 ]
+    ]
+    |> List.concat
+    |> List.mapi (fun k v -> daily f k (decimal v))
+
+let private keepOver (f: Fixture) : JsonElement =
+    ForecastFacts.executeWith
+        (fun () -> f.Now)
+        forecasts
+        f.Store
+        f.Disclosure
+        (Some rollUps)
+        f.Scope
+        "analyst"
+        (request (Some true))
+    |> Async.RunSynchronously
+    |> parse
+
+let rollUpTests =
+    testList "a forecast summed from a finer grain" [
+
+        test "a kept forecast names the grain it was summed from and every fact summed" {
+            let f = fixture ()
+            let days = dailyHistory f
+            f.Now <- f.Now.AddHours 1.0
+
+            let root = keepOver f
+            Expect.isNone (errorOf root) "asserted"
+
+            let kept = forecastFactsIn f |> List.sortBy _.Period.From
+
+            Expect.equal
+                (kept |> List.map _.Value)
+                [ KernelFixtures.scalar 18m; KernelFixtures.scalar 21m ]
+                "the points"
+
+            for fact in kept do
+                match fact.Method with
+                | Computed(_, _, parameters) ->
+                    Expect.stringContains parameters "history=2026-W01..2026-W04" "its weeks"
+                    Expect.stringContains parameters ";source=day" "the grain its history was summed from"
+                | other -> failtestf "a Computed method, got %A" other
+
+                Expect.equal
+                    fact.Evidence.InputHashes
+                    (days |> List.map (_.FactId >> FactInput.ofFactId))
+                    "every day summed is an input"
+        }
+
+        test "the accuracy reads the actual summed the same way: a week lands only when all its days have" {
+            let f = fixture ()
+            dailyHistory f |> ignore
+            f.Now <- f.Now.AddHours 1.0
+            keepOver f |> ignore
+
+            // W05 ends with five of its days published.
+            f.Now <- mondayOfW05.AddDays 7.0
+            let w05 = [ for k in 28..32 -> daily f k 3m ]
+
+            Expect.equal
+                (accuracyOf f None |> _.Pairs |> List.map _.Actual)
+                [ ForecastActual.Awaiting; ForecastActual.Awaiting ]
+                "an incomplete week is awaited, never a partial sum"
+
+            let rest = [ daily f 33 2m; daily f 34 3m ]
+            let report = accuracyOf f None
+
+            Expect.equal
+                (report.Pairs |> List.map (fun p -> p.Period, p.Forecast, p.Actual))
+                [
+                    "2026-W05",
+                    Some 18m,
+                    ForecastActual.Landed(w05 @ rest |> List.map _.FactId |> String.concat "+", 20m, 2m, None)
+                    "2026-W06", Some 21m, ForecastActual.Awaiting
+                ]
+                "W05's seven days, summed, against its forecast"
+
+            Expect.equal report.Error (Some 2m) "MAE over the landed"
+        }
+    ]
+
 let tests =
-    testList "forecast facts and forecast accuracy" [ optInTests; assertionTests; accuracyTests ]
+    testList "forecast facts and forecast accuracy" [ optInTests; assertionTests; accuracyTests; rollUpTests ]
