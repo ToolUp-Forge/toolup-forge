@@ -100,18 +100,26 @@ let private extractFromCookie (name: string) (ctx: HttpContext) : string option 
     | true, value when not (String.IsNullOrEmpty value) -> Some value
     | _ -> None
 
-let private extractToken (location: TokenLocation) (ctx: HttpContext) : string option =
+/// The token and the carrier it rode, which the provider stamps on the
+/// request once the token validates (`AcceptedCredential`).
+let private extractToken (location: TokenLocation) (ctx: HttpContext) : (string * CredentialCarrier) option =
+    let fromHeader =
+        Option.map (fun token -> token, CredentialCarrier.Header "Authorization")
+
+    let fromCookie name =
+        Option.map (fun token -> token, CredentialCarrier.Cookie name)
+
     match location with
-    | BearerHeader -> extractFromBearerHeader ctx
-    | Cookie name -> extractFromCookie name ctx
+    | BearerHeader -> extractFromBearerHeader ctx |> fromHeader
+    | Cookie name -> extractFromCookie name ctx |> fromCookie name
     | CustomHeader name ->
         match ctx.Request.Headers.TryGetValue name with
-        | true, values when values.Count > 0 -> Some(string values[0])
+        | true, values when values.Count > 0 -> Some(string values[0], CredentialCarrier.Header name)
         | _ -> None
     | BearerOrCookie cookieName ->
         match extractFromBearerHeader ctx with
-        | Some _ as token -> token
-        | None -> extractFromCookie cookieName ctx
+        | Some _ as token -> fromHeader token
+        | None -> extractFromCookie cookieName ctx |> fromCookie cookieName
 
 // ─── Per-token identity cache ────────────────────────────────────────
 //
@@ -244,7 +252,7 @@ let private validate
         | None ->
             incr AuthMetrics.ValidateNoToken
             return Error(None, "no GitHub token in request")
-        | Some token ->
+        | Some(token, carrier) ->
             let cacheKey = hashToken token
 
             let cached =
@@ -258,6 +266,7 @@ let private validate
             match cached with
             | Some user ->
                 incr ValidateCacheHit
+                AcceptedCredential.stamp ctx.Items carrier token
                 return Ok user
             | None ->
                 match! issuedToThisApp token with
@@ -337,6 +346,7 @@ let private validate
                                 cache[cacheKey] <- (expiry, user)
 
                             incr AuthMetrics.ValidateSuccess
+                            AcceptedCredential.stamp ctx.Items carrier token
                             return Ok user
     }
 

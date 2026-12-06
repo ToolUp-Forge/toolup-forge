@@ -11,7 +11,7 @@ open ToolUp.Platform
 open ToolUp.Platform.Auth
 open ToolUp.Platform.Config
 
-// ─── Phase 528 — SessionRevocationMiddleware ─────────────────────────
+// ─── SessionRevocationMiddleware ─────────────────────────────────────
 //
 // Refuses a revoked session before dispatch, and records / touches a
 // live one on the way through. Registered ONLY when
@@ -29,6 +29,28 @@ open ToolUp.Platform.Config
 // was revoked", which would be a claim about a session they do not have).
 // It must be after `ScopeResolutionMiddleware` besides, since the
 // `Subject` and `StorageScope` it reads are that middleware's stamps.
+//
+// ─── Which credential, and on which routes ───────────────────────────
+//
+// The session is derived from the credential the auth provider ACCEPTED,
+// which the provider stamps on the request (`AcceptedCredential`, a jti or
+// a hash, never the credential). This middleware reads no header and no
+// cookie: a token the provider took from a cookie is the session's
+// credential exactly as a bearer header is, and when both are present the
+// one the provider validated is the one recorded and checked.
+//
+// An authenticated session is checked on every route class the principal
+// is resolved on (`/api` calls and their event streams, `/dev`, and page
+// routes: SSR pages, the SPA shell, media and the sign-in routes), because
+// a provider that accepted a credential there has spent it there. An
+// anonymous session is recorded on the `/api` surface only, which is where
+// its sealed binding is issued; a page route's anonymous visitor carries no
+// stable session to record. Static files are served before this pipeline
+// and carry no credential.
+//
+// Refusing a session whose credential rode a cookie also expires that
+// cookie, so a browser holding a revoked cookie is signed out rather than
+// refused until the token's own expiry, sign-in route included.
 //
 // ─── The cache, and the staleness bound it defines ───────────────────
 //
@@ -66,24 +88,6 @@ type private Verdict =
     | Active
     | Revoked
 
-/// Read the presented bearer credential. Only the `Bearer` scheme is
-/// recognised: it is the one shape whose value is a token the caller
-/// holds, and the derivation needs exactly that. `Basic` and friends are
-/// deliberately unmatched — hashing a username:password pair into a
-/// session id would derive a "session" that survives every sign-in, which
-/// is the opposite of what a revocation list is for.
-let private bearerCredential (ctx: HttpContext) : string option =
-    match ctx.Request.Headers.TryGetValue "Authorization" with
-    | true, values when values.Count > 0 ->
-        let raw = string values[0]
-
-        if raw.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase) then
-            let token = raw.Substring(7).Trim()
-            if token = "" then None else Some token
-        else
-            None
-    | _ -> None
-
 let private subjectOf (ctx: HttpContext) : Subject option =
     match AccessContext.subjectOf ctx.Items with
     | Some s -> Some s
@@ -112,11 +116,18 @@ let private providerLabel (ctx: HttpContext) : string =
 let private cacheKey (scopeId: string) (sessionId: string) =
     "session:verdict:" + scopeId + ":" + sessionId
 
+/// Expire the cookie a refused session's credential rode, at the path the
+/// SDK's session cookie is set on (`/`).
+let private expireCookie (ctx: HttpContext) (name: string) =
+    let opts = CookieOptions()
+    opts.Path <- "/"
+    opts.HttpOnly <- true
+    opts.Secure <- ctx.Request.IsHttps
+    ctx.Response.Cookies.Delete(name, opts)
+
 /// ASP.NET Core middleware refusing revoked sessions and recording live
-/// ones. Path-scoped to `/api/*` — the surface a credential is actually
-/// spent on. Static assets and the SPA shell carry no credential worth
-/// recording, and gating them would make a revoked user unable to load
-/// the page that tells them why.
+/// ones, on every route an authenticated principal is resolved on (see the
+/// module header).
 type SessionRevocationMiddleware(next: RequestDelegate, config: ServerConfig) =
 
     let optionsOpt = SessionRegistryMode.options config.Stores.SessionRegistry
@@ -138,22 +149,21 @@ type SessionRevocationMiddleware(next: RequestDelegate, config: ServerConfig) =
             do! next.Invoke ctx
         | Some options ->
             let isApi = RouteClass.isApiSurface (RouteClassifier.ofRequest ctx)
+            let accepted = AcceptedCredential.ofItems ctx.Items
 
             let derived =
-                if not isApi then
-                    None
-                else
-                    match subjectOf ctx, scopeOf ctx with
-                    | Some subject, Some scope ->
-                        SessionRegistry.SessionIdentity.ofSubject subject (bearerCredential ctx)
-                        |> Option.map (fun sid -> subject, scope, sid)
-                    | _ -> None
+                match subjectOf ctx, scopeOf ctx with
+                | Some(AnonymousSession _), _ when not isApi -> None
+                | Some subject, Some scope ->
+                    SessionRegistry.SessionIdentity.ofAccepted subject accepted
+                    |> Option.map (fun sid -> subject, scope, sid)
+                | _ -> None
 
             match derived, serviceOf<ISessionRegistry> ctx with
             | None, _
             | _, None ->
                 // No derivable session (an unauthenticated request, a
-                // header-auth deployment presenting no bearer token, a
+                // provider that stamped no accepted credential, a
                 // share-token claim with its own revocation path), or
                 // no registry resolved. Nothing to check and nothing
                 // to record.
@@ -237,6 +247,12 @@ type SessionRevocationMiddleware(next: RequestDelegate, config: ServerConfig) =
                 match verdict with
                 | Active -> do! next.Invoke ctx
                 | Revoked ->
+                    match accepted with
+                    | Some {
+                               Carrier = CredentialCarrier.Cookie name
+                           } -> expireCookie ctx name
+                    | _ -> ()
+
                     ctx.Response.StatusCode <- 401
                     ctx.Response.ContentType <- "application/json"
 
