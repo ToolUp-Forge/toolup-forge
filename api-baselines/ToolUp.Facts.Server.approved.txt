@@ -1029,6 +1029,7 @@ ToolUp.Facts.FactDisclosureGateModule.createConfiguredWithBudgets(Microsoft.FSha
 ToolUp.Facts.FactDisclosureGateModule.createWithPolicyResolver(Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface, Microsoft.FSharp.Core.FSharpOption`1[System.Boolean]]], ToolUp.Facts.IFactStore, ToolUp.Platform.IEventStore) : ToolUp.Platform.VectorKnowledgeTypes+IFactDisclosureGate
 ToolUp.Facts.FactDisclosureGateModule.createWithTaint(ToolUp.Facts.DisclosureTaintConfig, ToolUp.Facts.IFactStore, ToolUp.Platform.IEventStore) : ToolUp.Platform.VectorKnowledgeTypes+IFactDisclosureGate
 ToolUp.Facts.FactDisclosureGateModule.held(ToolUp.Platform.VectorKnowledgeTypes+IFactDisclosureGate) : ToolUp.Facts.IHeldFactDisclosureGate
+ToolUp.Facts.FactDisclosureGateModule.verdictFor(Microsoft.FSharp.Collections.FSharpMap`2[System.String, ToolUp.Platform.VectorKnowledgeTypes+FactDisclosureVerdict], System.String) : ToolUp.Platform.VectorKnowledgeTypes+FactDisclosureVerdict
 ToolUp.Facts.FactIdChange (class)
 ToolUp.Facts.FactIdChange..ctor(System.String, System.String)
 ToolUp.Facts.FactIdChange.From : System.String { get }
@@ -2481,6 +2482,14 @@ ToolUp.Facts.InvalidationOutcome+Tags.DeferredToQuery : System.Int32 (literal)
 ToolUp.Facts.InvalidationOutcome+Tags.Enqueued : System.Int32 (literal)
 ToolUp.Facts.InvalidationOutcome+Tags.ScheduleFailed : System.Int32 (literal)
 ToolUp.Facts.InvalidationOutcome+Tags.SurfacedOnly : System.Int32 (literal)
+ToolUp.Facts.JudgedPopulation (class)
+ToolUp.Facts.JudgedPopulation..ctor(ToolUp.Facts.PopulationResult, Microsoft.FSharp.Core.FSharpFunc`2[System.String, ToolUp.Platform.VectorKnowledgeTypes+FactDisclosureVerdict], ToolUp.Facts.PopulationJudgement)
+ToolUp.Facts.JudgedPopulation.Judgement : ToolUp.Facts.PopulationJudgement { get }
+ToolUp.Facts.JudgedPopulation.Result : ToolUp.Facts.PopulationResult { get }
+ToolUp.Facts.JudgedPopulation.VerdictFor : Microsoft.FSharp.Core.FSharpFunc`2[System.String, ToolUp.Platform.VectorKnowledgeTypes+FactDisclosureVerdict] { get }
+ToolUp.Facts.JudgedPopulationModule (class)
+ToolUp.Facts.JudgedPopulationModule.disclose(ToolUp.Facts.JudgedPopulation) : ToolUp.Facts.DisclosedPopulation
+ToolUp.Facts.JudgedPopulationModule.read(ToolUp.Facts.IFactStore, Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Collections.FSharpList`1[Fuaran.Facts.Fact], Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpMap`2[System.String, ToolUp.Platform.VectorKnowledgeTypes+FactDisclosureVerdict]]], ToolUp.Platform.ResolvedScope, ToolUp.Facts.PopulationQuery) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.JudgedPopulation, ToolUp.Facts.FactStoreError]]
 ToolUp.Facts.MethodBinding (class)
 ToolUp.Facts.MethodBinding.Asserts : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
 ToolUp.Facts.MethodBinding.Card : Fuaran.MethodCards.Card { get }
