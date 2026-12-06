@@ -828,9 +828,11 @@ let regionLines (beginMarker: string) (endMarker: string) (text: string) : strin
 // `builds` does not reach and `notBuilt` does not name.
 //
 // A row's `Reads` says which KIND of input it depends on (`Input.Tree`);
-// these lists say which non-code files of the tree. They describe the gate
-// `verify.ps1` runs (its own steps and the rows `VerifyAll` runs in the
-// full lane), never a CI-only row, which no landing re-runs.
+// these lists say which non-code files of the tree. `reads` describes the
+// gate `verify.ps1` runs (its own steps and the rows `VerifyAll` runs in
+// the full lane). The rows only CI runs are the record's `ciOnly` legs
+// (`ciOnlyLegs`), each with the files it reads (`ciOnlyReads`): a landing
+// on the local gate did not run them, and the record lets it say which.
 
 /// The record's file name, at the repository root.
 let GateReadsFile = "gate-reads.json"
@@ -945,6 +947,124 @@ let rowReads: (string * string list) list = [
     // The surface every citation resolves against.
     "SourceCitations", [ "api-baselines/**" ]
 ]
+
+/// The record's `ciOnly` legs: the rows CI runs and `VerifyAll` never does,
+/// each a row whose sites name a CI job and not `Local`. A release-only row
+/// and a row with no site are not legs, since no CI job runs them. A CI job
+/// that arms, on a row `VerifyAll` runs, what the local lane leaves pending
+/// (`postgres-live` on the Postgres lists, `cloud-parity` on the emulator
+/// legs) is not a leg either: its row is local, and the manifest holds no
+/// mark that tells the arming job from one that merely repeats the row.
+let ciOnlyLegs (rows: GateLeg<Lane> list) : GateLeg<Lane> list =
+    rows
+    |> List.filter (fun r ->
+        not (Set.contains Site.Local r.Where)
+        && r.Where
+           |> Set.exists (function
+               | Site.Ci _ -> true
+               | Site.Local
+               | Site.Release -> false))
+
+/// How a leg runs locally, as the record's `command` gives it.
+let ciOnlyCommand (row: GateLeg<Lane>) =
+    "dotnet run --project Build.fsproj -- Gate --run " + row.Name
+
+/// The files each CI-only leg reads beyond what every gate compiles: its own
+/// project, harness, corpus, floor, script and the documents or scaffolds it
+/// opens, in the record's grammar (`specCovers`). Keyed by row name; a key
+/// names a leg of `ciOnlyLegs`. `GateReadsCensusTests` holds each pack's and
+/// script's list to the files its project includes and to the script itself;
+/// a `Body` row's code sits in the driver among every other target's, so its
+/// list is reviewed by hand rather than seen by the census.
+let ciOnlyReads: (string * string list) list = [
+    "WireTests",
+    [
+        "src/AIProviders/*/*.Wire.fs"
+        "src/ToolUp.AI.Wire.Tests/**"
+        "src/ToolUp.AI.Wire/**"
+        "src/ToolUp.Platform.Tests/Support/TestRegistrationGuard.fs"
+    ]
+    "WireFable",
+    [
+        "src/AIProviders/*/*.Wire.fs"
+        "src/ToolUp.AI.Wire.Fable.Tests/**"
+        "src/ToolUp.AI.Wire.Tests/*WireFixtures.fs"
+        "src/ToolUp.AI.Wire/**"
+    ]
+    "WireConformance",
+    [
+        "src/AIProviders/*/*.Wire.fs"
+        "src/ToolUp.AI.Wire.Conformance/**"
+        "src/ToolUp.AI.Wire.Tests/*WireFixtures.fs"
+        "src/ToolUp.AI.Wire/**"
+    ]
+    "WireConformanceFable",
+    [
+        "src/AIProviders/*/*.Wire.fs"
+        "src/ToolUp.AI.Wire.Conformance/**"
+        "src/ToolUp.AI.Wire.Tests/*WireFixtures.fs"
+        "src/ToolUp.AI.Wire/**"
+    ]
+    // The fenced blocks of the documentation roots and the packed READMEs
+    // and guides, the snippet project with its floor and drift files, and
+    // the surface a fragment's names are held to.
+    "DocSnippets",
+    [
+        "api-baselines/**"
+        "docs-snippets/**"
+        "docs/**"
+        "src/**/README.md"
+        "src/**/TECHNICAL_GUIDE.md"
+        "src/ToolUp.Platform/technical-guide/**"
+    ]
+    // Every scaffold, the styling drift check and its canonical sources, the
+    // SDK client contract the template clients are held to and the shell's
+    // mount id.
+    "Templates",
+    [
+        "TemplateGatePackages.fs"
+        "client-styling/**"
+        "samples/MinimalClient/package.json"
+        "samples/MinimalClient/vite.config.mts"
+        "src/ToolUp.Platform.Client/Client/SDK.Client.fs"
+        "templates/**"
+    ]
+    "PackagedModuleTemplate", [ "TemplateGatePackages.fs"; "templates/platformsdk-module-packaged/**" ]
+    "DataPlatformTemplate", [ "TemplateGatePackages.fs"; "templates/platformsdk-dataplatform/**" ]
+    "BrowserSmoke",
+    [
+        "samples/HelloWorld/**"
+        "src/ToolUp.Offline.Client/**"
+        "tests/BrowserSmoke/**"
+    ]
+    // The script's defaults: the budget file, the server and client samples
+    // it measures and the load harness.
+    "PerfBudget",
+    [
+        "dev-scripts/perf-budget-gate.ps1"
+        "perf-budgets.json"
+        "samples/MinimalApp/**"
+        "samples/MinimalClient/**"
+        "src/ToolUp.RAG.Benchmarks/**"
+    ]
+    "Proofs", [ "proofs.json"; "proofs/**" ]
+]
+
+/// What a leg with no `ciOnlyReads` declaration reads: everything. Honest,
+/// and it names the leg on every landing until its list is declared.
+let ciOnlyFallbackReads = [ "**" ]
+
+/// The record's `ciOnly`: each leg of `rows` with its command and its reads,
+/// in row order, the reads sorted ordinally.
+let ciOnly (rows: GateLeg<Lane> list) : (string * string * string list) list =
+    ciOnlyLegs rows
+    |> List.map (fun r ->
+        let reads =
+            match ciOnlyReads |> List.tryFind (fst >> (=) r.Name) with
+            | Some(_, reads) -> reads
+            | None -> ciOnlyFallbackReads
+
+        r.Name, ciOnlyCommand r, reads |> List.distinct |> List.sortWith (fun a b -> String.CompareOrdinal(a, b)))
 
 /// Paths the census flags (a source names them) that the gate does not
 /// read, each with why. Read by the census only: a `notRead` entry never
@@ -1255,7 +1375,7 @@ let private jsonString (s: string) =
 
 /// Why the record exists, as its `_` member says it.
 let private gateReadsNote =
-    "GENERATED by `dotnet run --project Build.fsproj -- Gate --render` from GateManifest.fs (stepReads, rowReads, notRead, proseCovers, the prose lane's rows and lists, builds, notBuilt); do not edit by hand. reads: the non-code files the gate verify.ps1 runs reads beyond the .NET default (sources, tests, proofs, build and project files, the formatter configuration, the gate script); a commit touching nothing in the union is gate-inert. Checked by GateReadsCensusTests. CI-only rows are not the gate a landing re-runs, so their reads are not here. No row sweeps the whole tracked set: the publication-boundary sweep reads docs/**, samples/** and the root README, CONTRIBUTING and SECURITY, so it records those rather than **. builds: what the gate builds (the solution, the driver, and each sample the Samples leg builds); notBuilt: each tracked project it deliberately does not build, with why. Checked by GateReadsCensusTests against every tracked project. lanes: each lane narrower than the full one that can stand for a change, with the env that selects it, the reads entries it covers and the units it runs (<row>/<list> for a list of a Platform-family pack, a bare row name for a row run whole); a change is the lane's when no path is a .NET default input or under a reads entry the lane does not cover. Informational until the landing tooling admits a selected lane under a declared policy; the full lane is the gate. landingAnnouncements: false, because this repository's origin is public and takes no landing-announcement refs."
+    "GENERATED by `dotnet run --project Build.fsproj -- Gate --render` from GateManifest.fs (stepReads, rowReads, notRead, ciOnlyReads, proseCovers, the prose lane's rows and lists, builds, notBuilt); do not edit by hand. reads: the non-code files the gate verify.ps1 runs reads beyond the .NET default (sources, tests, proofs, build and project files, the formatter configuration, the gate script); a commit touching nothing in the union is gate-inert. Checked by GateReadsCensusTests. ciOnly: the checks only CI runs, which a landing on the local gate (verify.ps1) does not run: one leg per manifest row whose sites name a CI job and not the local gate (a release-only row and a row with no site are not legs, since no CI job runs them), each with the command that runs it locally and the files it reads beyond what every gate compiles (ciOnlyReads; a leg with no declaration reads **, so every landing names it until one is declared). A CI job that arms what the local gate leaves pending on a row the local gate runs (postgres-live, cloud-parity) is not a leg: its row is local. Each notRead entry whose reason says a CI job reads it is covered by some leg's reads. No row sweeps the whole tracked set: the publication-boundary sweep reads docs/**, samples/** and the root README, CONTRIBUTING and SECURITY, so it records those rather than **. builds: what the gate builds (the solution, the driver, and each sample the Samples leg builds); notBuilt: each tracked project it deliberately does not build, with why. Checked by GateReadsCensusTests against every tracked project. lanes: each lane narrower than the full one that can stand for a change, with the env that selects it, the reads entries it covers and the units it runs (<row>/<list> for a list of a Platform-family pack, a bare row name for a row run whole); a change is the lane's when no path is a .NET default input or under a reads entry the lane does not cover. Informational until the landing tooling admits a selected lane under a declared policy; the full lane is the gate. landingAnnouncements: false, because this repository's origin is public and takes no landing-announcement refs."
 
 /// Does this repository take landing announcements? A landing tool that
 /// announces an in-flight landing does so by publishing a ref on the
@@ -1264,8 +1384,9 @@ let private gateReadsNote =
 /// carries the answer because every checkout and integration branch reads it.
 let landingAnnouncements = false
 
-/// The record's text, exactly as `Gate --render` writes it.
-let renderGateReads () : string =
+/// The record's text over `rows`, as `Gate --render` writes it for the
+/// manifest's own rows.
+let renderGateReadsOf (rows: GateLeg<Lane> list) : string =
     let paths (ps: string list) =
         ps |> List.map (fun p -> "    " + jsonString p) |> String.concat ",\n"
 
@@ -1285,6 +1406,20 @@ let renderGateReads () : string =
         "  \"notRead\": ["
         reasoned notRead
         "  ],"
+        "  \"ciOnly\": ["
+        ciOnly rows
+        |> List.map (fun (leg, command, reads) ->
+            String.concat "\n" [
+                "    {"
+                sprintf "      \"leg\": %s," (jsonString leg)
+                sprintf "      \"command\": %s," (jsonString command)
+                "      \"reads\": ["
+                reads |> List.map (fun p -> "        " + jsonString p) |> String.concat ",\n"
+                "      ]"
+                "    }"
+            ])
+        |> String.concat ",\n"
+        "  ],"
         "  \"lanes\": ["
         "    {"
         sprintf "      \"lane\": %s," (jsonString (TestLane.name Lane.Prose))
@@ -1295,7 +1430,7 @@ let renderGateReads () : string =
         |> String.concat ",\n"
         "      ],"
         "      \"units\": ["
-        proseUnits (rows unbound)
+        proseUnits rows
         |> List.map (fun u -> "        " + jsonString u)
         |> String.concat ",\n"
         "      ]"
@@ -1311,10 +1446,14 @@ let renderGateReads () : string =
         ""
     ]
 
+/// The record's text, exactly as `Gate --render` writes it.
+let renderGateReads () : string = renderGateReadsOf (rows unbound)
+
 /// Why the declarations or the committed record disagree with the rows: a
-/// key naming no row, a key naming a row the gate does not run, a row
-/// declaring file reads without reading the tree, and a record that is not
-/// the render. Empty when they agree.
+/// key naming no row, a `rowReads` key naming a row the gate does not run,
+/// a row declaring file reads without reading the tree, a `ciOnlyReads` key
+/// naming no CI-only leg (or twice, or with no reads), and a record that is
+/// not the render. Empty when they agree.
 let gateReadsFindings (rows: GateLeg<Lane> list) (recordText: string option) : string list = [
     let local = localRows rows |> List.map (fun r -> r.Name, r) |> Map.ofList
 
@@ -1323,18 +1462,42 @@ let gateReadsFindings (rows: GateLeg<Lane> list) (recordText: string option) : s
         | false, _ -> sprintf "rowReads names `%s`, which is no row of the manifest" name
         | true, None ->
             sprintf
-                "rowReads names `%s`, which VerifyAll does not run in the full lane; the record describes the gate a landing re-runs"
+                "rowReads names `%s`, which VerifyAll does not run in the full lane; the record describes the gate a landing re-runs (a CI-only leg's reads go in ciOnlyReads)"
                 name
         | true, Some row when not (List.contains Input.Tree row.Reads) ->
             sprintf "row `%s` declares file reads in rowReads but its `Reads` does not name the tree" name
         | _ -> ()
+
+    let legs = ciOnlyLegs rows |> List.map _.Name
+
+    for name, reads in ciOnlyReads do
+        if not (List.contains name legs) then
+            if rows |> List.exists (fun r -> r.Name = name) then
+                sprintf
+                    "ciOnlyReads names `%s`, which is not a CI-only leg (a row whose sites name a CI job and not the local gate)"
+                    name
+            else
+                sprintf "ciOnlyReads names `%s`, which is no row of the manifest" name
+
+        if List.isEmpty reads || reads |> List.exists String.IsNullOrWhiteSpace then
+            sprintf "ciOnlyReads gives `%s` an empty or blank read; a leg's reads are non-empty paths" name
+
+    for name in
+        ciOnlyReads
+        |> List.map fst
+        |> List.countBy id
+        |> List.filter (snd >> (<) 1)
+        |> List.map fst do
+        sprintf "ciOnlyReads declares `%s` more than once" name
 
     yield! proseFindings rows
 
     match recordText with
     | None -> sprintf "%s is absent; `Gate --render` writes it" GateReadsFile
     | Some text when text.Replace("\r\n", "\n") <> renderGateReads () ->
-        sprintf "%s is not the render of GateManifest.fs (stepReads, rowReads, notRead, builds, notBuilt)" GateReadsFile
+        sprintf
+            "%s is not the render of GateManifest.fs (stepReads, rowReads, notRead, ciOnlyReads, builds, notBuilt)"
+            GateReadsFile
     | Some _ -> ()
 ]
 

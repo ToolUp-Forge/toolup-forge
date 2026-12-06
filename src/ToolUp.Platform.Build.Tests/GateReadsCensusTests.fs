@@ -352,6 +352,93 @@ let private proseNonReaders: Map<string, string> =
         "a helper: the cross-runtime driver directory it opens is run by CrossRuntimeFederationConformanceTests, a list the lane keeps"
     ]
 
+// ─── The CI-only legs, as the landing tooling reads them ──────────────
+//
+// The record's `ciOnly` is read from the COMMITTED file, as a reader of the
+// record reads it: a list of `{ leg, command, reads }`, the leg one word and
+// unique, the command non-blank, the reads a non-empty list of non-blank
+// paths (anything else makes the whole record unreadable). And a `notRead`
+// entry whose reason says a CI job reads the path (`\bCI\b`, case-sensitive)
+// must be covered by some leg's reads, or a landing cannot say which check
+// it did not run.
+
+/// The committed record's `notRead` (path, reason) and `ciOnly`
+/// (leg, command, reads); `ciOnly` is `[]` when the record has none.
+let recordCiOnly (text: string) =
+    use doc = Text.Json.JsonDocument.Parse text
+    let root = doc.RootElement
+
+    let str (e: Text.Json.JsonElement) (name: string) =
+        match e.TryGetProperty name with
+        | true, v when v.ValueKind = Text.Json.JsonValueKind.String -> v.GetString()
+        | _ -> ""
+
+    let notRead = [
+        for e in root.GetProperty("notRead").EnumerateArray() -> str e "path", str e "reason"
+    ]
+
+    let legs = [
+        match root.TryGetProperty "ciOnly" with
+        | true, a ->
+            for e in a.EnumerateArray() do
+                let reads =
+                    match e.TryGetProperty "reads" with
+                    | true, r when r.ValueKind = Text.Json.JsonValueKind.Array -> [
+                        for x in r.EnumerateArray() ->
+                            if x.ValueKind = Text.Json.JsonValueKind.String then
+                                x.GetString()
+                            else
+                                ""
+                      ]
+                    | _ -> []
+
+                yield str e "leg", str e "command", reads
+        | false, _ -> ()
+    ]
+
+    notRead, legs
+
+/// The `notRead` entries whose reason says a CI job reads the path and that
+/// no leg's reads cover.
+let ciReadsUndeclared (notRead: (string * string) list) (legs: (string * string * string list) list) =
+    notRead
+    |> List.filter (fun (p, why) ->
+        Regex.IsMatch(why, @"\bCI\b")
+        && not (
+            legs
+            |> List.exists (fun (_, _, reads) -> reads |> List.exists (fun s -> GateManifest.specCovers s p))
+        ))
+    |> List.map fst
+
+/// The non-reference items a project file includes (its `Compile`, `None`,
+/// `Content` …), resolved to repo-relative paths: what the pack compiles
+/// beyond its own directory.
+let private projectInputs (rel: string, text: string) : string list = [
+    for m in Regex.Matches(text, "<(\\w+)\\s+(?:Include|Update)=\"([^\"]+)\"") do
+        if
+            m.Groups[1].Value <> "ProjectReference"
+            && m.Groups[1].Value <> "PackageReference"
+        then
+            for part in m.Groups[2].Value.Split(';') do
+                if not (part.Contains "*") then
+                    yield! Option.toList (resolveFrom rel part)
+]
+
+/// What the census can see of a leg: its project file and every file that
+/// project includes, or its script. `None` for a `Body` leg, whose code sits
+/// in the driver among every other target's.
+let ciLegFootprint (read: string -> string option) (row: ToolUp.Platform.GateLeg<TestLane.Lane>) =
+    match row.Kind with
+    | ToolUp.Platform.LegKind.ExpectoPack project ->
+        Some(
+            project
+            :: (read project
+                |> Option.map (fun text -> projectInputs (project, text))
+                |> Option.defaultValue [])
+        )
+    | ToolUp.Platform.LegKind.Script path -> Some [ path ]
+    | ToolUp.Platform.LegKind.Body _ -> None
+
 let private render (rows: (string * string list) list) =
     rows
     |> List.map (fun (p, by) -> sprintf "  %s  (named by %s)" p (String.concat ", " (List.truncate 4 by)))
@@ -553,6 +640,117 @@ let tests =
                     (sprintf
                         "lists that may open prose the lane does not keep: add each to TestLane.Lists.proseNames and proseListReads, or settle its source in proseNonReaders: %A"
                         outside)
+            }
+        ]
+
+        testList "the CI-only legs" [
+            let rows = GateManifest.rows GateManifest.unbound
+
+            let committed () =
+                recordCiOnly (File.ReadAllText(Path.Combine(repoRoot, GateManifest.GateReadsFile)))
+
+            test "the committed record's ciOnly is well formed: one-word unique legs, a command, non-blank reads" {
+                let _, legs = committed ()
+                Expect.isNonEmpty legs "the record declares the checks only CI runs"
+
+                for leg, command, reads in legs do
+                    Expect.isTrue (Regex.IsMatch(leg, @"^[A-Za-z0-9._-]+$")) (sprintf "leg `%s` is one word" leg)
+                    Expect.isFalse (String.IsNullOrWhiteSpace command) (sprintf "leg `%s` has a command" leg)
+                    Expect.isNonEmpty reads (sprintf "leg `%s` has reads" leg)
+
+                    Expect.isFalse
+                        (reads |> List.exists String.IsNullOrWhiteSpace)
+                        (sprintf "leg `%s` has no blank read" leg)
+
+                let names = legs |> List.map (fun (l, _, _) -> l)
+                Expect.equal (List.distinct names) names "no leg is declared twice"
+            }
+
+            test "every notRead entry whose reason says a CI job reads it is covered by a leg's reads" {
+                let notRead, legs = committed ()
+
+                Expect.isNonEmpty
+                    (notRead |> List.filter (fun (_, why) -> Regex.IsMatch(why, @"\bCI\b")))
+                    "the record has CI-read entries, so this case is not vacuous"
+
+                let undeclared = ciReadsUndeclared notRead legs
+
+                Expect.isEmpty
+                    undeclared
+                    (sprintf
+                        "paths a CI job reads that no leg declares, so a landing could not say which check it did not run: %A"
+                        undeclared)
+            }
+
+            test "the rule goes red: a CI-read path no leg covers is named" {
+                let notRead = [
+                    "a/x.txt", "read by the X row, which a CI job runs"
+                    "b/y.txt", "read by nothing"
+                ]
+
+                Expect.equal (ciReadsUndeclared notRead []) [ "a/x.txt" ] "uncovered, and the non-CI entry is ignored"
+                Expect.isEmpty (ciReadsUndeclared notRead [ "X", "run X", [ "a/**" ] ]) "covered by a leg's glob"
+
+                Expect.equal
+                    (ciReadsUndeclared [ "c/z.txt", "the ci job reads it" ] [])
+                    []
+                    "the rule is case-sensitive, as the reader's is"
+            }
+
+            test "every declared read covers a tracked file" {
+                let dead = [
+                    for name, reads in GateManifest.ciOnlyReads do
+                        for spec in reads do
+                            if not (tracked.Value |> List.exists (GateManifest.specCovers spec)) then
+                                yield sprintf "%s: %s" name spec
+                ]
+
+                Expect.isEmpty dead (sprintf "ciOnlyReads entries that cover no tracked file: %A" dead)
+            }
+
+            test "each pack and script leg's reads cover its project, what the project includes, or its script" {
+                let seen =
+                    GateManifest.ciOnlyLegs rows
+                    |> List.choose (fun r ->
+                        ciLegFootprint tryRead r
+                        |> Option.map (fun footprint ->
+                            let reads =
+                                GateManifest.ciOnly rows
+                                |> List.pick (fun (leg, _, reads) -> if leg = r.Name then Some reads else None)
+
+                            r.Name,
+                            footprint
+                            |> List.filter (fun p ->
+                                not (reads |> List.exists (fun s -> GateManifest.specCovers s p)))))
+
+                Expect.isGreaterThanOrEqual seen.Length 3 "the census sees the pack and script legs"
+
+                Expect.isEmpty
+                    (seen |> List.filter (snd >> List.isEmpty >> not))
+                    "files a leg opens that its reads omit"
+            }
+
+            test "the footprint goes red: a project including a file outside the declared reads names it" {
+                let files =
+                    Map.ofList [
+                        "src/W/W.fsproj",
+                        "<Project><ItemGroup><Compile Include=\"..\\P\\X.Wire.fs\" /><Compile Include=\"A.fs\" /><ProjectReference Include=\"..\\Q\\Q.fsproj\" /><PackageReference Include=\"Expecto\" /></ItemGroup></Project>"
+                    ]
+
+                let row: ToolUp.Platform.GateLeg<TestLane.Lane> = {
+                    Name = "W"
+                    Kind = ToolUp.Platform.LegKind.ExpectoPack "src/W/W.fsproj"
+                    Lanes = set [ TestLane.Lane.Full ]
+                    Where = set [ ToolUp.Platform.Site.Ci "w" ]
+                    Reads = []
+                    Budget = None
+                    Floor = None
+                }
+
+                Expect.equal
+                    (ciLegFootprint (fun p -> Map.tryFind p files) row)
+                    (Some [ "src/W/W.fsproj"; "src/P/X.Wire.fs"; "src/W/A.fs" ])
+                    "the project and its compiled files; references are not inputs"
             }
         ]
 
