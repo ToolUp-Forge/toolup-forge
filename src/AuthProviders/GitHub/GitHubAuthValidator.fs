@@ -22,10 +22,11 @@ open ToolUp.Platform.Compose
 // `TOOLUP_GITHUB_AUTH` is unset/false, `tryFromEnv` returns `None` and no
 // validator is registered (GP 13 — deployments without GitHub pay nothing).
 // When enabled, wire it in via `ServerApp.withConfigValidator`.
+// `tryFromEnvWithSecretStore` adds the app-binding preflight: the client id
+// from `TOOLUP_GITHUB_CLIENT_ID` and its client secret in the secret store.
 
-// Phase 772 — built through the platform client factory (egress policy
-// handler in front of the same primary handler); byte-identical under
-// the default permit-all policy.
+// Built through the platform client factory, so the probe passes the
+// egress policy for the auth-provider surface like every other call.
 let private httpClient =
     lazy (ToolUp.Platform.Compose.PlatformHttpClient.create ToolUp.Platform.EgressSurface.AuthProvider)
 
@@ -103,3 +104,17 @@ let tryFromEnv () : IConfigValidator option =
             | v -> v
 
         Some(create apiBaseUrl)
+
+/// The environment-driven preflights for a deployment whose secret store
+/// is known: the reachability probe of `tryFromEnv`, plus
+/// `GitHubAuthProvider.clientSecretValidator` over `GitHubAuthConfig.fromEnv`,
+/// which refuses startup when `TOOLUP_GITHUB_CLIENT_ID` is unset or the
+/// client secret is absent from `secretStore`. Empty when GitHub auth is not
+/// enabled.
+let tryFromEnvWithSecretStore (secretStore: ToolUp.Platform.Secrets.ISecretStore) : IConfigValidator list =
+    match tryFromEnv () with
+    | None -> []
+    | Some reachability -> [
+        reachability
+        GitHubAuthProvider.clientSecretValidator secretStore (GitHubAuthConfig.GitHubAuthConfig.fromEnv ())
+      ]

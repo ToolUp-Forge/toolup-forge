@@ -250,6 +250,7 @@ let private registeredTests =
                 AIProviderEnvValidatorTests.modelTests
                 AIProviderProbeValidatorTests.tests
                 OidcAuthValidatorTimeoutTests.tests
+                GitHubAuthProviderTests.envTests
             ])
         AIProviderHealthTests.claudeTests
         AIProviderHealthTests.openAiTests
