@@ -1,4 +1,4 @@
-# Per-push / per-PR validation. Phase 11.C.3 — wires the three
+# Per-push / per-PR validation. It began by wiring the three
 # contributor-claimed gates from CONTRIBUTING.md as CI:
 #   1. Apache-2.0 SPDX header on every Fable-packed source file
 #      (`dotnet run -- AddHeaders --check`; file set auto-derived from
@@ -10,18 +10,18 @@
 #      commit author per the DCO spec (no anonymous / pseudonymous).
 #
 # Later phases added the portability gates (`fable-wire-smoke`,
-# `ai-wire-conformance`, both scoped to ToolUp.AI.Wire). Phase 614 came
-# for the repo's TWO REAL TEST GATES — `verify-all` (the twelve .NET
+# `ai-wire-conformance`, both scoped to ToolUp.AI.Wire). Then came the
+# repo's TWO REAL TEST GATES — `verify-all` (the .NET
 # Expecto packs) and `fable-tier` (the client-tier node:test harness) —
 # which until then were local-only: nothing stopped a regression in
 # either from reaching `main`, and the batch that built five new
 # client-tier gates produced a red suite twice in one day, caught each
 # time only by a human remembering to run it by hand.
 #
-# 614 landed `fable-tier` as a gate and found the .NET suite was not
-# green on a Linux runner, so it shipped `verify-all` dispatch-only with
-# the evidence written down rather than excluding packs or swallowing
-# exits to claim a tick. Phase 617 fixed the four blockers — two of them
+# `fable-tier` gated first. The .NET suite was not green on a Linux
+# runner, so `verify-all` shipped dispatch-only with the evidence
+# written down rather than excluding packs or swallowing exits to
+# claim a tick. A follow-up fixed the four blockers — two of them
 # defects in shipped SDK code, not test-environment noise — and
 # `verify-all` now gates too. Both test gates run on every push and PR;
 # the four-blocker history is kept at the `verify-all` job header
@@ -33,14 +33,17 @@
 #   conditional on `pull_request`; direct-to-main signed-off discipline
 #   relies on the operator's local commit-template / `format.signoff`.
 # - `pull_request` against `main` — same, plus `dco`.
-# - `workflow_dispatch` — the same set, on demand.
+# - `workflow_dispatch` — the same set, on demand, on the branch it is
+#   dispatched on. A run dispatched on the branch that is about to land
+#   is the citable gate for that landing (see "The citable gate" in
+#   docs/platform/testing-conventions.md).
 # - `schedule`, weekly on `main` — the same set, and `verify-all` first
 #   records the coverage map the `affected` lane derives its lists from;
 #   the `coverage-map` job commits it when it moved. A map older than its
 #   bound makes the lane run everything, so a missed week costs time,
 #   never a skipped list.
 #
-# Phase 614 chose `push` + `pull_request` for `fable-tier` DELIBERATELY,
+# `fable-tier` runs on `push` + `pull_request` DELIBERATELY,
 # and the reasoning is recorded here because the obvious alternative
 # looks cheaper and is wrong for this repo:
 #
@@ -63,9 +66,12 @@
 # the `ToolUp.Cli.Tests` hang above was caught rather than missed.
 #
 # The concurrency group cancels superseded runs (PR force-push, branch
-# updates) so CI minutes don't pile up on rapid iteration. Pattern
-# borrowed from the workspace `batch IaC during debug sessions` lesson:
-# `cancel-in-progress: true` is the cheap auto-cancel of stale CI.
+# updates) so CI minutes don't pile up on rapid iteration:
+# `cancel-in-progress: true` is the cheap auto-cancel of stale CI. The
+# group keys on the ref, so runs on two different branches never cancel
+# each other: two landings gated at once, each on its own branch, run
+# side by side. Only a newer run on the SAME ref cancels an older one,
+# and a cancelled run is a red, never a green.
 #
 # ─── Authentication ──────────────────────────────────────────────────
 #
@@ -73,7 +79,8 @@
 # `pull-requests: read` is reserved for future enhancements (e.g. posting
 # check-run summaries). The one exception is the scheduled `coverage-map`
 # job, which takes `contents: write` for itself to commit the map, runs
-# no code from the tree, and never runs on a push or a pull request.
+# no code from the tree, and never runs on a push, a pull request or a
+# dispatched run.
 
 name: checks
 
@@ -82,18 +89,30 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
-  # Kept from Phase 614 (when it was `verify-all`'s only trigger) because
-  # re-running the long jobs on demand is useful in its own right — e.g.
-  # confirming a flake against an unchanged tree. Nothing in this
-  # workflow deploys or publishes, so making it dispatchable is inert.
+  # Runs every job but `dco` (pull requests only) and the schedule-only
+  # `coverage-map`, on the ref it is dispatched on. That makes it the
+  # citable gate for a branch about to land, and useful in its own right
+  # for confirming a flake against an unchanged tree.
+  #
+  # A dispatched run deploys nothing and publishes nothing, and that is
+  # load-bearing: any branch can be dispatched. The workflow's token is
+  # `contents: read`; the one write-scoped job, `coverage-map`, is gated
+  # on `schedule`; and nothing here pushes a package, a tag or a release
+  # (that is `publish-nuget.yml`, a separate workflow that dispatching
+  # this one never starts). The artifacts a job uploads are the run's
+  # own evidence, attached to the run and never published. A change
+  # that would make a dispatched run deploy or publish breaks the gate.
   workflow_dispatch:
   # The weekly coverage-map recording (Mondays, 03:17 UTC).
   schedule:
     - cron: "17 3 * * 1"
 
 concurrency:
-  # A push to `main` must not cancel the scheduled run, which is on the
-  # same ref and records the map; it gets a group of its own.
+  # Keyed on the ref, so runs on different branches never cancel each
+  # other; a dispatched run on a landing branch shares its group only
+  # with later runs on that same branch. A push to `main` must not cancel
+  # the scheduled run, which is on the same ref and records the map; it
+  # gets a group of its own.
   group: checks-${{ github.ref }}${{ github.event_name == 'schedule' && '-schedule' || '' }}
   cancel-in-progress: true
 
@@ -229,7 +248,7 @@ jobs:
       - name: Run the WireFable row (browser host under node:test)
         run: dotnet run --project Build.fsproj -- Gate --run WireFable
 
-  # Wave 32 close-out (Phase 255) — the portability CONFORMANCE gate. Where
+  # The portability CONFORMANCE gate. Where
   # fable-wire-smoke proves the wire layer compiles + round-trips on each
   # host, this job proves the connector MAPPERS (OpenAI + Gemini + Claude)
   # produce byte-identical request JSON and an identical parsed
@@ -267,7 +286,7 @@ jobs:
       - name: Run the WireConformanceFable row (browser host under node:test)
         run: dotnet run --project Build.fsproj -- Gate --run WireConformanceFable
 
-  # ─── Phase 614 / 617: the repo's two real test gates ───────────────
+  # ─── The repo's two real test gates ────────────────────────────────
   #
   # `dotnet test` is deliberately NOT used anywhere here: these packs are
   # Expecto console runners (`<OutputType>Exe</OutputType>`), against
@@ -275,17 +294,17 @@ jobs:
   #
   # Every .NET Expecto pack, via `dotnet run --project Build.fsproj --
   # VerifyAll`. The solution build ahead of it is NOT a warm-up: the
-  # Public-API approval pack (Phase 175) reads every project's
+  # Public-API approval pack reads every project's
   # `bin/Debug/net10.0` DLL and fails with a "run `dotnet build
   # ToolUp.Forge.sln` first" message when they are absent.
   #
   # ── History: why this job spent a while not gating ─────────────────
   #
-  # Phase 614 wired it, ran it, and found the .NET suite was NOT green
-  # on a Linux runner — four independent problems, none of them 614's
-  # own. Rather than exclude packs or swallow exits, it shipped the job
+  # The job was wired, run, and found the .NET suite was NOT green
+  # on a Linux runner — four independent problems, none of them the
+  # wiring's own. Rather than exclude packs or swallow exits, it shipped the job
   # `workflow_dispatch`-only with the evidence recorded here and filed
-  # the blockers as Phase 617. 617 fixed them; the `if:` is gone and
+  # the blockers for a follow-up, which fixed them; the `if:` is gone and
   # this is now a gate on every push and PR. Two of the four turned out
   # to be defects in shipped SDK code, which is the return on having
   # run the suite somewhere other than a Windows dev box:
@@ -316,7 +335,7 @@ jobs:
   #      `SchedulerUnavailable` despite its own comment covering image
   #      pull failure. Fixed — and the image is pre-pulled below so the
   #      leg genuinely runs here rather than skipping.
-  #   4. Two `StorageScopeResolver` cases — recorded by 614 as
+  #   4. Two `StorageScopeResolver` cases — recorded at the wiring as
   #      "timing-sensitive on a 2-core runner", which was WRONG. They
   #      reproduce deterministically under `--sequenced`.
   #      `LocalFileStorage.List` was returning the OS path separator, so
@@ -328,7 +347,7 @@ jobs:
   #      shape is pinned by the `IBlobStorage` contract pack.
   #
   # Cost: one solution build, then the packs (the Platform pack is most
-  # of it) and the legs, the `Samples` leg (Phase 904) included. No
+  # of it) and the legs, the `Samples` leg included. No
   # figure is restated here — `VerifyAll` prints the measured one at the
   # end of every run, and `dotnet run -- GateTimings` folds the recorded
   # runs. `timeout-minutes` stays generous but finite: a hang
@@ -347,14 +366,14 @@ jobs:
   # matrix exists to avoid.
   #
   # **The Azurite leg IS armed, in the separate `cloud-parity` job below**
-  # (Phase 733, 2026-08-27). Read that job's header for why it is separate
-  # rather than two lines added here, which is what Phase 732's recorded
+  # (2026-08-27). Read that job's header for why it is separate
+  # rather than two lines added here, which is what the earlier recorded
   # recipe called for — the short version is that this job's summary
   # carries per-pack PASS/FAIL and no case COUNT, so an arming placed here
   # could not be proven non-vacuous, and "armed but silently still
   # pending" is precisely the trap this matrix exists to catch.
   #
-  # State of the three legs as measured on 2026-08-27 (Phase 733), armed
+  # State of the three legs as measured on 2026-08-27, armed
   # locally against the full `compose.parity.yml` lane:
   #
   #   * **Azure/Azurite — 27/27. Armed in CI.**
@@ -375,7 +394,7 @@ jobs:
   #     not this emulator. Do not arm it, and do not "fix" it by relaxing
   #     the companion's checksum handling to suit the emulator.
   #
-  # Phase 732 left two blockers here. The first is CLOSED and was not what
+  # The first arming attempt left two blockers here. The first is CLOSED and was not what
   # it looked like: `DownloadRange past EOF returns Ok [||]` failed on all
   # three clouds, which read as the contract encoding local-only behaviour
   # the companions refused to normalise. It was not a contract
@@ -764,18 +783,18 @@ jobs:
           git commit -m "test: re-record the coverage map" -m "Signed-off-by: github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>"
           git push origin HEAD:main
 
-  # ─── The armed cloud-parity leg (Phase 733) ─────────────────────────
+  # ─── The armed cloud-parity leg ─────────────────────────────────────
   #
   # Runs the `CloudParity` pack with the **Azurite** leg armed, so the
   # `IBlobStorage` and `IAuditSink` contract packs actually execute
   # against a real Azure Blob implementation on every push. Until now
-  # every leg of the Phase 193 matrix was permanently `pending` in CI and
+  # every leg of the cloud-parity matrix was permanently `pending` in CI and
   # the matrix gated nothing but its own 7 always-on cases.
   #
   # ── Why a separate job, when the recorded recipe said two lines in
   #    `verify-all` ──
   #
-  # Phase 732 wrote the arming recipe as "`up -d --wait azurite` plus one
+  # The first arming attempt wrote the recipe as "`up -d --wait azurite` plus one
   # env var on the VerifyAll step". That is the smaller edit and it was
   # nearly taken. Three things argued against it, and all three are about
   # this gate being able to prove itself:
@@ -786,7 +805,7 @@ jobs:
   #      fails: the leg silently returns to `pending`, the pack passes,
   #      and CI claims to be measuring three clouds while measuring none.
   #      That is the exact "3-pending is the failed-arming signature, not
-  #      a pass" trap `compose.parity.yml` and the Phase 193 doc both
+  #      a pass" trap `compose.parity.yml` and the matrix's own doc both
   #      warn about, and it is why the run below asserts a case FLOOR —
   #      the same shape as `EXPECTED_PACKS` above and `VerifyFable`'s TAP
   #      floor. Neither existing test gate is allowed to pass vacuously;
@@ -839,7 +858,7 @@ jobs:
       - name: Build the CloudParity pack
         run: dotnet build src/ToolUp.Cloud.Parity.Tests/ToolUp.Cloud.Parity.Tests.fsproj -c Debug
 
-      # Invoke the built dll directly, per the Phase 731 finding that
+      # Invoke the built dll directly, per the finding that
       # `dotnet run --project` intermittently hangs before the suite
       # starts. The pack exits non-zero on failure, but the assertions
       # below are the gate — read the COUNT, never the exit code.
@@ -929,7 +948,7 @@ jobs:
       - name: Run the Fable-tier node:test harness (VerifyFable)
         run: dotnet run --project Build.fsproj -- VerifyFable
 
-  # ─── Phase 620: the docs gate ──────────────────────────────────────
+  # ─── The docs gate ─────────────────────────────────────────────────
   #
   # Extracts every in-scope ```fsharp block from `docs/**` and
   # `src/ToolUp.Platform/technical-guide/**` and COMPILES it against the
@@ -971,9 +990,9 @@ jobs:
   # The baseline is the honest posture, not a mute button: 230 already-
   # drifted snippets is a docs project, and the alternative — marking
   # them `skip=` — would be a lie, since `skip` claims a block is not
-  # CHECKABLE, not that it is checkable and wrong. Same call Phase 614
-  # made when `verify-all` was not green on Linux, and the same shape as
-  # the Phase 175 public-API approval baseline.
+  # CHECKABLE, not that it is checkable and wrong. Same call the test
+  # gates made when `verify-all` was not green on Linux, and the same shape as
+  # the public-API approval baseline.
   #
   # ── Trigger ────────────────────────────────────────────────────────
   #
@@ -1059,7 +1078,7 @@ jobs:
       - name: Resolve every comment-cited API name (VerifySourceCitations)
         run: dotnet run --project Build.fsproj -- VerifySourceCitations
 
-      # Phase 863 — the same class of gate over `src/**/*.fs`, textual and
+      # The same class of gate over `src/**/*.fs`, textual and
       # compile-free, so it rides this job: no production line may discard
       # the `Result` of a blob `Upload` / `UploadWithETag` unless it carries
       # the `// best-effort-write: <why>` marker. The rule and how to choose:
@@ -1164,7 +1183,7 @@ jobs:
       - name: Compile the dotnet-new template content (VerifyTemplates)
         run: dotnet run --project Build.fsproj -- VerifyTemplates
 
-      # Phase 587 — the packaged-module template is a whole repository
+      # The packaged-module template is a whole repository
       # (own CPM props, own nuget.config, own global.json, a literal
       # TOOLUP_SDK_VERSION placeholder), so VerifyTemplates cannot build
       # it in place any more than it can build templates/safer. This is
@@ -1181,7 +1200,7 @@ jobs:
       - name: Scaffold, build and pack the packaged-module template (VerifyPackagedModuleTemplate)
         run: dotnet run --project Build.fsproj -- VerifyPackagedModuleTemplate
 
-      # Phase 1036 — the data-platform template is the second whole-repository
+      # The data-platform template is the second whole-repository
       # template, gated by the same instantiate-then-build harness: pack the
       # closure it references at the gate version, `dotnet new` it outside the
       # repo under a private packages folder, build its solution and run its
@@ -1192,13 +1211,13 @@ jobs:
       - name: Scaffold, build and test the data-platform template (VerifyDataPlatformTemplate)
         run: dotnet run --project Build.fsproj -- VerifyDataPlatformTemplate
 
-  # ─── Phase 761: the browser gate ───────────────────────────────────
+  # ─── The browser gate ──────────────────────────────────────────────
   #
   # The repo's first REAL-BROWSER tier, and the reason it exists is that
   # two shipped acceptances could not be executed by anything here.
-  # Phase 535's "two sessions co-edit the sample doc live" shipped
+  # The acceptance "two sessions co-edit the sample doc live" shipped
   # verified STRUCTURALLY — a contract-tested convergence plus a green
-  # Fable compile — and Phase 24's "drop the network, make a change,
+  # Fable compile — and the acceptance "drop the network, make a change,
   # restore it" was operator-run only. Both need a browser: two isolated
   # origins, IndexedDB, and the browser's own connectivity signal are
   # not reachable from an Expecto pack or from jsdom.
@@ -1215,7 +1234,7 @@ jobs:
   # ── It cannot pass vacuously ───────────────────────────────────────
   #
   # The scenarios are gated on a locally-installed Chromium and report
-  # Pending, not Failed, without one (the Phase 126 `BrowserGate`
+  # Pending, not Failed, without one (the `BrowserGate`
   # convention). That is right for a fresh checkout and catastrophic
   # here: a runner with no browser would skip every scenario and report
   # green. `VerifyBrowserSmoke` therefore installs the browser and then
@@ -1320,7 +1339,7 @@ jobs:
 
   # ─── The cold-start / hot-path perf-budget gate ────────────────────
   #
-  # Phase 192. Phase 16 shipped cold-start MITIGATION and quoted one
+  # The cold-start MITIGATION shipped quoting one
   # number as its acceptance — "Cold start < 2s" — measured once, by
   # hand, at the moment it shipped. Nothing had measured it since. A
   # budget asserted once is not a budget; it is a claim with a date on
@@ -1372,7 +1391,7 @@ jobs:
   #      gate is watched failing on every run, so its green means
   #      something.
   #
-  # ── The client half (Phase 849) ────────────────────────────────────
+  # ── The client half ────────────────────────────────────────────────
   #
   # After the server half the same script Fable-compiles the client-tier
   # harness (src/ToolUp.AI.Client.Tests), runs its ClientBench entry
@@ -1386,12 +1405,12 @@ jobs:
   # runtime-benchmark.md): Node is not a browser, and the numbers are a
   # before/after instrument for the client-runtime phases first.
   #
-  # ── The client bundles (Phase 909) ─────────────────────────────────
+  # ── The client bundles ─────────────────────────────────────────────
   #
   # Before the client harness, the same script also sizes the client
   # bundles, which costs this job three more steps: `npm ci` in
   # samples/MinimalClient (its own lockfile, which the setup-node cache
-  # below is keyed on beside the harness's since Phase 964, so a warm
+  # below is keyed on beside the harness's, so a warm
   # run restores it), a second Fable compile (samples/MinimalClient,
   # ~1.5 min on a runner), and two Vite production builds — the minimal
   # sample's own entry and the SDK shell's module graph with every export
@@ -1417,7 +1436,7 @@ jobs:
           node-version: 22
           cache: npm
           # Both lockfiles this job installs from: the client harness and
-          # samples/MinimalClient (Phase 964 — the second was uncached).
+          # samples/MinimalClient.
           cache-dependency-path: |
             src/ToolUp.AI.Client.Tests/package-lock.json
             samples/MinimalClient/package-lock.json

@@ -185,6 +185,8 @@ Remove-Item Env:TOOLUP_TEST_LANE                      # back to full
 
 The lanes, what each runs and what each costs: [`docs/platform/testing-conventions.md`](docs/platform/testing-conventions.md).
 
+**Which run a landing cites.** One full run over the exact head that lands, and two qualify. The first choice is the `checks` workflow dispatched on the branch about to land (`gh workflow run checks.yml --ref <branch>`), every job green on that head: it runs every `Local` row and the CI-only jobs besides, off the machine, and runs on two branches side by side. The local full lane (`pwsh ./verify.ps1`, lane unset) is the fallback: use it when CI cannot be asked, and when the change edits `.github/workflows/**`, because a dispatched run executes the branch's own copy of the workflow it would be judging. CI runs on Linux only, so a change whose subject is Windows-specific behaviour (paths, file locking, line endings, the PowerShell scripts) also runs the local full lane on Windows. The rule and the Windows decision in full: [The citable gate](docs/platform/testing-conventions.md#the-citable-gate-a-checks-run-on-the-head-that-lands).
+
 ### What CI actually gates (Phase 614)
 
 **The table below is GENERATED** from the gate manifest — `GateManifest.rows` in `GateManifest.fs`, each row's `Where` saying which `checks.yml` job runs it — by `dotnet run --project Build.fsproj -- Gate --render`, and held byte-for-byte by `GateManifestTests`; `Gate --check` refuses a drift. Edit the rows, never the table. **Read the "Gates?" column, not the job list**: a job existing is not the same as a job gating. `Reads` is the union of the rows' declared inputs; a job's rows that read nothing are the `pure` lane's members.
