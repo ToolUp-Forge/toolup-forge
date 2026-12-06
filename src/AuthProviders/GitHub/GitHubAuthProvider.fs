@@ -12,6 +12,7 @@ open Microsoft.AspNetCore.Http
 open ToolUp.Platform
 open ToolUp.Platform.Auth
 open ToolUp.Platform.Metrics
+open ToolUp.Platform.Secrets
 open ToolUp.AuthProviders.GitHubApi
 open ToolUp.AuthProviders.GitHubAuthConfig
 open ToolUp.Platform.Infra
@@ -23,13 +24,15 @@ open ToolUp.Platform.Compose
 //
 // Server-side `IAuthProvider` that establishes identity from a GitHub
 // OAuth access token. Because the token is opaque (no local signature to
-// verify), validation is a call to GitHub's authoritative `GET /user` —
-// a token GitHub did not mint returns 401 there, so identity is proven
-// remotely. Optional org allow-listing gates admission to members of
-// named organisations.
+// verify), validation is remote and in two steps: GitHub's check-token
+// endpoint, authenticated as this deployment's OAuth app, must confirm
+// the token was issued to that app (a token minted for another app, or a
+// personal access token, is refused there), and only then is the
+// identity read from `GET /user`. Optional org allow-listing gates
+// admission to members of named organisations.
 //
 // A short-TTL per-instance cache keyed by a SHA-256 of the token keeps
-// the `GET /user` round-trip off the per-request hot path (GitHub's
+// those round-trips off the per-request hot path (GitHub's
 // authenticated rate limit is 5000/hr/token). The cache lives in the
 // provider's closure — no process-wide mutable singleton, matching the
 // SDK's per-instance-not-static discipline (see the OIDC provider's
@@ -72,6 +75,12 @@ let private ValidateUpstreamError = "toolup.auth.validate.upstream_error_total"
 
 [<Literal>]
 let private ValidateCacheHit = "toolup.auth.validate.cache_hit_total"
+
+[<Literal>]
+let private ValidateForeignToken = "toolup.auth.validate.foreign_token_total"
+
+[<Literal>]
+let private ValidateMisconfigured = "toolup.auth.validate.misconfigured_total"
 
 // ─── Token extraction (mirrors OidcAuthProvider.extractToken) ────────
 
@@ -148,14 +157,16 @@ let private userFromGitHub (ghUser: GitHubUser) (resolvedEmail: string option) :
 
 // ─── Validation pipeline ─────────────────────────────────────────────
 
-/// Full validation: extract → cache lookup → `GET /user` → optional
-/// email resolution → optional org gate → map → cache. Shared by
+/// Full validation: extract → cache lookup → check-token (is the bearer
+/// this app's?) → `GET /user` → optional org gate → optional email
+/// resolution → map → cache. Only a full success is cached. Shared by
 /// `GetUser` (lenient) and `ValidateRequest` (strict). On failure returns
 /// the refusal's `CredentialRefusal` class (`None` when the request
 /// presented no token, which is not a refusal) and a caller-facing message
 /// (suitable for a 401 body — carries no token or secret material).
 let private validate
     (httpClient: HttpClient)
+    (secretStore: ISecretStore)
     (cache: ConcurrentDictionary<string, DateTimeOffset * AuthenticatedUser>)
     (metrics: IMetricsSink)
     (config: GitHubAuthConfig)
@@ -192,6 +203,42 @@ let private validate
         | None -> return None
     }
 
+    // The binding: GitHub's check-token endpoint, authenticated with this
+    // app's client id + secret, answers only for a token issued to this
+    // app. Runs before `/user` is trusted, and fails closed on every
+    // answer but a confirmed binding.
+    let issuedToThisApp (token: string) = async {
+        match! GitHubAuthConfig.readClientSecret secretStore config.ClientSecretKey with
+        | Error missing -> return refuse ValidateMisconfigured CredentialRefusal.IssuerUnavailable missing
+        | Ok clientSecret ->
+            match! checkToken httpClient config.UserAgent config.ApiBaseUrl config.ClientId clientSecret token with
+            | Ok() -> return Ok()
+            | Error GitHubApiError.Unauthorized ->
+                return
+                    refuse
+                        ValidateForeignToken
+                        CredentialRefusal.NotRecognised
+                        "GitHub access token was not issued to this deployment's OAuth app"
+            | Error(GitHubApiError.Forbidden msg) ->
+                return
+                    refuse
+                        ValidateForbidden
+                        CredentialRefusal.IssuerUnavailable
+                        (sprintf "GitHub API forbade the token check: %s" msg)
+            | Error(GitHubApiError.NetworkError msg) ->
+                return
+                    refuse
+                        ValidateUpstreamError
+                        CredentialRefusal.IssuerUnavailable
+                        (sprintf "could not reach the GitHub API: %s" msg)
+            | Error(MalformedResponse msg) ->
+                return
+                    refuse
+                        AuthMetrics.ValidateMalformed
+                        CredentialRefusal.IssuerUnavailable
+                        (sprintf "unexpected GitHub API response: %s" msg)
+    }
+
     async {
         match extractToken config.TokenLocation ctx with
         | None ->
@@ -213,38 +260,10 @@ let private validate
                 incr ValidateCacheHit
                 return Ok user
             | None ->
-                match! getUser httpClient config.UserAgent config.ApiBaseUrl token with
-                | Error GitHubApiError.Unauthorized ->
-                    return
-                        refuse ValidateInvalidToken CredentialRefusal.NotRecognised "GitHub rejected the access token"
-                | Error(GitHubApiError.Forbidden msg) ->
-                    return
-                        refuse
-                            ValidateForbidden
-                            CredentialRefusal.IssuerUnavailable
-                            (sprintf "GitHub API forbade the request: %s" msg)
-                | Error(GitHubApiError.NetworkError msg) ->
-                    return
-                        refuse
-                            ValidateUpstreamError
-                            CredentialRefusal.IssuerUnavailable
-                            (sprintf "could not reach the GitHub API: %s" msg)
-                | Error(MalformedResponse msg) ->
-                    return
-                        refuse
-                            AuthMetrics.ValidateMalformed
-                            CredentialRefusal.IssuerUnavailable
-                            (sprintf "unexpected GitHub API response: %s" msg)
-                | Ok ghUser ->
-                    // Identity is proven. Apply the org gate (if any)
-                    // before admitting, then resolve the email.
-                    let! orgResult =
-                        if config.AllowedOrgs.IsEmpty then
-                            async { return Ok true }
-                        else
-                            anyActiveOrg token config.AllowedOrgs
-
-                    match orgResult with
+                match! issuedToThisApp token with
+                | Error refusal -> return Error refusal
+                | Ok() ->
+                    match! getUser httpClient config.UserAgent config.ApiBaseUrl token with
                     | Error GitHubApiError.Unauthorized ->
                         return
                             refuse
@@ -256,35 +275,69 @@ let private validate
                             refuse
                                 ValidateForbidden
                                 CredentialRefusal.IssuerUnavailable
-                                (sprintf "GitHub API forbade the org-membership check: %s" msg)
+                                (sprintf "GitHub API forbade the request: %s" msg)
                     | Error(GitHubApiError.NetworkError msg) ->
                         return
                             refuse
                                 ValidateUpstreamError
                                 CredentialRefusal.IssuerUnavailable
-                                (sprintf "could not verify GitHub org membership: %s" msg)
+                                (sprintf "could not reach the GitHub API: %s" msg)
                     | Error(MalformedResponse msg) ->
                         return
                             refuse
                                 AuthMetrics.ValidateMalformed
                                 CredentialRefusal.IssuerUnavailable
-                                (sprintf "unexpected GitHub membership response: %s" msg)
-                    | Ok false ->
-                        return
-                            refuse
-                                ValidateOrgDenied
-                                CredentialRefusal.NotAdmitted
-                                "GitHub user is not an active member of an allowed organisation"
-                    | Ok true ->
-                        let! resolvedEmail = resolveEmail token ghUser
-                        let user = userFromGitHub ghUser resolvedEmail
+                                (sprintf "unexpected GitHub API response: %s" msg)
+                    | Ok ghUser ->
+                        // Identity is proven. Apply the org gate (if any)
+                        // before admitting, then resolve the email.
+                        let! orgResult =
+                            if config.AllowedOrgs.IsEmpty then
+                                async { return Ok true }
+                            else
+                                anyActiveOrg token config.AllowedOrgs
 
-                        if config.CacheTtlSeconds > 0 then
-                            let expiry = DateTimeOffset.UtcNow.AddSeconds(float config.CacheTtlSeconds)
-                            cache[cacheKey] <- (expiry, user)
+                        match orgResult with
+                        | Error GitHubApiError.Unauthorized ->
+                            return
+                                refuse
+                                    ValidateInvalidToken
+                                    CredentialRefusal.NotRecognised
+                                    "GitHub rejected the access token"
+                        | Error(GitHubApiError.Forbidden msg) ->
+                            return
+                                refuse
+                                    ValidateForbidden
+                                    CredentialRefusal.IssuerUnavailable
+                                    (sprintf "GitHub API forbade the org-membership check: %s" msg)
+                        | Error(GitHubApiError.NetworkError msg) ->
+                            return
+                                refuse
+                                    ValidateUpstreamError
+                                    CredentialRefusal.IssuerUnavailable
+                                    (sprintf "could not verify GitHub org membership: %s" msg)
+                        | Error(MalformedResponse msg) ->
+                            return
+                                refuse
+                                    AuthMetrics.ValidateMalformed
+                                    CredentialRefusal.IssuerUnavailable
+                                    (sprintf "unexpected GitHub membership response: %s" msg)
+                        | Ok false ->
+                            return
+                                refuse
+                                    ValidateOrgDenied
+                                    CredentialRefusal.NotAdmitted
+                                    "GitHub user is not an active member of an allowed organisation"
+                        | Ok true ->
+                            let! resolvedEmail = resolveEmail token ghUser
+                            let user = userFromGitHub ghUser resolvedEmail
 
-                        incr AuthMetrics.ValidateSuccess
-                        return Ok user
+                            if config.CacheTtlSeconds > 0 then
+                                let expiry = DateTimeOffset.UtcNow.AddSeconds(float config.CacheTtlSeconds)
+                                cache[cacheKey] <- (expiry, user)
+
+                            incr AuthMetrics.ValidateSuccess
+                            return Ok user
     }
 
 /// Stamp a refused token's class on the request, so the gate that then
@@ -315,6 +368,7 @@ let private buildProvider
     (httpClient: HttpClient)
     (metrics: IMetricsSink option)
     (logger: ILogger option)
+    (secretStore: ISecretStore)
     (config: GitHubAuthConfig)
     : IAuthProvider =
     // Refuse a cleartext API base at construction — the bearer rides
@@ -334,6 +388,16 @@ let private buildProvider
             (nameof config)
             "GitHubAuthConfig.UserAgent must not be empty — GitHub rejects API requests with no User-Agent."
 
+    if String.IsNullOrWhiteSpace config.ClientId then
+        invalidArg
+            (nameof config)
+            "GitHubAuthConfig.ClientId must be set — the provider accepts only tokens issued to this OAuth app, and checks each one against it."
+
+    if String.IsNullOrWhiteSpace config.ClientSecretKey then
+        invalidArg
+            (nameof config)
+            "GitHubAuthConfig.ClientSecretKey must not be empty — it names the secret-store key holding the OAuth app's client secret."
+
     let log = logger |> Option.defaultValue noOpLogger
 
     let sink =
@@ -344,7 +408,7 @@ let private buildProvider
     { new IAuthProvider with
         member _.GetUser ctx = async {
             let httpCtx = RequestContext.value ctx :?> HttpContext
-            let! result = validate httpClient cache sink config httpCtx
+            let! result = validate httpClient secretStore cache sink config httpCtx
 
             match result with
             | Ok user ->
@@ -365,7 +429,7 @@ let private buildProvider
 
         member _.ValidateRequest ctx = async {
             let httpCtx = RequestContext.value ctx :?> HttpContext
-            let! result = validate httpClient cache sink config httpCtx
+            let! result = validate httpClient secretStore cache sink config httpCtx
 
             match result with
             | Ok user ->
@@ -377,8 +441,8 @@ let private buildProvider
                 return Error msg
         }
 
-        // Identity is proven by GitHub's authoritative `GET /user` — a
-        // token GitHub did not mint fails that call — not by trusting a
+        // Identity is proven by GitHub's check-token endpoint (the token
+        // was issued to this app) and `GET /user` — not by trusting a
         // spoofable request header. That is remote-token validation of
         // the same class the interface's `IsCryptographicallyVerified`
         // gate is written to admit (a validated OIDC token), so `true`
@@ -390,20 +454,28 @@ let private buildProvider
 /// Construct a GitHub `IAuthProvider` from a declarative
 /// `GitHubAuthConfig`, using a custom `HttpClient` (tests inject a stub
 /// `HttpMessageHandler`; advanced callers a pre-configured client with
-/// proxy / timeout policy). The returned provider validates each inbound
-/// bearer against GitHub's `GET /user`, applies any org allow-list, and
-/// caches the validated identity for `CacheTtlSeconds`.
+/// proxy / timeout policy). The returned provider confirms through
+/// GitHub's check-token endpoint that each inbound bearer was issued to
+/// `config.ClientId` (authenticating with the client secret it reads from
+/// `secretStore` under `config.ClientSecretKey`), reads the identity from
+/// `GET /user`, applies any org allow-list, and caches the validated
+/// identity for `CacheTtlSeconds`.
 ///
 /// `logger` receives observational events (validation success / failure
 /// reasons). Messages never include the token or any secret material.
 /// `GetUser` is lenient (failure → `anonymous`); `ValidateRequest` is
 /// strict (failure → `Error <reason>`).
-let fromConfigWith (httpClient: HttpClient) (logger: ILogger option) (config: GitHubAuthConfig) : IAuthProvider =
-    buildProvider httpClient None logger config
+let fromConfigWith
+    (httpClient: HttpClient)
+    (logger: ILogger option)
+    (secretStore: ISecretStore)
+    (config: GitHubAuthConfig)
+    : IAuthProvider =
+    buildProvider httpClient None logger secretStore config
 
 /// Production shorthand — uses a process-wide lazy `HttpClient`.
-let fromConfig (logger: ILogger option) (config: GitHubAuthConfig) : IAuthProvider =
-    buildProvider defaultHttpClient.Value None logger config
+let fromConfig (logger: ILogger option) (secretStore: ISecretStore) (config: GitHubAuthConfig) : IAuthProvider =
+    buildProvider defaultHttpClient.Value None logger secretStore config
 
 /// Metrics-enabled production shorthand — pair with a resolved
 /// `IMetricsSink` (e.g. from the SDK's DI container at compose time) so
@@ -412,9 +484,10 @@ let fromConfig (logger: ILogger option) (config: GitHubAuthConfig) : IAuthProvid
 let fromConfigMetered
     (logger: ILogger option)
     (metrics: IMetricsSink option)
+    (secretStore: ISecretStore)
     (config: GitHubAuthConfig)
     : IAuthProvider =
-    buildProvider defaultHttpClient.Value metrics logger config
+    buildProvider defaultHttpClient.Value metrics logger secretStore config
 
 /// Metrics-enabled variant of `fromConfigWith` — same role as
 /// `fromConfigMetered` but accepts a custom `HttpClient`. Tests typically
@@ -424,41 +497,73 @@ let fromConfigWithMetrics
     (httpClient: HttpClient)
     (logger: ILogger option)
     (metrics: IMetricsSink option)
+    (secretStore: ISecretStore)
     (config: GitHubAuthConfig)
     : IAuthProvider =
-    buildProvider httpClient metrics logger config
+    buildProvider httpClient metrics logger secretStore config
+
+let private enabledFromEnv () : bool =
+    match Environment.GetEnvironmentVariable ConfigKeys.Names.githubAuth with
+    | null
+    | "" -> false
+    | raw ->
+        match raw.Trim().ToLowerInvariant() with
+        | "1"
+        | "true"
+        | "yes"
+        | "on"
+        | "enabled" -> true
+        | _ -> false
+
+/// Metrics-enabled variant of `fromEnv` — wires an optional
+/// `IMetricsSink` into the constructed provider when `TOOLUP_GITHUB_AUTH`
+/// is enabled.
+let fromEnvMetered
+    (logger: ILogger option)
+    (metrics: IMetricsSink option)
+    (secretStore: ISecretStore)
+    (clientId: string)
+    : IAuthProvider option =
+    if enabledFromEnv () then
+        Some(
+            fromConfigMetered logger metrics secretStore {
+                GitHubAuthConfig.fromEnv () with
+                    ClientId = clientId
+            }
+        )
+    else
+        None
 
 /// Construct directly from environment variables. Gated on an explicit
 /// `TOOLUP_GITHUB_AUTH` opt-in (`1` / `true` / `yes` / `on` / `enabled`)
 /// so a deployment that doesn't use GitHub — and hasn't set the flag —
 /// gets `None` and can fall back to another provider without a
 /// `try`/`with`. When enabled, config layers `GitHubAuthConfig.fromEnv`
-/// over the defaults (`TOOLUP_GITHUB_ALLOWED_ORGS`, `_API_BASE_URL`, …).
-let fromEnv (logger: ILogger option) : IAuthProvider option =
-    match Environment.GetEnvironmentVariable ConfigKeys.Names.githubAuth with
-    | null
-    | "" -> None
-    | raw ->
-        match raw.Trim().ToLowerInvariant() with
-        | "1"
-        | "true"
-        | "yes"
-        | "on"
-        | "enabled" -> Some(fromConfig logger (GitHubAuthConfig.fromEnv ()))
-        | _ -> None
+/// over the defaults (`TOOLUP_GITHUB_ALLOWED_ORGS`, `_API_BASE_URL`, …)
+/// and binds the provider to the OAuth app `clientId`.
+let fromEnv (logger: ILogger option) (secretStore: ISecretStore) (clientId: string) : IAuthProvider option =
+    fromEnvMetered logger None secretStore clientId
 
-/// Metrics-enabled variant of `fromEnv` — wires an optional
-/// `IMetricsSink` into the constructed provider when `TOOLUP_GITHUB_AUTH`
-/// is enabled.
-let fromEnvMetered (logger: ILogger option) (metrics: IMetricsSink option) : IAuthProvider option =
-    match Environment.GetEnvironmentVariable ConfigKeys.Names.githubAuth with
-    | null
-    | "" -> None
-    | raw ->
-        match raw.Trim().ToLowerInvariant() with
-        | "1"
-        | "true"
-        | "yes"
-        | "on"
-        | "enabled" -> Some(fromConfigMetered logger metrics (GitHubAuthConfig.fromEnv ()))
-        | _ -> None
+/// Startup preflight for the app binding: refuses to start a deployment
+/// whose secret store holds no client secret under `config.ClientSecretKey`
+/// (or whose `ClientId` is empty), with an error that names the key. Pass
+/// the same `secretStore` and `config` the provider was built with, and
+/// register it with `ServerApp.withConfigValidator`. Without the secret
+/// the provider refuses every token, so a deployment that skips the
+/// preflight fails closed at the first sign-in instead.
+let clientSecretValidator (secretStore: ISecretStore) (config: GitHubAuthConfig) : ConfigValidation.IConfigValidator =
+    { new ConfigValidation.IConfigValidator with
+        member _.Name = "github-auth client secret"
+        member _.Timeout = ConfigValidation.IConfigValidator.defaultTimeout
+
+        member _.Validate() = async {
+            if String.IsNullOrWhiteSpace config.ClientId then
+                return
+                    ConfigValidation.ValidationResult.Error
+                        "GitHubAuthConfig.ClientId is empty — set it to the OAuth app's client id; the provider accepts only tokens issued to that app."
+            else
+                match! GitHubAuthConfig.readClientSecret secretStore config.ClientSecretKey with
+                | Result.Ok _ -> return ConfigValidation.ValidationResult.Ok
+                | Result.Error missing -> return ConfigValidation.ValidationResult.Error missing
+        }
+    }

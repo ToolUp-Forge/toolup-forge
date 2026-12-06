@@ -69,8 +69,10 @@ module GitHubOAuthAppConfig =
     [<Literal>]
     let DefaultTokenBaseUrl = "https://github.com/login/oauth/access_token"
 
+    /// The same key the token validator reads (`GitHubAuthConfig`).
     [<Literal>]
-    let DefaultClientSecretKey = "github-client-secret"
+    let DefaultClientSecretKey =
+        GitHubAuthConfig.GitHubAuthConfig.DefaultClientSecretKey
 
     /// Build a config for the common github.com case — you supply the
     /// client id + the scopes; endpoints, secret key, and sign-up default
@@ -93,11 +95,6 @@ type GitHubTokenResponse = {
     Scope: string
     TokenType: string
 }
-
-/// The reserved cross-tenant secret scope (per `ISecretStore`). The
-/// OAuth App client secret is platform-level, not per-user/per-team.
-[<Literal>]
-let private platformScope = ScopeKey.PlatformContainer
 
 let private urlEncode (value: string) : string = Uri.EscapeDataString value
 
@@ -136,18 +133,9 @@ let exchangeCode
     (redirectUri: string)
     : Async<Result<GitHubTokenResponse, string>> =
     async {
-        let! secret = secretStore.GetSecret(platformScope, config.ClientSecretKey)
-
-        match secret with
-        | None ->
-            return
-                Error(
-                    sprintf
-                        "GitHub OAuth client secret not found in the secret store under key '%s' (scope %s)."
-                        config.ClientSecretKey
-                        platformScope
-                )
-        | Some clientSecret ->
+        match! GitHubAuthConfig.GitHubAuthConfig.readClientSecret secretStore config.ClientSecretKey with
+        | Error missing -> return Error missing
+        | Ok clientSecret ->
             try
                 let form =
                     new FormUrlEncodedContent(
@@ -163,7 +151,7 @@ let exchangeCode
                 req.Content <- form
                 req.Headers.TryAddWithoutValidation("Accept", "application/json") |> ignore
 
-                req.Headers.TryAddWithoutValidation("User-Agent", "ToolUp-Platform-GitHubAuth")
+                req.Headers.TryAddWithoutValidation("User-Agent", GitHubAuthConfig.GitHubAuthConfig.DefaultUserAgent)
                 |> ignore
 
                 let! resp = httpClient.SendAsync req |> Async.AwaitTask
