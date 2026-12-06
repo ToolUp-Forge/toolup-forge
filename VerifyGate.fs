@@ -7,38 +7,30 @@
 /// **What this is for.** On 2026-08-27 three to four worktrees of this
 /// repository ran the ~9,000-test Platform pack at once and each crawled
 /// at a few percent of a core: a gate of tens of minutes on a quiet
-/// machine became more than two hours, and two runs were abandoned. That campaign
-/// worked around it with a lock-directory protocol written into the
-/// orchestration briefs. A convention held only in briefs is not a fix —
-/// the gate itself has to own its serialisation — and this module is that
+/// machine became more than two hours, and two runs were abandoned. A
+/// convention that each run checks for the others is not a fix — the gate
+/// itself has to own its serialisation — and this module is that
 /// ownership: before the `VerifyAll` target runs, the process takes a
 /// NAMED OS MUTEX keyed on the repository's common git directory, so every
 /// worktree of one clone contends for one gate, and a second run WAITS
 /// visibly instead of thrashing the first.
 ///
-/// **What the dispatcher's gate queue already covers, and what it cannot
-/// see.** Since this phase was authored the roadmap engine grew a
-/// dispatcher-owned gate queue (`roadmapctl dispatch gate run`, journal
-/// under the side's `.git/fuaran-gate/`) that serialises the CITABLE runs
-/// of a campaign — the post-merge full-lane run a ship cites, the fold's
-/// re-gate, the landing. It does not, and structurally cannot, see the
-/// runs that never join it: a worker's advisory pre-merge lane (which the
-/// dispatch opener tells it to run OUTSIDE the queue), an operator's hand
-/// `pwsh ./verify.ps1`, or a bare `dotnet run -- VerifyAll`. Those are
-/// exactly the runs that thrashed on 2026-08-27, and they are what this
-/// mutex is for. The two mechanisms compose rather than compete: the
-/// queue decides WHICH citable run goes next; the mutex makes sure no
-/// uncitable run is chewing the same CPU while it does.
+/// **What an outside queue can and cannot see.** A tool that queues the
+/// runs it will cite (the full-lane run a merge rests on) can order those
+/// among themselves. It cannot see the runs that never join it: an
+/// advisory lane run before a merge, a hand `pwsh ./verify.ps1`, or a bare
+/// `dotnet run -- VerifyAll`. Those are exactly the runs that thrashed on
+/// 2026-08-27, and they are what this mutex is for. The two compose rather
+/// than compete: a queue decides WHICH citable run goes next; the mutex
+/// makes sure no advisory run is chewing the same CPU while it does.
 ///
 /// **The key is the repository, not the machine.** `git rev-parse
 /// --git-common-dir` names the main repository's `.git` from any of its
-/// worktrees, so all worktrees of one clone agree on one key — the same
-/// resolution the engine's queue uses for the same reason. Two SEPARATE
+/// worktrees, so all worktrees of one clone agree on one key. Two SEPARATE
 /// clones of the repository on one machine resolve different keys and are
-/// not serialised against each other; the estate runs campaigns as
-/// worktrees (`wt\<NN>`), which is the case the 2026-08-27 numbers were
-/// measured on. Outside a git repository the key degrades to the working
-/// directory itself and the gate says so.
+/// not serialised against each other; worktrees of one clone, the case the
+/// 2026-08-27 numbers were measured on, are. Outside a git repository the
+/// key degrades to the working directory itself and the gate says so.
 ///
 /// **The bound is a stale-HOLDER bound, and it proceeds rather than
 /// fails.** An OS mutex is released by the kernel when its holder dies
@@ -48,8 +40,9 @@
 /// for that the wait is bounded (`TOOLUP_VERIFY_GATE_WAIT_MINUTES`; the
 /// default is DERIVED, twice the full lane's summed row `Budget` — never a
 /// literal, which went stale the moment a leg was added — and each budget
-/// is the median the committed `gate-timings.json` measures for its row,
-/// or the row's declared seed where the record has none). Past the bound the run PROCEEDS
+/// is the median the committed `gate-timings.json` measures for its row in
+/// this machine's section, or the primary's where this machine has none,
+/// or the row's declared seed where that section has none). Past the bound the run PROCEEDS
 /// unserialised with a loud line, because the pre-phase behaviour is the
 /// floor: a gate that fails BECAUSE it is guarding against slowness has
 /// traded a slow run for no run.
@@ -74,9 +67,10 @@
 /// waited, how long its body ran and how long the whole run took, how it
 /// exited, which machine ran it, and each row's verdict and
 /// seconds — and `dotnet run -- GateTimings [--since <days>]` folds those
-/// lines into per-lane and per-row medians. With `--record` it writes them
-/// to `gate-timings.json` (`Runs.fold`), the committed record the budgets
-/// are read from.
+/// lines into per-lane and per-row medians. With `--record` it writes this
+/// machine's runs as its section of `gate-timings.json` (`Runs.fold`,
+/// `GateManifest.recordFold`), the committed record the budgets are read
+/// from; other machines' sections are kept as they are.
 ///
 /// **Why this file is at the repository root and FAKE-free.** The
 /// `VerifyAll` target's body is published SDK surface
@@ -135,11 +129,14 @@ let startedAt (stamp: string) (processStart: DateTimeOffset) : DateTimeOffset =
     | _ -> processStart
 
 /// The manifest's rows, bodies unbound, with the budgets the timings
-/// record at the repository root `root` measures: the data this module
+/// record at the repository root `root` measures in the section this
+/// machine reads (its own, else the primary): the data this module
 /// derives from.
 let manifestAt (root: string) =
     GateManifest.rows GateManifest.unbound
-    |> GateManifest.withRecordedBudgets (GateManifest.readTimings root)
+    |> GateManifest.withRecordedBudgets (
+        GateManifest.recordedSection (GateManifest.machineLabel Environment.MachineName) root
+    )
 
 /// Twice the full lane's summed budget: one lane for the holder to finish
 /// and one for an advisory lane queued ahead. See the header.
@@ -202,7 +199,7 @@ let driverFlags: FlagSpec =
     }
 
 /// Is the opt-out set? Absent, empty and `0` all mean "gate as normal" —
-/// the shape the estate's other opt-outs take, so an unset variable can
+/// the shape the repository's other opt-outs take, so an unset variable can
 /// never read as a yes.
 let optedOut () =
     match Environment.GetEnvironmentVariable OptOutVariable with
@@ -790,14 +787,6 @@ module Runs =
                 sprintf "  %-24s %d run(s), median %s" name legs.Length (clock (median (legs |> List.map _.Seconds)))
           ]
 
-    /// The label a machine carries in the committed record: the first eight
-    /// hex digits of the SHA-256 of its upper-cased host name. Stable per
-    /// machine and says nothing about it. The journal is machine-local and
-    /// keeps the host name; the record, which is published, never does.
-    let machineLabel (host: string) =
-        let digest = SHA256.HashData(Encoding.UTF8.GetBytes(host.Trim().ToUpperInvariant()))
-        Convert.ToHexString(digest, 0, 4).ToLowerInvariant()
-
     /// A run that passed: exit 0 and no leg failed. Both, because a line
     /// written before the gate recorded the driver's exit code carries
     /// `exit 0` over a failed leg.
@@ -813,25 +802,48 @@ module Runs =
     let private tenth (x: float) =
         Math.Round(x, 1, MidpointRounding.AwayFromZero)
 
-    /// The record `GateTimings --record` writes, folded from `runs`: the
-    /// window is `width` ending at the newest run's end (so the same journal
-    /// folds to the same record whenever it is folded); lanes are the green
-    /// `VerifyAll` runs per lane, their wall clock folded over the runs whose
-    /// line records one and their body over all of them, and a lane none of
-    /// whose runs records a wall clock carries its body alone; rows are the passing legs of the green
-    /// full-lane `VerifyAll` runs, for the rows named in `rowNames` (the
-    /// rows `VerifyAll` runs in the full lane). A run with no machine on
-    /// its line is `machine`'s. Machines are written as `machineLabel`s,
-    /// never host names. `Error` when the window holds no run; the record
-    /// carries no commit (`FoldedAt`), which the caller stamps.
-    let fold
-        (machine: string)
-        (rowNames: string list)
-        (width: TimeSpan)
-        (runs: Run list)
-        : Result<GateManifest.Timings, string> =
-        match runs with
-        | [] -> Error "the journal holds no runs"
+    /// A machine's fold of its journal: the section `GateTimings --record`
+    /// writes for it.
+    type Fold = {
+        /// The folding machine's hashed label, the section's key.
+        Label: string
+        Section: GateManifest.TimingsSection
+        /// The journal's runs another machine recorded, left out of the fold.
+        Ignored: int
+    }
+
+    /// The section `GateTimings --record` writes for the machine `machine`,
+    /// folded from its own `runs`: a run whose line names another machine
+    /// is left out and counted, and a run naming none is `machine`'s. The
+    /// window is `width` ending at the machine's newest run's end (so the
+    /// same journal folds to the same section whenever it is folded); lanes
+    /// are the green `VerifyAll` runs per lane, their wall clock folded over
+    /// the runs whose line records one (`runs` counts those) and their body
+    /// over all of them (`body.runs`), and a lane none of whose runs records
+    /// a wall clock carries its body alone; rows are the passing legs of the
+    /// green full-lane `VerifyAll` runs, for the rows named in `rowNames`
+    /// (the rows `VerifyAll` runs in the full lane). The section is keyed by
+    /// `GateManifest.machineLabel`, never a host name. `Error` when the
+    /// journal holds no run of the machine; the section carries no commit
+    /// (`FoldedAt`), which the caller stamps.
+    let fold (machine: string) (rowNames: string list) (width: TimeSpan) (runs: Run list) : Result<Fold, string> =
+        let label = GateManifest.machineLabel machine
+
+        let mine, others =
+            runs
+            |> List.partition (fun r -> GateManifest.machineLabel (r.Machine |> Option.defaultValue machine) = label)
+
+        match mine with
+        | [] ->
+            Error(
+                sprintf
+                    "the journal holds no runs of this machine (%s)%s"
+                    label
+                    (if others.IsEmpty then
+                         ""
+                     else
+                         sprintf "; %d run(s) of other machines were left out" others.Length)
+            )
         | runs ->
             let until = runs |> List.map _.At |> List.max
             let since = until - width
@@ -839,15 +851,10 @@ module Runs =
             let verifyAll = window |> List.filter (fun r -> r.Target = "VerifyAll" && green r)
             let known = set rowNames
 
-            Ok {
+            let section: GateManifest.TimingsSection = {
                 Since = since
                 Until = until
                 Runs = window.Length
-                Machines =
-                    window
-                    |> List.map (fun r -> r.Machine |> Option.defaultValue machine |> machineLabel)
-                    |> List.distinct
-                    |> List.sort
                 Lanes = [
                     for lane, group in verifyAll |> List.groupBy _.Lane |> List.sortBy fst do
                         let body = group |> List.map _.ElapsedSeconds
@@ -856,6 +863,7 @@ module Runs =
                         let bodyTiming: GateManifest.BodyTiming = {
                             Median = tenth (median body)
                             P90 = tenth (p90 body)
+                            Runs = body.Length
                         }
 
                         lane,
@@ -869,7 +877,7 @@ module Runs =
                         | walls -> {
                             GateManifest.LaneTiming.Median = tenth (median walls)
                             GateManifest.LaneTiming.P90 = tenth (p90 walls)
-                            GateManifest.LaneTiming.Runs = body.Length
+                            GateManifest.LaneTiming.Runs = walls.Length
                             GateManifest.LaneTiming.Body = Some bodyTiming
                           }
                 ]
@@ -888,6 +896,12 @@ module Runs =
                         }
                 ]
                 FoldedAt = None
+            }
+
+            Ok {
+                Label = label
+                Section = section
+                Ignored = others.Length
             }
 
 // ─── The driver's entry point ────────────────────────────────────────

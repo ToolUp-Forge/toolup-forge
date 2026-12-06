@@ -431,10 +431,13 @@ what opens each prose path and the move: [`docs/migrations/1395-prose-lane.md`](
 ## What the gate costs: `gate-timings.json`
 
 How long the gate takes is a committed record, not a figure to quote: read `gate-timings.json` at the repository root.
-It is the fold of the admission journal, and it states its window (`since`, `until`), the runs it folds and the
-machines that ran them. Per lane it gives, over the green `VerifyAll` runs, the median and p90 wall clock and beside
-them `body`, the median and p90 of the run under the gate. Per row it gives the median seconds over the green full-lane
-runs. A run is green when its exit code is 0 and no leg failed.
+It is the fold of the admission journal, one section per machine under `sections`, keyed by the machine's label. A
+section states its window (`since`, `until`) and the runs it folds. Per lane it gives, over the green `VerifyAll` runs,
+the median and p90 wall clock and beside them `body`, the median and p90 of the run under the gate, each with the
+number of runs it covers (`runs`, `body.runs`). Per row it gives the median seconds over the green full-lane runs. A
+run is green when its exit code is 0 and no leg failed. The top-level `since`, `until`, `runs`, `lanes` and `rows` copy
+the section `primary` names: the one with the most green full-lane runs, then the newest `until`, then the first
+label.
 
 Which figure to read:
 
@@ -451,18 +454,20 @@ Which figure to read:
   widens it) ending at the newest recorded run, so the same journal folds to the same record whenever it is folded. A
   re-fold that would change nothing but `foldedAt` leaves the file alone, which makes a second `--record` over the same
   journal a no-op diff. A journal with no runs writes nothing and says so.
-- A row's `Budget` in `GateManifest.rows` is its seed. `GateManifest.withRecordedBudgets` replaces it with the record's
-  median, and `budgetSource` says which one a row carries. `VerifyGate` reads the derived budgets, so the stale-holder
+- A row's `Budget` in `GateManifest.rows` is its seed. `GateManifest.withRecordedBudgets` replaces it with the median of
+  the section the machine reads (its own, else the primary), and `budgetSource` says which one a row carries. `VerifyGate` reads the derived budgets, so the stale-holder
   bound sums the same figures the planning tooling reads.
-- `GateReconcile` and `Gate --check` are red when the record measures a row `VerifyAll` does not run in the full lane,
-  or when a row it runs has neither a median in the record nor a seed. They warn when the record's window ended more
-  than 14 days ago. `--record` refuses to write a record that would fail that check.
+- `GateReconcile` and `Gate --check` are red when the chosen section measures a row `VerifyAll` does not run in the
+  full lane, or when a row it runs has neither a median there nor a seed. They warn when that section's window ended
+  more than 14 days ago, and when another section measures a row the manifest no longer runs. Every finding names the
+  section it read. `--record` refuses to write a record that would fail that check.
 - The record is in `gate-reads.json`'s `notRead`, so a commit carrying only it is gate-inert. The close-out of a series
   of landings runs `GateTimings --record` and commits `gate-timings.json` by name.
 - Never edit it by hand. A row added to the manifest needs a seed until a recorded run measures it.
 
-The journal lives under one clone's git directory, so a record folds one machine's runs. A fold on another machine
-replaces the record with that machine's window, and `machines` says which machine was measured. Machines are hashed
+The journal lives under one clone's git directory, so a fold reads one machine's runs. `--record` rewrites only the
+folding machine's section and keeps every other byte for byte, and drops a section whose window ended more than 60
+days before the newest section's, saying so. `machines` lists the sections. Machines are hashed
 labels (the first eight hex digits of the SHA-256 of the upper-cased host name), never host names: the journal is
 machine-local, the record is published.
 

@@ -38,14 +38,14 @@ let config = {
 // is restated here: one stated six ways went stale six ways, and none
 // counted the samples leg. `VerifyAll` prints the measured figure itself
 // at the end of every run, and `gate-timings.json` is the committed fold of
-// the recorded runs (`dotnet run -- GateTimings --record`). A dispatched worker has to spend all of it before
-// it learns whether its own change is green, and then spend it AGAIN on
-// the folded tree, which is the only run a ship may cite.
+// the recorded runs (`dotnet run -- GateTimings --record`). A contributor has to spend all of it before
+// learning whether a change is green, and then spend it AGAIN on the
+// merged tree, which is the only run a landing may cite.
 //
 // The lane rides an environment variable rather than a `verify.ps1`
-// switch because that script is a hard-denied path on the forge roadmap
-// side (`RM-FOOTPRINT-FORBIDDEN`): the recorded gate-script hash must
-// not move, so the lane travels inside the recorded gate COMMAND
+// switch because a landing records that script's hash as gate evidence:
+// the recorded gate-script hash must not move, so the lane travels inside
+// the recorded gate COMMAND
 // instead — `$env:TOOLUP_TEST_LANE='fast'; pwsh ./verify.ps1`.
 //
 // Two levels, because the measurement said so. The slow set is entirely
@@ -453,6 +453,7 @@ let main args =
 
             GateManifest.timingsFindings
                 (GateManifest.rows GateManifest.unbound)
+                (GateManifest.machineLabel System.Environment.MachineName)
                 System.DateTimeOffset.UtcNow
                 (if File.exists path then
                      Some(File.readAsString path)
@@ -3443,9 +3444,8 @@ let main args =
     // against the working tree. See `SemVerBump.fs` for why the two-way
     // approval gate is what makes that faithful rather than approximate.
     //
-    // It is registered here and NOT added to `verify.ps1`. That script is
-    // a hard-denied path on the roadmap side (its hash is recorded gate
-    // evidence), and the question this asks — "is the number you are
+    // It is registered here and NOT added to `verify.ps1`. That script's
+    // hash is recorded gate evidence, so it does not move, and the question this asks — "is the number you are
     // about to tag big enough?" — is a release question, not a
     // per-commit one. The pure decision logic is exercised on every
     // commit by the Build test pack; the live reading of git runs at
@@ -5097,6 +5097,7 @@ let main args =
                     let timingsErrors, timingsWarnings =
                         GateManifest.timingsFindings
                             manifest
+                            (GateManifest.machineLabel System.Environment.MachineName)
                             System.DateTimeOffset.UtcNow
                             (if File.Exists timingsPath then
                                  Some(File.ReadAllText timingsPath)
@@ -5122,11 +5123,14 @@ let main args =
                         (String.concat "; " drifted))
 
     // The recorded gate runs, folded: each run's admission line, then the
-    // per-lane and per-row medians. `--record` writes the fold to
-    // `gate-timings.json`, the committed record the rows' budgets are read
-    // from: the window is `--since` days (default seven) ending at the
-    // newest recorded run, so the same journal folds to the same record,
-    // and a record that already renders to that fold is left as it is.
+    // per-lane and per-row medians. `--record` writes this machine's fold as
+    // its section of `gate-timings.json`, the committed record the rows'
+    // budgets are read from, and keeps every other machine's section as it
+    // is: the window is `--since` days (default seven) ending at this
+    // machine's newest recorded run, so the same journal folds to the same
+    // section, a record that already holds that section is left as it is,
+    // and a section whose window ended more than `SectionAgeOut` before the
+    // newest section's is dropped with a line naming it.
     //
     //   dotnet run -- GateTimings [--since <days>] [--record]
     Target.create "GateTimings" (fun _ ->
@@ -5169,33 +5173,58 @@ let main args =
                         else
                             None
 
-                    match existing with
-                    | Some text when GateManifest.holdsFold text folded ->
-                        Trace.tracefn
-                            "▶ GateTimings --record: %s already holds this fold (%d run(s)); not rewritten."
+                    let recorded =
+                        GateManifest.recordFold existing folded.Label folded.Section (VerifyGate.headCommit root)
+
+                    recorded.Discarded
+                    |> Option.iter (fun why ->
+                        Trace.traceImportantfn
+                            "GateTimings --record: the existing %s is not a record this fold can keep (%s); nothing in it is kept."
                             GateManifest.GateTimingsFile
-                            folded.Runs
-                    | _ ->
-                        let record = {
-                            folded with
-                                FoldedAt = VerifyGate.headCommit root
-                        }
+                            why)
 
-                        let text = GateManifest.renderTimings record
+                    for label, until in recorded.Dropped do
+                        Trace.traceImportantfn
+                            "GateTimings --record: section %s dropped: its window ended %s, more than %d days before the newest section's."
+                            label
+                            (until.ToString "yyyy-MM-dd HH:mm")
+                            (int GateManifest.SectionAgeOut.TotalDays)
 
-                        match GateManifest.timingsFindings rows System.DateTimeOffset.UtcNow (Some text) with
+                    let primary =
+                        GateManifest.primarySection recorded.Record
+                        |> Option.map fst
+                        |> Option.defaultValue "none"
+
+                    if recorded.Unchanged then
+                        Trace.tracefn
+                            "▶ GateTimings --record: %s already holds this fold (section %s, %d run(s); %d run(s) of other machines left out); not rewritten."
+                            GateManifest.GateTimingsFile
+                            folded.Label
+                            folded.Section.Runs
+                            folded.Ignored
+                    else
+                        match
+                            GateManifest.timingsFindings
+                                rows
+                                folded.Label
+                                System.DateTimeOffset.UtcNow
+                                (Some recorded.Text)
+                        with
                         | [], _ ->
-                            File.WriteAllText(path, text)
+                            File.WriteAllText(path, recorded.Text)
 
                             Trace.tracefn
-                                "▶ GateTimings --record: %s written — %d run(s) from %s to %s on %s; %d lane(s), %d row(s)."
+                                "▶ GateTimings --record: %s written — section %s, %d run(s) from %s to %s, %d lane(s), %d row(s); %d run(s) of other machines left out; %d section(s), primary %s."
                                 GateManifest.GateTimingsFile
-                                record.Runs
-                                (record.Since.ToString "yyyy-MM-dd HH:mm")
-                                (record.Until.ToString "yyyy-MM-dd HH:mm")
-                                (String.concat ", " record.Machines)
-                                record.Lanes.Length
-                                record.Rows.Length
+                                folded.Label
+                                folded.Section.Runs
+                                (folded.Section.Since.ToString "yyyy-MM-dd HH:mm")
+                                (folded.Section.Until.ToString "yyyy-MM-dd HH:mm")
+                                folded.Section.Lanes.Length
+                                folded.Section.Rows.Length
+                                folded.Ignored
+                                recorded.Record.Sections.Length
+                                primary
                         | errors, _ ->
                             failwithf
                                 "GateTimings --record: the fold would fail GateReconcile, so nothing was written — %s. Widen --since to a window the rows ran in, or declare a seed."
@@ -5205,9 +5234,9 @@ let main args =
     // `VerifyAll` serialises itself machine-wide, per repository:
     // a named OS mutex keyed on `git rev-parse --git-common-dir`, so every
     // worktree of this clone contends for ONE gate and a second run waits
-    // visibly instead of thrashing the first. The dispatcher's gate queue
-    // serialises the CITABLE runs; this covers the ones it cannot see (a
-    // worker's advisory lane, an operator's hand `verify.ps1`). Taken here,
+    // visibly instead of thrashing the first. An outside queue of the
+    // CITABLE runs cannot see the advisory ones (a lane run before a merge,
+    // a hand `verify.ps1`); this covers those. Taken here,
     // around the whole run, so the build-once step is inside it too. Every
     // other target passes straight through; `TOOLUP_VERIFY_NO_GATE_MUTEX=1`
     // opts out. See `VerifyGate.fs` for the design and its bounds.

@@ -63,15 +63,16 @@ Now:
 
 The journal is gitignored and machine-local, and it records the host name. The committed record is published, so it
 never carries one: the fold writes each machine as a label, the first eight hex digits of the SHA-256 of the
-upper-cased host name (`VerifyGate.Runs.machineLabel`). A label is stable per machine and says nothing about it. The
+upper-cased host name (`GateManifest.machineLabel`). A label is stable per machine and says nothing about it. The
 fold applies it to every line, so an older line carrying a raw host name folds to the label as well.
 
 ## The first record
 
 Folded from one machine's journal: the 18 runs between 2026-11-02 01:36 UTC and 2026-11-03 00:51 UTC, which are the
 runs between 1193 and 1205 that this machine gated. The other machines that worked in that window keep their journals
-in their own clones and were not reachable from here, so this record covers one machine. A `GateTimings --record` on
-another machine writes that machine's window in its place.
+in their own clones and were not reachable from here, so this record covers one machine. Another machine's
+`GateTimings --record` now adds its own section beside it (see [One section per machine](#one-section-per-machine)); at
+the time, it replaced the record.
 
 | Window | Runs | Machines |
 |---|---|---|
@@ -125,12 +126,14 @@ Now:
   stamped in `TOOLUP_VERIFY_STARTED_AT` (ISO-8601) when it set one, no later than the `VerifyAll` process started and
   no more than an hour before; otherwise it is the `VerifyAll` process's own start. From the process's start, the wall
   clock holds the admission wait and every leg, and not the steps `verify.ps1` runs before that process: tool restore,
-  the format check, the SPDX headers and the solution build. `verify.ps1` sets no stamp today, so every new line reads
-  from the process's start until it does.
+  the format check, the SPDX headers and the solution build. `verify.ps1` now sets the stamp before its first step, so
+  a line it writes reads from the launcher's start; a bare `dotnet run -- VerifyAll` still reads from the process's
+  start.
 - **Per lane the record carries both figures.** `median` and `p90` are the wall clock, what a landing waits, folded over
   the green runs whose line records one; `body: { median, p90 }` is `elapsedSeconds` over every green run, which is what
   the rows sum to; `runs` counts the green runs. A lane none of whose runs records a wall clock carries no `body`, and
-  its `median` and `p90` are the body, as before. So a wall figure is never written without `body`, and a reader that
+  its `median` and `p90` are the body, as before. (The counts were split since: see
+  [One section per machine](#one-section-per-machine).) So a wall figure is never written without `body`, and a reader that
   finds no `body` reads `median` as the body. The record's `_` note says the same. A planner wants the wall clock.
 - **`until` is the newest run's `endedAt`.** `since`, `runs`, `machines`, `foldedAt` and `rows` are unchanged.
 - **Budgets stay body figures.** A row's budget is its median over the green full-lane runs, as before, and the
@@ -154,7 +157,53 @@ folds.
 
 No run in the window waited for admission (`waitedSeconds` 0 on every line). So the wall clock the journal records from
 the process's start reads close to the body on this machine today, and lies about 2 to 10 per cent below what a landing
-waits, until `verify.ps1` stamps its own start.
+waits, until `verify.ps1` stamps its own start, which it now does.
+
+## One section per machine
+
+The journal lives under one clone's git directory, and a median over two machines' journals is the median of
+neither, so a fold on a second machine used to replace the record with its own window. Now the record keeps one
+section per machine, and each machine's fold writes only its own.
+
+- **The map.** `sections` is an object keyed by machine label (the hash above), sorted ordinally. Each section is
+  `{ since, until, runs, foldedAt, lanes, rows }`, the members the record carried before, with the same shapes.
+  `machines` lists the sections' labels.
+- **The primary.** The top-level `since`, `until`, `runs`, `foldedAt`, `lanes` and `rows` are a copy of one section,
+  named by the top-level `primary`, so a reader that knows nothing of sections still reads one machine's full-lane
+  figure. The primary is the section with the most green full-lane runs, then the newest `until`, then the ordinally
+  first label. The rule reads the sections, never the order they were folded in.
+- **The merge.** `GateTimings --record` folds only the runs whose line names the folding machine; a line naming no
+  machine is the folder's. Lines of other machines in the journal are left out and counted in the printed line. The
+  folded section replaces the machine's own, and every other section is written back exactly as it parsed, which
+  `VerifyGateTests` holds byte for byte over a two-section record. `foldedAt` is per section: the commit that section
+  was folded at. A re-fold of the same journal is a no-op diff, and two machines folding in either order write the same
+  bytes.
+- **Age-out.** After the merge, a section whose `until` is more than 60 days (`GateManifest.SectionAgeOut`) before the
+  newest `until` in the record is dropped, with one printed line naming it. The newest `until`, not the clock, so the
+  rule is order-free and never drops every section.
+- **The fallback.** A reader on a machine reads its own section, and otherwise the primary: a CI runner, or a machine
+  that has never folded, reads the primary. `GateManifest.chooseSection` makes the choice;
+  `withRecordedBudgets` and `budgetSource` read the chosen section, so `VerifyGate`'s stale-holder bound uses the
+  machine's own measured budgets. `GateReconcile` and `Gate --check` hold the chosen section's rows against the
+  manifest and its age against 14 days, and every finding names the section: "section 22eb0586, this machine's" or
+  "section 22eb0586, the primary; this machine has none". Another section measuring a row the manifest no longer runs
+  is a warning naming that section, never red: only a fold on its machine refreshes it, so one machine is never
+  refused for another's section.
+- **The counts.** Each figure says how many runs it covers. A lane's `runs` counts the runs its `median` and `p90`
+  fold: with `body`, the green runs whose line recorded a wall clock; without it, every green run. `body.runs` counts
+  the green runs the body folds. So a reader quoting a lane's wall median "of N runs" quotes the right N. A `body`
+  written before it carried its own count is read with the lane's count, which is what that count meant then.
+- **Older records.** A record without `sections` reads as one section, keyed by its sole `machines` label, and its next
+  `--record` rewrites it in the new shape. One whose `machines` names several labels, or none, folded runs that no one
+  section can hold: it reads as no record (`GateReconcile` is red until a fold), and a `--record` over it keeps none of
+  it, saying so.
+
+### Rollback
+
+Revert the change to `GateManifest.fs`, `VerifyGate.fs`, `Build.fs` and the two test files. The older code ignores
+`sections`, `primary` and `body.runs` and reads the top-level copy, the primary's figures, beside a `machines` list that
+may name several labels; its next `GateTimings --record` replaces the whole file with the folding machine's window,
+which is the state before this change.
 
 ## Rollback
 
