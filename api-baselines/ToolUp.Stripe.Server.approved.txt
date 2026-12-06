@@ -56,6 +56,8 @@ ToolUp.Stripe.Server.IBillingReconciler.ReconcileAll() : Microsoft.FSharp.Contro
 ToolUp.Stripe.Server.IBillingReconciler.ReconcileCustomer(System.String) : Microsoft.FSharp.Control.FSharpAsync`1[ToolUp.Stripe.Server.ReconcileOutcome]
 ToolUp.Stripe.Server.ITierTokenSink (interface)
 ToolUp.Stripe.Server.ITierTokenSink.OnBillingEvent(ToolUp.Stripe.Webhook.VerifiedEvent, Microsoft.AspNetCore.Http.HttpContext) : System.Threading.Tasks.Task`1[Microsoft.FSharp.Core.Unit]
+ToolUp.Stripe.Server.IWebhookIdempotencyRelease (interface)
+ToolUp.Stripe.Server.IWebhookIdempotencyRelease.Release(System.String) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.Unit]
 ToolUp.Stripe.Server.IWebhookIdempotencyStore (interface)
 ToolUp.Stripe.Server.IWebhookIdempotencyStore.TryClaim(System.String) : Microsoft.FSharp.Control.FSharpAsync`1[System.Boolean]
 ToolUp.Stripe.Server.InMemoryIdempotencyStore (class)
