@@ -6,30 +6,32 @@ open ToolUp.Graph
 open ToolUp.Remoting.Json.SystemTextJson
 open ToolUp.Platform.Tests.Graph.SubsetFloorCorpus
 
-// ─── Phase 68.E — IGraphStore conformance pack ──────────────────────
+// ─── IGraphStore conformance pack ───────────────────────────────────
 //
 // Parametrised over a `StoreTier` and an `IGraphStore` factory returning
 // `(store, scopeA, scopeB)`, so every graph companion (in-memory default,
-// 68a Kùzu / 68b Neo4j / 68c AGE) binds to the *identical* suite. The pack
-// is the GP-12 six-rule portability audit expressed as executable tests,
-// plus tenant-isolation (68.B), the subset-floor corpus (68.F), cycle-safe
-// termination, and the "never silently wrong" acceptance property.
+// Kùzu / Neo4j / AGE) binds to the *identical* suite. The pack is the
+// GP-12 six-rule portability audit expressed as executable tests, plus
+// tenant isolation (structured operations and cross-scope query text),
+// the subset-floor corpus, cycle-safe termination, and the "never
+// silently wrong" acceptance property. A store with several isolation
+// modes binds the pack once per mode.
 //
-// ── Phase 752 — capability tiers (the Phase 607 residue) ────────────
+// ── Capability tiers ────────────────────────────────────────────────
 //
-// Until Phase 752 the pack asserted the in-memory interpreter's *subset*
-// laws unconditionally on every binding, so an engine tier that supports
-// full Cypher was scored as FAILING for doing what it is supposed to do:
-// Phase 607's first-ever live AGE run reported exactly four red cases, all
-// of this one cause, and recorded that the Neo4j tier would fail the same
-// four identically the day anyone provisioned a server. The fix is not to
-// weaken the bar — it is to say which bar applies to which binding.
+// Asserting the in-memory interpreter's *subset* laws unconditionally on
+// every binding would score an engine tier that supports full Cypher as
+// FAILING for doing what it is supposed to do: the first live AGE run
+// reported exactly four red cases, all of this one cause. The fix is not
+// to weaken the bar — it is to say which bar applies to which binding.
 //
 // A binding therefore DECLARES ITS TIER at bind time, and the pack is the
 // union of two lists:
 //
 //   SHARED LAWS — asserted on every binding at every tier. The six
-//     portability rules, tenant isolation, Neighbours, delete semantics,
+//     portability rules, tenant isolation (including the cross-scope query
+//     text a shared-database scope guard must scope or refuse), Neighbours,
+//     delete semantics,
 //     the DanglingEdge and MalformedQuery data-not-throw laws, cycle-safe
 //     termination-and-reachability, and all 22 subset-floor corpus cases.
 //     (Two corpus cases carry a per-tier row cardinality — `CorpusRows.ByTier`
@@ -42,10 +44,11 @@ open ToolUp.Platform.Tests.Graph.SubsetFloorCorpus
 //       `InterpreterSubset` (the in-memory default) — an out-of-subset
 //         construct THROWS `CypherSubsetException` naming the clause, and
 //         variable-length traversal yields each reachable node exactly once.
-//       `FullEngine` (Neo4j 68b / AGE 68c) — `CREATE` EXECUTES rather than
+//       `FullEngine` (Neo4j / AGE) — `CREATE` EXECUTES rather than
 //         throwing and the created node is then visible; a multi-hop pattern
 //         runs; variable-length traversal returns the openCypher path
-//         multiset over the same reachable set.
+//         multiset over the same reachable set; a function call inside a
+//         property map runs, scoped.
 //
 // **No law is silently dropped.** `lawCensus` below asserts the per-tier
 // case counts, so removing a law — or letting a tier quietly stop running
@@ -80,6 +83,30 @@ let private okOrFail label result =
     match result with
     | Ok v -> v
     | Error e -> failtestf "%s: expected Ok, got %A" label e
+
+/// What a cross-scope probe observed. A store may REFUSE a query it cannot
+/// prove scoped — as `MalformedQuery` data, or, at the interpreter tier, a
+/// subset refusal — or run it; a run is then held to seeing nothing of the
+/// other scope. Either answer is conformant; a leaked row is not.
+type private CrossScopeProbe =
+    | Refused
+    | Ran of GraphResultSet
+
+let private probe (store: IGraphStore) (scopeId: string) (query: CypherQuery) : Async<CrossScopeProbe> = async {
+    try
+        match! store.Query(scopeId, query) with
+        | Ok rs -> return Ran rs
+        | Error(MalformedQuery _) -> return Refused
+        | Error e -> return failtestf "query '%s': expected Ok or a MalformedQuery refusal, got %A" query.Text e
+    with :? CypherSubsetException ->
+        return Refused
+}
+
+/// Assert a probe from one scope observed none of another scope's nodes.
+let private expectNothingSeen (label: string) (observed: CrossScopeProbe) =
+    match observed with
+    | Refused -> ()
+    | Ran rs -> Expect.equal rs.Rows.Length 0 $"{label}: the query ran and must observe nothing of the other scope"
 
 /// A store wrapper that injects `n` transient failures on `UpsertNode`
 /// before delegating — used to prove rule 3 (transient failure surfaces as
@@ -243,7 +270,7 @@ let tests (name: string) (tier: StoreTier) (factory: unit -> IGraphStore * strin
             | None -> failtest "expected the node back"
         }
 
-        // ── 68.B — tenant isolation is structural ──────────────
+        // ── Tenant isolation is structural ─────────────────────
         testCaseAsync "tenant isolation — scope A's subgraph is invisible from scope B"
         <| async {
             let store, scopeA, scopeB = factory ()
@@ -262,6 +289,76 @@ let tests (name: string) (tier: StoreTier) (factory: unit -> IGraphStore * strin
             match aGet with
             | Some n -> Expect.equal (n.Properties.TryFind "name") (Some(PString "Alice")) "scope A's node unchanged"
             | None -> failtest "scope A's node vanished"
+        }
+
+        // ── Cross-scope Query text — the scope guard's cases ───
+        //
+        // Hostile or merely unusual query text from scope B, run against a
+        // store whose scope A holds the fixture. An isolation mode that
+        // rewrites query text (property partitioning over one shared database)
+        // must scope every node pattern or refuse the query; a mode whose
+        // boundary is the database or graph runs it and sees nothing. Bind
+        // the pack once per isolation mode a store offers.
+        testCaseAsync "cross-scope — a query naming the reserved scope key observes none of another scope"
+        <| async {
+            let store, scopeA, scopeB = factory ()
+            do! seed store scopeA
+            let victim = Map.ofList [ "victim", PString scopeA ]
+
+            for text in
+                [
+                    "MATCH (n {_scope: $victim}) RETURN n"
+                    "MATCH (n {_scope: toString($victim)}) RETURN n"
+                    "MATCH (n) WHERE n._scope = $victim RETURN n"
+                ] do
+                let! observed = probe store scopeB (CypherQuery.create text victim)
+                expectNothingSeen text observed
+        }
+
+        testCaseAsync "cross-scope — a function call inside a property map observes none of another scope"
+        <| async {
+            let store, scopeA, scopeB = factory ()
+            do! seed store scopeA
+
+            let query =
+                CypherQuery.create
+                    "MATCH (n:Person {name: toString($name)}) RETURN n"
+                    (Map.ofList [ "name", PString "Alice" ])
+
+            let! observed = probe store scopeB query
+            expectNothingSeen query.Text observed
+        }
+
+        testCaseAsync "cross-scope — a node pattern written against its keyword observes none of another scope"
+        <| async {
+            let store, scopeA, scopeB = factory ()
+            do! seed store scopeA
+
+            for text in
+                [
+                    "MATCH(n) RETURN n"
+                    "MATCH (a)-->(b) RETURN b"
+                    "MATCH (a:Person)-[]->(b) RETURN b"
+                ] do
+                let! observed = probe store scopeB (CypherQuery.ofText text)
+                expectNothingSeen text observed
+        }
+
+        testCaseAsync "cross-scope — a write naming the reserved scope key lands nothing in another scope"
+        <| async {
+            let store, scopeA, scopeB = factory ()
+            do! seed store scopeA
+
+            let write =
+                CypherQuery.create
+                    "CREATE (n:Person {name: 'Mallory', _scope: $victim}) RETURN n"
+                    (Map.ofList [ "victim", PString scopeA ])
+
+            let! _ = probe store scopeB write
+
+            let! seen = probe store scopeA (CypherQuery.ofText "MATCH (n:Person {name: 'Mallory'}) RETURN n")
+
+            expectNothingSeen "scope A reading the attempted write" seen
         }
 
         // ── Neighbours ─────────────────────────────────────────
@@ -375,8 +472,8 @@ let tests (name: string) (tier: StoreTier) (factory: unit -> IGraphStore * strin
     //
     // The floor's defining promise is that it never guesses: a construct
     // outside the documented subset is refused by name rather than answered
-    // wrongly. An engine tier is not held to this, and Phase 607's live AGE
-    // run failing it was the pack scoring an engine for exceeding the floor.
+    // wrongly. An engine tier is not held to this: a live engine failing it
+    // would be the pack scoring an engine for exceeding the floor.
     let interpreterSubsetLaws: Test list = [
 
         testCaseAsync "out-of-subset query throws CypherSubsetException naming the clause"
@@ -422,12 +519,13 @@ let tests (name: string) (tier: StoreTier) (factory: unit -> IGraphStore * strin
         }
     ]
 
-    // ── FULL-ENGINE tier laws — Neo4j (68b) / AGE (68c) ────────
+    // ── FULL-ENGINE tier laws — Neo4j / AGE ────────────────────
     //
     // The mirror image: an engine must actually RUN what the floor refuses,
     // and must answer variable-length patterns with openCypher's path
-    // semantics. These are the four Phase 607 red cases, asserted at the
-    // tier where they are true rather than deleted.
+    // semantics, asserted at the tier where they are true rather than
+    // deleted. A function call inside a node pattern's property map must run
+    // too, scoped to the caller's scope.
     let fullEngineLaws: Test list = [
 
         testCaseAsync "CREATE executes rather than throwing, and the created node is visible"
@@ -497,6 +595,24 @@ let tests (name: string) (tier: StoreTier) (factory: unit -> IGraphStore * strin
                 [ "S1"; "S2" ]
                 "every path ends inside the reachable set — a multiset OF it, never beyond it"
         }
+        testCaseAsync "a function call inside a property map runs, scoped to the caller's scope"
+        <| async {
+            let store, scopeA, scopeB = factory ()
+            do! seed store scopeA
+
+            let query =
+                CypherQuery.create
+                    "MATCH (n:Person {name: toString($name)}) RETURN n"
+                    (Map.ofList [ "name", PString "Alice" ])
+
+            match! store.Query(scopeA, query) with
+            | Ok rs -> Expect.equal rs.Rows.Length 1 "the owning scope finds its node through the function-call map"
+            | Error e -> failtestf "a function call inside a property map must run, not be refused: %A" e
+
+            match! store.Query(scopeB, query) with
+            | Ok rs -> Expect.equal rs.Rows.Length 0 "another scope finds nothing through the same query"
+            | Error e -> failtestf "the same query from another scope must run and see nothing, got %A" e
+        }
     ]
 
     let tierLaws =
@@ -512,7 +628,7 @@ let tests (name: string) (tier: StoreTier) (factory: unit -> IGraphStore * strin
     let lawCensus =
         testCase $"law tiering — the {StoreTier.name tier} tier runs its full census"
         <| fun _ ->
-            Expect.equal (List.length sharedLaws) 12 "shared laws (every binding, every tier)"
+            Expect.equal (List.length sharedLaws) 16 "shared laws (every binding, every tier)"
             Expect.equal (List.length corpusLaws) 22 "subset-floor corpus cases (every binding, every tier)"
 
             Expect.equal
@@ -526,12 +642,12 @@ let tests (name: string) (tier: StoreTier) (factory: unit -> IGraphStore * strin
                 "corpus cases whose row cardinality is tier-specific"
 
             Expect.equal (List.length interpreterSubsetLaws) 2 "interpreter-subset tier laws"
-            Expect.equal (List.length fullEngineLaws) 3 "full-engine tier laws"
+            Expect.equal (List.length fullEngineLaws) 4 "full-engine tier laws"
 
             let expectedTierLaws =
                 match tier with
                 | InterpreterSubset -> 2
-                | FullEngine -> 3
+                | FullEngine -> 4
 
             Expect.equal (List.length tierLaws) expectedTierLaws $"laws selected by the {StoreTier.name tier} tier"
 
