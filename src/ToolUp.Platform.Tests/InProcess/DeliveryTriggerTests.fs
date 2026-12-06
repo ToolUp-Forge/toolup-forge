@@ -701,8 +701,7 @@ let private publicationTests =
     let provider (app: ServerApp) (resolver: DeclaredPrincipalResolver option) =
         let logger = DeliveryTriggerLogger()
 
-        let services =
-            ServiceCollection().AddSingleton<ILogger>(logger) :> IServiceCollection
+        let services = ServiceCollection().AddSingleton<ILogger>(logger)
 
         resolver
         |> Option.iter (fun r -> services.AddSingleton<DeclaredPrincipalResolver>(r) |> ignore)

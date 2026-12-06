@@ -284,7 +284,7 @@ let tests =
                     ServerConfig.defaults
                     (ConsoleLogger.ConsoleLogger() :> ILogger)
                     None
-                    (Some(store :> INarrativeStore))
+                    (Some store)
                     provider
 
             let served = {
@@ -542,7 +542,7 @@ let tests =
                     ServerConfig.defaults
                     (ConsoleLogger.ConsoleLogger() :> ILogger)
                     None
-                    (Some(store :> INarrativeStore))
+                    (Some store)
                     provider
 
             let servedBy capture = {

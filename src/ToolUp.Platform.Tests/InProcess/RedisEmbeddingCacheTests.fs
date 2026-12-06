@@ -711,7 +711,6 @@ let private validate
     : ToolUp.Platform.ConfigValidation.ValidationResult =
     let v =
         ToolUp.RAG.RagConfigValidator.teamModeSharedEmbeddingCacheValidator (config, crossReplicaCache)
-        :> ToolUp.Platform.ConfigValidation.IConfigValidator
 
     v.Validate() |> Async.RunSynchronously
 
