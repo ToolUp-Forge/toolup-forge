@@ -16,10 +16,10 @@ open ToolUp.Offline.OfflineSyncApi
 open ToolUp.Platform.Infra
 open ToolUp.Platform.Compose
 
-// ─── Phase 24 — the offline replay handler ───────────────────────────
+// ─── The offline replay handler ──────────────────────────────────────
 //
 // Builds a per-request `IOfflineSyncApi` from the resolved
-// `AccessContext` and the DI-resolved `IEntityStore`. Three properties
+// `AccessContext` and the DI-resolved `IEntityStore`. Four properties
 // are load-bearing and each is enforced here rather than trusted from
 // the wire:
 //
@@ -31,13 +31,12 @@ open ToolUp.Platform.Compose
 //     written into whichever scope it last saw.
 //
 //  2. **Conflict is detected BY THE STORE, through the seam's
-//     compare-and-set.** Until Phase 753 this handler read the head
-//     version and compared it against `QueuedMutation.BaseVersion`
-//     itself, because `IEntityStore.Save` assigns `max(existing) + 1`
-//     unconditionally and never reports `VersionConflict`; that
-//     hand-rolled compare had a window of its own (a server edit landing
-//     between the read and the save was clobbered anyway). The replay
-//     now goes through `SaveIfVersion` / `DeleteIfVersion` with the
+//     compare-and-set.** A handler that read the head version and
+//     compared it against `QueuedMutation.BaseVersion` itself would have
+//     a window of its own (`IEntityStore.Save` assigns
+//     `max(existing) + 1` unconditionally, so a server edit landing
+//     between the read and the save is clobbered anyway). The replay
+//     goes through `SaveIfVersion` / `DeleteIfVersion` with the
 //     mutation's `BaseVersion` as the expectation, so the head compare
 //     and the write are one act inside the store, and a moved head
 //     comes back typed as `EntityError.VersionConflict`. The handler's
@@ -53,6 +52,13 @@ open ToolUp.Platform.Compose
 //     `OfflineEntityReplay` — the same shape, and for the same reason,
 //     as `IDataMigrator.Migrate` (sanctioned erasure boundary 7). An
 //     unregistered entity type is `Rejected`; it is never guessed at.
+//
+//  4. **The payload is the entity the mutation names.** The adapter
+//     writes through a store that admits only the mutation's own
+//     `(EntityType, EntityId)`: a payload whose `Id` or `Type` differs
+//     is `Rejected` before anything is written, whichever adapter
+//     carried it. Without that, a mutation could be checked against one
+//     entity and write another.
 
 // ─── Replay registration ─────────────────────────────────────────────
 
@@ -69,7 +75,7 @@ type OfflineReplayContext = {
     UserId: UserId
 }
 
-/// Why a replay adapter could not apply a mutation (Phase 753).
+/// Why a replay adapter could not apply a mutation.
 type OfflineReplayError =
     /// The head moved past the version the mutation was queued against
     /// — the store's `EntityError.VersionConflict`, surfaced as its own
@@ -99,14 +105,18 @@ type OfflineEntityReplay = {
     /// `IEntityStore.SaveIfVersion`, passing the `EntityPrincipal` the
     /// handler built for the mutation — the real caller plus the
     /// mutation's replay provenance, which is what makes the store's one
-    /// lifecycle row for the version carry the origination time (Phase
-    /// 806) — and stating the `int` argument, the mutation's
+    /// lifecycle row for the version carry the origination time — and
+    /// stating the `int` argument, the mutation's
     /// `BaseVersion`, as the expected version. Returns the saved bytes
     /// and the version the store assigned, or `ReplayConflict` when the
     /// head has moved. An adapter that persists through the unconditional
     /// `Save` instead has opted out of conflict detection for its entity
     /// type; one that substitutes its own actor has opted out of the
     /// provenance. `OfflineEntityReplay.ofJson` is the reference shape.
+    ///
+    /// The `Store` in the context admits writes to the mutation's own
+    /// `(EntityType, EntityId)` only, so an adapter cannot persist a
+    /// payload that names another entity.
     Apply: OfflineReplayContext -> EntityPrincipal -> int -> byte[] -> Async<Result<byte[] * int, OfflineReplayError>>
 }
 
@@ -189,20 +199,21 @@ module OfflineEntityReplay =
 
 /// Composition-time options for the sync handler.
 ///
-/// **The audit row an applied replay records (Phase 759 / 806).** One
+/// **The audit row an applied replay records.** One
 /// lifecycle row per applied version — `EntityCreated` / `EntityUpdated`
 /// / `EntityDeleted` — carrying the REAL user in `UserId` and, in
 /// `EntityLifecycleEventPayload.Replay`, the mutation's origination time
 /// (`EnqueuedAt`), the server's application time and the queue entry's
-/// mutation id. Since Phase 806 the ENTITY STORE records it: the handler
+/// mutation id. The ENTITY STORE records it: the handler
 /// builds an `EntityPrincipal` per mutation — the caller, replaying with that
 /// provenance — and passes it on the seam call, so the store's own row
 /// for the version is the provenance-carrying one and there is no second
 /// row to suppress. It goes through the store's `IAuditLog` like every
 /// other lifecycle row, so the row's `OccurredAt` is the write time: that
 /// is what keeps it visible to the audit replicator, whose cursor filters
-/// on `OccurredAt` and would never deliver a row backdated behind it (the
-/// Phase 24 direct-`IEventStore` emission had exactly that defect).
+/// on `OccurredAt` and would never deliver a row backdated behind it (a
+/// row the handler wrote to an `IEventStore` itself, stamped with the
+/// origination time, would be exactly that).
 ///
 /// The handler therefore holds no audit log of its own. Compose the
 /// entity store with one (`BlobEntityStore`'s `auditLog` argument, or the
@@ -247,7 +258,7 @@ let private resolveScopeId (ctx: HttpContext) (accessContext: AccessContext) : s
 // ─── Audit ───────────────────────────────────────────────────────────
 
 module private ReplayAudit =
-    /// Phase 806 — the actor an applied replay is written as: the real
+    /// The actor an applied replay is written as: the real
     /// caller, replaying with the mutation's provenance — origination
     /// time (the queue's `EnqueuedAt`), application time, queue mutation
     /// id. The entity store stamps it on the ONE lifecycle row it records
@@ -259,6 +270,79 @@ module private ReplayAudit =
             OriginatedAt = mutation.EnqueuedAt.UtcDateTime
             ReplayedAt = replayedAt
             MutationId = mutation.Id
+        }
+
+// ─── The replay target ───────────────────────────────────────────────
+
+module private ReplayTarget =
+    let private refusal (mutation: QueuedMutation) (entityType: string) (entityId: string) =
+        Error(
+            InvalidEntityShape(
+                sprintf
+                    "offline payload names entity '%s/%s' but the mutation was queued for '%s/%s' - a replay writes only the entity it names"
+                    entityType
+                    entityId
+                    mutation.EntityType
+                    mutation.EntityId
+            )
+        )
+
+    let private admits (mutation: QueuedMutation) (entityType: string) (entityId: string) =
+        entityType = mutation.EntityType && entityId = mutation.EntityId
+
+    let private checkEntity (mutation: QueuedMutation) (entity: 'T) : Result<unit, EntityError> =
+        match tryGetEntityFields entity with
+        | Error msg -> Error(InvalidEntityShape msg)
+        | Ok core when admits mutation core.Type core.Id -> Ok()
+        | Ok core -> refusal mutation core.Type core.Id
+
+    /// `store`, admitting writes to the mutation's own `(EntityType,
+    /// EntityId)` only. Reads pass through: the conflict read and the
+    /// adapter's re-read address the same entity anyway.
+    let guard (mutation: QueuedMutation) (store: IEntityStore) : IEntityStore =
+        { new IEntityStore with
+            member _.Save<'T>(scopeId, actor, entity: 'T) = async {
+                match checkEntity mutation entity with
+                | Error err -> return Error err
+                | Ok() -> return! store.Save<'T>(scopeId, actor, entity)
+            }
+
+            member _.SaveIfVersion<'T>(scopeId, actor, entity: 'T, expectedVersion) = async {
+                match checkEntity mutation entity with
+                | Error err -> return Error err
+                | Ok() -> return! store.SaveIfVersion<'T>(scopeId, actor, entity, expectedVersion)
+            }
+
+            member _.Delete(scopeId, actor, entityType, entityId) =
+                if admits mutation entityType entityId then
+                    store.Delete(scopeId, actor, entityType, entityId)
+                else
+                    async.Return(refusal mutation entityType entityId)
+
+            member _.DeleteIfVersion(scopeId, actor, entityType, entityId, expectedVersion) =
+                if admits mutation entityType entityId then
+                    store.DeleteIfVersion(scopeId, actor, entityType, entityId, expectedVersion)
+                else
+                    async.Return(refusal mutation entityType entityId)
+
+            member _.Get<'T>(scopeId, entityType, entityId) =
+                store.Get<'T>(scopeId, entityType, entityId)
+
+            member _.GetVersion<'T>(scopeId, entityType, entityId, version) =
+                store.GetVersion<'T>(scopeId, entityType, entityId, version)
+
+            member _.ListVersions<'T>(scopeId, entityType, entityId) =
+                store.ListVersions<'T>(scopeId, entityType, entityId)
+
+            member _.FindByIndex<'T>(scopeId, entityType, indexName, value) =
+                store.FindByIndex<'T>(scopeId, entityType, indexName, value)
+
+            member _.Count(scopeId, entityType) = store.Count(scopeId, entityType)
+
+            member _.ListAll<'T>(scopeId, entityType, skip, take) =
+                store.ListAll<'T>(scopeId, entityType, skip, take)
+
+            member _.Query<'T>(scopeId, query) = store.Query<'T>(scopeId, query)
         }
 
 // ─── The handler ─────────────────────────────────────────────────────
@@ -311,7 +395,7 @@ let private applyOne
                         return Conflict(mutation.Payload, serverBytes)
                 }
 
-                // Phase 806 — the write carries its actor: the caller,
+                // The write carries its actor: the caller,
                 // replaying with this mutation's provenance. The store
                 // stamps it on the one lifecycle row it records for the
                 // version; nothing is emitted here and nothing has to be
@@ -335,7 +419,12 @@ let private applyOne
                     | Error err -> return Rejected(EntityError.message err)
                     | Ok() -> return Applied Array.empty
                 | SaveOp ->
-                    match! replay.Apply replayCtx actor mutation.BaseVersion mutation.Payload with
+                    let targetCtx = {
+                        replayCtx with
+                            Store = ReplayTarget.guard mutation replayCtx.Store
+                    }
+
+                    match! replay.Apply targetCtx actor mutation.BaseVersion mutation.Payload with
                     | Error(ReplayConflict _) -> return! conflict ()
                     | Error(ReplayRejected msg) -> return Rejected msg
                     | Ok(savedBytes, _) -> return Applied savedBytes

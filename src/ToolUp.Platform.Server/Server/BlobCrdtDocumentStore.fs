@@ -6,7 +6,7 @@ namespace ToolUp.Platform.Jobs
 open ToolUp.Platform
 
 open System
-open System.Collections.Concurrent
+open System.Collections.Generic
 open System.Globalization
 open System.Text
 open System.Text.Json
@@ -14,9 +14,9 @@ open System.Threading
 open ToolUp.Platform.BlobStorage
 open ToolUp.Platform.Infra
 
-// ─── Durable co-editing store — Phase 756 ────────────────────────────
+// ─── Durable co-editing store ────────────────────────────────────────
 //
-// Phase 535 shipped `ICrdtDocumentStore` deliberately in-memory-only and
+// `ICrdtDocumentStore` first shipped deliberately in-memory-only, and
 // named the durable store as the demand-sized follow-up. This is it: the same seam, the same fifteen
 // contract cases, backed by the abstract `IBlobStorage` — so a document
 // survives every participant closing their tab AND the process being
@@ -51,7 +51,10 @@ open ToolUp.Platform.Infra
 //      documents `a` and `a/b` would share a `List` prefix and each
 //      would read the other's updates — a within-scope leak, and one
 //      that only shows up on the day some module picks a path-like id.
-//      `Uri.EscapeDataString` makes the segment boundary structural.
+//      `Uri.EscapeDataString` makes the segment boundary structural. It
+//      leaves `.` alone, so a segment that is empty, `.` or `..` would
+//      still be read as a path step by a backend that normalises names;
+//      the store refuses those three at its door.
 //   3. **One blob per update, named by sequence.** Blob stores offer no
 //      cross-provider atomic append, so an append is always a fresh
 //      unique blob — the same conclusion `PersistentEventStore` reached.
@@ -100,9 +103,9 @@ open ToolUp.Platform.Infra
 // A `Compact` failure is NOT swallowed — there the write is the
 // operation the caller asked for, not an optimisation on top of it.
 //
-// ## Single-instance, and precisely in what sense (the Phase 9c note)
+// ## Single-instance, and precisely in what sense
 //
-// Phase 535 flagged the in-memory default single-instance on two counts:
+// The in-memory default is single-instance on two counts:
 // the log lived in one process's memory, and fan-out is per-process.
 // This store answers the first and inherits the second, so the honest
 // statement is narrower than "durable therefore distributed":
@@ -111,18 +114,20 @@ open ToolUp.Platform.Infra
 //     the watermark is derived from it, so a new process reads exactly
 //     what the old one wrote. A client's retained cursor still resolves.
 //   * **Sequence assignment serialises on a per-document in-process
-//     gate**, so concurrent appends within one process each receive a
+//     gate**, held only while the document has an operation in flight
+//     (the gate map is bounded by concurrency, not by every document the
+//     process has ever touched), so concurrent appends within one process each receive a
 //     distinct sequence. Across processes there is no such gate: two
 //     writers may both derive watermark N and both write N+1. Nothing is
 //     LOST (the GUID suffix keeps the blob names distinct and both
 //     payloads are delivered), but a client whose cursor sits exactly at
 //     N+1 may be handed only one of them on catch-up. A multi-writer
 //     deployment therefore wants either the `IConditionalBlobStorage`
-//     ETag seam or a distributed lease around assignment — the Phase 9c
+//     ETag seam or a distributed lease around assignment — the
 //     distributed-companion shape — and this file is deliberately not
 //     that, because half a distributed store is worse than an honest
 //     single-instance one.
-//   * **Fan-out is per-process**, unchanged from 535: the relay
+//   * **Fan-out is per-process**, as in the in-memory default: the relay
 //     decorator publishes on the local `INotificationChannel`. Peers on
 //     other instances recover through `GetDiff` from their retained
 //     cursor, which is the same recovery path a dropped local event
@@ -146,11 +151,24 @@ module internal BlobCrdtLayout =
     [<Literal>]
     let private SnapshotLeaf = "snapshot.json"
 
+    /// A key segment no backend can read as a path step: not empty, and
+    /// not `.` or `..`, which percent-encoding leaves as they are.
+    let private isNamedSegment (value: string) =
+        not (String.IsNullOrEmpty value) && value <> "." && value <> ".."
+
+    /// Refuse a ref whose scope or document id is not a named segment.
+    /// Raised as `ArgumentException`, the store's posture for a request
+    /// it cannot serve (the seam has no error channel).
+    let validate (ref: CrdtDocRef) =
+        if not (isNamedSegment ref.Scope) then
+            invalidArg "ref" "a co-editing document's scope is not empty, '.' or '..'"
+        elif not (isNamedSegment ref.DocId) then
+            invalidArg "ref" "a co-editing document's id is not empty, '.' or '..'"
+
     /// Percent-encode one key segment so an opaque `DocId` containing a
     /// path separator cannot escape its own prefix. Never reversed — the
     /// ref always comes from the caller, never from a blob name.
-    let private segment (value: string) =
-        Uri.EscapeDataString(if isNull value then "" else value)
+    let private segment (value: string) = Uri.EscapeDataString value
 
     /// `crdt/{scope}/{docId}/` — everything for one document, and
     /// nothing belonging to any other.
@@ -287,6 +305,27 @@ module internal BlobCrdtErrors =
     let storage (operation: string) (ref: CrdtDocRef) (message: string) : 'T =
         failwith $"BlobCrdtDocumentStore.%s{operation} failed for document '%s{CrdtDocRef.toKey ref}': %s{message}"
 
+/// The bound on what one call may ask the durable co-editing store to
+/// write.
+module BlobCrdtLimits =
+
+    /// The largest payload `Append` stores and the largest merged base
+    /// `Compact` accepts: 4 MiB. Every byte of a payload is written to a
+    /// blob and later folded into the document's snapshot, so an
+    /// unbounded payload is an unbounded write and an unbounded read for
+    /// every participant who joins after it. A larger payload is refused
+    /// with `ArgumentException` before anything is read or written.
+    [<Literal>]
+    let MaxPayloadBytes = 4194304
+
+/// One per-document gate and the number of operations holding or
+/// awaiting it. The entry leaves the gate map when the count returns to
+/// zero.
+type internal BlobCrdtDocumentGate = {
+    Semaphore: SemaphoreSlim
+    mutable Holders: int
+}
+
 /// One document as storage currently holds it: the updates a joiner
 /// needs (snapshot then loose tail, in sequence order), the derived
 /// watermark, and how many loose blobs are outstanding against the
@@ -297,8 +336,7 @@ type internal BlobCrdtDocumentState = {
     LooseCount: int
 }
 
-/// Durable `ICrdtDocumentStore` over the composed `IBlobStorage` (Phase
-/// 756). Selected by `ServerConfig.CrdtDocuments = PersistentCrdtDocuments
+/// Durable `ICrdtDocumentStore` over the composed `IBlobStorage`. Selected by `ServerConfig.CrdtDocuments = PersistentCrdtDocuments
 /// policy`; `compose` wraps it in `NotifyingCrdtDocumentStore` exactly as
 /// it wraps the in-memory default, so fan-out is inherited rather than
 /// re-implemented.
@@ -326,20 +364,58 @@ type BlobCrdtDocumentStore(blobStorage: IBlobStorage, policy: CrdtSnapshotPolicy
     let updates =
         BlobDocumentStore<BlobCrdtCodec.StoredUpdate>(blobStorage, BlobCrdtCodec.update, logger)
 
-    /// One gate per document. The ref is the shard key, so two documents
-    /// never contend and no gate is ever held across a `Compact` of
-    /// another document (GP 12 rule 5).
-    let gates = ConcurrentDictionary<CrdtDocRef, SemaphoreSlim>()
+    /// One gate per document with an operation in flight. The ref is the
+    /// shard key, so two documents never contend and no gate is ever held
+    /// across a `Compact` of another document (GP 12 rule 5). An entry is
+    /// removed when its last holder leaves, so the map holds the
+    /// documents in use, never every document the process has touched.
+    let gates = Dictionary<CrdtDocRef, BlobCrdtDocumentGate>()
+
+    let enter (ref: CrdtDocRef) =
+        lock gates (fun () ->
+            let gate =
+                match gates.TryGetValue ref with
+                | true, gate -> gate
+                | _ ->
+                    let gate = {
+                        Semaphore = new SemaphoreSlim(1, 1)
+                        Holders = 0
+                    }
+
+                    gates[ref] <- gate
+                    gate
+
+            gate.Holders <- gate.Holders + 1
+            gate)
+
+    let leave (ref: CrdtDocRef) (gate: BlobCrdtDocumentGate) =
+        lock gates (fun () ->
+            gate.Holders <- gate.Holders - 1
+
+            if gate.Holders = 0 then
+                gates.Remove ref |> ignore
+                gate.Semaphore.Dispose())
 
     let withDocument (ref: CrdtDocRef) (work: unit -> Async<'T>) = async {
-        let gate = gates.GetOrAdd(ref, (fun _ -> new SemaphoreSlim(1, 1)))
-        do! gate.WaitAsync() |> Async.AwaitTask
+        BlobCrdtLayout.validate ref
+        let gate = enter ref
 
         try
-            return! work ()
+            do! gate.Semaphore.WaitAsync() |> Async.AwaitTask
+
+            try
+                return! work ()
+            finally
+                gate.Semaphore.Release() |> ignore
         finally
-            gate.Release() |> ignore
+            leave ref gate
     }
+
+    let refuseOversized (argument: string) (payload: byte[]) =
+        if not (isNull payload) && payload.Length > BlobCrdtLimits.MaxPayloadBytes then
+            invalidArg
+                argument
+                $"a co-editing payload is at most {BlobCrdtLimits.MaxPayloadBytes} bytes; this one is {payload.Length}"
 
     let CursorPrefix = "bcrdt1:"
 
@@ -483,6 +559,7 @@ type BlobCrdtDocumentStore(blobStorage: IBlobStorage, policy: CrdtSnapshotPolicy
     interface ICrdtDocumentStore with
         member _.Append(ref, payload, originSession) =
             withDocument ref (fun () -> async {
+                refuseOversized "payload" payload
                 let! document = readDocument ref
 
                 let update = {
@@ -554,6 +631,8 @@ type BlobCrdtDocumentStore(blobStorage: IBlobStorage, policy: CrdtSnapshotPolicy
 
         member _.Compact(ref, merged, covers) =
             withDocument ref (fun () -> async {
+                refuseOversized "merged" merged
+
                 let covered =
                     match decode covers with
                     | Some w when w > 0L -> w
