@@ -15,7 +15,7 @@ open SharedTypes
 open ToolUp.Platform.Config
 open ToolUp.Platform.Compose
 
-module PackageBounds = ToolUp.OpenXml.PackageBounds
+module PackageBounds = ToolUp.Tabular.PackageBounds
 
 // NOTE: `ToolUp.Platform.ConfigValidation` is referenced QUALIFIED below
 // rather than opened. Its `ValidationResult` carries `Ok` / `Error`

@@ -1,8 +1,8 @@
 # Phase 1317 — an uploaded Office file is bounded before it is opened
 
-**Ships in:** ToolUp.OpenXml, ToolUp.Tabular, ToolUp.DataSources.Excel and ToolUp.KnowledgeBase.Server, the next
-release after 0.48.0. Additive on the public surface: `ToolUp.OpenXml.PackageBounds` and `Xlsx.readRowsWithin` are
-new, and no member is removed, renamed or retyped. `ToolUp.Tabular` now depends on `ToolUp.OpenXml`.
+**Ships in:** ToolUp.Tabular, ToolUp.DataSources.Excel and ToolUp.KnowledgeBase.Server, the next release after
+0.48.0. Additive on the public surface: `ToolUp.Tabular.PackageBounds` and `Xlsx.readRowsWithin` are new, and no
+member is removed, renamed or retyped. No package gains a dependency.
 
 **Affected:** a deployment or a consumer module that reads `.docx`, `.xlsx`, `.xlsm` or `.pptx` files through the
 knowledge base, `ToolUp.Tabular` or the Excel data source, and only for a package that passes one of the limits

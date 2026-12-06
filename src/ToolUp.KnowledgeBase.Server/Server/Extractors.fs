@@ -13,7 +13,7 @@ open SharedTypes
 open KnowledgeBase.ServerJsonHelpers
 open ToolUp.Platform.Infra
 
-module PackageBounds = ToolUp.OpenXml.PackageBounds
+module PackageBounds = ToolUp.Tabular.PackageBounds
 
 // ─── Text extraction ──────────────────────────────────────────────
 

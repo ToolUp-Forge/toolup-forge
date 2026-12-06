@@ -27,7 +27,6 @@
         <Compile Include="ISvgRasterizer.fs" />
         <Compile Include="Figures.fs" />
         <Compile Include="Package.fs" />
-        <Compile Include="PackageBounds.fs" />
         <Compile Include="Import.fs" />
         <Compile Include="Emit.fs" />
         <Compile Include="Revisions.fs" />

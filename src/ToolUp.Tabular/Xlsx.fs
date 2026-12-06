@@ -56,8 +56,6 @@ open DocumentFormat.OpenXml.Spreadsheet
 /// this module is public for consumers that need raw rows.
 module Xlsx =
 
-    module PackageBounds = ToolUp.OpenXml.PackageBounds
-
     /// What a cell carried, with enough provenance for typed
     /// validation: text stays text, numbers keep their raw double
     /// plus whether the cell's number format is date-shaped.

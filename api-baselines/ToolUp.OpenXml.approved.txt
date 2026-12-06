@@ -186,47 +186,6 @@ ToolUp.OpenXml.Package.openEdit(System.IO.Stream) : DocumentFormat.OpenXml.Packa
 ToolUp.OpenXml.Package.openRead(System.IO.Stream) : DocumentFormat.OpenXml.Packaging.WordprocessingDocument
 ToolUp.OpenXml.Package.readCustomParts(DocumentFormat.OpenXml.Packaging.WordprocessingDocument) : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.OpenXml.CustomPart]
 ToolUp.OpenXml.Package.stylesPart(DocumentFormat.OpenXml.Packaging.WordprocessingDocument) : Microsoft.FSharp.Core.FSharpOption`1[DocumentFormat.OpenXml.Packaging.StyleDefinitionsPart]
-ToolUp.OpenXml.PackageBounds (class)
-ToolUp.OpenXml.PackageBounds.copyBounded(System.IO.Stream, System.Int64, System.IO.Stream) : Microsoft.FSharp.Core.FSharpOption`1[System.Int64]
-ToolUp.OpenXml.PackageBounds.openPresentation(ToolUp.OpenXml.PackageBounds+PackageLimits, System.IO.Stream) : Microsoft.FSharp.Core.FSharpResult`2[DocumentFormat.OpenXml.Packaging.PresentationDocument, ToolUp.OpenXml.PackageBounds+PackageViolation]
-ToolUp.OpenXml.PackageBounds.openSettings(ToolUp.OpenXml.PackageBounds+PackageLimits) : DocumentFormat.OpenXml.Packaging.OpenSettings
-ToolUp.OpenXml.PackageBounds.openSpreadsheet(ToolUp.OpenXml.PackageBounds+PackageLimits, System.IO.Stream) : Microsoft.FSharp.Core.FSharpResult`2[DocumentFormat.OpenXml.Packaging.SpreadsheetDocument, ToolUp.OpenXml.PackageBounds+PackageViolation]
-ToolUp.OpenXml.PackageBounds.openWordprocessing(ToolUp.OpenXml.PackageBounds+PackageLimits, System.IO.Stream) : Microsoft.FSharp.Core.FSharpResult`2[DocumentFormat.OpenXml.Packaging.WordprocessingDocument, ToolUp.OpenXml.PackageBounds+PackageViolation]
-ToolUp.OpenXml.PackageBounds.readBounded(System.IO.Stream, System.Int64) : Microsoft.FSharp.Core.FSharpOption`1[System.Byte[]]
-ToolUp.OpenXml.PackageBounds.scan(ToolUp.OpenXml.PackageBounds+PackageLimits, System.IO.Stream) : Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.Unit, ToolUp.OpenXml.PackageBounds+PackageViolation]
-ToolUp.OpenXml.PackageBounds+PackageLimits (class)
-ToolUp.OpenXml.PackageBounds+PackageLimits..ctor(System.Int32, System.Int64, System.Int64, System.Double)
-ToolUp.OpenXml.PackageBounds+PackageLimits.MaxCompressionRatio : System.Double { get }
-ToolUp.OpenXml.PackageBounds+PackageLimits.MaxEntries : System.Int32 { get }
-ToolUp.OpenXml.PackageBounds+PackageLimits.MaxPartBytes : System.Int64 { get }
-ToolUp.OpenXml.PackageBounds+PackageLimits.MaxTotalBytes : System.Int64 { get }
-ToolUp.OpenXml.PackageBounds+PackageLimitsModule (class)
-ToolUp.OpenXml.PackageBounds+PackageLimitsModule.RatioFloorBytes : System.Int64 (literal)
-ToolUp.OpenXml.PackageBounds+PackageLimitsModule.defaults : ToolUp.OpenXml.PackageBounds+PackageLimits { get }
-ToolUp.OpenXml.PackageBounds+PackageViolation (class)
-ToolUp.OpenXml.PackageBounds+PackageViolation.IsPartTooLarge : System.Boolean { get }
-ToolUp.OpenXml.PackageBounds+PackageViolation.IsRatioExceeded : System.Boolean { get }
-ToolUp.OpenXml.PackageBounds+PackageViolation.IsTooManyEntries : System.Boolean { get }
-ToolUp.OpenXml.PackageBounds+PackageViolation.IsTotalTooLarge : System.Boolean { get }
-ToolUp.OpenXml.PackageBounds+PackageViolation.Tag : System.Int32 { get }
-ToolUp.OpenXml.PackageBounds+PackageViolation+PartTooLarge (class)
-ToolUp.OpenXml.PackageBounds+PackageViolation+PartTooLarge.limit : System.Int64 { get }
-ToolUp.OpenXml.PackageBounds+PackageViolation+PartTooLarge.part : System.String { get }
-ToolUp.OpenXml.PackageBounds+PackageViolation+RatioExceeded (class)
-ToolUp.OpenXml.PackageBounds+PackageViolation+RatioExceeded.limit : System.Double { get }
-ToolUp.OpenXml.PackageBounds+PackageViolation+RatioExceeded.packageBytes : System.Int64 { get }
-ToolUp.OpenXml.PackageBounds+PackageViolation+Tags (class)
-ToolUp.OpenXml.PackageBounds+PackageViolation+Tags.PartTooLarge : System.Int32 (literal)
-ToolUp.OpenXml.PackageBounds+PackageViolation+Tags.RatioExceeded : System.Int32 (literal)
-ToolUp.OpenXml.PackageBounds+PackageViolation+Tags.TooManyEntries : System.Int32 (literal)
-ToolUp.OpenXml.PackageBounds+PackageViolation+Tags.TotalTooLarge : System.Int32 (literal)
-ToolUp.OpenXml.PackageBounds+PackageViolation+TooManyEntries (class)
-ToolUp.OpenXml.PackageBounds+PackageViolation+TooManyEntries.entries : System.Int32 { get }
-ToolUp.OpenXml.PackageBounds+PackageViolation+TooManyEntries.limit : System.Int32 { get }
-ToolUp.OpenXml.PackageBounds+PackageViolation+TotalTooLarge (class)
-ToolUp.OpenXml.PackageBounds+PackageViolation+TotalTooLarge.limit : System.Int64 { get }
-ToolUp.OpenXml.PackageBounds+PackageViolationModule (class)
-ToolUp.OpenXml.PackageBounds+PackageViolationModule.describe(ToolUp.OpenXml.PackageBounds+PackageViolation) : System.String
 ToolUp.OpenXml.ParagraphModel (class)
 ToolUp.OpenXml.ParagraphModel..ctor(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.OpenXml.Run], Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.OpenXml.RevisionMark], Microsoft.FSharp.Collections.FSharpList`1[System.Int32])
 ToolUp.OpenXml.ParagraphModel.CommentIds : Microsoft.FSharp.Collections.FSharpList`1[System.Int32] { get }

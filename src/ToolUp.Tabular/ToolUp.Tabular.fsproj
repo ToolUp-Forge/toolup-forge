@@ -5,7 +5,7 @@
         <PackageId>ToolUp.Tabular</PackageId>
         <Description>ToolUp.Tabular — typed CSV / XLSX ingestion for ToolUp.Platform consumers. Parses tabular files into typed rows against a declared column schema and returns a structured per-row / per-cell error report (row index, column, expected, actual, constraint violated) instead of throwing on first error. CSV leg is zero-dependency BCL RFC 4180; XLSX leg reads via DocumentFormat.OpenXml. Streaming row enumeration keeps large files out of memory.</Description>
         <PackageTags>fsharp;sdk;server;csv;xlsx;spreadsheet;ingestion;validation;tabular</PackageTags>
-        <!-- Phase 123 — single-tier companion (server-side; no Fable
+        <!-- Single-tier companion (server-side; no Fable
              client surface). Deliberately substrate-free: no
              ToolUp.Platform.* reference — parsing + validation is pure,
              so the companion's only dependency is the OpenXml reader
@@ -15,16 +15,15 @@
     </PropertyGroup>
     <ItemGroup>
         <!-- XLSX leg only. The CSV leg is BCL-only by design — no
-             vendor dependency (Phase 123 acceptance criterion). -->
+             vendor dependency. -->
         <PackageReference Include="DocumentFormat.OpenXml" />
-    </ItemGroup>
-    <ItemGroup>
-        <!-- The package bounds every XLSX open is held to. -->
-        <ProjectReference Include="..\ToolUp.OpenXml\ToolUp.OpenXml.fsproj" />
     </ItemGroup>
     <ItemGroup>
         <Compile Include="TabularTypes.fs" />
         <Compile Include="Csv.fs" />
+        <!-- The bounds every Office package open in the SDK is held to:
+             BCL-only, so the CSV leg stays vendor-free. -->
+        <Compile Include="PackageBounds.fs" />
         <Compile Include="Xlsx.fs" />
         <Compile Include="TabularReader.fs" />
     </ItemGroup>

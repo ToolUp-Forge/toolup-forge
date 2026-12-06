@@ -16,7 +16,7 @@ open DataManagementTypes
 open ToolUp.Platform.Infra
 
 module CsvWire = ToolUp.DataSources.Common.Csv
-module PackageBounds = ToolUp.OpenXml.PackageBounds
+module PackageBounds = ToolUp.Tabular.PackageBounds
 
 // ─── ToolUp.DataSources.Excel ─────────────────────────────────────
 //

@@ -16,7 +16,12 @@
 /// kept. The `open*` functions scan first and then open with
 /// `OpenSettings.MaxCharactersInPart` set from the same limits, so a part
 /// the scan admitted cannot be read past them either.
-module ToolUp.OpenXml.PackageBounds
+///
+/// It lives in this companion because every Office reader in the SDK can
+/// reach it here without a `ToolUp.Platform.*` vendor dependency (GP 1):
+/// the knowledge base's extractors and the Excel data source already
+/// reference it, and it adds no assembly reference of its own.
+module ToolUp.Tabular.PackageBounds
 
 open System
 open System.IO

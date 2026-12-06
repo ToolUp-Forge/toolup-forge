@@ -15,7 +15,7 @@ open System.Text
 open DocumentFormat.OpenXml
 open DocumentFormat.OpenXml.Packaging
 open Expecto
-open ToolUp.OpenXml.PackageBounds
+open ToolUp.Tabular.PackageBounds
 open KnowledgeBase
 
 // ─── Fixtures ─────────────────────────────────────────────────────
