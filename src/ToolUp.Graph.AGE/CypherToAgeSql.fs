@@ -10,7 +10,7 @@ open System.Text.RegularExpressions
 open Npgsql
 open ToolUp.Graph
 
-// ─── Phase 68c — Cypher→AGE SQL wrapping + agtype mapping (pure) ──────────────
+// ─── Cypher→AGE SQL wrapping + agtype mapping (pure) ────────────────────────
 //
 // The seam between the portable `IGraphStore` value model and Apache AGE's SQL
 // surface. Every function here is pure (no connection, no I/O), so the always-on
@@ -32,7 +32,7 @@ open ToolUp.Graph
 //   • Parameters ride a SINGLE bound Npgsql parameter `@p` — an agtype map the
 //     Cypher body reads via `$name`. Parameter VALUES are never string-
 //     interpolated into the `$ct$…$ct$` body, so an injection-attempt value
-//     (`'; DROP …`) is a literal map entry, never executed (task 68c.A).
+//     (`'; DROP …`) is a literal map entry, never executed.
 //
 //     `@p` is passed BARE — no `::agtype` cast. AGE parses the `cypher()` call
 //     itself and requires its third argument to be a plain `Param` node; a cast
@@ -51,11 +51,11 @@ open ToolUp.Graph
 //     and a string scalar comes back UNQUOTED (`carol`, not `"carol"`) — which
 //     is not parseable JSON, so `agtypeToGraphValue` would fold it to `VNull`.
 //     The uncast form yields exactly the annotated text the mapping half below
-//     is written against (`{…}::vertex`, `"carol"`). Both defects were latent
-//     until Phase 607 first ran this companion's conformance arm against a live
+//     is written against (`{…}::vertex`, `"carol"`). Both defects stayed
+//     latent until this companion's conformance arm first ran against a live
 //     AGE server; the pure pack's fixtures had always pinned the uncast shape.
 //
-// Storage shape mirrors the Neo4j companion (68b): a reserved `_id` carries the
+// Storage shape mirrors the Neo4j companion: a reserved `_id` carries the
 // substrate `NodeId`/`EdgeId` (value identity — never AGE's internal graphid,
 // rule 1); `_from`/`_to` carry an edge's endpoints for value-model round-trip;
 // `_scope` is stamped under property-partition. AGE vertices are single-label:
@@ -63,19 +63,26 @@ open ToolUp.Graph
 // none / more than one — see the README "Divergences").
 
 /// Raised by `CypherToAgeSql.injectScopeGuard` when a `Query` in
-/// property-partition mode contains a node pattern the guard cannot safely
-/// scope. Fail-closed: refusing is safer than running unscoped against a shared
-/// multi-tenant graph. Compose `GraphPerTenant` isolation (the default) to run
-/// arbitrary Cypher verbatim.
-type AgeScopeGuardException(cypher: string) =
+/// property-partition mode holds anything the scope guard cannot prove scoped
+/// (`Reason` says what): a node pattern it cannot read, the reserved `_scope`
+/// key named in the text, a procedure call, or a write that could set the
+/// scope. The query is refused and never reaches the database. Compose
+/// `GraphPerTenant` isolation (the default) to run arbitrary Cypher verbatim.
+type AgeScopeGuardException(cypher: string, reason: string) =
     inherit
         Exception(
             sprintf
-                "property-partition scope guard could not safely scope a node pattern in this query; refusing rather than running it unscoped. Query: %s. Use GraphPerTenant isolation for full arbitrary-Cypher support."
+                "property-partition scope guard refused this query: %s. It runs no query it cannot prove scoped. Query: %s. Use GraphPerTenant isolation for full arbitrary-Cypher support."
+                reason
                 cypher
         )
 
+    new(cypher: string) = AgeScopeGuardException(cypher, "a node pattern could not be scoped")
+
     member _.Cypher = cypher
+
+    /// Why the guard refused the query.
+    member _.Reason = reason
 
 // Not `[<RequireQualifiedAccess>]`: the store + shared-transaction seam `open`
 // this module for the reserved-key literals + the wrapping/mapping helpers, so
@@ -488,37 +495,17 @@ module CypherToAgeSql =
 
             Ok(sql, effective)
 
-    // ── Property-partition scope guard (mirrors the 68b Neo4j guard) ──
+    // ── Property-partition scope guard (shared with the Neo4j binding) ──
 
-    let private nodePatternRegex =
-        Regex(@"(^|[^\w`])\(([^()]*)\)", RegexOptions.Compiled)
-
-    /// Inject a `_scope` constraint into every node pattern of `cypher`
-    /// (property-partition mode). Fail-closed: a pattern the guard cannot
-    /// confidently rewrite raises `AgeScopeGuardException` rather than run
-    /// unscoped. In `GraphPerTenant` mode this is never called — the graph is
-    /// the boundary.
+    /// Inject `_scope: $__scope` into every node pattern of `cypher`
+    /// (property-partition mode), through the shared `CypherScopeGuard`. A
+    /// query the guard cannot prove scoped raises `AgeScopeGuardException`
+    /// naming why, and is never run. In `GraphPerTenant` mode this is never
+    /// called — the graph is the boundary.
     let injectScopeGuard (cypher: string) : string =
-        nodePatternRegex.Replace(
-            cypher,
-            fun (m: Match) ->
-                let lead = m.Groups.[1].Value
-                let inner = m.Groups.[2].Value.Trim()
-                let scopeClause = sprintf "%s: $%s" ScopeKey ScopeParam
-
-                if inner.Contains "{" then
-                    if inner.LastIndexOf '}' < inner.IndexOf '{' then
-                        raise (AgeScopeGuardException cypher)
-
-                    let braceIdx = inner.IndexOf '{'
-                    let head = inner.Substring(0, braceIdx + 1)
-                    let tail = inner.Substring(braceIdx + 1)
-                    sprintf "%s(%s%s, %s)" lead head scopeClause tail
-                elif inner = "" then
-                    sprintf "%s({%s})" lead scopeClause
-                else
-                    sprintf "%s(%s {%s})" lead inner scopeClause
-        )
+        match CypherScopeGuard.rewrite ScopeKey ScopeParam cypher with
+        | Ok scoped -> scoped
+        | Error reason -> raise (AgeScopeGuardException(cypher, reason))
 
     // ── Transient-fault classification (GP 12 rule 3) ────────────────
 
@@ -552,7 +539,7 @@ module CypherToAgeSql =
     /// without it every match below falls through to `StorageFailure`, and the
     /// whole `SqlState` classification — including the retryable/non-retryable
     /// split GP 12 rule 3 requires callers to act on — silently never fires.
-    /// (Latent until Phase 607 first ran this arm against a live AGE server: a
+    /// (It stayed latent until this arm first ran against a live AGE server: a
     /// malformed query returned `StorageFailure`, not `MalformedQuery`.)
     let rec classifyError (ex: exn) : GraphError =
         match ex with
