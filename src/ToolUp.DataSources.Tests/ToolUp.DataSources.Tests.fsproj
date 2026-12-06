@@ -74,6 +74,7 @@
              run under its declared principal, end to end in process. -->
         <Compile Include="Tests\DeclaredDeliveryTests.fs" />
         <Compile Include="FileSourceScopeTests.fs" />
+        <Compile Include="ResultCapTests.fs" />
         <Compile Include="AmbientCredentialTests.fs" />
         <!-- Phase 722 — the unregistered-[<Tests>]-list guard, source-linked from
              ToolUp.Platform.Tests so there is one implementation. -->
