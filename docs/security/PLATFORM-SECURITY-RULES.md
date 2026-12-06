@@ -807,8 +807,10 @@ section eliminates structurally.
 > `docs/platform/security.md` (§"Validator coverage as a hardening lever")
 
 > **AZ-5 — Module authorisation runs through a single choke point; modules do not
-> check permissions themselves.**
-> *Enablement:* Default on (applied by the module-registration helper).
+> check permissions themselves, and the platform's own Owner/Admin write gates
+> decide through one function that names every subject kind.**
+> *Enablement:* Default on (applied by the module-registration helper); the write
+> gate is always on.
 > The permission model is three-layered: a deployment-wide platform role, a
 > per-team role (`Owner` / `Admin` / `Member`), and a per-team-per-module
 > permission with an explicit implication hierarchy declared in one place. Module
@@ -817,6 +819,21 @@ section eliminates structurally.
 > sanctioned authorisation choke point in module code — modules do not check
 > permissions themselves, and the wrap is applied by the module-registration
 > helper rather than by each module author remembering it.
+> The platform's own configuration-style APIs are not module code, and they do
+> check: configuration, user schemas, feature flags, index maintenance, data
+> migrations, module visibility, scheduled jobs, data sources, model execution,
+> form authoring and AI settings each guard their writes in the handler. Each
+> asks one function, `WriteGate.require`, which matches every subject kind by
+> name, so a new kind does not compile until it has a verdict. The verdicts:
+> "An authenticated user owns their personal scope and may write to it; a
+> service account needs a declared permission; a claim bearer is refused." A
+> team member writes when its role on the team is `Owner` or `Admin`; a service
+> account (a claim bearer whose claim is a service-account claim) writes when
+> its declared permissions grant `Write` on the surface the gate names
+> (`WriteGate.Surface`, `_platform.<surface>`); any other claim bearer is
+> refused; "a publication reader ... is refused: it has no scope to own"; an
+> anonymous session holds no persistent scope, so the handlers whose store
+> needs one refuse it where they resolve the scope.
 > **Evidence:** `src/ToolUp.Platform.Core/Shared/Types/PermissionTypes.fs`
 > (the permission values and `ModulePermission.implies`) ·
 > `src/ToolUp.Platform.Core/Shared/Types/RoleTypes.fs` and
@@ -826,6 +843,10 @@ section eliminates structurally.
 > `src/ToolUp.Platform.Server/Server/Teams/TeamManagement.fs` ·
 > `src/ToolUp.Platform.Server/Server/RemotingHelpers.fs`
 > (the module-access gate `ServerModule.withGuardedApi` installs) ·
+> `src/ToolUp.Platform.Server/Server/MaintenanceApiHandler.fs`
+> (`WriteGate.require`, the verdict per subject kind) ·
+> `src/ToolUp.Platform.Tests/WriteGateSubjectKindTests.fs`
+> (each handler's write path, once per subject kind) ·
 > `src/ToolUp.Platform.Tests/Contracts/IPermissionStoreContract.fs` ·
 > `docs/platform/auth.md` (§"Permissions + roles")
 
