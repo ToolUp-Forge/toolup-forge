@@ -824,10 +824,12 @@ ToolUp.Platform.Scope.Teams.TeamInvitationHandler.tryConsumePendingForUser(ToolU
 ToolUp.Platform.Scope.Teams.TeamInvitationHandler.validateInviteToken(ToolUp.Platform.Scope.IShareTokenStore, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[System.Tuple`2[ToolUp.Platform.ShareTokenClaim, ToolUp.Platform.TeamRole], System.String]]
 ToolUp.Platform.Scope.TokenAttemptThrottle (class)
 ToolUp.Platform.Scope.TokenAttemptThrottle..ctor(System.Int32, System.TimeSpan)
+ToolUp.Platform.Scope.TokenAttemptThrottle.Count : System.Int32 { get }
 ToolUp.Platform.Scope.TokenAttemptThrottle.FailureCount(System.String, System.DateTime) : System.Int32
 ToolUp.Platform.Scope.TokenAttemptThrottle.Forget(System.String) : System.Void
 ToolUp.Platform.Scope.TokenAttemptThrottle.IsThrottled(System.String, System.DateTime) : System.Boolean
 ToolUp.Platform.Scope.TokenAttemptThrottle.MaxFailures : System.Int32 { get }
+ToolUp.Platform.Scope.TokenAttemptThrottle.Prune(System.DateTime) : System.Void
 ToolUp.Platform.Scope.TokenAttemptThrottle.RecordFailure(System.String, System.DateTime) : System.Int32
 ToolUp.Platform.Scope.TokenAttemptThrottle.Window : System.TimeSpan { get }
 ToolUp.Platform.Scope.UsageQueryApiHandler (class)
