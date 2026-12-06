@@ -13,11 +13,11 @@ open ToolUp.Platform.VectorKnowledgeTypes
 open ToolUp.Platform.Infra
 open ToolUp.Platform.Compose
 
-// ─── CoverageNarrative (Phase 707) ───────────────────────────────────
+// ─── CoverageNarrative ───────────────────────────────────
 //
 // **The problem this closes.** The population tier keeps per-subject
 // prose out of the retrieval corpus deliberately: a fact base of 300,000
-// SKUs must not become 300,000 knowledge chunks, and Phase 520's whole
+// SKUs must not become 300,000 knowledge chunks, and the fact tier's whole
 // argument is that a fact is an assertion to be *queried*, never prose to
 // be *retrieved*. The cost of that correctness is invisibility. A user
 // asks "which SKUs have the worst elasticity?", plain vector retrieval
@@ -55,15 +55,15 @@ open ToolUp.Platform.Compose
 //      exact count would be wrong the moment the next fact landed and
 //      would not be rewritten to fix it.
 //
-//   3. *Its disclosure posture is Phase 705's, applied by the SAME fold.*
+//   3. *Its disclosure posture is the coverage tool's, applied by the SAME fold.*
 //      A metric whose population this principal may not see reports its
 //      EXISTENCE and the restricting POLICY, and nothing else — the
-//      705.B outcome, derived here through `PopulationDisclosure.fold`
-//      (Phase 706's shared partition) rather than through a second
+//      coverage tool's outcome, derived here through `PopulationDisclosure.fold`
+//      (the shared partition) rather than through a second
 //      implementation that would agree for a while and then quietly not.
 //      That fold judges the document once, when it is written. Because
 //      the document cites its facts by `factRef`, retrieval re-gates
-//      every one of them on every turn (Phase 775), so a later deny is
+//      every one of them on every turn, so a later deny is
 //      honoured without regenerating the document; that read-side check,
 //      not this write-side fold, is the authoritative one.
 //
@@ -100,16 +100,16 @@ module CoverageNarrative =
     /// prevent.
     let settingsKey (metricId: string) : string = sprintf "metric-coverage:%s" metricId
 
-    // ── The coverage record (707.A input) ─────────────────────────
+    // ── The coverage record (the generator's input) ─────────────────────────
     //
-    // Phase 705 computes exactly this and renders it straight to JSON.
+    // The coverage tool computes exactly this and renders it straight to JSON.
     // Naming it as a value is what lets the generator be a pure function
     // of (declaration, coverage) — testable without a store, and unable
     // to reach for a population value it was not given.
 
     /// What the disclosure probe established about the caller's
     /// permission to be told anything about one population. The three
-    /// outcomes are Phase 705.B's, unchanged.
+    /// outcomes are the coverage tool's, unchanged.
     type CoveragePosture =
         /// At least one probed head is disclosable; the coverage detail
         /// may be described. Carries the policy refs of anything the
@@ -136,8 +136,10 @@ module CoverageNarrative =
         Hierarchy: SubjectDefinition
         Posture: CoveragePosture
         /// `None` whenever the posture withholds the detail — the same
-        /// one-shape rule Phase 705's JSON row follows, so "withheld" and
-        /// "empty" stay distinguishable.
+        /// one-shape rule the coverage tool's JSON row follows, so
+        /// "withheld" and "empty" stay distinguishable. Existence-level
+        /// only: the magnitude block (minimum, maximum, mean) is never
+        /// carried, because the document never renders a member's value.
         Stats: PopulationStats option
         /// A bounded sample of this population's facts, every one of them
         /// disclosable to the acting principal. Empty under a withholding
@@ -152,7 +154,7 @@ module CoverageNarrative =
         Populations: HierarchyCoverage list
     }
 
-    // ── Cardinality bands (707.B) ─────────────────────────────────
+    // ── Cardinality bands ─────────────────────────────────
 
     /// The order-of-magnitude band a count falls in. Exact integer
     /// comparisons rather than `log10`, because `log10 1000.0` is
@@ -186,7 +188,7 @@ module CoverageNarrative =
         | 6 -> "between 100,000 and 999,999"
         | _ -> "1,000,000 or more"
 
-    // ── The material-change band (707.B) ──────────────────────────
+    // ── The material-change band ──────────────────────────
 
     /// One hierarchy's coverage reduced to the axes a supersession is
     /// allowed to turn on.
@@ -329,7 +331,7 @@ module CoverageNarrative =
         | None -> true
         | Some prior -> prior <> current
 
-    // ── The generator (707.A) ─────────────────────────────────────
+    // ── The generator ─────────────────────────────────────
 
     let private metricSpan (label: string) (value: string) = Metric(label, value, None)
 
@@ -358,7 +360,7 @@ module CoverageNarrative =
         match d.Context with
         | Some context when not (String.IsNullOrWhiteSpace context) -> [
             // Verbatim, and quoted as the analyst's own words. The
-            // registry's context is prose, never data (Phase 705.A):
+            // registry's context is prose, never data:
             // rewriting it here would put a second, drifting
             // interpretation of the metric into the corpus beside the
             // declared one.
@@ -389,8 +391,8 @@ module CoverageNarrative =
                     // the "value" are both COVERAGE (which subject, which
                     // period). The fact's own value is never rendered; the
                     // `factRef` is what carries the citation, and it is
-                    // what Phase 521.D stamps into the chunk's metadata so
-                    // the Phase 522 fact-to-narrative join can prefer this
+                    // what the indexer stamps into the chunk's metadata so
+                    // the fact-to-narrative join can prefer this
                     // chunk when one of these facts is resolved.
                     Metric(fact.Subject, fact.Period, Some fact.FactId)
                 ])
@@ -587,7 +589,7 @@ module CoverageNarrative =
                 ((Instant.toDateTime period.To).ToString "yyyy-MM-dd")
 
     /// Read one (metric, hierarchy) pair's coverage, folding the gate's
-    /// verdicts through `PopulationDisclosure.fold` — Phase 706's shared
+    /// verdicts through `PopulationDisclosure.fold` — the shared
     /// partition, so this door and the two population doors cannot
     /// disclose differently. `None` when the pair holds no facts.
     let readHierarchy
@@ -625,11 +627,8 @@ module CoverageNarrative =
 
                     // An id the gate returned no verdict for is denied,
                     // conservatively — the door never fails open. Same
-                    // rule as both population doors', for the same reason.
-                    let verdictFor (factId: string) =
-                        verdicts
-                        |> Map.tryFind factId
-                        |> Option.defaultValue (FactNotDisclosable "unknown-fact")
+                    // rule as the population doors', for the same reason.
+                    let verdictFor = FactDisclosureGate.verdictFor verdicts
 
                     let disclosure = PopulationDisclosure.fold verdictFor ranked
 
@@ -673,7 +672,12 @@ module CoverageNarrative =
                             Some {
                                 Hierarchy = hierarchy
                                 Posture = Describable policies
-                                Stats = Some result.Stats
+                                // Existence only: the document renders
+                                // counts and period reach, and a magnitude
+                                // it never renders is one it must not carry
+                                // either, since the probe above judged only
+                                // the head of the ranking.
+                                Stats = Some(PopulationDisclosure.existenceOnly result.Stats)
                                 Cited = cited
                             }
         }
@@ -702,7 +706,7 @@ module CoverageNarrative =
             }
         }
 
-    // ── The delegated path (Phase 889) ────────────────────────────
+    // ── The delegated path ────────────────────────────
     //
     // A delegated metric's population lives in a declared fact table, and
     // the fact tier holds only the rows an answer quoted. Its coverage is
@@ -824,7 +828,7 @@ module CoverageNarrative =
             }
         }
 
-    // ── The compose-time options (707.C) ──────────────────────────
+    // ── The compose-time options ──────────────────────────
 
     /// Which scopes a coverage narrative is committed in, and as whom.
     ///
@@ -868,7 +872,7 @@ module CoverageNarrative =
             Principal = principal
         }
 
-    // ── The trigger (707.B) ───────────────────────────────────────
+    // ── The trigger ───────────────────────────────────────
 
     /// Optional-substrate lookup, at module level because an explicit
     /// type parameter is not allowed on a `let` inside a class.
@@ -881,7 +885,7 @@ module CoverageNarrative =
     /// change, recommits.
     ///
     /// **Both assertion doors funnel into one hook.** `Assert` is a batch
-    /// of one everywhere below the interface (Phase 704 made it so
+    /// of one everywhere below the interface (the store made it so
     /// inside the store), and it is a batch of one here too: each door
     /// hands the SAME function the same `FactDraft list`, so a batch
     /// assertion triggers exactly what a scalar assertion triggers. Two
@@ -932,7 +936,7 @@ module CoverageNarrative =
                     return ()
                 else
                     // A registry-less deployment has told the platform
-                    // nothing about what its facts MEAN (Phase 519),
+                    // nothing about what its facts MEAN,
                     // so there is no metric family to describe and no
                     // context to quote — the document would be counts
                     // with no subject. Skipped rather than
@@ -946,7 +950,7 @@ module CoverageNarrative =
                             match tryResolve<IFactDisclosureGate> services with
                             | None -> return ()
                             | Some gate ->
-                                // Phase 889 — a delegated metric's coverage
+                                // A delegated metric's coverage
                                 // comes from its table's last run. The walks
                                 // are the inner store itself when it is the
                                 // delegated store, else the composed ones.
