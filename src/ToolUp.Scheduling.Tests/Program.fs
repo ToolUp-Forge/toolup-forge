@@ -1,6 +1,7 @@
 module ToolUp.Scheduling.Tests.Program
 
 open Expecto
+open ToolUp.Scheduling.Tests
 open ToolUp.Scheduling.Tests.InProcess
 open System.Reflection
 open ToolUp.Platform.Tests.Support
@@ -26,6 +27,9 @@ let private registeredTests =
         MicrosoftGraphCalendarBridgeTests.tests
         // Phase 971 - a refused calendar-link delete is reported.
         Phase971SchedulingTests.tests
+        // A booking is changed only by its owner or an admin; booking writes
+        // serialise per resource; the slot search is bounded.
+        SchedulingAuthorizationTests.tests
     ]
 
 /// Phase 722 — the registered list plus the guard that makes an

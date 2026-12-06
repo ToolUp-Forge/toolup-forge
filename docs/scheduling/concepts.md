@@ -109,43 +109,32 @@ Slot length is therefore a property of the *query*, not of the resource. Times a
 
 Result: no race condition between listing and booking, because slots are derived rather than persisted — and `Book` re-runs conflict detection before it writes regardless.
 
+**A search is bounded before it starts.** The candidates are walked one slot length apart, so the work grows with the window divided by the slot length. `SlotSearchLimits.defaults` caps both: a window of at most **92 days** and at most **20 000 candidate slots** (a quarter of 15-minute slots fits; a month of one-minute slots does not). Through `ISchedulingApi.FindAvailableSlots` an over-limit search answers `Error (WindowTooWide …)` or `Error (TooManySlots …)` — a `SlotSearchRefusal` naming what was asked and the limit — before any slot is computed. A direct caller of `IBookingScheduler.FindAvailableSlots` on the shipped `BookingScheduler` gets an `ArgumentOutOfRangeException` naming the same refusal; check `SlotSearchLimits.check` first to branch instead.
+
 ## Concurrency model
 
-`Book` uses a `SemaphoreSlim` per `ResourceId`:
-
-```fsharp skip=fragment
-let private locks = ConcurrentDictionary<ResourceId, SemaphoreSlim>()
-
-let private getLock (resourceId: ResourceId) =
-    locks.GetOrAdd(resourceId, fun _ -> new SemaphoreSlim(1, 1))
-
-let book (request: BookingRequest) : Async<Result<Booking, BookingError>> = async {
-    let lock = getLock request.ResourceId
-    do! lock.WaitAsync() |> Async.AwaitTask
-    try
-        // 1. Read existing bookings for the resource in the request's time range
-        let! existing = entityStore.Query<Booking> (...)
-
-        // 2. Validate slot is Free
-        if existsConflict existing request then
-            return Error SlotOccupied
-        else
-            // 3. Persist new booking
-            let booking = { BookingId = newGuid(); ... }
-            let! _ = entityStore.Save booking
-            return Ok booking
-    finally
-        lock.Release() |> ignore
-}
-```
+Every booking write on the shipped `BookingScheduler` — `Book`, `Reschedule`, `Cancel`, `MarkNoShow` — runs under a lock per scope and `ResourceId`, a `SemaphoreSlim(1, 1)`. Conflict detection and the save it admits happen inside one hold of the lock, so two concurrent bookings for the same slot produce one booking and one `Conflicts` refusal, never two bookings. `Reschedule`, `Cancel` and `MarkNoShow` re-read the booking under the lock, so none of them acts on a copy another write has moved.
 
 Per-resource lock means:
 - Concurrent bookings against **different** resources don't contend (high throughput).
 - Concurrent bookings against the **same** resource serialise (no double-booking).
 
-The lock is in-process. For multi-instance deployments, a distributed lock (Redis, etcd, or `IDistributedLock` companion) replaces it. Currently single-instance only; multi-instance is a future extension.
+The lock is in-process: it serialises the writes one server instance makes. A deployment that runs several instances against one store serialises per resource across them with an `IBookingScheduler` of its own — a single grain or actor per resource, or a distributed lock around the same detect-then-save step (portability rule 5 on the interface). See [extending.md](extending.md).
 
-`SemaphoreSlim` instances live for the process lifetime; not GC'd as resources come and go. For deployments with thousands of resources cycling per day, the leak is real but slow (`SemaphoreSlim` is ~80 bytes). For typical deployments, fine.
+The `SemaphoreSlim` instances live for the process lifetime, one per resource ever written; a deployment cycling thousands of resources a day keeps that many small objects (each is about 80 bytes).
+
+## Who may change what
+
+`ISchedulingApi` runs inside the caller's own storage scope, and inside it the handler gates the writes that change something another member owns, through the platform's shared write gate (`WriteGate.require`):
+
+| Call | Who may make it |
+|---|---|
+| `Book` | anyone in the scope. The server sets the new booking's `Id`, `BookedBy` (the caller) and `Version`; whatever the client sent there is discarded, so `Book` only ever creates. |
+| `Cancel`, `Reschedule`, `MarkNoShow` | the user who booked it, or an Owner/Admin of the team. |
+| `RegisterResource`, `AddAvailabilityException`, `RemoveAvailabilityException` | an Owner/Admin of the team. |
+| every read, `DetectConflicts`, `ExpandRecurrence`, `FindAvailableSlots` | anyone in the scope. |
+
+A signed-in user in its personal scope owns the scope and passes the gate; a service account passes where it declares `Write` on the module name `_scheduling` (`SchedulingApiHandler.WriteSurface`); a share-link claim bearer and a publication reader are refused. A refused gated write answers `Error (NotPermitted reason)`, a `SchedulingError`, beside `Error (BookingFailed e)` for the scheduler's own refusals.
 
 ## Recurrence expansion
 
@@ -234,8 +223,8 @@ In `Anonymous` / `AuthenticatedEphemeral` modes, scheduling works but data doesn
 ## Performance
 
 - **`ListSlots` cost**: O(slots_in_range × bookings_in_range). Bookings indexed on `(ResourceId, Start)` so the range query is fast. Single-resource one-week queries return in <50ms even with thousands of bookings.
-- **`Book` cost**: one entity-store read (for conflict check) + one write. Bounded by the lock holding time — typically <10ms per booking.
-- **`BookSeries` cost**: one entity-store read (range query for the series window) + N writes. Atomic across the writes via the lock.
+- **`Book` cost**: one entity-store read (for conflict check) + one write, under the resource's lock — typically <10ms per booking.
+- A recurring series is booked one occurrence at a time; there is no series call, so no lock spans the series.
 
 For high-frequency booking (real-time bidding, ticketing platforms), the per-resource lock would bottleneck — distributed-lock companions are the migration path.
 
