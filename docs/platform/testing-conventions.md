@@ -294,7 +294,8 @@ the branch was merged into it, is not evidence about the tree being pushed. Two 
    record's `ciOnly` legs, so a green run covers more than the local full lane does. It runs on
    hosted runners, not on the machine that does the work, so it holds no local gate, and the workflow's concurrency
    group keys on the ref, so two branches gated at once run side by side and never cancel each other. A newer run on
-   the SAME branch cancels the older one, and a cancelled run is red, never green. A dispatched run deploys and
+   the SAME branch cancels the older one, and a cancelled run is red, never green. A run on `main` is never cancelled
+   by a later push: each runs to completion, so every landed commit has its own verdict. A dispatched run deploys and
    publishes nothing; the trigger's comment in `checks.yml` pins why.
 2. **The local full lane**, `pwsh ./verify.ps1` with `TOOLUP_TEST_LANE` unset. It is the fallback, for three cases:
    - **CI cannot be asked**: an Actions outage, a runner queue that does not move, or a branch the workflow cannot
@@ -309,11 +310,14 @@ A landing on the local full lane did not run the record's `ciOnly` legs, and say
 and the legs whose reads cover a path the change touches as not gated and touched. A dispatched `checks` run did run
 them. Neither selected lane (`fast`, `affected`, `preflight`, `prose`) is citable, whichever machine runs it.
 
-**What it costs.** `verify-all` is the long pole of a run. Measured once, over the 45 green `verify-all` jobs from
-2026-11-25 to 2026-12-06 (`gh run list --workflow checks.yml`, then each run's jobs): 39 to 59 minutes, most of them
-47 to 58. The local full lane's figure is in `gate-timings.json`, and it holds the machine for all of it. The job's
-`timeout-minutes` is 60 outside the weekly schedule: eleven of those 45 jobs took 58 minutes or longer, and on
-2026-12-05 one run was killed by the timeout, so the bound is close enough to read as a red.
+**What it costs.** `verify-all` is the long pole of a run. Measured over the 111 green `verify-all` jobs of every
+event from 2026-11-25 to 2026-12-06 (`gh run list --workflow checks.yml`, then each run's jobs): median 50 minutes,
+95th percentile 58, longest 59.8, in two bands by runner speed (about 37 to 50 and 55 to 60). Of that, the solution
+build is 8 to 14 minutes and the `Samples` row is the longest single row (median 12.8 minutes). The local full lane's
+figure is in `gate-timings.json`, and it holds the machine for all of it. The job's `timeout-minutes` is 90 outside
+the weekly schedule: at 60, three jobs in that window were killed with every pack green so far, and a run that reads
+red for no defect is what a citable gate must never do. The bound stays finite, so a hang still fails; the job's
+comment in `checks.yml` carries the measurement behind the figure.
 
 ### CI runs on Linux only: what the citable gate does not cover
 

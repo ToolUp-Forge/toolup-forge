@@ -120,6 +120,212 @@ type GroundingPolicy = {
     PeriodPatterns: Regex list
 }
 
+// ─── A figure read through a declared view ───────────────────────────
+//
+// A view-sourced series point carries no fact id: its provenance is the
+// series' view identity. A narrative cites one as a `view:` reference naming
+// the view, its version, the drawn column, its arguments, the read (the
+// subject prefix and period range a page reads) and the point (its subject
+// and period). The gate admits it by DERIVATION, as it fits a forecast again:
+// it reads the view again for the narrative's reader at the narrative's
+// surface and compares the point. The facts behind the point are derived in
+// the same re-read, so the certificate traces the figure to published facts.
+// The fact tier's view registry implements the kind
+// (`ViewRegistry.citations`); it rides the citable-reference seam, so the
+// gate needs no view type and finds it among the kinds it is given.
+
+/// Why a `view:` reference does not resolve. Each case names what to repair.
+[<RequireQualifiedAccess>]
+type ViewCitationRefusal =
+    /// The reference is not the `view:` grammar.
+    | MalformedReference of reference: string
+    /// No view of this id is registered.
+    | UndeclaredView of view: string * declared: string list
+    /// The view does not take the arguments the reference names: an unknown
+    /// parameter, a required one missing, or a value of the wrong type.
+    | ArgumentsNotTaken of view: string * reason: string
+    /// The read the reference names was refused: a column the view does not
+    /// answer, a view that cannot be drawn as a series, a slice or an
+    /// evaluation refused.
+    | ReadRefused of view: string * reason: string
+    /// The view's result has no point at the subject and period cited.
+    | NoSuchPoint of view: string * subject: string * period: string
+    /// The point is there and holds no number.
+    | PointWithoutValue of view: string * subject: string * period: string
+
+/// What a `view:` reference re-reads to, when it holds.
+type ViewCitationRecord = {
+    /// The reference as cited.
+    Reference: string
+    /// The view's id, version, pipeline hash and model hash, as the re-read
+    /// evaluated it.
+    View: FactSeriesViewIdentity
+    /// The drawn column.
+    Column: string
+    /// The arguments, `name=value` as the reference writes them, by name.
+    Arguments: string list
+    /// The read's subject prefix (member ids), as a page reads the view.
+    ReadPrefix: string list
+    /// The read's period start, inclusive.
+    ReadFrom: DateTime
+    /// The read's period end, exclusive.
+    ReadTo: DateTime
+    /// The point's subject (member ids from the hierarchy root).
+    Subject: string list
+    /// The point's period start, inclusive.
+    PeriodFrom: DateTime
+    /// The point's period end, exclusive.
+    PeriodTo: DateTime
+    /// The point's number.
+    Value: decimal
+    /// The point's number rendered in the column's display format, as the
+    /// page draws it.
+    Rendering: string
+    /// Whether a stated `%` reads the value as a fraction.
+    PercentAsFraction: bool
+    /// The published facts the point was computed from, in slice order. A
+    /// point over a single fact names exactly that fact.
+    Inputs: string list
+    /// How many there were; more than `Inputs` holds when the list was capped.
+    InputCount: int
+    /// `true` when `Inputs` are the point's own facts; `false` when the view
+    /// combines rows (a join, a ranking, a grouping that is not the point's
+    /// own subject and period), so they are every fact the read's lineage read.
+    PointLocal: bool
+}
+
+/// What re-reading a `view:` reference answers.
+type ViewCitationCheck =
+    /// The point holds, with the figure and the facts behind it.
+    | ViewCitationHolds of ViewCitationRecord
+    /// The view has moved to another version since the reference was minted.
+    | ViewCitationMoved of version: string
+    /// The point exists, and the reader may not see it at this surface.
+    | ViewCitationWithheld of policyRef: string
+    /// The reference does not resolve, and why.
+    | ViewCitationRefused of ViewCitationRefusal
+
+/// A citable reference kind that re-reads a declared view for the narrative's
+/// reader at the narrative's surface. The grounding gate takes the kind named
+/// `ViewCitation.ReferenceKind` through this face when it offers it; the
+/// plain `Resolve` (a scope id and no surface) answers `Unresolved`, since a
+/// view is only ever read under a resolved scope's gate.
+///
+/// GP 12 audit: identity by value (strings and records), async at the
+/// boundary, no callbacks, no state between calls.
+type IViewCitationKind =
+    inherit ICitableReferenceKind
+
+    /// Re-read the view a reference id (the part after the `:`) names, for
+    /// `principal` in `scope`, every slice judged at `surface`.
+    abstract Recheck:
+        scope: ResolvedScope * principal: string * surface: FactEgressSurface * referenceId: string ->
+            Async<ViewCitationCheck>
+
+/// The `view:` reference kind: its name, its certificate admission and the
+/// wording of its refusals.
+[<RequireQualifiedAccess>]
+module ViewCitation =
+
+    /// The reference kind of a figure read through a declared view, and the
+    /// kind its certificate admission carries.
+    [<Literal>]
+    let ReferenceKind = "view"
+
+    /// The view's id, then its version.
+    [<Literal>]
+    let ViewAttribute = "view"
+
+    /// The view's pipeline hash, then the hash of the model it was checked
+    /// against.
+    [<Literal>]
+    let IdentityAttribute = "identity"
+
+    /// The drawn column.
+    [<Literal>]
+    let ColumnAttribute = "column"
+
+    /// The arguments, `name=value`, by name.
+    [<Literal>]
+    let ArgumentsAttribute = "arguments"
+
+    /// The read: its subject prefix, its period start, its period end.
+    [<Literal>]
+    let ReadAttribute = "read"
+
+    /// The point: its subject, its period start, its period end.
+    [<Literal>]
+    let PointAttribute = "point"
+
+    /// How many facts are behind the point, and whether they are the point's
+    /// own (`point`) or every fact the read's lineage read (`read`).
+    [<Literal>]
+    let InputCountAttribute = "inputCount"
+
+    /// An instant as a reference and a certificate write it: the day alone at
+    /// midnight, else the round-trip form.
+    let instant (t: DateTime) : string =
+        if t.TimeOfDay = TimeSpan.Zero then
+            t.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
+        else
+            t.ToString("o", CultureInfo.InvariantCulture)
+
+    /// One sentence naming what to repair.
+    let describe (refusal: ViewCitationRefusal) : string =
+        match refusal with
+        | ViewCitationRefusal.MalformedReference reference ->
+            sprintf
+                "reference '%s' is not a view reference (view:<view>@<version>/<column>/<read subject>/<read from>/<read to>/<subject>/<from>/<to>[/<name>=<value>]…)"
+                reference
+        | ViewCitationRefusal.UndeclaredView(view, declared) ->
+            sprintf
+                "no view '%s' is declared; the declared views are %s"
+                view
+                (match declared with
+                 | [] -> "none"
+                 | ds -> ds |> List.map (sprintf "'%s'") |> String.concat ", ")
+        | ViewCitationRefusal.ArgumentsNotTaken(view, reason) ->
+            sprintf "view '%s' does not take the arguments cited: %s" view reason
+        | ViewCitationRefusal.ReadRefused(view, reason) -> sprintf "view '%s' could not be read: %s" view reason
+        | ViewCitationRefusal.NoSuchPoint(view, subject, period) ->
+            sprintf "view '%s' has no point for '%s' over %s" view subject period
+        | ViewCitationRefusal.PointWithoutValue(view, subject, period) ->
+            sprintf "view '%s' holds no number for '%s' over %s" view subject period
+
+    /// The admission a cited view point is sealed as at `location`: the view,
+    /// its identity, the column, the arguments, the read, the point, its
+    /// rendering and the facts behind it, ordered by name as the signed body
+    /// orders them.
+    let admission (location: string) (record: ViewCitationRecord) : CertificateAdmission = {
+        Kind = ReferenceKind
+        Reference = record.Reference
+        Location = location
+        Attributes =
+            [
+                ViewAttribute, [ record.View.ViewId; record.View.Version ]
+                IdentityAttribute, [ record.View.PipelineHash; record.View.ModelHash ]
+                ColumnAttribute, [ record.Column ]
+                ArgumentsAttribute, record.Arguments
+                ReadAttribute,
+                [
+                    String.Join(">", record.ReadPrefix)
+                    instant record.ReadFrom
+                    instant record.ReadTo
+                ]
+                PointAttribute,
+                [
+                    String.Join(">", record.Subject)
+                    instant record.PeriodFrom
+                    instant record.PeriodTo
+                ]
+                CertificateAdmission.ResultAttribute, [ record.Rendering ]
+                CertificateAdmission.InputsAttribute, record.Inputs
+                InputCountAttribute, [ string record.InputCount; (if record.PointLocal then "point" else "read") ]
+            ]
+            |> List.sortBy fst
+            |> List.map (fun (name, values) -> { Name = name; Values = values })
+    }
+
 module NarrativeGrounding =
 
     /// The reference kind of a Fact id.
@@ -740,14 +946,16 @@ module NarrativeGrounding =
                     [ offence loc claim (MisstatedValue(reference, s, current)) ]
                 | _ -> []
 
-        // An authorised calculation or a declared forecast the document cites
-        // is an admission too, and so is a passage cited for context: the
-        // certificate seals each where it is cited, beside the Facts.
+        // An authorised calculation, a declared forecast or a view figure the
+        // document cites is an admission too, and so is a passage cited for
+        // context: the certificate seals each where it is cited, beside the
+        // Facts.
         let calculation (loc: string) (reference: string) : (string * NarrativeCitation) list =
             match referenceKind reference with
             | kind, _ when
                 kind = AuthorisedCalculation.ReferenceKind
                 || kind = DeclaredForecast.ReferenceKind
+                || kind = ViewCitation.ReferenceKind
                 || kind = NarrativeCitation.KnowledgeKind
                   ->
                   [
@@ -900,6 +1108,17 @@ type FactNarrativeGroundingGate
 
     let kindsByName = kinds |> List.map (fun k -> k.Kind, k) |> Map.ofList
 
+    /// The view kind, when the registered kind of that name re-reads views.
+    let viewKind =
+        match kindsByName.TryFind ViewCitation.ReferenceKind with
+        | Some(:? IViewCitationKind as views) -> Some views
+        | _ -> None
+
+    /// Is `reference` a view figure this gate re-reads?
+    let isView (reference: string) =
+        viewKind.IsSome
+        && fst (NarrativeGrounding.referenceKind reference) = ViewCitation.ReferenceKind
+
     /// Is `reference` an authorised calculation this gate derives itself?
     let isCalculation (reference: string) =
         not (NarrativeCalculations.isEmpty calculations)
@@ -1047,6 +1266,27 @@ type FactNarrativeGroundingGate
                 | ModelForecastRefused _ -> return reference, GroundingUnresolved, None
         }
 
+    /// A `view:` reference, read again for `principal` at `surface`, and its
+    /// record when it holds. A view whose version moved is superseded; a
+    /// refusal is unresolved, its reason the view kind's (`ViewCitation.describe`).
+    let resolveView (scope: ResolvedScope) (principal: string) (surface: FactEgressSurface) (reference: string) = async {
+        match viewKind with
+        | None -> return reference, GroundingUnregisteredKind ViewCitation.ReferenceKind, None
+        | Some views ->
+            let _, id = NarrativeGrounding.referenceKind reference
+            let! check = views.Recheck(scope, principal, surface, id)
+
+            match check with
+            | ViewCitationHolds record ->
+                return
+                    reference,
+                    GroundingCurrent([ record.Rendering ], Some record.Value, record.PercentAsFraction),
+                    Some record
+            | ViewCitationMoved _ -> return reference, GroundingSuperseded None, None
+            | ViewCitationWithheld policyRef -> return reference, GroundingWithheld policyRef, None
+            | ViewCitationRefused _ -> return reference, GroundingUnresolved, None
+    }
+
     /// How every reference `document` cites resolves in `scope` for
     /// `principal` at `surface`, the subject of each current Fact, and the
     /// record of each authorised calculation and declared forecast that holds.
@@ -1066,6 +1306,7 @@ type FactNarrativeGroundingGate
             let calculated, declared = declared |> List.partition isCalculation
             let forecast, declared = declared |> List.partition isForecast
             let modelled, forecast = forecast |> List.partition isModelForecast
+            let viewed, declared = declared |> List.partition isView
 
             let! facts, subjects = resolveFacts scope principal surface factIds
 
@@ -1089,6 +1330,8 @@ type FactNarrativeGroundingGate
                 |> List.map (resolveModelForecast scope principal surface)
                 |> Async.Sequential
 
+            let! read = viewed |> List.map (resolveView scope principal surface) |> Async.Sequential
+
             let resolutions =
                 Map.fold
                     (fun acc k v -> Map.add k v acc)
@@ -1098,6 +1341,7 @@ type FactNarrativeGroundingGate
                             derived |> Array.map (fun (r, g, _) -> r, g)
                             fitted |> Array.map (fun (r, g, _) -> r, g)
                             scored |> Array.map (fun (r, g, _) -> r, g)
+                            read |> Array.map (fun (r, g, _) -> r, g)
                         ]
                     ))
                     facts
@@ -1117,10 +1361,15 @@ type FactNarrativeGroundingGate
                 |> Array.choose (fun (r, _, record) -> record |> Option.map (fun record -> r, record))
                 |> Map.ofArray
 
+            let viewRecords =
+                read
+                |> Array.choose (fun (r, _, record) -> record |> Option.map (fun record -> r, record))
+                |> Map.ofArray
+
             let resolve reference =
                 resolutions.TryFind reference |> Option.defaultValue GroundingUnresolved
 
-            return resolve, subjects.TryFind, records, forecastRecords, modelRecords
+            return resolve, subjects.TryFind, records, forecastRecords, modelRecords, viewRecords
         }
 
     let checkWith
@@ -1131,7 +1380,7 @@ type FactNarrativeGroundingGate
         (options: GroundingCheckOptions)
         =
         async {
-            let! resolve, subjectOf, _, _, _ = resolving scope principal surface document
+            let! resolve, subjectOf, _, _, _, _ = resolving scope principal surface document
             return NarrativeGrounding.checkWith policy resolve subjectOf options document
         }
 
@@ -1200,7 +1449,8 @@ type FactNarrativeGroundingGate
         // caller's record of the verdict, and a disagreement is refused
         // rather than sealed either way.
         member _.CertifyWith(scope, principal, surface, narrativeId, document, options, citations) = async {
-            let! resolve, subjectOf, records, forecastRecords, modelRecords = resolving scope principal surface document
+            let! resolve, subjectOf, records, forecastRecords, modelRecords, viewRecords =
+                resolving scope principal surface document
 
             match NarrativeGrounding.admissionsWith policy resolve subjectOf options document with
             | Error offences ->
@@ -1216,7 +1466,8 @@ type FactNarrativeGroundingGate
                 // inputs, rounding, format and result; a forecast it fitted,
                 // with its method, inputs, as-of, horizon, points and backtest;
                 // a model-backed one, with its line, artifact, as-of and the support
-                // its inputs lay inside.
+                // its inputs lay inside; a view figure it read again, with the
+                // view, its arguments, the read, the point and its facts.
                 let admissions =
                     admissions
                     |> List.map (fun admission ->
@@ -1229,6 +1480,10 @@ type FactNarrativeGroundingGate
                             match modelRecords.TryFind admission.Reference with
                             | Some record -> ModelForecasts.admission admission.Location record
                             | None -> admission
+                        | _ when admission.Kind = ViewCitation.ReferenceKind ->
+                            match viewRecords.TryFind admission.Reference with
+                            | Some record -> ViewCitation.admission admission.Location record
+                            | None -> admission
                         | _ -> admission)
 
                 let found = admissions |> List.map _.Reference |> set
@@ -1236,6 +1491,7 @@ type FactNarrativeGroundingGate
                 let declared (kind: string) =
                     kind = AuthorisedCalculation.ReferenceKind
                     || kind = DeclaredForecast.ReferenceKind
+                    || kind = ViewCitation.ReferenceKind
                     || kind = NarrativeCitation.KnowledgeKind
 
                 let recorded =
@@ -1253,14 +1509,15 @@ type FactNarrativeGroundingGate
                                 (recorded |> String.concat ", ")
                         )
                 else
-                    // A calculation's or a forecast's inputs are cited Facts
-                    // too: the chain reaches each one's lineage.
+                    // A calculation's, a forecast's or a view figure's inputs
+                    // are cited Facts too: the chain reaches each one's lineage.
                     let citedFactIds =
                         NarrativeCitation.factIds citations
                         @ (admissions
                            |> List.filter (fun a ->
                                a.Kind = AuthorisedCalculation.ReferenceKind
-                               || a.Kind = DeclaredForecast.AdmissionKind)
+                               || a.Kind = DeclaredForecast.AdmissionKind
+                               || a.Kind = ViewCitation.ReferenceKind)
                            |> List.collect (fun a ->
                                CertificateAdmission.attribute CertificateAdmission.InputsAttribute a
                                |> Option.defaultValue []))

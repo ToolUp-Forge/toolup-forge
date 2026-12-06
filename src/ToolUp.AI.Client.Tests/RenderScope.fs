@@ -265,7 +265,7 @@ let run (sliced: bool) (report: ScopeRun -> unit) : unit =
             Client.dispatchers
             (capture (Client.viewSliced store config modules Client.emptyChrome))
         |> Client.mountAt placeholder Fresh store
-        |> ignore
+        |> fun mounted -> NodeTest.atCaseEnd (fun () -> mounted.Unmount())
     else
         Client.programOver
             config
@@ -275,7 +275,7 @@ let run (sliced: bool) (report: ScopeRun -> unit) : unit =
             Client.dispatchers
             (capture (Client.viewWithSignIn config modules Client.emptyChrome))
         |> Client.mountAt placeholder Fresh (ModelStore())
-        |> ignore
+        |> fun mounted -> NodeTest.atCaseEnd (fun () -> mounted.Unmount())
 
     after
         (fun () ->

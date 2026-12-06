@@ -668,34 +668,42 @@ module ViewRegistry =
                         }
                 }
 
-    /// The series a view-sourced request asks for, over `views`: the view
-    /// found by id, its arguments bound, its own table and every table it
-    /// joins read through `readSlice` over the request's period range and
-    /// subject prefix, evaluated as the view's own tool evaluates it
-    /// (`evaluate`), and drawn by `seriesOf`. Refusals name what to repair.
-    let series
+    /// What one read of a view answers: its pipeline with the arguments
+    /// bound, the primary slice it read, the evaluation and the drawn
+    /// column's display format.
+    type private ViewRead = {
+        Pipeline: Transform list
+        Slice: FactSlice
+        Result: ViewResult
+        Format: string
+    }
+
+    /// The view a view-sourced request names, over `views`: found by id, its
+    /// arguments bound, its own table and every table it joins read through
+    /// `readSlice` over the request's period range and subject prefix, and
+    /// evaluated as the view's own tool evaluates it (`evaluate`). Refusals
+    /// name what to repair.
+    let private readView
         (views: RegisteredView list)
         (readSlice: FactSliceQuery -> Async<Result<FactSlice, string>>)
         (readAt: DateTime)
         (request: FactSeriesQuery)
         (source: FactSeriesViewSource)
-        : Async<Result<FactSeries, string>> =
+        : Async<Result<ViewRead, ViewCitationRefusal>> =
         async {
             match views |> List.tryFind (fun v -> v.Definition.Id = source.ViewId) with
-            | None ->
-                return
-                    Error(
-                        sprintf
-                            "No view '%s' is registered; the registered views are %s."
-                            source.ViewId
-                            (quoted (views |> List.map _.Definition.Id))
-                    )
+            | None -> return Error(ViewCitationRefusal.UndeclaredView(source.ViewId, views |> List.map _.Definition.Id))
             | Some view ->
+                let id = view.Definition.Id
+
                 match
                     seriesShape view request
-                    |> Result.bind (fun () -> seriesArguments view source.Arguments)
+                    |> Result.mapError (fun reason -> ViewCitationRefusal.ReadRefused(id, reason))
+                    |> Result.bind (fun () ->
+                        seriesArguments view source.Arguments
+                        |> Result.mapError (fun reason -> ViewCitationRefusal.ArgumentsNotTaken(id, reason)))
                 with
-                | Error reason -> return Error reason
+                | Error refusal -> return Error refusal
                 | Ok arguments ->
                     let sliceOf (table: string) : FactSliceQuery = {
                         TableId = table
@@ -710,13 +718,15 @@ module ViewRegistry =
                         | [] -> return Ok(List.rev acc)
                         | table :: rest ->
                             match! readSlice (sliceOf table) with
-                            | Error reason -> return Error reason
+                            | Error reason -> return Error(ViewCitationRefusal.ReadRefused(id, reason))
                             | Ok slice -> return! readAll ((table, slice) :: acc) rest
                     }
 
                     match! readAll [] (view.Definition.Table :: view.Joins) with
-                    | Error reason -> return Error reason
-                    | Ok [] -> return Error(sprintf "View '%s': its table was not read." view.Definition.Id)
+                    | Error refusal -> return Error refusal
+                    | Ok [] ->
+                        return
+                            Error(ViewCitationRefusal.ReadRefused(id, sprintf "View '%s': its table was not read." id))
                     | Ok((_, slice) :: joined) ->
                         let pipelineRequest = {
                             TableId = view.Definition.Table
@@ -734,8 +744,36 @@ module ViewRegistry =
                             |> Option.defaultValue ""
 
                         match evaluate view arguments pipelineRequest slice joined readAt with
-                        | Error refusal -> return Error(PipelineRefusal.describe refusal)
-                        | Ok result -> return seriesOf request format result
+                        | Error refusal ->
+                            return Error(ViewCitationRefusal.ReadRefused(id, PipelineRefusal.describe refusal))
+                        | Ok result ->
+                            return
+                                Ok {
+                                    Pipeline = Transform.substitute arguments view.Pipeline
+                                    Slice = slice
+                                    Result = result
+                                    Format = format
+                                }
+        }
+
+    /// The series a view-sourced request asks for, over `views`: the view
+    /// read as `readView` reads it, and drawn by `seriesOf`. Refusals name
+    /// what to repair.
+    let series
+        (views: RegisteredView list)
+        (readSlice: FactSliceQuery -> Async<Result<FactSlice, string>>)
+        (readAt: DateTime)
+        (request: FactSeriesQuery)
+        (source: FactSeriesViewSource)
+        : Async<Result<FactSeries, string>> =
+        async {
+            match! readView views readSlice readAt request source with
+            | Ok read -> return seriesOf request read.Format read.Result
+            | Error(ViewCitationRefusal.UndeclaredView(view, declared)) ->
+                return Error(sprintf "No view '%s' is registered; the registered views are %s." view (quoted declared))
+            | Error(ViewCitationRefusal.ArgumentsNotTaken(_, reason))
+            | Error(ViewCitationRefusal.ReadRefused(_, reason)) -> return Error reason
+            | Error refusal -> return Error(ViewCitation.describe refusal)
         }
 
     /// The reader the fact browse resolves view-sourced series through, over
@@ -767,4 +805,495 @@ module ViewRegistry =
                         )
                     else
                         s.AddSingleton<IFactViewSeriesReader>(seriesReader views)))
+                app
+
+    // ── A view figure a narrative cites ───────────────────────────
+
+    let private escape (text: string) : string = Uri.EscapeDataString text
+
+    let private typedText (value: FactViewArgument) : string =
+        match value with
+        | FactViewArgument.Text s -> "s:" + s
+        | FactViewArgument.Integer n -> "i:" + n.ToString(Globalization.CultureInfo.InvariantCulture)
+        | FactViewArgument.Decimal d -> "d:" + d.ToString(Globalization.CultureInfo.InvariantCulture)
+        | FactViewArgument.Boolean b -> if b then "b:true" else "b:false"
+
+    /// `name=<type>:<value>`, as a certificate lists the arguments.
+    let private argumentText (name: string, value: FactViewArgument) : string = name + "=" + typedText value
+
+    let private argumentOf (text: string) : (string * FactViewArgument) option =
+        match text.IndexOf '=' with
+        | i when i > 0 && text.Length > i + 2 && text[i + 2] = ':' ->
+            let name, kind, value = text.Substring(0, i), text[i + 1], text.Substring(i + 3)
+            let invariant = Globalization.CultureInfo.InvariantCulture
+
+            match kind with
+            | 's' -> Some(name, FactViewArgument.Text value)
+            | 'i' ->
+                match Int32.TryParse(value, Globalization.NumberStyles.AllowLeadingSign, invariant) with
+                | true, n -> Some(name, FactViewArgument.Integer n)
+                | _ -> None
+            | 'd' ->
+                match Decimal.TryParse(value, Globalization.NumberStyles.Number, invariant) with
+                | true, d -> Some(name, FactViewArgument.Decimal d)
+                | _ -> None
+            | 'b' when value = "true" -> Some(name, FactViewArgument.Boolean true)
+            | 'b' when value = "false" -> Some(name, FactViewArgument.Boolean false)
+            | _ -> None
+        | _ -> None
+
+    let private instantOf (text: string) : DateTime option =
+        let styles =
+            Globalization.DateTimeStyles.AdjustToUniversal
+            ||| Globalization.DateTimeStyles.AssumeUniversal
+
+        match DateTime.TryParseExact(text, "yyyy-MM-dd", Globalization.CultureInfo.InvariantCulture, styles) with
+        | true, t -> Some t
+        | _ ->
+            match DateTime.TryParse(text, Globalization.CultureInfo.InvariantCulture, styles) with
+            | true, t -> Some t
+            | _ -> None
+
+    let private pathText (path: string list) : string = String.Join(">", path)
+
+    let private pathOf (text: string) : string list =
+        if text = "" then [] else text.Split '>' |> List.ofArray
+
+    /// A cited view point, as its reference names it.
+    type private CitedPoint = {
+        View: string
+        Version: string
+        Source: FactSeriesViewSource
+        Request: FactSeriesQuery
+        Subject: string list
+        PeriodFrom: DateTime
+        PeriodTo: DateTime
+    }
+
+    /// The reference id (the part after `view:`) naming `point` of `series`,
+    /// read through the view `source` names:
+    /// `<view>@<version>/<column>/<read subject>/<read from>/<read to>/<subject>/<from>/<to>[/<name>=<type>:<value>]…`,
+    /// each segment escaped, the arguments ordered by name.
+    let private referenceId
+        (series: FactSeries)
+        (identity: FactSeriesViewIdentity)
+        (source: FactSeriesViewSource)
+        (point: FactSeriesPoint)
+        =
+        [
+            escape identity.ViewId + "@" + escape identity.Version
+            escape series.Metric
+            escape (pathText series.SubjectPrefix)
+            ViewCitation.instant series.PeriodFrom
+            ViewCitation.instant series.PeriodTo
+            escape (pathText point.SubjectPath)
+            ViewCitation.instant point.PeriodFrom
+            ViewCitation.instant point.PeriodTo
+            yield!
+                source.Arguments
+                |> Map.toList
+                |> List.map (fun (name, value) -> escape name + "=" + escape (typedText value))
+        ]
+        |> String.concat "/"
+
+    /// The `view:` reference a narrative cites `point` of `series` by: the
+    /// series a page draws through the view `source` names (`QuerySeries`
+    /// with `FactSeriesQuery.View`), and the point on it. A withheld point,
+    /// a point with no number and a series not drawn from a view are never
+    /// citable, and are refused by name.
+    let citationOf
+        (series: FactSeries)
+        (source: FactSeriesViewSource)
+        (point: FactSeriesPoint)
+        : Result<string, string> =
+        match series.View with
+        | None -> Error(sprintf "The series reads table '%s', not a view; cite its facts by id." series.TableId)
+        | Some identity when identity.ViewId <> source.ViewId ->
+            Error(sprintf "The series was drawn from view '%s', not '%s'." identity.ViewId source.ViewId)
+        | Some _ when point.Withheld ->
+            Error(sprintf "The point for '%s' is withheld, and a withheld point is never citable." point.Subject)
+        | Some _ when point.Value.IsNone -> Error(sprintf "The point for '%s' holds no number to cite." point.Subject)
+        | Some identity -> Ok(ViewCitation.ReferenceKind + ":" + referenceId series identity source point)
+
+    let private parseReference (referenceId: string) : CitedPoint option =
+        let parts =
+            referenceId.Split '/' |> Array.map Uri.UnescapeDataString |> List.ofArray
+
+        // The view id and its version are escaped apart, so the `@` between
+        // them is the only one left in the segment.
+        let head = referenceId.Split('/')[0]
+
+        match head.Split '@', parts with
+        | [| view; version |], _ :: column :: prefix :: readFrom :: readTo :: subject :: from :: until :: arguments ->
+            let arguments = arguments |> List.map argumentOf
+
+            match instantOf readFrom, instantOf readTo, instantOf from, instantOf until with
+            | Some readFrom, Some readTo, Some from, Some until when arguments |> List.forall Option.isSome ->
+                let view = Uri.UnescapeDataString view
+
+                let source = {
+                    ViewId = view
+                    Arguments = arguments |> List.choose id |> Map.ofList
+                }
+
+                Some {
+                    View = view
+                    Version = Uri.UnescapeDataString version
+                    Source = source
+                    Request = {
+                        TableId = ""
+                        Metric = column
+                        SubjectPrefix = pathOf prefix
+                        SubjectLevel = None
+                        PeriodFrom = readFrom
+                        PeriodTo = readTo
+                        MaxPoints = FactBrowseApi.MaxSeriesPoints
+                        View = Some source
+                    }
+                    Subject = pathOf subject
+                    PeriodFrom = from
+                    PeriodTo = until
+                }
+            | _ -> None
+        | _ -> None
+
+    /// True when a slice column's value depends on other rows: the row
+    /// position and the ranking positions.
+    let private crossRow (column: string) : bool =
+        column = FactBrowseSlice.RowColumn
+        || column.EndsWith("/rank_desc", StringComparison.Ordinal)
+        || column.EndsWith("/rank_asc", StringComparison.Ordinal)
+
+    /// The slice identity columns each output column copies, when every step
+    /// keeps a result row the image of one point's slice rows: a filter, a
+    /// sort, a distinct, a definition, a projection or a derivation, and a
+    /// grouping whose keys copy the subject (or its path) and both period
+    /// bounds. Any other step combines rows, and answers `None`.
+    let private pointCopies (pipeline: Transform list) : Map<string, string> option =
+        let identity = [
+            FactBrowseSlice.SubjectColumn
+            FactBrowseSlice.PathColumn
+            FactBrowseSlice.FromColumn
+            FactBrowseSlice.ToColumn
+        ]
+
+        let step (copies: Map<string, string> option) (transform: Transform) =
+            copies
+            |> Option.bind (fun c ->
+                match transform with
+                | Filter _
+                | Sort _
+                | Distinct
+                | Define _ -> Some c
+                | Project pairs ->
+                    Some(
+                        pairs
+                        |> List.choose (fun (from, out) -> c.TryFind from |> Option.map (fun s -> out, s))
+                        |> Map.ofList
+                    )
+                | Derive(name, Col from) when c.ContainsKey from -> Some(c.Add(name, c[from]))
+                | Derive(name, _) -> Some(c.Remove name)
+                | GroupBy(keys, _) ->
+                    let kept =
+                        keys
+                        |> List.choose (fun k -> c.TryFind k |> Option.map (fun s -> k, s))
+                        |> Map.ofList
+
+                    let roles = kept |> Map.toList |> List.map snd |> Set.ofList
+
+                    if
+                        (roles.Contains FactBrowseSlice.SubjectColumn
+                         || roles.Contains FactBrowseSlice.PathColumn)
+                        && roles.Contains FactBrowseSlice.FromColumn
+                        && roles.Contains FactBrowseSlice.ToColumn
+                    then
+                        Some kept
+                    else
+                        None
+                | _ -> None)
+
+        pipeline
+        |> List.fold step (Some(identity |> List.map (fun c -> c, c) |> Map.ofList))
+
+    /// The slice table `read` evaluated, and the rows of it at `subject` over
+    /// [`from`, `until`).
+    let private sliceRowsAt (read: ViewRead) (subject: string list) (from: DateTime) (until: DateTime) =
+        FactBrowseSlice.decode read.Slice
+        |> Result.toOption
+        |> Option.map (fun source ->
+            let text (cell: Cell) =
+                match cell with
+                | Str s -> s
+                | _ -> ""
+
+            let instant (cell: Cell) =
+                match cell with
+                | Timestamp t -> FactBrowseSlice.parseTimestamp t
+                | _ -> DateTime.MinValue
+
+            let paths =
+                PipelineTool.cellsOf FactBrowseSlice.PathColumn source
+                |> List.map text
+                |> Array.ofList
+
+            let froms =
+                PipelineTool.cellsOf FactBrowseSlice.FromColumn source
+                |> List.map instant
+                |> Array.ofList
+
+            let tos =
+                PipelineTool.cellsOf FactBrowseSlice.ToColumn source
+                |> List.map instant
+                |> Array.ofList
+
+            source,
+            [ 0 .. paths.Length - 1 ]
+            |> List.filter (fun i -> paths[i] = pathText subject && froms[i] = from && tos[i] = until))
+
+    /// The cells of `metric`'s `field` in `source` at `rows`.
+    let private cellsAt (source: Table) (metric: string) (field: string) (rows: int list) =
+        let cells =
+            PipelineTool.cellsOf (FactBrowseSlice.metricColumn metric field) source
+            |> Array.ofList
+
+        rows |> List.map (fun i -> cells[i])
+
+    /// The policy that withheld a fact at `subject` over [`from`, `until`)
+    /// from the read, when the read held one there: the point a view drops
+    /// because the reader may not see a fact it reads is withheld, never
+    /// "no such point".
+    let private withheldAt (read: ViewRead) (subject: string list) (from: DateTime) (until: DateTime) =
+        sliceRowsAt read subject from until
+        |> Option.bind (fun (source, rows) ->
+            read.Slice.Metrics
+            |> List.tryPick (fun m ->
+                cellsAt source m.Metric "withheld" rows
+                |> List.tryPick (function
+                    | Str policy -> Some policy
+                    | _ -> None)))
+
+    /// The published facts behind the point at `subject` over
+    /// [`from`, `until`) of the drawn `column`, and whether they are the
+    /// point's own. When the view keeps each result row the image of one
+    /// point's slice rows, and the column reads no row position or ranking,
+    /// they are the admitted facts of the metrics the column's lineage reads
+    /// in exactly those rows: one fact for a point over a single fact.
+    /// Otherwise they are every fact the read's lineage read
+    /// (`PipelineToolResult.FactIds`), a superset and never a subset.
+    let private factsBehind
+        (read: ViewRead)
+        (column: string)
+        (subject: string list)
+        (from: DateTime)
+        (until: DateTime)
+        : string list * int * bool =
+        let wholeRead () =
+            read.Result.Result.FactIds, read.Result.Result.FactIdCount, false
+
+        let identityCopied (copies: Map<string, string>) =
+            copies.TryFind FactBrowseSlice.PathColumn = Some FactBrowseSlice.PathColumn
+            && copies.TryFind FactBrowseSlice.FromColumn = Some FactBrowseSlice.FromColumn
+            && copies.TryFind FactBrowseSlice.ToColumn = Some FactBrowseSlice.ToColumn
+
+        match pointCopies read.Pipeline, sliceRowsAt read subject from until with
+        | Some copies, Some(source, rows) when identityCopied copies ->
+            match PipelineTool.lineageOf source.Schema read.Pipeline with
+            | Error _ -> wholeRead ()
+            | Ok lineage ->
+                let reads =
+                    lineage.TryFind column
+                    |> Option.defaultValue (source.Schema |> List.map _.Name |> Set.ofList)
+
+                if reads |> Set.exists crossRow then
+                    wholeRead ()
+                else
+                    let facts =
+                        read.Slice.Metrics
+                        |> List.filter (fun m -> PipelineTool.readsMetric m.Metric reads)
+                        |> List.collect (fun m ->
+                            List.zip (cellsAt source m.Metric "fact_id" rows) (cellsAt source m.Metric "withheld" rows)
+                            |> List.choose (function
+                                | Str id, Null -> Some id
+                                | _ -> None))
+                        |> List.distinct
+
+                    facts, List.length facts, true
+        | _ -> wholeRead ()
+
+    /// A `view:` reference id read again over `views`, every slice read
+    /// through `readSlice` at `readAt`: the point it names on the series its
+    /// read draws, compared as `QuerySeries` draws it, with the facts behind
+    /// it. Pure over `readSlice`.
+    let recheck
+        (views: RegisteredView list)
+        (readSlice: FactSliceQuery -> Async<Result<FactSlice, string>>)
+        (readAt: DateTime)
+        (referenceId: string)
+        : Async<ViewCitationCheck> =
+        async {
+            let reference = ViewCitation.ReferenceKind + ":" + referenceId
+
+            match parseReference referenceId with
+            | None -> return ViewCitationRefused(ViewCitationRefusal.MalformedReference reference)
+            | Some cited ->
+                match views |> List.tryFind (fun v -> v.Definition.Id = cited.View) with
+                | None ->
+                    return
+                        ViewCitationRefused(
+                            ViewCitationRefusal.UndeclaredView(cited.View, views |> List.map _.Definition.Id)
+                        )
+                | Some view when view.Definition.Version <> cited.Version ->
+                    return ViewCitationMoved view.Definition.Version
+                | Some view ->
+                    let request = {
+                        cited.Request with
+                            TableId = view.Definition.Table
+                    }
+
+                    match! readView views readSlice readAt request cited.Source with
+                    | Error refusal -> return ViewCitationRefused refusal
+                    | Ok read ->
+                        let period =
+                            sprintf
+                                "%s..%s"
+                                (ViewCitation.instant cited.PeriodFrom)
+                                (ViewCitation.instant cited.PeriodTo)
+
+                        let subject = pathText cited.Subject
+
+                        match seriesOf request read.Format read.Result with
+                        | Error reason ->
+                            return ViewCitationRefused(ViewCitationRefusal.ReadRefused(view.Definition.Id, reason))
+                        | Ok series ->
+                            match
+                                series.Points
+                                |> List.tryFind (fun p ->
+                                    p.SubjectPath = cited.Subject
+                                    && p.PeriodFrom = cited.PeriodFrom
+                                    && p.PeriodTo = cited.PeriodTo)
+                            with
+                            | None ->
+                                match withheldAt read cited.Subject cited.PeriodFrom cited.PeriodTo with
+                                | Some policyRef -> return ViewCitationWithheld policyRef
+                                | None ->
+                                    return
+                                        ViewCitationRefused(
+                                            ViewCitationRefusal.NoSuchPoint(view.Definition.Id, subject, period)
+                                        )
+                            | Some point when point.Withheld ->
+                                return
+                                    ViewCitationWithheld(
+                                        series.Withheld
+                                        |> List.tryHead
+                                        |> Option.map _.PolicyRef
+                                        |> Option.defaultValue "withheld"
+                                    )
+                            | Some point ->
+                                match point.Value, point.Rendering with
+                                | Some value, Some rendering ->
+                                    let inputs, count, local =
+                                        factsBehind read request.Metric cited.Subject cited.PeriodFrom cited.PeriodTo
+
+                                    return
+                                        ViewCitationHolds {
+                                            Reference = reference
+                                            View = Option.get series.View
+                                            Column = request.Metric
+                                            Arguments = cited.Source.Arguments |> Map.toList |> List.map argumentText
+                                            ReadPrefix = request.SubjectPrefix
+                                            ReadFrom = request.PeriodFrom
+                                            ReadTo = request.PeriodTo
+                                            Subject = cited.Subject
+                                            PeriodFrom = cited.PeriodFrom
+                                            PeriodTo = cited.PeriodTo
+                                            Value = value
+                                            Rendering = rendering
+                                            PercentAsFraction =
+                                                read.Format.StartsWith("P", StringComparison.OrdinalIgnoreCase)
+                                                || read.Format.Contains "%"
+                                            Inputs = inputs
+                                            InputCount = count
+                                            PointLocal = local
+                                        }
+                                | _ ->
+                                    return
+                                        ViewCitationRefused(
+                                            ViewCitationRefusal.PointWithoutValue(view.Definition.Id, subject, period)
+                                        )
+        }
+
+    /// The `view:` reference kind over `views`, reading through `deps` for the
+    /// narrative's reader: every slice read by the fact browse's own slice
+    /// read with its disclosure gate asked at the narrative's surface, so a
+    /// point the reader may not see there is withheld, never stated.
+    let citations (views: RegisteredView list) (deps: FactBrowseHandler.FactBrowseDeps) : IViewCitationKind =
+        { new IViewCitationKind with
+            member _.Kind = ViewCitation.ReferenceKind
+
+            member _.Resolve(_, _, _) = async { return CitableReferenceUnresolved }
+
+            member _.Recheck(scope, principal, surface, referenceId) =
+                let gated = {
+                    deps with
+                        Gate = FactBrowseHandler.atSurface surface deps.Gate
+                }
+
+                recheck views (FactBrowseHandler.querySlice gated scope principal) (deps.Clock()) referenceId
+        }
+
+    /// `Some` service when the container held one.
+    let private held<'T> (service: obj) : 'T option =
+        match service with
+        | :? 'T as found -> Some found
+        | _ -> None
+
+    /// **Adds** the `view:` reference kind over `views` (`registerOrRefuse`'s
+    /// views), so a grounded narrative may cite a figure read through a
+    /// declared view and the grounding gate reads it again for the narrative's
+    /// reader. With no fact store composed, or no view, it changes nothing; a
+    /// second `view` kind is refused.
+    let withCitations (views: RegisteredView list) (app: ServerApp) : ServerApp =
+        match app.Config.Stores.FactStore with
+        | FeatureMode.Disabled -> app
+        | FeatureMode.Enabled when views.IsEmpty -> app
+        | FeatureMode.Enabled ->
+            ServerApp.addContribution
+                (Contribution.service (ComponentId.forCompanionSlot "ToolUp.Facts") (fun s ->
+                    if s |> Seq.exists (fun d -> d.ServiceType = typeof<IViewCitationKind>) then
+                        ServiceComposition.refuse (
+                            CompositionRefusal.InvalidDeclaration(
+                                "ViewRegistry.withCitations",
+                                "a view reference kind is already registered; register every view in one ViewRegistry.withCitations call"
+                            )
+                        )
+                    else
+                        s
+                            .AddSingleton<IViewCitationKind>(fun (sp: IServiceProvider) ->
+                                // The fact browse's dependencies as the
+                                // composition holds them.
+                                let deps: FactBrowseHandler.FactBrowseDeps = {
+                                    Tables =
+                                        held<IFactTableRegistry> (sp.GetService typeof<IFactTableRegistry>)
+                                        |> Option.defaultValue FactTableRegistry.empty
+                                    Writer = held<IFactTableWriter> (sp.GetService typeof<IFactTableWriter>)
+                                    Store = sp.GetRequiredService<IFactStore>()
+                                    Gate =
+                                        match
+                                            held<IHeldFactDisclosureGate> (
+                                                sp.GetService typeof<IHeldFactDisclosureGate>
+                                            )
+                                        with
+                                        | Some gate -> gate
+                                        | None ->
+                                            FactDisclosureGate.held (
+                                                sp.GetRequiredService<VectorKnowledgeTypes.IFactDisclosureGate>()
+                                            )
+                                    Registry = held<IMetricRegistry> (sp.GetService typeof<IMetricRegistry>)
+                                    Clock = fun () -> DateTime.UtcNow
+                                    Views = held<IFactViewSeriesReader> (sp.GetService typeof<IFactViewSeriesReader>)
+                                }
+
+                                citations views deps)
+                            .AddSingleton<ICitableReferenceKind>(fun (sp: IServiceProvider) ->
+                                sp.GetRequiredService<IViewCitationKind>() :> ICitableReferenceKind)))
                 app
