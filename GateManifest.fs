@@ -92,6 +92,11 @@ let unbound: Bodies =
 [<Literal>]
 let VerifyAllJob = "verify-all"
 
+/// The job that arms `TOOLUP_TEST_POSTGRES` against a PostgreSQL service and
+/// runs the Postgres lists of the packs that read it.
+[<Literal>]
+let PostgresLiveJob = "postgres-live"
+
 /// Every lane that runs the test packs. `preflight` is not one of them: it
 /// runs no behavioural pack, and a row joins it only by `preflight` below.
 let private everyLane = set [ Lane.Pure; Lane.Fast; Lane.Affected; Lane.Full ]
@@ -297,6 +302,8 @@ let rows (b: Bodies) : GateLeg<Lane> list = [
         ([ Input.Tree; Input.Git; Input.Docker ] @ platformEnv)
     |> seed (minutes 15.)
     |> prose
+    // The `postgres-live` job runs its Postgres lists against a real database.
+    |> also (Site.Ci PostgresLiveJob)
     // The Platform pack partitioned by server part: each part's pack holds the
     // lists whose test files reach that part and no later one, and references
     // only the part's closure (docs/migrations/1194-platform-pack-partition.md).
@@ -375,6 +382,7 @@ let rows (b: Bodies) : GateLeg<Lane> list = [
              "TOOLUP_HELM_PATH"
              "TOOLUP_TEST_POSTGRES"
          ])
+    |> also (Site.Ci PostgresLiveJob)
     pack "Voice" "src/ToolUp.Voice.Tests/ToolUp.Voice.Tests.fsproj" []
     pack "AICookbooks" "src/ToolUp.AICookbooks.Tests/ToolUp.AICookbooks.Tests.fsproj" [ Input.Tree ]
     pack "Algorithms" "src/ToolUp.Algorithms.Tests/ToolUp.Algorithms.Tests.fsproj" [ Input.Tree ]
@@ -629,6 +637,7 @@ let ciOnlyJobs: (string * string) list = [
 let jobNotes: (string * string) list = [
     "dco", "PR only"
     "perf-budget", "runs; not yet a required check"
+    PostgresLiveJob, "runs; not yet a required check"
     "coverage-map", "schedule only; never a check"
 ]
 

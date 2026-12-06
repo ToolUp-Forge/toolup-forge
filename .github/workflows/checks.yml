@@ -1453,3 +1453,104 @@ jobs:
           path: artifacts/perf-budget/
           if-no-files-found: ignore
           retention-days: 7
+
+  # The live-Postgres leg of the fact store. Its contract and migration
+  # lists run against a real database only when `TOOLUP_TEST_POSTGRES` holds
+  # a connection string, and report one Pending case otherwise; `verify-all`
+  # has no database, so this job is the only place they run. A throwaway
+  # `postgres:16` service; each pack runs its Postgres lists alone, by
+  # `--filter-test-list`.
+  #
+  # Expecto reports success when a filter matches nothing and when an arm
+  # falls back to Pending, so the gate is the COUNT: each pack must pass at
+  # least its floor of cases (an unarmed pack passes none), and fail or
+  # error none.
+  postgres-live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      TOOLUP_TEST_POSTGRES: Host=localhost;Port=5432;Username=postgres;Password=postgres;Database=postgres
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('Directory.Packages.props', 'global.json', '**/*.fsproj') }}
+          restore-keys: |
+            nuget-${{ runner.os }}-
+
+      # Same CI workaround as the other jobs: the dev-machine local feed
+      # at ../../local-nuget-feed does not exist on the runner; an empty
+      # dir lets NuGet enumerate it (0 packages) and proceed.
+      - name: Create empty local-feed dir (CI workaround)
+        run: mkdir -p ../../local-nuget-feed
+
+      - name: Build the Platform and CLI packs
+        run: |
+          dotnet build src/ToolUp.Platform.Tests/ToolUp.Platform.Tests.fsproj -c Debug
+          dotnet build src/ToolUp.Cli.Tests/ToolUp.Cli.Tests.fsproj -c Debug
+
+      # The built dlls are invoked directly, as `cloud-parity` does: `dotnet
+      # run --project` can hang before the suite starts. Each floor is a
+      # LOWER bound, so adding a case never needs an edit here.
+      - name: Run the Postgres lists with the database armed
+        env:
+          # Counted on 2026-12-06: the Platform pack's Postgres lists hold 109
+          # cases (the store's contract packs and specifics, and the
+          # migration's 10), the CLI pack's 3. Unarmed, each passes none.
+          PLATFORM_MIN_PASSED: 100
+          CLI_MIN_PASSED: 3
+        run: |
+          set -uo pipefail
+          status=0
+
+          run_pack() {
+            local name="$1" dll="$2" list="$3" floor="$4"
+            dotnet "${dll}" --filter-test-list "${list}" 2>&1 | tee "${name}-raw.log" || true
+            sed 's/\x1b\[[0-9;]*m//g' "${name}-raw.log" > "${name}.log"
+
+            local summary
+            summary=$(grep -oE 'EXPECTO! [0-9]+ tests run .*errored' "${name}.log" | tail -1 || true)
+            if [ -z "${summary}" ]; then
+              echo "::error::The ${name} pack printed no Expecto summary line: it did not complete."
+              status=1
+              return
+            fi
+            echo "${name}: ${summary}"
+
+            local passed failed errored
+            passed=$(printf '%s' "${summary}" | grep -oE '[0-9]+ passed' | grep -oE '[0-9]+')
+            failed=$(printf '%s' "${summary}" | grep -oE '[0-9]+ failed' | grep -oE '[0-9]+')
+            errored=$(printf '%s' "${summary}" | grep -oE '[0-9]+ errored' | grep -oE '[0-9]+')
+
+            if [ "${passed}" -lt "${floor}" ]; then
+              echo "::error::The ${name} pack passed ${passed} Postgres case(s); its floor is ${floor}. The live leg did not arm (it fell back to Pending) or a list vanished: check that the service is healthy and TOOLUP_TEST_POSTGRES reached the process."
+              status=1
+            fi
+            if [ "${failed}" -ne 0 ] || [ "${errored}" -ne 0 ]; then
+              echo "::error::The ${name} pack: ${failed} failed / ${errored} errored Postgres case(s). Fix the store or the migration, never the contract case."
+              status=1
+            fi
+          }
+
+          run_pack platform src/ToolUp.Platform.Tests/bin/Debug/net10.0/ToolUp.Platform.Tests.dll "PostgresFactStore (live)" "${PLATFORM_MIN_PASSED}"
+          run_pack cli src/ToolUp.Cli.Tests/bin/Debug/net10.0/ToolUp.Cli.Tests.dll "the task over a composed provider (live)" "${CLI_MIN_PASSED}"
+          exit "${status}"
