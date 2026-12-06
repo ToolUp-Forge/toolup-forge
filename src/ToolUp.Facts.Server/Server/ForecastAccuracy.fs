@@ -95,6 +95,30 @@ module ForecastFacts =
     let methodOf (identity: string) (asOf: Instant) (history: string) : MethodRef =
         Computed(OperationId, identity, sprintf "asOf=%s;history=%s" (stamp asOf) history)
 
+    let private sourcePrefix = "source="
+
+    /// The method of a forecast whose history was summed from `source`, a
+    /// finer grain than it is declared at: `methodOf`'s, naming that grain
+    /// last (`;source=day`).
+    let private methodSummedFrom (source: ForecastPeriod option) (identity: string) (asOf: Instant) (history: string) =
+        match source, methodOf identity asOf history with
+        | Some fine, Computed(operationId, identity, parameters) ->
+            Computed(operationId, identity, sprintf "%s;%s%s" parameters sourcePrefix (ForecastRollUp.name fine))
+        | _, method -> method
+
+    /// The grain a forecast fact's history was summed from, when its method
+    /// names one.
+    let internal sourceGrainOf (method: MethodRef) : ForecastPeriod option =
+        match method with
+        | Computed(operationId, _, parameters) when operationId = OperationId ->
+            parameters.Split ';'
+            |> Array.tryPick (fun part ->
+                if part.StartsWith sourcePrefix then
+                    ForecastRollUp.tryParseName (part.Substring sourcePrefix.Length)
+                else
+                    None)
+        | _ -> None
+
     /// The identity a forecast fact's method names, or `None` for any other
     /// method.
     let identityOf (method: MethodRef) : string option =
@@ -220,7 +244,8 @@ module ForecastFacts =
             points
             |> drafts
                 record.Series
-                (methodOf
+                (methodSummedFrom
+                    (NarrativeForecasts.summedFrom record)
                     (sprintf "%s@%d" declaration.Name declaration.Version)
                     record.AsOf
                     (sprintf "%s..%s" record.From record.To))
@@ -512,20 +537,41 @@ module ForecastAccuracy =
                 )
                 |> FactStoreResult.orRaiseAsync
 
-            let actuals =
+            let landedFacts =
                 current
                 |> List.filter (fun fact ->
                     not (NarrativeForecasts.isAssertedForecast fact)
                     && not (ForecastFacts.isForecast fact))
+
+            let actualsAt (read: ForecastPeriod) : Map<int64, Fact list> =
+                landedFacts
                 |> List.choose (fun fact ->
-                    ForecastPeriodIndex.ofExtent grain fact.Period |> Option.map (fun i -> i, fact))
+                    ForecastPeriodIndex.ofExtent read fact.Period |> Option.map (fun i -> i, fact))
                 |> List.groupBy fst
                 |> Map.ofList
                 |> Map.map (fun _ facts -> facts |> List.map snd)
 
+            // A forecast summed from a finer grain is measured against its
+            // actual summed the same way, so the two are compared at one grain.
+            let summedFrom (fact: Fact) =
+                ForecastFacts.sourceGrainOf fact.Method
+                |> Option.filter (ForecastRollUp.contains grain)
+
+            let actuals = actualsAt grain
+
+            let finer =
+                forecastFacts
+                |> List.choose (snd >> summedFrom)
+                |> List.distinct
+                |> List.map (fun fine -> fine, actualsAt fine)
+                |> Map.ofList
+
             let ids =
                 (forecastFacts |> List.map (snd >> _.FactId))
                 @ (actuals |> Map.toList |> List.collect (snd >> List.map _.FactId))
+                @ (finer
+                   |> Map.toList
+                   |> List.collect (snd >> Map.toList >> List.collect (snd >> List.map _.FactId)))
 
             let! verdicts = disclosure.Check(scope, principal, surface, ids)
 
@@ -543,30 +589,58 @@ module ForecastAccuracy =
                 |> List.map (fun (i, fact) ->
                     let forecast = numberOf fact
 
+                    // The forecast scored against the actual `id` names.
+                    let scored (predicted: decimal) (id: string) (value: decimal) =
+                        match
+                            errorOf declaration predicted value
+                            |> Option.bind (fun e -> round e |> Option.map (fun r -> e, r))
+                        with
+                        | None -> ForecastActual.ZeroActual id, None
+                        | Some(exact, rounded) ->
+                            let within =
+                                ForecastFacts.intervalOf fact
+                                |> Option.map (fun (lower, upper) -> value >= lower && value <= upper)
+
+                            ForecastActual.Landed(id, value, rounded, within), Some exact
+
                     let actual, exact =
-                        match withheld fact, forecast with
-                        | Some policyRef, _ -> ForecastActual.ForecastWithheld policyRef, None
-                        | None, None -> ForecastActual.NotANumber fact.FactId, None
-                        | None, Some predicted ->
+                        match withheld fact, forecast, summedFrom fact with
+                        | Some policyRef, _, _ -> ForecastActual.ForecastWithheld policyRef, None
+                        | None, None, _ -> ForecastActual.NotANumber fact.FactId, None
+                        | None, Some predicted, None ->
                             match actuals.TryFind i |> Option.defaultValue [] with
                             | [] -> ForecastActual.Awaiting, None
                             | [ landed ] ->
                                 match withheld landed, numberOf landed with
                                 | Some policyRef, _ -> ForecastActual.Withheld(landed.FactId, policyRef), None
                                 | None, None -> ForecastActual.NotANumber landed.FactId, None
-                                | None, Some value ->
-                                    match
-                                        errorOf declaration predicted value
-                                        |> Option.bind (fun e -> round e |> Option.map (fun r -> e, r))
-                                    with
-                                    | None -> ForecastActual.ZeroActual landed.FactId, None
-                                    | Some(exact, rounded) ->
-                                        let within =
-                                            ForecastFacts.intervalOf fact
-                                            |> Option.map (fun (lower, upper) -> value >= lower && value <= upper)
-
-                                        ForecastActual.Landed(landed.FactId, value, rounded, within), Some exact
+                                | None, Some value -> scored predicted landed.FactId value
                             | many -> ForecastActual.Contested(many |> List.map _.FactId |> List.sort), None
+                        | None, Some predicted, Some fine ->
+                            let byFine = finer.TryFind fine |> Option.defaultValue Map.empty
+                            let first, last = ForecastRollUp.span grain fine i
+
+                            let spanned =
+                                [ first..last ]
+                                |> List.collect (fun j -> byFine.TryFind j |> Option.defaultValue [])
+
+                            match ForecastRollUp.periodOf grain fine byFine i with
+                            // An incomplete period has not landed: never a partial sum.
+                            | Error ForecastRollUp.Missing -> ForecastActual.Awaiting, None
+                            | summed ->
+                                match
+                                    spanned
+                                    |> List.tryPick (fun a -> withheld a |> Option.map (fun p -> a.FactId, p)),
+                                    summed
+                                with
+                                | Some(id, policyRef), _ -> ForecastActual.Withheld(id, policyRef), None
+                                | None, Error(ForecastRollUp.Competing(_, ids)) ->
+                                    ForecastActual.Contested(List.sort ids), None
+                                | None, Error(ForecastRollUp.NotANumber id) -> ForecastActual.NotANumber id, None
+                                | None, Error _ ->
+                                    ForecastActual.NotANumber(spanned |> List.map _.FactId |> String.concat "+"), None
+                                | None, Ok(facts, total) ->
+                                    scored predicted (facts |> List.map _.FactId |> String.concat "+") total
 
                     {
                         Period = ForecastPeriodIndex.label grain i

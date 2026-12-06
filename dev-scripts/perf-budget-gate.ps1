@@ -1,5 +1,5 @@
 #Requires -Version 7.0
-# Phase 192 — cold-start / hot-path perf-budget gate (the MEASURING half).
+# Cold-start / hot-path perf-budget gate (the MEASURING half).
 #
 # Builds the minimal-shape sample in Release, boots it repeatedly to its
 # ready line to measure COLD START, drives an anonymous request through the
@@ -26,11 +26,12 @@
 #   pwsh ./dev-scripts/perf-budget-gate.ps1 -EvaluateOnly
 #
 # Prove the gate has TEETH — re-decide this run's real measurements against a
-# deliberately unreachable budget and require the gate to go red:
+# deliberately unreachable budget and require the gate to go red, for each
+# half the run measured (server, client and its bundles, load):
 #
 #   pwsh ./dev-scripts/perf-budget-gate.ps1 -TeethCheck
 #
-# ── The client half (Phase 849) ──────────────────────────────────────────
+# ── The client half ──────────────────────────────────────────────────────
 #
 # After the server half, the script measures the BROWSER runtime: it
 # Fable-compiles the client-tier harness (src/ToolUp.AI.Client.Tests), runs
@@ -40,9 +41,9 @@
 # to its first render), decode per response (the proxy's reflective JSON
 # decode over the wire corpus) and view per dispatch (the render hook's view
 # construction) — each printed with its headroom ratio on a green run, exactly
-# as the server ceilings are. -SkipClient runs the server half alone.
+# as the server ceilings are. -SkipClient leaves the client half out.
 #
-# Phase 909 added the client BUNDLE sizes to the same half: the script
+# The client BUNDLE sizes are measured in the same half: the script
 # Fable-compiles samples/MinimalClient, builds it for production with Vite
 # twice — its own index.html entry (the minimal sample) and the SDK shell's
 # module graph with every export kept (vite.shell.config.mts) — into fresh
@@ -51,7 +52,7 @@
 # metric; its teeth check below is a bundle-only block, so the bundle budget
 # is shown red on its own rather than behind the boot clock.
 #
-# Phase 1168 added the shell's FIRST LOAD: the entry chunk and its static
+# The shell's FIRST LOAD is measured too: the entry chunk and its static
 # imports, read from the manifest the shell build writes. AG Grid and AG Charts
 # load on demand, and Get-ShellChunkFinding refuses a build where they stopped
 # being separate chunks, so a change that collapses the chunks is named as that
@@ -86,7 +87,7 @@
 # machine with no Edge or Chrome records the absence; TOOLUP_BENCH_BROWSER names
 # another Chromium-family executable.
 #
-# ── The load half (Phase 886) ────────────────────────────────────────────
+# ── The load half ────────────────────────────────────────────────────────
 #
 # Last, the script measures the FACT and RETRIEVAL paths under concurrent
 # load: it builds src/ToolUp.RAG.Benchmarks in Release, runs its `load gate`
@@ -98,7 +99,7 @@
 #
 #   pwsh ./dev-scripts/perf-budget-gate.ps1 -SkipServer -SkipClient
 #
-# Phase 929 — the load half's two STORAGE arms. -LoadArms azurite,postgres
+# The load half's STORAGE arms. -LoadArms azurite,postgres
 # runs the same harness's gate configuration once per named arm — the blob
 # arm on the local Azure Blob emulator (TOOLUP_PARITY_AZURITE); the vector
 # store and the fact store on a local PostgreSQL
@@ -110,7 +111,7 @@
 #
 #   pwsh ./dev-scripts/perf-budget-gate.ps1 -SkipServer -SkipClient -LoadArms azurite,postgres
 #
-# Phase 962 — a third arm, postgres-history, runs the fact store's population
+# A third arm, postgres-history, runs the fact store's population
 # read over a table with a year of weekly history per subject, against the
 # `loadPostgresHistory` block, on the same local PostgreSQL.
 #
@@ -189,7 +190,7 @@ param(
     # First port tried. Each boot takes the next one.
     [int] $BasePort = 5240,
 
-    # Phase 849 — the Fable-tier harness whose ClientBench entry measures the
+    # The Fable-tier harness whose ClientBench entry measures the
     # browser runtime, and where its measurement file is written.
     [string] $ClientHarness = "src/ToolUp.AI.Client.Tests",
     [string] $ClientMeasurementsFile = "artifacts/perf-budget/client-measurements.json",
@@ -204,12 +205,12 @@ param(
     # Measure and decide the server half only.
     [switch] $SkipClient,
 
-    # Phase 909 — the sample whose production builds the bundle budget
+    # The sample whose production builds the bundle budget
     # measures, and where the two builds are written.
     [string] $BundleSample = "samples/MinimalClient",
     [string] $BundleDirectory = "artifacts/perf-budget/bundles",
 
-    # Phase 886 — the load harness, and where its measurement file is
+    # The load harness, and where its measurement file is
     # written.
     [string] $LoadHarness = "src/ToolUp.RAG.Benchmarks/ToolUp.RAG.Benchmarks.fsproj",
     [string] $LoadMeasurementsFile = "artifacts/perf-budget/load-measurements.json",
@@ -217,7 +218,7 @@ param(
     # Leave out the load half.
     [switch] $SkipLoad,
 
-    # Phase 929 — the load half's storage arms to run and decide as well:
+    # The load half's storage arms to run and decide as well:
     # any of azurite, postgres, postgres-history, as a list or one comma-separated string (the
     # shape `pwsh -File` delivers a list in). None by default.
     [string[]] $LoadArms = @(),
@@ -519,7 +520,7 @@ if (-not $EvaluateOnly -and -not $SkipServer) {
     Write-Host "== perf-budget: measurements written to $MeasurementsFile" -ForegroundColor Cyan
 }
 
-# ─── Measure the client (Phase 849) ──────────────────────────────────────
+# ─── Measure the client ──────────────────────────────────────────────────
 
 # npm is called through this helper, never as a bare `& npm`: on Windows the npm.ps1 shim that
 # ships with Node corrupts arguments when invoked from inside another script (see below).
@@ -577,7 +578,7 @@ function Invoke-NpxAnyOs {
     }
 }
 
-# Phase 1168 — $null when the shell build still loads AG Grid and AG Charts on
+# $null when the shell build still loads AG Grid and AG Charts on
 # demand, otherwise a sentence saying what collapsed. A chunk must be reached by
 # a dynamic import from the entry's static closure and by no static import from
 # it: one static reference puts the whole library back in the first load.
@@ -659,7 +660,7 @@ $minimalBundlePath = Join-Path $repoRoot (Join-Path $BundleDirectory "minimal")
 $shellBundlePath = Join-Path $repoRoot (Join-Path $BundleDirectory "shell")
 
 if (-not $SkipClient -and -not $EvaluateOnly) {
-    # ── The client bundles (Phase 909) ──
+    # ── The client bundles ──
     #
     # Both build directories are REMOVED first, so a build that fails or
     # writes elsewhere leaves nothing behind for ClientBench to measure: a
@@ -749,7 +750,7 @@ if (-not $SkipClient -and -not $EvaluateOnly) {
     }
 }
 
-# ─── Measure the fact and retrieval paths under load (Phase 886) ─────────
+# ─── Measure the fact and retrieval paths under load ─────────────────────
 
 $loadMeasurementsPath = Join-Path $repoRoot $LoadMeasurementsFile
 
@@ -780,7 +781,7 @@ if (-not $SkipLoad -and -not $EvaluateOnly) {
     }
 }
 
-# ─── The load half's storage arms (Phase 929) ────────────────────────────
+# ─── The load half's storage arms ────────────────────────────────────────
 
 $loadArmBlocks = @{ azurite = "VerifyLoadAzuritePerfBudget"; postgres = "VerifyLoadPostgresPerfBudget"; "postgres-history" = "VerifyLoadPostgresHistoryPerfBudget" }
 $LoadArms = @($LoadArms | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
@@ -835,7 +836,7 @@ function Invoke-Decider {
       in the first draft and the end-to-end run caught it — a green budget
       reported as BREACHED.
 
-      Phase 849: the target and the measurement file are parameters, so the
+      The target and the measurement file are parameters, so the
       client half is decided by the same function against the budget's
       `client` block (VerifyClientPerfBudget).
     #>
@@ -939,7 +940,7 @@ if ($TeethCheck) {
         $clientTeeth = Invoke-Decider -BudgetPath $teethBudget -Target "VerifyClientPerfBudget" -Measurements $clientMeasurementsPath
     }
 
-    # Phase 909 — the bundle budget on its own. The client block above goes
+    # The bundle budget on its own. The client block above goes
     # red on its clocks first, which says nothing about the sizes; this one
     # budgets ONLY the two bundles, at 1 KiB, so its red is theirs.
     $bundleTeethBudget = Join-Path ([IO.Path]::GetTempPath()) "toolup-perf-teeth-bundle-budget.json"
@@ -991,7 +992,7 @@ if ($TeethCheck) {
         exit 1
     }
 
-    # Phase 1168 — a build whose entry holds everything, as a collapse would write.
+    # A build whose entry holds everything, as a collapse would write.
     $collapsedManifest = Join-Path ([IO.Path]::GetTempPath()) "toolup-perf-teeth-collapsed-manifest.json"
     '{ "SDK.Client.js": { "file": "assets/SDK.Client-x.js", "isEntry": true } }' | Set-Content -Path $collapsedManifest -Encoding utf8
     try {

@@ -9,7 +9,7 @@ layers, companion slots and settings forge composes, registered as found on forg
 
 ## Which profile version this release satisfies
 
-**This release of forge satisfies `server-app-host` 8.0**, the version in `spec/composition-profile.md`, its
+**This release of forge satisfies `server-app-host` 8.1**, the version in `spec/composition-profile.md`, its
 registry and its fixture manifest. The profile is versioned with the surface it describes, so the version a forge
 release satisfies is the one in that release's own `spec/` folder. Pin a profile version, not a forge commit; a
 profile version moves only when its vocabulary does (§P1 of the profile).
@@ -200,6 +200,12 @@ the prose and the vectors had parted, and the profile's tables now say what the 
 delivery's members by its mode, an AI funding's `keyEnv` by its policy, a placeholder's `hint` and `columns` by its
 kind, a subscription's recipients and an allow list never empty, and a digest's `maxCharacters` a count from 1 to
 100000.
+
+8.1 states that a forecast whose series holds no fact at its declared grain sums an additive metric published at a finer
+grain the declared one holds a whole number of (§P2.29.2), complete periods only, and refuses by name a series it cannot
+read so; forge's `forecast` tool does this
+([`docs/migrations/1497-forecast-reads-a-finer-grain.md`](../migrations/1497-forecast-reads-a-finer-grain.md)). It is
+additive: no composition's verdict changes and a series holding a fact at its own grain is read as before.
 
 ## How the check works
 
