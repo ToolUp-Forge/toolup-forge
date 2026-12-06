@@ -258,6 +258,68 @@ Which of them a change needs is a question about what it touches, not a ritual. 
 moves a public signature a documentation block may call or edits a fenced block. Run a `templates` or `browser-smoke` row when a change touches the client
 tier, the templates or the package closure they restore.
 
+## The citable gate: a `checks` run on the head that lands
+
+A landing cites ONE full gate run, over the exact head that lands. A run over an earlier head, or over `main` before
+the branch was merged into it, is not evidence about the tree being pushed. Two runs qualify.
+
+1. **The `checks` workflow, dispatched on the branch about to land**, with every job green on that head:
+
+   ```powershell
+   gh workflow run checks.yml --ref <branch>
+   gh run list --workflow checks.yml --branch <branch> --limit 1   # the run whose head is the branch's head
+   ```
+
+   This is the first choice. `verify-all` runs every `Local` row of the full lane, and the jobs beside it run the
+   CI-only rows the table above lists, so a green run covers more than the local full lane does. It runs on
+   hosted runners, not on the machine that does the work, so it holds no local gate, and the workflow's concurrency
+   group keys on the ref, so two branches gated at once run side by side and never cancel each other. A newer run on
+   the SAME branch cancels the older one, and a cancelled run is red, never green. A dispatched run deploys and
+   publishes nothing; the trigger's comment in `checks.yml` pins why.
+2. **The local full lane**, `pwsh ./verify.ps1` with `TOOLUP_TEST_LANE` unset. It is the fallback, for three cases:
+   - **CI cannot be asked**: an Actions outage, a runner queue that does not move, or a branch the workflow cannot
+     be dispatched on.
+   - **The change edits `.github/workflows/**`.** A dispatched run executes the branch's own copy of the workflow,
+     so a change to the workflow would be judged by the workflow it changes. Run the local full lane, and the
+     dispatched run too.
+   - **The change's subject is Windows-specific behaviour** (below). Run the local full lane on Windows as well as
+     the dispatched run.
+
+Neither selected lane (`fast`, `affected`, `preflight`, `prose`) is citable, whichever machine runs it.
+
+**What it costs.** `verify-all` is the long pole of a run. Measured once, over the 45 green `verify-all` jobs from
+2026-11-25 to 2026-12-06 (`gh run list --workflow checks.yml`, then each run's jobs): 39 to 59 minutes, most of them
+47 to 58. The local full lane's figure is in `gate-timings.json`, and it holds the machine for all of it. The job's
+`timeout-minutes` is 60 outside the weekly schedule: eleven of those 45 jobs took 58 minutes or longer, and on
+2026-12-05 one run was killed by the timeout, so the bound is close enough to read as a red.
+
+### CI runs on Linux only: what the citable gate does not cover
+
+Every job in `checks.yml` runs on `ubuntu-latest`. No `windows-latest` leg is added for the citable gate, for three
+reasons:
+
+- **Time.** The citable run's wall clock is the landing's wait. A hosted Windows runner takes roughly twice as long,
+  so a Windows `verify-all` would be near two hours, past the job's timeout, and would double every landing's wait.
+- **The job is not portable as written.** Its `run:` steps are written for `bash`, and it pre-pulls a Linux
+  container image; the `cloud-parity` job boots a Linux emulator with `docker compose`. Hosted Windows runners run
+  neither. A Windows leg is its own
+  piece of work, not a `runs-on` line.
+- **Linux is where the shipped defects were found.** Running the suite on Linux exposed two defects in shipped SDK
+  code that the Windows machines had never shown (a blob listing that returned the OS path separator, and a missing
+  native asset for `linux-x64`), and Linux is what a deployed container runs.
+
+What the citable gate therefore no longer covers, and what still does:
+
+| Windows-only behaviour | Example | Still covered by |
+|---|---|---|
+| Path shape | `\` separators, drive letters, case-insensitive names, the 260-character path limit (past it `fsc` writes no assembly and reports no error) | the author's own build and lanes on Windows before the push |
+| File semantics | a rename or delete over a file another process holds open; locked `bin/` directories | the same, and the local full lane where the change is about it |
+| Line endings | a working copy checked out with CRLF | `.gitattributes` pins `eol=lf`, so a Windows checkout holds the bytes CI tests; a file written at run time is the gap |
+| The PowerShell scripts | `verify.ps1` and the `dev-scripts/*.ps1` launchers under Windows | running them, which every local lane does |
+
+So a change whose subject is one of these rows runs the local full lane on Windows before it lands, in addition to
+the dispatched run. A Windows leg, if one is ever added, belongs on the weekly schedule, off the landing's path.
+
 ## The `preflight` lane: the gate's cheap reds, in minutes
 
 `TOOLUP_TEST_LANE=preflight` runs the checks that make a full lane red in seconds to minutes, and no behavioural
