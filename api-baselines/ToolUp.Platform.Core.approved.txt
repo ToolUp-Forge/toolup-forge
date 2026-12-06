@@ -2009,6 +2009,15 @@ ToolUp.Platform.AuditWriteRefusedException (class)
 ToolUp.Platform.AuditWriteRefusedException..ctor(ToolUp.Platform.AuditWriteError)
 ToolUp.Platform.AuditWriteRefusedException.Error : ToolUp.Platform.AuditWriteError { get }
 ToolUp.Platform.Auth (class)
+ToolUp.Platform.Auth+AcceptedCredential (class)
+ToolUp.Platform.Auth+AcceptedCredential..ctor(System.String, ToolUp.Platform.Auth+CredentialCarrier)
+ToolUp.Platform.Auth+AcceptedCredential.Carrier : ToolUp.Platform.Auth+CredentialCarrier { get }
+ToolUp.Platform.Auth+AcceptedCredential.Identity : System.String { get }
+ToolUp.Platform.Auth+AcceptedCredentialModule (class)
+ToolUp.Platform.Auth+AcceptedCredentialModule.ItemsKey : System.String (literal)
+ToolUp.Platform.Auth+AcceptedCredentialModule.identityOf(System.String) : System.String
+ToolUp.Platform.Auth+AcceptedCredentialModule.ofItems(System.Collections.Generic.IDictionary`2[System.Object, System.Object]) : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Auth+AcceptedCredential]
+ToolUp.Platform.Auth+AcceptedCredentialModule.stamp(System.Collections.Generic.IDictionary`2[System.Object, System.Object], ToolUp.Platform.Auth+CredentialCarrier, System.String) : System.Void
 ToolUp.Platform.Auth+AuthenticatedUser (class)
 ToolUp.Platform.Auth+AuthenticatedUser..ctor(ToolUp.Platform.UserId, System.String, Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[System.String], ToolUp.Platform.Auth+PrincipalAdmission)
 ToolUp.Platform.Auth+AuthenticatedUser.Admission : ToolUp.Platform.Auth+PrincipalAdmission { get }
@@ -2022,6 +2031,17 @@ ToolUp.Platform.Auth+AuthenticatedUserModule (class)
 ToolUp.Platform.Auth+AuthenticatedUserModule.anonymous : ToolUp.Platform.Auth+AuthenticatedUser { get }
 ToolUp.Platform.Auth+AuthenticatedUserModule.isAnonymous(ToolUp.Platform.Auth+AuthenticatedUser) : System.Boolean
 ToolUp.Platform.Auth+AuthenticatedUserModule.pageRoles(ToolUp.Platform.Auth+AuthenticatedUser) : Microsoft.FSharp.Collections.FSharpList`1[System.String]
+ToolUp.Platform.Auth+CredentialCarrier (class)
+ToolUp.Platform.Auth+CredentialCarrier.IsCookie : System.Boolean { get }
+ToolUp.Platform.Auth+CredentialCarrier.IsHeader : System.Boolean { get }
+ToolUp.Platform.Auth+CredentialCarrier.Tag : System.Int32 { get }
+ToolUp.Platform.Auth+CredentialCarrier+Cookie (class)
+ToolUp.Platform.Auth+CredentialCarrier+Cookie.name : System.String { get }
+ToolUp.Platform.Auth+CredentialCarrier+Header (class)
+ToolUp.Platform.Auth+CredentialCarrier+Header.name : System.String { get }
+ToolUp.Platform.Auth+CredentialCarrier+Tags (class)
+ToolUp.Platform.Auth+CredentialCarrier+Tags.Cookie : System.Int32 (literal)
+ToolUp.Platform.Auth+CredentialCarrier+Tags.Header : System.Int32 (literal)
 ToolUp.Platform.Auth+IAuthProvider (interface)
 ToolUp.Platform.Auth+IAuthProvider.GetUser(ToolUp.Platform.Auth+RequestContext) : Microsoft.FSharp.Control.FSharpAsync`1[ToolUp.Platform.Auth+AuthenticatedUser]
 ToolUp.Platform.Auth+IAuthProvider.IsCryptographicallyVerified : System.Boolean { get }
