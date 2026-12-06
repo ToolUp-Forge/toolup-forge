@@ -188,7 +188,7 @@ let parseAwsCredentials (label: string) (json: string) : Result<AWSCredentials, 
         | _ ->
             Error(
                 SchemaMismatch
-                    $"credential '%s{label}' must carry accessKeyId + secretAccessKey (sessionToken optional)"
+                    $"credential '%s{label}' must carry accessKeyId + secretAccessKey (sessionToken optional); a source of a connector composed with RedshiftDataSource.createWithAmbientCredentials may instead store none and use the AWS default credential chain"
             ))
 
 /// Render one Data API `Field` as a CSV cell. The Data API returns a
