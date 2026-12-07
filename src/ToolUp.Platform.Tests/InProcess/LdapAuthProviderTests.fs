@@ -478,12 +478,48 @@ let private validatorTests =
         }
     ]
 
+// ─── Uniform answer and throttle ─────────────────────────────────────
+
+let private throttleTests =
+    let message (ctx: RequestContext) (p: ToolUp.Platform.Auth.IAuthProvider) = async {
+        match! p.ValidateRequest ctx with
+        | Error m -> return m
+        | Ok _ -> return failtest "must not validate"
+    }
+
+    testList "LdapAuthProvider - uniform answer and throttle" [
+        testCaseAsync "unknown user and wrong password answer with the same message"
+        <| async {
+            let p = provider ()
+            let! a = message (basicCtx "mallory" "x") p
+            let! b = message (basicCtx "alice" "wrong") p
+            Expect.equal a b "one message for both failures"
+        }
+
+        testCaseAsync "the third failure for a name throttles it, even for the right password"
+        <| async {
+            let p = provider ()
+
+            for _ in 1..3 do
+                let! _ = message (basicCtx "alice" "wrong") p
+                ()
+
+            let! wrong = message (basicCtx "alice" "wrong") (provider ())
+            let! m = message (basicCtx "alice" "s3cret") p
+            Expect.equal m wrong "throttled answer is the uniform one"
+        }
+
+        testCase "the identity cache defaults to a short lifetime"
+        <| fun () -> Expect.isLessThanOrEqual LdapConfig.DefaultCacheTtlSeconds 60 "short default"
+    ]
+
 let tests =
     testList "LDAP / Active Directory auth provider" [
         groupMapperTests
         escapingTests
         providerTests
         refusalTests
+        throttleTests
         contractTests
         healthCheckTests
         validatorTests

@@ -8,7 +8,7 @@ open ToolUp.Platform
 open System
 open System.Collections.Concurrent
 
-// ─── Phase 467 — per-source-IP failed-token throttle ──────────────────
+// ─── Per-source-IP failed-token throttle ──────────────────
 //
 // Extracted from `EncryptionAdminHandler`, where the same fixed-window
 // counter was expressed inline and read `DateTime.UtcNow` TWICE inside
@@ -107,3 +107,13 @@ type TokenAttemptThrottle(maxFailures: int, window: TimeSpan) =
     /// clear the window) — it exists for tests and for an operator
     /// unblock path.
     member _.Forget(key: string) : unit = state.TryRemove key |> ignore
+
+    /// How many keys currently hold state (live or elapsed, not yet pruned).
+    member _.Count: int = state.Count
+
+    /// Drop every key whose window has elapsed at `now`, so a keyspace an
+    /// attacker chooses (a username) cannot grow the map without bound.
+    member _.Prune(now: DateTime) : unit =
+        for KeyValue(key, (_, windowStart)) in state do
+            if now - windowStart >= window then
+                state.TryRemove key |> ignore

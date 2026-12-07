@@ -52,7 +52,10 @@ ToolUp.AuthProviders.LdapConfig+LdapConfigModule.DefaultCacheTtlSeconds : System
 ToolUp.AuthProviders.LdapConfig+LdapConfigModule.DefaultTimeoutSeconds : System.Int32 (literal)
 ToolUp.AuthProviders.LdapConfig+LdapConfigModule.LdapPort : System.Int32 (literal)
 ToolUp.AuthProviders.LdapConfig+LdapConfigModule.LdapsPort : System.Int32 (literal)
+ToolUp.AuthProviders.LdapConfig+LdapConfigModule.MaxFailuresPerSource : System.Int32 (literal)
+ToolUp.AuthProviders.LdapConfig+LdapConfigModule.MaxFailuresPerUsername : System.Int32 (literal)
 ToolUp.AuthProviders.LdapConfig+LdapConfigModule.SecretScope : System.String (literal)
+ToolUp.AuthProviders.LdapConfig+LdapConfigModule.ThrottleWindowSeconds : System.Int32 (literal)
 ToolUp.AuthProviders.LdapConfig+LdapConfigModule.defaultPortFor(ToolUp.AuthProviders.LdapConfig+LdapChannelBinding) : System.Int32
 ToolUp.AuthProviders.LdapConfig+LdapConfigModule.defaults(System.String) : ToolUp.AuthProviders.LdapConfig+LdapConfig
 ToolUp.AuthProviders.LdapConfig+LdapConfigModule.enabledFromEnv() : System.Boolean

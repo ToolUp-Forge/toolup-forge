@@ -48,7 +48,7 @@ ToolUp.AuthProviders.EntraDirectory 10/27
 ToolUp.AuthProviders.GitHub 46/81
 ToolUp.AuthProviders.GoogleDirectory 32/59
 ToolUp.AuthProviders.GoogleIdentity.Client 57/123
-ToolUp.AuthProviders.LdapActiveDirectory 73/127
+ToolUp.AuthProviders.LdapActiveDirectory 76/130
 ToolUp.AuthProviders.Oidc 79/102
 ToolUp.AuthProviders.Oidc.Client 128/331
 ToolUp.AuthProviders.Oidc.Shared 33/52
@@ -146,7 +146,7 @@ ToolUp.Platform.Server.Config 414/706
 ToolUp.Platform.Server.Infra 2399/4200
 ToolUp.Platform.Server.Jobs 994/1830
 ToolUp.Platform.Server.Remoting 360/1027
-ToolUp.Platform.Server.Scope 465/835
+ToolUp.Platform.Server.Scope 467/837
 ToolUp.Platform.Testing 185/377
 ToolUp.Platform.Transport 48/96
 ToolUp.Platform.UI 156/326

@@ -129,7 +129,9 @@ type LdapConfig = {
     /// TTL (seconds) for the validated-identity cache, keyed by a
     /// SHA-256 of the presented credentials. A busy client then costs
     /// the directory one bind per TTL window rather than one per
-    /// request. `0` disables the cache. Default 300 (5 min).
+    /// request. `0` disables the cache. Default 30 seconds: a password
+    /// revoked or changed at the directory is still honoured for up to
+    /// this long.
     CacheTtlSeconds: int
     /// Per-operation directory timeout (seconds). Default 10.
     TimeoutSeconds: int
@@ -140,7 +142,25 @@ module LdapConfig =
     let DefaultBindPasswordSecretKey = "auth/ldap/bind"
 
     [<Literal>]
-    let DefaultCacheTtlSeconds = 300
+    let DefaultCacheTtlSeconds = 30
+
+    /// Failed sign-ins one login name may accumulate within
+    /// `ThrottleWindowSeconds` before the provider stops asking the
+    /// directory about it. Set below the directory's own lockout
+    /// threshold (Active Directory deployments commonly lock at 5 to 10),
+    /// so the provider refuses first and the account is not locked out.
+    [<Literal>]
+    let MaxFailuresPerUsername = 3
+
+    /// Failed sign-ins one source address may accumulate within
+    /// `ThrottleWindowSeconds`. Higher than the per-name cap so one shared
+    /// egress address is not shut out by a few mistyped passwords.
+    [<Literal>]
+    let MaxFailuresPerSource = 10
+
+    /// The window both failure caps count within (15 minutes).
+    [<Literal>]
+    let ThrottleWindowSeconds = 900
 
     [<Literal>]
     let DefaultTimeoutSeconds = 10
@@ -164,7 +184,7 @@ module LdapConfig =
         | Plaintext -> LdapPort
 
     /// AD-shaped defaults over a host. LDAPS on 636, strict cert
-    /// validation, nested-group resolution on, 5-minute identity cache.
+    /// validation, nested-group resolution on, 30-second identity cache.
     /// Callers override fields with `{ defaults host with … }`.
     let defaults (host: string) : LdapConfig = {
         Host = host
