@@ -37,11 +37,11 @@
   <PropertyGroup>
     <!-- The Fuaran-UI repository's pin, for Fuaran.UI and Fuaran.UI.Charts
          (ToolUp.Facts.Presentation, and InterPlatform's fit-diagnostic
-         charts). Public: a release on nuget.org. 0.112.0 is the release built
-         against the Fuaran.Core and Fuaran.Compute pins above (Core 0.46.0,
-         Compute 0.50.1): every package of it floors Core at 0.46.0 and
-         Compute at 0.50.1, which the pins above meet. -->
-    <FuaranUIVersion>0.112.0</FuaranUIVersion>
+         charts). Public: a release on nuget.org. 0.113.0 is built on the
+         same Fuaran.Core and Fuaran.Compute line as 0.112.0: every package of
+         it that a pin here names floors Core at 0.46.0 and Compute at 0.50.1,
+         the pins above, so the raise moves no other pin. -->
+    <FuaranUIVersion>0.113.0</FuaranUIVersion>
     <!-- The pin for Fuaran.MVU and its React adapter, Fuaran.MVU.React, one
          repository's packages released together: the model-update-view
          runtime the client shell mounts on (ToolUp.Platform.Client). Public:
