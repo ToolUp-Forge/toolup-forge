@@ -494,6 +494,13 @@
       "sites": {
         "src/VectorStores/Pgvector/PgvectorVectorStore.fs": 2
       }
+    },
+    {
+      "rule": "TUA002",
+      "reason": "KNOWN EGRESS BYPASS: the HTML-to-PDF renderer fetches the assets a deployment's content policy names with its own redirect-refusing client; the renderer's package does not reference the server's egress seam.",
+      "sites": {
+        "src/Reporting/HtmlPdf/BrowserHost.fs": 1
+      }
     }
   ]
 }
