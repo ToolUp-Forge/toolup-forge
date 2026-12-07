@@ -186,8 +186,10 @@ releases of information about each value, and judging them without charging woul
 unmetered way round the budget.
 
 **What it still reveals.** The rank a visible member holds is its rank in the whole population, so a gap in
-the ranks shows that a withheld member sits between two visible values. That is the position of the
-withheld member, not its value, and it is the open residual on this path.
+the ranks shows that a withheld member sits between two visible values, which bounds the withheld value by
+its visible neighbours'. The bound is only as tight as the visible values around it, and the caller cannot
+move them, but it is a bound, and it is the open residual on this path: the true-rank gap is kept because a
+renumbered ranking would report the third-best as the second-best.
 
 The coverage narrative states existence only: it records the subject and member counts of a population and
 none of its magnitudes, whether or not a member is withheld.
