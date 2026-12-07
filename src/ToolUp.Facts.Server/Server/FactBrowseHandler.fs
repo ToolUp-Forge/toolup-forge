@@ -363,8 +363,20 @@ module FactBrowseHandler =
         |> Option.defaultValue UntilSuperseded
 
     /// One gate call over the facts a read has just taken from the store,
-    /// in this scope and this request — the held form's contract. An id the
-    /// gate returned nothing for is denied, so the door never fails open.
+    /// in this scope and this request — the held form's contract.
+    let private checkHeld
+        (deps: FactBrowseDeps)
+        (scope: ResolvedScope)
+        (principal: string)
+        (facts: Fact list)
+        : Async<Map<string, FactDisclosureVerdict>> =
+        if List.isEmpty facts then
+            async.Return Map.empty
+        else
+            deps.Gate.CheckHeld(scope, principal, FactBrowse, facts |> List.map _.FactId |> List.distinct, facts)
+
+    /// `checkHeld` as a total verdict: an id the gate returned nothing for is
+    /// denied, so the door never fails open.
     let private judge
         (deps: FactBrowseDeps)
         (scope: ResolvedScope)
@@ -372,17 +384,8 @@ module FactBrowseHandler =
         (facts: Fact list)
         : Async<string -> FactDisclosureVerdict> =
         async {
-            if List.isEmpty facts then
-                return fun _ -> FactNotDisclosable "unknown-fact"
-            else
-                let factIds = facts |> List.map _.FactId |> List.distinct
-                let! verdicts = deps.Gate.CheckHeld(scope, principal, FactBrowse, factIds, facts)
-
-                return
-                    fun factId ->
-                        verdicts
-                        |> Map.tryFind factId
-                        |> Option.defaultValue (FactNotDisclosable "unknown-fact")
+            let! verdicts = checkHeld deps scope principal facts
+            return FactDisclosureGate.verdictFor verdicts
         }
 
     /// The row form of `judge`: one gate call over the rows a
@@ -396,16 +399,13 @@ module FactBrowseHandler =
         (held: HeldFactRow list)
         : Async<string -> FactDisclosureVerdict> =
         async {
-            if List.isEmpty factIds then
-                return fun _ -> FactNotDisclosable "unknown-fact"
-            else
-                let! verdicts = gate.CheckHeldRows(scope, principal, FactBrowse, List.distinct factIds, held)
+            let! verdicts =
+                if List.isEmpty factIds then
+                    async.Return Map.empty
+                else
+                    gate.CheckHeldRows(scope, principal, FactBrowse, List.distinct factIds, held)
 
-                return
-                    fun factId ->
-                        verdicts
-                        |> Map.tryFind factId
-                        |> Option.defaultValue (FactNotDisclosable "unknown-fact")
+            return FactDisclosureGate.verdictFor verdicts
         }
 
     let private withheldCounts (policies: string list) : FactWithheldCount list =
@@ -870,14 +870,17 @@ module FactBrowseHandler =
                 Methods = OneMethod(tableMethod table)
             }
 
-            match! deps.Store.QueryPopulation(scope, query) with
+            // The page's own read for this top-k: one gate call over every
+            // rankable member of the population, so the magnitude
+            // suppression below covers members ranked past the window as
+            // well as in it.
+            match! JudgedPopulation.read deps.Store (checkHeld deps scope principal) scope query with
             | Error refusal -> return Error(FactStoreError.describe refusal)
-            | Ok result ->
-                // One gate call over the whole ranking up to the
-                // window's end — the tool's own call for this top-k —
-                // so the magnitude suppression below is the tool's.
-                let! verdictFor = judge deps scope principal result.Ranked
-                let disclosure = PopulationDisclosure.fold verdictFor result.Ranked
+            | Ok judged ->
+                let result = judged.Result
+                let verdictFor = judged.VerdictFor
+                let disclosed = JudgedPopulation.disclose judged
+                let disclosure = disclosed.Disclosure
                 // An as-of page is one day's view: its freshness is read
                 // at the close of that day.
                 let now = asOf |> Option.defaultWith (fun () -> deps.Clock().ToUniversalTime())
@@ -898,7 +901,7 @@ module FactBrowseHandler =
                         | FactDisclosable -> None
                         | FactNotDisclosable policy -> Some policy)
 
-                let stats = PopulationDisclosure.disclosedStats disclosure result.Stats
+                let stats = disclosed.Stats
                 let render = renderOf deps request.Metric
                 let renderStat = Option.map (DecimalText.ofDecimal >> Scalar >> render)
 
@@ -932,7 +935,7 @@ module FactBrowseHandler =
                             Minimum = renderStat stats.Minimum
                             Maximum = renderStat stats.Maximum
                             Mean = renderStat stats.Mean
-                            ValueStatisticsWithheld = PopulationDisclosure.valuesWithheld disclosure
+                            ValueStatisticsWithheld = disclosed.ValuesWithheld
                         }
                     }
         }

@@ -153,6 +153,54 @@ no conversations to quote output in, so neither the change check nor the startup
 Citations are **not** re-checked when a conversation is opened. Doing that would be the complicated
 control, and it is deliberately not offered.
 
+## A population answer says nothing about a member the viewer cannot see
+
+A population query answers about many facts at once: a ranking, a count, and the minimum, maximum and mean of
+the values. Each of those is a statement about every member it covers, so the disclosure gate judges every
+rankable member of the matched population, not only the members the answer ranks. A member whose value
+carries no single magnitude (a category, a range, a recorded absence) is counted and never ranked, and
+contributes to no magnitude and no threshold, so it is not judged. The read is
+`JudgedPopulation.read` (`ToolUp.Facts.Server`), and the population tool, the answer planner and the browse
+surface's ranked page all use it. When any matched member is withheld from the viewer:
+
+| Part of the answer | What the viewer gets |
+|---|---|
+| `value_at_least` / `value_at_most` | refused, naming the reason. A count that moves with a threshold over one withheld member reveals its value in a binary search. |
+| Minimum, maximum, mean | withheld (`null`), with the reason. Any one of them can be the withheld value, and a mean narrows the rest. |
+| Ranked members | the members the viewer may see. A withheld member is never named. |
+| `withheldCount` | how many rankable matched members are withheld, counted over the whole population the non-value filters match. It does not depend on top-k, ordering or a value threshold, so it is no oracle. `withheldCountCovers` says `population`. |
+| `factCount` | the number of matched members, as before |
+
+A population of up to 1,000 rankable members with none withheld answers exactly as it did before the gate
+judged the whole population.
+
+**More members than one read can judge.** The gate judges at most 1,000 rankable members (`MaxTopK`) per
+read. When the matched population is larger, the members beyond that cannot be judged, so the answer
+assumes one of them may be withheld: a value threshold is refused, every magnitude is withheld with its own
+reason, and `withheldCount` covers only the ranking (`withheldCountCovers` says `ranking`). Narrow the path
+filter to bring the population inside one read.
+
+**The budget is drawn.** Where declassification budgets are composed, each judged member draws on them once
+per read, as a point read of that fact would. The threshold path re-reads the store but reuses the first
+read's verdicts, so it neither charges nor audits a member twice. The magnitudes and a threshold count are
+releases of information about each value, and judging them without charging would make an aggregate an
+unmetered way round the budget.
+
+**What it still reveals.** The rank a visible member holds is its rank in the whole population, so a gap in
+the ranks shows that a withheld member sits between two visible values, which bounds the withheld value by
+its visible neighbours'. The bound is only as tight as the visible values around it, and the caller cannot
+move them, but it is a bound, and it is the open residual on this path: the true-rank gap is kept because a
+renumbered ranking would report the third-best as the second-best.
+
+**What the read costs.** The read answers the query as asked first, without its threshold. When that answer
+already holds every rankable member, nothing more is read. When it does not, and the population has no
+more than 1,000 rankable members, the population is read whole to be judged, so an answer of ten over a
+population of 800 reads 810 facts. A population larger than that is not read past the answer. The browse
+page's withheld count covers its own window, as before.
+
+The coverage narrative states existence only: it records the subject and member counts of a population and
+none of its magnitudes, whether or not a member is withheld.
+
 ## Deliberately not offered
 
 - **Job roles.** The three levels are the only vocabulary.

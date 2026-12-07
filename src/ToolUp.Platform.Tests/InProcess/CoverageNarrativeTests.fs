@@ -709,6 +709,13 @@ let disclosureTests =
                     (Some 2)
                     "the counts describe the whole matched population"
 
+                // The denied head's value is the population's maximum, so a
+                // carried magnitude block would hand it back.
+                Expect.equal
+                    (coverage.Stats |> Option.map (fun s -> s.Minimum, s.Maximum, s.Mean))
+                    (Some(None, None, None))
+                    "the coverage carries no magnitude: the withheld head's value is not its maximum (forge#1311)"
+
                 Expect.equal
                     (coverage.Cited |> List.map _.FactId)
                     [ idOf a ]

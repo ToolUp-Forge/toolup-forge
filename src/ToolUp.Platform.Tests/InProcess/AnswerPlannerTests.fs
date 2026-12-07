@@ -4,6 +4,7 @@
 module ToolUp.Platform.Tests.InProcess.AnswerPlannerTests
 
 open System
+open System.Text.Json
 open Expecto
 open Microsoft.Extensions.DependencyInjection
 open ToolUp.Platform
@@ -1060,6 +1061,372 @@ let populationDisclosureTests =
         }
     ]
 
+// ── A population query discloses nothing about a withheld member ──
+//
+// Two attacks, each run as the search an attacker would run, through both
+// population doors that take a value filter — the `query_metric_population`
+// tool and the planner's `UseAggregate` step. The THRESHOLD attack filters
+// the population to the one restricted subject and binary-searches a value
+// bound, reading whether anything still matched. The AGGREGATE attack ranks
+// a visible member above a restricted one with `top_k = 1`, so the
+// restricted member is never in the ranking the gate used to judge, and
+// reads its value back from the minimum or the mean. Each test reports what
+// the search recovered; a control runs the same search over a visible
+// member, so a search that recovers nothing is shown to be able to.
+
+/// The restricted member's value, and the visible member ranked above it.
+let private secretValue = 6173
+let private openValue = 9000
+
+/// A store with its registry, its gate and its event log.
+let private oracleSubstrate () =
+    let registry = registryDirected HigherIsBetter UntilSuperseded None
+    let events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
+
+    let store =
+        BlobFactStore.createWithRegistryAndClock (InMemoryBlobStorage()) events (Some registry) utcNow
+
+    registry, store, FactDisclosureGate.create store events, events
+
+/// The population an attack runs against: one restricted brand and one
+/// visible brand ranked above it.
+let private seedSecret (store: IFactStore) (scope: string) =
+    assertFact store scope {
+        brandDraft "secret" (Scalar(DecimalText.ofDecimal (decimal secretValue))) with
+            Disclosure = Restricted "licence-x"
+    }
+    |> ignore
+
+    assertFact store scope (brandDraft "open" (Scalar(DecimalText.ofDecimal (decimal openValue))))
+    |> ignore
+
+/// The binary search an attacker runs over a value bound in [0, 16384):
+/// `probe t` says whether the subject's value is at least `t`, or `None`
+/// when the door refused the probe. What the search recovered, if anything.
+let private thresholdSearch (probe: decimal -> bool option) : int option =
+    let rec go lo hi =
+        if hi - lo <= 1 then
+            Some lo
+        else
+            let mid = (lo + hi) / 2
+
+            match probe (decimal mid) with
+            | None -> None
+            | Some true -> go mid hi
+            | Some false -> go lo mid
+
+    go 0 16384
+
+let private toolAnswer
+    (registry: IMetricRegistry)
+    (store: IFactStore)
+    (gate: IFactDisclosureGate)
+    (scope: string)
+    (argsJson: string)
+    : string =
+    PopulationQueryTool.executeWith store gate (Some registry) utcNow (TestScope.resolved scope) "user-1" argsJson
+    |> Async.RunSynchronously
+
+/// The tool's threshold probe over the population filtered to `brand`:
+/// whether anything matched at `value_at_least = t` — a ranked member, a
+/// withheld one, or a counted fact.
+let private toolProbe registry store gate scope (brand: string) (t: decimal) : bool option =
+    let raw =
+        toolAnswer
+            registry
+            store
+            gate
+            scope
+            (sprintf
+                """{"metric":"revenue","subject_hierarchy":"brand","path_any_of":["%s"],"value_at_least":%M}"""
+                brand
+                t)
+
+    let el = (JsonDocument.Parse raw).RootElement
+
+    match el.TryGetProperty "error" with
+    | true, _ -> None
+    | _ ->
+        let ranked = el.GetProperty("ranked").GetArrayLength()
+        let withheld = el.GetProperty("withheldCount").GetInt32()
+        let facts = el.GetProperty("population").GetProperty("factCount").GetInt32()
+        Some(ranked + withheld + facts > 0)
+
+/// A planner compiling every question to one population triple over
+/// `prefix`, with whatever bound `bound` holds when the question is asked.
+let private boundedPlanner
+    (store: IFactStore)
+    (events: IEventStore)
+    (registry: IMetricRegistry)
+    (triple: unit -> PopulationTriple)
+    =
+    let compiler: QuestionCompiler =
+        fun _ -> async {
+            return
+                Ok {
+                    Triples = []
+                    Populations = [ triple () ]
+                }
+        }
+
+    let gate = FactDisclosureGate.create store events
+    AnswerPlanner.createCompilingWithClock store gate (Some registry) events compiler utcNow
+
+/// The planner's threshold probe: the plan for "how many reach `t`?" over
+/// `brand` alone.
+let private plannerProbe store events registry scope (brand: string) (t: decimal) : bool option =
+    let planner =
+        boundedPlanner store events registry (fun () -> {
+            PopulationTriple.create "brand" "revenue" with
+                PathPrefix = [ brand ]
+                ValueAtLeast = Some t
+        })
+
+    match stepsOf (plan planner scope "how many brands reach the bound?") with
+    | [ UseAggregate aggregate ] -> Some(aggregate.Stats.FactCount + aggregate.WithheldCount > 0)
+    | [ RequestData _ ]
+    | [ ComputeFact _ ] -> Some false
+    | _ -> None
+
+let populationOracleTests =
+    testList "Phase 1311 a population query discloses nothing about a withheld member" [
+
+        test "the threshold search recovers a VISIBLE member's value through both doors — the control" {
+            let registry, store, gate, events = oracleSubstrate ()
+            let scope = newScope ()
+            seedSecret store scope
+
+            Expect.equal
+                (thresholdSearch (toolProbe registry store gate scope "open"))
+                (Some openValue)
+                "over a population the caller may see whole, a threshold answers exactly as before"
+
+            Expect.equal
+                (thresholdSearch (plannerProbe store events registry scope "open"))
+                (Some openValue)
+                "and the planner's count over a bound does too"
+        }
+
+        test "the threshold search through the tool recovers nothing about a withheld member" {
+            let registry, store, gate, _ = oracleSubstrate ()
+            let scope = newScope ()
+            seedSecret store scope
+
+            let recovered = thresholdSearch (toolProbe registry store gate scope "secret")
+
+            Expect.notEqual recovered (Some secretValue) "the search does not recover the withheld value"
+            Expect.isNone recovered "because every threshold over a population holding it is refused"
+
+            let raw =
+                toolAnswer
+                    registry
+                    store
+                    gate
+                    scope
+                    """{"metric":"revenue","subject_hierarchy":"brand","path_any_of":["secret"],"value_at_most":100}"""
+
+            let el = (JsonDocument.Parse raw).RootElement
+            Expect.stringContains (el.GetProperty("error").GetString()) "not permitted" "the refusal says why"
+            Expect.isFalse (raw.Contains "6,173") "and carries no value"
+        }
+
+        test "the threshold search through the planner recovers nothing about a withheld member" {
+            let registry, store, _, events = oracleSubstrate ()
+            let scope = newScope ()
+            seedSecret store scope
+
+            let recovered = thresholdSearch (plannerProbe store events registry scope "secret")
+
+            Expect.notEqual recovered (Some secretValue) "the search does not recover the withheld value"
+            Expect.isNone recovered "because the planner refuses every threshold over a population holding it"
+        }
+
+        test "the aggregate attack through the tool reads no magnitude of a member ranked below the ceiling" {
+            let registry, store, gate, events = oracleSubstrate ()
+            let scope = newScope ()
+            seedSecret store scope
+
+            let raw =
+                toolAnswer
+                    registry
+                    store
+                    gate
+                    scope
+                    """{"metric":"revenue","subject_hierarchy":"brand","ordering":"descending","top_k":1}"""
+
+            let el = (JsonDocument.Parse raw).RootElement
+            let population = el.GetProperty "population"
+
+            Expect.equal
+                (el.GetProperty("ranked").EnumerateArray()
+                 |> Seq.map (fun r -> r.GetProperty("rank").GetInt32())
+                 |> List.ofSeq)
+                [ 1 ]
+                "the visible member is ranked first, so the withheld one is outside the ranking returned"
+
+            let magnitude (name: string) =
+                match population.GetProperty(name).ValueKind with
+                | JsonValueKind.String -> Some(Decimal.Parse(population.GetProperty(name).GetString().Replace(",", "")))
+                | _ -> None
+
+            // The search: the minimum is the withheld value outright, and
+            // the mean of two members gives it back from the visible one.
+            let recovered =
+                [
+                    magnitude "minimum"
+                    magnitude "maximum"
+                    magnitude "mean" |> Option.map (fun mean -> mean * 2m - decimal openValue)
+                ]
+                |> List.choose id
+                |> List.map int
+
+            Expect.isFalse (List.contains secretValue recovered) "no magnitude gives the withheld value back"
+            Expect.isEmpty recovered "because the magnitude block is withheld outright"
+            Expect.isTrue (population.GetProperty("valueStatisticsWithheld").GetBoolean()) ""
+            Expect.isFalse (raw.Contains "6,173") "the withheld value is nowhere in the payload"
+
+            Expect.equal
+                (el.GetProperty("withheldCount").GetInt32())
+                1
+                "the withheld count covers the whole matched population, not the ranking returned"
+
+            Expect.equal (el.GetProperty("withheldCountCovers").GetString()) "population" ""
+
+            let denies =
+                events.ReadBySource(scope, FactEvents.SourceModule)
+                |> Async.RunSynchronously
+                |> List.filter (fun e -> e.EventType = DisclosureEvents.DeniedType)
+
+            Expect.equal (List.length denies) 1 "the withheld member is judged, and audited, exactly once"
+        }
+
+        test "the aggregate attack through the planner reads no magnitude of a member ranked below the ceiling" {
+            let registry, store, _, events = oracleSubstrate ()
+            let scope = newScope ()
+            seedSecret store scope
+
+            let planner =
+                boundedPlanner store events registry (fun () -> {
+                    PopulationTriple.create "brand" "revenue" with
+                        Ordering = "descending"
+                        TopK = 1
+                })
+
+            let aggregate =
+                aggregateOf (plan planner scope "which brand has the highest revenue?")
+
+            Expect.equal (aggregate.Ranked |> List.map _.Rank) [ 1 ] "the withheld member is outside the ranking"
+
+            let recovered =
+                [
+                    aggregate.Stats.Minimum
+                    aggregate.Stats.Maximum
+                    aggregate.Stats.Mean |> Option.map (fun mean -> mean * 2m - decimal openValue)
+                ]
+                |> List.choose id
+                |> List.map int
+
+            Expect.isFalse (List.contains secretValue recovered) "no magnitude gives the withheld value back"
+            Expect.isTrue aggregate.ValueStatisticsWithheld "the magnitude block is withheld"
+            Expect.equal aggregate.WithheldByPolicy [ "licence-x", 1 ] "counted over the whole matched population"
+        }
+
+        test "a population with no withheld member reads exactly as the store answers it" {
+            let _, store, gate, _ = oracleSubstrate ()
+            let scope = newScope ()
+
+            for brand, value in [ "acme", 300m; "beta", 200m; "gamma", 100m; "delta", 50m ] do
+                assertFact store scope (brandDraft brand (Scalar(DecimalText.ofDecimal value)))
+                |> ignore
+
+            let judge (facts: Fact list) =
+                gate.Check(TestScope.resolved scope, "user-1", FactToolResult, facts |> List.map _.FactId)
+
+            for query in
+                [
+                    PopulationQuery.create (MetricRef "revenue") "brand"
+                    {
+                        PopulationQuery.create (MetricRef "revenue") "brand" with
+                            TopK = 2
+                    }
+                    {
+                        PopulationQuery.create (MetricRef "revenue") "brand" with
+                            Threshold = Some(AtLeast 100m)
+                            TopK = 2
+                    }
+                    {
+                        PopulationQuery.create (MetricRef "revenue") "brand" with
+                            Ordering = Ascending
+                            Threshold = Some(Between(60m, 250m))
+                    }
+                ] do
+                let direct =
+                    store.QueryPopulation(TestScope.resolved scope, query) |> Async.RunSynchronously
+
+                match
+                    JudgedPopulation.read store judge (TestScope.resolved scope) query
+                    |> Async.RunSynchronously,
+                    direct
+                with
+                | Ok judged, Ok expected ->
+                    Expect.equal judged.Result expected "the ranking, the ceiling and the summary are the store's own"
+                    Expect.equal judged.Judgement (WholePopulation []) "judged whole, nothing withheld"
+
+                    let disclosed = JudgedPopulation.disclose judged
+                    Expect.equal disclosed.Stats expected.Stats "and the magnitudes ride"
+                    Expect.isFalse disclosed.ValuesWithheld ""
+                | other -> failtestf "expected two answers, got %A" other
+        }
+
+        test "a population larger than one read is not judged whole, so its values stay closed" {
+            let registry, store, gate, _ = oracleSubstrate ()
+            let scope = newScope ()
+
+            let drafts =
+                [ 1 .. PopulationQuery.MaxTopK + 1 ]
+                |> List.map (fun i -> brandDraft (sprintf "b%04d" i) (Scalar(DecimalText.ofDecimal (decimal i))))
+
+            match store.AssertBatch(TestScope.resolved scope, drafts) |> Async.RunSynchronously with
+            | Ok _ -> ()
+            | Error e -> failtestf "batch failed: %s" (FactStoreError.describe e)
+
+            let el =
+                (JsonDocument.Parse(
+                    toolAnswer registry store gate scope """{"metric":"revenue","subject_hierarchy":"brand"}"""
+                ))
+                    .RootElement
+
+            let population = el.GetProperty "population"
+
+            Expect.equal (el.GetProperty("ranked").GetArrayLength()) 10 "the ranking is answered as asked"
+            Expect.isTrue (el.GetProperty("truncated").GetBoolean()) ""
+            Expect.isTrue (population.GetProperty("valueStatisticsWithheld").GetBoolean()) "but no magnitude rides"
+
+            Expect.equal
+                (population.GetProperty("valueStatisticsWithheldReason").GetString())
+                PopulationDisclosure.MagnitudesNotJudgedReason
+                "and the reason says the population could not be checked, not that it holds a withheld member"
+
+            Expect.equal (el.GetProperty("withheldCountCovers").GetString()) "ranking" ""
+
+            let refused =
+                (JsonDocument.Parse(
+                    toolAnswer
+                        registry
+                        store
+                        gate
+                        scope
+                        """{"metric":"revenue","subject_hierarchy":"brand","value_at_least":500}"""
+                ))
+                    .RootElement
+
+            Expect.stringContains
+                (refused.GetProperty("error").GetString())
+                "more than 1000 rankable members"
+                "a threshold over it is refused"
+        }
+    ]
+
 // ── Plan-node round-trip through the chain walk (560.D) ───────────
 
 let chainTests =
@@ -2050,6 +2417,7 @@ let tests =
         populationCompilerTests
         populationResolutionTests
         populationDisclosureTests
+        populationOracleTests
         chainTests
         composeTests
         populationComposeTests

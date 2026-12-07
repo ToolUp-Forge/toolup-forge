@@ -278,6 +278,12 @@ ToolUp.Facts.DelegateTableRow..ctor(Microsoft.FSharp.Collections.FSharpList`1[Sy
 ToolUp.Facts.DelegateTableRow.Period : Fuaran.Facts.TemporalExtent { get }
 ToolUp.Facts.DelegateTableRow.Subject : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
 ToolUp.Facts.DelegateTableRow.Value : Fuaran.Facts.FactValue { get }
+ToolUp.Facts.DisclosedPopulation (class)
+ToolUp.Facts.DisclosedPopulation..ctor(ToolUp.Facts.PopulationDisclosure, ToolUp.Facts.PopulationStats, System.Boolean, Microsoft.FSharp.Core.FSharpOption`1[System.String])
+ToolUp.Facts.DisclosedPopulation.Disclosure : ToolUp.Facts.PopulationDisclosure { get }
+ToolUp.Facts.DisclosedPopulation.Stats : ToolUp.Facts.PopulationStats { get }
+ToolUp.Facts.DisclosedPopulation.ValuesWithheld : System.Boolean { get }
+ToolUp.Facts.DisclosedPopulation.ValuesWithheldReason : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
 ToolUp.Facts.Disclosure (class)
 ToolUp.Facts.Disclosure.floor(Fuaran.Facts.Disclosure, Fuaran.Facts.Disclosure) : Fuaran.Facts.Disclosure
 ToolUp.Facts.Disclosure.toString(Fuaran.Facts.Disclosure) : System.String
@@ -865,10 +871,27 @@ ToolUp.Facts.PopulationDisclosure.Disclosable : Microsoft.FSharp.Collections.FSh
 ToolUp.Facts.PopulationDisclosure.WithheldByPolicy : Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[System.String, System.Int32]] { get }
 ToolUp.Facts.PopulationDisclosure.WithheldCount : System.Int32 { get }
 ToolUp.Facts.PopulationDisclosureModule (class)
+ToolUp.Facts.PopulationDisclosureModule.MagnitudesNotJudgedReason : System.String (literal)
 ToolUp.Facts.PopulationDisclosureModule.MagnitudesWithheldReason : System.String (literal)
+ToolUp.Facts.PopulationDisclosureModule.closesValues(ToolUp.Facts.PopulationJudgement) : System.Boolean
+ToolUp.Facts.PopulationDisclosureModule.disclose(Microsoft.FSharp.Core.FSharpFunc`2[System.String, ToolUp.Platform.VectorKnowledgeTypes+FactDisclosureVerdict], Microsoft.FSharp.Collections.FSharpList`1[Fuaran.Facts.Fact], ToolUp.Facts.PopulationJudgement, ToolUp.Facts.PopulationStats) : ToolUp.Facts.DisclosedPopulation
 ToolUp.Facts.PopulationDisclosureModule.disclosedStats(ToolUp.Facts.PopulationDisclosure, ToolUp.Facts.PopulationStats) : ToolUp.Facts.PopulationStats
+ToolUp.Facts.PopulationDisclosureModule.existenceOnly(ToolUp.Facts.PopulationStats) : ToolUp.Facts.PopulationStats
 ToolUp.Facts.PopulationDisclosureModule.fold(Microsoft.FSharp.Core.FSharpFunc`2[System.String, ToolUp.Platform.VectorKnowledgeTypes+FactDisclosureVerdict], Microsoft.FSharp.Collections.FSharpList`1[Fuaran.Facts.Fact]) : ToolUp.Facts.PopulationDisclosure
+ToolUp.Facts.PopulationDisclosureModule.judge(Microsoft.FSharp.Core.FSharpFunc`2[System.String, ToolUp.Platform.VectorKnowledgeTypes+FactDisclosureVerdict], Microsoft.FSharp.Collections.FSharpList`1[Fuaran.Facts.Fact], System.Boolean) : ToolUp.Facts.PopulationJudgement
+ToolUp.Facts.PopulationDisclosureModule.ofJudgement(Microsoft.FSharp.Core.FSharpFunc`2[System.String, ToolUp.Platform.VectorKnowledgeTypes+FactDisclosureVerdict], Microsoft.FSharp.Collections.FSharpList`1[Fuaran.Facts.Fact], ToolUp.Facts.PopulationJudgement) : ToolUp.Facts.PopulationDisclosure
+ToolUp.Facts.PopulationDisclosureModule.valueFilterRefusal(ToolUp.Facts.PopulationJudgement) : System.String
 ToolUp.Facts.PopulationDisclosureModule.valuesWithheld(ToolUp.Facts.PopulationDisclosure) : System.Boolean
+ToolUp.Facts.PopulationJudgement (class)
+ToolUp.Facts.PopulationJudgement.BeyondOneRead : ToolUp.Facts.PopulationJudgement { get }
+ToolUp.Facts.PopulationJudgement.IsBeyondOneRead : System.Boolean { get }
+ToolUp.Facts.PopulationJudgement.IsWholePopulation : System.Boolean { get }
+ToolUp.Facts.PopulationJudgement.Tag : System.Int32 { get }
+ToolUp.Facts.PopulationJudgement+Tags (class)
+ToolUp.Facts.PopulationJudgement+Tags.BeyondOneRead : System.Int32 (literal)
+ToolUp.Facts.PopulationJudgement+Tags.WholePopulation : System.Int32 (literal)
+ToolUp.Facts.PopulationJudgement+WholePopulation (class)
+ToolUp.Facts.PopulationJudgement+WholePopulation.withheldByPolicy : Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[System.String, System.Int32]] { get }
 ToolUp.Facts.PopulationMember (class)
 ToolUp.Facts.PopulationMember..ctor(System.String, Fuaran.Facts.SubjectRef, Microsoft.FSharp.Core.FSharpOption`1[System.Decimal], System.DateTime, System.DateTime, System.DateTime, System.String)
 ToolUp.Facts.PopulationMember.AsOf : System.DateTime { get }

@@ -41,37 +41,39 @@ open ToolUp.Platform.Jobs
 // no better direction" lead a caller different places. `ascending` /
 // `descending` are the caller's own explicit choice and need no registry.
 //
-// **Disclosure at the door.** Every ranked fact
-// passes the `IFactDisclosureGate` at the `FactToolResult` surface before
-// projection, and the gate re-resolves each id through the scope-filtered
-// store — so a store implementation that leaked a cross-scope fact into a
-// ranking is still caught at the door. What is different from `query_facts` is the
-// *shape* of the refusal, and deliberately so: `query_facts` returns one typed
-// marker per withheld fact, which at population scale would be up to
-// `MaxTopK` markers — a subject-by-subject listing, i.e. a second
-// disclosure channel wearing a refusal's clothes. Here withheld members
-// fold into a **count grouped by policy ref**: existence disclosed,
-// identity and value never (the point read's posture at the scale a
-// population forces).
+// **Disclosure at the door, over the whole population.** Every rankable
+// member of the matched population passes the `IFactDisclosureGate` at the
+// `FactToolResult` surface before anything is projected, not only the
+// top-k returned (`JudgedPopulation.read`), and the gate re-resolves each
+// id through the scope-filtered store — so a store implementation that
+// leaked a cross-scope fact into a ranking is still caught at the door.
+// What is different from `query_facts` is the *shape* of the refusal, and
+// deliberately so: `query_facts` returns one typed marker per withheld
+// fact, which at population scale would be up to `MaxTopK` markers — a
+// subject-by-subject listing, i.e. a second disclosure channel wearing a
+// refusal's clothes. Here withheld members fold into a **count grouped by
+// policy ref** over the matched population: existence disclosed, identity
+// and value never.
 //
 // Ranks are the ranking's TRUE positions, so a withheld member leaves a
 // visible gap rather than silently promoting the member below it. A
 // contiguous renumbering would have the model report the third-best as
 // the second-best — a correctness defect dressed as tidiness.
 //
-// **The value statistics are gated with the members.**
-// `minimum` and `maximum` are individual members' values wearing an
-// aggregate's clothes: reporting them over a population whose members are
-// partly restricted can round-trip exactly the value the gate refused. So
-// the magnitude block — minimum / maximum / mean — is suppressed whenever
-// anything was withheld from the ranking, and the counts, the period
-// coverage and the freshness histogram (all existence-level) ride
-// regardless. The residual is stated rather than hidden: the tool sees
-// disclosure only for the members it returns, so a restricted member
-// ranked *below* the ceiling still contributes to the store's `Mean` and
-// can *be* its `Minimum` under a highest-first ranking. The suppression is
-// a floor, not a proof; a whole-population disclosure probe is a different
-// (and, at 10^5 members, a differently-priced) capability.
+// **A withheld member's value reaches no answer.** `minimum` and
+// `maximum` are individual members' values wearing an aggregate's clothes,
+// and a mean narrows the rest, so the magnitude block is suppressed
+// whenever ANY matched member is withheld, wherever it ranks. A value
+// threshold decides which members are counted at all, so over such a
+// population `value_at_least` / `value_at_most` are refused: a count over
+// a threshold, narrowed to one restricted subject, says whether its value
+// clears the bound, and a binary search turns that into the value. The
+// withheld count itself is taken over the population the non-value filters
+// match, so it never moves with a threshold. A population with more
+// rankable members than one read returns cannot be judged whole and is
+// treated as one that may hold a withheld member. The counts, the period
+// coverage and the freshness histogram are existence-level and ride
+// regardless.
 //
 // **Freshness costs no extra read.** `query_facts` walks each fact's supersession
 // chain because it can return superseded facts; a population read cannot
@@ -124,7 +126,7 @@ module PopulationQueryTool =
     let definition: AIToolDefinition = {
         Name = "query_metric_population"
         Description =
-            "Rank ONE verified metric across MANY subjects and summarise the population it ranked over — the cross-subject counterpart to `query_facts`. Reach for this tool when the question is about a population rather than a subject: \"which subject is highest/lowest on M?\", \"how many subjects exceed T?\", \"what does the spread of M look like?\". Use `query_facts` instead when you already know which subject you are asking about. The result is a BOUNDED ranking plus population statistics — never the population itself: the server caps the top-k regardless of what you request, and reports `requestedTopK`, `effectiveTopK` and `topKCapped` so you can say so plainly rather than imply you saw everything. Each ranked entry carries its true rank, its stable fact id, the canonical rendering of its value (quote it exactly — do not recompute or reformat), its derived freshness, and the identity of the method that produced it. Ordering is DECLARED, never guessed: the default `best_first` resolves through the metric registry's declared direction-of-better (so \"best\" on a lower-is-better metric ranks ascending), and a metric that is unregistered or has no better direction refuses with the remedy named — pass `ascending` or `descending` to rank explicitly. Values whose shape carries no single magnitude (a category, a range, a distribution, a series, a recorded absence) are counted in the statistics and never ranked. Members you are not permitted to see are reported only as a count grouped by the restricting policy — never their identity and never their value — and the population's minimum/maximum/mean are withheld alongside them. Metric and subject-hierarchy ids come from the deployment's grounding registry; use ids given in the conversation or system context — there is no discovery/listing parameter on this tool. Results are scoped to the current user/team."
+            "Rank ONE verified metric across MANY subjects and summarise the population it ranked over — the cross-subject counterpart to `query_facts`. Reach for this tool when the question is about a population rather than a subject: \"which subject is highest/lowest on M?\", \"how many subjects exceed T?\", \"what does the spread of M look like?\". Use `query_facts` instead when you already know which subject you are asking about. The result is a BOUNDED ranking plus population statistics — never the population itself: the server caps the top-k regardless of what you request, and reports `requestedTopK`, `effectiveTopK` and `topKCapped` so you can say so plainly rather than imply you saw everything. Each ranked entry carries its true rank, its stable fact id, the canonical rendering of its value (quote it exactly — do not recompute or reformat), its derived freshness, and the identity of the method that produced it. Ordering is DECLARED, never guessed: the default `best_first` resolves through the metric registry's declared direction-of-better (so \"best\" on a lower-is-better metric ranks ascending), and a metric that is unregistered or has no better direction refuses with the remedy named — pass `ascending` or `descending` to rank explicitly. Values whose shape carries no single magnitude (a category, a range, a distribution, a series, a recorded absence) are counted in the statistics and never ranked. Members you are not permitted to see are reported only as a count grouped by the restricting policy — never their identity and never their value. When the population holds any such member, wherever it ranks, its minimum/maximum/mean are withheld and a value threshold is refused; `withheldCountCovers` says whether the count is over the whole matched population or, for one too large to check member by member, the ranking returned. Metric and subject-hierarchy ids come from the deployment's grounding registry; use ids given in the conversation or system context — there is no discovery/listing parameter on this tool. Results are scoped to the current user/team."
         Parameters = [
             {
                 Name = "metric"
@@ -187,14 +189,15 @@ module PopulationQueryTool =
                 Name = "value_at_least"
                 Type = "number"
                 Description =
-                    "Optional inclusive lower bound on the value — \"how many subjects reach at least T\". Combine with `value_at_most` for a band. Applied before ranking AND before the statistics, so the summary describes the filtered population."
+                    "Optional inclusive lower bound on the value — \"how many subjects reach at least T\". Combine with `value_at_most` for a band. Applied before ranking AND before the statistics, so the summary describes the filtered population. Refused when the population, before the value filter, holds any member you are not permitted to see, or has more than 1000 rankable members: a count over a threshold would reveal where a withheld value lies."
                 Required = false
                 Default = None
             }
             {
                 Name = "value_at_most"
                 Type = "number"
-                Description = "Optional inclusive upper bound on the value."
+                Description =
+                    "Optional inclusive upper bound on the value. Refused on the same condition as `value_at_least`."
                 Required = false
                 Default = None
             }
@@ -529,9 +532,9 @@ module PopulationQueryTool =
     /// metric's display format + staleness policy; the
     /// *ordering* is resolved by the store against the same registry, so
     /// a `best_first` request refuses identically wherever it is asked
-    /// from. Every ranked fact passes `gate` at the `FactToolResult`
-    /// surface; withheld members fold into a policy-grouped count, never
-    /// a per-subject marker and never a value.
+    /// from. Every rankable member of the matched population passes `gate`
+    /// at the `FactToolResult` surface; withheld members fold into a
+    /// policy-grouped count, never a per-subject marker and never a value.
     let executeWith
         (store: IFactStore)
         (gate: IFactDisclosureGate)
@@ -560,40 +563,40 @@ module PopulationQueryTool =
                     Methods = args.Methods
                 }
 
-                let! outcome = store.QueryPopulation(scope, query)
+                // Disclosure at the door: the gate judges every rankable
+                // member of the matched population at the FactToolResult
+                // surface, in one check that audits each deny (GP 6) and
+                // re-resolves each id through the scope-filtered store.
+                let judge (facts: Fact list) =
+                    gate.Check(scope, principal, FactToolResult, facts |> List.map _.FactId)
+
+                let! outcome = JudgedPopulation.read store judge scope query
 
                 match outcome with
-                // The store's `Error` is a typed REFUSAL — an unregistered
-                // metric, or one declared `Neutral` — or a storage fault. Each
-                // names itself, so it reaches the model verbatim.
+                // The `Error` is a typed REFUSAL — an unregistered metric,
+                // one declared `Neutral`, or a value threshold over a
+                // population whose values are closed to the caller — or a
+                // storage fault. Each names itself, so it reaches the model
+                // verbatim.
                 | Error refusal ->
                     return
                         FactTool.serialize {|
                             error = FactStoreError.describe refusal
                         |}
-                | Ok result ->
-                    // Disclosure at the door: one gate check over
-                    // the ranked ids at the FactToolResult surface. The
-                    // gate audits each deny (GP 6) and re-resolves ids
-                    // through the scope-filtered store.
-                    let! verdicts = gate.Check(scope, principal, FactToolResult, result.Ranked |> List.map _.FactId)
+                | Ok judged ->
+                    let result = judged.Result
 
-                    // An id the gate returned no verdict for is denied,
-                    // conservatively — the door never fails open.
-                    let verdictFor (factId: string) =
-                        verdicts
-                        |> Map.tryFind factId
-                        |> Option.defaultValue (FactNotDisclosable "unknown-fact")
-
-                    // The shared population disclosure fold: true ranks kept
+                    // The shared population disclosure: true ranks kept
                     // through the gate so a withheld member leaves a gap
-                    // rather than promoting the member below it, and
-                    // withheld members folded into a COUNT grouped by
-                    // policy ref — never an id, never a subject, never a
-                    // value. The answer planner's `UseAggregate` step runs
-                    // the identical fold, so one store cannot disclose
-                    // differently through its two population doors.
-                    let disclosure = PopulationDisclosure.fold verdictFor result.Ranked
+                    // rather than promoting the member below it; withheld
+                    // members a COUNT over the whole matched population,
+                    // grouped by policy ref — never an id, never a subject,
+                    // never a value; and the magnitude block gated on the
+                    // whole population. Every population door reports
+                    // through it, so one store cannot disclose differently
+                    // through two of them.
+                    let disclosed = JudgedPopulation.disclose judged
+                    let disclosure = disclosed.Disclosure
 
                     let disclosable = disclosure.Disclosable
 
@@ -666,10 +669,7 @@ module PopulationQueryTool =
                         else
                             gate.Check(scope, principal, FactToolResult, companionIds)
 
-                    let companionVerdict (factId: string) =
-                        companionVerdicts
-                        |> Map.tryFind factId
-                        |> Option.defaultValue (FactNotDisclosable "unknown-fact")
+                    let companionVerdict = FactDisclosureGate.verdictFor companionVerdicts
 
                     let companionCells (read: (string * Fact list) list) =
                         read
@@ -705,15 +705,13 @@ module PopulationQueryTool =
                                         |})
                             |})
 
-                    // The magnitude block is gated with the members: a
-                    // minimum or a maximum IS some member's value, so over
+                    // The magnitude block is gated on the whole population:
+                    // a minimum or a maximum IS some member's value, so over
                     // a partly-restricted population it can round-trip
                     // exactly what the gate refused. Counts and coverage
                     // are existence-level and ride regardless. Both the
-                    // gating and its wording live on the shared fold.
-                    let stats = PopulationDisclosure.disclosedStats disclosure result.Stats
-
-                    let valuesWithheld = PopulationDisclosure.valuesWithheld disclosure
+                    // gating and its wording live on the shared disclosure.
+                    let stats = disclosed.Stats
 
                     let renderPath (path: string list) = String.concat ">" path
 
@@ -725,12 +723,6 @@ module PopulationQueryTool =
                         match result.Direction with
                         | HighestFirst -> "HighestFirst"
                         | LowestFirst -> "LowestFirst"
-
-                    let withheldReason =
-                        if valuesWithheld then
-                            Some PopulationDisclosure.MagnitudesWithheldReason
-                        else
-                            None
 
                     let answer = {|
                         metric = args.Metric
@@ -762,6 +754,13 @@ module PopulationQueryTool =
                         truncated = result.Truncated
                         withheldCount = disclosure.WithheldCount
                         withheld = withheldByPolicy
+                        // What the withheld count covers: the whole matched
+                        // population, or, for one too large to judge whole,
+                        // the ranking returned.
+                        withheldCountCovers =
+                            match judged.Judgement with
+                            | WholePopulation _ -> "population"
+                            | BeyondOneRead -> "ranking"
                         population = {|
                             subjectCount = stats.SubjectCount
                             factCount = stats.FactCount
@@ -791,8 +790,8 @@ module PopulationQueryTool =
                             minimum = renderStat stats.Minimum
                             maximum = renderStat stats.Maximum
                             mean = renderStat stats.Mean
-                            valueStatisticsWithheld = valuesWithheld
-                            valueStatisticsWithheldReason = withheldReason
+                            valueStatisticsWithheld = disclosed.ValuesWithheld
+                            valueStatisticsWithheldReason = disclosed.ValuesWithheldReason
                         |}
                     |}
 

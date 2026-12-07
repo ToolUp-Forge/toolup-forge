@@ -15,7 +15,7 @@ open ToolUp.Platform.VectorKnowledgeTypes
 open ToolUp.Platform.Scope
 open ToolUp.Platform.Compose
 
-// ─── FactDisclosureGate (Phase 525 + Phase 562 taint) ────────────────
+// ─── FactDisclosureGate ────────────────
 //
 // The one `IFactDisclosureGate` implementation — every egress choke point
 // (retrieval, tool results, narrative publication, export, webhook)
@@ -26,14 +26,14 @@ open ToolUp.Platform.Compose
 // and an unresolvable id is *denied*, never disclosed. Disclosure
 // therefore never widens scope, and scope never overrides a deny.
 //
-// **Phase 562 — taint propagation.** When a `DisclosureTaintConfig` is
+// **Taint propagation.** When a `DisclosureTaintConfig` is
 // composed, the gate layers a derivation-walk verdict on top of the Phase
 // 525 predicate: a fact whose derivation includes a
 // `Restricted(TaintPropagating)` input is denied even when its own
 // disclosure permits egress, *unless* the path crosses a declared
 // declassification routine. Each declassification-crossing on a disclosed
 // fact is audited (GP 6). An **empty** config (the default) skips the walk
-// entirely — the gate is byte-for-byte the Phase 525 gate (GP 11 / GP 13).
+// entirely — the gate is byte-for-byte the base gate (GP 11 / GP 13).
 //
 // **The four stages and the index.** Each fact is decided by four pure
 // stages (`DisclosureStages`): `viewer` (its own classification, for the
@@ -46,7 +46,7 @@ open ToolUp.Platform.Compose
 // `IDisclosureTaintIndexSource`, and lists the scope only for a store that
 // does not offer one.
 //
-// **Phase 1134 — an inert config skips the walk too.** A config whose
+// **An inert config skips the walk too.** A config whose
 // policies are all `Plain`, declare no contributor scope, and that registers
 // no declassifier (`DisclosureTaintConfig.isTaintInert`) is composed for its
 // per-surface stance alone; its walk can seed no taint (only a
@@ -61,24 +61,24 @@ open ToolUp.Platform.Compose
 // rows with and without the skip over the taint, multi-party, budget and
 // egress corpora (`DisclosureTaintTests`).
 //
-// **Phase 674 — multi-party conjunction.** When policies declare a
+// **Multi-party conjunction.** When policies declare a
 // contributor scope, the taint verdict becomes a conjunction over the
 // contributing parties: the derivation path must satisfy EVERY one, and a
 // declassification routine clears only the parties that accepted it. One
 // party's consent therefore never launders another's data. Fail-closed —
 // absent or unevaluable acceptance denies — and inert when no policy
 // declares a scope, so a single-party deployment is byte-for-byte the
-// Phase 562 gate. The contributor scope is resolved from the composed
+// taint gate. The contributor scope is resolved from the composed
 // policy vocabulary keyed by the ref the STORED fact carries; no party
 // identity is ever read from the caller.
 //
-// **Phase 675 — declassification budgets.** A declassification routine
+// **Declassification budgets.** A declassification routine
 // that is safe to cross once is a routine a counterparty may cross a
 // thousand times, and the walk above cannot notice: every crossing was
 // permitted. When a `DeclassificationBudgetConfig` is composed the gate
 // therefore RESERVES each budgeted crossing's charge before finalising
 // the verdict and SETTLES it after, per contributing party, through the
-// Phase 190 ledger seam. An exhausted ceiling denies with the same typed,
+// budget ledger seam. An exhausted ceiling denies with the same typed,
 // audited refusal shape a policy denial takes (GP 6) — never a silent
 // allow, and never a quantity on the wire. No config composed ⇒ the whole
 // path is one option match and behaviour is byte-for-byte pre-675
@@ -91,7 +91,7 @@ open ToolUp.Platform.Compose
 // **Audit (GP 6).** Every deny writes a `FactDisclosureDenied` event
 // (surface, fact id, metric, policy ref, principal — never the value); a
 // declassification-cleared disclosure writes a `FactDisclosureDeclassified`
-// event per crossing; and — Phase 674.C — a disclosure carrying a
+// event per crossing; and a disclosure carrying a
 // contributing party's data writes a `FactDisclosureAccessed` event. All
 // three carry the contributor scopes involved, so the per-party
 // projection (plan D4) is derivable from this one stream. They ride the
@@ -102,7 +102,7 @@ open ToolUp.Platform.Compose
 // GP 12: stateless between calls; identity by value; async at the
 // boundary; scope is the shard key.
 
-/// The ambient claimed-purpose carrier (Phase 592). A request states the
+/// The ambient claimed-purpose carrier. A request states the
 /// purpose it claims — typically resolved by the composition's handler
 /// from a header / tool argument — and the gate reads it at evaluation
 /// time. Ambient per GP 7 (request context rides the async chain), so
@@ -128,7 +128,7 @@ module FactPurposeContext =
     /// Clear the current chain's claim.
     let clear () : unit = claimed.Value <- None
 
-// ─── Phase 896 — the viewer a disclosure decision is made for ─────────
+// ─── The viewer a disclosure decision is made for ─────────
 //
 // The gate decides a `Restricted` fact for a VIEWER once team output
 // visibility is composed. Who the viewer is comes from the request's
@@ -140,7 +140,7 @@ module FactPurposeContext =
 // the least-privileged viewer, and so does a door whose output reaches an
 // audience wider than the requester.
 
-/// Establishes the ambient request viewer for an HTTP request (Phase 896).
+/// Establishes the ambient request viewer for an HTTP request.
 module FactViewerContext =
 
     // The request's viewer, read lazily off the items scope resolution
@@ -188,7 +188,7 @@ module FactViewerContext =
             cell.Close()
     }
 
-/// The lookups the gate resolves a viewer through (Phase 896). The viewer's
+/// The lookups the gate resolves a viewer through. The viewer's
 /// IDENTITY is never among them — that is the ambient request viewer — only
 /// facts about teams: a team's output level, a member's role, and whether a
 /// scope id names a team at all.
@@ -205,7 +205,7 @@ type DisclosureViewerSources = {
     IsTeam: string -> Async<bool>
 }
 
-/// The gate's viewer-aware facet (Phase 896), armed by
+/// The gate's viewer-aware facet, armed by
 /// `FactsComposeOptions.TeamOutputVisibility`.
 type ViewerAwareDisclosure = {
     /// The viewer-aware resolver. `None` uses the shipped rule over the
@@ -216,7 +216,7 @@ type ViewerAwareDisclosure = {
     Sources: DisclosureViewerSources
 }
 
-/// Viewer resolution for the gate (Phase 896).
+/// Viewer resolution for the gate.
 module ViewerAwareDisclosure =
 
     /// The policy ref a `Restricted` fact is denied under when the team's
@@ -328,7 +328,7 @@ module DisclosureFanOut =
         MaxConcurrentReads = DefaultMaxConcurrentReads
     }
 
-/// Phase 1125 — the disclosure gate's IN-PROCESS entry for facts the caller
+/// The disclosure gate's IN-PROCESS entry for facts the caller
 /// has already read, so a door that reads before it judges does not pay for
 /// every fact twice (the id form re-reads each id from the store).
 ///
@@ -360,7 +360,7 @@ type IHeldFactDisclosureGate =
         scope: ResolvedScope * principal: string * surface: FactEgressSurface * factIds: string list * held: Fact list ->
             Async<Map<string, FactDisclosureVerdict>>
 
-/// Phase 1126 — what the disclosure gate reads of a fact it judges: its id,
+/// What the disclosure gate reads of a fact it judges: its id,
 /// its metric (for the audit row) and its classification. Every facet beyond
 /// that is decided at check level, or from the disclosure-taint index by id.
 type HeldFactRow = {
@@ -382,7 +382,7 @@ module HeldFactRow =
         Disclosure = fact.Disclosure
     }
 
-/// Phase 1126 — the disclosure gate's IN-PROCESS entry for heads the caller
+/// The disclosure gate's IN-PROCESS entry for heads the caller
 /// read as rows (a fact store's own projection of its current heads, such as
 /// the metric surface) rather than as whole facts, so a door that answers
 /// from rows is judged without reading a fact at all.
@@ -665,12 +665,12 @@ type FactDisclosureGate
         else
             not (DisclosureTaintConfig.isTaintInert taintConfig)
 
-    // Phase 592 — the purpose facet. `None` (no taxonomy declared) keeps
+    // The purpose facet. `None` (no taxonomy declared) keeps
     // the facet absent: no claim is read, no refusal minted, behaviour
     // byte-for-byte pre-592 (GP 11 / GP 13).
     let purposeConfig = purpose
 
-    // Phase 675 — the budget facet. `None` (no budgets declared) keeps
+    // The budget facet. `None` (no budgets declared) keeps
     // the facet absent: no ledger is read, no reservation opened,
     // behaviour byte-for-byte pre-675 (GP 11 / GP 13). A config that
     // declares no routine is treated as absent for the same reason — a
@@ -680,7 +680,7 @@ type FactDisclosureGate
         budgets |> Option.filter (DeclassificationBudgetConfig.isEmpty >> not)
 
     // The policy resolver: an explicit one wins; otherwise the registered
-    // taint policy vocabulary drives it (Phase 562.A — the resolver's first
+    // taint policy vocabulary drives it (the resolver's first
     // real vocabulary); otherwise the conservative deny-unknown default.
     let resolve =
         match resolvePolicy with
@@ -688,7 +688,7 @@ type FactDisclosureGate
         | None when not (DisclosureTaintConfig.isEmpty taintConfig) -> DisclosureTaintConfig.resolver taintConfig
         | None -> DisclosurePolicyResolver.denyUnknown
 
-    // Phase 896 — the viewer-aware facet. `None` (team output visibility
+    // The viewer-aware facet. `None` (team output visibility
     // not composed) keeps it absent: no viewer is resolved and every
     // `Restricted` fact is decided by `resolve` alone, byte-for-byte as
     // before (GP 11 / GP 13).
@@ -920,7 +920,7 @@ type FactDisclosureGate
         return GroundedRead.verdicts reads
     }
 
-    // NOTE on the widened constructor (Phase 675). `?budgets` widens the
+    // NOTE on the widened constructor. `?budgets` widens the
     // SINGLE generated `.ctor`, so the five-argument token disappears
     // from the public-API baseline — a recorded retype, regenerated
     // surgically, under the 2026-08-04 record/contract widening
@@ -936,7 +936,7 @@ type FactDisclosureGate
     // traded a recorded, source-compatible baseline retype for a genuine
     // consumer break, which is the wrong direction.
 
-    // Phase 896 — the public constructor, unchanged in shape. The primary
+    // The public constructor, unchanged in shape. The primary
     // constructor above is private and takes every facet explicitly, so the
     // viewer-aware facet adds no optional argument here: a trailing optional
     // would widen this constructor's token (see the note above), and an
@@ -978,7 +978,7 @@ type FactDisclosureGate
             surface
             factIds
 
-    /// This gate with the Phase 896 viewer-aware facet armed: every other
+    /// This gate with the viewer-aware facet armed: every other
     /// facet (resolver, taint, purpose, budgets, fan-out) is kept as it is,
     /// and a `Restricted` fact is decided for the viewer. Composed by
     /// `FactsComposeOptions.TeamOutputVisibility`.
@@ -992,7 +992,7 @@ type FactDisclosureGate
         FactDisclosureGate(store, events, resolvePolicy, taint, purpose, budgets, viewerAware, bound, walkInert)
         :> IFactDisclosureGate
 
-    /// Phase 1134 — this gate under the pre-1134 rule: it builds the
+    /// This gate under the pre-1134 rule: it builds the
     /// taint index and walks it whenever any taint config is composed, inert or not.
     /// The oracle the equality pins compare the skip against; never composed.
     member internal _.WalkingInertConfigs() : FactDisclosureGate =
@@ -1010,7 +1010,7 @@ type FactDisclosureGate
                 surface
                 factIds
 
-    // Phase 1125 — the held form: the request-path form with each id
+    // The held form: the request-path form with each id
     // resolved from the facts the caller read, not from the store.
     interface IHeldFactDisclosureGate with
 
@@ -1026,7 +1026,7 @@ type FactDisclosureGate
                 surface
                 factIds
 
-    // Phase 1126 — the row form: the request-path form with each id's head
+    // The row form: the request-path form with each id's head
     // taken from the rows the caller read. The same procedure as the held
     // form, so the same verdicts and audit in every configuration.
     interface IHeldFactRowDisclosureGate with
@@ -1045,7 +1045,15 @@ type FactDisclosureGate
 
 module FactDisclosureGate =
 
-    /// Phase 1125 — the held form of a composed gate. The platform gate is
+    /// The verdict per id in a gate's answer, total: an id the gate returned
+    /// no verdict for is denied `unknown-fact`, so a door never fails open.
+    let verdictFor (verdicts: Map<string, FactDisclosureVerdict>) : string -> FactDisclosureVerdict =
+        fun factId ->
+            verdicts
+            |> Map.tryFind factId
+            |> Option.defaultValue (FactNotDisclosable "unknown-fact")
+
+    /// The held form of a composed gate. The platform gate is
     /// its own held form; any other `IFactDisclosureGate` (a deployment's
     /// decorator, a test double) gets the id form behind the held entry,
     /// which judges `factIds` through that gate and ignores the held facts —
@@ -1061,8 +1069,7 @@ module FactDisclosureGate =
 
     /// The default gate over the composed store + event store, with the
     /// conservative policy resolver (every `Restricted` ref denies until a
-    /// policy vocabulary lands) and no taint propagation. Byte-for-byte the
-    /// Phase 525 gate.
+    /// policy vocabulary lands) and no taint propagation: the base gate.
     let create (store: IFactStore) (events: IEventStore) : IFactDisclosureGate =
         FactDisclosureGate(store, events) :> IFactDisclosureGate
 
@@ -1075,21 +1082,21 @@ module FactDisclosureGate =
         : IFactDisclosureGate =
         FactDisclosureGate(store, events, resolvePolicy) :> IFactDisclosureGate
 
-    /// A gate with a Phase 562 taint configuration: the registered policy
-    /// vocabulary drives the resolver (562.A) and taint propagates along the
+    /// A gate with a taint configuration: the registered policy
+    /// vocabulary drives the resolver and taint propagates along the
     /// fact derivation graph, cleared only by a declared declassification
-    /// routine (562.B/C). An empty config yields the Phase 525 gate exactly
+    /// routine. An empty config yields the base gate exactly
     /// (GP 11).
     let createWithTaint (taint: DisclosureTaintConfig) (store: IFactStore) (events: IEventStore) : IFactDisclosureGate =
         FactDisclosureGate(store, events, ?resolvePolicy = None, taint = taint) :> IFactDisclosureGate
 
-    /// Phase 592 — the fully-configured gate: optional taint (562) +
+    /// The fully-configured gate: optional taint (562) +
     /// optional purpose binding (592). With a purpose config, every check
     /// requires the ambient `FactPurposeContext` claim to be in the
     /// surface's allowed set; out-of-set or missing claims refuse with
     /// the allowed set enumerated, and grants and denials both stamp the
     /// claimed purpose + taxonomy version into the audit events. `None`
-    /// on both axes is the Phase 525 gate exactly (GP 11 / GP 13). This
+    /// on both axes is the base gate exactly (GP 11 / GP 13). This
     /// is the shape `FactsCompose`'s DI factory builds from the optional
     /// registrations.
     let createConfigured
@@ -1101,9 +1108,9 @@ module FactDisclosureGate =
         FactDisclosureGate(store, events, ?resolvePolicy = None, ?taint = taint, ?purpose = purpose)
         :> IFactDisclosureGate
 
-    /// Phase 675 — `createConfigured` with the third optional facet:
-    /// declassification budgets. `None` on all three axes is the Phase
-    /// 525 gate exactly; `None` on this one alone is the Phase 674 gate
+    /// `createConfigured` with the third optional facet: declassification
+    /// budgets. `None` on all three axes is the base gate exactly; `None`
+    /// on this one alone is the multi-party gate
     /// exactly (GP 11 / GP 13). This is the shape `FactsCompose`'s DI
     /// factory builds from the optional registrations.
     ///
@@ -1120,3 +1127,137 @@ module FactDisclosureGate =
         : IFactDisclosureGate =
         FactDisclosureGate(store, events, ?resolvePolicy = None, ?taint = taint, ?purpose = purpose, ?budgets = budgets)
         :> IFactDisclosureGate
+
+/// A population read whose rankable members the disclosure gate judged as a
+/// whole, beside the store's answer to the query as asked. Built by
+/// `JudgedPopulation.read`, which every population door reads through, so
+/// none of them judges only the top-k it returns.
+type JudgedPopulation = {
+    /// The store's answer to the query as asked: its top-k ranking and the
+    /// summary of the population it matched.
+    Result: PopulationResult
+    /// The gate's verdict per judged id. An id it did not judge is denied
+    /// `unknown-fact`: the door never fails open.
+    VerdictFor: string -> FactDisclosureVerdict
+    /// What the gate established about the whole matched population.
+    Judgement: PopulationJudgement
+}
+
+/// The population read every population door makes.
+[<RequireQualifiedAccess>]
+module JudgedPopulation =
+
+    /// Read `query` with its rankable population judged by `judge`: the door's
+    /// own gate call at its own surface, over the facts it is handed.
+    ///
+    /// The answer is the store's to the query as asked. The query is first
+    /// read without its value threshold; when that read holds every rankable
+    /// member, those are the members judged, so a population inside the
+    /// requested top-k costs no read beyond the answer's. When it does not,
+    /// and the population has no more rankable members than one read returns
+    /// (`PopulationQuery.MaxTopK`), the population is read whole and every
+    /// member is judged. Each member is judged once, so none is audited or
+    /// charged against a declassification budget twice. A value threshold is
+    /// applied, by a read as asked, only when the population's values are open
+    /// to the caller; when they are closed the read is refused
+    /// (`FactStoreError.Refused`, the store's own refusal shape) and nothing
+    /// about the threshold is read. A population with more rankable members
+    /// than one read returns cannot be judged whole: its thresholds are
+    /// refused, and without one only the members the answer ranks are judged.
+    let read
+        (store: IFactStore)
+        (judge: Fact list -> Async<Map<string, FactDisclosureVerdict>>)
+        (scope: ResolvedScope)
+        (query: PopulationQuery)
+        : Async<Result<JudgedPopulation, FactStoreError>> =
+        let judged (facts: Fact list) =
+            if List.isEmpty facts then
+                async.Return Map.empty
+            else
+                judge facts
+
+        let unfiltered = { query with Threshold = None }
+
+        // Every rankable member, or `None` when one read cannot hold them all.
+        let membersOf (first: PopulationResult) =
+            if not first.Truncated then
+                async.Return(Ok(Some first.Ranked))
+            elif first.Stats.ComparableCount > PopulationQuery.MaxTopK then
+                async.Return(Ok None)
+            else
+                async {
+                    match!
+                        store.QueryPopulation(
+                            scope,
+                            {
+                                unfiltered with
+                                    TopK = PopulationQuery.MaxTopK
+                            }
+                        )
+                    with
+                    | Error error -> return Error error
+                    | Ok whole -> return Ok(if whole.Truncated then None else Some whole.Ranked)
+                }
+
+        async {
+            match! store.QueryPopulation(scope, unfiltered) with
+            | Error error -> return Error error
+            | Ok first ->
+                match! membersOf first with
+                | Error error -> return Error error
+                | Ok None ->
+                    match query.Threshold with
+                    | Some _ ->
+                        return Error(FactStoreError.Refused(PopulationDisclosure.valueFilterRefusal BeyondOneRead))
+                    | None ->
+                        let! verdicts = judged first.Ranked
+
+                        return
+                            Ok {
+                                Result = first
+                                VerdictFor = FactDisclosureGate.verdictFor verdicts
+                                Judgement = BeyondOneRead
+                            }
+                | Ok(Some members) ->
+                    let! verdicts = judged members
+                    let verdictFor = FactDisclosureGate.verdictFor verdicts
+
+                    // Every rankable member, plus any the answer ranks that
+                    // the judgement did not see (one asserted between two
+                    // reads): unjudged, and so denied.
+                    let judgementOf (answer: PopulationResult) =
+                        let unseen =
+                            answer.Ranked
+                            |> List.filter (fun fact -> not (Map.containsKey fact.FactId verdicts))
+
+                        PopulationDisclosure.judge verdictFor (members @ unseen) true
+
+                    match query.Threshold with
+                    | None ->
+                        return
+                            Ok {
+                                Result = first
+                                VerdictFor = verdictFor
+                                Judgement = judgementOf first
+                            }
+                    | Some _ ->
+                        let judgement = judgementOf first
+
+                        if PopulationDisclosure.closesValues judgement then
+                            return Error(FactStoreError.Refused(PopulationDisclosure.valueFilterRefusal judgement))
+                        else
+                            match! store.QueryPopulation(scope, query) with
+                            | Error error -> return Error error
+                            | Ok answer ->
+                                return
+                                    Ok {
+                                        Result = answer
+                                        VerdictFor = verdictFor
+                                        Judgement = judgementOf answer
+                                    }
+        }
+
+    /// What the answer may report: the ranking's disclosure, the gated
+    /// summary and the reason a magnitude block was withheld.
+    let disclose (judged: JudgedPopulation) : DisclosedPopulation =
+        PopulationDisclosure.disclose judged.VerdictFor judged.Result.Ranked judged.Judgement judged.Result.Stats

@@ -18,19 +18,19 @@ open ToolUp.Platform.AI
 open ToolUp.Platform.VectorKnowledgeTypes
 open ToolUp.AI
 
-// ─── AnswerPlanner (Phase 560) ───────────────────────────────────────
+// ─── AnswerPlanner ───────────────────────────────────────
 //
 // The grounded answer planner — the Stage-2 centrepiece: compile a
 // question into (subject, metric, period) triples against the registry
 // vocabulary, resolve each triple to a typed `PlanStep`, and record the
-// plan into the answer's provenance chain (Phase 524) — "EXPLAIN for
+// plan into the answer's provenance chain — "EXPLAIN for
 // answers". The same machinery a later standing-question evaluator
 // re-triggers; rungs 3–5 of the continuous-intelligence ladder are
 // configuration over it.
 //
 // **The LLM is only the compiler.** Question → candidate triples goes
 // through the structured-output surface (`IAIProvider.
-// SendStructuredMessage`, Phase 67b), prompted with the registry
+// SendStructuredMessage`), prompted with the registry
 // vocabulary. Everything downstream is deterministic: vocabulary
 // validation (unknown id ⇒ typed `Refuse` naming what was unrecognised —
 // GP 9, never a silent similarity fallback), store lookup, freshness
@@ -38,10 +38,10 @@ open ToolUp.AI
 // `TripleCompiler` (a deterministic parser, a cached compiler) — the
 // planner never cares where candidates came from.
 //
-// **Resolution honours freshness + disclosure (560.C).** Per triple:
+// **Resolution honours freshness + disclosure.** Per triple:
 // the scope-filtered store query returns the current heads (canonical-
-// method default per Phase 566); every head passes the Phase 525
-// disclosure gate at the `FactRetrieval` surface *before* it can be
+// method default); every head passes the disclosure gate
+// at the `FactRetrieval` surface *before* it can be
 // planned — a denied fact plans as `Refuse` naming the policy, never
 // `UseFact` (the model must not even see it). The best disclosable head
 // resolves Fresh ⇒ `UseFact`, stale ⇒ `RefreshFact`; a recorded
@@ -51,24 +51,25 @@ open ToolUp.AI
 // to `RequestData` when no computation path exists. Execution of the
 // deferred steps is the execution-tier phase; here they land typed.
 //
-// **Populations compile too (Phase 706).** A `TripleCandidate` names one
+// **Populations compile too.** A `TripleCandidate` names one
 // subject, so every superlative or aggregate question — "most elastic",
 // "top 10 by X", "how many above T" — either failed vocabulary
 // resolution or degraded to an unanswerable point lookup. The
 // `QuestionCompiler` seam emits `PopulationTriple`s from the same
 // registry vocabulary through the same structured-output surface, and
-// `resolvePopulation` resolves each through Phase 701's
-// `IFactStore.QueryPopulation` to a `UseAggregate` step: ordering
-// resolved (never guessed — an unrecognised token and an unregistered
-// direction-of-better are two *different* typed refusals), disclosure
-// folded through the shared `PopulationDisclosure` the AI tool also runs,
-// freshness derived per member. The plan records the population query and
+// `resolvePopulation` resolves each through `JudgedPopulation.read`
+// to a `UseAggregate` step: ordering resolved (never guessed — an
+// unrecognised token and an unregistered direction-of-better are two
+// *different* typed refusals), disclosure judged over the whole matched
+// population by the same read the AI tool runs, so a withheld member
+// closes every magnitude and refuses a value threshold, and freshness
+// derived per member. The plan records the population query and
 // the gated stats digest — never the member list — so "how was this
 // ranking produced?" is a chain walk exactly as it is for a point answer.
 //
-// **The plan is provenance (560.D).** `Record` writes the plan into the
+// **The plan is provenance.** `Record` writes the plan into the
 // fact companion's `_facts` audit trail (`AnswerPlanRecorded`), and
-// `AnswerPlanProvenance.chainForMessage` stitches it into the Phase 524
+// `AnswerPlanProvenance.chainForMessage` stitches it into the provenance
 // chain walk: message --PlannedBy--> plan --CitesFact--> facts, with the
 // facts' upstream walked as usual.
 //
@@ -77,14 +78,14 @@ open ToolUp.AI
 // recomputes from the stores); scope is the shard key with no
 // cross-scope ordering promise; the clock is an injected seam.
 
-/// The compiler seam (Phase 560.B): question → raw candidate triples,
+/// The compiler seam: question → raw candidate triples,
 /// or a failure detail (which the planner surfaces as a typed
 /// `QuestionNotCompiled` refusal — GP 9). `AnswerPlanner.
 /// structuredCompiler` builds one over the 67b structured-output
 /// surface; tests and deterministic front-ends inject their own.
 type TripleCompiler = string -> Async<Result<TripleCandidate list, string>>
 
-/// The Phase 706 compiler seam: question → point triples **and**
+/// The population compiler seam: question → point triples **and**
 /// population triples in one compilation, or a failure detail.
 ///
 /// Additive rather than a retyping of `TripleCompiler`, and one seam
@@ -121,17 +122,17 @@ module PlanEvents =
 type AnswerPlanRecordedEvent = {
     PlanId: string
     /// The conversation message (the grounded answer) this plan
-    /// produced — the chain root the Phase 524 walk starts from.
+    /// produced — the chain root the provenance walk starts from.
     MessageId: string
     Plan: AnswerPlan
 }
 
-/// The grounded answer planner surface (Phase 560). Registered in DI by
+/// The grounded answer planner surface. Registered in DI by
 /// `FactsCompose.withOptions` whenever the fact store is composed —
 /// one compose knob, never several (GP 13).
 type IAnswerPlanner =
-    /// Compile `question` into candidate triples (560.B) and resolve each
-    /// to a typed `PlanStep` (560.C) under the scope the platform's scope
+    /// Compile `question` into candidate triples and resolve each
+    /// to a typed `PlanStep` under the scope the platform's scope
     /// resolution minted for the caller (GP 4). Every store read and
     /// disclosure check the plan makes takes that scope, so the scope a plan
     /// step was resolved and gated under is the resolver's. Never throws for
@@ -141,7 +142,7 @@ type IAnswerPlanner =
     abstract Plan: scope: ResolvedScope * principal: string * question: string -> Async<AnswerPlan>
 
     /// Record a compiled plan against the answer message it produced
-    /// (560.D) — the durable `AnswerPlanRecorded` event the provenance
+    /// — the durable `AnswerPlanRecorded` event the provenance
     /// chain walk (`AnswerPlanProvenance.chainForMessage`) surfaces as a
     /// plan node.
     abstract Record: scope: ResolvedScope * messageId: string * plan: AnswerPlan -> Async<unit>
@@ -150,7 +151,7 @@ type IAnswerPlanner =
 /// via `AnswerPlanner.create` / `createWithClock`; registered in DI by
 /// `FactsCompose.withOptions`.
 ///
-/// Phase 986 — the compiler may be chosen per plan (`compilerFor`, from the
+/// The compiler may be chosen per plan (`compilerFor`, from the
 /// plan's resolved storage scope and principal) rather than fixed at
 /// construction; the public constructors fix it, and
 /// `AnswerPlanner.createResolvingCompiler` reaches the per-plan form.
@@ -178,7 +179,7 @@ type AnswerPlanner
     let checkRetrieval (scope: ResolvedScope) (principal: string) (factIds: string list) =
         gate.Check(scope, principal, FactRetrieval, factIds)
 
-    // ── Per-triple resolution (560.C) ─────────────────────────────
+    // ── Per-triple resolution ─────────────────────────────
 
     // Vocabulary validation is deterministic and conservative: an id the
     // registry does not declare refuses, naming the id (GP 9) — the
@@ -213,7 +214,7 @@ type AnswerPlanner
                                 To = Instant.ofDateTime (to' |> Option.defaultValue DateTime.MaxValue)
                                 Label = None
                             }
-                    // The canonical-method default (Phase 566) applies —
+                    // The canonical-method default applies —
                     // a method-less query resolves the declared canonical
                     // lineage among competitors.
                     Method = None
@@ -239,17 +240,13 @@ type AnswerPlanner
                                     metric.Id
                             )
                 | heads ->
-                    // Disclosure at plan time (560.C): every candidate
+                    // Disclosure at plan time: every candidate
                     // head passes the gate at the FactRetrieval surface —
                     // a planned UseFact rides the retrieval path, and the
                     // model must never see a denied fact. An id the gate
                     // returned no verdict for is denied, conservatively.
                     let! verdicts = checkRetrieval scope principal (heads |> List.map _.FactId)
-
-                    let verdictFor (factId: string) =
-                        verdicts
-                        |> Map.tryFind factId
-                        |> Option.defaultValue (FactNotDisclosable "unknown-fact")
+                    let verdictFor = FactDisclosureGate.verdictFor verdicts
 
                     let disclosable, denied =
                         heads |> List.partition (fun f -> verdictFor f.FactId = FactDisclosable)
@@ -293,17 +290,18 @@ type AnswerPlanner
                             | Stale since -> return RefreshFact(head.FactId, Instant.toDateTime since)
     }
 
-    // ── Population resolution (706.C) ─────────────────────────────
+    // ── Population resolution ─────────────────────────────
     //
     // The same shape as `resolveCandidate`, over a subject SET. Every
     // deterministic step it runs already exists once: the subject-set
-    // predicate and the ranking live in `PopulationQueryTypes` (Phase
-    // 702), the ordering resolution and the two ways it can refuse are
-    // Phase 701's, and the disclosure fold is Phase 703's — lifted to
-    // `PopulationDisclosure` so the planner and the AI tool cannot
-    // disclose differently from one store. What is genuinely new here is
-    // only the freshness disposition of a *population*, which a point
-    // read has no analogue for.
+    // predicate and the ranking live in `PopulationQueryTypes`, the
+    // ordering resolution and the two ways it can refuse are the store's,
+    // and the read itself is `JudgedPopulation.read` — the gate judges the
+    // whole matched population, so a withheld member closes every
+    // magnitude and refuses a value threshold here exactly as it does at
+    // the AI tool. What is genuinely new here is only the freshness
+    // disposition of a *population*, which a point read has no analogue
+    // for.
     let resolvePopulation (scope: ResolvedScope) (principal: string) (triple: PopulationTriple) : Async<PlanStep> = async {
         let metricDef = registry |> Option.bind (fun r -> r.TryGetMetric triple.Metric)
 
@@ -353,20 +351,32 @@ type AnswerPlanner
                         AsOf = None
                         // Never rank one subject twice: the canonical
                         // lineage, exactly as the point path's method-less
-                        // query resolves it (Phase 566 / D19).
+                        // query resolves it.
                         Methods = CanonicalMethodOnly
                     }
 
-                    let! outcome = store.QueryPopulation(scope, query)
+                    // Disclosure at plan time, at the FactRetrieval surface
+                    // the point path already uses: a planned citation rides
+                    // the retrieval path, and the model must never see a
+                    // denied fact. The gate judges every rankable member of
+                    // the matched population, not only the ranking planned,
+                    // so a withheld member's value reaches neither the
+                    // magnitudes nor a count over a threshold.
+                    let judge (facts: Fact list) =
+                        checkRetrieval scope principal (facts |> List.map _.FactId)
+
+                    let! outcome = JudgedPopulation.read store judge scope query
 
                     match outcome with
                     // A typed REFUSAL — an unregistered direction-of-better,
-                    // or one declared `Neutral` — names its own remedy. A
-                    // storage fault is raised, never planned as a refusal.
+                    // one declared `Neutral`, or a value threshold over a
+                    // population whose values are closed to the caller —
+                    // names its own remedy. A storage fault is raised, never
+                    // planned as a refusal.
                     | Error(FactStoreError.Refused refusal) -> return Refuse(PopulationNotOrderable(metric.Id, refusal))
                     | Error fault -> return raise (FactStoreFault fault)
-                    | Ok result when result.Stats.FactCount = 0 ->
-                        // MISS at population scale, resolved by 560's own
+                    | Ok judged when judged.Result.Stats.FactCount = 0 ->
+                        // MISS at population scale, resolved by the point read's own
                         // rule: computable when the registry maps the
                         // metric to a producing operation, otherwise the
                         // data must be requested. Note the miss is
@@ -385,20 +395,10 @@ type AnswerPlanner
                                         metric.Id
                                         subject.Id
                                 )
-                    | Ok result ->
-                        // Disclosure at plan time, at the FactRetrieval
-                        // surface the point path already uses: a planned
-                        // citation rides the retrieval path, and the model
-                        // must never see a denied fact. An id the gate
-                        // returned no verdict for is denied, conservatively.
-                        let! verdicts = checkRetrieval scope principal (result.Ranked |> List.map _.FactId)
-
-                        let verdictFor (factId: string) =
-                            verdicts
-                            |> Map.tryFind factId
-                            |> Option.defaultValue (FactNotDisclosable "unknown-fact")
-
-                        let disclosure = PopulationDisclosure.fold verdictFor result.Ranked
+                    | Ok judged ->
+                        let result = judged.Result
+                        let disclosed = JudgedPopulation.disclose judged
+                        let disclosure = disclosed.Disclosure
 
                         let now = clock().ToUniversalTime()
 
@@ -455,8 +455,8 @@ type AnswerPlanner
                                     |> List.map (fun (rank, fact) -> { Rank = rank; FactId = fact.FactId })
                                 WithheldCount = disclosure.WithheldCount
                                 WithheldByPolicy = disclosure.WithheldByPolicy
-                                Stats = PopulationDisclosure.disclosedStats disclosure result.Stats
-                                ValueStatisticsWithheld = PopulationDisclosure.valuesWithheld disclosure
+                                Stats = disclosed.Stats
+                                ValueStatisticsWithheld = disclosed.ValuesWithheld
                                 Refresh = refresh
                                 FreshnessCaveat = caveat
                             }
@@ -479,7 +479,7 @@ type AnswerPlanner
         let fixedCompiler: QuestionCompiler = QuestionCompiler.ofTriples compiler
         AnswerPlanner(store, gate, registry, events, fixedCompiler, clock)
 
-    /// The Phase 706 construction: one question compiler for every plan.
+    /// The population construction: one question compiler for every plan.
     new
         (
             store: IFactStore,
@@ -494,7 +494,7 @@ type AnswerPlanner
 
         AnswerPlanner(store, gate, registry, events, compilerFor, clock)
 
-    /// Phase 986 — the per-plan form: `compilerFor` picks the compiler from
+    /// The per-plan form: `compilerFor` picks the compiler from
     /// the plan's resolved storage scope (`None` for the anonymous scope)
     /// and its principal.
     static member internal PerPlan
@@ -589,7 +589,7 @@ module AnswerPlanner =
 
     let private jsonOptions = PlatformJson.options
 
-    // ── Compilers (560.B) ─────────────────────────────────────────
+    // ── Compilers ─────────────────────────────────────────
 
     /// The compiler used when no AI provider (and no custom compiler) is
     /// composed: every question refuses, naming the missing substrate —
@@ -628,7 +628,7 @@ module AnswerPlanner =
   "required": ["triples"]
 }"""
 
-    /// The Phase 706 schema: `TripleSchema` plus a `populations` array for
+    /// The population schema: `TripleSchema` plus a `populations` array for
     /// superlative and aggregate intent. `triples` stays the only required
     /// key, so a compilation with no population is the pre-706 document
     /// exactly (GP 11).
@@ -708,7 +708,7 @@ module AnswerPlanner =
 
         sb.ToString()
 
-    /// The Phase 706 compiler prompt: the point-triple vocabulary above,
+    /// The population compiler prompt: the point-triple vocabulary above,
     /// plus what a *population* triple is for and which metrics can be
     /// ranked `best_first`.
     ///
@@ -856,7 +856,7 @@ module AnswerPlanner =
 
             triples.EnumerateArray() |> Seq.fold folder (Ok [])
 
-    /// Population triples (706.B). **Absent is legal, and that is GP 11**:
+    /// Population triples. **Absent is legal, and that is GP 11**:
     /// a compiler that never learned about populations returns the pre-706
     /// document and compiles exactly as it did.
     ///
@@ -920,7 +920,7 @@ module AnswerPlanner =
     let private parseCandidates (content: string) : Result<TripleCandidate list, string> =
         jsonRoot content |> Result.bind triplesOf
 
-    /// Parse a Phase 706 compilation: point triples plus population
+    /// Parse a population compilation: point triples plus population
     /// triples. `triples` stays required so a compiler that emits neither
     /// key is a shape violation rather than a silently empty question.
     let private parseQuestion (content: string) : Result<CompiledQuestion, string> =
@@ -957,7 +957,7 @@ module AnswerPlanner =
         }
 
     /// The compiler used when no AI provider (and no custom compiler) is
-    /// composed, on the Phase 706 seam. Same wording as `noCompiler` — the
+    /// composed, on the population seam. Same wording as `noCompiler` — the
     /// missing substrate is the same substrate, and two refusals for one
     /// gap would read as two gaps.
     let noQuestionCompiler: QuestionCompiler =
@@ -967,7 +967,7 @@ module AnswerPlanner =
                     "no question compiler is composed — register an IAIProvider (or supply a custom TripleCompiler) to compile questions into registry triples"
         }
 
-    /// The Phase 706 structured-output compiler: ONE 67b call producing
+    /// The population structured-output compiler: ONE structured call producing
     /// point triples and population triples together, under the
     /// direction-aware vocabulary prompt. The model's job is still *only*
     /// extraction; validation — vocabulary, ordering, subject depth —
@@ -992,7 +992,7 @@ module AnswerPlanner =
     // ── Construction ──────────────────────────────────────────────
 
     /// The default planner over the composed fact tier. `registry`
-    /// supplies the triple vocabulary + staleness policies (Phase 519) —
+    /// supplies the triple vocabulary + staleness policies —
     /// `None` behaves as the empty vocabulary, so every triple refuses
     /// honestly as unrecognised. Freshness is evaluated at
     /// `DateTime.UtcNow`.
@@ -1017,7 +1017,7 @@ module AnswerPlanner =
         : IAnswerPlanner =
         AnswerPlanner(store, gate, registry, events, compiler, clock) :> IAnswerPlanner
 
-    /// `create` over the Phase 706 question seam — point triples *and*
+    /// `create` over the population question seam — point triples *and*
     /// population triples from one compilation.
     let createCompiling
         (store: IFactStore)
@@ -1040,7 +1040,7 @@ module AnswerPlanner =
         : IAnswerPlanner =
         AnswerPlanner(store, gate, registry, events, compiler, clock) :> IAnswerPlanner
 
-    // ── Phase 986 — a compiler resolved from the provider factory ─────
+    // ── A compiler resolved from the provider factory ─────
     //
     // The AI tier registers `IAIProviderFactory`, never a bare
     // `IAIProvider`, so a planner that looked only for the latter compiled
@@ -1064,7 +1064,7 @@ module AnswerPlanner =
         | Some(ScopeKey.User _) -> AccessContext.carrying "answer planner" (AuthenticatedUser principal)
         | _ -> AccessContext.carrying "answer planner" (AnonymousSession principal)
 
-    /// The Phase 706 structured-output compiler over a provider the
+    /// The population structured-output compiler over a provider the
     /// platform's `IAIProviderFactory` resolves for `context`. Resolution
     /// happens when a question is compiled; a factory that cannot resolve
     /// a provider (strict BYOK with nothing configured, a missing key)
@@ -1107,7 +1107,7 @@ module AnswerPlanner =
         : IAnswerPlanner =
         AnswerPlanner.PerPlan(store, gate, registry, events, compilerFor, (fun () -> DateTime.UtcNow)) :> IAnswerPlanner
 
-    /// The Phase 986 default planner when the AI tier is composed: the
+    /// The default planner when the AI tier is composed: the
     /// structured-output compiler over a provider the factory resolves
     /// for each plan's principal and scope (`compilerAccessContext`).
     let createOverProviderFactory
@@ -1120,8 +1120,8 @@ module AnswerPlanner =
         createResolvingCompiler store gate registry events (fun scope principal ->
             factoryQuestionCompiler factory registry (compilerAccessContext scope principal))
 
-/// The plan-in-the-chain composition (Phase 560.D): recorded plans join
-/// the Phase 524 provenance walk as typed plan nodes — message
+/// The plan-in-the-chain composition: recorded plans join
+/// the provenance walk as typed plan nodes — message
 /// --PlannedBy--> plan --CitesFact--> facts — so "show me how this
 /// answer was produced" returns the reasoning plan alongside the data
 /// lineage.
@@ -1194,7 +1194,7 @@ module AnswerPlanProvenance =
                 Edges = planEdges @ chain.Edges
         }
 
-    /// The Phase 524 answer chain with the recorded plan(s) stitched in
+    /// The provenance answer chain with the recorded plan(s) stitched in
     /// (`withPlans`): `GetChainForMessage` walks the cited facts' upstream
     /// as usual. With no recorded plan the result is exactly the graph's own
     /// chain (GP 11).

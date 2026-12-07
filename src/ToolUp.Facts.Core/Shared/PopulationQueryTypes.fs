@@ -9,7 +9,7 @@ open System
 open ToolUp.Platform.Grounding
 open ToolUp.Platform.VectorKnowledgeTypes
 
-// ─── Population query (Phase 701) ────────────────────────────────────
+// ─── Population query ────────────────────────────────────
 //
 // The **cross-subject** read over the fact base. `FactQuery` is a point
 // read: it names a subject (or leaves it open) and hands back an
@@ -204,7 +204,7 @@ type PopulationStats = {
     Mean: decimal option
     /// Derived freshness distribution at the query instant.
     Freshness: FreshnessHistogram
-    /// **How the population was computed** (Phase 705): `(methodIdentity,
+    /// **How the population was computed**: `(methodIdentity,
     /// count)` over the matched heads, ordered by identity (ordinal) so
     /// two implementations of the same read report the same list rather
     /// than the same set.
@@ -247,7 +247,7 @@ type PopulationResult = {
     Stats: PopulationStats
 }
 
-/// The **decidable projection** of one current head (Phase 702): every
+/// The **decidable projection** of one current head: every
 /// field the population pipeline reads, and deliberately nothing else.
 ///
 /// A population read decides five things — is this subject in the set,
@@ -776,17 +776,16 @@ module PopulationStats =
         |> List.map (fun f -> PopulationMember.ofFact f, freshnessOf f)
         |> ofMembersWithFreshness
 
-/// What the disclosure gate left of a population ranking (Phase 703,
-/// lifted to shared ground by Phase 706).
+/// What the disclosure gate left of a population ranking.
 ///
-/// **There is one population door's worth of disclosure logic, and both
-/// doors call it.** A population read reaches an answer surface two ways —
-/// the `query_metric_population` AI tool, and the answer planner's
-/// `UseAggregate` step — and each faces the identical problem: per-member
-/// gating at population scale, plus the magnitude-statistics leak. Two
-/// implementations of that would agree for a while and then quietly not,
-/// which at this seam means one store disclosing differently through two
-/// doors. So the fold lives here, once, above both.
+/// **There is one population door's worth of disclosure logic, and every
+/// door calls it.** A population read reaches an answer surface through the
+/// `query_metric_population` AI tool, the answer planner's `UseAggregate`
+/// step and the fact browse's drill-down, and each faces the identical
+/// problem: per-member gating at population scale, plus the magnitude-
+/// statistics leak. Several implementations of that would agree for a while
+/// and then quietly not, which at this seam means one store disclosing
+/// differently through two doors. So the fold lives here, once, above them.
 type PopulationDisclosure = {
     /// The disclosable members paired with their **true** rank — the
     /// position in the store's ranking, kept through the gate so a
@@ -795,23 +794,72 @@ type PopulationDisclosure = {
     /// report the third-best as the second-best: a correctness defect
     /// dressed as tidiness.
     Disclosable: (int * Fact) list
-    /// How many ranked members the gate withheld.
+    /// How many members the gate withheld: of the ranking `fold` was
+    /// given, or, through `ofJudgement`, of the whole matched population.
     WithheldCount: int
     /// Withheld members as a **count grouped by policy ref**, ordered by
     /// ref. Existence disclosed, identity and value never: at population
     /// scale a per-member refusal marker would be a listing of the
-    /// restricted population wearing a refusal's clothes (the 559.B
-    /// posture at the scale a population forces).
+    /// restricted population wearing a refusal's clothes.
     WithheldByPolicy: (string * int) list
+}
+
+/// What the disclosure gate established about a whole matched population:
+/// every member a ranking can hold, not only the top-k a caller is shown.
+///
+/// **Why the whole population.** A minimum, a maximum or a mean is computed
+/// over every matched member, and a value threshold decides which members
+/// are counted at all. So a restricted member ranked below the ceiling still
+/// reaches an answer through its magnitudes, and through any count taken
+/// over a threshold: filter the population to one restricted subject and a
+/// count over `value ≥ T` says whether its value clears `T`, which a binary
+/// search turns into the value. Judging only the returned ranking cannot see
+/// either channel. The members judged are the ones with a rankable
+/// magnitude, because those are the only ones a magnitude or a threshold
+/// reads; a value with no single magnitude is counted and never compared.
+type PopulationJudgement =
+    /// Every rankable member of the matched population was judged. The ones
+    /// the gate withheld, counted by policy ref and ordered by ref; empty
+    /// when the caller may see every member.
+    | WholePopulation of withheldByPolicy: (string * int) list
+    /// The matched population has more rankable members than one read
+    /// returns (`PopulationQuery.MaxTopK`), so not every member could be
+    /// judged. Treated as a population that may hold a member the caller
+    /// may not see: the door never fails open.
+    | BeyondOneRead
+
+/// What an answer over a judged population may report: the ranking's
+/// disclosure, the population summary with its magnitudes gated, and why
+/// they were withheld when they were.
+type DisclosedPopulation = {
+    /// The ranking's disclosable members at their true ranks, with the
+    /// withheld count of the whole matched population when it was judged
+    /// whole (`PopulationDisclosure.ofJudgement`).
+    Disclosure: PopulationDisclosure
+    /// The population summary a caller may report: the store's, with the
+    /// magnitude block (minimum, maximum, mean) removed whenever
+    /// `ValuesWithheld`.
+    Stats: PopulationStats
+    /// Whether the magnitude block was removed.
+    ValuesWithheld: bool
+    /// Why it was removed, in the canonical wording; `None` when it rides.
+    ValuesWithheldReason: string option
 }
 
 module PopulationDisclosure =
 
-    /// Canonical wording for the suppressed magnitude block. One string,
-    /// so the two doors cannot explain the same suppression differently.
+    /// Canonical wording for the suppressed magnitude block over a
+    /// population holding a member the caller may not see. One string, so
+    /// the doors cannot explain the same suppression differently.
     [<Literal>]
     let MagnitudesWithheldReason =
-        "The population's minimum, maximum and mean are withheld because it contains members you are not permitted to see — a minimum or maximum is a member's own value. The counts, period coverage and freshness above describe the whole matched population."
+        "The population's minimum, maximum and mean are withheld because it contains members you are not permitted to see — a minimum or maximum is a member's own value, and a mean narrows the rest. The counts, period coverage and freshness above describe the whole matched population."
+
+    /// Canonical wording for the suppressed magnitude block over a
+    /// population too large to judge member by member.
+    [<Literal>]
+    let MagnitudesNotJudgedReason =
+        "The population's minimum, maximum and mean are withheld because it has more rankable members than one disclosure check covers, so it cannot be shown to hold none you are not permitted to see. Narrow the population to see them. The counts, period coverage and freshness above describe the whole matched population."
 
     /// Partition a ranking by the gate's verdicts. `verdictFor` is total —
     /// a caller supplies the conservative deny for an id the gate returned
@@ -838,8 +886,18 @@ module PopulationDisclosure =
         }
 
     /// Whether the magnitude block must be suppressed — i.e. whether
-    /// anything was withheld from the ranking.
+    /// anything was withheld.
     let valuesWithheld (disclosure: PopulationDisclosure) : bool = disclosure.WithheldCount > 0
+
+    /// A summary with its magnitude block removed: the counts, the period
+    /// coverage, the freshness histogram and the method mix, which are
+    /// existence-level and describe no member's value.
+    let existenceOnly (stats: PopulationStats) : PopulationStats = {
+        stats with
+            Minimum = None
+            Maximum = None
+            Mean = None
+    }
 
     /// The summary a caller may report, given what the gate withheld.
     ///
@@ -848,21 +906,95 @@ module PopulationDisclosure =
     /// round-trip exactly the value the gate refused, and `Mean` narrows it
     /// further. So the magnitude block is gated *with* the members, while
     /// the counts, the period coverage, the freshness histogram and the
-    /// method mix are existence-level and ride regardless.
-    ///
-    /// The residual is stated rather than hidden: a caller sees disclosure
-    /// only for the members it was returned, so a restricted member ranked
-    /// *below* the ceiling still contributes to the store's `Mean` and can
-    /// *be* its `Minimum` under a highest-first ranking. This is a floor,
-    /// not a proof; a whole-population disclosure probe is a different (and,
-    /// at 10^5 members, a differently-priced) capability.
+    /// method mix ride regardless. Sound only when `disclosure` counts the
+    /// whole population's withheld members, which is what `ofJudgement`
+    /// gives it.
     let disclosedStats (disclosure: PopulationDisclosure) (stats: PopulationStats) : PopulationStats =
         if valuesWithheld disclosure then
-            {
-                stats with
-                    Minimum = None
-                    Maximum = None
-                    Mean = None
-            }
+            existenceOnly stats
         else
             stats
+
+    /// Judge a matched population. `members` are its rankable members, all
+    /// of them when `complete`; `verdictFor` is total, as for `fold`.
+    let judge
+        (verdictFor: string -> FactDisclosureVerdict)
+        (members: Fact list)
+        (complete: bool)
+        : PopulationJudgement =
+        if complete then
+            WholePopulation (fold verdictFor members).WithheldByPolicy
+        else
+            BeyondOneRead
+
+    /// Whether the population's values are closed to the caller: some
+    /// member is withheld, or the population could not be judged whole.
+    /// When they are, magnitudes are suppressed and a value threshold is
+    /// refused, because both read every member's value.
+    let closesValues (judgement: PopulationJudgement) : bool =
+        match judgement with
+        | WholePopulation [] -> false
+        | WholePopulation _
+        | BeyondOneRead -> true
+
+    /// The disclosure an answer reports: the returned ranking's partition,
+    /// true ranks kept, with the withheld count and policy groups of the
+    /// whole matched population when it was judged whole. A population too
+    /// large to judge reports what was withheld from the ranking returned.
+    ///
+    /// The population count is the one a caller may see because it does
+    /// not move with a value filter: a threshold over a population holding
+    /// a withheld member is refused, so a count of withheld members is only
+    /// ever reported over the population the non-value filters match.
+    let ofJudgement
+        (verdictFor: string -> FactDisclosureVerdict)
+        (ranked: Fact list)
+        (judgement: PopulationJudgement)
+        : PopulationDisclosure =
+        let ranking = fold verdictFor ranked
+
+        match judgement with
+        | WholePopulation byPolicy -> {
+            ranking with
+                WithheldCount = List.sumBy snd byPolicy
+                WithheldByPolicy = byPolicy
+          }
+        | BeyondOneRead -> ranking
+
+    /// What an answer over a judged population may report.
+    let disclose
+        (verdictFor: string -> FactDisclosureVerdict)
+        (ranked: Fact list)
+        (judgement: PopulationJudgement)
+        (stats: PopulationStats)
+        : DisclosedPopulation =
+        let disclosure = ofJudgement verdictFor ranked judgement
+
+        match judgement with
+        | WholePopulation _ ->
+            let withheld = valuesWithheld disclosure
+
+            {
+                Disclosure = disclosure
+                Stats = disclosedStats disclosure stats
+                ValuesWithheld = withheld
+                ValuesWithheldReason = if withheld then Some MagnitudesWithheldReason else None
+            }
+        | BeyondOneRead -> {
+            Disclosure = disclosure
+            Stats = existenceOnly stats
+            ValuesWithheld = true
+            ValuesWithheldReason = Some MagnitudesNotJudgedReason
+          }
+
+    /// The refusal a value threshold takes over a population whose values
+    /// are closed (`closesValues`). It names why and the remedy, never a
+    /// member or a value.
+    let valueFilterRefusal (judgement: PopulationJudgement) : string =
+        match judgement with
+        | BeyondOneRead ->
+            sprintf
+                "A value threshold cannot be applied to this population: it has more than %d rankable members, more than one disclosure check covers, so it cannot be shown to hold no member you are not permitted to see, and a count over a threshold would reveal where such a member's value lies. Narrow the population, or ask without the threshold."
+                PopulationQuery.MaxTopK
+        | WholePopulation _ ->
+            "A value threshold cannot be applied to this population: it contains members you are not permitted to see, and a count over a threshold would reveal where their values lie. Ask without the threshold, or narrow the population to members you may see."
