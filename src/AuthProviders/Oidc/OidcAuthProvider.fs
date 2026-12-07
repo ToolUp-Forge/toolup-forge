@@ -360,23 +360,30 @@ let private extractFromCookie (name: string) (ctx: HttpContext) : string option 
     | true, value when not (String.IsNullOrEmpty value) -> Some value
     | _ -> None
 
-let private extractToken (location: TokenLocation) (ctx: HttpContext) : string option =
+/// The token and the carrier it rode, which the provider stamps on the
+/// request once the token validates (`AcceptedCredential`).
+let private extractToken (location: TokenLocation) (ctx: HttpContext) : (string * CredentialCarrier) option =
+    let fromHeader =
+        Option.map (fun token -> token, CredentialCarrier.Header "Authorization")
+
+    let fromCookie name =
+        Option.map (fun token -> token, CredentialCarrier.Cookie name)
+
     match location with
-    | BearerHeader -> extractFromBearerHeader ctx
-    | Cookie name -> extractFromCookie name ctx
+    | BearerHeader -> extractFromBearerHeader ctx |> fromHeader
+    | Cookie name -> extractFromCookie name ctx |> fromCookie name
     | CustomHeader name ->
         match ctx.Request.Headers.TryGetValue name with
-        | true, values when values.Count > 0 -> Some(string values[0])
+        | true, values when values.Count > 0 -> Some(string values[0], CredentialCarrier.Header name)
         | _ -> None
     | BearerOrCookie cookieName ->
-        // 0.5.3 — try Bearer header first (XHR/fetch path), fall back to
-        // cookie (EventSource path). Both transports converge on the
-        // same OIDC validator + subject resolution downstream — the
-        // cookie path just lights up the SSE channels under the same
-        // identity the REST proxies are already authenticated as.
+        // The Bearer header first (the XHR / fetch path), then the cookie
+        // (the EventSource path). Both converge on the same validator and
+        // subject resolution, so the event streams run under the identity
+        // the REST calls are authenticated as.
         match extractFromBearerHeader ctx with
-        | Some _ as token -> token
-        | None -> extractFromCookie cookieName ctx
+        | Some _ as token -> fromHeader token
+        | None -> extractFromCookie cookieName ctx |> fromCookie cookieName
 
 // ─── User mapping ────────────────────────────────────────────────────
 
@@ -793,7 +800,7 @@ let private validate
         | None ->
             incr AuthMetrics.ValidateNoToken
             return Error NoToken
-        | Some raw ->
+        | Some(raw, carrier) ->
             match parseJwt raw with
             | Error(UnsupportedAlgorithm _ as e) ->
                 // `parseJwt` short-circuits on an unrecognised `alg`
@@ -923,6 +930,11 @@ let private validate
                                             match config.ClaimMapping with
                                             | None ->
                                                 incr AuthMetrics.ValidateSuccess
+
+                                                AcceptedCredential.stamp
+                                                    ctx.Items
+                                                    (SessionRegistry.SessionIdentity.accept carrier raw)
+
                                                 return Ok baseUser
                                             | Some mapping ->
                                                 match applyValidatedClaimMapping mapping raw baseUser with
@@ -967,6 +979,11 @@ let private validate
                                                     match admission with
                                                     | Result.Ok admitted ->
                                                         incr AuthMetrics.ValidateSuccess
+
+                                                        AcceptedCredential.stamp
+                                                            ctx.Items
+                                                            (SessionRegistry.SessionIdentity.accept carrier raw)
+
                                                         return Ok admitted
                                                     | Result.Error reason ->
                                                         // Counted with the

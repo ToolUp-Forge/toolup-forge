@@ -318,6 +318,11 @@
              primitives; Fable-safe so it ships under fable/ for the client
              render path. -->
         <Compile Include="Shared\Types\HostRenderFault.fs" />
+        <!-- The one URL-scheme check every renderer applies to a
+             data-bound href / src (http, https, mailto, tel and relative
+             references). Before HostContentSanitizer, which uses it.
+             BCL + Set only; Fable-safe, ships under fable/. -->
+        <Compile Include="Shared\SafeUrl.fs" />
         <!-- Hosted-tree content sanitization seam (CSP-aligned):
              HostContentKind / SanitizedContent / HostSanitizePolicy /
              IHostContentSanitizer + the default-deny default sanitizer. In

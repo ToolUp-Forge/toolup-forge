@@ -321,6 +321,9 @@
              two ported modules (Platform.Client, Facts.Client and
              KnowledgeBase.Client, all referenced below). -->
         <Compile Include="RemoteEffectTests.fs" />
+        <!-- A rendered link carries only a safe scheme: chat markdown and the
+             client narrative renderer, transpiled (after RenderScope.fs). -->
+        <Compile Include="MarkdownLinkTests.fs" />
         <Compile Include="Program.fs" />
     </ItemGroup>
     <ItemGroup>

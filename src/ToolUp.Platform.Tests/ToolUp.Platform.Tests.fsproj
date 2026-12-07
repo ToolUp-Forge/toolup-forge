@@ -600,6 +600,8 @@
         <Compile Include="InProcess\IdentitySeamCensusTests.fs" />
         <Compile Include="JobApiHandlerNamespaceTests.fs" />
         <Compile Include="WriteGateSubjectKindTests.fs" />
+        <Compile Include="SafeUrlTests.fs" />
+        <Compile Include="SessionRevocationCookieTests.fs" />
         <Compile Include="Program.fs" />
     </ItemGroup>
     <ItemGroup>

@@ -606,6 +606,10 @@ ToolUp.Platform.Scope.SessionRegistry+BlobBackedSessionRegistry..ctor(ToolUp.Pla
 ToolUp.Platform.Scope.SessionRegistry+BlobBackedSessionRegistryModule (class)
 ToolUp.Platform.Scope.SessionRegistry+BlobBackedSessionRegistryModule.create(ToolUp.Platform.BlobStorage+IBlobStorage, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.ILogger], System.Int32) : ToolUp.Platform.Scope.ISessionRegistry
 ToolUp.Platform.Scope.SessionRegistry+SessionIdentity (class)
+ToolUp.Platform.Scope.SessionRegistry+SessionIdentity.accept(ToolUp.Platform.Auth+CredentialCarrier, System.String) : ToolUp.Platform.Auth+AcceptedCredential
+ToolUp.Platform.Scope.SessionRegistry+SessionIdentity.identityOf(System.String) : System.String
+ToolUp.Platform.Scope.SessionRegistry+SessionIdentity.ofAccepted(ToolUp.Platform.Subject, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Auth+AcceptedCredential]) : Microsoft.FSharp.Core.FSharpOption`1[System.String]
+ToolUp.Platform.Scope.SessionRegistry+SessionIdentity.ofAcceptedIdentity(System.String, System.String) : System.String
 ToolUp.Platform.Scope.SessionRegistry+SessionIdentity.ofAnonymousSession(System.String) : System.String
 ToolUp.Platform.Scope.SessionRegistry+SessionIdentity.ofCredential(System.String, System.String) : System.String
 ToolUp.Platform.Scope.SessionRegistry+SessionIdentity.ofSubject(ToolUp.Platform.Subject, Microsoft.FSharp.Core.FSharpOption`1[System.String]) : Microsoft.FSharp.Core.FSharpOption`1[System.String]
