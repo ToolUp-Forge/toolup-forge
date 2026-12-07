@@ -4,14 +4,15 @@
 # removal is breaking and must be reviewed; an addition is non-breaking but must
 # still be folded into this file in the same PR.
 ToolUp.Offline.OfflineSyncHandler (class)
-ToolUp.Offline.OfflineSyncHandler.offlineSyncApi(ToolUp.Platform.Infra.IEntityStore+IEntityStore, ToolUp.Offline.OfflineSyncHandler+OfflineSyncOptions, Microsoft.AspNetCore.Http.HttpContext) : ToolUp.Offline.OfflineSyncApi+IOfflineSyncApi
+ToolUp.Offline.OfflineSyncHandler.offlineSyncApi(ToolUp.Platform.Infra.IEntityStore+IEntityStore, ToolUp.Offline.OfflineSyncHandler+OfflineSyncOptions) : Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.AspNetCore.Http.HttpContext, ToolUp.Offline.OfflineSyncApi+IOfflineSyncApi]
 ToolUp.Offline.OfflineSyncHandler+OfflineEntityReplay (class)
-ToolUp.Offline.OfflineSyncHandler+OfflineEntityReplay..ctor(System.String, Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Offline.OfflineSyncHandler+OfflineReplayContext, Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.FSharpOption`1[System.Tuple`2[System.Byte[], System.Int32]], System.String]]]], Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Offline.OfflineSyncHandler+OfflineReplayContext, Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Platform.EntityTypes+EntityPrincipal, Microsoft.FSharp.Core.FSharpFunc`2[System.Int32, Microsoft.FSharp.Core.FSharpFunc`2[System.Byte[], Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[System.Tuple`2[System.Byte[], System.Int32], ToolUp.Offline.OfflineSyncHandler+OfflineReplayError]]]]]])
+ToolUp.Offline.OfflineSyncHandler+OfflineEntityReplay..ctor(System.String, Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Offline.OfflineSyncHandler+OfflineReplayRequest, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.Unit, System.String]]], Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Offline.OfflineSyncHandler+OfflineReplayContext, Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.FSharpOption`1[System.Tuple`2[System.Byte[], System.Int32]], System.String]]]], Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Offline.OfflineSyncHandler+OfflineReplayContext, Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Platform.EntityTypes+EntityPrincipal, Microsoft.FSharp.Core.FSharpFunc`2[System.Int32, Microsoft.FSharp.Core.FSharpFunc`2[System.Byte[], Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[System.Tuple`2[System.Byte[], System.Int32], ToolUp.Offline.OfflineSyncHandler+OfflineReplayError]]]]]])
 ToolUp.Offline.OfflineSyncHandler+OfflineEntityReplay.Apply : Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Offline.OfflineSyncHandler+OfflineReplayContext, Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Platform.EntityTypes+EntityPrincipal, Microsoft.FSharp.Core.FSharpFunc`2[System.Int32, Microsoft.FSharp.Core.FSharpFunc`2[System.Byte[], Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[System.Tuple`2[System.Byte[], System.Int32], ToolUp.Offline.OfflineSyncHandler+OfflineReplayError]]]]]] { get }
+ToolUp.Offline.OfflineSyncHandler+OfflineEntityReplay.Authorize : Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Offline.OfflineSyncHandler+OfflineReplayRequest, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.Unit, System.String]]] { get }
 ToolUp.Offline.OfflineSyncHandler+OfflineEntityReplay.Current : Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Offline.OfflineSyncHandler+OfflineReplayContext, Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.FSharpOption`1[System.Tuple`2[System.Byte[], System.Int32]], System.String]]]] { get }
 ToolUp.Offline.OfflineSyncHandler+OfflineEntityReplay.EntityType : System.String { get }
 ToolUp.Offline.OfflineSyncHandler+OfflineEntityReplayModule (class)
-ToolUp.Offline.OfflineSyncHandler+OfflineEntityReplayModule.ofJson`1(System.String) : ToolUp.Offline.OfflineSyncHandler+OfflineEntityReplay
+ToolUp.Offline.OfflineSyncHandler+OfflineEntityReplayModule.ofJson`1(System.String, Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Offline.OfflineSyncHandler+OfflineReplayRequest, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.Unit, System.String]]]) : ToolUp.Offline.OfflineSyncHandler+OfflineEntityReplay
 ToolUp.Offline.OfflineSyncHandler+OfflineReplayContext (class)
 ToolUp.Offline.OfflineSyncHandler+OfflineReplayContext..ctor(ToolUp.Platform.Infra.IEntityStore+IEntityStore, System.String, ToolUp.Platform.UserId)
 ToolUp.Offline.OfflineSyncHandler+OfflineReplayContext.ScopeId : System.String { get }
@@ -29,10 +30,18 @@ ToolUp.Offline.OfflineSyncHandler+OfflineReplayError+ReplayRejected.Item : Syste
 ToolUp.Offline.OfflineSyncHandler+OfflineReplayError+Tags (class)
 ToolUp.Offline.OfflineSyncHandler+OfflineReplayError+Tags.ReplayConflict : System.Int32 (literal)
 ToolUp.Offline.OfflineSyncHandler+OfflineReplayError+Tags.ReplayRejected : System.Int32 (literal)
+ToolUp.Offline.OfflineSyncHandler+OfflineReplayRequest (class)
+ToolUp.Offline.OfflineSyncHandler+OfflineReplayRequest..ctor(ToolUp.Platform.AccessContext, System.String, System.String, System.String, ToolUp.Offline.MutationOp)
+ToolUp.Offline.OfflineSyncHandler+OfflineReplayRequest.Access : ToolUp.Platform.AccessContext { get }
+ToolUp.Offline.OfflineSyncHandler+OfflineReplayRequest.EntityId : System.String { get }
+ToolUp.Offline.OfflineSyncHandler+OfflineReplayRequest.EntityType : System.String { get }
+ToolUp.Offline.OfflineSyncHandler+OfflineReplayRequest.Operation : ToolUp.Offline.MutationOp { get }
+ToolUp.Offline.OfflineSyncHandler+OfflineReplayRequest.ScopeId : System.String { get }
 ToolUp.Offline.OfflineSyncHandler+OfflineSyncOptions (class)
 ToolUp.Offline.OfflineSyncHandler+OfflineSyncOptions..ctor(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Offline.OfflineSyncHandler+OfflineEntityReplay], System.Int32)
 ToolUp.Offline.OfflineSyncHandler+OfflineSyncOptions.MaxBatchSize : System.Int32 { get }
 ToolUp.Offline.OfflineSyncHandler+OfflineSyncOptions.Replays : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Offline.OfflineSyncHandler+OfflineEntityReplay] { get }
 ToolUp.Offline.OfflineSyncHandler+OfflineSyncOptionsModule (class)
 ToolUp.Offline.OfflineSyncHandler+OfflineSyncOptionsModule.defaults : ToolUp.Offline.OfflineSyncHandler+OfflineSyncOptions { get }
+ToolUp.Offline.OfflineSyncHandler+OfflineSyncOptionsModule.validate(ToolUp.Offline.OfflineSyncHandler+OfflineSyncOptions) : System.Void
 ToolUp.Offline.OfflineSyncHandler+OfflineSyncOptionsModule.withReplays(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Offline.OfflineSyncHandler+OfflineEntityReplay], ToolUp.Offline.OfflineSyncHandler+OfflineSyncOptions) : ToolUp.Offline.OfflineSyncHandler+OfflineSyncOptions

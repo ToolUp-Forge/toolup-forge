@@ -200,6 +200,17 @@ assert.
    `IDataMigrator.Migrate` (sanctioned erasure boundary 7 in the repo `CLAUDE.md`). An unregistered
    type is `Rejected`, never guessed at.
 
+4. **Each entity type says who may write it.** A registration carries an `OfflineReplayAuthorizer`,
+   asked before every replayed save or delete with an `OfflineReplayRequest` (the caller's
+   `AccessContext`, the server-resolved scope, the entity and the operation). There is no
+   default-allow: `offlineSyncApi store options` refuses a registration without one, or two
+   registrations for one type, when it is applied. A refusal is `Rejected` with the authorizer's
+   reason, and the rest of the batch goes on.
+
+5. **The payload is the entity the mutation names.** The adapter writes through a store that admits
+   only the mutation's own `(EntityType, EntityId)`, so a payload naming another entity is
+   `Rejected` before anything is written, whatever the adapter does.
+
 `OfflineEntityReplay.ofJson<'T>` takes the entity type **explicitly** rather than reflecting
 `typeof<'T>.Name`, because the registered `Type` string is a wire value that may deliberately differ
 from the CLR type name — inferring it would work until the first renamed record and then silently

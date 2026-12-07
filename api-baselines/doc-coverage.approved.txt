@@ -133,7 +133,7 @@ ToolUp.Observability.Datadog 2/4
 ToolUp.OcrProviders.Tesseract 24/37
 ToolUp.Offline.Client 47/101
 ToolUp.Offline.Core 59/151
-ToolUp.Offline.Server 16/33
+ToolUp.Offline.Server 21/42
 ToolUp.OpenXml 107/298
 ToolUp.OpenXml.Spreadsheet 45/141
 ToolUp.OpenXml.SvgRasterizer.Skia 3/3
@@ -144,7 +144,7 @@ ToolUp.Platform.Server 3159/5652
 ToolUp.Platform.Server.Audit 403/727
 ToolUp.Platform.Server.Config 414/706
 ToolUp.Platform.Server.Infra 2399/4200
-ToolUp.Platform.Server.Jobs 994/1830
+ToolUp.Platform.Server.Jobs 996/1832
 ToolUp.Platform.Server.Remoting 360/1027
 ToolUp.Platform.Server.Scope 467/837
 ToolUp.Platform.Testing 185/377

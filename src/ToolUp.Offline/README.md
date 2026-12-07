@@ -141,15 +141,23 @@ module that owns the record knows its shape, so it supplies the typed adapter:
 ```fsharp skip=fragment
 open ToolUp.Offline.OfflineSyncHandler
 
+// Who may replay a write to an inspection: here the platform's Owner/Admin write gate.
+let mayWriteInspections: OfflineReplayAuthorizer =
+    fun request -> WriteGate.requireDescribed teams "inspections" "edit inspections offline" request.Access
+
 let options =
     OfflineSyncOptions.defaults
-    |> OfflineSyncOptions.withReplays [ OfflineEntityReplay.ofJson<Inspection> "Inspection" ]
+    |> OfflineSyncOptions.withReplays [ OfflineEntityReplay.ofJson<Inspection> "Inspection" mayWriteInspections ]
 
-// Mount alongside your other APIs:
-makeApi (fun ctx -> offlineSyncApi entityStore options ctx)
+// Compose once (a registration without an authorizer is refused here), then mount
+// alongside your other APIs:
+let offline = offlineSyncApi entityStore options
+makeApi offline
 ```
 
-An entity type with no registered adapter is **rejected**, never guessed at.
+An entity type with no registered adapter is **rejected**, never guessed at. Every adapter carries an
+authorizer, asked once per replayed save or delete with the caller's `AccessContext`; a refused
+mutation is **rejected** and the rest of its batch goes on.
 
 ## Audit
 
