@@ -4,7 +4,13 @@
 module ToolUp.Reporting.HtmlPdf.Tests.HtmlPdfRendererTests
 
 open System
+open System.Collections.Concurrent
+open System.IO
+open System.Net
+open System.Net.Sockets
 open System.Text
+open System.Threading
+open System.Threading.Tasks
 open Expecto
 open ToolUp.Reporting
 open ToolUp.Reporting.HtmlPdf
@@ -66,6 +72,178 @@ h1 { font-family: sans-serif; }
 </body>
 </html>"""
 
+
+// ─── A loopback listener a rendered template must never reach ────
+
+/// The marker every listener response carries. A PDF holding it read an
+/// internal response back.
+let private internalMarker = "INTERNAL-RESPONSE-MARKER"
+
+/// A raw TCP listener on loopback that records every connection it
+/// accepts and answers each request with `respond` (path -> raw HTTP
+/// response). Raw TCP rather than `HttpListener`: it needs no URL
+/// reservation on Windows, and it counts a connection even when no
+/// complete request follows.
+type private LoopbackListener(respond: string -> string) =
+    let listener = new TcpListener(IPAddress.Loopback, 0)
+    let seen = ConcurrentQueue<string>()
+    let stop = new CancellationTokenSource()
+
+    let readRequestLine (stream: NetworkStream) = task {
+        let buffer = Array.zeroCreate<byte> 8192
+        let received = StringBuilder()
+        let mutable reading = true
+
+        while reading do
+            let! count = stream.ReadAsync(buffer, 0, buffer.Length, stop.Token)
+
+            if count = 0 then
+                reading <- false
+            else
+                received.Append(Encoding.ASCII.GetString(buffer, 0, count)) |> ignore
+
+                if received.ToString().Contains "\r\n\r\n" then
+                    reading <- false
+
+        let text = received.ToString()
+        let firstLine = text.Split([| "\r\n" |], StringSplitOptions.None)[0]
+        return firstLine
+    }
+
+    let serve (client: TcpClient) = task {
+        use client = client
+        use stream = client.GetStream()
+        let! requestLine = readRequestLine stream
+
+        seen.Enqueue(
+            if requestLine = "" then
+                "(connection, no request)"
+            else
+                requestLine
+        )
+
+        let path =
+            match requestLine.Split ' ' with
+            | [| _; path; _ |] -> path
+            | _ -> "/"
+
+        let bytes = Encoding.ASCII.GetBytes(respond path)
+        do! stream.WriteAsync(bytes, 0, bytes.Length)
+    }
+
+    let acceptLoop () = task {
+        try
+            while not stop.IsCancellationRequested do
+                let! client = listener.AcceptTcpClientAsync(stop.Token)
+                serve client |> ignore
+        with _ ->
+            ()
+    }
+
+    do
+        listener.Start()
+        acceptLoop () |> ignore
+
+    member _.Origin = $"http://127.0.0.1:{(listener.LocalEndpoint :?> IPEndPoint).Port}"
+    member _.Seen = List.ofSeq seen
+
+    interface IDisposable with
+        member _.Dispose() =
+            stop.Cancel()
+            listener.Stop()
+
+/// An HTTP response carrying `body` as HTML.
+let private okHtml (body: string) =
+    $"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {Encoding.ASCII.GetByteCount body}\r\nConnection: close\r\n\r\n{body}"
+
+/// The listener a template must never reach: every path answers with
+/// the internal marker.
+let private internalService () =
+    new LoopbackListener(fun _ -> okHtml $"<html><body><h1>{internalMarker}</h1></body></html>")
+
+/// The red template: every element that fetches by itself, each
+/// pointed at the internal listener.
+let private fetchingTemplate (origin: string) =
+    $"""<!doctype html>
+<html>
+<head>
+<link rel="stylesheet" href="{origin}/stylesheet.css">
+</head>
+<body>
+<p>DOCUMENT-MARKER</p>
+<iframe src="{origin}/metadata" width="600" height="200"></iframe>
+<object data="{origin}/object" width="600" height="200"></object>
+<embed src="{origin}/embed" width="600" height="200">
+<img src="{origin}/image.png">
+</body>
+</html>"""
+
+/// Give a request the page made after the PDF was printed time to land
+/// before the listener is read.
+let private settle () = Thread.Sleep 250
+
+/// An HTTP response carrying `css` as a stylesheet.
+let private okCss (css: string) =
+    $"HTTP/1.1 200 OK\r\nContent-Type: text/css\r\nContent-Length: {Encoding.ASCII.GetByteCount css}\r\nConnection: close\r\n\r\n{css}"
+
+/// An HTTP redirect to `location`.
+let private redirectTo (location: string) =
+    $"HTTP/1.1 302 Found\r\nLocation: {location}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+
+/// A stylesheet whose generated content prints `marker`, so a PDF
+/// holding the marker proves the stylesheet loaded.
+let private markerStylesheet (marker: string) =
+    okCss $"body::after {{ content: \"{marker}\"; }}"
+
+/// A 1x1 PNG, as an `Image` placeholder carries one.
+let private onePixelPng =
+    Convert.FromBase64String
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+
+let private pdfImageCount (bytes: byte[]) : int =
+    use doc = UglyToad.PdfPig.PdfDocument.Open bytes
+
+    doc.GetPages() |> Seq.sumBy (fun page -> Seq.length (page.GetImages()))
+
+let private textPlaceholder (key: string) : PlaceholderSchema = {
+    Key = key
+    DisplayName = key
+    Kind = Text
+    Required = true
+}
+
+/// The containment renderers close their browser soon after their render,
+/// so a run of them does not hold a warm Chromium each for the default
+/// five minutes.
+let private shortLived = {
+    HtmlPdfRendererConfig.defaults with
+        BrowserIdleTimeout = TimeSpan.FromSeconds 1.0
+}
+
+let private withPolicy (policy: HtmlPdfContentPolicy) =
+    HtmlPdfReportRenderer.createWithContentPolicy shortLived policy
+
+/// Renders that wait for the network to go quiet, so a request a script
+/// makes after load has landed (or been refused) before the PDF prints.
+let private waitingForNetwork = {
+    shortLived with
+        RenderOptions = {
+            PdfRenderOptions.defaults with
+                WaitForNetworkIdle = true
+        }
+}
+
+let private scriptedTemplate (origin: string) =
+    $"""<!doctype html>
+<html><body>
+<p id="state">SCRIPT-DID-NOT-RUN</p>
+<script>
+document.getElementById('state').textContent = 'SCRIPT-RAN';
+fetch('{origin}/fetched').then(r => r.text()).then(t => document.body.insertAdjacentHTML('beforeend', t));
+try {{ new WebSocket('{origin.Replace("http:", "ws:")}/socket'); }} catch (e) {{ }}
+</script>
+</body></html>"""
+
 // ─── Tests ───────────────────────────────────────────────────────
 
 let private ungated =
@@ -101,6 +279,71 @@ let private ungated =
                     (referencesOf coreType
                      |> Array.exists (fun name -> name <> null && name.StartsWith "Microsoft.Playwright"))
                     (sprintf "%s's assembly must not reference Playwright" (coreType.Assembly.GetName().Name))
+
+        testCase "an allowed asset origin that is not an http(s) origin fails composition"
+        <| fun () ->
+            for entry in
+                [
+                    "https://assets.example.com/fonts"
+                    "https://assets.example.com/?v=1"
+                    "file:///etc"
+                    "assets.example.com"
+                    "*"
+                    ""
+                ] do
+                Expect.throwsT<ArgumentException>
+                    (fun () ->
+                        withPolicy {
+                            HtmlPdfContentPolicy.defaults with
+                                AllowedAssetOrigins = [ entry ]
+                        }
+                        |> ignore)
+                    $"'{entry}' is refused at composition"
+
+        testCase "launch args that set the browser's proxy fail composition"
+        <| fun () ->
+            for arg in
+                [
+                    "--proxy-server=http://corp-proxy:3128"
+                    "--no-proxy-server"
+                    "--proxy-pac-url=http://x/p.pac"
+                ] do
+                Expect.throwsT<ArgumentException>
+                    (fun () ->
+                        HtmlPdfReportRenderer.createWith {
+                            HtmlPdfRendererConfig.defaults with
+                                LaunchArgs = [ "--no-sandbox"; arg ]
+                        }
+                        |> ignore)
+                    $"'{arg}' is refused at composition"
+
+        testCase "an allowed origin admits that origin's requests and no other"
+        <| fun () ->
+            let allowed =
+                match
+                    HtmlPdfContentPolicy.allowedOrigins {
+                        HtmlPdfContentPolicy.defaults with
+                            AllowedAssetOrigins = [ "https://Assets.Example.com/"; "http://127.0.0.1:8080" ]
+                    }
+                with
+                | Ok origins -> origins
+                | Error entry -> failtestf "refused %s" entry
+
+            let permits = HtmlPdfContentPolicy.permits allowed
+            Expect.isTrue (permits "https://assets.example.com/fonts/a.woff2") "the named origin, any path"
+            Expect.isTrue (permits "http://127.0.0.1:8080/x.css") "a named origin with its port"
+            Expect.isTrue (permits "data:image/png;base64,AAAA") "a data: URL"
+            Expect.isFalse (permits "http://assets.example.com/a.css") "another scheme is another origin"
+            Expect.isFalse (permits "https://assets.example.com:8443/a.css") "another port is another origin"
+            Expect.isFalse (permits "https://evil.assets.example.com/a.css") "a subdomain is another origin"
+            Expect.isFalse (permits "http://127.0.0.1:8081/") "the next port is another origin"
+            Expect.isFalse (permits "http://169.254.169.254/latest/meta-data/") "the metadata endpoint"
+            Expect.isFalse (permits "file:///etc/hosts") "a file: URL"
+            Expect.isFalse (permits "blob:https://assets.example.com/1") "a blob: URL"
+
+            Expect.isFalse
+                (HtmlPdfContentPolicy.permits Set.empty "https://assets.example.com/a.css")
+                "the default allows no origin"
     ]
 
 let private gatedRendering =
@@ -171,7 +414,7 @@ let private gatedRendering =
 
         testCase "a dead browser relaunches on the next render (crash recovery)"
         <| fun () ->
-            let host = BrowserHost(TimeSpan.FromMinutes 5.0, [])
+            let host = BrowserHost(TimeSpan.FromMinutes 5.0, [], HtmlPdfContentPolicy.defaults)
 
             try
                 let renderOnce () =
@@ -194,6 +437,197 @@ let private gatedRendering =
                 host.Shutdown()
     ]
 
+
+let private containment =
+    BrowserGate.gated "a rendered template reaches no network" [
+        testCase "a template that fetches an internal URL renders without reaching it"
+        <| fun () ->
+            use service = internalService ()
+            let renderer = HtmlPdfReportRenderer.createWith shortLived
+            let template = mkTemplate (fetchingTemplate service.Origin) []
+            let text = render renderer template Map.empty |> expectOk |> pdfText
+            settle ()
+
+            Expect.stringContains text "DOCUMENT-MARKER" "the template's own content prints"
+            Expect.isFalse (text.Contains internalMarker) "nothing the internal listener answered is in the PDF"
+            Expect.isEmpty service.Seen "the internal listener saw no request"
+
+        testCase "markup a render caller supplies for a raw placeholder reaches no network either"
+        <| fun () ->
+            use service = internalService ()
+            let renderer = HtmlPdfReportRenderer.createWith shortLived
+
+            let template =
+                mkTemplate "<p>DOCUMENT-MARKER</p>{{frame_raw}}" [ textPlaceholder "frame" ]
+
+            let injected =
+                TextValue $"<iframe src=\"{service.Origin}/metadata\" width=\"600\" height=\"200\"></iframe>"
+
+            let text =
+                render renderer template (Map [ "frame", injected ]) |> expectOk |> pdfText
+
+            settle ()
+
+            Expect.stringContains text "DOCUMENT-MARKER" "the template's own content prints"
+            Expect.isFalse (text.Contains internalMarker) "the injected frame fetched nothing"
+            Expect.isEmpty service.Seen "the internal listener saw no request"
+
+        testCase "a file: URL is not read"
+        <| fun () ->
+            let path = Path.GetTempFileName()
+
+            try
+                File.WriteAllText(path, $"<html><body>{internalMarker}</body></html>")
+                let fileUrl = Uri(path).AbsoluteUri
+
+                let template =
+                    mkTemplate $"<p>DOCUMENT-MARKER</p><iframe src=\"{fileUrl}\" width=\"600\" height=\"200\"></iframe>" []
+
+                let text =
+                    render (HtmlPdfReportRenderer.createWith shortLived) template Map.empty
+                    |> expectOk
+                    |> pdfText
+
+                Expect.stringContains text "DOCUMENT-MARKER" "the template's own content prints"
+                Expect.isFalse (text.Contains internalMarker) "the local file did not print"
+            finally
+                File.Delete path
+
+        testCase "script does not run by default"
+        <| fun () ->
+            use service = internalService ()
+
+            let text =
+                render
+                    (HtmlPdfReportRenderer.createWith waitingForNetwork)
+                    (mkTemplate (scriptedTemplate service.Origin) [])
+                    Map.empty
+                |> expectOk
+                |> pdfText
+
+            settle ()
+
+            Expect.stringContains text "SCRIPT-DID-NOT-RUN" "the document prints as written"
+            Expect.isFalse (text.Contains "SCRIPT-RAN") "the script did not run"
+            Expect.isEmpty service.Seen "nothing reached the listener"
+
+        testCase "script a deployment turns on runs, and still reaches nothing it did not name"
+        <| fun () ->
+            use service = internalService ()
+
+            let renderer =
+                HtmlPdfReportRenderer.createWithContentPolicy waitingForNetwork {
+                    HtmlPdfContentPolicy.defaults with
+                        JavaScriptEnabled = true
+                }
+
+            let text =
+                render renderer (mkTemplate (scriptedTemplate service.Origin) []) Map.empty
+                |> expectOk
+                |> pdfText
+
+            settle ()
+
+            Expect.stringContains text "SCRIPT-RAN" "the opted-in script ran"
+            Expect.isFalse (text.Contains internalMarker) "the script's fetch read nothing back"
+            Expect.isEmpty service.Seen "neither the fetch nor the WebSocket reached the listener"
+
+        testCase "an asset from an origin the deployment named loads"
+        <| fun () ->
+            use assets = new LoopbackListener(fun _ -> markerStylesheet "ALLOWED-ASSET-MARKER")
+
+            let renderer =
+                withPolicy {
+                    HtmlPdfContentPolicy.defaults with
+                        AllowedAssetOrigins = [ assets.Origin ]
+                }
+
+            let template =
+                mkTemplate
+                    $"<html><head><link rel=\"stylesheet\" href=\"{assets.Origin}/site.css\"></head><body><p>DOCUMENT-MARKER</p></body></html>"
+                    []
+
+            let text = render renderer template Map.empty |> expectOk |> pdfText
+
+            Expect.stringContains text "ALLOWED-ASSET-MARKER" "the named origin's stylesheet applied"
+            Expect.isNonEmpty assets.Seen "the named origin was asked"
+
+        testCase "an allowed origin that cannot be reached fails its asset, not the render"
+        <| fun () ->
+            let closedOrigin =
+                use gone = new LoopbackListener(fun _ -> okCss "")
+                gone.Origin
+
+            let renderer =
+                withPolicy {
+                    HtmlPdfContentPolicy.defaults with
+                        AllowedAssetOrigins = [ closedOrigin ]
+                }
+
+            let template =
+                mkTemplate
+                    $"<html><head><link rel=\"stylesheet\" href=\"{closedOrigin}/site.css\"></head><body><p>DOCUMENT-MARKER</p></body></html>"
+                    []
+
+            let text = render renderer template Map.empty |> expectOk |> pdfText
+            Expect.stringContains text "DOCUMENT-MARKER" "the document prints without the asset"
+
+        testCase "an allowed asset that redirects is not followed to an origin nobody named"
+        <| fun () ->
+            use service = new LoopbackListener(fun _ -> markerStylesheet internalMarker)
+
+            use assets =
+                new LoopbackListener(fun _ -> redirectTo $"{service.Origin}/stylesheet.css")
+
+            let renderer =
+                withPolicy {
+                    HtmlPdfContentPolicy.defaults with
+                        AllowedAssetOrigins = [ assets.Origin ]
+                }
+
+            let template =
+                mkTemplate
+                    $"<html><head><link rel=\"stylesheet\" href=\"{assets.Origin}/site.css\"></head><body><p>DOCUMENT-MARKER</p></body></html>"
+                    []
+
+            let text = render renderer template Map.empty |> expectOk |> pdfText
+            settle ()
+
+            Expect.isNonEmpty assets.Seen "the named origin was asked"
+            Expect.isFalse (text.Contains internalMarker) "the redirect target's stylesheet did not apply"
+            Expect.isEmpty service.Seen "the redirect target saw no request"
+
+        testCase "a template with inline styles and a data-URI image renders as before"
+        <| fun () ->
+            let template = {
+                mkTemplate """<!doctype html>
+<html><head><style>.title { font-family: sans-serif; color: #224466; }</style></head>
+<body>
+<h1 class="title" style="letter-spacing: 1px">INLINE-STYLE-MARKER</h1>
+<img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==" width="40" height="40">
+{{chart}}
+</body></html>""" [] with
+                    Placeholders = [
+                        {
+                            Key = "chart"
+                            DisplayName = "Chart"
+                            Kind = Image "image/png"
+                            Required = true
+                        }
+                    ]
+            }
+
+            let bytes =
+                render
+                    (HtmlPdfReportRenderer.createWith shortLived)
+                    template
+                    (Map [ "chart", ImageValue(onePixelPng, "image/png") ])
+                |> expectOk
+
+            Expect.stringContains (pdfText bytes) "INLINE-STYLE-MARKER" "the styled heading prints"
+            Expect.equal (pdfImageCount bytes) 2 "the inline data-URI image and the Image placeholder both print"
+    ]
+
 let tests =
     testList "HtmlPdf" [
         ungated
@@ -201,4 +635,5 @@ let tests =
         // sequenced so lifecycle assertions (crash recovery) don't
         // interleave with concurrent renders.
         testSequenced gatedRendering
+        testSequenced containment
     ]

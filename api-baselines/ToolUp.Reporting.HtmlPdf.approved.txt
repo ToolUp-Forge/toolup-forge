@@ -3,6 +3,12 @@
 # Do not edit by hand. Drift in EITHER direction fails the gate (Phase 618): a
 # removal is breaking and must be reviewed; an addition is non-breaking but must
 # still be folded into this file in the same PR.
+ToolUp.Reporting.HtmlPdf.HtmlPdfContentPolicy (class)
+ToolUp.Reporting.HtmlPdf.HtmlPdfContentPolicy..ctor(Microsoft.FSharp.Collections.FSharpList`1[System.String], System.Boolean)
+ToolUp.Reporting.HtmlPdf.HtmlPdfContentPolicy.AllowedAssetOrigins : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
+ToolUp.Reporting.HtmlPdf.HtmlPdfContentPolicy.JavaScriptEnabled : System.Boolean { get }
+ToolUp.Reporting.HtmlPdf.HtmlPdfContentPolicyModule (class)
+ToolUp.Reporting.HtmlPdf.HtmlPdfContentPolicyModule.defaults : ToolUp.Reporting.HtmlPdf.HtmlPdfContentPolicy { get }
 ToolUp.Reporting.HtmlPdf.HtmlPdfRendererConfig (class)
 ToolUp.Reporting.HtmlPdf.HtmlPdfRendererConfig..ctor(ToolUp.Reporting.HtmlPdf.PdfRenderOptions, System.TimeSpan, Microsoft.FSharp.Collections.FSharpList`1[System.String])
 ToolUp.Reporting.HtmlPdf.HtmlPdfRendererConfig.BrowserIdleTimeout : System.TimeSpan { get }
@@ -14,6 +20,7 @@ ToolUp.Reporting.HtmlPdf.HtmlPdfReportRenderer (class)
 ToolUp.Reporting.HtmlPdf.HtmlPdfReportRenderer.Name : System.String (literal)
 ToolUp.Reporting.HtmlPdf.HtmlPdfReportRenderer.create() : ToolUp.Reporting.IReportRenderer
 ToolUp.Reporting.HtmlPdf.HtmlPdfReportRenderer.createWith(ToolUp.Reporting.HtmlPdf.HtmlPdfRendererConfig) : ToolUp.Reporting.IReportRenderer
+ToolUp.Reporting.HtmlPdf.HtmlPdfReportRenderer.createWithContentPolicy(ToolUp.Reporting.HtmlPdf.HtmlPdfRendererConfig, ToolUp.Reporting.HtmlPdf.HtmlPdfContentPolicy) : ToolUp.Reporting.IReportRenderer
 ToolUp.Reporting.HtmlPdf.PdfMargins (class)
 ToolUp.Reporting.HtmlPdf.PdfMargins..ctor(System.String, System.String, System.String, System.String)
 ToolUp.Reporting.HtmlPdf.PdfMargins.Bottom : System.String { get }

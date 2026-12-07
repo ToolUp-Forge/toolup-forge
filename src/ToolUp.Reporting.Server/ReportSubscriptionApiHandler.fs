@@ -33,6 +33,22 @@ open ToolUp.Platform.Compose
 // is the case, this handler is not composed either, so there is no
 // half-alive surface offering to create subscriptions that can never
 // run.
+//
+// **Who a subscription reaches.** A caller who may write here names
+// either user ids (`RecipientUserIds`) or an audience role, never an
+// address. `ReportSubscriptionStore.validate` checks the shape — one or
+// the other, blanks and duplicates dropped, an audience the composed
+// `SubscriptionAudiences` maps to a directory group — and does not check
+// that a named user belongs to the scope. What bounds delivery is the
+// send: each user id is resolved to an address by the deployment's
+// `INotificationAddressBook` AT THE SUBSCRIPTION'S SCOPE (the default
+// book reads the contacts registered under that scope; the no-op book
+// resolves nobody), an audience is read from the directory at each send,
+// and a subscription never addresses an external contact. So a report
+// reaches only a user the deployment gave an address in that scope, or a
+// member of a role the deployment mapped. The email carries a pointer to
+// the stored run behind the scope's own read path, and the digest when the
+// subscription names one; never the artefact itself.
 
 /// Predicate answering "may the current caller manage subscriptions at
 /// this scope?". Resolved per call rather than snapshotted at

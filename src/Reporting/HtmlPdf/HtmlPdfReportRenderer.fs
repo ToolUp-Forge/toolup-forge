@@ -7,7 +7,7 @@ open System.Text
 open Microsoft.Playwright
 open ToolUp.Reporting
 
-// ─── Phase 126 — HTML→PDF renderer ───────────────────────────────
+// ─── HTML→PDF renderer ───────────────────────────────────────────
 //
 // The other PDF road beside the (deferred, QuestPDF-shaped)
 // code-layout sub-companion: render an HTML template — print CSS
@@ -26,8 +26,11 @@ open ToolUp.Reporting
 //
 // Placeholder semantics are inherited wholesale: the body is filled
 // through the shipped `HtmlRenderer` (same escaping, `_raw` bypass,
-// `Table` → <table>, `Image` → data-URL <img> — data URLs print
-// without any network fetch), then printed.
+// `Table` → <table>, `Image` → data-URL <img>), then printed. What
+// the filled HTML can reach is the content policy's to say
+// (`HtmlPdfContentPolicy`): by default nothing beyond `data:` URLs, and
+// no script runs — so markup a `_raw` value carries prints, and
+// fetches nothing.
 
 [<RequireQualifiedAccess>]
 module HtmlPdfReportRenderer =
@@ -73,11 +76,14 @@ module HtmlPdfReportRenderer =
             return! page.PdfAsync(toPdfOptions options)
         })
 
-    /// Create the renderer with explicit configuration. The browser
-    /// launches lazily on the first render (GP 13 — composing the
-    /// renderer costs nothing until a PDF is actually produced).
-    let createWith (config: HtmlPdfRendererConfig) : IReportRenderer =
-        let host = BrowserHost(config.BrowserIdleTimeout, config.LaunchArgs)
+    /// Create the renderer with explicit configuration and the content
+    /// policy a rendered template is held to. The browser launches
+    /// lazily on the first render (GP 13 — composing the renderer costs
+    /// nothing until a PDF is actually produced); the policy is checked
+    /// here, so an `AllowedAssetOrigins` entry that is not an http(s)
+    /// origin fails composition (`ArgumentException`) rather than a render.
+    let createWithContentPolicy (config: HtmlPdfRendererConfig) (policy: HtmlPdfContentPolicy) : IReportRenderer =
+        let host = BrowserHost(config.BrowserIdleTimeout, config.LaunchArgs, policy)
 
         // Substitution semantics inherited from the shipped
         // HtmlRenderer — one source of truth for placeholder
@@ -109,8 +115,15 @@ module HtmlPdfReportRenderer =
             }
         }
 
+    /// Create the renderer with explicit configuration, holding every
+    /// template to `HtmlPdfContentPolicy.defaults`: no request beyond
+    /// `data:` URLs, no script.
+    let createWith (config: HtmlPdfRendererConfig) : IReportRenderer =
+        createWithContentPolicy config HtmlPdfContentPolicy.defaults
+
     /// Create the renderer with default options (print-CSS-wins, warm
-    /// browser with a 5-minute idle timeout). Register it against the
+    /// browser with a 5-minute idle timeout, a template that reaches
+    /// nothing and runs no script). Register it against the
     /// reporting registry at composition time:
     /// `registry |> ReportingCompose.withRenderer (HtmlPdfReportRenderer.create ())`.
     let create () : IReportRenderer =

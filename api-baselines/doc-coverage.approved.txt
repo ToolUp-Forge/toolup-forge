@@ -161,7 +161,7 @@ ToolUp.RateLimit.Redis 5/9
 ToolUp.Remoting.Generator 110/163
 ToolUp.Reporting.Core 172/431
 ToolUp.Reporting.Docx 12/31
-ToolUp.Reporting.HtmlPdf 15/31
+ToolUp.Reporting.HtmlPdf 20/38
 ToolUp.Reporting.Server 206/352
 ToolUp.Reporting.Xlsx 6/11
 ToolUp.Rerankers.Local 9/19

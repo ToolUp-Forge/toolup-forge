@@ -50,6 +50,49 @@ Placeholder semantics are inherited wholesale — the body is filled through the
 shipped `HtmlRenderer` (same escaping, `_raw` bypass, `Table` → `<table>`,
 `Image` → data-URL `<img>`, which prints with no network fetch) and then printed.
 
+## What a rendered template can reach
+
+**Nothing beyond its own document, unless the deployment names it.** Every
+render runs in a browser context of its own that holds the template to an
+`HtmlPdfContentPolicy`:
+
+- **Every request the page makes is aborted** unless it is a `data:` URL or its
+  origin is one the deployment named in `AllowedAssetOrigins`. An `<iframe>`,
+  `<img>`, `<object>`, stylesheet or font pointed at an internal address — the
+  cloud metadata endpoint, a service on the host's network, a `file:` path — is
+  never fetched, so nothing it would have answered can print into the PDF. An
+  allowed asset that redirects is followed only to another allowed origin.
+- **Script does not run** unless the deployment sets `JavaScriptEnabled`. With
+  script on, every request the script makes is held to the same origins, and no
+  WebSocket or service worker reaches a server.
+- **No state crosses renders**: each render's context is closed when its PDF is
+  printed.
+- **The browser has no network of its own.** It is launched behind a proxy that
+  answers nothing, so a request that escapes the per-request check still reaches
+  no server; `LaunchArgs` that set or bypass a proxy fail composition. An allowed
+  asset is fetched by the renderer's host (`GET` / `HEAD` only) and handed to the
+  page, one redirect hop at a time; an allowed host that cannot be reached fails
+  that asset, not the render.
+
+The defaults reach nothing, so a template carries its images, fonts and styles
+inline — `data:` URLs and `<style>` blocks, which is what the `Image`
+placeholder already emits. A deployment whose templates load assets from its own
+asset host names that origin:
+
+```fsharp skip=fragment
+HtmlPdfReportRenderer.createWithContentPolicy
+    HtmlPdfRendererConfig.defaults
+    { HtmlPdfContentPolicy.defaults with AllowedAssetOrigins = [ "https://assets.example.com" ] }
+```
+
+An entry is an origin — scheme, host, and a port when it is not the scheme's
+default — and an entry with a path, or with any other scheme, fails composition
+rather than a render.
+
+A `{{key_raw}}` placeholder substitutes its value unescaped, so markup a render
+caller supplies for it prints as markup. It is held to the same policy as the
+template: it fetches nothing the policy does not allow and runs no script.
+
 ## Print-CSS fidelity and options
 
 Defaults are **print-CSS-wins**: a template that declares `@page { size: A5;
@@ -89,9 +132,11 @@ two PDF renderers.
   Only if your platform forces root, pass
   `LaunchArgs = [ "--no-sandbox" ]` — and treat that as accepting reduced
   process isolation for whatever HTML you render.
-- **Trust posture:** templates are operator-authored. This sub-companion does no
-  HTML sanitisation — do not feed it untrusted end-user HTML, particularly in a
-  `--no-sandbox` container.
+- **Trust posture:** the renderer contains what a template can reach (see
+  [What a rendered template can reach](#what-a-rendered-template-can-reach)); it
+  does not sanitise the markup itself, which prints as written. Process isolation
+  is still Chromium's sandbox, so `--no-sandbox` remains a reduction in isolation
+  for whatever HTML you render.
 
 ## Testing
 
