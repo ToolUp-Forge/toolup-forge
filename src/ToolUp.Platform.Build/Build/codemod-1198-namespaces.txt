@@ -767,10 +767,12 @@ type ToolUp.Platform BlobCodec ToolUp.Platform.Infra
 type ToolUp.Platform BlobComputeBudgetStore ToolUp.Platform.Infra
 type ToolUp.Platform BlobCountersignatureRegistry ToolUp.Platform.Compose
 type ToolUp.Platform BlobCrdtCodec ToolUp.Platform.Jobs
+type ToolUp.Platform BlobCrdtDocumentGate ToolUp.Platform.Jobs
 type ToolUp.Platform BlobCrdtDocumentState ToolUp.Platform.Jobs
 type ToolUp.Platform BlobCrdtDocumentStore ToolUp.Platform.Jobs
 type ToolUp.Platform BlobCrdtErrors ToolUp.Platform.Jobs
 type ToolUp.Platform BlobCrdtLayout ToolUp.Platform.Jobs
+type ToolUp.Platform BlobCrdtLimits ToolUp.Platform.Jobs
 type ToolUp.Platform BlobDatasetStore ToolUp.Platform.Infra
 type ToolUp.Platform BlobDocumentStore ToolUp.Platform.Infra
 type ToolUp.Platform BlobDocumentStoreLimits ToolUp.Platform.Infra
