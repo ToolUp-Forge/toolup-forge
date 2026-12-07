@@ -33,6 +33,10 @@ open ToolUp.Platform.BlobStorage
 /// at-least-once + an idempotent handler tolerates a reprocess, but a
 /// dropped billing event is unrecoverable.
 ///
+/// **Release.** The store also implements `IWebhookIdempotencyRelease`:
+/// the webhook route deletes the claim of an event whose handler failed,
+/// so Stripe's retry is processed rather than answered as a replay.
+///
 /// **Scope.** `container` is an `IBlobStorage` scope-derived name; the
 /// reserved `_platform` container is the natural home for
 /// deployment-level webhook dedup (it is not tenant-scoped state). Keys
@@ -83,6 +87,21 @@ type DurableIdempotencyStore(blobStorage: IBlobStorage, container: string) =
                     // rather than drop it. A redelivery reprocesses,
                     // which an idempotent handler tolerates.
                     | Error _ -> return true
+            finally
+                gate.Release() |> ignore
+        }
+
+    /// Drop the claim blob under the same gate as `TryClaim`, so Stripe's
+    /// retry of an event whose handler failed is processed. Deleting an id
+    /// that was never claimed is a no-op; a failed delete keeps the claim,
+    /// as a store without the release half would.
+    interface IWebhookIdempotencyRelease with
+        member _.Release(eventId: string) : Async<unit> = async {
+            do! gate.WaitAsync() |> Async.AwaitTask
+
+            try
+                let! _ = blobStorage.Delete(container, keyFor eventId)
+                ()
             finally
                 gate.Release() |> ignore
         }
