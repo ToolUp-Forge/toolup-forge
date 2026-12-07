@@ -18,3 +18,7 @@ type WebhookError =
     | DuplicateDelivery
     /// No handler is registered for the request's `kind`.
     | NoHandlerRegistered of kind: string
+    /// The configured signing secret is shorter than `minimumBytes`
+    /// (UTF-8). A deployment misconfiguration, refused before any HMAC is
+    /// computed: the route answers 500, never blaming the sender.
+    | SecretTooShort of minimumBytes: int

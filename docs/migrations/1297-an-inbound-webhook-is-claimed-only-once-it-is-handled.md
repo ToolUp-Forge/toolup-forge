@@ -1,6 +1,6 @@
 # Migration: an inbound webhook is claimed only once it is handled
 
-**Status:** breaking for an implementer of `IWebhookDedupStore`; additive for the Stripe webhook.
+**Status:** breaking for an implementer of `IWebhookDedupStore`, for an exhaustive match on `WebhookError`, and for a deployment whose signing secret is under 32 bytes; additive for the Stripe webhook.
 
 **Consumer action:** a custom `IWebhookDedupStore` adds `Release`. A custom Stripe
 `IWebhookIdempotencyStore` should also implement `IWebhookIdempotencyRelease`. A generic scheme
@@ -31,6 +31,15 @@ id header, so a captured delivery sent again under a fresh id was processed agai
   returns `Error` or throws, the route releases the claim if the store implements the release
   interface. If it does not, the route keeps the claim and logs that Stripe's retry will be answered
   as a replay. `DurableIdempotencyStore` does not implement the release interface yet.
+
+## What to change
+
+`WebhookVerifier.verifyWith` now refuses a signing secret under 32 bytes (UTF-8) with the new
+`WebhookError.SecretTooShort`, before any signature is computed, and `WebhookRoutes.routes`
+answers it with a 500 logged at Error, never a 401 or 400 that blames the sender. A deployment
+whose secret is shorter fails every delivery until it rotates to a secret of 32 bytes or more. An
+exhaustive match on `WebhookError` adds the case. Base64 signatures are now compared
+byte-for-byte; hex signatures are still compared without regard to case.
 
 ## A process that dies mid-handler
 
