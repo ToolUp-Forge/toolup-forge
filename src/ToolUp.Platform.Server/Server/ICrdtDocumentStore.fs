@@ -171,3 +171,33 @@ type ICrdtDocumentStore =
     /// covers nothing and is refused (it would append a second copy of
     /// the whole document rather than compacting it).
     abstract Compact: ref: CrdtDocRef * merged: byte[] * covers: StateVector -> Async<CrdtSnapshot>
+
+/// The refusals every `ICrdtDocumentStore` in this assembly applies, in
+/// one place so the in-memory default and the durable store refuse the
+/// same requests with the same `ArgumentException` (the seam has no error
+/// channel). `BlobCrdtLimits.MaxPayloadBytes` publishes the cap.
+module internal CrdtDocumentBounds =
+
+    open System
+
+    /// The largest payload `Append` stores and the largest merged base
+    /// `Compact` accepts: 4 MiB.
+    [<Literal>]
+    let MaxPayloadBytes = 4194304
+
+    /// A key segment no backend can read as a path step: not empty, and
+    /// not `.` or `..`, which percent-encoding leaves as they are.
+    let private isNamedSegment (value: string) =
+        not (String.IsNullOrEmpty value) && value <> "." && value <> ".."
+
+    /// Refuse a ref whose scope or document id is not a named segment.
+    let validateRef (ref: CrdtDocRef) =
+        if not (isNamedSegment ref.Scope) then
+            invalidArg "ref" "a co-editing document's scope is not empty, '.' or '..'"
+        elif not (isNamedSegment ref.DocId) then
+            invalidArg "ref" "a co-editing document's id is not empty, '.' or '..'"
+
+    /// Refuse a payload over `MaxPayloadBytes`, naming the argument.
+    let refuseOversized (argument: string) (payload: byte[]) =
+        if not (isNull payload) && payload.Length > MaxPayloadBytes then
+            invalidArg argument $"a co-editing payload is at most {MaxPayloadBytes} bytes; this one is {payload.Length}"

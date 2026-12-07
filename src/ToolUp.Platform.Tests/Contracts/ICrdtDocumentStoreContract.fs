@@ -34,7 +34,7 @@ open ToolUp.Platform.Jobs
 //
 // ── Phase 756 — the same bar, bound three ways ──
 //
-// The fifteen cases are now a FUNCTION of the store under test, and the
+// The shared cases are now a FUNCTION of the store under test, and the
 // durable blob-backed implementation is held to every one of them
 // unchanged. That is the substantive claim of this phase: the seam's
 // contract did not move to accommodate a second implementation, so a
@@ -47,7 +47,7 @@ open ToolUp.Platform.Jobs
 //   2. blob-backed with the shipped fold threshold — high enough that no
 //      case reaches it, so this arm exercises the loose-log read path,
 //   3. blob-backed folding every third update — low enough that most
-//      cases cross it repeatedly, so the SAME fifteen assertions run
+//      cases cross it repeatedly, so the SAME assertions run
 //      against a store whose log is a mixture of one snapshot blob and a
 //      loose tail. Folding is the one thing the blob store does that the
 //      seam knows nothing about; running the contract either side of it
@@ -100,6 +100,16 @@ let private text (b: byte[]) = Encoding.UTF8.GetString b
 
 let private payloadSet (updates: CrdtUpdate list) =
     updates |> List.map (_.Payload >> text) |> List.sort
+
+/// True when the call raised `ArgumentException` — the seam has no
+/// error channel, so a refusal is raised.
+let private refusedWithArgument (call: Async<unit>) = async {
+    try
+        do! call
+        return false
+    with :? ArgumentException ->
+        return true
+}
 
 /// The conformance bar, as a function of the store under test.
 let private contractCases (label: string) (storeUnderTest: INotificationChannel -> ICrdtDocumentStore) =
@@ -378,11 +388,77 @@ let private contractCases (label: string) (storeUnderTest: INotificationChannel 
             let sequences = delivered |> List.map _.Sequence |> List.distinct
             Expect.equal (List.length sequences) 24 "concurrent appends each received a distinct sequence"
         }
+
+        testCaseAsync "a ref whose scope or document id is empty, '.' or '..' is refused on every operation"
+        <| async {
+            let store = storeUnderTest (RecordingChannel())
+
+            let unnamed = [ ""; "."; ".." ]
+
+            let badRefs = [
+                for segment in unnamed do
+                    { docA with Scope = segment }
+                    { docA with DocId = segment }
+            ]
+
+            for bad in badRefs do
+                let operations: (string * Async<unit>) list = [
+                    "Append", store.Append(bad, bytes "u1", "s1") |> Async.Ignore
+                    "GetStateVector", store.GetStateVector bad |> Async.Ignore
+                    "GetDiff", store.GetDiff(bad, StateVector.empty) |> Async.Ignore
+                    "Snapshot", store.Snapshot bad |> Async.Ignore
+                    "Compact", store.Compact(bad, bytes "merged", StateVector.empty) |> Async.Ignore
+                ]
+
+                for name, operation in operations do
+                    let! refused = refusedWithArgument operation
+
+                    Expect.isTrue
+                        refused
+                        $"%s{name} refuses scope '%s{bad.Scope}' / id '%s{bad.DocId}' with ArgumentException"
+        }
+
+        testCaseAsync "an Append payload at the cap is stored; one byte over is refused and stores nothing"
+        <| async {
+            let store = storeUnderTest (RecordingChannel())
+
+            let! atCap = store.Append(docA, Array.zeroCreate BlobCrdtLimits.MaxPayloadBytes, "s1")
+            Expect.equal atCap.Payload.Length BlobCrdtLimits.MaxPayloadBytes "a payload at the cap is accepted whole"
+
+            let! refused =
+                refusedWithArgument (
+                    store.Append(docA, Array.zeroCreate (BlobCrdtLimits.MaxPayloadBytes + 1), "s2")
+                    |> Async.Ignore
+                )
+
+            Expect.isTrue refused "a payload one byte over the cap is refused with ArgumentException"
+
+            let! delivered = store.GetDiff(docA, StateVector.empty)
+            Expect.equal (List.length delivered) 1 "the refused append left only the accepted update"
+        }
+
+        testCaseAsync "a Compact base over the cap is refused and leaves the log untouched"
+        <| async {
+            let store = storeUnderTest (RecordingChannel())
+            do! store.Append(docA, bytes "u1", "s1") |> Async.Ignore
+            let! covers = store.GetStateVector docA
+
+            let! refused =
+                refusedWithArgument (
+                    store.Compact(docA, Array.zeroCreate (BlobCrdtLimits.MaxPayloadBytes + 1), covers)
+                    |> Async.Ignore
+                )
+
+            Expect.isTrue refused "a merged base over the cap is refused with ArgumentException"
+
+            let! intact = store.GetDiff(docA, StateVector.empty)
+            Expect.equal (payloadSet intact) [ "u1" ] "the refused call left the log untouched"
+        }
     ]
 
 // ─── Phase 756 — what only a DURABLE store can be asked ──────────────
 //
-// The fifteen cases above are the seam's contract and say nothing about
+// The shared cases above are the seam's contract and say nothing about
 // storage, which is correct: they must pass for an implementation that
 // keeps the log anywhere at all. These cases are the other half —
 // claims that are meaningless against an in-memory log and therefore

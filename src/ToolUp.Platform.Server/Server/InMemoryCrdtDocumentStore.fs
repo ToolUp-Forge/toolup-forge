@@ -46,6 +46,12 @@ open ToolUp.Remoting.Json.SystemTextJson
 /// honour is `StateVector.empty` meaning "send everything", and an
 /// unrecognised vector degrading to the same rather than failing.
 ///
+/// **It refuses what the durable store refuses**: a ref whose scope or
+/// document id is empty, `.` or `..`, and a payload or merged base over
+/// `BlobCrdtLimits.MaxPayloadBytes`, each with `ArgumentException`
+/// (`CrdtDocumentBounds`), so swapping one store for the other changes
+/// no caller's error handling.
+///
 /// `now` is injectable for deterministic tests. Mutations serialise on
 /// the per-document log, so concurrent appends to one document each get
 /// a distinct sequence and appends to different documents never contend.
@@ -100,6 +106,8 @@ type InMemoryCrdtDocumentStore(?now: unit -> DateTime) =
 
     interface ICrdtDocumentStore with
         member _.Append(ref, payload, originSession) = async {
+            CrdtDocumentBounds.validateRef ref
+            CrdtDocumentBounds.refuseOversized "payload" payload
             let log = logFor ref
 
             return
@@ -119,9 +127,13 @@ type InMemoryCrdtDocumentStore(?now: unit -> DateTime) =
                     update)
         }
 
-        member _.GetStateVector(ref) = async { return encode (watermarkOf ref) }
+        member _.GetStateVector(ref) = async {
+            CrdtDocumentBounds.validateRef ref
+            return encode (watermarkOf ref)
+        }
 
         member _.GetDiff(ref, since) = async {
+            CrdtDocumentBounds.validateRef ref
             let log = logFor ref
 
             return
@@ -136,6 +148,7 @@ type InMemoryCrdtDocumentStore(?now: unit -> DateTime) =
         }
 
         member _.Snapshot(ref) = async {
+            CrdtDocumentBounds.validateRef ref
             let log = logFor ref
 
             return
@@ -147,6 +160,9 @@ type InMemoryCrdtDocumentStore(?now: unit -> DateTime) =
         }
 
         member _.Compact(ref, merged, covers) = async {
+            CrdtDocumentBounds.validateRef ref
+            CrdtDocumentBounds.refuseOversized "merged" merged
+
             let covered =
                 match decode covers with
                 | Some w when w > 0L -> w

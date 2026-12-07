@@ -997,6 +997,7 @@ type ToolUp.Platform CountersignatureRecord ToolUp.Platform.Compose
 type ToolUp.Platform CountersignatureRequest ToolUp.Platform.Compose
 type ToolUp.Platform CountersignatureStatus ToolUp.Platform.Compose
 type ToolUp.Platform CountersignatureSubject ToolUp.Platform.Compose
+type ToolUp.Platform CrdtDocumentBounds ToolUp.Platform.Jobs
 type ToolUp.Platform CredentialNeed ToolUp.Platform.Infra
 type ToolUp.Platform CronExpression ToolUp.Platform.Jobs
 type ToolUp.Platform Csp ToolUp.Platform.Scope

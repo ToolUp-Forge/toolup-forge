@@ -151,20 +151,6 @@ module internal BlobCrdtLayout =
     [<Literal>]
     let private SnapshotLeaf = "snapshot.json"
 
-    /// A key segment no backend can read as a path step: not empty, and
-    /// not `.` or `..`, which percent-encoding leaves as they are.
-    let private isNamedSegment (value: string) =
-        not (String.IsNullOrEmpty value) && value <> "." && value <> ".."
-
-    /// Refuse a ref whose scope or document id is not a named segment.
-    /// Raised as `ArgumentException`, the store's posture for a request
-    /// it cannot serve (the seam has no error channel).
-    let validate (ref: CrdtDocRef) =
-        if not (isNamedSegment ref.Scope) then
-            invalidArg "ref" "a co-editing document's scope is not empty, '.' or '..'"
-        elif not (isNamedSegment ref.DocId) then
-            invalidArg "ref" "a co-editing document's id is not empty, '.' or '..'"
-
     /// Percent-encode one key segment so an opaque `DocId` containing a
     /// path separator cannot escape its own prefix. Never reversed — the
     /// ref always comes from the caller, never from a blob name.
@@ -315,8 +301,9 @@ module BlobCrdtLimits =
     /// unbounded payload is an unbounded write and an unbounded read for
     /// every participant who joins after it. A larger payload is refused
     /// with `ArgumentException` before anything is read or written.
+    /// The in-memory default applies the same cap (`CrdtDocumentBounds`).
     [<Literal>]
-    let MaxPayloadBytes = 4194304
+    let MaxPayloadBytes = CrdtDocumentBounds.MaxPayloadBytes
 
 /// One per-document gate and the number of operations holding or
 /// awaiting it. The entry leaves the gate map when the count returns to
@@ -397,7 +384,7 @@ type BlobCrdtDocumentStore(blobStorage: IBlobStorage, policy: CrdtSnapshotPolicy
                 gate.Semaphore.Dispose())
 
     let withDocument (ref: CrdtDocRef) (work: unit -> Async<'T>) = async {
-        BlobCrdtLayout.validate ref
+        CrdtDocumentBounds.validateRef ref
         let gate = enter ref
 
         try
@@ -410,12 +397,6 @@ type BlobCrdtDocumentStore(blobStorage: IBlobStorage, policy: CrdtSnapshotPolicy
         finally
             leave ref gate
     }
-
-    let refuseOversized (argument: string) (payload: byte[]) =
-        if not (isNull payload) && payload.Length > BlobCrdtLimits.MaxPayloadBytes then
-            invalidArg
-                argument
-                $"a co-editing payload is at most {BlobCrdtLimits.MaxPayloadBytes} bytes; this one is {payload.Length}"
 
     let CursorPrefix = "bcrdt1:"
 
@@ -559,7 +540,7 @@ type BlobCrdtDocumentStore(blobStorage: IBlobStorage, policy: CrdtSnapshotPolicy
     interface ICrdtDocumentStore with
         member _.Append(ref, payload, originSession) =
             withDocument ref (fun () -> async {
-                refuseOversized "payload" payload
+                CrdtDocumentBounds.refuseOversized "payload" payload
                 let! document = readDocument ref
 
                 let update = {
@@ -631,7 +612,7 @@ type BlobCrdtDocumentStore(blobStorage: IBlobStorage, policy: CrdtSnapshotPolicy
 
         member _.Compact(ref, merged, covers) =
             withDocument ref (fun () -> async {
-                refuseOversized "merged" merged
+                CrdtDocumentBounds.refuseOversized "merged" merged
 
                 let covered =
                     match decode covers with
