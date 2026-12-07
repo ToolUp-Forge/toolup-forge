@@ -17,7 +17,7 @@ open System.Collections.Generic
 /// implementation owns.
 ///
 /// Six-rule portability audit (GP 12) — fully expanded in
-/// [Phase 142](../../docs/migrations/142-webhook-idempotency-store.md):
+/// [the durable-store migration](../../docs/migrations/142-webhook-idempotency-store.md):
 ///   1. Identity by value      — the event id is a `string`.
 ///   2. Async at every boundary — `TryClaim` returns `Async<bool>`.
 ///   3. Retry/supervision as data — no callbacks; the bool is the result.
@@ -29,7 +29,7 @@ open System.Collections.Generic
 ///                                across event ids is promised.
 ///   6. Precision at lower bound — n/a (no time semantics).
 ///
-/// **The claim-key namespace (Phase 210).** The keys this store sees are
+/// **The claim-key namespace.** The keys this store sees are
 /// not all Stripe event ids. Two producers share it, and they are kept
 /// apart by a prefix convention rather than by hope:
 ///
@@ -53,11 +53,27 @@ type IWebhookIdempotencyStore =
     /// already claimed (a replay).
     abstract TryClaim: eventId: string -> Async<bool>
 
+/// The release half of an `IWebhookIdempotencyStore`: drop a claim whose
+/// handler failed, so Stripe's retry of that event is processed instead
+/// of answered as a replay. The webhook route releases through this when
+/// the store implements it; a store that does not keeps the claim, and
+/// the route logs the event as lost to retries. Releasing an id that is
+/// not claimed is a no-op.
+///
+/// A process that dies while the handler runs never releases. The
+/// in-memory store forgets the claim with the process, so the retry is
+/// processed; a durable store keeps it, so it should expire a claim whose
+/// handler never finished. A deployment that composes the reconciliation
+/// job (`BillingReconciler`) has it correct the subscription state such
+/// an event left.
+type IWebhookIdempotencyRelease =
+    abstract Release: eventId: string -> Async<unit>
+
 /// **Dev-only** in-memory LRU idempotency store — the registered
 /// default. Dedup state lives in this process only: it is lost on
 /// restart and does not span instances. A multi-instance deployment
 /// composes a durable store (see
-/// [Phase 142](../../docs/migrations/142-webhook-idempotency-store.md)'s
+/// [the durable-store migration](../../docs/migrations/142-webhook-idempotency-store.md)'s
 /// `DurableIdempotencyStore`) instead.
 ///
 /// Bounded to `capacity` entries (default 10,000); the oldest claim is
@@ -89,4 +105,14 @@ type InMemoryIdempotencyStore(?capacity: int) =
                                 seen.Remove oldest.Value |> ignore
 
                         true)
+        }
+
+    interface IWebhookIdempotencyRelease with
+        member _.Release(eventId: string) : Async<unit> = async {
+            lock gate (fun () ->
+                match seen.TryGetValue eventId with
+                | true, node ->
+                    order.Remove node
+                    seen.Remove eventId |> ignore
+                | _ -> ())
         }

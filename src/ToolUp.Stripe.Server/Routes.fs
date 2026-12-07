@@ -118,7 +118,9 @@ module Routes =
     ///   * `400` — malformed header / signature mismatch / body parse
     ///     error.
     ///   * `408` — timestamp outside the freshness window.
-    ///   * `500` — handler returned `Error` (logged; no secret leak).
+    ///   * `500` — handler returned `Error` or threw (logged; no secret
+    ///     leak). The event's claim is released when the store implements
+    ///     `IWebhookIdempotencyRelease`, so Stripe's retry is processed.
     let stripeWebhookWith
         (options: WebhookOptions)
         (config: StripeConfig)
@@ -164,9 +166,11 @@ module Routes =
                 logger.LogWarning("Stripe webhook verification failed: {Reason}", describe err)
                 return! finish (statusForError err) "verification failed" next ctx
             | Ok verified ->
+                let eventId = tryEventId body
+
                 let! claimed =
-                    match tryEventId body with
-                    | Some eventId -> options.Store.TryClaim eventId |> Async.StartImmediateAsTask
+                    match eventId with
+                    | Some id -> options.Store.TryClaim id |> Async.StartImmediateAsTask
                     | None ->
                         // Silent-path observability: an event with no usable
                         // `id` is processed WITHOUT dedup. A Stripe redelivery
@@ -181,7 +185,16 @@ module Routes =
                     logger.LogInformation("Stripe webhook replay ignored — short-circuit 200")
                     return! finish 200 "ok (replay)" next ctx
                 else
-                    let! result = handler verified ctx
+                    // The claim is kept only once the handler succeeds: an
+                    // `Error` or a throw releases it, so Stripe's retry is
+                    // processed instead of answered as a replay.
+                    let! result = task {
+                        try
+                            let! r = handler verified ctx
+                            return r |> Result.mapError (fun message -> message, None)
+                        with ex ->
+                            return Error(ex.Message, Some ex)
+                    }
 
                     match result with
                     | Ok() ->
@@ -194,8 +207,28 @@ module Routes =
                         | _ -> ()
 
                         return! finish 200 "ok" next ctx
-                    | Error message ->
-                        logger.LogError("Stripe webhook handler error: {Error}", message)
+                    | Error(message, ex) ->
+                        let thrown = Option.toObj ex
+
+                        match eventId, box options.Store with
+                        | Some id, (:? IWebhookIdempotencyRelease as release) ->
+                            do! release.Release id |> Async.StartImmediateAsTask
+
+                            logger.LogError(
+                                thrown,
+                                "Stripe webhook handler error, claim on {EventId} released for Stripe's retry: {Error}",
+                                id,
+                                message
+                            )
+                        | Some id, _ ->
+                            logger.LogError(
+                                thrown,
+                                "Stripe webhook handler error: {Error}. The idempotency store cannot release event {EventId} (it does not implement IWebhookIdempotencyRelease), so Stripe's retry will be answered as a replay and this event will not be processed again.",
+                                message,
+                                id
+                            )
+                        | None, _ -> logger.LogError(thrown, "Stripe webhook handler error: {Error}", message)
+
                         return! finish 500 "handler error" next ctx
         }
 

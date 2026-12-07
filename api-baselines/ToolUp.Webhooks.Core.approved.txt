@@ -7,6 +7,7 @@ ToolUp.Webhooks.IInboundWebhookHandler (interface)
 ToolUp.Webhooks.IInboundWebhookHandler.Handle(ToolUp.Webhooks.VerifiedWebhook) : Microsoft.FSharp.Control.FSharpAsync`1[ToolUp.Webhooks.WebhookAck]
 ToolUp.Webhooks.IInboundWebhookHandler.Kind : System.String { get }
 ToolUp.Webhooks.IWebhookDedupStore (interface)
+ToolUp.Webhooks.IWebhookDedupStore.Release(System.String, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.Unit]
 ToolUp.Webhooks.IWebhookDedupStore.TryClaim(System.String, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[System.Boolean]
 ToolUp.Webhooks.SignatureEncoding (class)
 ToolUp.Webhooks.SignatureEncoding.Base64 : ToolUp.Webhooks.SignatureEncoding { get }
@@ -91,6 +92,8 @@ ToolUp.Webhooks.WebhookScheme.Timestamp : ToolUp.Webhooks.TimestampSource { get 
 ToolUp.Webhooks.WebhookSchemeModule (class)
 ToolUp.Webhooks.WebhookSchemeModule.gitHubStyle : ToolUp.Webhooks.WebhookScheme { get }
 ToolUp.Webhooks.WebhookSchemeModule.stripeStyle : ToolUp.Webhooks.WebhookScheme { get }
+ToolUp.Webhooks.WebhookSchemeModule.validate(ToolUp.Webhooks.WebhookScheme) : Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.Unit, System.String]
 ToolUp.Webhooks.WebhookVerifier (class)
+ToolUp.Webhooks.WebhookVerifier.dedupKey(ToolUp.Webhooks.VerifiedWebhook) : System.String
 ToolUp.Webhooks.WebhookVerifier.verify(ToolUp.Webhooks.WebhookScheme, System.String, System.String, System.String, Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Core.FSharpOption`1[System.String]]) : Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Webhooks.VerifiedWebhook, ToolUp.Webhooks.WebhookError]
 ToolUp.Webhooks.WebhookVerifier.verifyWith(System.DateTimeOffset, ToolUp.Webhooks.WebhookScheme, System.String, System.String, System.String, Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Core.FSharpOption`1[System.String]]) : Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Webhooks.VerifiedWebhook, ToolUp.Webhooks.WebhookError]

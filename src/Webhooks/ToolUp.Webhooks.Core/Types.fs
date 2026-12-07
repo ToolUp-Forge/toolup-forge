@@ -46,8 +46,13 @@ type WebhookScheme = {
     Timestamp: TimestampSource
     /// Freshness window in seconds; `None` disables the drift check.
     MaxDriftSeconds: int64 option
-    /// Header carrying the unique delivery / event id used for
-    /// idempotent dedup. `None` = no header-derived dedup key.
+    /// Header carrying the provider's delivery / event id, surfaced on
+    /// `VerifiedWebhook.EventId` for correlation. Naming one also turns
+    /// on redelivery dedup in the route; the dedup key is then the
+    /// digest of the signed body (`WebhookVerifier.dedupKey`), never this
+    /// header's value, because no scheme signs the header: a captured
+    /// delivery re-sent under a fresh id must still read as a replay.
+    /// `None` = no route-level dedup.
     EventIdHeader: string option
 }
 
@@ -78,6 +83,25 @@ module WebhookScheme =
         EventIdHeader = Some "X-GitHub-Delivery"
     }
 
+    /// Refuse a scheme whose freshness timestamp the signature does not
+    /// cover: a `TimestampHeader` with a `BodyOnly` payload lets anyone
+    /// who captured a delivery re-send it with a fresh timestamp, so its
+    /// freshness window protects nothing. Such a scheme uses
+    /// `TimestampDotBody` (the timestamp is signed) or `NoTimestamp`
+    /// (no freshness is claimed). `WebhookRoutes.routes` applies this at
+    /// compose. The delivery id is never signed and needs no refusal:
+    /// the route keys dedup on the signed body instead (see
+    /// `EventIdHeader`).
+    let validate (scheme: WebhookScheme) : Result<unit, string> =
+        match scheme.Timestamp, scheme.SignedPayload with
+        | TimestampHeader header, BodyOnly ->
+            Error(
+                sprintf
+                    "the timestamp header '%s' is outside the signature (BodyOnly payload), so a captured delivery can be replayed with a fresh timestamp; sign it with TimestampDotBody or use NoTimestamp"
+                    header
+            )
+        | _ -> Ok()
+
 /// A signature-verified, in-window inbound webhook ready for dispatch.
 type VerifiedWebhook = {
     /// Integration kind (the registry key), taken from the route.
@@ -86,7 +110,9 @@ type VerifiedWebhook = {
     Body: string
     /// The freshness timestamp, when the scheme supplied one.
     Timestamp: int64 option
-    /// The unique delivery / event id for dedup, when available.
+    /// The provider's delivery / event id from `EventIdHeader`, when
+    /// present. Read from an unsigned header: correlation only, never a
+    /// dedup or authorisation key.
     EventId: string option
 }
 
@@ -109,9 +135,19 @@ type IInboundWebhookHandler =
     abstract Handle: VerifiedWebhook -> Async<WebhookAck>
 
 /// Idempotent dedup seam. `TryClaim` returns `true` the first time a
-/// `(kind, eventId)` pair is seen and `false` on a redelivery, so the
-/// route acks duplicates without re-invoking the handler. Stateless
-/// between calls (GP 12 rule 4) — a distributed impl may serve
-/// successive calls from different nodes.
+/// `(kind, key)` pair is seen and `false` while it is claimed, so the
+/// route acks a redelivery without re-invoking the handler. A claim is
+/// kept only once the delivery is handled: when the handler throws, the
+/// route calls `Release`, so the provider's retry is processed rather
+/// than answered as a replay. A process that dies while the handler runs
+/// never releases. An in-process store forgets the claim with the process,
+/// so the retry is processed; a durable store keeps it, so it should
+/// expire a claim whose handler never finished, or the delivery is
+/// answered as a replay on every retry. Stateless between calls (GP 12
+/// rule 4) — a distributed impl may serve successive calls from
+/// different nodes.
 type IWebhookDedupStore =
     abstract TryClaim: kind: string * eventId: string -> Async<bool>
+    /// Drop a claim this caller won, so the pair can be claimed again.
+    /// Releasing a pair that is not claimed is a no-op.
+    abstract Release: kind: string * eventId: string -> Async<unit>

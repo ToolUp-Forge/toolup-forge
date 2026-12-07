@@ -146,6 +146,16 @@ module WebhookVerifier =
                             EventId = scheme.EventIdHeader |> Option.bind header
                         }
 
+    /// The redelivery-dedup key for a verified delivery: `sha256:` and the
+    /// lower-case hex digest of its body. The body is the content every
+    /// scheme signs, so a captured delivery re-sent under a fresh delivery
+    /// id or timestamp keeps its key, while a provider's genuine retry of
+    /// one event (same body) dedups against the first delivery. Two
+    /// distinct events with byte-identical bodies share a key.
+    let dedupKey (verified: VerifiedWebhook) : string =
+        "sha256:"
+        + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes verified.Body)).ToLowerInvariant()
+
     /// Verify using `DateTimeOffset.UtcNow` as the freshness reference.
     let verify
         (scheme: WebhookScheme)
