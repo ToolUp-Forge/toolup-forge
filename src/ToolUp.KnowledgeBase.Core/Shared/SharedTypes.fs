@@ -470,6 +470,107 @@ type OriginalDocument = {
     Content: byte[]
 }
 
+/// The content types a knowledge-base original is stored under. The
+/// server's extension map (`OriginalSourceResolver.contentTypeFor`)
+/// returns these, and `OriginalDisposition` reads its passive set from
+/// them, so the two cannot drift apart.
+[<RequireQualifiedAccess>]
+module OriginalContentType =
+    /// PDF.
+    [<Literal>]
+    let Pdf = "application/pdf"
+
+    /// PowerPoint (OpenXml).
+    [<Literal>]
+    let Pptx =
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+
+    /// Word (OpenXml).
+    [<Literal>]
+    let Docx = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+
+    /// Excel (OpenXml).
+    [<Literal>]
+    let Xlsx = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+    /// Comma-separated values.
+    [<Literal>]
+    let Csv = "text/csv"
+
+    /// Plain text.
+    [<Literal>]
+    let PlainText = "text/plain"
+
+    /// Markdown (notes and `.md` uploads).
+    [<Literal>]
+    let Markdown = "text/markdown"
+
+    /// PNG image.
+    [<Literal>]
+    let Png = "image/png"
+
+    /// JPEG image.
+    [<Literal>]
+    let Jpeg = "image/jpeg"
+
+    /// GIF image.
+    [<Literal>]
+    let Gif = "image/gif"
+
+    /// WebP image.
+    [<Literal>]
+    let Webp = "image/webp"
+
+    /// The safe download disposition: a browser never renders it.
+    [<Literal>]
+    let OctetStream = "application/octet-stream"
+
+/// How a client hands an original's bytes to the browser. A `blob:` URL
+/// is same-origin with the app, so opening stored bytes under an active
+/// type (`text/html`, `image/svg+xml`, `application/xhtml+xml`, ...)
+/// would run their script in the app's origin. Only a passive type is
+/// opened; everything else is downloaded as `application/octet-stream`.
+[<RequireQualifiedAccess>]
+type OriginalDisposition =
+    /// Open the bytes under their own (passive) content type.
+    | Open
+    /// Deliver the bytes as an `application/octet-stream` download.
+    | Download
+
+[<RequireQualifiedAccess>]
+module OriginalDisposition =
+    /// The content types a browser renders without running script. An
+    /// allow-list: a type absent from it is downloaded, never opened.
+    let passiveContentTypes: Set<string> =
+        set [
+            OriginalContentType.Pdf
+            OriginalContentType.Pptx
+            OriginalContentType.Docx
+            OriginalContentType.Xlsx
+            OriginalContentType.Csv
+            OriginalContentType.PlainText
+            OriginalContentType.Markdown
+            OriginalContentType.Png
+            OriginalContentType.Jpeg
+            OriginalContentType.Gif
+            OriginalContentType.Webp
+        ]
+
+    /// `Open` for a passive content type (parameters such as `charset`
+    /// and letter case ignored), `Download` for an active, unknown,
+    /// empty or null one.
+    let forContentType (contentType: string) : OriginalDisposition =
+        let essence =
+            if isNull contentType then
+                ""
+            else
+                contentType.Split(';').[0].Trim().ToLowerInvariant()
+
+        if passiveContentTypes.Contains essence then
+            OriginalDisposition.Open
+        else
+            OriginalDisposition.Download
+
 /// Typed refusals for `KnowledgeApi.GetOriginalDocument`. Absence and
 /// denial are results, never exceptions (GP 9).
 type KnowledgeBaseError =

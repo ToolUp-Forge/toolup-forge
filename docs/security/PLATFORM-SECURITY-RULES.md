@@ -755,6 +755,28 @@ carelessly.
 > `docs/migrations/1316-a-rendered-link-carries-only-a-safe-scheme.md`
 > (Phase 1316)
 
+> **AN-18 — A client never opens stored bytes under an active content type in
+> the app origin.**
+> *Enablement:* Always on.
+> A `blob:` URL is same-origin with the application, so bytes a user uploaded
+> and opened through one run with the application's authority if their content
+> type is active (`text/html`, `image/svg+xml`, `application/xhtml+xml`, ...).
+> The knowledge-base client opens an inline original in a tab only when its
+> content type is on a passive allow-list (PDF, the Office OpenXml types,
+> plain text, CSV, Markdown and the raster image types), the same constants the
+> server's extension map emits; any other type is re-typed
+> `application/octet-stream` and delivered as a download, never a navigation.
+> A server-minted signed URL is opened as it is: it is not in the app origin.
+> **Evidence:**
+> `src/ToolUp.KnowledgeBase.Core/Shared/SharedTypes.fs`
+> (`OriginalContentType`, `OriginalDisposition.forContentType`) ·
+> `src/ToolUp.KnowledgeBase.Client/Client/ClientModel.fs` (`openOriginal`) ·
+> `src/ToolUp.KnowledgeBase.Server/Server/OriginalSourceResolver.fs`
+> (`contentTypeFor`) ·
+> `src/ToolUp.Platform.Tests/InProcess/KnowledgeOriginalRetrievalTests.fs`
+> (`dispositionTests`: passive opens, active, unknown, empty and null
+> download) (follow-up of Phase 1316)
+
 ---
 
 ## 3. Authorisation
