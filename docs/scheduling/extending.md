@@ -90,12 +90,14 @@ let assignNextAvailable (candidates: ResourceId list) (window: DateRange) = asyn
     let! perCandidate =
         candidates
         |> List.map (fun rid -> async {
-            let! slots =
+            let! search =
                 schedulingApi.FindAvailableSlots {
                     ResourceId = rid
                     Window = window
                     SlotDurationMinutes = 60
                 }
+            // A window past the search's bounds is refused, not walked.
+            let slots = search |> Result.defaultValue []
             return rid, List.tryHead slots
         })
         |> Async.Parallel

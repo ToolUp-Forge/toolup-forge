@@ -1,21 +1,23 @@
 module ToolUp.Scheduling.BookingScheduler
 
 open System
+open System.Collections.Concurrent
 open System.Text.Json
+open System.Threading
 open ToolUp.Platform
 open ToolUp.Platform.EntityTypes
 open ToolUp.Platform.Infra.IEntityStore
 open ToolUp.Scheduling.SchedulingTypes
 open ToolUp.Scheduling.SchedulingEvents
 open ToolUp.Scheduling.IBookingScheduler
+open ToolUp.Scheduling.SchedulingApi
 open ToolUp.Platform.Infra
 open ToolUp.Platform.Jobs
 open ToolUp.Platform.Compose
 
-// ─── Phase 20 — Default IBookingScheduler implementation ─────────
+// ─── Default IBookingScheduler implementation ─────────────────────
 //
-// Wraps Phase 19's `IEntityStore` for persistence + Phase 6's
-// `IEventStore` for audit. Three entity types are registered:
+// Wraps `IEntityStore` for persistence + `IEventStore` for audit. Three entity types are registered:
 //   * `BookableResource` — index on `ResourceType`.
 //   * `Booking` — indexes on `ResourceId`, `Status`, and a compound
 //     `(ResourceId, StartUtc-ticks-as-string)` for date-range
@@ -23,7 +25,21 @@ open ToolUp.Platform.Compose
 //   * `AvailabilityException` — index on `ResourceId`.
 //
 // Caller wires the registrations into `ServerApp.withEntity` at
-// compose time (handled by `SchedulingCompose.fs` in commit 10).
+// compose time (handled by `SchedulingCompose.fs`).
+//
+// Booking writes (`Book`, `Reschedule`, `Cancel`, `MarkNoShow`) run under
+// a per-resource lock, so conflict detection and the save it admits are
+// one step: two concurrent bookings for one slot produce one booking and
+// one conflict. The lock is in-process (one `SemaphoreSlim` per scope and
+// resource, kept for the process lifetime); a deployment that runs more
+// than one instance against one store serialises per resource across
+// instances with an `IBookingScheduler` of its own (a single grain per
+// resource, or a distributed lock around the same step).
+//
+// `FindAvailableSlots` refuses a search outside `SlotSearchLimits.defaults`
+// by raising `ArgumentOutOfRangeException` naming the refusal: the
+// scheduling API checks the same limits first and answers a typed
+// `SlotSearchRefusal`, so only a direct caller of the seam meets the raise.
 //
 // Audit emission: every state-changing call writes one
 // `ModuleEvent` to `IEventStore` under
@@ -84,9 +100,47 @@ let private writeEvent (eventStore: IEventStore) (scopeId: string) (eventType: s
 
 let private mapEntityError (err: EntityError) : BookingError = StorageFailure(EntityError.message err)
 
+/// The detector's verdict on `booking`, shown only the state near it: the
+/// bookings within a day either side and the exceptions on its day.
+let private detectAround
+    (resource: BookableResource)
+    (bookings: Booking list)
+    (exceptions: AvailabilityException list)
+    (booking: Booking)
+    : BookingConflict list =
+    let bookingDay = DateOnly.FromDateTime booking.StartUtc.UtcDateTime
+
+    let inputs: BookingConflictDetector.DetectorInputs = {
+        Resource = resource
+        Bookings =
+            bookings
+            |> List.filter (fun b ->
+                b.StartUtc < booking.EndUtc.AddDays(1.0)
+                && b.EndUtc > booking.StartUtc.AddDays(-1.0))
+        Exceptions = exceptions |> List.filter (fun e -> e.Date = bookingDay)
+    }
+
+    BookingConflictDetector.detect inputs booking
+
 // ─── Default impl ─────────────────────────────────────────────────
 
 type BookingScheduler(entityStore: IEntityStore, eventStore: IEventStore) =
+
+    let resourceLocks =
+        ConcurrentDictionary<struct (string * ResourceId), SemaphoreSlim>()
+
+    /// Run `work` holding the lock of `resourceId` in `scopeId`.
+    let underResourceLock scopeId (resourceId: ResourceId) (work: Async<'T>) : Async<'T> = async {
+        let gate =
+            resourceLocks.GetOrAdd(struct (scopeId, resourceId), fun _ -> new SemaphoreSlim(1, 1))
+
+        do! gate.WaitAsync() |> Async.AwaitTask
+
+        try
+            return! work
+        finally
+            gate.Release() |> ignore
+    }
 
     let getResourceInternal scopeId (id: ResourceId) : Async<BookableResource option> = async {
         let! r = entityStore.Get<BookableResource>(scopeId, ResourceTypeName, id)
@@ -149,27 +203,29 @@ type BookingScheduler(entityStore: IEntityStore, eventStore: IEventStore) =
         | Some resource ->
             let! existing = listBookingsForResource scopeId booking.ResourceId
             let! exceptions = listExceptionsForResource scopeId booking.ResourceId
-
-            // Filter to relevant intersect window for performance — pass
-            // a small surround so the detector sees only nearby state.
-            let bookingDay = DateOnly.FromDateTime booking.StartUtc.UtcDateTime
-
-            let filteredBookings =
-                existing
-                |> List.filter (fun b ->
-                    b.StartUtc < booking.EndUtc.AddDays(1.0)
-                    && b.EndUtc > booking.StartUtc.AddDays(-1.0))
-
-            let filteredExceptions = exceptions |> List.filter (fun e -> e.Date = bookingDay)
-
-            let inputs: BookingConflictDetector.DetectorInputs = {
-                Resource = resource
-                Bookings = filteredBookings
-                Exceptions = filteredExceptions
-            }
-
-            return BookingConflictDetector.detect inputs booking
+            return detectAround resource existing exceptions booking
     }
+
+    /// Read booking `id`, then run `change` on the copy read again under
+    /// its resource's lock, so a change never acts on a booking another
+    /// write moved in the meantime.
+    let changeBooking
+        scopeId
+        (id: BookingId)
+        (change: Booking -> Async<Result<'T, BookingError>>)
+        : Async<Result<'T, BookingError>> =
+        async {
+            match! getBookingInternal scopeId id with
+            | None -> return Error(UnknownBooking id)
+            | Some found ->
+                return!
+                    underResourceLock scopeId found.ResourceId
+                    <| async {
+                        match! getBookingInternal scopeId id with
+                        | None -> return Error(UnknownBooking id)
+                        | Some current -> return! change current
+                    }
+        }
 
     interface IBookingScheduler with
 
@@ -200,65 +256,65 @@ type BookingScheduler(entityStore: IEntityStore, eventStore: IEventStore) =
             return acc |> List.ofSeq |> List.sortBy _.Id
         }
 
-        member this.Book(scopeId, booking, actorUserId) = async {
-            match! getResourceInternal scopeId booking.ResourceId with
-            | None -> return Error(UnknownResource booking.ResourceId)
-            | Some _ ->
-                let! conflicts = detectInternal scopeId booking
+        member _.Book(scopeId, booking, actorUserId) =
+            underResourceLock scopeId booking.ResourceId
+            <| async {
+                match! getResourceInternal scopeId booking.ResourceId with
+                | None -> return Error(UnknownResource booking.ResourceId)
+                | Some _ ->
+                    let! conflicts = detectInternal scopeId booking
 
-                if not (List.isEmpty conflicts) then
-                    return Error(Conflicts conflicts)
-                else
-                    let! r = entityStore.Save<Booking>(scopeId, EntityPrincipal.ofPrincipal actorUserId, booking)
+                    if not (List.isEmpty conflicts) then
+                        return Error(Conflicts conflicts)
+                    else
+                        let! r = entityStore.Save<Booking>(scopeId, EntityPrincipal.ofPrincipal actorUserId, booking)
 
-                    match r with
-                    | Error err -> return Error(mapEntityError err)
-                    | Ok ref ->
-                        let payload: BookingCreatedPayload = {
-                            UserId = UserId actorUserId
-                            BookingId = booking.Id
-                            ResourceId = booking.ResourceId
-                            StartUtc = booking.StartUtc
-                            EndUtc = booking.EndUtc
-                        }
+                        match r with
+                        | Error err -> return Error(mapEntityError err)
+                        | Ok ref ->
+                            let payload: BookingCreatedPayload = {
+                                UserId = UserId actorUserId
+                                BookingId = booking.Id
+                                ResourceId = booking.ResourceId
+                                StartUtc = booking.StartUtc
+                                EndUtc = booking.EndUtc
+                            }
 
-                        do! writeEvent eventStore scopeId BookingCreated payload
+                            do! writeEvent eventStore scopeId BookingCreated payload
 
-                        match! getBookingInternal scopeId booking.Id with
-                        | Some saved -> return Ok saved
-                        | None -> return Ok { booking with Version = ref.Version }
-        }
+                            match! getBookingInternal scopeId booking.Id with
+                            | Some saved -> return Ok saved
+                            | None -> return Ok { booking with Version = ref.Version }
+            }
 
         member _.GetBooking(scopeId, id) = getBookingInternal scopeId id
 
-        member _.Cancel(scopeId, id, reason, actorUserId) = async {
-            match! getBookingInternal scopeId id with
-            | None -> return Error(UnknownBooking id)
-            | Some b when b.Status = Cancelled -> return Ok() // idempotent
-            | Some b ->
-                let updated = { b with Status = Cancelled }
-                let! r = entityStore.Save<Booking>(scopeId, EntityPrincipal.ofPrincipal actorUserId, updated)
+        member _.Cancel(scopeId, id, reason, actorUserId) =
+            changeBooking scopeId id (fun b -> async {
+                if b.Status = Cancelled then
+                    return Ok() // idempotent
+                else
+                    let updated = { b with Status = Cancelled }
+                    let! r = entityStore.Save<Booking>(scopeId, EntityPrincipal.ofPrincipal actorUserId, updated)
 
-                match r with
-                | Error err -> return Error(mapEntityError err)
-                | Ok _ ->
-                    let payload: BookingCancelledPayload = {
-                        UserId = UserId actorUserId
-                        BookingId = id
-                        Reason = reason
-                    }
+                    match r with
+                    | Error err -> return Error(mapEntityError err)
+                    | Ok _ ->
+                        let payload: BookingCancelledPayload = {
+                            UserId = UserId actorUserId
+                            BookingId = id
+                            Reason = reason
+                        }
 
-                    do! writeEvent eventStore scopeId BookingCancelled payload
-                    return Ok()
-        }
+                        do! writeEvent eventStore scopeId BookingCancelled payload
+                        return Ok()
+            })
 
-        member this.Reschedule(scopeId, id, newStart, newEnd, actorUserId) = async {
+        member _.Reschedule(scopeId, id, newStart, newEnd, actorUserId) =
             if newEnd <= newStart then
-                return Error(InvalidWindow "Reschedule end must be strictly after start")
+                async { return Error(InvalidWindow "Reschedule end must be strictly after start") }
             else
-                match! getBookingInternal scopeId id with
-                | None -> return Error(UnknownBooking id)
-                | Some b ->
+                changeBooking scopeId id (fun b -> async {
                     let updated = {
                         b with
                             StartUtc = newStart
@@ -289,29 +345,29 @@ type BookingScheduler(entityStore: IEntityStore, eventStore: IEventStore) =
                             match! getBookingInternal scopeId id with
                             | Some saved -> return Ok saved
                             | None -> return Ok updated
-        }
+                })
 
-        member _.MarkNoShow(scopeId, id, actorUserId) = async {
-            match! getBookingInternal scopeId id with
-            | None -> return Error(UnknownBooking id)
-            | Some b when b.Status = NoShow -> return Ok() // idempotent
-            | Some b when b.Status <> Confirmed ->
-                return Error(StorageFailure "Only Confirmed bookings can be marked NoShow")
-            | Some b ->
-                let updated = { b with Status = NoShow }
-                let! r = entityStore.Save<Booking>(scopeId, EntityPrincipal.ofPrincipal actorUserId, updated)
+        member _.MarkNoShow(scopeId, id, actorUserId) =
+            changeBooking scopeId id (fun b -> async {
+                match b.Status with
+                | NoShow -> return Ok() // idempotent
+                | status when status <> Confirmed ->
+                    return Error(StorageFailure "Only Confirmed bookings can be marked NoShow")
+                | _ ->
+                    let updated = { b with Status = NoShow }
+                    let! r = entityStore.Save<Booking>(scopeId, EntityPrincipal.ofPrincipal actorUserId, updated)
 
-                match r with
-                | Error err -> return Error(mapEntityError err)
-                | Ok _ ->
-                    let payload: BookingNoShowPayload = {
-                        UserId = UserId actorUserId
-                        BookingId = id
-                    }
+                    match r with
+                    | Error err -> return Error(mapEntityError err)
+                    | Ok _ ->
+                        let payload: BookingNoShowPayload = {
+                            UserId = UserId actorUserId
+                            BookingId = id
+                        }
 
-                    do! writeEvent eventStore scopeId BookingNoShow payload
-                    return Ok()
-        }
+                        do! writeEvent eventStore scopeId BookingNoShow payload
+                        return Ok()
+            })
 
         member _.ListBookings(scopeId, resourceId, window) = async {
             let! all = listBookingsForResource scopeId resourceId
@@ -364,66 +420,52 @@ type BookingScheduler(entityStore: IEntityStore, eventStore: IEventStore) =
         }
 
         member _.FindAvailableSlots(scopeId, resourceId, window, slotDurationMinutes) = async {
-            // v1 implementation: walk minute-grain candidates inside the
-            // window, ask the detector for each, emit slots that survive.
-            // Minute-grain is acceptable for the typical booking-window
-            // sizes (minutes to days). For very wide windows callers
-            // narrow the window first.
-            match! getResourceInternal scopeId resourceId with
-            | None -> return []
-            | Some resource ->
-                let! existingBookings = listBookingsForResource scopeId resourceId
-                let! exceptions = listExceptionsForResource scopeId resourceId
-                let stepMinutes = max 1 slotDurationMinutes
-                let stride = TimeSpan.FromMinutes(float stepMinutes)
-                let duration = TimeSpan.FromMinutes(float slotDurationMinutes)
+            // Walk candidates of the requested length, one slot-length
+            // apart, ask the detector for each, emit the slots that
+            // survive. The walk is bounded before it starts.
+            match SlotSearchLimits.check SlotSearchLimits.defaults window slotDurationMinutes with
+            | Error refusal ->
+                return raise (ArgumentOutOfRangeException(nameof window, $"Slot search refused: %A{refusal}"))
+            | Ok() ->
+                match! getResourceInternal scopeId resourceId with
+                | None -> return []
+                | Some resource ->
+                    let! existingBookings = listBookingsForResource scopeId resourceId
+                    let! exceptions = listExceptionsForResource scopeId resourceId
+                    let stepMinutes = max 1 slotDurationMinutes
+                    let stride = TimeSpan.FromMinutes(float stepMinutes)
+                    let duration = TimeSpan.FromMinutes(float slotDurationMinutes)
 
-                let slots = ResizeArray<TimeSlot>()
-                let mutable cursor = window.Start
+                    let slots = ResizeArray<TimeSlot>()
+                    let mutable cursor = window.Start
 
-                while cursor.Add(duration) <= window.End do
-                    let candidate: Booking = {
-                        Id = "_probe"
-                        Type = BookingTypeName
-                        Version = 0
-                        ResourceId = resourceId
-                        Title = ""
-                        StartUtc = cursor
-                        EndUtc = cursor.Add(duration)
-                        Status = Tentative
-                        BookedBy = ""
-                        BookedFor = None
-                        Recurrence = None
-                        ParentBookingId = None
-                        Metadata = Map.empty
-                    }
-
-                    let bookingDay = DateOnly.FromDateTime candidate.StartUtc.UtcDateTime
-
-                    let filteredBookings =
-                        existingBookings
-                        |> List.filter (fun b ->
-                            b.StartUtc < candidate.EndUtc.AddDays(1.0)
-                            && b.EndUtc > candidate.StartUtc.AddDays(-1.0))
-
-                    let filteredExceptions = exceptions |> List.filter (fun e -> e.Date = bookingDay)
-
-                    let inputs: BookingConflictDetector.DetectorInputs = {
-                        Resource = resource
-                        Bookings = filteredBookings
-                        Exceptions = filteredExceptions
-                    }
-
-                    if List.isEmpty (BookingConflictDetector.detect inputs candidate) then
-                        slots.Add {
-                            Start = cursor
-                            End = cursor.Add(duration)
+                    while cursor.Add(duration) <= window.End do
+                        let candidate: Booking = {
+                            Id = "_probe"
+                            Type = BookingTypeName
+                            Version = 0
                             ResourceId = resourceId
+                            Title = ""
+                            StartUtc = cursor
+                            EndUtc = cursor.Add(duration)
+                            Status = Tentative
+                            BookedBy = ""
+                            BookedFor = None
+                            Recurrence = None
+                            ParentBookingId = None
+                            Metadata = Map.empty
                         }
 
-                    cursor <- cursor.Add(stride)
+                        if List.isEmpty (detectAround resource existingBookings exceptions candidate) then
+                            slots.Add {
+                                Start = cursor
+                                End = cursor.Add(duration)
+                                ResourceId = resourceId
+                            }
 
-                return List.ofSeq slots
+                        cursor <- cursor.Add(stride)
+
+                    return List.ofSeq slots
         }
 
         member _.DetectConflicts(scopeId, booking) = detectInternal scopeId booking

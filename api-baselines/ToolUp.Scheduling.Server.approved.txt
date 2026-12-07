@@ -122,6 +122,7 @@ ToolUp.Scheduling.IBookingScheduler+IBookingScheduler.RegisterResource(System.St
 ToolUp.Scheduling.IBookingScheduler+IBookingScheduler.RemoveAvailabilityException(System.String, ToolUp.Platform.EntityTypes+EntityPrincipal, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.Unit, ToolUp.Scheduling.SchedulingTypes+BookingError]]
 ToolUp.Scheduling.IBookingScheduler+IBookingScheduler.Reschedule(System.String, System.String, System.DateTimeOffset, System.DateTimeOffset, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Scheduling.SchedulingTypes+Booking, ToolUp.Scheduling.SchedulingTypes+BookingError]]
 ToolUp.Scheduling.SchedulingApiHandler (class)
+ToolUp.Scheduling.SchedulingApiHandler.WriteSurface : System.String (literal)
 ToolUp.Scheduling.SchedulingApiHandler.schedulingApi(ToolUp.Scheduling.IBookingScheduler+IBookingScheduler, Microsoft.AspNetCore.Http.HttpContext) : ToolUp.Scheduling.SchedulingApi+ISchedulingApi
 ToolUp.Scheduling.SchedulingCompose (class)
 ToolUp.Scheduling.SchedulingCompose.DefaultCalendarPollCron : System.String (literal)

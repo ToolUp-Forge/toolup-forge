@@ -83,15 +83,24 @@ let weekOfSlots = async {
         End = DateTimeOffset(2026, 5, 19, 0, 0, 0, TimeSpan.Zero)
     }
 
-    let! slots =
+    let! search =
         schedulingApi.FindAvailableSlots {
             ResourceId = "stylist-1"
             Window = oneWeek
             SlotDurationMinutes = 60
         }
 
+    match search with
     // slots : TimeSlot list — only FREE windows are emitted
-    return slots
+    | Ok slots -> return slots
+    // The search is bounded: at most 92 days, at most 20 000 candidate
+    // slots (`SlotSearchLimits.defaults`). Narrow the window to fit.
+    | Error(WindowTooWide(requestedDays, maxDays)) ->
+        printfn $"A {requestedDays:F0}-day window is wider than the {maxDays} days a search covers"
+        return []
+    | Error(TooManySlots(requested, maxSlots)) ->
+        printfn $"{requested} candidate slots is more than the {maxSlots} a search examines"
+        return []
 }
 ```
 
@@ -113,7 +122,9 @@ The server derives slots from the resource's `DefaultAvailability` windows, subt
 let bookColourAndCut = async {
     let! result =
         schedulingApi.Book {
-            Id = Guid.NewGuid().ToString()
+            // The server sets `Id`, `BookedBy` and `Version` on a new
+            // booking; these values are placeholders it discards.
+            Id = ""
             // The entity-store discriminator — the constant the three
             // scheduling registrations use, never a domain label.
             Type = "Booking"
@@ -152,21 +163,25 @@ let bookColourAndCut = async {
 }
 ```
 
-`BookingError` has no `SlotOccupied`, `ResourceNotFound` or `Forbidden` case — the first is a `BookingConflict` (`OverlappingBooking`) delivered inside `Conflicts`, the second is `UnknownResource`, and authorisation is not a `BookingError` at all: the handler classifies the whole `ISchedulingApi` surface `AllowAnonymous` and relies on `StorageScope` isolation, so a caller never sees a per-method refusal here.
+`BookingError` has no `SlotOccupied` or `ResourceNotFound` case — the first is a `BookingConflict` (`OverlappingBooking`) delivered inside `Conflicts`, the second is `UnknownResource`. `Book` only ever creates: the server sets the new booking's `Id`, `BookedBy` (the caller) and `Version`, so a booking cannot be overwritten or attributed to someone else through it. Changing a booking is `Reschedule`, `Cancel` or `MarkNoShow`.
 
-**The shipped `BookingScheduler` does not serialise concurrent bookings.** `Book` runs conflict detection and then saves, with no per-resource lock, so two genuinely concurrent callers can both pass detection and both persist. Deployments that need strict no-double-booking replace `IBookingScheduler` with an implementation that takes a distributed lock around detect-then-save — see [extending.md](extending.md).
+**Two concurrent bookings for one slot produce one booking and one conflict.** The shipped `BookingScheduler` runs conflict detection and the save under a lock per resource. The lock is in-process; a deployment running several instances against one store replaces `IBookingScheduler` with one that serialises per resource across them — see [concepts.md](concepts.md#concurrency-model).
 
 ## 6. Cancel a booking
 
 ```fsharp
 let cancel = async {
     let! result = schedulingApi.Cancel(bookingId, "Customer rang to cancel")
-    // result : Result<unit, BookingError>
-    return result
+
+    match result with
+    | Ok() -> printfn "Cancelled"
+    // Only the user who booked it, or a team Owner/Admin, changes a booking.
+    | Error(NotPermitted reason) -> printfn $"Not yours to cancel: {reason}"
+    | Error(BookingFailed error) -> printfn $"Cancel failed: %A{error}"
 }
 ```
 
-`Cancel` takes the reason alongside the id, and is idempotent — cancelling twice succeeds and emits `BookingCancelled` only on the first transition. A cancelled booking is ignored by conflict detection, so its window frees up for re-booking.
+`Cancel` takes the reason alongside the id, and is idempotent — cancelling twice succeeds and emits `BookingCancelled` only on the first transition. A cancelled booking is ignored by conflict detection, so its window frees up for re-booking. `Cancel`, `Reschedule` and `MarkNoShow` are open to the user who booked it and to an Owner/Admin of the team; anyone else gets `Error (NotPermitted reason)`. Defining resources and their availability exceptions is for an Owner/Admin — see [concepts.md](concepts.md#who-may-change-what).
 
 ## 7. Render a calendar grid (UI)
 
@@ -223,11 +238,11 @@ let searchWindow: DateRange = {
 
 let occurrences = RecurrenceExpander.expand seed weeklyRule searchWindow
 
-// Book each occurrence. Each needs its own id — `expand` clones the
-// seed, so every occurrence arrives carrying the seed's.
+// Book each occurrence. `expand` clones the seed, so every occurrence
+// carries the seed's id; the server gives each booking its own.
 let bookEach = async {
     for occurrence in occurrences do
-        let! _ = schedulingApi.Book { occurrence with Id = Guid.NewGuid().ToString() }
+        let! _ = schedulingApi.Book occurrence
         ()
 }
 ```
@@ -267,7 +282,7 @@ let bookSeries (occurrences: Booking list) = async {
 }
 ```
 
-This is check-then-act, not a transaction: `DetectConflicts` is a pure read, so a concurrent caller can claim a window between the probe and the booking. It gives the reader a clean refusal in the common case, not an atomicity guarantee — a deployment that needs one replaces `IBookingScheduler` with a locking implementation, as above.
+This is check-then-act across the series, not a transaction: `DetectConflicts` is a pure read, so a concurrent caller can claim a window between the probe and the booking. Each `Book` is still safe on its own — it re-runs detection under the resource's lock, so a lost race is a `Conflicts` refusal, never a double booking — but the series as a whole can end partly booked, and the caller decides what to do with the dates it lost.
 
 ## 9. Export to iCalendar
 
