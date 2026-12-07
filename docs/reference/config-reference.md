@@ -4,7 +4,7 @@
      (or `TOOLUP_REGEN_CONFIG_REFERENCE=1 dotnet run --project src/ToolUp.Platform.Tests`). The source
      of truth is `ConfigKeys.all` in src/ToolUp.Platform.Core/Shared/Types/ConfigKeyDescriptor.fs. -->
 
-Every `TOOLUP_*` environment variable the SDK reads, projected from the central config-key registry (228 keys). Most are read at startup by `ServerConfig.fromEnv` or a companion's `create`; the "Build & tooling" section covers the few read by the build and analyzer instead. Run `--print-config` to see the effective resolved value and source of each on a running deployment, `--print-config --diff` for the non-default values only, or `--validate-config` to run the startup preflight without booting.
+Every `TOOLUP_*` environment variable the SDK reads, projected from the central config-key registry (229 keys). Most are read at startup by `ServerConfig.fromEnv` or a companion's `create`; the "Build & tooling" section covers the few read by the build and analyzer instead. Run `--print-config` to see the effective resolved value and source of each on a running deployment, `--print-config --diff` for the non-default values only, or `--validate-config` to run the startup preflight without booting.
 
 The **Manifest** column says whether a deployment configuration manifest may supply the key: `yes` (its reader resolves through the config-resolution seam), `pending` (registered, but its reader has not migrated yet — the manifest would state it and nothing would read it, so the loader warns), `never` (a secret; the manifest is refused outright, set the environment variable instead), `n/a` (the key is outside the manifest's reach altogether — a build/test/analyzer variable no running server reads, or one of the two variables that name what to load, `TOOLUP_CONFIG_FILE` and `TOOLUP_PROFILE`). Precedence is consumer literal > environment variable > manifest > profile > override record > default.
 
@@ -106,6 +106,7 @@ A serverless host with no long-lived background services: nothing in-process sur
 | `TOOLUP_GITHUB_API_BASE_URL` | string | https://api.github.com | no | pending | GitHub API base URL. Override it for GitHub Enterprise. |
 | `TOOLUP_GITHUB_AUTH` | bool | false | no | pending | Enables the GitHub OAuth auth provider. |
 | `TOOLUP_GITHUB_CACHE_TTL_SECONDS` | int | — | no | pending | Seconds a resolved GitHub identity is cached. |
+| `TOOLUP_GITHUB_CLIENT_ID` | string | — | no | pending | Client id of the GitHub OAuth app this deployment signs users in through; required when TOOLUP_GITHUB_AUTH is enabled. The client secret is read from the secret store, never from the environment. |
 | `TOOLUP_GITHUB_FETCH_PRIMARY_EMAIL` | bool | false | no | pending | Additionally fetches the primary email address, which requires the user:email scope. |
 | `TOOLUP_GITHUB_USER_AGENT` | string | — | no | pending | User-Agent sent on GitHub API calls. |
 | `TOOLUP_INITIAL_PLATFORM_ADMIN` | string | — | no | yes | User id (OIDC sub/oid) granted Platform Admin on first boot when no admin exists yet. |

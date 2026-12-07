@@ -62,6 +62,7 @@ ToolUp.AuthProviders.GitHubAuthProvider.fromEnvMetered(Microsoft.FSharp.Core.FSh
 ToolUp.AuthProviders.GitHubAuthValidator (class)
 ToolUp.AuthProviders.GitHubAuthValidator.create(System.String) : ToolUp.Platform.ConfigValidation+IConfigValidator
 ToolUp.AuthProviders.GitHubAuthValidator.tryFromEnv() : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.ConfigValidation+IConfigValidator]
+ToolUp.AuthProviders.GitHubAuthValidator.tryFromEnvWithSecretStore(ToolUp.Platform.Secrets+ISecretStore) : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.ConfigValidation+IConfigValidator]
 ToolUp.AuthProviders.GitHubOAuth (class)
 ToolUp.AuthProviders.GitHubOAuth.buildAuthorizeUrl(ToolUp.AuthProviders.GitHubOAuth+GitHubOAuthAppConfig, System.String, System.String) : System.String
 ToolUp.AuthProviders.GitHubOAuth.exchangeCode(System.Net.Http.HttpClient, ToolUp.Platform.Secrets+ISecretStore, ToolUp.AuthProviders.GitHubOAuth+GitHubOAuthAppConfig, System.String, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.AuthProviders.GitHubOAuth+GitHubTokenResponse, System.String]]

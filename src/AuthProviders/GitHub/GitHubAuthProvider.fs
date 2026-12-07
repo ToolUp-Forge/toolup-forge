@@ -515,6 +515,17 @@ let private enabledFromEnv () : bool =
         | "enabled" -> true
         | _ -> false
 
+/// `GitHubAuthConfig.fromEnv` with an explicit client id layered over
+/// `TOOLUP_GITHUB_CLIENT_ID`: a non-blank `clientId` wins, a blank one
+/// leaves the environment's value in place.
+let private configFromEnv (clientId: string) : GitHubAuthConfig =
+    let fromEnv = GitHubAuthConfig.fromEnv ()
+
+    if String.IsNullOrWhiteSpace clientId then
+        fromEnv
+    else
+        { fromEnv with ClientId = clientId }
+
 /// Metrics-enabled variant of `fromEnv` — wires an optional
 /// `IMetricsSink` into the constructed provider when `TOOLUP_GITHUB_AUTH`
 /// is enabled.
@@ -525,12 +536,7 @@ let fromEnvMetered
     (clientId: string)
     : IAuthProvider option =
     if enabledFromEnv () then
-        Some(
-            fromConfigMetered logger metrics secretStore {
-                GitHubAuthConfig.fromEnv () with
-                    ClientId = clientId
-            }
-        )
+        Some(fromConfigMetered logger metrics secretStore (configFromEnv clientId))
     else
         None
 
@@ -539,8 +545,9 @@ let fromEnvMetered
 /// so a deployment that doesn't use GitHub — and hasn't set the flag —
 /// gets `None` and can fall back to another provider without a
 /// `try`/`with`. When enabled, config layers `GitHubAuthConfig.fromEnv`
-/// over the defaults (`TOOLUP_GITHUB_ALLOWED_ORGS`, `_API_BASE_URL`, …)
-/// and binds the provider to the OAuth app `clientId`.
+/// over the defaults (`TOOLUP_GITHUB_CLIENT_ID`, `_ALLOWED_ORGS`,
+/// `_API_BASE_URL`, …) and binds the provider to the OAuth app `clientId`,
+/// or to `TOOLUP_GITHUB_CLIENT_ID` when `clientId` is blank.
 let fromEnv (logger: ILogger option) (secretStore: ISecretStore) (clientId: string) : IAuthProvider option =
     fromEnvMetered logger None secretStore clientId
 

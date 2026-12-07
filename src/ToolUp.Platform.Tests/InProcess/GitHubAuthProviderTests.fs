@@ -530,3 +530,70 @@ let tests =
         refusalTests
         appBindingTests
     ]
+
+/// Set the named environment variables (None = unset) for the body, then
+/// restore what was there. Registered in the env-mutating sequenced group.
+let private withEnvVars (vars: (string * string option) list) (body: unit -> 'a) : 'a =
+    let prior =
+        vars
+        |> List.map (fun (name, _) -> name, Environment.GetEnvironmentVariable name)
+
+    try
+        for name, value in vars do
+            Environment.SetEnvironmentVariable(name, Option.toObj value)
+
+        body ()
+    finally
+        for name, value in prior do
+            Environment.SetEnvironmentVariable(name, value)
+
+/// The client id is a declared configuration key read from the environment;
+/// the client secret stays in the secret store and is never an env var.
+let envTests =
+    testList "GitHubAuthProvider environment configuration" [
+        test "TOOLUP_GITHUB_CLIENT_ID is a declared configuration key, not a secret" {
+            match ConfigKeys.all |> List.tryFind (fun d -> d.EnvVar = "TOOLUP_GITHUB_CLIENT_ID") with
+            | Some descriptor ->
+                Expect.isFalse descriptor.IsSecret "a client id is public; the secret is not an env var"
+            | None -> failtest "TOOLUP_GITHUB_CLIENT_ID has no ConfigKeyDescriptor"
+
+            Expect.isFalse
+                (ConfigKeys.all
+                 |> List.exists (fun d -> d.EnvVar = "TOOLUP_GITHUB_CLIENT_SECRET"))
+                "the client secret is read through the secret store, never declared as an env var"
+        }
+
+        test "GitHubAuthConfig.fromEnv reads the client id" {
+            let config =
+                withEnvVars [ "TOOLUP_GITHUB_CLIENT_ID", Some ClientId ] (fun () -> GitHubAuthConfig.fromEnv ())
+
+            Expect.equal config.ClientId ClientId "client id from TOOLUP_GITHUB_CLIENT_ID"
+        }
+
+        test "fromEnv with a blank client id binds to TOOLUP_GITHUB_CLIENT_ID" {
+            let provider =
+                withEnvVars [ "TOOLUP_GITHUB_AUTH", Some "1"; "TOOLUP_GITHUB_CLIENT_ID", Some ClientId ] (fun () ->
+                    GitHubAuthProvider.fromEnv None (FakeSecretStore(Some ClientSecret) :> ISecretStore) "")
+
+            Expect.isSome provider "enabled, with the client id supplied by the environment"
+        }
+
+        test "tryFromEnvWithSecretStore registers the client-secret preflight" {
+            let validators =
+                withEnvVars [ "TOOLUP_GITHUB_AUTH", Some "1"; "TOOLUP_GITHUB_CLIENT_ID", Some ClientId ] (fun () ->
+                    GitHubAuthValidator.tryFromEnvWithSecretStore (FakeSecretStore None :> ISecretStore))
+
+            Expect.equal validators.Length 2 "reachability probe plus the app-binding preflight"
+
+            match runPreflight validators[1] with
+            | ConfigValidation.ValidationResult.Error msg ->
+                Expect.stringContains msg "github-client-secret" "an absent secret names its secret-store key"
+            | other -> failtestf "expected a preflight error, got %A" other
+
+            let disabled =
+                withEnvVars [ "TOOLUP_GITHUB_AUTH", None ] (fun () ->
+                    GitHubAuthValidator.tryFromEnvWithSecretStore (FakeSecretStore None :> ISecretStore))
+
+            Expect.isEmpty disabled "no validators when GitHub auth is not enabled"
+        }
+    ]
