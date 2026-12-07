@@ -1,7 +1,11 @@
 module ToolUp.Stripe.Server.Tests.IdempotencyStoreContractTests
 
+open System
+open System.Net
+open System.Threading.Tasks
 open Expecto
 open ToolUp.Stripe.Server
+open ToolUp.Stripe.Server.Tests.WebhookTestHarness
 open ToolUp.Platform.Testing.Fakes
 
 /// The `IWebhookIdempotencyStore` conformance suite. Every
@@ -63,6 +67,55 @@ let tests =
                 let store2 = DurableIdempotencyStore(blob) :> IWebhookIdempotencyStore
                 let afterRestart = store2.TryClaim "evt_restart" |> Async.RunSynchronously
                 Expect.isFalse afterRestart "claim persists across the restart"
+            }
+            test "a released claim can be claimed again; releasing an unclaimed id is a no-op" {
+                let store = DurableIdempotencyStore(standardBlobStorage ())
+
+                let claim id =
+                    (store :> IWebhookIdempotencyStore).TryClaim id |> Async.RunSynchronously
+
+                // A cast, not an upcast, so a store without the release half
+                // fails this test at run time rather than the build.
+                let release id =
+                    (box store :?> IWebhookIdempotencyRelease).Release id |> Async.RunSynchronously
+
+                release "evt_unclaimed"
+                Expect.isTrue (claim "evt_unclaimed") "an unclaimed id is still claimable after a release"
+                Expect.isTrue (claim "evt_rel") "first claim"
+                Expect.isFalse (claim "evt_rel") "held"
+                release "evt_rel"
+                Expect.isTrue (claim "evt_rel") "claimable again once released"
+            }
+            test "the route releases the claim of a failed handler, so Stripe's retry is processed once" {
+                let store = DurableIdempotencyStore(standardBlobStorage ())
+                let calls = ref 0
+                let handled = ref 0
+
+                let handler _ _ : Task<Result<unit, string>> = task {
+                    if Threading.Interlocked.Increment calls = 1 then
+                        return Error "downstream unavailable"
+                    else
+                        Threading.Interlocked.Increment handled |> ignore
+                        return Ok()
+                }
+
+                let options =
+                    WebhookOptions.create ()
+                    |> WebhookOptions.withStore (store :> IWebhookIdempotencyStore)
+
+                use server = makeServer (Routes.stripeWebhookWith options config handler)
+
+                let body =
+                    """{"id":"evt_durable_retry","type":"customer.subscription.updated","data":{"object":{"id":"sub_1","customer":"cus_1","status":"active"}}}"""
+
+                let send () =
+                    (post server (signHeader DateTimeOffset.UtcNow body) body).Result.StatusCode
+
+                Expect.equal (send ()) HttpStatusCode.InternalServerError "the failed event is a 500"
+                Expect.equal (send ()) HttpStatusCode.OK "Stripe's retry is processed"
+                Expect.equal (send ()) HttpStatusCode.OK "a later redelivery is a replay"
+                Expect.equal calls.Value 2 "the handler ran for the failure and the retry"
+                Expect.equal handled.Value 1 "the event was handled exactly once"
             }
             test "in-memory store does NOT survive a restart (contrast)" {
                 // Documents the gap the durable store closes: a fresh

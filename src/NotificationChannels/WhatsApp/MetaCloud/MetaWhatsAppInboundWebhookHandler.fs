@@ -10,6 +10,7 @@ open System.Security.Cryptography
 open System.Text
 open System.Text.Json
 open System.Text.Json.Nodes
+open System.Runtime.ExceptionServices
 open Giraffe
 open Microsoft.AspNetCore.Http
 open ToolUp.Platform
@@ -55,7 +56,9 @@ open ToolUp.Platform.Compose
 // dedup never fires for this kind; the handler claims each message id
 // (`msg:{wamid}`) and each failed status (`status:{wamid}:failed`) in
 // the same `IWebhookDedupStore`, so a redelivered batch is a no-op item
-// by item — including a batch that mixes new and replayed entries.
+// by item — including a batch that mixes new and replayed entries. An
+// item whose write fails releases its claim and the delivery answers
+// 500, so Meta's redelivery processes it rather than reading a replay.
 //
 // **Which address books.** A business number is not scoped: the
 // handler asks `contactScopes ()` which scopes' external address books
@@ -263,74 +266,100 @@ type MetaWhatsAppInboundWebhookHandler
 
         payload.ToJsonString()
 
+    /// Run `work` for an item this delivery claimed under `key`. A failure
+    /// releases the claim and rethrows, so the route answers 500 and Meta's
+    /// redelivery processes the item instead of reading it as a replay.
+    let releasingOnFailure (key: string) (work: Async<unit>) : Async<unit> = async {
+        try
+            do! work
+        with ex ->
+            do! dedup.Release(Kind, key)
+            ExceptionDispatchInfo.Capture(ex).Throw()
+    }
+
     let handleMessage (message: InboundMessage) : Async<bool> = async {
-        let! claimed = dedup.TryClaim(Kind, "msg:" + message.Id)
+        let key = "msg:" + message.Id
+        let! claimed = dedup.TryClaim(Kind, key)
 
         if not claimed then
             return false
         else
-            let at = message.At |> Option.defaultValue DateTime.UtcNow
-            let! matches = contactsFor message.From
+            do!
+                releasingOnFailure key
+                <| async {
+                    let at = message.At |> Option.defaultValue DateTime.UtcNow
+                    let! matches = contactsFor message.From
 
-            for scopeId, contact in matches do
-                let newer =
-                    match contact.LastInboundUtc with
-                    | Some last -> at > last
-                    | None -> true
+                    for scopeId, contact in matches do
+                        let newer =
+                            match contact.LastInboundUtc with
+                            | Some last -> at > last
+                            | None -> true
 
-                if newer then
-                    let! recorded = contacts.RecordInbound(scopeId, contact.Id, at)
+                        if newer then
+                            let! recorded = contacts.RecordInbound(scopeId, contact.Id, at)
 
-                    match recorded with
-                    | Result.Ok _ -> ()
-                    | Result.Error e ->
-                        logWarn
-                            $"[MetaWhatsAppInbound] RecordInbound failed for contact {contact.Id}: {ExternalContactError.describe e}"
+                            match recorded with
+                            | Result.Ok _ -> ()
+                            | Result.Error e ->
+                                logWarn
+                                    $"[MetaWhatsAppInbound] RecordInbound failed for contact {contact.Id}: {ExternalContactError.describe e}"
 
-                do!
-                    EventStore.writeOrRaise
-                        eventStore
-                        (Events.create scopeId InboundEventSource InboundEventType (inboundEventPayload contact message))
+                        do!
+                            EventStore.writeOrRaise
+                                eventStore
+                                (Events.create
+                                    scopeId
+                                    InboundEventSource
+                                    InboundEventType
+                                    (inboundEventPayload contact message))
+                }
 
             return true
     }
 
     let handleFailedStatus (status: FailedStatus) : Async<bool> = async {
-        let! claimed = dedup.TryClaim(Kind, "status:" + status.Id + ":failed")
+        let key = "status:" + status.Id + ":failed"
+        let! claimed = dedup.TryClaim(Kind, key)
 
         if not claimed then
             return false
         else
-            let! matches = contactsFor status.Recipient
+            do!
+                releasingOnFailure key
+                <| async {
+                    let! matches = contactsFor status.Recipient
 
-            let targets =
-                match matches with
-                | [] -> [ ScopeKey.PlatformContainer, [] ]
-                | _ ->
-                    matches
-                    |> List.groupBy fst
-                    |> List.map (fun (scopeId, hits) ->
-                        scopeId,
-                        hits
-                        |> List.map (fun (_, c) -> RecipientId.toAuditString (RecipientId.External c.Id)))
+                    let targets =
+                        match matches with
+                        | [] -> [ ScopeKey.PlatformContainer, [] ]
+                        | _ ->
+                            matches
+                            |> List.groupBy fst
+                            |> List.map (fun (scopeId, hits) ->
+                                scopeId,
+                                hits
+                                |> List.map (fun (_, c) -> RecipientId.toAuditString (RecipientId.External c.Id)))
 
-            for scopeId, recipients in targets do
-                do!
-                    auditLog.Record(
-                        AuditScope.shard scopeId,
-                        AuditSubject.system "WhatsAppInboundWebhook",
-                        NotificationDeliveryFailed {
-                            UserId = UserId "system"
-                            ScopeId = scopeId
-                            NotificationKind = NotificationKind.SinkKind.toWireString NotificationKind.SinkKind.WhatsApp
-                            Provider = "meta-cloud"
-                            RecipientUserIds = recipients
-                            Error = status.Error
-                            Attempts = 1
-                            CorrelationId = status.CorrelationId
-                        }
-                    )
-                    |> AuditRow.orRefuse
+                    for scopeId, recipients in targets do
+                        do!
+                            auditLog.Record(
+                                AuditScope.shard scopeId,
+                                AuditSubject.system "WhatsAppInboundWebhook",
+                                NotificationDeliveryFailed {
+                                    UserId = UserId "system"
+                                    ScopeId = scopeId
+                                    NotificationKind =
+                                        NotificationKind.SinkKind.toWireString NotificationKind.SinkKind.WhatsApp
+                                    Provider = "meta-cloud"
+                                    RecipientUserIds = recipients
+                                    Error = status.Error
+                                    Attempts = 1
+                                    CorrelationId = status.CorrelationId
+                                }
+                            )
+                            |> AuditRow.orRefuse
+                }
 
             return true
     }

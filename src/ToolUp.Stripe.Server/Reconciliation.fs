@@ -4,6 +4,7 @@
 namespace ToolUp.Stripe.Server
 
 open System
+open System.Runtime.ExceptionServices
 open ToolUp.Platform
 open ToolUp.Platform.Payments
 
@@ -351,7 +352,16 @@ type BillingReconciler
                     // is still returned truthfully — the caller asked what
                     // the state is, not what was done about it.
                     if claimed then
-                        do! sink.OnDivergence outcome
+                        try
+                            do! sink.OnDivergence outcome
+                        with ex ->
+                            // A failed correction releases its claim, so a
+                            // rerun in the same bucket applies it.
+                            match box idempotency with
+                            | :? IWebhookIdempotencyRelease as release -> do! release.Release key
+                            | _ -> ()
+
+                            ExceptionDispatchInfo.Capture(ex).Throw()
 
                 return outcome
         with ex ->

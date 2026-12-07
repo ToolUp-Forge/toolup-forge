@@ -308,7 +308,31 @@ type private InboundFixture = {
     Contact: ExternalContact
 }
 
-let private inboundFixture () : InboundFixture =
+/// An event store whose first `failures` writes answer `Error`, then
+/// passes every write through to `inner`.
+type private FlakyEventStore(inner: IEventStore, failures: int) =
+    let mutable remaining = failures
+
+    interface IEventStore with
+        member _.Write evt = async {
+            if remaining > 0 then
+                remaining <- remaining - 1
+
+                return
+                    Error(EventStoreError.WriteFailed(evt.ScopeId, evt.Id, "flaky", "transient backing-store failure"))
+            else
+                return! inner.Write evt
+        }
+
+        member _.ReadAll scopeId = inner.ReadAll scopeId
+        member _.ReadByType(scopeId, eventType) = inner.ReadByType(scopeId, eventType)
+        member _.ReadBySource(scopeId, source) = inner.ReadBySource(scopeId, source)
+        member _.ListScopes() = inner.ListScopes()
+
+        member _.Erase(scopeId, subject, policy, dryRun) =
+            inner.Erase(scopeId, subject, policy, dryRun)
+
+let private inboundFixtureOver (wrapEvents: IEventStore -> IEventStore) : InboundFixture =
     let contacts = freshContacts ()
     let contact = seedContact contacts "Replier" "+447700900123" true
     let events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
@@ -322,7 +346,7 @@ let private inboundFixture () : InboundFixture =
         ]
 
     let handler =
-        MetaCloudInbound.create contacts dedup events audit (MetaCloudInbound.fixedScopes [ scope ]) None
+        MetaCloudInbound.create contacts dedup (wrapEvents events) audit (MetaCloudInbound.fixedScopes [ scope ]) None
 
     {
         Routes = MetaCloudInbound.routes secrets dedup (WebhookRegistry.ofList [ handler ])
@@ -331,6 +355,8 @@ let private inboundFixture () : InboundFixture =
         Audit = audit
         Contact = contact
     }
+
+let private inboundFixture () : InboundFixture = inboundFixtureOver id
 
 let private messagesPayload (messageId: string) (from: string) (unixSeconds: int64) =
     sprintf
@@ -569,6 +595,24 @@ let tests =
                 let replay = post f.Routes signature body
                 Expect.equal replay (Some(200, "ok (ignored)")) "the replay is acknowledged but not acted on"
                 Expect.equal (inboundEvents f.Events).Length 1 "the replay appended nothing"
+            }
+
+            test "a write that fails releases the message's claim, so the redelivery records it once" {
+                let f = inboundFixtureOver (fun inner -> FlakyEventStore(inner, 1) :> IEventStore)
+                let body = messagesPayload "wamid.FLAKY" "447700900123" 1_790_000_000L
+                let signature = "sha256=" + hexHmac appSecret body
+
+                let first = post f.Routes signature body
+                Expect.equal (first |> Option.map fst) (Some 500) "the failed write answers 500, so Meta redelivers"
+                Expect.isEmpty (inboundEvents f.Events) "nothing was recorded by the failed delivery"
+
+                let redelivery = post f.Routes signature body
+                Expect.equal redelivery (Some(200, "ok")) "the redelivery is processed, not read as a replay"
+                Expect.equal (inboundEvents f.Events).Length 1 "the message is recorded once"
+
+                let replay = post f.Routes signature body
+                Expect.equal replay (Some(200, "ok (ignored)")) "a later redelivery is a replay"
+                Expect.equal (inboundEvents f.Events).Length 1 "still recorded once"
             }
 
             test "an older message delivered late never moves the window backwards" {
