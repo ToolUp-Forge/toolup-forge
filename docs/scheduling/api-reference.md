@@ -144,29 +144,37 @@ and BookingConflict =
 
 ### `ISchedulingApi`
 
-The ToolUp.Remoting record-of-functions. Every method is `[<AllowAnonymous>]` — the handler applies no per-method role gate, because `StorageScope` isolation is the gating layer (an honest classification of today's behaviour, not a policy choice).
+The ToolUp.Remoting record-of-functions. Every method is `[<AllowAnonymous>]` at the dispatcher, and `StorageScope` isolation keeps a caller in its own scope. Inside the scope the handler gates the writes that change what someone else owns: `Cancel`, `Reschedule` and `MarkNoShow` are for the booking's owner or an Owner/Admin, the resource and availability writes for an Owner/Admin, and those six answer `SchedulingError` (`NotPermitted` / `BookingFailed`). `Book` only creates — the server sets `Id`, `BookedBy` and `Version`. `FindAvailableSlots` refuses a search outside `SlotSearchLimits.defaults` with a `SlotSearchRefusal`. See [concepts.md](concepts.md#who-may-change-what).
 
 ```fsharp
 type ISchedulingApi = {
-    RegisterResource: BookableResource -> Async<Result<unit, BookingError>>
+    RegisterResource: BookableResource -> Async<Result<unit, SchedulingError>>
     GetResource: ResourceId -> Async<BookableResource option>
     ListResources: unit -> Async<BookableResource list>
 
     Book: Booking -> Async<Result<Booking, BookingError>>
     GetBooking: BookingId -> Async<Booking option>
-    Cancel: BookingId * string -> Async<Result<unit, BookingError>>
-    Reschedule: RescheduleRequest -> Async<Result<Booking, BookingError>>
-    MarkNoShow: BookingId -> Async<Result<unit, BookingError>>
+    Cancel: BookingId * string -> Async<Result<unit, SchedulingError>>
+    Reschedule: RescheduleRequest -> Async<Result<Booking, SchedulingError>>
+    MarkNoShow: BookingId -> Async<Result<unit, SchedulingError>>
     ListBookings: ResourceId * DateRange -> Async<Booking list>
 
-    AddAvailabilityException: AvailabilityException -> Async<Result<unit, BookingError>>
-    RemoveAvailabilityException: string -> Async<Result<unit, BookingError>>
+    AddAvailabilityException: AvailabilityException -> Async<Result<unit, SchedulingError>>
+    RemoveAvailabilityException: string -> Async<Result<unit, SchedulingError>>
     ListAvailabilityExceptions: ResourceId * DateRange -> Async<AvailabilityException list>
 
-    FindAvailableSlots: SlotSearchRequest -> Async<TimeSlot list>
+    FindAvailableSlots: SlotSearchRequest -> Async<Result<TimeSlot list, SlotSearchRefusal>>
     DetectConflicts: Booking -> Async<BookingConflict list>
     ExpandRecurrence: Booking * DateRange -> Async<Booking list>
 }
+
+and SchedulingError =
+    | BookingFailed of BookingError
+    | NotPermitted of reason: string
+
+and SlotSearchRefusal =
+    | WindowTooWide of requestedDays: float * maxDays: int
+    | TooManySlots of requestedSlots: int64 * maxSlots: int
 
 and RescheduleRequest = {
     Id: BookingId
@@ -261,7 +269,7 @@ type IBookingScheduler =
     abstract ExpandRecurrence: scopeId: string * booking: Booking * within: DateRange -> Async<Booking list>
 ```
 
-Default impl: `BookingScheduler` over `IEntityStore`. Per-`ResourceId` `SemaphoreSlim` for concurrency. `Book` and `Reschedule` run `DetectConflicts` first and return `Error (Conflicts …)` without persisting; `Cancel` and `MarkNoShow` are idempotent and emit their event only on the first transition.
+Default impl: `BookingScheduler` over `IEntityStore`. Every booking write runs under a per-resource `SemaphoreSlim`, with conflict detection inside the lock; `FindAvailableSlots` raises `ArgumentOutOfRangeException` for a search outside `SlotSearchLimits.defaults`. `Book` and `Reschedule` run `DetectConflicts` first and return `Error (Conflicts …)` without persisting; `Cancel` and `MarkNoShow` are idempotent and emit their event only on the first transition.
 
 ### `BookingConflictDetector`
 
