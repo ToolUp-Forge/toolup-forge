@@ -24,8 +24,11 @@ open ToolUp.Platform
 // period-of-cycle indicator absorbs them and the years stay aligned.
 
 /// The calendar grain a forecast's series is read in. A point is a Fact
-/// whose period is exactly one period of the grain; a Fact of another
-/// extent is not a point of the series.
+/// whose period is exactly one period of the grain or, for an additive
+/// metric published only at a finer grain the declared one holds exactly,
+/// the sum of the Facts of every finer period it spans
+/// (`ForecastRollUp`). A Fact of any other extent is not a point of the
+/// series.
 [<RequireQualifiedAccess>]
 type ForecastPeriod =
     /// A UTC day, labelled `2026-08-03`.
@@ -142,6 +145,183 @@ module ForecastPeriodIndex =
     let ofExtent (grain: ForecastPeriod) (extent: TemporalExtent) : int64 option =
         ofStart grain (Instant.toDateTime extent.From)
         |> Option.filter (fun i -> Instant.toDateTime extent.To = start grain (i + 1L))
+
+/// A series published at a finer grain than a forecast reads it in: which
+/// grain its Facts are at, whether the declared grain holds a whole number of
+/// that grain's periods, and each declared period summed from them. A
+/// declared period is summed only when every finer period it spans is
+/// present once as a single number; anything less is a gap, never a partial
+/// sum. Whether the metric adds up is the caller's to check, against the
+/// metric's declared roll-up.
+[<RequireQualifiedAccess>]
+module internal ForecastRollUp =
+
+    let private grains = [
+        ForecastPeriod.Day
+        ForecastPeriod.IsoWeek
+        ForecastPeriod.Month
+        ForecastPeriod.Quarter
+        ForecastPeriod.Year
+    ]
+
+    let private rank (grain: ForecastPeriod) = List.findIndex ((=) grain) grains
+
+    /// The grain's name, as a reference and a kept forecast write it.
+    let name (grain: ForecastPeriod) : string =
+        match grain with
+        | ForecastPeriod.Day -> "day"
+        | ForecastPeriod.IsoWeek -> "isoWeek"
+        | ForecastPeriod.Month -> "month"
+        | ForecastPeriod.Quarter -> "quarter"
+        | ForecastPeriod.Year -> "year"
+
+    /// The grain `text` names, in `name`'s form only.
+    let tryParseName (text: string) : ForecastPeriod option =
+        grains |> List.tryFind (fun g -> name g = text)
+
+    /// The grain as a refusal says it (`ISO week`).
+    let prose (grain: ForecastPeriod) : string =
+        match grain with
+        | ForecastPeriod.IsoWeek -> "ISO week"
+        | other -> name other
+
+    /// The grain with its article (`an ISO week`).
+    let one (grain: ForecastPeriod) : string =
+        match grain with
+        | ForecastPeriod.IsoWeek -> "an ISO week"
+        | other -> "a " + prose other
+
+    /// A period's label in the grain, as a description shows one.
+    let example (grain: ForecastPeriod) : string =
+        match grain with
+        | ForecastPeriod.Day -> "2026-08-03"
+        | ForecastPeriod.IsoWeek -> "2026-W32"
+        | ForecastPeriod.Month -> "2026-08"
+        | ForecastPeriod.Quarter -> "2026-Q3"
+        | ForecastPeriod.Year -> "2026"
+
+    /// The grain `extent` is exactly one period of, if any.
+    let grainOf (extent: TemporalExtent) : ForecastPeriod option =
+        grains |> List.tryFind (fun g -> (ForecastPeriodIndex.ofExtent g extent).IsSome)
+
+    /// Whether every period of `coarse` is a whole number of periods of
+    /// `fine`: a day of every other grain, a month of a quarter and a year, a
+    /// quarter of a year. An ISO week is a part of no month, quarter or year.
+    let contains (coarse: ForecastPeriod) (fine: ForecastPeriod) : bool =
+        match fine, coarse with
+        | ForecastPeriod.Day,
+          (ForecastPeriod.IsoWeek | ForecastPeriod.Month | ForecastPeriod.Quarter | ForecastPeriod.Year)
+        | ForecastPeriod.Month, (ForecastPeriod.Quarter | ForecastPeriod.Year)
+        | ForecastPeriod.Quarter, ForecastPeriod.Year -> true
+        | _ -> false
+
+    /// The first and last periods of `fine` that period `index` of `coarse`
+    /// spans, for a pair `contains` holds.
+    let span (coarse: ForecastPeriod) (fine: ForecastPeriod) (index: int64) : int64 * int64 =
+        let at i =
+            ForecastPeriodIndex.ofStart fine (ForecastPeriodIndex.start coarse i)
+            |> Option.defaultValue i
+
+        at index, at (index + 1L) - 1L
+
+    /// Why a series cannot be read at a declared grain.
+    type Mismatch =
+        /// Its Facts are at a finer grain the declared one holds no whole
+        /// number of.
+        | NotContained of facts: ForecastPeriod
+        /// Its Facts are at a grain coarser than the declared one.
+        | Coarser of facts: ForecastPeriod
+
+    /// Why a mismatch refuses a forecast of `metric` declared at `declared`.
+    let describeMismatch (metric: string) (declared: ForecastPeriod) (mismatch: Mismatch) : string =
+        match mismatch with
+        | NotContained fine ->
+            sprintf
+                "metric '%s' is published by %s, and %s is not a part of %s; a grain is summed only into one that holds a whole number of its periods"
+                metric
+                (prose fine)
+                (one fine)
+                (one declared)
+        | Coarser coarse ->
+            sprintf
+                "metric '%s' is published by %s, coarser than the forecast's %s; a period is never split"
+                metric
+                (prose coarse)
+                (prose declared)
+
+    /// Why a metric published at `fine` that does not add up is never summed
+    /// into `declared`.
+    let describeNotAdditive (metric: string) (declared: ForecastPeriod) (fine: ForecastPeriod) : string =
+        sprintf
+            "metric '%s' is published by %s and is not declared additive, so its %ss are never summed into %s"
+            metric
+            (prose fine)
+            (prose fine)
+            (one declared)
+
+    /// The grain a series is read from at `declared`, given its Facts'
+    /// periods: `None` (the declared grain itself) when any Fact is one of its
+    /// periods or none is a period of any grain; else the coarsest finer grain
+    /// `declared` holds exactly; else why the series cannot be read.
+    let sourceOf (declared: ForecastPeriod) (periods: TemporalExtent list) : Result<ForecastPeriod option, Mismatch> =
+        let found = periods |> List.choose grainOf |> List.distinct
+
+        if List.isEmpty found || List.contains declared found then
+            Ok None
+        else
+            match found |> List.filter (contains declared) |> List.sortByDescending rank with
+            | fine :: _ -> Ok(Some fine)
+            | [] ->
+                match
+                    found
+                    |> List.filter (fun g -> rank g < rank declared)
+                    |> List.sortByDescending rank
+                with
+                | fine :: _ -> Error(NotContained fine)
+                | [] -> Error(Coarser(List.minBy rank found))
+
+    /// Why a declared period has no sum.
+    type Miss =
+        /// A finer period it spans has no point, or an absent one.
+        | Missing
+        /// A finer period it spans has more than one point.
+        | Competing of period: string * factIds: string list
+        /// A point is not a single number.
+        | NotANumber of factId: string
+        /// The sum is too large to hold exactly.
+        | TooLarge
+
+    /// Period `index` of `declared` summed from `byFine`, the points of
+    /// `fine` by period index: its Facts in period order and their exact sum,
+    /// when every finer period it spans holds exactly one single number.
+    let periodOf
+        (declared: ForecastPeriod)
+        (fine: ForecastPeriod)
+        (byFine: Map<int64, Fact list>)
+        (index: int64)
+        : Result<Fact list * decimal, Miss> =
+        let first, last = span declared fine index
+
+        [ first..last ]
+        |> List.fold
+            (fun acc j ->
+                match acc with
+                | Error miss -> Error miss
+                | Ok(facts, total) ->
+                    match byFine.TryFind j |> Option.defaultValue [] with
+                    | [] -> Error Missing
+                    | [ fact ] ->
+                        match fact.Value with
+                        | Scalar d ->
+                            try
+                                Ok(fact :: facts, total + DecimalText.toDecimal d)
+                            with :? OverflowException ->
+                                Error TooLarge
+                        | Absent _ -> Error Missing
+                        | _ -> Error(NotANumber fact.FactId)
+                    | many -> Error(Competing(ForecastPeriodIndex.label fine j, many |> List.map _.FactId)))
+            (Ok([], 0m))
+        |> Result.map (fun (facts, total) -> List.rev facts, total)
 
 
 /// One period of a deployment's calendar and the features it carries.

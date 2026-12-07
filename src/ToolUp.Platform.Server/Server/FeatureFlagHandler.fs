@@ -4,7 +4,6 @@ open Microsoft.AspNetCore.Http
 open System.Text.Json
 open ToolUp.Remoting.Json.SystemTextJson
 open ToolUp.Platform
-open ToolUp.Platform.Config.TeamManagement
 
 /// `FableConverters` is required on `FlagChangedPayload` because it
 /// carries a `FlagScope` / `FlagChangeAction` / `FlagValue` DU — the
@@ -38,9 +37,8 @@ let private eventJsonOptions = PlatformJson.options
 ///   (Team for Team mode, User for Individual / AuthenticatedEphemeral,
 ///   `None` for Anonymous). Platform-scope writes are not exposed
 ///   through this API — see `AccessContext.flagScope` commentary.
-/// - Writes additionally require `TeamRoles.canWriteTeamConfig` in
-///   Team mode (Owner/Admin only), mirroring `ConfigHandler`. User-
-///   scope writers own their scope.
+/// - Writes additionally pass `WriteGate.require` on
+///   `WriteGate.Surface.FeatureFlags`, as `ConfigHandler` does.
 /// - Writes validate the payload against the declared flag's shape:
 ///   `Bool` key accepts only `FlagValue.Bool`; `Variant` key accepts
 ///   only `FlagValue.Variant` whose value is in the declared option
@@ -76,26 +74,12 @@ let featureFlagApi (declared: FeatureFlag list) (ctx: HttpContext) : IFeatureFla
     let findDeclared (key: string) =
         declared |> List.tryFind (fun f -> f.Key = key)
 
-    /// Team-mode write gate. Mirrors `ConfigHandler.ensureWriteAllowed`:
-    /// Owner/Admin may write team flags; Member is read-only; other
-    /// modes are ungated (user-scope users own their scope).
-    let ensureWriteAllowed () : Async<Result<unit, string>> = async {
-        match accessContext.Subject with
-        | TeamMember(userId, teamId) ->
-            match ctx.RequestServices.GetService(typeof<ITeamStore>) with
-            | :? ITeamStore as ts ->
-                let! role = ts.GetMemberRole(TeamId teamId, UserId userId)
-
-                match role with
-                | Some r when TeamRoles.canWriteTeamConfig r -> return Ok()
-                | Some r ->
-                    return
-                        Error
-                            $"Only team owners and admins can modify team feature flags. Your role: {TeamRoles.displayName r}."
-                | None -> return Error "You are not a member of this team."
-            | _ -> return Error "Team management is not available in this deployment."
-        | _ -> return Ok()
-    }
+    let ensureWriteAllowed () : Async<Result<unit, string>> =
+        WriteGate.requireDescribed
+            (WriteGate.teamsOf ctx)
+            WriteGate.Surface.FeatureFlags
+            "modify team feature flags"
+            accessContext
 
     let withScope (f: FlagScope -> Async<Result<_, string>>) = async {
         match AccessContext.flagScope accessContext with
@@ -114,9 +98,8 @@ let featureFlagApi (declared: FeatureFlag list) (ctx: HttpContext) : IFeatureFla
     /// Write a `FlagChanged` audit event to `IEventStore`. Event
     /// failures must not fail the admin write — audit is best-effort;
     /// if the store is absent (no DI registration in tests) or the
-    /// write throws, log a Warn and return silently. Integrates with
-    /// Phase 9's audit-query UI when it lands; until then downstream
-    /// consumers read directly from `IEventStore.ReadByType (scopeSlug,
+    /// write throws, log a Warn and return silently. Downstream
+    /// consumers read it directly from `IEventStore.ReadByType (scopeSlug,
     /// "FlagChanged")`.
     let audit (scope: FlagScope) (action: FlagChangeAction) (key: string) = async {
         match eventStoreOpt with

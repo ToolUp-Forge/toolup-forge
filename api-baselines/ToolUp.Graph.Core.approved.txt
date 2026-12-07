@@ -10,6 +10,9 @@ ToolUp.Graph.CypherQuery.Text : System.String { get }
 ToolUp.Graph.CypherQueryModule (class)
 ToolUp.Graph.CypherQueryModule.create(System.String, Microsoft.FSharp.Collections.FSharpMap`2[System.String, ToolUp.Graph.PropertyValue]) : ToolUp.Graph.CypherQuery
 ToolUp.Graph.CypherQueryModule.ofText(System.String) : ToolUp.Graph.CypherQuery
+ToolUp.Graph.CypherScopeGuard (class)
+ToolUp.Graph.CypherScopeGuard.parameters(System.String) : Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Collections.FSharpSet`1[System.String], System.String]
+ToolUp.Graph.CypherScopeGuard.rewrite(System.String, System.String, System.String) : Microsoft.FSharp.Core.FSharpResult`2[System.String, System.String]
 ToolUp.Graph.CypherSubsetException (class)
 ToolUp.Graph.CypherSubsetException..ctor(System.String)
 ToolUp.Graph.CypherSubsetException.Clause : System.String { get }

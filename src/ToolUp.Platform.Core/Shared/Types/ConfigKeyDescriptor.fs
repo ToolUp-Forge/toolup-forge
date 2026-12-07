@@ -947,6 +947,9 @@ module Names =
     let githubApiBaseUrl = "TOOLUP_GITHUB_API_BASE_URL"
 
     [<Literal>]
+    let githubClientId = "TOOLUP_GITHUB_CLIENT_ID"
+
+    [<Literal>]
     let githubAllowedOrgs = "TOOLUP_GITHUB_ALLOWED_ORGS"
 
     [<Literal>]
@@ -2517,6 +2520,15 @@ let keys: ConfigKey list = [
         EnvVar = Names.githubApiBaseUrl
         Description = "GitHub API base URL. Override it for GitHub Enterprise."
         Kind = ConfigKeyKind.StringKey(Some "https://api.github.com")
+        IsSecret = false
+        Category = "Auth & identity"
+        Seal = SealPosture.SealValue
+    }
+    {
+        EnvVar = Names.githubClientId
+        Description =
+            "Client id of the GitHub OAuth app this deployment signs users in through; required when TOOLUP_GITHUB_AUTH is enabled. The client secret is read from the secret store, never from the environment."
+        Kind = ConfigKeyKind.StringKey None
         IsSecret = false
         Category = "Auth & identity"
         Seal = SealPosture.SealValue

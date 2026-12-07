@@ -828,9 +828,11 @@ let regionLines (beginMarker: string) (endMarker: string) (text: string) : strin
 // `builds` does not reach and `notBuilt` does not name.
 //
 // A row's `Reads` says which KIND of input it depends on (`Input.Tree`);
-// these lists say which non-code files of the tree. They describe the gate
-// `verify.ps1` runs (its own steps and the rows `VerifyAll` runs in the
-// full lane), never a CI-only row, which no landing re-runs.
+// these lists say which non-code files of the tree. `reads` describes the
+// gate `verify.ps1` runs (its own steps and the rows `VerifyAll` runs in
+// the full lane). The rows only CI runs are the record's `ciOnly` legs
+// (`ciOnlyLegs`), each with the files it reads (`ciOnlyReads`): a landing
+// on the local gate did not run them, and the record lets it say which.
 
 /// The record's file name, at the repository root.
 let GateReadsFile = "gate-reads.json"
@@ -928,6 +930,7 @@ let rowReads: (string * string list) list = [
         "docs/migrations/**"
         "feliz-census.json"
         "fuaran-ui-floors.json"
+        "gate-exceptions.json"
         "perf-budgets.json"
         "proofs.json"
         "release-channel.json"
@@ -936,12 +939,132 @@ let rowReads: (string * string list) list = [
         "v1-readiness.json"
         "version-groups.json"
     ]
+    // The held counts its scan excuses: the record's `VerifyScopeLiterals` section.
+    "ScopeLiterals", [ "gate-exceptions.json" ]
     // The declared Fuaran leads it holds the floors against.
     "FuaranCoResolution", [ "docs/platform/open-core-boundary.md" ]
     "Samples", [ "samples/**" ]
     // The surface every citation resolves against.
     "SourceCitations", [ "api-baselines/**" ]
 ]
+
+/// The record's `ciOnly` legs: the rows CI runs and `VerifyAll` never does,
+/// each a row whose sites name a CI job and not `Local`. A release-only row
+/// and a row with no site are not legs, since no CI job runs them. A CI job
+/// that arms, on a row `VerifyAll` runs, what the local lane leaves pending
+/// (`postgres-live` on the Postgres lists, `cloud-parity` on the emulator
+/// legs) is not a leg either: its row is local, and the manifest holds no
+/// mark that tells the arming job from one that merely repeats the row.
+let ciOnlyLegs (rows: GateLeg<Lane> list) : GateLeg<Lane> list =
+    rows
+    |> List.filter (fun r ->
+        not (Set.contains Site.Local r.Where)
+        && r.Where
+           |> Set.exists (function
+               | Site.Ci _ -> true
+               | Site.Local
+               | Site.Release -> false))
+
+/// How a leg runs locally, as the record's `command` gives it.
+let ciOnlyCommand (row: GateLeg<Lane>) =
+    "dotnet run --project Build.fsproj -- Gate --run " + row.Name
+
+/// The files each CI-only leg reads beyond what every gate compiles: its own
+/// project, harness, corpus, floor, script and the documents or scaffolds it
+/// opens, in the record's grammar (`specCovers`). Keyed by row name; a key
+/// names a leg of `ciOnlyLegs`. `GateReadsCensusTests` holds each pack's and
+/// script's list to the files its project includes and to the script itself;
+/// a `Body` row's code sits in the driver among every other target's, so its
+/// list is reviewed by hand rather than seen by the census.
+let ciOnlyReads: (string * string list) list = [
+    "WireTests",
+    [
+        "src/AIProviders/*/*.Wire.fs"
+        "src/ToolUp.AI.Wire.Tests/**"
+        "src/ToolUp.AI.Wire/**"
+        "src/ToolUp.Platform.Tests/Support/TestRegistrationGuard.fs"
+    ]
+    "WireFable",
+    [
+        "src/AIProviders/*/*.Wire.fs"
+        "src/ToolUp.AI.Wire.Fable.Tests/**"
+        "src/ToolUp.AI.Wire.Tests/*WireFixtures.fs"
+        "src/ToolUp.AI.Wire/**"
+    ]
+    "WireConformance",
+    [
+        "src/AIProviders/*/*.Wire.fs"
+        "src/ToolUp.AI.Wire.Conformance/**"
+        "src/ToolUp.AI.Wire.Tests/*WireFixtures.fs"
+        "src/ToolUp.AI.Wire/**"
+    ]
+    "WireConformanceFable",
+    [
+        "src/AIProviders/*/*.Wire.fs"
+        "src/ToolUp.AI.Wire.Conformance/**"
+        "src/ToolUp.AI.Wire.Tests/*WireFixtures.fs"
+        "src/ToolUp.AI.Wire/**"
+    ]
+    // The fenced blocks of the documentation roots and the packed READMEs
+    // and guides, the snippet project with its floor and drift files, and
+    // the surface a fragment's names are held to.
+    "DocSnippets",
+    [
+        "api-baselines/**"
+        "docs-snippets/**"
+        "docs/**"
+        "src/**/README.md"
+        "src/**/TECHNICAL_GUIDE.md"
+        "src/ToolUp.Platform/technical-guide/**"
+    ]
+    // Every scaffold, the styling drift check and its canonical sources, the
+    // SDK client contract the template clients are held to and the shell's
+    // mount id.
+    "Templates",
+    [
+        "TemplateGatePackages.fs"
+        "client-styling/**"
+        "samples/MinimalClient/package.json"
+        "samples/MinimalClient/vite.config.mts"
+        "src/ToolUp.Platform.Client/Client/SDK.Client.fs"
+        "templates/**"
+    ]
+    "PackagedModuleTemplate", [ "TemplateGatePackages.fs"; "templates/platformsdk-module-packaged/**" ]
+    "DataPlatformTemplate", [ "TemplateGatePackages.fs"; "templates/platformsdk-dataplatform/**" ]
+    "BrowserSmoke",
+    [
+        "samples/HelloWorld/**"
+        "src/ToolUp.Offline.Client/**"
+        "tests/BrowserSmoke/**"
+    ]
+    // The script's defaults: the budget file, the server and client samples
+    // it measures and the load harness.
+    "PerfBudget",
+    [
+        "dev-scripts/perf-budget-gate.ps1"
+        "perf-budgets.json"
+        "samples/MinimalApp/**"
+        "samples/MinimalClient/**"
+        "src/ToolUp.RAG.Benchmarks/**"
+    ]
+    "Proofs", [ "proofs.json"; "proofs/**" ]
+]
+
+/// What a leg with no `ciOnlyReads` declaration reads: everything. Honest,
+/// and it names the leg on every landing until its list is declared.
+let ciOnlyFallbackReads = [ "**" ]
+
+/// The record's `ciOnly`: each leg of `rows` with its command and its reads,
+/// in row order, the reads sorted ordinally.
+let ciOnly (rows: GateLeg<Lane> list) : (string * string * string list) list =
+    ciOnlyLegs rows
+    |> List.map (fun r ->
+        let reads =
+            match ciOnlyReads |> List.tryFind (fst >> (=) r.Name) with
+            | Some(_, reads) -> reads
+            | None -> ciOnlyFallbackReads
+
+        r.Name, ciOnlyCommand r, reads |> List.distinct |> List.sortWith (fun a b -> String.CompareOrdinal(a, b)))
 
 /// Paths the census flags (a source names them) that the gate does not
 /// read, each with why. Read by the census only: a `notRead` entry never
@@ -1252,7 +1375,7 @@ let private jsonString (s: string) =
 
 /// Why the record exists, as its `_` member says it.
 let private gateReadsNote =
-    "GENERATED by `dotnet run --project Build.fsproj -- Gate --render` from GateManifest.fs (stepReads, rowReads, notRead, proseCovers, the prose lane's rows and lists, builds, notBuilt); do not edit by hand. reads: the non-code files the gate verify.ps1 runs reads beyond the .NET default (sources, tests, proofs, build and project files, the formatter configuration, the gate script); a commit touching nothing in the union is gate-inert. Checked by GateReadsCensusTests. CI-only rows are not the gate a landing re-runs, so their reads are not here. No row sweeps the whole tracked set: the publication-boundary sweep reads docs/**, samples/** and the root README, CONTRIBUTING and SECURITY, so it records those rather than **. builds: what the gate builds (the solution, the driver, and each sample the Samples leg builds); notBuilt: each tracked project it deliberately does not build, with why. Checked by GateReadsCensusTests against every tracked project. lanes: each lane narrower than the full one that can stand for a change, with the env that selects it, the reads entries it covers and the units it runs (<row>/<list> for a list of a Platform-family pack, a bare row name for a row run whole); a change is the lane's when no path is a .NET default input or under a reads entry the lane does not cover. Informational until the landing tooling admits a selected lane under a declared policy; the full lane is the gate. landingAnnouncements: false, because this repository's origin is public and takes no landing-announcement refs."
+    "GENERATED by `dotnet run --project Build.fsproj -- Gate --render` from GateManifest.fs (stepReads, rowReads, notRead, ciOnlyReads, proseCovers, the prose lane's rows and lists, builds, notBuilt); do not edit by hand. reads: the non-code files the gate verify.ps1 runs reads beyond the .NET default (sources, tests, proofs, build and project files, the formatter configuration, the gate script); a commit touching nothing in the union is gate-inert. Checked by GateReadsCensusTests. ciOnly: the checks only CI runs, which a landing on the local gate (verify.ps1) does not run: one leg per manifest row whose sites name a CI job and not the local gate (a release-only row and a row with no site are not legs, since no CI job runs them), each with the command that runs it locally and the files it reads beyond what every gate compiles (ciOnlyReads; a leg with no declaration reads **, so every landing names it until one is declared). A CI job that arms what the local gate leaves pending on a row the local gate runs (postgres-live, cloud-parity) is not a leg: its row is local. Each notRead entry whose reason says a CI job reads it is covered by some leg's reads. No row sweeps the whole tracked set: the publication-boundary sweep reads docs/**, samples/** and the root README, CONTRIBUTING and SECURITY, so it records those rather than **. builds: what the gate builds (the solution, the driver, and each sample the Samples leg builds); notBuilt: each tracked project it deliberately does not build, with why. Checked by GateReadsCensusTests against every tracked project. lanes: each lane narrower than the full one that can stand for a change, with the env that selects it, the reads entries it covers and the units it runs (<row>/<list> for a list of a Platform-family pack, a bare row name for a row run whole); a change is the lane's when no path is a .NET default input or under a reads entry the lane does not cover. Informational until the landing tooling admits a selected lane under a declared policy; the full lane is the gate. landingAnnouncements: false, because this repository's origin is public and takes no landing-announcement refs."
 
 /// Does this repository take landing announcements? A landing tool that
 /// announces an in-flight landing does so by publishing a ref on the
@@ -1261,8 +1384,9 @@ let private gateReadsNote =
 /// carries the answer because every checkout and integration branch reads it.
 let landingAnnouncements = false
 
-/// The record's text, exactly as `Gate --render` writes it.
-let renderGateReads () : string =
+/// The record's text over `rows`, as `Gate --render` writes it for the
+/// manifest's own rows.
+let renderGateReadsOf (rows: GateLeg<Lane> list) : string =
     let paths (ps: string list) =
         ps |> List.map (fun p -> "    " + jsonString p) |> String.concat ",\n"
 
@@ -1282,6 +1406,20 @@ let renderGateReads () : string =
         "  \"notRead\": ["
         reasoned notRead
         "  ],"
+        "  \"ciOnly\": ["
+        ciOnly rows
+        |> List.map (fun (leg, command, reads) ->
+            String.concat "\n" [
+                "    {"
+                sprintf "      \"leg\": %s," (jsonString leg)
+                sprintf "      \"command\": %s," (jsonString command)
+                "      \"reads\": ["
+                reads |> List.map (fun p -> "        " + jsonString p) |> String.concat ",\n"
+                "      ]"
+                "    }"
+            ])
+        |> String.concat ",\n"
+        "  ],"
         "  \"lanes\": ["
         "    {"
         sprintf "      \"lane\": %s," (jsonString (TestLane.name Lane.Prose))
@@ -1292,7 +1430,7 @@ let renderGateReads () : string =
         |> String.concat ",\n"
         "      ],"
         "      \"units\": ["
-        proseUnits (rows unbound)
+        proseUnits rows
         |> List.map (fun u -> "        " + jsonString u)
         |> String.concat ",\n"
         "      ]"
@@ -1308,10 +1446,14 @@ let renderGateReads () : string =
         ""
     ]
 
+/// The record's text, exactly as `Gate --render` writes it.
+let renderGateReads () : string = renderGateReadsOf (rows unbound)
+
 /// Why the declarations or the committed record disagree with the rows: a
-/// key naming no row, a key naming a row the gate does not run, a row
-/// declaring file reads without reading the tree, and a record that is not
-/// the render. Empty when they agree.
+/// key naming no row, a `rowReads` key naming a row the gate does not run,
+/// a row declaring file reads without reading the tree, a `ciOnlyReads` key
+/// naming no CI-only leg (or twice, or with no reads), and a record that is
+/// not the render. Empty when they agree.
 let gateReadsFindings (rows: GateLeg<Lane> list) (recordText: string option) : string list = [
     let local = localRows rows |> List.map (fun r -> r.Name, r) |> Map.ofList
 
@@ -1320,32 +1462,62 @@ let gateReadsFindings (rows: GateLeg<Lane> list) (recordText: string option) : s
         | false, _ -> sprintf "rowReads names `%s`, which is no row of the manifest" name
         | true, None ->
             sprintf
-                "rowReads names `%s`, which VerifyAll does not run in the full lane; the record describes the gate a landing re-runs"
+                "rowReads names `%s`, which VerifyAll does not run in the full lane; the record describes the gate a landing re-runs (a CI-only leg's reads go in ciOnlyReads)"
                 name
         | true, Some row when not (List.contains Input.Tree row.Reads) ->
             sprintf "row `%s` declares file reads in rowReads but its `Reads` does not name the tree" name
         | _ -> ()
+
+    let legs = ciOnlyLegs rows |> List.map _.Name
+
+    for name, reads in ciOnlyReads do
+        if not (List.contains name legs) then
+            if rows |> List.exists (fun r -> r.Name = name) then
+                sprintf
+                    "ciOnlyReads names `%s`, which is not a CI-only leg (a row whose sites name a CI job and not the local gate)"
+                    name
+            else
+                sprintf "ciOnlyReads names `%s`, which is no row of the manifest" name
+
+        if List.isEmpty reads || reads |> List.exists String.IsNullOrWhiteSpace then
+            sprintf "ciOnlyReads gives `%s` an empty or blank read; a leg's reads are non-empty paths" name
+
+    for name in
+        ciOnlyReads
+        |> List.map fst
+        |> List.countBy id
+        |> List.filter (snd >> (<) 1)
+        |> List.map fst do
+        sprintf "ciOnlyReads declares `%s` more than once" name
 
     yield! proseFindings rows
 
     match recordText with
     | None -> sprintf "%s is absent; `Gate --render` writes it" GateReadsFile
     | Some text when text.Replace("\r\n", "\n") <> renderGateReads () ->
-        sprintf "%s is not the render of GateManifest.fs (stepReads, rowReads, notRead, builds, notBuilt)" GateReadsFile
+        sprintf
+            "%s is not the render of GateManifest.fs (stepReads, rowReads, notRead, ciOnlyReads, builds, notBuilt)"
+            GateReadsFile
     | Some _ -> ()
 ]
 
 // ─── The timings record: gate-timings.json ───────────────────────────
 //
 // `gate-timings.json` at the repository root is the committed fold of the
-// gate's admission journal (`VerifyGate.Runs`): the window it covers, the
-// machines whose runs it folds, per lane the median and p90 wall clock of
-// the green `VerifyAll` runs beside the median and p90 of their bodies, and
-// per row the median seconds over the green full-lane runs. `dotnet run -- GateTimings --record` writes it;
-// nothing else does. The planning tooling that reads a repository's
+// gate's admission journal (`VerifyGate.Runs`), one SECTION per machine,
+// keyed by the machine's hashed label. Each machine's journal lives in its
+// own clone, and a median over two journals is the median of neither, so a
+// fold writes only the folding machine's section and every other section
+// stays as it was parsed, byte for byte. A section holds its window, per
+// lane the median and p90 wall clock of the green `VerifyAll` runs beside
+// the median and p90 of their bodies, and per row the median seconds over
+// the green full-lane runs. The top-level members copy one section, the
+// primary, so a reader that knows nothing of sections still reads one
+// machine's full-lane figure. `dotnet run -- GateTimings --record` writes
+// it; nothing else does. The planning tooling that reads a repository's
 // `gate-timings.json` prices the gate from it, and `VerifyGate`'s
-// stale-holder bound and gated set read the row budgets it measures
-// (`withRecordedBudgets`), so the bound and the planner read one figure.
+// stale-holder bound and gated set read the row budgets of the section a
+// machine chooses (`chooseSection`, `withRecordedBudgets`).
 //
 // It is gate-inert (listed in `notRead`): `GateReconcile` reads it only
 // to hold it against the manifest, and `--record` refuses to write a
@@ -1358,19 +1530,35 @@ let GateTimingsFile = "gate-timings.json"
 /// The `kind` the record carries.
 let GateTimingsKind = "gateTimings"
 
-/// How old the record's window may grow before `GateReconcile` warns.
+/// How old the chosen section's window may grow before `GateReconcile` warns.
 let TimingsStaleAfter = TimeSpan.FromDays 14.
 
+/// How long before the newest section's window ended another section's may
+/// have ended and still be kept: `--record` drops an older one. Measured
+/// against the newest `until` in the record, never the clock, so a fold
+/// writes the same record whenever and in whatever order it runs.
+let SectionAgeOut = TimeSpan.FromDays 60.
+
+/// The label a machine carries in the committed record: the first eight
+/// hex digits of the SHA-256 of its upper-cased host name. Stable per
+/// machine and says nothing about it. The journal is machine-local and
+/// keeps the host name; the record, which is published, never does.
+let machineLabel (host: string) =
+    let digest =
+        Security.Cryptography.SHA256.HashData(Text.Encoding.UTF8.GetBytes(host.Trim().ToUpperInvariant()))
+
+    Convert.ToHexString(digest, 0, 4).ToLowerInvariant()
+
 /// A lane's body figures: seconds of `elapsedSeconds`, the run under the
-/// gate, which is what the lane's rows sum to.
-type BodyTiming = { Median: float; P90: float }
+/// gate, which is what the lane's rows sum to, over `Runs` green runs.
+type BodyTiming = { Median: float; P90: float; Runs: int }
 
 /// A lane's figures: seconds, over the green `VerifyAll` runs in that lane.
 /// With `Body`, `Median` and `P90` are the wall clock (`wallSeconds`, what
-/// a landing waits), folded over the runs whose journal line records one,
-/// and `Body` is the body over every green run; `Runs` counts the green
-/// runs. Without `Body` no run in the lane recorded a wall clock, and
-/// `Median` and `P90` are the body: a wall figure is never written alone.
+/// a landing waits), folded over the `Runs` runs whose journal line records
+/// one, and `Body` is the body over every green run. Without `Body` no run
+/// in the lane recorded a wall clock, and `Median` and `P90` are the body
+/// over the `Runs` green runs: a wall figure is never written alone.
 type LaneTiming = {
     Median: float
     P90: float
@@ -1381,23 +1569,27 @@ type LaneTiming = {
 /// A row's figures: seconds, over the green full-lane runs that ran it.
 type RowTiming = { Median: float; Runs: int }
 
-/// The record, as `GateTimings --record` writes it.
-type Timings = {
+/// One machine's fold.
+type TimingsSection = {
     /// The window's start: `Until` less the fold's width.
     Since: DateTimeOffset
-    /// When the newest run the journal holds ended (its `endedAt`).
+    /// When the newest run the machine's journal holds ended (its `endedAt`).
     Until: DateTimeOffset
-    /// Every run in the window, green or not, of every gated target.
+    /// Every run of this machine in the window, green or not, of every gated target.
     Runs: int
-    /// The machines whose runs the window holds, as hashed labels, sorted.
-    Machines: string list
     /// Sorted by lane name.
     Lanes: (string * LaneTiming) list
     /// Sorted by row name.
     Rows: (string * RowTiming) list
-    /// The commit the record was folded at. Not part of what a re-fold
+    /// The commit this section was folded at. Not part of what a re-fold
     /// compares: a fold that differs only here leaves the file alone.
     FoldedAt: string option
+}
+
+/// The record, as `GateTimings --record` writes it: one section per
+/// machine label, sorted ordinally by label.
+type Timings = {
+    Sections: (string * TimingsSection) list
 }
 
 let private invariant = Globalization.CultureInfo.InvariantCulture
@@ -1410,34 +1602,66 @@ let private stampText (t: DateTimeOffset) =
 
 let private ordinal (a: string, _) (b: string, _) = String.CompareOrdinal(a, b)
 
+/// The green full-lane runs a section folds: the body's count where the
+/// lane carries one, since the body folds every green run.
+let private greenFullRuns (s: TimingsSection) =
+    match s.Lanes |> List.tryFind (fun (name, _) -> name = "full") with
+    | Some(_, lane) -> lane.Body |> Option.map _.Runs |> Option.defaultValue lane.Runs
+    | None -> 0
+
+/// The primary section, whose figures the top-level members copy: the one
+/// with the most green full-lane runs, then the newest `until`, then the
+/// ordinally first label. Order-free: it reads the sections, not the
+/// order they were folded in.
+let primarySection (t: Timings) : (string * TimingsSection) option =
+    t.Sections
+    |> List.sortWith (fun (la, a) (lb, b) ->
+        match compare (greenFullRuns b) (greenFullRuns a) with
+        | 0 ->
+            match compare b.Until a.Until with
+            | 0 -> String.CompareOrdinal(la, lb)
+            | c -> c
+        | c -> c)
+    |> List.tryHead
+
 /// Why the record exists, as its `_` member says it.
 let private gateTimingsNote =
-    "GENERATED by `dotnet run --project Build.fsproj -- GateTimings --record` from the gate's admission journal (<common git dir>/fuaran-gate/verify-runs.jsonl); do not edit by hand. Seconds. lanes: per lane over its green VerifyAll runs (runs counts them), median and p90 are the wall clock, wallSeconds from startedAt to endedAt: the admission wait and every leg, from the launcher's stamp when it set TOOLUP_VERIFY_STARTED_AT (then restore, format check and solution build too), else from the VerifyAll process's start; a planner reads these, since a landing waits that long. They fold only the runs whose journal line records a wall clock; body holds the median and p90 of elapsedSeconds, the run under the gate, over every green run, which is what the rows sum to. A lane without body has no run recording a wall clock, and its median and p90 are the body. rows: median of each row over the green full-lane runs, which is the Budget the gate's stale-holder bound sums. machines: hashed labels (the first 8 hex digits of the SHA-256 of the upper-cased host name), never host names. The window is the given width ending at the newest recorded run. A re-fold that changes nothing but foldedAt leaves the file as it is. Gate-inert: listed in gate-reads.json's notRead."
+    "GENERATED by `dotnet run --project Build.fsproj -- GateTimings --record` from the gate's admission journal (<common git dir>/fuaran-gate/verify-runs.jsonl); do not edit by hand. Seconds. sections: one per machine, keyed by its hashed label (the first 8 hex digits of the SHA-256 of the upper-cased host name, never a host name); a --record folds only the folding machine's runs and rewrites only its section, keeping every other as it was, and drops a section whose until is more than 60 days before the newest section's. machines lists the sections' labels. primary names the section the top-level since, until, runs, foldedAt, lanes and rows copy: the one with the most green full-lane runs, then the newest until, then the ordinally first label. A reader on a machine reads its own section, else the primary. In a section: lanes per lane over its green VerifyAll runs; median and p90 are the wall clock, wallSeconds from startedAt to endedAt: the admission wait and every leg, from the launcher's stamp when it set TOOLUP_VERIFY_STARTED_AT (then restore, format check and solution build too), else from the VerifyAll process's start; a planner reads these, since a landing waits that long. They fold only the runs whose journal line records a wall clock, and runs counts those; body holds the median and p90 of elapsedSeconds, the run under the gate, over every green run, which is what the rows sum to, and its runs counts those. A lane without body has no run recording a wall clock: its median and p90 are the body, and runs counts its green runs. rows: median of each row over the green full-lane runs, which is the Budget the gate's stale-holder bound sums. The window is the given width ending at the machine's newest recorded run; foldedAt is the commit that section was folded at. A re-fold that changes nothing but foldedAt leaves the file as it is. Gate-inert: listed in gate-reads.json's notRead."
 
-/// The record's text, exactly as `GateTimings --record` writes it: keys in
-/// a fixed order, lanes and rows sorted ordinally, seconds to one decimal.
-let renderTimings (t: Timings) : string =
-    let block (name: string) (entries: string list) (last: bool) = [
-        match entries with
-        | [] -> sprintf "  %s: {}%s" (jsonString name) (if last then "" else ",")
-        | entries ->
-            sprintf "  %s: {" (jsonString name)
-            String.concat ",\n" entries
-            if last then "  }" else "  },"
-    ]
+/// An object member at `indent` holding `entries`, one per line.
+let private objectMember (indent: string) (name: string) (entries: string list) (last: bool) = [
+    let comma = if last then "" else ","
+
+    match entries with
+    | [] -> sprintf "%s%s: {}%s" indent (jsonString name) comma
+    | entries ->
+        sprintf "%s%s: {" indent (jsonString name)
+        String.concat ",\n" entries
+        sprintf "%s}%s" indent comma
+]
+
+/// A section's members at `indent`, in a fixed order: the window, the
+/// runs, the folding commit, the lanes and the rows, each sorted ordinally.
+let private sectionMembers (indent: string) (last: bool) (s: TimingsSection) : string list = [
+    let inner = indent + "  "
 
     let lanes =
-        t.Lanes
+        s.Lanes
         |> List.sortWith ordinal
         |> List.map (fun (name, l) ->
             let body =
                 match l.Body with
                 | Some b ->
-                    sprintf ", \"body\": { \"median\": %s, \"p90\": %s }" (secondsText b.Median) (secondsText b.P90)
+                    sprintf
+                        ", \"body\": { \"median\": %s, \"p90\": %s, \"runs\": %d }"
+                        (secondsText b.Median)
+                        (secondsText b.P90)
+                        b.Runs
                 | None -> ""
 
             sprintf
-                "    %s: { \"median\": %s, \"p90\": %s, \"runs\": %d%s }"
+                "%s%s: { \"median\": %s, \"p90\": %s, \"runs\": %d%s }"
+                inner
                 (jsonString name)
                 (secondsText l.Median)
                 (secondsText l.P90)
@@ -1445,97 +1669,240 @@ let renderTimings (t: Timings) : string =
                 body)
 
     let rows =
-        t.Rows
+        s.Rows
         |> List.sortWith ordinal
         |> List.map (fun (name, r) ->
-            sprintf "    %s: { \"median\": %s, \"runs\": %d }" (jsonString name) (secondsText r.Median) r.Runs)
+            sprintf "%s%s: { \"median\": %s, \"runs\": %d }" inner (jsonString name) (secondsText r.Median) r.Runs)
+
+    sprintf "%s\"since\": %s," indent (jsonString (stampText s.Since))
+    sprintf "%s\"until\": %s," indent (jsonString (stampText s.Until))
+    sprintf "%s\"runs\": %d," indent s.Runs
+
+    match s.FoldedAt with
+    | Some commit -> sprintf "%s\"foldedAt\": %s," indent (jsonString commit)
+    | None -> ()
+
+    yield! objectMember indent "lanes" lanes false
+    yield! objectMember indent "rows" rows last
+]
+
+/// The record's text, exactly as `GateTimings --record` writes it: keys in
+/// a fixed order, the primary's copy at the top, then every section by
+/// label, lanes and rows sorted ordinally, seconds to one decimal.
+let renderTimings (t: Timings) : string =
+    let sections = t.Sections |> List.sortWith ordinal
+
+    let sectionBlocks =
+        sections
+        |> List.mapi (fun i (label, s) ->
+            String.concat "\n" [
+                sprintf "    %s: {" (jsonString label)
+                yield! sectionMembers "      " true s
+                if i = sections.Length - 1 then "    }" else "    },"
+            ])
 
     String.concat "\n" [
         "{"
         sprintf "  \"kind\": %s," (jsonString GateTimingsKind)
         sprintf "  \"_\": %s," (jsonString gateTimingsNote)
-        sprintf "  \"since\": %s," (jsonString (stampText t.Since))
-        sprintf "  \"until\": %s," (jsonString (stampText t.Until))
-        sprintf "  \"runs\": %d," t.Runs
-        sprintf "  \"machines\": [%s]," (t.Machines |> List.sort |> List.map jsonString |> String.concat ", ")
-        match t.FoldedAt with
-        | Some commit -> sprintf "  \"foldedAt\": %s," (jsonString commit)
-        | None -> ()
-        yield! block "lanes" lanes false
-        yield! block "rows" rows true
+
+        match primarySection t with
+        | Some(label, s) ->
+            sprintf "  \"primary\": %s," (jsonString label)
+            sprintf "  \"machines\": [%s]," (sections |> List.map (fst >> jsonString) |> String.concat ", ")
+            yield! sectionMembers "  " false s
+        | None -> "  \"machines\": [],"
+
+        match sectionBlocks with
+        | [] -> "  \"sections\": {}"
+        | blocks ->
+            "  \"sections\": {"
+            yield! blocks
+            "  }"
         "}"
         ""
     ]
 
-/// Read a record. `Error` names why the text is not one.
+/// One section's members read from `e`. A lane's `body` written before it
+/// carried its own `runs` folded every green run the lane counted, so it
+/// reads the lane's count.
+let private parseSection (e: Text.Json.JsonElement) : TimingsSection =
+    let prop (name: string) =
+        match e.TryGetProperty name with
+        | true, v -> v
+        | _ -> failwithf "it has no `%s`" name
+
+    let stamp (name: string) =
+        DateTimeOffset.Parse((prop name).GetString(), invariant, Globalization.DateTimeStyles.AssumeUniversal)
+
+    let entries (name: string) = [
+        for p in (prop name).EnumerateObject() do
+            p.Name, p.Value
+    ]
+
+    {
+        Since = stamp "since"
+        Until = stamp "until"
+        Runs = (prop "runs").GetInt32()
+        Lanes = [
+            for name, v in entries "lanes" ->
+                let runs = v.GetProperty("runs").GetInt32()
+
+                name,
+                {
+                    LaneTiming.Median = v.GetProperty("median").GetDouble()
+                    P90 = v.GetProperty("p90").GetDouble()
+                    Runs = runs
+                    Body =
+                        match v.TryGetProperty "body" with
+                        | true, b ->
+                            Some {
+                                BodyTiming.Median = b.GetProperty("median").GetDouble()
+                                P90 = b.GetProperty("p90").GetDouble()
+                                Runs =
+                                    match b.TryGetProperty "runs" with
+                                    | true, n -> n.GetInt32()
+                                    | _ -> runs
+                            }
+                        | _ -> None
+                }
+        ]
+        Rows = [
+            for name, v in entries "rows" ->
+                name,
+                {
+                    RowTiming.Median = v.GetProperty("median").GetDouble()
+                    Runs = v.GetProperty("runs").GetInt32()
+                }
+        ]
+        FoldedAt =
+            match e.TryGetProperty "foldedAt" with
+            | true, v -> Some(v.GetString())
+            | _ -> None
+    }
+
+/// Read a record. `Error` names why the text is not one. The sections are
+/// the record; the top-level copy of the primary is not read back. A record
+/// written before sections reads as one section keyed by its sole
+/// `machines` label; one whose `machines` names several labels, or none,
+/// folded runs no one section can hold, and is not a record.
 let parseTimings (text: string) : Result<Timings, string> =
     try
         use doc = Text.Json.JsonDocument.Parse text
         let r = doc.RootElement
 
-        let prop (name: string) =
-            match r.TryGetProperty name with
-            | true, v -> v
-            | _ -> failwithf "it has no `%s`" name
-
-        let stamp (name: string) =
-            DateTimeOffset.Parse((prop name).GetString(), invariant, Globalization.DateTimeStyles.AssumeUniversal)
-
-        let entries (name: string) = [
-            for p in (prop name).EnumerateObject() do
-                p.Name, p.Value
-        ]
-
-        match (prop "kind").GetString() with
-        | kind when kind <> GateTimingsKind -> Error(sprintf "its kind is `%s`, not `%s`" kind GateTimingsKind)
+        match r.TryGetProperty "kind" with
+        | true, kind when kind.GetString() <> GateTimingsKind ->
+            Error(sprintf "its kind is `%s`, not `%s`" (kind.GetString()) GateTimingsKind)
+        | false, _ -> Error "it has no `kind`"
         | _ ->
-            Ok {
-                Since = stamp "since"
-                Until = stamp "until"
-                Runs = (prop "runs").GetInt32()
-                Machines = [ for m in (prop "machines").EnumerateArray() -> m.GetString() ]
-                Lanes = [
-                    for name, v in entries "lanes" ->
-                        name,
-                        {
-                            LaneTiming.Median = v.GetProperty("median").GetDouble()
-                            P90 = v.GetProperty("p90").GetDouble()
-                            Runs = v.GetProperty("runs").GetInt32()
-                            Body =
-                                match v.TryGetProperty "body" with
-                                | true, b ->
-                                    Some {
-                                        BodyTiming.Median = b.GetProperty("median").GetDouble()
-                                        P90 = b.GetProperty("p90").GetDouble()
-                                    }
-                                | _ -> None
-                        }
-                ]
-                Rows = [
-                    for name, v in entries "rows" ->
-                        name,
-                        {
-                            RowTiming.Median = v.GetProperty("median").GetDouble()
-                            Runs = v.GetProperty("runs").GetInt32()
-                        }
-                ]
-                FoldedAt =
-                    match r.TryGetProperty "foldedAt" with
-                    | true, v -> Some(v.GetString())
-                    | _ -> None
-            }
+            match r.TryGetProperty "sections" with
+            | true, sections ->
+                Ok {
+                    Sections =
+                        [
+                            for p in sections.EnumerateObject() do
+                                p.Name, parseSection p.Value
+                        ]
+                        |> List.sortWith ordinal
+                }
+            | _ ->
+                let machines =
+                    match r.TryGetProperty "machines" with
+                    | true, m -> [ for label in m.EnumerateArray() -> label.GetString() ]
+                    | _ -> []
+
+                match machines with
+                | [ label ] -> Ok { Sections = [ label, parseSection r ] }
+                | labels ->
+                    Error(
+                        sprintf
+                            "it predates per-machine sections and its window folds %d machines' runs together, which no one section can hold; re-run `GateTimings --record`"
+                            labels.Length
+                    )
     with e ->
         Error e.Message
 
-/// Whether `existing`, the record's committed text, already holds `folded`:
-/// its render with `existing`'s own `foldedAt` is the text byte for byte.
-/// The text, not the parsed record, because a change to how the record is
-/// written (its note, a member) must rewrite a fold whose figures did not
-/// move, or the committed record stops being its own render.
-let holdsFold (existing: string) (folded: Timings) : bool =
-    match parseTimings existing with
-    | Ok e -> renderTimings { folded with FoldedAt = e.FoldedAt } = existing
-    | Error _ -> false
+/// `t` with `label`'s section set to `section`, then every section whose
+/// window ended more than `SectionAgeOut` before the newest section's
+/// dropped. Returns the record and the dropped sections' labels with the
+/// instant each window ended. The newest section is never dropped.
+let mergeSection (label: string) (section: TimingsSection) (t: Timings) : Timings * (string * DateTimeOffset) list =
+    let merged =
+        (label, section) :: (t.Sections |> List.filter (fun (l, _) -> l <> label))
+
+    let newest = merged |> List.map (fun (_, s) -> s.Until) |> List.max
+
+    let kept, dropped =
+        merged |> List.partition (fun (_, s) -> newest - s.Until <= SectionAgeOut)
+
+    {
+        Sections = kept |> List.sortWith ordinal
+    },
+    dropped |> List.sortWith ordinal |> List.map (fun (l, s) -> l, s.Until)
+
+/// What `GateTimings --record` writes, and what it says about it.
+type RecordFold = {
+    /// The record after the fold.
+    Record: Timings
+    /// Its text.
+    Text: string
+    /// The existing text already holds this fold: nothing to write.
+    Unchanged: bool
+    /// The sections the age-out dropped, with the instant each window ended.
+    Dropped: (string * DateTimeOffset) list
+    /// Why the existing text could not be read as a record, when it could
+    /// not: nothing in it is kept.
+    Discarded: string option
+}
+
+/// The fold of `label`'s `section` into the `existing` record text (absent
+/// when there is none), stamping `commit` as the section's `foldedAt`. When
+/// the existing text, with the section's own `foldedAt`, is already what the
+/// merge renders, it is `Unchanged`: the comparison is of text, not figures,
+/// so a change to how the record is written rewrites it.
+let recordFold
+    (existing: string option)
+    (label: string)
+    (section: TimingsSection)
+    (commit: string option)
+    : RecordFold =
+    let prior, discarded =
+        match existing |> Option.map parseTimings with
+        | None -> { Sections = [] }, None
+        | Some(Ok t) -> t, None
+        | Some(Error why) -> { Sections = [] }, Some why
+
+    let keptCommit =
+        prior.Sections
+        |> List.tryFind (fun (l, _) -> l = label)
+        |> Option.bind (fun (_, s) -> s.FoldedAt)
+
+    // A section dropped here when the text is unchanged can only be the
+    // folding machine's own: any other would have changed the text.
+    let asBefore, droppedAsBefore =
+        mergeSection label { section with FoldedAt = keptCommit } prior
+
+    let before = renderTimings asBefore
+
+    if existing |> Option.map (fun text -> text.Replace("\r\n", "\n")) = Some before then
+        {
+            Record = asBefore
+            Text = before
+            Unchanged = true
+            Dropped = droppedAsBefore
+            Discarded = None
+        }
+    else
+        let record, dropped = mergeSection label { section with FoldedAt = commit } prior
+
+        {
+            Record = record
+            Text = renderTimings record
+            Unchanged = false
+            Dropped = dropped
+            Discarded = discarded
+        }
 
 /// Read the record at the repository root `root`; `None` when it is absent
 /// or does not parse (`timingsFindings` names which).
@@ -1547,21 +1914,51 @@ let readTimings (root: string) : Timings option =
     else
         None
 
+/// The section a reader chose, and whether it is the reader's machine's.
+type ChosenSection = {
+    Label: string
+    Section: TimingsSection
+    /// The reader's own machine's section; otherwise the primary.
+    Own: bool
+}
+
+/// The section a reader on the machine labelled `label` reads: its own
+/// when the record carries one, else the primary (a CI runner, a machine
+/// that never folded).
+let chooseSection (label: string) (t: Timings) : ChosenSection option =
+    match t.Sections |> List.tryFind (fun (l, _) -> l = label) with
+    | Some(l, s) -> Some { Label = l; Section = s; Own = true }
+    | None ->
+        primarySection t
+        |> Option.map (fun (l, s) -> { Label = l; Section = s; Own = false })
+
+/// The section a finding names, and why it was the one read.
+let describeSection (chosen: ChosenSection) =
+    if chosen.Own then
+        sprintf "section %s, this machine's" chosen.Label
+    else
+        sprintf "section %s, the primary; this machine has none" chosen.Label
+
+/// The section the machine labelled `label` reads from the record at the
+/// repository root `root`, if there is one.
+let recordedSection (label: string) (root: string) : TimingsSection option =
+    readTimings root |> Option.bind (chooseSection label) |> Option.map _.Section
+
 /// Where a row's budget comes from.
 [<RequireQualifiedAccess>]
 type BudgetSource =
-    /// The record's median for the row, over `runs` runs.
+    /// The section's median for the row, over `runs` runs.
     | Measured of median: TimeSpan * runs: int
-    /// The row's declared seed: the record carries no median for it.
+    /// The row's declared seed: the section carries no median for it.
     | Seed of TimeSpan
     /// Neither.
     | Unbudgeted
 
-/// Where `row`'s budget comes from, given the record.
-let budgetSource (timings: Timings option) (row: GateLeg<Lane>) : BudgetSource =
+/// Where `row`'s budget comes from, given the chosen section.
+let budgetSource (section: TimingsSection option) (row: GateLeg<Lane>) : BudgetSource =
     match
-        timings
-        |> Option.bind (fun t -> t.Rows |> List.tryFind (fun (name, _) -> name = row.Name))
+        section
+        |> Option.bind (fun s -> s.Rows |> List.tryFind (fun (name, _) -> name = row.Name))
     with
     | Some(_, measured) -> BudgetSource.Measured(TimeSpan.FromSeconds measured.Median, measured.Runs)
     | None ->
@@ -1569,23 +1966,28 @@ let budgetSource (timings: Timings option) (row: GateLeg<Lane>) : BudgetSource =
         | Some s -> BudgetSource.Seed s
         | None -> BudgetSource.Unbudgeted
 
-/// The rows with every budget the record measures read from it; a row the
-/// record does not measure keeps its seed.
-let withRecordedBudgets (timings: Timings option) (rows: GateLeg<Lane> list) : GateLeg<Lane> list =
+/// The rows with every budget the chosen section measures read from it; a
+/// row the section does not measure keeps its seed.
+let withRecordedBudgets (section: TimingsSection option) (rows: GateLeg<Lane> list) : GateLeg<Lane> list =
     rows
     |> List.map (fun row ->
-        match budgetSource timings row with
+        match budgetSource section row with
         | BudgetSource.Measured(median, _) -> { row with Budget = Some median }
         | BudgetSource.Seed _
         | BudgetSource.Unbudgeted -> row)
 
-/// The record held against the rows, at `now`: the findings that make
-/// `GateReconcile` red (absent, unreadable, a row the record measures that
-/// `VerifyAll` does not run in the full lane, a row it runs that the record
-/// does not measure and that declares no seed), and the warnings that do
-/// not (the window ended more than `TimingsStaleAfter` ago).
+/// The record held against the rows by the machine labelled `label`, at
+/// `now`, over the section that machine reads (`chooseSection`), which
+/// every finding names. Red (`GateReconcile` fails): absent, unreadable,
+/// holding no section, a row the chosen section measures that `VerifyAll`
+/// does not run in the full lane, a row it runs that the chosen section
+/// does not measure and that declares no seed. Warnings: the chosen
+/// section's window ended more than `TimingsStaleAfter` ago, and another
+/// section measures a row `VerifyAll` no longer runs, which only a fold on
+/// that section's machine refreshes, so it never refuses this machine.
 let timingsFindings
     (rows: GateLeg<Lane> list)
+    (label: string)
     (now: DateTimeOffset)
     (recordText: string option)
     : string list * string list =
@@ -1595,32 +1997,57 @@ let timingsFindings
         match parseTimings text with
         | Error why -> [ sprintf "%s is not a timings record: %s" GateTimingsFile why ], []
         | Ok t ->
-            let local = localRows rows
-            let measured = t.Rows |> List.map fst |> Set.ofList
+            match chooseSection label t with
+            | None ->
+                [
+                    sprintf "%s holds no section; `GateTimings --record` writes one" GateTimingsFile
+                ],
+                []
+            | Some chosen ->
+                let local = localRows rows
 
-            let errors = [
-                for name in measured do
-                    if not (local |> List.exists (fun r -> r.Name = name)) then
+                let runs name =
+                    local |> List.exists (fun r -> r.Name = name)
+
+                let named = describeSection chosen
+                let measured = chosen.Section.Rows |> List.map fst |> Set.ofList
+
+                let errors = [
+                    for name in measured do
+                        if not (runs name) then
+                            sprintf
+                                "%s (%s) measures `%s`, which is no row VerifyAll runs in the full lane; re-run `GateTimings --record`"
+                                GateTimingsFile
+                                named
+                                name
+
+                    for row in local do
+                        if not (Set.contains row.Name measured) && row.Budget.IsNone then
+                            sprintf
+                                "row `%s` has no median in %s (%s) and declares no seed; re-run `GateTimings --record` over a window it ran in, or give it a seed"
+                                row.Name
+                                GateTimingsFile
+                                named
+                ]
+
+                let warnings = [
+                    if now - chosen.Section.Until > TimingsStaleAfter then
                         sprintf
-                            "%s measures `%s`, which is no row VerifyAll runs in the full lane; re-run `GateTimings --record`"
+                            "%s (%s): its window ended %s, more than %d days ago; run `GateTimings --record` and commit it"
                             GateTimingsFile
-                            name
+                            named
+                            (stampText chosen.Section.Until)
+                            (int TimingsStaleAfter.TotalDays)
 
-                for row in local do
-                    if not (Set.contains row.Name measured) && row.Budget.IsNone then
-                        sprintf
-                            "row `%s` has no median in %s and declares no seed; re-run `GateTimings --record` over a window it ran in, or give it a seed"
-                            row.Name
-                            GateTimingsFile
-            ]
+                    for other, section in t.Sections do
+                        if other <> chosen.Label then
+                            for name, _ in section.Rows do
+                                if not (runs name) then
+                                    sprintf
+                                        "%s (section %s, another machine's) measures `%s`, which is no row VerifyAll runs in the full lane; only a `GateTimings --record` on that machine refreshes it"
+                                        GateTimingsFile
+                                        other
+                                        name
+                ]
 
-            let warnings = [
-                if now - t.Until > TimingsStaleAfter then
-                    sprintf
-                        "%s's window ended %s, more than %d days ago; run `GateTimings --record` and commit it"
-                        GateTimingsFile
-                        (stampText t.Until)
-                        (int TimingsStaleAfter.TotalDays)
-            ]
-
-            errors, warnings
+                errors, warnings

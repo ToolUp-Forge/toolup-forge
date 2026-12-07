@@ -8,11 +8,10 @@ open ToolUp.Remoting.Json.SystemTextJson
 open ToolUp.Platform
 open ToolUp.Platform.BlobStorage
 open ToolUp.Platform.Secrets
-open ToolUp.Platform.Config.TeamManagement
 open ToolUp.Platform.Infra
 open ToolUp.Platform.Config
 
-// ─── Phase 10h — OAuth refresh audit payload decoding ──────────────
+// ─── OAuth refresh audit payload decoding ──────────────
 //
 // `IAuditLog` writes every `AuditEvent` (incl. the four
 // `_platform.oauth.refresh` cases) through `IEventStore` under
@@ -49,8 +48,8 @@ let private decodeOAuthRefreshPayload<'T> (json: string) : 'T option =
 // requires a persistent scope to be useful.
 //
 // **Write gating.** `SaveDataSource` / `DeleteDataSource` /
-// `TriggerRefresh` require Owner / Admin in `Team` / `MultiTeam`
-// mode (via `TeamRoles.canWriteTeamConfig`). Read paths
+// `TriggerRefresh` pass `WriteGate.require` on
+// `WriteGate.Surface.DataSources`. Read paths
 // (`ListDataSources`, `GetDataSource`, `ListRecentRuns`) are
 // ungated within the caller's scope — any team member can inspect
 // the team's data sources — but a reader who fails the write gate
@@ -80,7 +79,7 @@ let dataIngestionApi (ctx: HttpContext) : IDataIngestionApi =
         | :? IJobScheduler as s -> Some s
         | _ -> None
 
-    // Phase 10h — token-status read path. Both are optional: deployments
+    // Token-status read path. Both are optional: deployments
     // without `OAuthRefresher = FeatureMode.Enabled` will not register
     // an `IOAuthTokenRefresher`, and deployments running `AuditLog =
     // FeatureMode.Disabled` will register `NoOpAuditLog` (no event store reads to
@@ -101,7 +100,7 @@ let dataIngestionApi (ctx: HttpContext) : IDataIngestionApi =
 
     let scopeOpt = AccessContext.configScope accessContext
 
-    // Phase 1042 — the scope the middleware resolved and recorded for this
+    // The scope the middleware resolved and recorded for this
     // request (the same read as `JobApiHandler`'s: `ScopeResolution.forRequest`
     // compiles after this file). A queued refresh scheduled under it runs
     // under it, so the refresh's delivery reaches a delivery-completed hook
@@ -112,25 +111,12 @@ let dataIngestionApi (ctx: HttpContext) : IDataIngestionApi =
         | true, (:? ResolvedScope as scope) -> Some scope
         | _ -> None
 
-    // Owner/Admin write gate — same shape as ConfigHandler.ensureWriteAllowed
-    // and JobApiHandler.ensureWriteAllowed.
-    let ensureWriteAllowed () : Async<Result<unit, string>> = async {
-        match accessContext.Subject with
-        | TeamMember(userId, teamId) ->
-            match ctx.RequestServices.GetService(typeof<ITeamStore>) with
-            | :? ITeamStore as ts ->
-                let! role = ts.GetMemberRole(TeamId teamId, UserId userId)
-
-                match role with
-                | Some r when TeamRoles.canWriteTeamConfig r -> return Ok()
-                | Some r ->
-                    return
-                        Error
-                            $"Only team owners and admins can manage data sources. Your role: {TeamRoles.displayName r}."
-                | None -> return Error "You are not a member of this team."
-            | _ -> return Error "Team management is not available in this deployment."
-        | _ -> return Ok()
-    }
+    let ensureWriteAllowed () : Async<Result<unit, string>> =
+        WriteGate.requireDescribed
+            (WriteGate.teamsOf ctx)
+            WriteGate.Surface.DataSources
+            "manage data sources"
+            accessContext
 
     let withWriteScope (f: IDataSourceConfigStore -> StorageScope -> Async<Result<'T, string>>) = async {
         match configStore, scopeOpt with
@@ -244,7 +230,7 @@ let dataIngestionApi (ctx: HttpContext) : IDataIngestionApi =
                 | _ -> return []
             }
 
-        // ─── Phase 10b — OAuth credential lifecycle ─────────────────
+        // ─── OAuth credential lifecycle ─────────────────
 
         BeginOAuth =
             fun (sourceId, flowName) ->
@@ -398,7 +384,7 @@ let dataIngestionApi (ctx: HttpContext) : IDataIngestionApi =
                             return Ok()
                 })
 
-        // ─── Phase 10h — token-status read path ─────────────────────
+        // ─── Token-status read path ─────────────────────
 
         GetTokenStatus =
             fun sourceId -> async {

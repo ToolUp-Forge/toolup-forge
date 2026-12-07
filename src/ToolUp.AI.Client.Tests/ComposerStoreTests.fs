@@ -106,7 +106,7 @@ let private hydrate (sliced: bool) (report: Hydrated -> unit) : unit =
             Client.dispatchers
             (capture (Client.viewSliced store config modules Client.emptyChrome))
         |> Client.mountAt placeholder Fuaran.MVU.React.Hydrate store
-        |> ignore
+        |> fun mounted -> NodeTest.atCaseEnd (fun () -> mounted.Unmount())
     else
         Client.programOver
             config
@@ -116,7 +116,7 @@ let private hydrate (sliced: bool) (report: Hydrated -> unit) : unit =
             Client.dispatchers
             (capture (Client.viewWithSignIn config modules Client.emptyChrome))
         |> Client.mountAt placeholder Fuaran.MVU.React.Hydrate (Fuaran.MVU.React.ModelStore())
-        |> ignore
+        |> fun mounted -> NodeTest.atCaseEnd (fun () -> mounted.Unmount())
 
     JS.setTimeout
         (fun () ->

@@ -33,6 +33,7 @@ ToolUp.Forms.EntityRegistrations (class)
 ToolUp.Forms.EntityRegistrations.formSchemaRegistration : ToolUp.Platform.EntityTypes+EntityRegistration`1[ToolUp.Forms.FormSchema+FormSchema] { get }
 ToolUp.Forms.EntityRegistrations.submissionRegistration : ToolUp.Platform.EntityTypes+EntityRegistration`1[ToolUp.Forms.FormSubmission+Submission] { get }
 ToolUp.Forms.FormApiHandler (class)
+ToolUp.Forms.FormApiHandler.WriteSurface : System.String (literal)
 ToolUp.Forms.FormApiHandler.formApi(ToolUp.Forms.IFormStore+IFormStore, ToolUp.Forms.IWorkflowEngine+IWorkflowEngine, Microsoft.FSharp.Collections.FSharpMap`2[System.String, Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.Unit, System.String]]], ToolUp.Platform.IAuditLog, Microsoft.FSharp.Collections.FSharpMap`2[System.String, ToolUp.Forms.Workflow+WorkflowDefinition], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Scope.IShareTokenStore], Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.INotificationChannel], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.BlobStorage+IBlobStorage], ToolUp.Forms.AnalyserCache+IAnalyserCache, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Forms.IFormSubmissionAnalyser+IFormSubmissionAnalyser], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.ShareTokenRateLimit], Microsoft.AspNetCore.Http.HttpContext) : ToolUp.Forms.FormApi+IFormApi
 ToolUp.Forms.FormStore (class)
 ToolUp.Forms.FormStore.ListSchemasLoadFailedTotal : System.String (literal)

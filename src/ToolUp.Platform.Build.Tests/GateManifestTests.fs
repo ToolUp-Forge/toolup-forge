@@ -355,4 +355,89 @@ let tests =
                 (fun () -> Gate.verdictOf (fun () -> raise (InvalidOperationException "harness")) |> ignore)
                 "any other exception is a harness fault"
         }
+
+        testList "the record's CI-only legs" [
+            // Derived without `ciOnlyLegs`: a row that names a CI job and is not
+            // among the rows `VerifyAll` runs in the full lane.
+            let expected =
+                let local = GateManifest.localRows rows |> List.map _.Name
+
+                rows
+                |> List.filter (fun r -> not (List.isEmpty (GateManifest.jobsOf r)) && not (List.contains r.Name local))
+                |> List.map _.Name
+
+            test "the legs are the rows a CI job runs and VerifyAll does not, in row order" {
+                let legs = GateManifest.ciOnly rows |> List.map (fun (leg, _, _) -> leg)
+                Expect.equal legs expected "the legs follow the rule, not a hand list"
+                Expect.isGreaterThanOrEqual legs.Length 11 "the wire, snippet, template, browser, perf and proof legs"
+
+                for name in [ "DocSnippets"; "Templates"; "BrowserSmoke"; "Proofs" ] do
+                    Expect.contains legs name (sprintf "%s is a leg" name)
+
+                for name in
+                    [
+                        "SemVerBump"
+                        "PublishedPackages"
+                        "CoreWebVitals"
+                        "Platform"
+                        "CloudParity"
+                    ] do
+                    Expect.isFalse
+                        (List.contains name legs)
+                        (sprintf "%s is not a leg: release-only, site-less, or a local row a CI job arms" name)
+            }
+
+            test "the rendered record names every leg with its command and its reads" {
+                let record = GateManifest.renderGateReads ()
+
+                for leg, command, reads in GateManifest.ciOnly rows do
+                    Expect.stringContains record (sprintf "\"leg\": \"%s\"" leg) (sprintf "the record names %s" leg)
+
+                    Expect.equal
+                        command
+                        (sprintf "dotnet run --project Build.fsproj -- Gate --run %s" leg)
+                        "a leg runs locally through Gate --run"
+
+                    Expect.stringContains record (sprintf "\"command\": \"%s\"" command) "the command is rendered"
+                    Expect.isNonEmpty reads (sprintf "%s reads something" leg)
+            }
+
+            test "a new CI-only row appears in the rendered record with no other edit, reading everything" {
+                let added: GateLeg<Lane> = {
+                    Name = "NewCiCheck"
+                    Kind = LegKind.Script "dev-scripts/new-ci-check.ps1"
+                    Lanes = set [ Lane.Full ]
+                    Where = set [ Site.Ci "new-ci-check" ]
+                    Reads = [ Input.Tree ]
+                    Budget = None
+                    Floor = None
+                }
+
+                let record = GateManifest.renderGateReadsOf (rows @ [ added ])
+
+                Expect.stringContains
+                    record
+                    "\"leg\": \"NewCiCheck\",\n      \"command\": \"dotnet run --project Build.fsproj -- Gate --run NewCiCheck\",\n      \"reads\": [\n        \"**\"\n      ]"
+                    "the undeclared leg is rendered with its command and the honest default"
+
+                Expect.isFalse
+                    ((GateManifest.renderGateReads ()).Contains "NewCiCheck")
+                    "the manifest's own render does not carry the fabricated row"
+            }
+
+            test "a ciOnlyReads key that is no CI-only leg is a finding (go-red: DocSnippets moves to the release)" {
+                let moved =
+                    rows
+                    |> List.map (fun r ->
+                        if r.Name = "DocSnippets" then
+                            { r with Where = set [ Site.Release ] }
+                        else
+                            r)
+
+                Expect.exists
+                    (GateManifest.gateReadsFindings moved None)
+                    (fun f -> f.Contains "ciOnlyReads names `DocSnippets`")
+                    "the declaration outlived its leg"
+            }
+        ]
     ]

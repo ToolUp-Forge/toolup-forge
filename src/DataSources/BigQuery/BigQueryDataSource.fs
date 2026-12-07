@@ -33,6 +33,14 @@ open ToolUp.Platform.Infra
 // **Query output is RFC 4180 CSV** with a header row (see
 // `ToolUp.DataSources.Common.Csv`). `sql` is BigQuery Standard SQL
 // unless `use_legacy_sql = true`.
+//
+// **The host's Google identity is the deployment's to grant, never a
+// source's.** `use_default_credentials` is a source's REQUEST for
+// application-default credentials; the connector honours it only for a
+// call the composition grants (`createWithAmbientCredentials`, or
+// `createWithDefaultCredentials` for a deployment with no secret store)
+// and refuses it by name otherwise, so a saved config cannot borrow the
+// server's workload identity.
 
 /// Parsed, validated view of one BigQuery source's `ConnectionScope`.
 type BigQuerySourceSettings = {
@@ -54,9 +62,11 @@ type BigQuerySourceSettings = {
     /// Interpret `sql` as BigQuery Legacy SQL. Defaults to false —
     /// Standard SQL — which is what every modern deployment wants.
     UseLegacySql: bool
-    /// Use Google application-default credentials (workload identity,
-    /// a metadata server, `GOOGLE_APPLICATION_CREDENTIALS`) instead of
-    /// a service-account JSON blob from `ISecretStore`.
+    /// Ask for Google application-default credentials (workload
+    /// identity, a metadata server, `GOOGLE_APPLICATION_CREDENTIALS`)
+    /// instead of a service-account JSON blob from `ISecretStore`.
+    /// Honoured only where the composition grants the call the host's
+    /// identity; refused by name otherwise.
     UseDefaultCredentials: bool
 }
 
@@ -138,13 +148,22 @@ let nullableFromMode (mode: string) : bool =
     let m = (if isNull mode then "" else mode).Trim().ToUpperInvariant()
     m <> "REQUIRED"
 
-type private BigQueryDataSourceImpl(secretStore: ISecretStore option) =
+/// The refusal for a call that asks for the host's Google identity
+/// without the composition granting it.
+let private ambientRefused (ctx: DataSourceCallContext) : IngestionError =
+    SchemaMismatch
+        $"BigQuery source '%s{ctx.Config.Id}' sets 'use_default_credentials', and this connector was not composed to let it use the host's Google identity: store a service-account credential under '%s{ctx.Config.CredentialKey}' and unset the key, or compose the connector with BigQueryDataSource.createWithAmbientCredentials"
+
+type private BigQueryDataSourceImpl(secretStore: ISecretStore option, mayUseAmbient: DataSourceCallContext -> bool) =
 
     let buildClient (ctx: DataSourceCallContext) (settings: BigQuerySourceSettings) = async {
         if settings.UseDefaultCredentials then
-            let! credential = GoogleCredential.GetApplicationDefaultAsync() |> Async.AwaitTask
-            let! client = BigQueryClient.CreateAsync(settings.ProjectId, credential) |> Async.AwaitTask
-            return Ok client
+            if mayUseAmbient ctx then
+                let! credential = GoogleCredential.GetApplicationDefaultAsync() |> Async.AwaitTask
+                let! client = BigQueryClient.CreateAsync(settings.ProjectId, credential) |> Async.AwaitTask
+                return Ok client
+            else
+                return Error(ambientRefused ctx)
         else
             match! Credentials.resolve secretStore ctx with
             | Error err -> return Error err
@@ -184,20 +203,21 @@ type private BigQueryDataSourceImpl(secretStore: ISecretStore option) =
                     return! body settings client
         })
 
-    // Phase 834 — `Query` emits RFC 4180 CSV; declared, not implied.
+    // `Query` emits RFC 4180 CSV; declared, not implied.
     interface IDeclaresPayloadFormat with
         member _.PayloadFormat = PayloadFormat.Csv
 
-    // Phase 1017 — OPTIONAL: the service-account JSON is read only when
+    // OPTIONAL: the service-account JSON is read only when
     // `use_default_credentials` is off; on, the client takes Google
-    // application-default credentials and no secret is consulted.
+    // application-default credentials where the composition grants them
+    // and no secret is consulted.
     interface IDeclaresCredentialNeed with
         member _.CredentialNeed = CredentialNeed.Optional
 
     interface IDataSource with
         member _.Kind = Kind
 
-        // Phase 1095 — a query against BigQuery has no location a delivery can
+        // A query against BigQuery has no location a delivery can
         // watch, and it emits only the CSV it declares: nothing beyond the five
         // members (what the capability probes answered before the record).
         member _.Capabilities = ConnectorCapabilities.none
@@ -271,14 +291,30 @@ type private BigQueryDataSourceImpl(secretStore: ISecretStore option) =
 /// Build the connector with an `ISecretStore` holding the
 /// service-account JSON under each source's `CredentialKey`. The
 /// store is consulted per call, so a rotated key takes effect without
-/// reconstructing the connector.
+/// reconstructing the connector. A source that sets
+/// `use_default_credentials` is REFUSED by name, never run under the
+/// host's Google identity.
 let create (secretStore: ISecretStore) : IDataSource =
-    BigQueryDataSourceImpl(Some secretStore) :> IDataSource
+    BigQueryDataSourceImpl(Some secretStore, (fun _ -> false)) :> IDataSource
 
-/// Build the connector for a deployment running under Google
-/// application-default credentials (workload identity on GKE, the GCE
-/// metadata server, `GOOGLE_APPLICATION_CREDENTIALS`). Every source
-/// wired to this instance must set
-/// `use_default_credentials = true` in its `ConnectionScope`.
+/// Build the connector with an `ISecretStore`, and honour a source's
+/// `use_default_credentials` (workload identity on GKE, the GCE metadata
+/// server, `GOOGLE_APPLICATION_CREDENTIALS`) for a call when
+/// `mayUseAmbient` answers true for it. Restrict the grant to the
+/// sources the deployment itself declared:
+/// `fun ctx -> declared |> List.exists (fun d -> d.Source = ctx.Config)`
+/// admits only a call whose whole config is the declared one, so a
+/// request that saves a look-alike config is still refused.
+let createWithAmbientCredentials
+    (secretStore: ISecretStore)
+    (mayUseAmbient: DataSourceCallContext -> bool)
+    : IDataSource =
+    BigQueryDataSourceImpl(Some secretStore, mayUseAmbient) :> IDataSource
+
+/// Build the connector for a deployment with no secret store running
+/// under Google application-default credentials. Every source wired to
+/// this instance must set `use_default_credentials = true` in its
+/// `ConnectionScope`, and every such source runs as the host, so
+/// compose it only where no request can save a source of this kind.
 let createWithDefaultCredentials () : IDataSource =
-    BigQueryDataSourceImpl(None) :> IDataSource
+    BigQueryDataSourceImpl(None, (fun _ -> true)) :> IDataSource

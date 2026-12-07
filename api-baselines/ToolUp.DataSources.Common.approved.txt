@@ -29,6 +29,7 @@ ToolUp.DataSources.Common.Csv.absentIfEmpty(System.String) : System.String
 ToolUp.DataSources.Common.Csv.distinguishesNull(Microsoft.FSharp.Core.FSharpOption`1[System.String]) : System.Boolean
 ToolUp.DataSources.Common.Csv.escapeField(System.String) : System.String
 ToolUp.DataSources.Common.Csv.ofReader(System.Data.Common.DbDataReader) : Microsoft.FSharp.Control.FSharpAsync`1[System.Byte[]]
+ToolUp.DataSources.Common.Csv.ofReaderWithin(ToolUp.DataSources.Common.ResultCap, System.Data.Common.DbDataReader) : Microsoft.FSharp.Control.FSharpAsync`1[System.Byte[]]
 ToolUp.DataSources.Common.Csv.readDecimal(Microsoft.FSharp.Core.FSharpOption`1[System.String], System.String, System.Boolean) : Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Platform.DatasetValue, System.String]
 ToolUp.DataSources.Common.Csv.readField(Microsoft.FSharp.Core.FSharpOption`1[System.String], System.String, System.Boolean) : ToolUp.DataSources.Common.Csv+PayloadField
 ToolUp.DataSources.Common.Csv.renderCell(System.Data.Common.DbDataReader, System.Int32) : System.String
@@ -424,6 +425,31 @@ ToolUp.DataSources.Common.PagedOutcome`1.Failure : Microsoft.FSharp.Core.FSharpO
 ToolUp.DataSources.Common.PagedOutcome`1.Pages : System.Int32 { get }
 ToolUp.DataSources.Common.PagedOutcome`1.ResumeFrom : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.DataSources.Common.PageCursor] { get }
 ToolUp.DataSources.Common.PagedOutcome`1.State : State { get }
+ToolUp.DataSources.Common.ResultCap (class)
+ToolUp.DataSources.Common.ResultCap..ctor(System.Int64, System.Int64)
+ToolUp.DataSources.Common.ResultCap.MaxBytes : System.Int64 { get }
+ToolUp.DataSources.Common.ResultCap.MaxRows : System.Int64 { get }
+ToolUp.DataSources.Common.ResultCapExceeded (class)
+ToolUp.DataSources.Common.ResultCapExceeded..ctor()
+ToolUp.DataSources.Common.ResultCapExceeded..ctor(ToolUp.DataSources.Common.ResultCapLimit, System.Int64)
+ToolUp.DataSources.Common.ResultCapExceeded.limit : ToolUp.DataSources.Common.ResultCapLimit { get }
+ToolUp.DataSources.Common.ResultCapExceeded.maximum : System.Int64 { get }
+ToolUp.DataSources.Common.ResultCapLimit (class)
+ToolUp.DataSources.Common.ResultCapLimit.Bytes : ToolUp.DataSources.Common.ResultCapLimit { get }
+ToolUp.DataSources.Common.ResultCapLimit.IsBytes : System.Boolean { get }
+ToolUp.DataSources.Common.ResultCapLimit.IsRows : System.Boolean { get }
+ToolUp.DataSources.Common.ResultCapLimit.Rows : ToolUp.DataSources.Common.ResultCapLimit { get }
+ToolUp.DataSources.Common.ResultCapLimit.Tag : System.Int32 { get }
+ToolUp.DataSources.Common.ResultCapLimit+Tags (class)
+ToolUp.DataSources.Common.ResultCapLimit+Tags.Bytes : System.Int32 (literal)
+ToolUp.DataSources.Common.ResultCapLimit+Tags.Rows : System.Int32 (literal)
+ToolUp.DataSources.Common.ResultCapModule (class)
+ToolUp.DataSources.Common.ResultCapModule.DefaultMaxBytes : System.Int64 (literal)
+ToolUp.DataSources.Common.ResultCapModule.DefaultMaxRows : System.Int64 (literal)
+ToolUp.DataSources.Common.ResultCapModule.configure(ToolUp.DataSources.Common.ResultCap) : System.Void
+ToolUp.DataSources.Common.ResultCapModule.current() : ToolUp.DataSources.Common.ResultCap
+ToolUp.DataSources.Common.ResultCapModule.defaults : ToolUp.DataSources.Common.ResultCap { get }
+ToolUp.DataSources.Common.ResultCapModule.describe(ToolUp.DataSources.Common.ResultCapLimit, System.Int64) : System.String
 ToolUp.DataSources.Common.RetryAfterHandling (class)
 ToolUp.DataSources.Common.RetryAfterHandling.Ignore : ToolUp.DataSources.Common.RetryAfterHandling { get }
 ToolUp.DataSources.Common.RetryAfterHandling.IsHoldUpTo : System.Boolean { get }

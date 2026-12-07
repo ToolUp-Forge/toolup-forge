@@ -187,6 +187,16 @@ module TabularReader =
         | ColumnType.Bool -> "a boolean (true/false, yes/no, 1/0)"
         | ColumnType.Choice allowed -> "one of: " + String.concat ", " allowed
 
+    /// A schema regex is tenant-authored, so one match is bounded: a cell
+    /// that runs past this is a validation failure for that cell.
+    let private patternMatchTimeout = TimeSpan.FromSeconds 2.0
+
+    let private matchesWithinTimeout (regex: Regex) (text: string) : bool =
+        try
+            regex.IsMatch text
+        with :? RegexMatchTimeoutException ->
+            false
+
     /// Compile the schema once, eagerly — an invalid `Pattern`
     /// regex is a schema-authoring bug and throws here (with the
     /// column named) before any row is read, never mid-stream.
@@ -197,7 +207,7 @@ module TabularReader =
                 column.Constraints.Pattern
                 |> Option.map (fun pattern ->
                     try
-                        Regex(sprintf "^(?:%s)$" pattern, RegexOptions.CultureInvariant)
+                        Regex(sprintf "^(?:%s)$" pattern, RegexOptions.CultureInvariant, patternMatchTimeout)
                     with :? ArgumentException as ex ->
                         invalidArg
                             "schema"
@@ -280,7 +290,7 @@ module TabularReader =
                     Error(cellError rowIndex plan cell.RawText (Some(ConstraintViolation.TooLong(max, text.Length))))
                 | _ ->
                     match plan.Pattern with
-                    | Some regex when not (regex.IsMatch text) ->
+                    | Some regex when not (matchesWithinTimeout regex text) ->
                         Error(
                             cellError
                                 rowIndex

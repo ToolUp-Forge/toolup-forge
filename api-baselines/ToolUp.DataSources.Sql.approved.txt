@@ -42,8 +42,11 @@ ToolUp.DataSources.Sql.SqlBinding.clickHouseType(ToolUp.Platform.BoundValue) : S
 ToolUp.DataSources.Sql.SqlBinding.scan(ToolUp.DataSources.Sql.SqlBackend, System.String) : Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.DataSources.Sql.StatementPiece], System.String]
 ToolUp.DataSources.Sql.SqlBinding.translate(ToolUp.DataSources.Sql.SqlBackend, ToolUp.Platform.BoundStatement) : Microsoft.FSharp.Core.FSharpResult`2[ToolUp.DataSources.Sql.BackendStatement, ToolUp.Platform.Infra.BoundStatementError]
 ToolUp.DataSources.Sql.SqlDataSource (class)
+ToolUp.DataSources.Sql.SqlDataSource.DefaultMaxCommandTimeoutSeconds : System.Int32 (literal)
 ToolUp.DataSources.Sql.SqlDataSource.Kind : System.String (literal)
+ToolUp.DataSources.Sql.SqlDataSource.clampCommandTimeout(System.Int32) : System.Int32
 ToolUp.DataSources.Sql.SqlDataSource.composeConnectionString(System.String, Microsoft.FSharp.Core.FSharpOption`1[System.String]) : System.String
+ToolUp.DataSources.Sql.SqlDataSource.configureMaxCommandTimeout(System.Int32) : System.Void
 ToolUp.DataSources.Sql.SqlDataSource.create(ToolUp.Platform.Secrets+ISecretStore) : ToolUp.Platform.Infra.IDataSource
 ToolUp.DataSources.Sql.SqlDataSource.createWithKind(System.String, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Secrets+ISecretStore]) : ToolUp.Platform.Infra.IDataSource
 ToolUp.DataSources.Sql.SqlDataSource.createWithoutSecrets() : ToolUp.Platform.Infra.IDataSource

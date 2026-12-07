@@ -42,6 +42,7 @@ let private forcingTable = [
         "src/ToolUp.Platform.Build/Build/SDK.Build.fs"
         "dev-scripts/verify.ps1"
         "README.md"
+        "gate-exceptions.json"
     ]
     "toolchain", [ "global.json"; "nuget.config"; "samples/X/NuGet.Config" ], [ "src/x/global-config.json" ]
     "composition-root",
@@ -782,6 +783,24 @@ let tests =
                 Expect.isTrue
                     (graphOver [ "src/Umbrella/Server/B1.fs"; "Directory.Build.props" ]).Forced
                     "falsifier: the same change with its note in the props forces the full lane"
+
+            testCase "a held count is a record row: editing one forces nothing and the graph selects"
+            <| fun () ->
+                let code = graphOver [ "src/Umbrella/Server/B1.fs" ]
+                let row = graphOver [ "src/Umbrella/Server/B1.fs"; "gate-exceptions.json" ]
+                Expect.isFalse row.Forced (sprintf "a record row forced the full lane: %A" row.Fired)
+                Expect.isEmpty row.Fired "a forcing rule fired on the record"
+                Expect.equal (selectedPacks row) (selectedPacks code) "the row changed what the graph selects"
+                Expect.equal (skippedPacks row) (skippedPacks code) "the row changed what the graph skips"
+
+                Expect.equal
+                    (row.Graph |> Option.map _.Unowned)
+                    (Some [ "gate-exceptions.json" ])
+                    "the record is an unowned path, which selects nothing"
+
+                Expect.isTrue
+                    (graphOver [ "src/Umbrella/Server/B1.fs"; "Build.fs" ]).Forced
+                    "falsifier: the same change with its count held in the build script forces the full lane"
 
             testCase "the graph manifest says its source and reads back to itself"
             <| fun () ->

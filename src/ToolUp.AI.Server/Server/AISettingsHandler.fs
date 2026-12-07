@@ -7,11 +7,16 @@ open ToolUp.Platform
 open ToolUp.Platform.AI
 open ToolUp.Platform.Providers
 open ToolUp.Platform.Secrets
-open ToolUp.Platform.Config.TeamManagement
+open ToolUp.Platform.Config
 open ToolUp.AI
 open ToolUp.Platform.Infra
 open ToolUp.Platform.Jobs
 open ToolUp.Platform.Compose
+
+/// The module name a service account declares `Write` on to change a
+/// scope's AI settings through this API (`WriteGate.require`).
+[<Literal>]
+let WriteSurface = "_platform.ai_settings"
 
 // ─── Test-connection payload ─────────────────────────────────────
 
@@ -158,34 +163,12 @@ let aiSettingsApi (factory: IAIProviderFactory) (providerProfile: IProviderProfi
         | _ -> ()
     }
 
-    /// In Team mode only Owner and Admin roles may write team-scoped
-    /// AI configuration (decision point 2 of the BYOK plan: team AIs
-    /// are team-managed, no personal overrides; this is the enforcement
-    /// of that for write operations). Members can still READ the team's
-    /// config (GetMyConfig is not gated).
-    ///
-    /// Other modes are ungated — Individual / AuthenticatedEphemeral
-    /// users own their user-scope config; Anonymous is blocked by the
-    /// scope-None path in `withScope`.
-    let ensureWriteAllowed () : Async<Result<unit, string>> = async {
-        match accessContext.Subject with
-        | TeamMember(userId, teamId) ->
-            match ctx.RequestServices.GetService(typeof<ITeamStore>) with
-            | :? ITeamStore as ts ->
-                let! role = ts.GetMemberRole(TeamId teamId, UserId userId)
-
-                match role with
-                | Some r when TeamRoles.canWriteTeamConfig r -> return Ok()
-                | Some r ->
-                    return
-                        Error
-                            $"Only team owners and admins can modify team AI settings. Your role: {TeamRoles.displayName r}."
-                | None -> return Error "You are not a member of this team."
-            | _ ->
-                // ITeamStore not registered — deployment misconfiguration.
-                return Error "Team management is not available in this deployment."
-        | _ -> return Ok()
-    }
+    /// Team AIs are team-managed with no personal overrides, so in a team
+    /// only Owner and Admin write the team's AI configuration; members still
+    /// READ it (`GetMyConfig` is not gated). Every other subject kind has
+    /// the verdict `WriteGate.require` states.
+    let ensureWriteAllowed () : Async<Result<unit, string>> =
+        WriteGate.requireDescribed (WriteGate.teamsOf ctx) WriteSurface "modify team AI settings" accessContext
 
     /// Common preamble for reads: resolve scope or short-circuit with
     /// an error message suitable for the client.

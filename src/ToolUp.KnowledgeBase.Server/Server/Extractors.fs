@@ -13,6 +13,8 @@ open SharedTypes
 open KnowledgeBase.ServerJsonHelpers
 open ToolUp.Platform.Infra
 
+module PackageBounds = ToolUp.Tabular.PackageBounds
+
 // ─── Text extraction ──────────────────────────────────────────────
 
 let makeChunk
@@ -127,6 +129,9 @@ type Part =
     /// Content whose text only OCR could recover, and no OCR is composed.
     /// It yields no chunk; it is what the empty-extraction status reads.
     | Unread of Textless
+    /// An Office package refused before it was opened, because it passed one
+    /// of its bounds. It yields no chunk; the document fails, naming the bound.
+    | Refused of PackageBounds.PackageViolation
 
 /// The document a list of parts was read from.
 type PartSource = {
@@ -229,7 +234,8 @@ let chunksOf (origin: ChunkOrigin) (source: PartSource) (parts: Part list) : (Te
                             parseRowRange group |> Option.defaultValue (2, data.Rows.Length + 1)
 
                         emit (sprintf "rows %d–%d" startRow endRow) group (RowGroup(startRow, endRow))
-            | Unread _ -> ()
+            | Unread _
+            | Refused _ -> ()
     ]
 
 /// What an extraction needs beside the document: the OCR and table
@@ -372,74 +378,87 @@ let private image: Extractor = {
         }
 }
 
+/// The parts `read` takes from an Office package, once the package has
+/// passed `PackageLimits.defaults`; a package that does not is one `Refused`
+/// part, and is never opened.
+let private withPackage
+    (openBounded: PackageBounds.PackageLimits -> Stream -> Result<'Document, PackageBounds.PackageViolation>)
+    (input: ExtractInput)
+    (read: 'Document -> Part list)
+    : Part list when 'Document :> IDisposable =
+    use stream = new MemoryStream(input.Bytes)
+
+    match openBounded PackageBounds.PackageLimits.defaults stream with
+    | Error violation -> [ Refused violation ]
+    | Ok document ->
+        use document = document
+        read document
+
 /// PPTX: each slide's text, headed by its number and title.
 let private pptx: Extractor = {
     Formats = [ "pptx" ]
     Parts =
         fun _ input -> async {
-            use stream = new MemoryStream(input.Bytes)
+            return
+                withPackage PackageBounds.openPresentation input (fun presentation ->
+                    let slideIds =
+                        presentation.PresentationPart.Presentation.SlideIdList.Elements<
+                            DocumentFormat.OpenXml.Presentation.SlideId
+                         >()
 
-            use presentation =
-                DocumentFormat.OpenXml.Packaging.PresentationDocument.Open(stream, false)
+                    [
+                        for slideNum, slideId in Seq.indexed slideIds |> Seq.map (fun (i, s) -> i + 1, s) do
+                            let slidePart =
+                                presentation.PresentationPart.GetPartById(slideId.RelationshipId.Value)
+                                :?> DocumentFormat.OpenXml.Packaging.SlidePart
 
-            let slideIds =
-                presentation.PresentationPart.Presentation.SlideIdList.Elements<
-                    DocumentFormat.OpenXml.Presentation.SlideId
-                 >()
+                            // A title placeholder has PlaceholderShape.Type = Title or
+                            // CenteredTitle (or no type at all).
+                            let title =
+                                slidePart.Slide.Descendants<DocumentFormat.OpenXml.Presentation.Shape>()
+                                |> Seq.tryPick (fun sp ->
+                                    let appNv =
+                                        if sp.NonVisualShapeProperties <> null then
+                                            sp.NonVisualShapeProperties.ApplicationNonVisualDrawingProperties
+                                        else
+                                            null
 
-            return [
-                for slideNum, slideId in Seq.indexed slideIds |> Seq.map (fun (i, s) -> i + 1, s) do
-                    let slidePart =
-                        presentation.PresentationPart.GetPartById(slideId.RelationshipId.Value)
-                        :?> DocumentFormat.OpenXml.Packaging.SlidePart
+                                    if appNv <> null && appNv.PlaceholderShape <> null then
+                                        let ph = appNv.PlaceholderShape
 
-                    // A title placeholder has PlaceholderShape.Type = Title or
-                    // CenteredTitle (or no type at all).
-                    let title =
-                        slidePart.Slide.Descendants<DocumentFormat.OpenXml.Presentation.Shape>()
-                        |> Seq.tryPick (fun sp ->
-                            let appNv =
-                                if sp.NonVisualShapeProperties <> null then
-                                    sp.NonVisualShapeProperties.ApplicationNonVisualDrawingProperties
-                                else
-                                    null
+                                        let isTitle =
+                                            ph.Type = null
+                                            || (ph.Type.HasValue
+                                                && (ph.Type.Value = DocumentFormat.OpenXml.Presentation.PlaceholderValues.Title
+                                                    || ph.Type.Value = DocumentFormat.OpenXml.Presentation.PlaceholderValues.CenteredTitle))
 
-                            if appNv <> null && appNv.PlaceholderShape <> null then
-                                let ph = appNv.PlaceholderShape
+                                        if isTitle then
+                                            let txt =
+                                                sp.Descendants<DocumentFormat.OpenXml.Drawing.Text>()
+                                                |> Seq.map _.Text
+                                                |> String.concat " "
+                                                |> _.Trim()
 
-                                let isTitle =
-                                    ph.Type = null
-                                    || (ph.Type.HasValue
-                                        && (ph.Type.Value = DocumentFormat.OpenXml.Presentation.PlaceholderValues.Title
-                                            || ph.Type.Value = DocumentFormat.OpenXml.Presentation.PlaceholderValues.CenteredTitle))
+                                            if txt.Length > 0 then Some txt else None
+                                        else
+                                            None
+                                    else
+                                        None)
 
-                                if isTitle then
-                                    let txt =
-                                        sp.Descendants<DocumentFormat.OpenXml.Drawing.Text>()
-                                        |> Seq.map _.Text
-                                        |> String.concat " "
-                                        |> _.Trim()
+                            let allText =
+                                slidePart.Slide.Descendants<DocumentFormat.OpenXml.Drawing.Text>()
+                                |> Seq.map _.Text
+                                |> Seq.filter (fun s -> s.Trim().Length > 0)
+                                |> String.concat " "
 
-                                    if txt.Length > 0 then Some txt else None
-                                else
-                                    None
-                            else
-                                None)
+                            if allText.Length > 5 then
+                                let header =
+                                    match title with
+                                    | Some t -> sprintf "Slide %d: \"%s\"" slideNum t
+                                    | None -> sprintf "Slide %d" slideNum
 
-                    let allText =
-                        slidePart.Slide.Descendants<DocumentFormat.OpenXml.Drawing.Text>()
-                        |> Seq.map _.Text
-                        |> Seq.filter (fun s -> s.Trim().Length > 0)
-                        |> String.concat " "
-
-                    if allText.Length > 5 then
-                        let header =
-                            match title with
-                            | Some t -> sprintf "Slide %d: \"%s\"" slideNum t
-                            | None -> sprintf "Slide %d" slideNum
-
-                        Prose(ProseHeading.Titled(header, Slide(slideNum, title)), allText)
-            ]
+                                Prose(ProseHeading.Titled(header, Slide(slideNum, title)), allText)
+                    ])
         }
 }
 
@@ -451,51 +470,48 @@ let private docxFlat: Extractor = {
     Formats = [ "docx" ]
     Parts =
         fun _ input -> async {
-            use stream = new MemoryStream(input.Bytes)
+            return
+                withPackage PackageBounds.openWordprocessing input (fun doc ->
+                    let paragraphs =
+                        doc.MainDocumentPart.Document.Body.Elements<DocumentFormat.OpenXml.Wordprocessing.Paragraph>()
+                        |> Seq.choose (fun para ->
+                            let text = para.InnerText.Trim()
 
-            use doc =
-                DocumentFormat.OpenXml.Packaging.WordprocessingDocument.Open(stream, false)
+                            if text.Length = 0 then
+                                None
+                            else
+                                let styleId =
+                                    match para.ParagraphProperties with
+                                    | null -> ""
+                                    | props ->
+                                        match props.ParagraphStyleId with
+                                        | null -> ""
+                                        | sid -> sid.Val.Value
 
-            let paragraphs =
-                doc.MainDocumentPart.Document.Body.Elements<DocumentFormat.OpenXml.Wordprocessing.Paragraph>()
-                |> Seq.choose (fun para ->
-                    let text = para.InnerText.Trim()
+                                Some(styleId.StartsWith "Heading", text))
+                        |> List.ofSeq
 
-                    if text.Length = 0 then
-                        None
-                    else
-                        let styleId =
-                            match para.ParagraphProperties with
-                            | null -> ""
-                            | props ->
-                                match props.ParagraphStyleId with
-                                | null -> ""
-                                | sid -> sid.Val.Value
+                    // Each heading opens a section; the paragraphs before the
+                    // first heading are the "Document" section.
+                    let sections =
+                        paragraphs
+                        |> List.fold
+                            (fun (closed, heading, body) (isHeading, text) ->
+                                if isHeading then
+                                    (heading, List.rev body) :: closed, text, []
+                                else
+                                    closed, heading, text :: body)
+                            ([], "Document", [])
+                        |> fun (closed, heading, body) -> List.rev ((heading, List.rev body) :: closed)
 
-                        Some(styleId.StartsWith "Heading", text))
-                |> List.ofSeq
-
-            // Each heading opens a section; the paragraphs before the
-            // first heading are the "Document" section.
-            let sections =
-                paragraphs
-                |> List.fold
-                    (fun (closed, heading, body) (isHeading, text) ->
-                        if isHeading then
-                            (heading, List.rev body) :: closed, text, []
-                        else
-                            closed, heading, text :: body)
-                    ([], "Document", [])
-                |> fun (closed, heading, body) -> List.rev ((heading, List.rev body) :: closed)
-
-            return [
-                for heading, body in sections do
-                    if not body.IsEmpty then
-                        Prose(
-                            ProseHeading.Titled(sectionTitle heading, SharedTypes.Section heading),
-                            String.concat " " body
-                        )
-            ]
+                    [
+                        for heading, body in sections do
+                            if not body.IsEmpty then
+                                Prose(
+                                    ProseHeading.Titled(sectionTitle heading, SharedTypes.Section heading),
+                                    String.concat " " body
+                                )
+                    ])
         }
 }
 
@@ -506,96 +522,102 @@ let private docxStructured: Extractor = {
     Formats = [ "docx" ]
     Parts =
         fun _ input -> async {
-            let imported = ToolUp.OpenXml.Import.fromBytes input.Bytes
-            let parts = ResizeArray<Part>()
-            let headingPath = ResizeArray<int * string>()
-            let pendingText = ResizeArray<string>()
+            use bounded = new MemoryStream(input.Bytes, writable = false)
 
-            let currentHeading () =
-                if headingPath.Count = 0 then
-                    "Document"
-                else
-                    headingPath |> Seq.map snd |> String.concat " › "
+            match PackageBounds.scan PackageBounds.PackageLimits.defaults bounded with
+            | Error violation -> return [ Refused violation ]
+            | Ok() ->
+                let imported = ToolUp.OpenXml.Import.fromBytes input.Bytes
+                let parts = ResizeArray<Part>()
+                let headingPath = ResizeArray<int * string>()
+                let pendingText = ResizeArray<string>()
 
-            let flushText () =
-                if pendingText.Count > 0 then
-                    let heading = currentHeading ()
+                let currentHeading () =
+                    if headingPath.Count = 0 then
+                        "Document"
+                    else
+                        headingPath |> Seq.map snd |> String.concat " › "
 
-                    parts.Add(
-                        Prose(
-                            ProseHeading.Titled(sectionTitle heading, SharedTypes.Section heading),
-                            String.concat "\n" pendingText
+                let flushText () =
+                    if pendingText.Count > 0 then
+                        let heading = currentHeading ()
+
+                        parts.Add(
+                            Prose(
+                                ProseHeading.Titled(sectionTitle heading, SharedTypes.Section heading),
+                                String.concat "\n" pendingText
+                            )
                         )
-                    )
 
-                    pendingText.Clear()
+                        pendingText.Clear()
 
-            let cellText (cell: ToolUp.OpenXml.TableCell) =
-                cell.Blocks
-                |> List.map ToolUp.OpenXml.Block.text
-                |> String.concat " "
-                |> _.Trim()
+                let cellText (cell: ToolUp.OpenXml.TableCell) =
+                    cell.Blocks
+                    |> List.map ToolUp.OpenXml.Block.text
+                    |> String.concat " "
+                    |> _.Trim()
 
-            let addTable (table: ToolUp.OpenXml.TableModel) =
-                match table.Rows with
-                | [] -> ()
-                // A single-row table has no data rows: its cells join the
-                // running section text.
-                | [ onlyRow ] -> pendingText.Add(onlyRow.Cells |> List.map cellText |> String.concat "\t")
-                | headerRow :: dataRows ->
-                    let heading = currentHeading ()
+                let addTable (table: ToolUp.OpenXml.TableModel) =
+                    match table.Rows with
+                    | [] -> ()
+                    // A single-row table has no data rows: its cells join the
+                    // running section text.
+                    | [ onlyRow ] -> pendingText.Add(onlyRow.Cells |> List.map cellText |> String.concat "\t")
+                    | headerRow :: dataRows ->
+                        let heading = currentHeading ()
 
-                    parts.Add(
-                        Table(
-                            sectionTitle heading,
-                            SharedTypes.Section heading,
-                            {
-                                SheetName = heading
-                                Headers = headerRow.Cells |> List.map cellText |> Array.ofList
-                                // 1-based source rows as a spreadsheet shows them.
-                                Rows =
-                                    dataRows
-                                    |> List.mapi (fun i row -> (i + 2, row.Cells |> List.map cellText |> Array.ofList))
-                            }
+                        parts.Add(
+                            Table(
+                                sectionTitle heading,
+                                SharedTypes.Section heading,
+                                {
+                                    SheetName = heading
+                                    Headers = headerRow.Cells |> List.map cellText |> Array.ofList
+                                    // 1-based source rows as a spreadsheet shows them.
+                                    Rows =
+                                        dataRows
+                                        |> List.mapi (fun i row ->
+                                            (i + 2, row.Cells |> List.map cellText |> Array.ofList))
+                                }
+                            )
                         )
-                    )
 
-            for section in imported.Model.Sections do
-                for block in section.Blocks do
-                    match block with
-                    | ToolUp.OpenXml.Block.Heading(level, paragraph) ->
-                        let text = (ToolUp.OpenXml.ParagraphModel.text paragraph).Trim()
+                for section in imported.Model.Sections do
+                    for block in section.Blocks do
+                        match block with
+                        | ToolUp.OpenXml.Block.Heading(level, paragraph) ->
+                            let text = (ToolUp.OpenXml.ParagraphModel.text paragraph).Trim()
 
-                        if text.Length > 0 then
+                            if text.Length > 0 then
+                                flushText ()
+
+                                while headingPath.Count > 0 && fst headingPath[headingPath.Count - 1] >= level do
+                                    headingPath.RemoveAt(headingPath.Count - 1)
+
+                                headingPath.Add(level, text)
+                        | ToolUp.OpenXml.Block.Paragraph paragraph ->
+                            let text = (ToolUp.OpenXml.ParagraphModel.text paragraph).Trim()
+
+                            if text.Length > 0 then
+                                pendingText.Add text
+                        | ToolUp.OpenXml.Block.ListItem(_, paragraph) ->
+                            let text = (ToolUp.OpenXml.ParagraphModel.text paragraph).Trim()
+
+                            if text.Length > 0 then
+                                pendingText.Add("- " + text)
+                        | ToolUp.OpenXml.Block.Table table ->
                             flushText ()
+                            addTable table
+                        | ToolUp.OpenXml.Block.Figure figure ->
+                            // A figure's only text is its accessible description.
+                            match figure.Description with
+                            | Some description when description.Trim().Length > 0 -> pendingText.Add(description.Trim())
+                            | Some _
+                            | None -> ()
+                        | ToolUp.OpenXml.Block.OpaqueBlock _ -> ()
 
-                            while headingPath.Count > 0 && fst headingPath[headingPath.Count - 1] >= level do
-                                headingPath.RemoveAt(headingPath.Count - 1)
-
-                            headingPath.Add(level, text)
-                    | ToolUp.OpenXml.Block.Paragraph paragraph ->
-                        let text = (ToolUp.OpenXml.ParagraphModel.text paragraph).Trim()
-
-                        if text.Length > 0 then
-                            pendingText.Add text
-                    | ToolUp.OpenXml.Block.ListItem(_, paragraph) ->
-                        let text = (ToolUp.OpenXml.ParagraphModel.text paragraph).Trim()
-
-                        if text.Length > 0 then
-                            pendingText.Add("- " + text)
-                    | ToolUp.OpenXml.Block.Table table ->
-                        flushText ()
-                        addTable table
-                    | ToolUp.OpenXml.Block.Figure figure ->
-                        // A figure's only text is its accessible description.
-                        match figure.Description with
-                        | Some description when description.Trim().Length > 0 -> pendingText.Add(description.Trim())
-                        | Some _
-                        | None -> ()
-                    | ToolUp.OpenXml.Block.OpaqueBlock _ -> ()
-
-            flushText ()
-            return List.ofSeq parts
+                flushText ()
+                return List.ofSeq parts
         }
 }
 
@@ -604,65 +626,63 @@ let private xlsx: Extractor = {
     Formats = [ "xlsx" ]
     Parts =
         fun _ input -> async {
-            use stream = new MemoryStream(input.Bytes)
+            return
+                withPackage PackageBounds.openSpreadsheet input (fun workbook ->
+                    let sharedStrings =
+                        match workbook.WorkbookPart.SharedStringTablePart with
+                        | null -> [||]
+                        | sst ->
+                            sst.SharedStringTable.Elements<DocumentFormat.OpenXml.Spreadsheet.SharedStringItem>()
+                            |> Seq.map _.InnerText
+                            |> Seq.toArray
 
-            use workbook =
-                DocumentFormat.OpenXml.Packaging.SpreadsheetDocument.Open(stream, false)
+                    let cellValue (cell: DocumentFormat.OpenXml.Spreadsheet.Cell) =
+                        if cell = null || cell.CellValue = null then
+                            ""
+                        else
+                            let raw = cell.CellValue.InnerText
 
-            let sharedStrings =
-                match workbook.WorkbookPart.SharedStringTablePart with
-                | null -> [||]
-                | sst ->
-                    sst.SharedStringTable.Elements<DocumentFormat.OpenXml.Spreadsheet.SharedStringItem>()
-                    |> Seq.map _.InnerText
-                    |> Seq.toArray
+                            if
+                                cell.DataType <> null
+                                && cell.DataType.Value = DocumentFormat.OpenXml.Spreadsheet.CellValues.SharedString
+                            then
+                                match Int32.TryParse(raw) with
+                                | true, idx when idx < sharedStrings.Length -> sharedStrings[idx]
+                                | _ -> raw
+                            else
+                                raw
 
-            let cellValue (cell: DocumentFormat.OpenXml.Spreadsheet.Cell) =
-                if cell = null || cell.CellValue = null then
-                    ""
-                else
-                    let raw = cell.CellValue.InnerText
-
-                    if
-                        cell.DataType <> null
-                        && cell.DataType.Value = DocumentFormat.OpenXml.Spreadsheet.CellValues.SharedString
-                    then
-                        match Int32.TryParse(raw) with
-                        | true, idx when idx < sharedStrings.Length -> sharedStrings[idx]
-                        | _ -> raw
-                    else
-                        raw
-
-            let values (row: DocumentFormat.OpenXml.Spreadsheet.Row) =
-                row.Elements<DocumentFormat.OpenXml.Spreadsheet.Cell>()
-                |> Seq.map cellValue
-                |> Seq.toArray
-
-            return [
-                for sheet in workbook.WorkbookPart.Workbook.Sheets.Elements<DocumentFormat.OpenXml.Spreadsheet.Sheet>() do
-                    let worksheetPart =
-                        workbook.WorkbookPart.GetPartById(sheet.Id.Value)
-                        :?> DocumentFormat.OpenXml.Packaging.WorksheetPart
-
-                    let rows =
-                        worksheetPart.Worksheet.Descendants<DocumentFormat.OpenXml.Spreadsheet.Row>()
+                    let values (row: DocumentFormat.OpenXml.Spreadsheet.Row) =
+                        row.Elements<DocumentFormat.OpenXml.Spreadsheet.Cell>()
+                        |> Seq.map cellValue
                         |> Seq.toArray
 
-                    if rows.Length >= 2 then
-                        Sheet(
-                            SheetKind.Workbook,
-                            {
-                                SheetName = sheet.Name.Value
-                                Headers = values rows[0]
-                                // 1-based source rows: the header is row 1.
-                                Rows =
-                                    rows
-                                    |> Array.skip 1
-                                    |> Array.mapi (fun i r -> (i + 2, values r))
-                                    |> Array.toList
-                            }
-                        )
-            ]
+                    [
+                        for sheet in
+                            workbook.WorkbookPart.Workbook.Sheets.Elements<DocumentFormat.OpenXml.Spreadsheet.Sheet>() do
+                            let worksheetPart =
+                                workbook.WorkbookPart.GetPartById(sheet.Id.Value)
+                                :?> DocumentFormat.OpenXml.Packaging.WorksheetPart
+
+                            let rows =
+                                worksheetPart.Worksheet.Descendants<DocumentFormat.OpenXml.Spreadsheet.Row>()
+                                |> Seq.toArray
+
+                            if rows.Length >= 2 then
+                                Sheet(
+                                    SheetKind.Workbook,
+                                    {
+                                        SheetName = sheet.Name.Value
+                                        Headers = values rows[0]
+                                        // 1-based source rows: the header is row 1.
+                                        Rows =
+                                            rows
+                                            |> Array.skip 1
+                                            |> Array.mapi (fun i r -> (i + 2, values r))
+                                            |> Array.toList
+                                    }
+                                )
+                    ])
         }
 }
 
@@ -800,6 +820,7 @@ let extractChunks
 /// The terminal status of an upload whose extraction yielded no chunk,
 /// decided from the parts the extractor reported:
 ///
+///   * an Office package refused on its bounds        → `Failed`, naming the bound
 ///   * a part only OCR could read, and none composed → `OcrUnavailable`
 ///   * a recognised format, genuinely empty         → `Complete 0`
 ///   * no extractor for the format                   → `UnsupportedFormat`
@@ -808,6 +829,13 @@ let extractChunks
 /// an empty result means the engine looked and found nothing. The detail
 /// names the remedy, because it reaches the user verbatim.
 let emptyExtractionStatus (fileName: string) (parts: Part list) : IngestionStatus =
+    let refused =
+        parts
+        |> List.tryPick (fun part ->
+            match part with
+            | Refused violation -> Some violation
+            | _ -> None)
+
     let unread =
         parts
         |> List.tryPick (fun part ->
@@ -815,20 +843,27 @@ let emptyExtractionStatus (fileName: string) (parts: Part list) : IngestionStatu
             | Unread textless -> Some textless
             | _ -> None)
 
-    match unread with
-    | Some Textless.Image ->
+    match refused, unread with
+    | Some violation, _ ->
+        Failed(
+            sprintf
+                "'%s' was refused before it was opened: %s."
+                fileName
+                (PackageBounds.PackageViolation.describe violation)
+        )
+    | None, Some Textless.Image ->
         OcrUnavailable(
             sprintf
                 "'%s' is an image, so its text can only be recovered by OCR — no IOcrProvider companion is composed, so it was stored but not indexed. Compose one (e.g. ToolUp.OcrProviders.Tesseract) to make image uploads searchable."
                 fileName
         )
-    | Some Textless.ScannedPdf ->
+    | None, Some Textless.ScannedPdf ->
         OcrUnavailable(
             sprintf
                 "'%s' looks like a scanned PDF — its pages carry images but no text layer, so nothing could be indexed. No IOcrProvider companion is composed; compose one (e.g. ToolUp.OcrProviders.Tesseract) to make scanned documents searchable."
                 fileName
         )
-    | None ->
+    | None, None ->
         let ext = extensionOf fileName
 
         if isSupportedExtension ext then

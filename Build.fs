@@ -38,14 +38,14 @@ let config = {
 // is restated here: one stated six ways went stale six ways, and none
 // counted the samples leg. `VerifyAll` prints the measured figure itself
 // at the end of every run, and `gate-timings.json` is the committed fold of
-// the recorded runs (`dotnet run -- GateTimings --record`). A dispatched worker has to spend all of it before
-// it learns whether its own change is green, and then spend it AGAIN on
-// the folded tree, which is the only run a ship may cite.
+// the recorded runs (`dotnet run -- GateTimings --record`). A contributor has to spend all of it before
+// learning whether a change is green, and then spend it AGAIN on the
+// merged tree, which is the only run a landing may cite.
 //
 // The lane rides an environment variable rather than a `verify.ps1`
-// switch because that script is a hard-denied path on the forge roadmap
-// side (`RM-FOOTPRINT-FORBIDDEN`): the recorded gate-script hash must
-// not move, so the lane travels inside the recorded gate COMMAND
+// switch because a landing records that script's hash as gate evidence:
+// the recorded gate-script hash must not move, so the lane travels inside
+// the recorded gate COMMAND
 // instead — `$env:TOOLUP_TEST_LANE='fast'; pwsh ./verify.ps1`.
 //
 // Two levels, because the measurement said so. The slow set is entirely
@@ -453,6 +453,7 @@ let main args =
 
             GateManifest.timingsFindings
                 (GateManifest.rows GateManifest.unbound)
+                (GateManifest.machineLabel System.Environment.MachineName)
                 System.DateTimeOffset.UtcNow
                 (if File.exists path then
                      Some(File.readAsString path)
@@ -1860,176 +1861,21 @@ let main args =
         else
             Trace.tracefn "Projections: .fantomasignore is the render of projections.json.")
 
-    // The scope grammar has ONE home.
-    //
-    // `ScopeKey` (src/ToolUp.Platform.Core/Shared/Types/ScopeKey.fs) renders a
-    // scope's storage container (`team-{id}` / `user-{id}` / `session-{id}` /
-    // `_platform`) in one function and reads a container at rest back in one
-    // parser. Before it, the grammar was minted by string interpolation and
-    // parsed back by prefix tests at a dozen sites, so two spellings of one
-    // scope could be produced and a reader could disagree with a writer about
-    // which scope a container named. A helper beside the literals would not
-    // have stopped the next one (the 863 shape: the fix is a pattern the build
-    // refuses, not an alternative it offers).
-    //
-    // The check is textual: a string literal that IS `"_platform"`, or that
-    // opens with `team-` / `user-` / `session-` followed directly by the
-    // closing quote, an interpolation hole or a format specifier (the shapes
-    // that build or test a container: `"team-"`, `$"team-{id}"`,
-    // `sprintf "user-%s"`). A literal that merely begins with the word
-    // (`"team-role"`, `"user-agent"`) is not a site. Scope: production code
-    // under `src/` — directories named `*.Tests` are fixtures and are
-    // excluded, as are comment lines and `ScopeKey.fs` itself.
-    //
-    // A ZERO, with named exceptions. Every scope under `src/` is rendered
-    // through `ScopeKey.container` / `ScopeKey.scopeId` (the platform shard's
-    // string is `ScopeKey.PlatformContainer`) and read back through
-    // `ScopeKey.tryParseContainer` / `StorageScope.tryKey`; a package holding
-    // a literal is red. The tree reached zero package by package under a
-    // per-package ratchet, retired once every package read zero.
-    //
-    // A literal that has the grammar's spelling but is NOT a scope container
-    // — or one in a file another change holds — is a NAMED exception in
-    // `scopeLiteralExceptions`: its file, how many sites it excuses there,
-    // and why. Exactly that many sites in that file are excused, never more;
-    // an exception its file has outgrown prints the count to record.
+    // The scope grammar has ONE home: `ScopeKey` renders and parses every
+    // storage container, and a hand-spelt container literal anywhere else
+    // under `src/` is red. The scan, its rule and its diagnostics live in
+    // `GateExceptions.fs`; the sites it excuses are the rows of the
+    // `VerifyScopeLiterals` section of `gate-exceptions.json`, each with its
+    // file, how many sites it excuses there, and why.
     //
     // Usage: `dotnet run --project Build.fsproj -- VerifyScopeLiterals`
-    //        `… -- VerifyScopeLiterals --root <dir>` scans `<dir>/src` (how
-    //        the check is shown red on a planted literal without touching
-    //        the tree). Also a leg of `VerifyAll` in the fast and full lanes.
-    let scopeLiteralExceptions: (string * int * string) list = [
-        "src/EmbeddingProviders/Local/LocalEmbeddingProvider.fs",
-        2,
-        "the local embedder's persisted per-scope STATE key, built over an escaped id; not a storage container, and it must not move if the container grammar does"
-        "src/ToolUp.Cli/Commands/Users.fs",
-        1,
-        "the CLI depends on FSharp.Core alone and reads a deployment over its wire; it names the container the deployment stores a user under"
-        "src/ToolUp.Cli/Cli/MembershipsDoctorCommand.fs",
-        1,
-        "the CLI depends on FSharp.Core alone; it opens the platform container's directory under a file-storage data root"
-        "src/ToolUp.Platform.Core/Shared/ComponentRequirements.fs",
-        1,
-        "compiles ahead of ScopeKey.fs in the Core project; ScopeKeyTests pins it equal to ScopeKey.PlatformContainer"
-        "src/ToolUp.Platform.Core/Shared/Types/ConfigKeyDescriptor.fs",
-        1,
-        "the module key of the platform-defaults configuration SCHEMA, not a scope container"
-        "src/ToolUp.Platform.Core/Shared/Types/EgressPolicyTypes.fs",
-        1,
-        "a ComponentId (the platform as the component an outbound call is attributed to), not a scope; it compiles ahead of ScopeKey.fs"
-    ]
-
+    //        `… -- VerifyScopeLiterals --root <dir>` scans `<dir>/src`
+    //        against `<dir>/gate-exceptions.json` (a tree without the record
+    //        excuses nothing), which is how the check is shown red on a
+    //        planted literal without touching the tree. Also a leg of
+    //        `VerifyAll` in the fast and full lanes.
     let runVerifyScopeLiterals (root: string) : int =
-        let srcDir = Path.Combine(root, "src")
-
-        if not (Directory.Exists srcDir) then
-            Trace.traceError (
-                sprintf "VerifyScopeLiterals: no `src` directory under %s — nothing to scan is not a pass." root
-            )
-
-            1
-        else
-            let rec walk (dir: string) = seq {
-                for d in Directory.EnumerateDirectories dir do
-                    let name = Path.GetFileName d
-
-                    if
-                        name <> "bin"
-                        && name <> "obj"
-                        && name <> "output"
-                        && name <> "node_modules"
-                        && not (name.EndsWith ".Tests")
-                    then
-                        yield! walk d
-
-                yield! Directory.EnumerateFiles(dir, "*.fs")
-            }
-
-            let literal =
-                System.Text.RegularExpressions.Regex("\"_platform\"|\"(team|user|session)-(\"|\\{|%)")
-
-            let isComment (line: string) =
-                let t = line.TrimStart()
-                t.StartsWith "//" || t.StartsWith "(*"
-
-            // The package a file belongs to: the nearest enclosing directory
-            // holding an `.fsproj`, named by that project file.
-            let rec packageOf (dir: string) =
-                if isNull dir || not (dir.StartsWith srcDir) then
-                    "(no project)"
-                else
-                    match Directory.GetFiles(dir, "*.fsproj") |> Array.sort |> Array.tryHead with
-                    | Some proj -> Path.GetFileNameWithoutExtension proj
-                    | None -> packageOf (Path.GetDirectoryName dir)
-
-            let sites = [
-                for file in walk srcDir do
-                    let rel = Paths.toSlash (Path.GetRelativePath(root, file))
-
-                    if not (rel.EndsWith "ToolUp.Platform.Core/Shared/Types/ScopeKey.fs") then
-                        for i, line in File.ReadAllLines file |> Array.indexed do
-                            if not (isComment line) then
-                                for _ in literal.Matches line do
-                                    yield packageOf (Path.GetDirectoryName file), rel, i + 1, line.Trim()
-            ]
-
-            let excusedIn =
-                scopeLiteralExceptions |> List.map (fun (file, n, _) -> file, n) |> Map.ofList
-
-            // The first `n` sites of an excepted file are excused; the rest
-            // count against its package like any other literal.
-            let sites, excused =
-                sites
-                |> List.groupBy (fun (_, rel, _, _) -> rel)
-                |> List.collect (fun (rel, fileSites) ->
-                    let n = excusedIn |> Map.tryFind rel |> Option.defaultValue 0
-                    fileSites |> List.mapi (fun i site -> i < n, site))
-                |> List.partition (fst >> not)
-                |> fun (counted, excused) -> List.map snd counted, List.map snd excused
-
-            let counts = sites |> List.countBy (fun (pkg, _, _, _) -> pkg) |> Map.ofList
-
-            let over = counts |> Map.toList
-
-            Trace.tracefn ""
-            Trace.tracefn "VerifyScopeLiterals summary:"
-            Trace.tracefn "  scope literals : %d in %d package(s)" sites.Length counts.Count
-
-            Trace.tracefn
-                "  excepted       : %d site(s) in %d named file(s)"
-                excused.Length
-                scopeLiteralExceptions.Length
-
-            for file, n, _ in scopeLiteralExceptions do
-                let held = excused |> List.filter (fun (_, rel, _, _) -> rel = file) |> List.length
-
-                if held < n then
-                    Trace.tracefn
-                        "  exception      : %s holds %d against an exception of %d — lower its row in scopeLiteralExceptions"
-                        file
-                        held
-                        n
-
-            if over.IsEmpty then
-                Trace.tracefn ""
-                Trace.tracefn "VerifyScopeLiterals: OK — no scope literal outside ScopeKey and the named exceptions."
-                0
-            else
-                Trace.tracefn ""
-
-                for pkg, n in over do
-                    Trace.traceError (sprintf "  %s: %d scope literal(s)" pkg n)
-
-                    for (_, rel, line, text) in sites |> List.filter (fun (p, _, _, _) -> p = pkg) do
-                        Trace.traceError (sprintf "    %s:%d: %s" rel line text)
-
-                Trace.traceError (
-                    sprintf
-                        "VerifyScopeLiterals: %d package(s) spell a scope container by hand. Render a scope through `ScopeKey.container` / `ScopeKey.scopeId` (`ScopeKey.PlatformContainer` for the reserved shard), and read a container back through `ScopeKey.tryParseContainer` or `StorageScope.tryKey`, never a hand-written container literal. A literal that is not a scope is a named exception in scopeLiteralExceptions, with its reason."
-                        over.Length
-                )
-
-                1
+        GateExceptions.verifyScopeLiterals docGateSink root
 
     // ── VerifyAccessFallbacks — no site states `Unrestricted` from an absence ──
     //
@@ -3598,9 +3444,8 @@ let main args =
     // against the working tree. See `SemVerBump.fs` for why the two-way
     // approval gate is what makes that faithful rather than approximate.
     //
-    // It is registered here and NOT added to `verify.ps1`. That script is
-    // a hard-denied path on the roadmap side (its hash is recorded gate
-    // evidence), and the question this asks — "is the number you are
+    // It is registered here and NOT added to `verify.ps1`. That script's
+    // hash is recorded gate evidence, so it does not move, and the question this asks — "is the number you are
     // about to tag big enough?" — is a release question, not a
     // per-commit one. The pure decision logic is exercised on every
     // commit by the Build test pack; the live reading of git runs at
@@ -5155,7 +5000,9 @@ let main args =
     //                                     gate-reads.json
     //   dotnet run -- Gate --run <row>    run one row (build what it names,
     //                                     apply its floor), which is how the
-    //                                     CI-only jobs invoke theirs
+    //                                     CI-only jobs invoke theirs and the
+    //                                     command gate-reads.json gives each
+    //                                     `ciOnly` leg
     Target.create "Gate" (fun _ ->
         let root = __SOURCE_DIRECTORY__
         let checksPath = Path.Combine(root, ".github", "workflows", "checks.yml")
@@ -5250,6 +5097,7 @@ let main args =
                     let timingsErrors, timingsWarnings =
                         GateManifest.timingsFindings
                             manifest
+                            (GateManifest.machineLabel System.Environment.MachineName)
                             System.DateTimeOffset.UtcNow
                             (if File.Exists timingsPath then
                                  Some(File.ReadAllText timingsPath)
@@ -5275,11 +5123,14 @@ let main args =
                         (String.concat "; " drifted))
 
     // The recorded gate runs, folded: each run's admission line, then the
-    // per-lane and per-row medians. `--record` writes the fold to
-    // `gate-timings.json`, the committed record the rows' budgets are read
-    // from: the window is `--since` days (default seven) ending at the
-    // newest recorded run, so the same journal folds to the same record,
-    // and a record that already renders to that fold is left as it is.
+    // per-lane and per-row medians. `--record` writes this machine's fold as
+    // its section of `gate-timings.json`, the committed record the rows'
+    // budgets are read from, and keeps every other machine's section as it
+    // is: the window is `--since` days (default seven) ending at this
+    // machine's newest recorded run, so the same journal folds to the same
+    // section, a record that already holds that section is left as it is,
+    // and a section whose window ended more than `SectionAgeOut` before the
+    // newest section's is dropped with a line naming it.
     //
     //   dotnet run -- GateTimings [--since <days>] [--record]
     Target.create "GateTimings" (fun _ ->
@@ -5322,33 +5173,58 @@ let main args =
                         else
                             None
 
-                    match existing with
-                    | Some text when GateManifest.holdsFold text folded ->
-                        Trace.tracefn
-                            "▶ GateTimings --record: %s already holds this fold (%d run(s)); not rewritten."
+                    let recorded =
+                        GateManifest.recordFold existing folded.Label folded.Section (VerifyGate.headCommit root)
+
+                    recorded.Discarded
+                    |> Option.iter (fun why ->
+                        Trace.traceImportantfn
+                            "GateTimings --record: the existing %s is not a record this fold can keep (%s); nothing in it is kept."
                             GateManifest.GateTimingsFile
-                            folded.Runs
-                    | _ ->
-                        let record = {
-                            folded with
-                                FoldedAt = VerifyGate.headCommit root
-                        }
+                            why)
 
-                        let text = GateManifest.renderTimings record
+                    for label, until in recorded.Dropped do
+                        Trace.traceImportantfn
+                            "GateTimings --record: section %s dropped: its window ended %s, more than %d days before the newest section's."
+                            label
+                            (until.ToString "yyyy-MM-dd HH:mm")
+                            (int GateManifest.SectionAgeOut.TotalDays)
 
-                        match GateManifest.timingsFindings rows System.DateTimeOffset.UtcNow (Some text) with
+                    let primary =
+                        GateManifest.primarySection recorded.Record
+                        |> Option.map fst
+                        |> Option.defaultValue "none"
+
+                    if recorded.Unchanged then
+                        Trace.tracefn
+                            "▶ GateTimings --record: %s already holds this fold (section %s, %d run(s); %d run(s) of other machines left out); not rewritten."
+                            GateManifest.GateTimingsFile
+                            folded.Label
+                            folded.Section.Runs
+                            folded.Ignored
+                    else
+                        match
+                            GateManifest.timingsFindings
+                                rows
+                                folded.Label
+                                System.DateTimeOffset.UtcNow
+                                (Some recorded.Text)
+                        with
                         | [], _ ->
-                            File.WriteAllText(path, text)
+                            File.WriteAllText(path, recorded.Text)
 
                             Trace.tracefn
-                                "▶ GateTimings --record: %s written — %d run(s) from %s to %s on %s; %d lane(s), %d row(s)."
+                                "▶ GateTimings --record: %s written — section %s, %d run(s) from %s to %s, %d lane(s), %d row(s); %d run(s) of other machines left out; %d section(s), primary %s."
                                 GateManifest.GateTimingsFile
-                                record.Runs
-                                (record.Since.ToString "yyyy-MM-dd HH:mm")
-                                (record.Until.ToString "yyyy-MM-dd HH:mm")
-                                (String.concat ", " record.Machines)
-                                record.Lanes.Length
-                                record.Rows.Length
+                                folded.Label
+                                folded.Section.Runs
+                                (folded.Section.Since.ToString "yyyy-MM-dd HH:mm")
+                                (folded.Section.Until.ToString "yyyy-MM-dd HH:mm")
+                                folded.Section.Lanes.Length
+                                folded.Section.Rows.Length
+                                folded.Ignored
+                                recorded.Record.Sections.Length
+                                primary
                         | errors, _ ->
                             failwithf
                                 "GateTimings --record: the fold would fail GateReconcile, so nothing was written — %s. Widen --since to a window the rows ran in, or declare a seed."
@@ -5358,9 +5234,9 @@ let main args =
     // `VerifyAll` serialises itself machine-wide, per repository:
     // a named OS mutex keyed on `git rev-parse --git-common-dir`, so every
     // worktree of this clone contends for ONE gate and a second run waits
-    // visibly instead of thrashing the first. The dispatcher's gate queue
-    // serialises the CITABLE runs; this covers the ones it cannot see (a
-    // worker's advisory lane, an operator's hand `verify.ps1`). Taken here,
+    // visibly instead of thrashing the first. An outside queue of the
+    // CITABLE runs cannot see the advisory ones (a lane run before a merge,
+    // a hand `verify.ps1`); this covers those. Taken here,
     // around the whole run, so the build-once step is inside it too. Every
     // other target passes straight through; `TOOLUP_VERIFY_NO_GATE_MUTEX=1`
     // opts out. See `VerifyGate.fs` for the design and its bounds.

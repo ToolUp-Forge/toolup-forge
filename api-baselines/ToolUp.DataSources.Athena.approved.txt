@@ -6,6 +6,7 @@
 ToolUp.DataSources.Athena.AthenaDataSource (class)
 ToolUp.DataSources.Athena.AthenaDataSource.Kind : System.String (literal)
 ToolUp.DataSources.Athena.AthenaDataSource.create(ToolUp.Platform.Secrets+ISecretStore) : ToolUp.Platform.Infra.IDataSource
+ToolUp.DataSources.Athena.AthenaDataSource.createWithAmbientCredentials(ToolUp.Platform.Secrets+ISecretStore, Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Platform.Infra.DataSourceCallContext, System.Boolean]) : ToolUp.Platform.Infra.IDataSource
 ToolUp.DataSources.Athena.AthenaDataSource.createWithDefaultCredentials() : ToolUp.Platform.Infra.IDataSource
 ToolUp.DataSources.Athena.AthenaDataSource.parseAwsCredentials(System.String, System.String) : Microsoft.FSharp.Core.FSharpResult`2[Amazon.Runtime.AWSCredentials, ToolUp.Platform.IngestionError]
 ToolUp.DataSources.Athena.AthenaDataSource.readSettings(Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.String]) : Microsoft.FSharp.Core.FSharpResult`2[ToolUp.DataSources.Athena.AthenaDataSource+AthenaSourceSettings, ToolUp.Platform.IngestionError]

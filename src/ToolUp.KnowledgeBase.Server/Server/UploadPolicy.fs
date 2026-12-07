@@ -146,7 +146,7 @@ let withDocumentVersioning (enabled: bool) (app: ServerApp) : ServerApp =
 /// `IDataObjectStore.Save(scopeId, docId, …, Versioned)` — content is
 /// deduplicated by SHA-256 at rest within the scope, the envelope
 /// carries file name / type / uploader / content hash, and the object
-/// is matched by the Phase 9h `Erase` surface because `Save` records
+/// is matched by the `Erase` surface because `Save` records
 /// `createdBy`. Original retrieval reads the store first and falls back
 /// to the convention blob, so documents uploaded before the opt-in stay
 /// retrievable with no backfill step; deletion removes both.

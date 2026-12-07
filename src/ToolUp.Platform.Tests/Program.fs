@@ -250,6 +250,7 @@ let private registeredTests =
                 AIProviderEnvValidatorTests.modelTests
                 AIProviderProbeValidatorTests.tests
                 OidcAuthValidatorTimeoutTests.tests
+                GitHubAuthProviderTests.envTests
             ])
         AIProviderHealthTests.claudeTests
         AIProviderHealthTests.openAiTests
@@ -745,6 +746,7 @@ let private registeredTests =
         LayoutToolsTests.tests
         NarrativeCalculationTests.tests
         NarrativeForecastTests.tests
+        NarrativeViewCitationTests.tests
         ForecastAccuracyTests.tests
         FactSliceVintageTests.tests
         ComputeFitModelProviderTests.tests
@@ -755,6 +757,7 @@ let private registeredTests =
         LanguageProfileTests.tests
         IdentitySeamCensusTests.tests
         JobApiHandlerNamespaceTests.tests
+        WriteGateSubjectKindTests.tests
     ]
 
 let private deliberatelyUnregistered: TestRegistrationGuard.Exemption list = []

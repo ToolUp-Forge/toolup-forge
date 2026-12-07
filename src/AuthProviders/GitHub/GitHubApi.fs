@@ -66,14 +66,17 @@ let private apiVersion = "2022-11-28"
 
 let private trimBase (apiBaseUrl: string) = apiBaseUrl.TrimEnd('/')
 
-/// Build a GET request carrying the bearer + the headers GitHub's API
-/// contract requires. `token` rides `Authorization: Bearer` — GitHub
-/// accepts both `Bearer <t>` and `token <t>`; Bearer is the modern form.
-let private mkRequest (userAgent: string) (token: string) (url: string) : HttpRequestMessage =
-    let req = new HttpRequestMessage(HttpMethod.Get, url)
+/// Build a request carrying an `Authorization` value + the headers
+/// GitHub's API contract requires.
+let private mkRequestWith
+    (method: HttpMethod)
+    (authorization: string)
+    (userAgent: string)
+    (url: string)
+    : HttpRequestMessage =
+    let req = new HttpRequestMessage(method, url)
 
-    req.Headers.TryAddWithoutValidation("Authorization", "Bearer " + token)
-    |> ignore
+    req.Headers.TryAddWithoutValidation("Authorization", authorization) |> ignore
 
     req.Headers.TryAddWithoutValidation("Accept", "application/vnd.github+json")
     |> ignore
@@ -83,6 +86,12 @@ let private mkRequest (userAgent: string) (token: string) (url: string) : HttpRe
 
     req.Headers.TryAddWithoutValidation("User-Agent", userAgent) |> ignore
     req
+
+/// Build a GET request carrying the bearer. `token` rides
+/// `Authorization: Bearer` — GitHub accepts both `Bearer <t>` and
+/// `token <t>`; Bearer is the modern form.
+let private mkRequest (userAgent: string) (token: string) (url: string) : HttpRequestMessage =
+    mkRequestWith HttpMethod.Get ("Bearer " + token) userAgent url
 
 let private tryGetString (name: string) (el: JsonElement) : string option =
     match el.TryGetProperty name with
@@ -107,11 +116,79 @@ let private classifyFailure (status: HttpStatusCode) (body: string) : GitHubApiE
     | 429 -> Forbidden(if message = "" then string status else message)
     | other -> MalformedResponse(sprintf "unexpected HTTP %d from GitHub API" other)
 
+/// `POST {base}/applications/{client_id}/token` — GitHub's check-token
+/// endpoint. Authenticated with the OAuth app's own client id + secret
+/// (HTTP Basic), it answers 200 only for a live token GitHub issued to
+/// THAT app; a token issued to any other app, a personal access token,
+/// or a revoked token is a 404. So `Ok ()` here binds the bearer to this
+/// deployment's app, which `GET /user` alone cannot: `/user` answers for
+/// any token GitHub minted, whoever it was minted for.
+///
+/// 404 / 422 → `Unauthorized` (the token is not this app's). 401 → the
+/// app's own client credentials were refused, a deployment fault
+/// reported as `Forbidden` with a message that says so. A 200 whose
+/// `app.client_id` is not `clientId` is refused as `Unauthorized`.
+let checkToken
+    (httpClient: HttpClient)
+    (userAgent: string)
+    (apiBaseUrl: string)
+    (clientId: string)
+    (clientSecret: string)
+    (token: string)
+    : Async<Result<unit, GitHubApiError>> =
+    async {
+        try
+            let url =
+                trimBase apiBaseUrl
+                + "/applications/"
+                + Uri.EscapeDataString clientId
+                + "/token"
+
+            let basic =
+                Convert.ToBase64String(Text.Encoding.UTF8.GetBytes(clientId + ":" + clientSecret))
+
+            use req = mkRequestWith HttpMethod.Post ("Basic " + basic) userAgent url
+
+            req.Content <-
+                new StringContent(
+                    JsonSerializer.Serialize {| access_token = token |},
+                    Text.Encoding.UTF8,
+                    "application/json"
+                )
+
+            let! resp = httpClient.SendAsync req |> Async.AwaitTask
+            let! body = resp.Content.ReadAsStringAsync() |> Async.AwaitTask
+
+            match int resp.StatusCode with
+            | 200 ->
+                try
+                    use doc = JsonDocument.Parse body
+
+                    let issuedTo =
+                        match doc.RootElement.TryGetProperty "app" with
+                        | true, app when app.ValueKind = JsonValueKind.Object -> tryGetString "client_id" app
+                        | _ -> None
+
+                    match issuedTo with
+                    | Some issued when String.Equals(issued, clientId, StringComparison.Ordinal) -> return Ok()
+                    | Some _ -> return Error Unauthorized
+                    | None -> return Error(MalformedResponse "GitHub check-token response missing 'app.client_id'")
+                with :? JsonException ->
+                    return Error(MalformedResponse "GitHub check-token response was not valid JSON")
+            | 404
+            | 422 -> return Error Unauthorized
+            | 401 -> return Error(Forbidden "GitHub refused this deployment's OAuth app client id and secret")
+            | _ -> return Error(classifyFailure resp.StatusCode body)
+        with
+        | ProviderException(ex: HttpRequestException) -> return Error(NetworkError ex.Message)
+        | :? TaskCanceledException -> return Error(NetworkError "request to GitHub API timed out")
+    }
+
 /// `GET {base}/user` — resolve the identity behind a bearer. The 200
 /// body is `{ id, login, name, email, … }`; `name` / `email` are
-/// nullable (email is null unless the user made it public). Success here
-/// *is* the identity proof — GitHub only returns 200 for a token it
-/// minted.
+/// nullable (email is null unless the user made it public). A 200 here
+/// proves GitHub minted the token, not that it was minted for this
+/// deployment's app: `checkToken` is the binding, and runs first.
 let getUser
     (httpClient: HttpClient)
     (userAgent: string)

@@ -21,8 +21,10 @@ open ToolUp.Platform.Infra
 //   2. **A revocable token cannot be resolved by a path that does not
 //      check the epoch** — the failure mode that would silently undo (1).
 //      `Token.validate` refuses it rather than degrading to the tier.
-//   3. **Legacy three-part tokens are untouched** — GP 11. Every legacy
-//      assertion below is a regression guard, not a new capability.
+//   3. **A legacy three-part token names no holder, so the epoch-aware
+//      validators refuse it** (it still round-trips through the
+//      revocation-unaware `Token.validate`), and a bound token is
+//      refused for any subject but its own.
 //
 // Plus the two cookie edges surfaced alongside: `clear` now mirrors the
 // issue-path attributes (an unmirrored clear can leave the real cookie
@@ -219,7 +221,7 @@ let tests =
             | other -> failtestf "expected MalformedToken, got %A" other
         }
 
-        // ─── 3. Legacy tokens are untouched (GP 11) ──────────────────
+        // ─── 3. Legacy tokens are refused; bound tokens name their holder ──
 
         test "a legacy three-part token still validates through Token.validate" {
             let token = mintLegacy Tier.Teacher 3600
@@ -229,28 +231,96 @@ let tests =
             | Error e -> failtestf "legacy token must still validate: %A" e
         }
 
-        test "a legacy token passes through validateWithEpoch and never consults the lookup" {
-            // This is what lets a deployment move its resolve path first
-            // and start minting revocable tokens afterwards, with no flag
-            // day and no window where live cookies stop working.
+        test "a legacy token is refused by validateWithEpoch and never consults the lookup" {
+            // A legacy token names no subject, so no epoch can reach it:
+            // honouring the epoch means refusing it.
             let consulted = ref 0
 
             let counting: EpochLookup =
                 fun _ -> async {
                     incr consulted
-                    return None
+                    return Some 0L
                 }
 
             let token = mintLegacy Tier.Personal 3600
 
             match Token.validateWithEpoch counting now token secret |> Async.RunSynchronously with
-            | Ok tier -> Expect.equal tier Tier.Personal "legacy tier resolves"
-            | Error e -> failtestf "expected Ok, got %A" e
+            | Error UnboundToken -> ()
+            | other -> failtestf "expected UnboundToken, got %A" other
 
-            // Note the lookup returns None (= SubjectUnknown) for anything
-            // it is asked about, so a legacy token that DID reach it would
-            // fail — the count assertion is belt to that braces.
             Expect.equal consulted.Value 0 "a subject-less token has nothing to look up"
+        }
+
+        test "a legacy token is refused whatever the epoch, before and after it advances" {
+            let token = mintLegacy Tier.Pro 3600
+
+            for epoch in [ 0L; 1L; 9L ] do
+                match resolve [ "user-1", epoch ] token with
+                | Error UnboundToken -> ()
+                | other -> failtestf "epoch %d: expected UnboundToken, got %A" epoch other
+        }
+
+        test "a bound token presented by another subject is refused" {
+            let token = mintFor Tier.Pro "user-1" 3L 3600
+            let lookup = lookupFrom [ "user-1", 3L; "user-2", 3L ]
+
+            let forSubject who =
+                Token.validateForSubject lookup who now token secret |> Async.RunSynchronously
+
+            Expect.equal (forSubject "user-1") (Ok Tier.Pro) "the holder is accepted"
+
+            match forSubject "user-2" with
+            | Error SubjectMismatch -> ()
+            | other -> failtestf "expected SubjectMismatch, got %A" other
+
+            match forSubject "USER-1" with
+            | Error SubjectMismatch -> ()
+            | other -> failtestf "the comparison is ordinal; got %A" other
+        }
+
+        test "validateForSubject refuses a legacy token and still honours the epoch" {
+            let legacy = mintLegacy Tier.Pro 3600
+
+            match
+                Token.validateForSubject (lookupFrom [ "user-1", 1L ]) "user-1" now legacy secret
+                |> Async.RunSynchronously
+            with
+            | Error UnboundToken -> ()
+            | other -> failtestf "expected UnboundToken, got %A" other
+
+            let bound = mintFor Tier.Pro "user-1" 1L 3600
+
+            match
+                Token.validateForSubject (lookupFrom [ "user-1", 2L ]) "user-1" now bound secret
+                |> Async.RunSynchronously
+            with
+            | Error Revoked -> ()
+            | other -> failtestf "expected Revoked, got %A" other
+        }
+
+        test "Cookie.resolveFromRequestForSubject resolves nothing for a copied cookie" {
+            let config = cookieConfig "tier" None
+            let issuing = ctxOn "app.example.com"
+
+            match Cookie.issueFor config issuing Tier.Pro "user-1" 4L 3600 secret with
+            | Ok() -> ()
+            | Error e -> failtestf "issueFor failed: %A" e
+
+            let header = setCookieHeader issuing
+            let afterName = header.Substring(header.IndexOf "tier=" + 5)
+            let token = afterName.Substring(0, afterName.IndexOf ';')
+
+            let reading = ctxOn "app.example.com"
+            reading.Request.Headers.Cookie <- Microsoft.Extensions.Primitives.StringValues("tier=" + token)
+
+            let table = [ "user-1", 4L; "user-2", 4L ]
+
+            let resolveAs who =
+                Cookie.resolveFromRequestForSubject config reading DateTimeOffset.UtcNow secret (lookupFrom table) who
+                |> Async.RunSynchronously
+
+            Expect.equal (resolveAs "user-1") (Some Tier.Pro) "the holder resolves"
+            Expect.isNone (resolveAs "user-2") "another subject resolves nothing"
         }
 
         // ─── mintFor argument gates ──────────────────────────────────
@@ -325,7 +395,7 @@ let cookieEdgeTests =
 
             let issued =
                 let ctx = ctxOn "app.example.com"
-                Cookie.issue config ctx Tier.Pro 3600 secret |> ignore
+                Cookie.issueFor config ctx Tier.Pro "user-1" 1L 3600 secret |> ignore
                 setCookieHeader ctx
 
             let cleared =
@@ -354,7 +424,7 @@ let cookieEdgeTests =
 
                 Expect.isFalse (Cookie.insecureDowngradeApplies config ctx) "downgrade refused on a public host"
 
-                Cookie.issue config ctx Tier.Pro 3600 secret |> ignore
+                Cookie.issueFor config ctx Tier.Pro "user-1" 1L 3600 secret |> ignore
 
                 Expect.stringContains
                     ((setCookieHeader ctx).ToLowerInvariant())
@@ -374,7 +444,7 @@ let cookieEdgeTests =
 
                 Expect.isTrue (Cookie.insecureDowngradeApplies config ctx) "downgrade honoured for local dev"
 
-                Cookie.issue config ctx Tier.Pro 3600 secret |> ignore
+                Cookie.issueFor config ctx Tier.Pro "user-1" 1L 3600 secret |> ignore
 
                 Expect.isFalse
                     ((setCookieHeader ctx).ToLowerInvariant().Contains "secure")

@@ -83,35 +83,92 @@ let testCaseWhenDone (name: string) (body: (exn option -> unit) -> unit) : TestI
 
 let testList (name: string) (items: TestItem list) : TestItem = List(name, items)
 
+// ─── Teardown when a case ends ──────────────────────────────────────
+
+// Sanctioned module-level mutable state: the teardowns the running case
+// registered. node:test runs the cases of a file one at a time, so they
+// all belong to the case that is running.
+let private teardowns = ResizeArray<unit -> unit>()
+
+/// Run `teardown` when the running case ends, whatever its outcome. A mount
+/// that outlives its case registers its unmount here: left mounted, work it
+/// still has pending (a deferred surface whose code arrives later) would
+/// render inside whichever case runs next.
+let atCaseEnd (teardown: unit -> unit) : unit = teardowns.Add teardown
+
+/// Run the running case's teardowns, newest first, and clear them. Every
+/// one runs; the first that throws is returned, so a case that passed
+/// fails with it and a case that failed keeps its own error.
+let private endCase () : exn option =
+    let pending = List.ofSeq teardowns
+    teardowns.Clear()
+
+    pending
+    |> List.rev
+    |> List.fold
+        (fun failed teardown ->
+            try
+                teardown ()
+                failed
+            with ex ->
+                Option.orElse (Some ex) failed)
+        None
+
+/// The case's outcome after its teardowns: its own error first.
+let private settled (outcome: exn option) : exn option =
+    let teardown = endCase ()
+    Option.orElse teardown outcome
+
 let rec private runItem (item: TestItem) : unit =
     match item with
-    | Case(name, body) -> nodeTestFn name body
+    | Case(name, body) ->
+        nodeTestFn name (fun () ->
+            let outcome =
+                try
+                    body ()
+                    None
+                with ex ->
+                    Some ex
+
+            match settled outcome with
+            | Some ex -> raise ex
+            | None -> ())
     | DeferredCase(name, delayMs, setup) ->
         nodeTestDoneFn
             name
             (System.Action<obj, System.Action<obj>>(fun _t done' ->
-                let assertions = setup ()
+                let finish outcome =
+                    match settled outcome with
+                    | Some ex -> done'.Invoke(box ex)
+                    | None -> done'.Invoke(null)
 
-                JS.setTimeout
-                    (fun () ->
-                        try
-                            assertions ()
-                            done'.Invoke(null)
-                        with ex ->
-                            done'.Invoke(box ex))
-                    delayMs
-                |> ignore))
+                try
+                    let assertions = setup ()
+
+                    JS.setTimeout
+                        (fun () ->
+                            try
+                                assertions ()
+                                finish None
+                            with ex ->
+                                finish (Some ex))
+                        delayMs
+                    |> ignore
+                with ex ->
+                    finish (Some ex)))
     | WhenDoneCase(name, body) ->
         nodeTestDoneFn
             name
             (System.Action<obj, System.Action<obj>>(fun _t done' ->
+                let finish outcome =
+                    match settled outcome with
+                    | Some ex -> done'.Invoke(box ex)
+                    | None -> done'.Invoke(null)
+
                 try
-                    body (fun outcome ->
-                        match outcome with
-                        | None -> done'.Invoke(null)
-                        | Some ex -> done'.Invoke(box ex))
+                    body finish
                 with ex ->
-                    done'.Invoke(box ex)))
+                    finish (Some ex)))
     | List(name, items) ->
         nodeDescribeFn name (fun () ->
             for i in items do

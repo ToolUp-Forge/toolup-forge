@@ -17,10 +17,11 @@ let private registeredTests =
         RevisionTests.tests
         FigureTests.tests
         KnowledgeBaseTests.tests
+        PackageBoundsTests.tests
         RoundTripFidelityTests.tests
     ]
 
-/// Phase 722 — the registered list plus the guard that makes an
+/// The registered list plus the guard that makes an
 /// unregistered `[<Tests>]` binding fail loudly instead of vanishing:
 /// this pack runs an explicitly-enumerated list, not Expecto's
 /// `[<Tests>]` auto-discovery, so an attributed binding absent from the
@@ -32,7 +33,7 @@ let allTests =
 /// conventions.md` records: Expecto replaces the console writers with a
 /// synchronized pair, and a parallel test writing through them can
 /// deadlock against the real console stream lock. This pack joins
-/// `VerifyAll` with Phase 206, so it inherits the same default every
+/// `VerifyAll`, so it inherits the same default every
 /// other pack runs under. `--parallel` overrides it.
 [<EntryPoint>]
 let main argv =

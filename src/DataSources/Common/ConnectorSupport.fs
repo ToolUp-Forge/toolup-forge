@@ -38,6 +38,55 @@ open ToolUp.Platform.Infra
 // is BCL, including `System.Data.Common`, so the ADO-shaped
 // connectors and the HTTP/API-shaped connectors share it equally.
 
+/// Which maximum a result set ran past.
+type ResultCapLimit =
+    | Rows
+    | Bytes
+
+/// A result set ran past the deployment's maximum for one ingestion run.
+/// A refusal, never a truncation: `Errors.classify` reports it as an
+/// operator-fixable `SchemaMismatch` naming the limit.
+exception ResultCapExceeded of limit: ResultCapLimit * maximum: int64
+
+/// The deployment-level maximum on rows and bytes a connector drains from
+/// one result set. The defaults hold a runaway statement; a deployment
+/// that needs more declares them through `ResultCap.configure`.
+type ResultCap = { MaxRows: int64; MaxBytes: int64 }
+
+module ResultCap =
+
+    /// The default row maximum.
+    [<Literal>]
+    let DefaultMaxRows = 1000000L
+
+    /// The default byte maximum of the rendered CSV (256 MiB).
+    [<Literal>]
+    let DefaultMaxBytes = 268435456L
+
+    let defaults = {
+        MaxRows = DefaultMaxRows
+        MaxBytes = DefaultMaxBytes
+    }
+
+    let mutable private declared = defaults
+
+    /// Declare the deployment's cap, once, at composition. A limit that is
+    /// not positive is refused.
+    let configure (cap: ResultCap) : unit =
+        if cap.MaxRows <= 0L || cap.MaxBytes <= 0L then
+            invalidArg "cap" "a result cap's row and byte maximums must be positive"
+
+        declared <- cap
+
+    /// The cap this deployment declares; `defaults` until `configure` runs.
+    let current () : ResultCap = declared
+
+    /// The refusal text an operator reads.
+    let describe (limit: ResultCapLimit) (maximum: int64) : string =
+        match limit with
+        | Rows -> $"the result set exceeds the deployment maximum of %d{maximum} rows; narrow the statement"
+        | Bytes -> $"the result set exceeds the deployment maximum of %d{maximum} bytes; narrow the statement"
+
 /// Maps connector exceptions onto the SDK's `IngestionError` taxonomy.
 /// Connectors call `Errors.guard` around their vendor-SDK calls so a
 /// thrown exception never escapes an `IDataSource` method — the
@@ -66,6 +115,7 @@ module Errors =
         let message = $"%s{context}: %s{ex.Message}"
 
         match ex with
+        | ResultCapExceeded(limit, maximum) -> SchemaMismatch $"%s{context}: %s{ResultCap.describe limit maximum}"
         | :? OperationCanceledException -> SourceUnreachable $"%s{message} (cancelled)"
         | ProviderException(_: TimeoutException)
         | ProviderException(_: System.Net.Http.HttpRequestException)
@@ -517,30 +567,56 @@ module Csv =
                     )
                 )
 
-    /// Drain a `DbDataReader`'s current result set into CSV bytes.
+    /// Drain a `DbDataReader`'s current result set into CSV bytes,
+    /// holding the drain to the deployment's `ResultCap`: a result set
+    /// past the row or byte maximum raises `ResultCapExceeded` rather
+    /// than being truncated, and `Errors.classify` reports it as an
+    /// operator-fixable `SchemaMismatch`.
     /// Shared by every ADO-shaped connector in the family (Sql,
     /// Synapse, Snowflake) — `System.Data.Common` is BCL, so this
     /// carries no vendor dependency.
-    let ofReader (reader: DbDataReader) : Async<byte[]> = async {
+    let ofReaderWithin (cap: ResultCap) (reader: DbDataReader) : Async<byte[]> = async {
         let! ct = Async.CancellationToken
 
         let header = [ for i in 0 .. reader.FieldCount - 1 -> reader.GetName i ]
         let sb = StringBuilder()
-        sb.Append(renderRow header).Append("\r\n") |> ignore
 
+        let headerLine = renderRow header + "\r\n"
+
+        sb.Append headerLine |> ignore
+
+        let mutable bytes = int64 (Encoding.UTF8.GetByteCount headerLine)
+        let mutable rows = 0L
         let mutable go = true
 
         while go do
             let! hasRow = reader.ReadAsync ct |> Async.AwaitTask
 
             if hasRow then
-                let cells = [ for i in 0 .. reader.FieldCount - 1 -> renderCell reader i ]
-                sb.Append(renderRow cells).Append("\r\n") |> ignore
+                rows <- rows + 1L
+
+                if rows > cap.MaxRows then
+                    raise (ResultCapExceeded(ResultCapLimit.Rows, cap.MaxRows))
+
+                let line =
+                    renderRow [ for i in 0 .. reader.FieldCount - 1 -> renderCell reader i ]
+                    + "\r\n"
+
+                bytes <- bytes + int64 (Encoding.UTF8.GetByteCount line)
+
+                if bytes > cap.MaxBytes then
+                    raise (ResultCapExceeded(ResultCapLimit.Bytes, cap.MaxBytes))
+
+                sb.Append line |> ignore
             else
                 go <- false
 
         return Encoding.UTF8.GetBytes(sb.ToString())
     }
+
+    /// `ofReaderWithin` under the deployment's cap (`ResultCap.current`).
+    let ofReader (reader: DbDataReader) : Async<byte[]> =
+        ofReaderWithin (ResultCap.current ()) reader
 
     /// The first `payload-format` token whose payloads carry the
     /// null convention (unquoted empty = NULL, quoted empty = the

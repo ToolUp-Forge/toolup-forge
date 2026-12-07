@@ -424,17 +424,20 @@ type AgeGraphStore(dataSource: NpgsqlDataSource, config: AgeGraphStoreConfig, ow
                     | Some s -> scalars |> Map.add ScopeParam (AScalar(PString s))
                     | None -> scalars
 
-                match! run scopeId cypher parameters with
-                | Error e -> return Error e
-                | Ok(columns, rows) ->
-                    let mapped =
-                        rows
-                        |> List.map (fun cells ->
-                            List.zip columns cells
-                            |> List.map (fun (c, cell) -> c, agtypeToGraphValue cell)
-                            |> Map.ofList)
+                match missingParameters query.Text (parameters |> Map.keys |> Set.ofSeq) with
+                | Some reason -> return Error(MalformedQuery reason)
+                | None ->
+                    match! run scopeId cypher parameters with
+                    | Error e -> return Error e
+                    | Ok(columns, rows) ->
+                        let mapped =
+                            rows
+                            |> List.map (fun cells ->
+                                List.zip columns cells
+                                |> List.map (fun (c, cell) -> c, agtypeToGraphValue cell)
+                                |> Map.ofList)
 
-                    return Ok { Columns = columns; Rows = mapped }
+                        return Ok { Columns = columns; Rows = mapped }
         }
 
 /// Construct an `AgeGraphStore`. `connect` / `connectWith` build the

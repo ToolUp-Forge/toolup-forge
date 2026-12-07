@@ -6,6 +6,7 @@ module ToolUp.Platform.Jobs.ModelExecutionApiHandler
 open System
 open Microsoft.AspNetCore.Http
 open ToolUp.Platform
+open ToolUp.Platform.Config
 open ToolUp.Platform.Config.TeamManagement
 open ToolUp.Platform.Infra
 
@@ -32,9 +33,8 @@ open ToolUp.Platform.Infra
 // resolved `AccessContext` scope — wire shapes never carry a scope, so a
 // submitter cannot name another team's data (the `JobApi`
 // anti-impersonation precedent). **Write gating**: submissions + scoring
-// require Owner/Admin in Team/MultiTeam mode (`TeamRoles.canWriteTeamConfig`
-// — the `JobApiHandler.ensureWriteAllowed` shape); reads are ungated
-// within the caller's scope. **Audit (GP 6)**: submissions ride the
+// pass `WriteGate.require` on `WriteGate.Surface.ModelExecution`; reads
+// are ungated within the caller's scope. **Audit (GP 6)**: submissions ride the
 // batch envelope (`ModelFitBatchSubmitted` stamped with the submitter
 // identity); fit runs + registrations + scores emit their own rows.
 //
@@ -249,26 +249,12 @@ let modelExecutionApi (ctx: HttpContext) : ModelExecutionApi =
         | Some p -> p
         | None -> ModelExecutionPolicy.permissive
 
-    /// Owner/Admin write gate in Team/MultiTeam mode — the
-    /// `JobApiHandler.ensureWriteAllowed` policy verbatim.
     let ensureWriteAllowed () : Async<Result<unit, ModelExecutionRefusal>> = async {
-        match accessContext.Subject with
-        | TeamMember(userId, teamId) ->
-            match service<ITeamStore> ctx with
-            | Some ts ->
-                let! role = ts.GetMemberRole(TeamId teamId, UserId userId)
+        let! verdict = WriteGate.require (service<ITeamStore> ctx) WriteGate.Surface.ModelExecution accessContext
 
-                match role with
-                | Some r when TeamRoles.canWriteTeamConfig r -> return Ok()
-                | Some r ->
-                    return
-                        Error(
-                            ModelExecutionRefusal.Forbidden
-                                $"model execution requires Owner/Admin; your role: {TeamRoles.displayName r}"
-                        )
-                | None -> return Error(ModelExecutionRefusal.Forbidden "you are not a member of this team")
-            | None -> return Error(ModelExecutionRefusal.Forbidden "team management is not available")
-        | _ -> return Ok()
+        return
+            verdict
+            |> Result.mapError (WriteGate.describe "run model executions" >> ModelExecutionRefusal.Forbidden)
     }
 
     /// Refusal-totality guard: an unmapped exception becomes

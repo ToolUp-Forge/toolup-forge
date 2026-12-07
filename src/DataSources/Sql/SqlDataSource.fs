@@ -82,6 +82,26 @@ type private ChConn = global.ClickHouse.Client.ADO.ClickHouseConnection
 [<Literal>]
 let Kind = "Sql"
 
+/// The deployment's ceiling on a command timeout, in seconds. A source's
+/// tenant-set `command_timeout_seconds`, and a per-call timeout, never
+/// exceed it. A deployment moves it, once at composition, with
+/// `configureMaxCommandTimeout`.
+[<Literal>]
+let DefaultMaxCommandTimeoutSeconds = 600
+
+let mutable private maxCommandTimeoutSeconds = DefaultMaxCommandTimeoutSeconds
+
+/// Declare the deployment's command-timeout ceiling in seconds; a value that
+/// is not positive is refused.
+let configureMaxCommandTimeout (seconds: int) : unit =
+    if seconds <= 0 then
+        invalidArg "seconds" "the command-timeout ceiling must be positive"
+
+    maxCommandTimeoutSeconds <- seconds
+
+/// `seconds` held to the deployment ceiling.
+let clampCommandTimeout (seconds: int) : int = min seconds maxCommandTimeoutSeconds
+
 /// Read and validate one call's `ConnectionScope`. Pure — no
 /// connection is opened, nothing is resolved from `ISecretStore`.
 let readSettings (scope: Map<string, string>) : Result<SqlSourceSettings, IngestionError> =
@@ -537,7 +557,7 @@ type private SqlDataSourceImpl(kind: string, secretStore: ISecretStore option) =
         | None -> ()
 
         match opened.Settings.CommandTimeoutSeconds with
-        | Some seconds -> command.CommandTimeout <- seconds
+        | Some seconds -> command.CommandTimeout <- clampCommandTimeout seconds
         | None -> ()
 
         command
@@ -552,7 +572,7 @@ type private SqlDataSourceImpl(kind: string, secretStore: ISecretStore option) =
         | _ -> ()
 
         match timeout with
-        | Some span -> command.CommandTimeout <- max 1 (int (Math.Ceiling span.TotalSeconds))
+        | Some span -> command.CommandTimeout <- clampCommandTimeout (max 1 (int (Math.Ceiling span.TotalSeconds)))
         | None -> ()
 
         for binding in statement.Bindings do
@@ -710,7 +730,10 @@ type private SqlDataSourceImpl(kind: string, secretStore: ISecretStore option) =
             use! reader = command.ExecuteReaderAsync ct |> Async.AwaitTask
             let! bytes = Csv.ofReader reader
             return Ok bytes
-        with ProviderException(ex: DbException) ->
+        with
+        | ResultCapExceeded(limit, maximum) ->
+            return Error(SchemaMismatch $"%s{context}: %s{ResultCap.describe limit maximum}")
+        | ProviderException(ex: DbException) ->
             if opened.Posture.ReadOnly && isWriteRefusal ex then
                 return Error(SourcePosture.writeRefused context ctx.Config.Id ex.Message)
             else

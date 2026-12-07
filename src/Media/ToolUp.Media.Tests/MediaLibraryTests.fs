@@ -583,13 +583,13 @@ let private uploadSessionImplTests =
         }
     ]
 
-// ─── Phase 471 — gated HLS: AES-128 segments + key delivery ──────────
+// ─── Gated HLS: AES-128 segments + key delivery ──────────────────────
 //
-// Four layers, mirroring how the phase is built:
+// Four layers:
 //
 //   1. The PURE gate (`HlsKeyDelivery.decideAccess`) and the PURE
 //      manifest rewrite (`rewriteKeyUris`), exhaustively — the shape
-//      Phase 86's `AudienceGate` established.
+//      `AudienceGate` uses.
 //   2. The PURE half of the FFmpeg sub-companion — the
 //      `-hls_key_info_file` payload and the argument list. **Nothing
 //      here shells ffmpeg**, and that is a deliberate limit rather than

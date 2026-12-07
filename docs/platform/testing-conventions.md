@@ -231,28 +231,40 @@ Everything that used to restate the list is a render of the rows, and each rende
 - Each pack is launched under a scrubbed environment: every `Env` variable some other row declares and this row does not is cleared, so a pack cannot read a credential it did not name (`Gate.scrubbedFor`).
 - `VerifyGate` serialises `VerifyAll` and every `Body` row that reads the tree for over a minute; its stale-holder bound is twice the full lane's summed `Budget`, never a literal. Each budget is read from `gate-timings.json` (below), or is the row's declared seed where the record has no median for it.
 - `VerifyAll` prints the lane's measured duration once at the end of a run and a trailer naming the rows it did not run (`Where` without `Local`) with their reads; `VerifyGate` appends one admission record per run to `.git/fuaran-gate/verify-runs.jsonl`, and `dotnet run --project Build.fsproj -- GateTimings [--since <days>]` folds them into per-lane and per-row medians. With `--record` the fold is written to `gate-timings.json`.
+- **A held count is a row in [`gate-exceptions.json`](../../gate-exceptions.json), never a literal in the build script.** When a check excuses a named number of sites in a file (the scope-literal scan's exceptions), the file, the count and the reason are a row `{ path, count, reason }` in the record's section for that gate, which `GateExceptions.fs` reads. Editing a row touches no file a build compiles, so it forces no lane: the `affected` lane selects by the graph. `GateExceptionsTests` is red for a row whose file is gone and for a count the file has outgrown; lower or delete the row in the commit that removes the sites.
 - A `Floor` is applied by the fold, not the body: `AtLeast n` / `Exactly n` against the `Pass` count, `HighWater <file>` against the committed mark, `FromRegistry proofs.json` by `proofs/check.ps1`, which reads each differential host's case names from the claims registry and fails by name on a case that stops running.
 
-`dotnet run --project Build.fsproj -- Gate --run <row>` runs one row on its own (building what it names), which is how the CI-only jobs invoke theirs. A consumer's `Build.fs` that sets `TestPacks` and calls `VerifyLeg.register` is unchanged: both are derived views onto `Gate.register`.
+`dotnet run --project Build.fsproj -- Gate --run <row>` runs one row on its own (building what it names), which is how the CI-only jobs invoke theirs and the command `gate-reads.json` gives each `ciOnly` leg. A consumer's `Build.fs` that sets `TestPacks` and calls `VerifyLeg.register` is unchanged: both are derived views onto `Gate.register`.
 
 ### Checks that run only in CI, and what to run before you push
 
-`verify.ps1` runs the `Local` rows. A row whose `Where` names only a CI job is not in it, so a landing gated green
-locally can still turn a CI job red on `main`. The trailer `VerifyAll` prints at the end of every run names those
-rows and what they read; that trailer is the current list. At the time of writing it is:
+`verify.ps1` runs the `Local` rows. A row whose `Where` names a CI job and not `Local` is not in it, so a landing gated
+green locally can still turn a CI job red on `main`. Those rows are the `ciOnly` legs of
+[`gate-reads.json`](../../gate-reads.json), and that list is THE list: `Gate --render` writes one leg per such row,
+with the command that runs it locally (`dotnet run --project Build.fsproj -- Gate --run <leg>`) and the files it reads
+beyond what every gate compiles (`ciOnlyReads` in `GateManifest.fs`). A new row of that shape appears there with no
+other edit, reading `**` until its list is declared; the trailer `VerifyAll` prints at the end of every run names the
+same rows. A release-only row (`SemVerBump`, `ReleaseChannel`, `PublishedPackages`) and a row with no site
+(`CoreWebVitals`) are not legs, because no CI job runs them. A leg's reads let a landing say which of them a change
+could have reached: a change under none of a leg's reads cannot have turned that leg red.
 
-| CI job | Rows | Before pushing, run |
-|---|---|---|
-| `doc-snippets` | `DocSnippets` | `dotnet run --project Build.fsproj -- VerifyDocSnippets` (compiles every in-scope doc block; minutes) |
-| `fable-wire-smoke`, `ai-wire-conformance` | `WireTests`, `WireFable`, `WireConformance`, `WireConformanceFable` | `dotnet run --project Build.fsproj -- Gate --run <row>` |
-| `templates` | `Templates`, `PackagedModuleTemplate`, `DataPlatformTemplate` | `-- VerifyTemplates`, `-- VerifyPackagedModuleTemplate`, `-- Gate --run DataPlatformTemplate` (need Node and the network) |
-| `browser-smoke` | `BrowserSmoke` | `-- Gate --run BrowserSmoke` (needs Node and a browser) |
-| `perf-budget`, `proofs` | `PerfBudget`, `Proofs` | `-- Gate --run <row>` |
+Before pushing, run the legs whose reads the change touches, with the leg's own command. What each needs beyond the
+.NET SDK:
 
-`spdx-headers` and `dco` have no row: the first lints the Fable-packed sources' headers, the second the commit
-messages of a PR. `fantomas` runs in `verify.ps1` too. The `source-citations` job's two rows, `SourceCitations` and
-`UploadResults`, are not on this list: they are `Local` rows of every reading lane and of `preflight`, and the job
-runs them again for its early red.
+- `DocSnippets` compiles every in-scope documentation block, in minutes: run it when a change moves a public signature
+  a block may call or edits a fenced block.
+- `WireTests`, `WireFable`, `WireConformance` and `WireConformanceFable` are the wire layer on both hosts; the Fable
+  twins need Node.
+- `Templates`, `PackagedModuleTemplate` and `DataPlatformTemplate` need the network, and `Templates` Node too: run
+  them when a change touches the templates, the client tier or the package closure the scaffolds restore.
+- `BrowserSmoke` needs Node and a browser: run it when a change touches the client tier or the HelloWorld sample.
+- `PerfBudget` measures before it decides, and `Proofs` needs the pinned prover.
+
+`spdx-headers`, `dco` and `coverage-map` have no row (`ciOnlyJobs` in `GateManifest.fs` says why): the first lints the
+Fable-packed sources' headers, the second the commit messages of a PR, the third commits the coverage map on the weekly
+schedule. `fantomas` runs in `verify.ps1` too. The `source-citations` job's two rows, `SourceCitations` and
+`UploadResults`, are not legs: they are `Local` rows of every reading lane and of `preflight`, and the job runs them
+again for its early red.
 
 The `postgres-live` job is the other way round: its rows, `Platform` and `Cli`, are `Local`, but the lists it runs are
 not armed there. The Postgres fact store's contract and migration lists, and the CLI's `facts migrate` task over a
@@ -262,11 +274,9 @@ starts a `postgres:16` service, sets the variable, and runs each pack's Postgres
 is each pack's count of passed cases against a floor, because an unarmed list and a filter that matches nothing both
 exit 0. Before pushing a change to the store, the migration or a fact contract pack, run the same lists against a
 local database (`src/FactStores/Postgres/README.md`, "Testing"). The job runs on every push and is not yet a required
-check.
-
-Which of them a change needs is a question about what it touches, not a ritual. Run `DocSnippets` when a change
-moves a public signature a documentation block may call or edits a fenced block. Run a `templates` or `browser-smoke` row when a change touches the client
-tier, the templates or the package closure they restore.
+check. It is not a `ciOnly` leg, and neither is `cloud-parity` over the `CloudParity` row: each arms, on a row the
+local lane runs, what that lane leaves Pending without its variable, and the manifest holds no mark that tells such a
+job from one that merely repeats a `Local` row.
 
 ## The citable gate: a `checks` run on the head that lands
 
@@ -281,10 +291,11 @@ the branch was merged into it, is not evidence about the tree being pushed. Two 
    ```
 
    This is the first choice. `verify-all` runs every `Local` row of the full lane, and the jobs beside it run the
-   CI-only rows the table above lists, so a green run covers more than the local full lane does. It runs on
+   record's `ciOnly` legs, so a green run covers more than the local full lane does. It runs on
    hosted runners, not on the machine that does the work, so it holds no local gate, and the workflow's concurrency
    group keys on the ref, so two branches gated at once run side by side and never cancel each other. A newer run on
-   the SAME branch cancels the older one, and a cancelled run is red, never green. A dispatched run deploys and
+   the SAME branch cancels the older one, and a cancelled run is red, never green. A run on `main` is never cancelled
+   by a later push: each runs to completion, so every landed commit has its own verdict. A dispatched run deploys and
    publishes nothing; the trigger's comment in `checks.yml` pins why.
 2. **The local full lane**, `pwsh ./verify.ps1` with `TOOLUP_TEST_LANE` unset. It is the fallback, for three cases:
    - **CI cannot be asked**: an Actions outage, a runner queue that does not move, or a branch the workflow cannot
@@ -295,13 +306,18 @@ the branch was merged into it, is not evidence about the tree being pushed. Two 
    - **The change's subject is Windows-specific behaviour** (below). Run the local full lane on Windows as well as
      the dispatched run.
 
-Neither selected lane (`fast`, `affected`, `preflight`, `prose`) is citable, whichever machine runs it.
+A landing on the local full lane did not run the record's `ciOnly` legs, and says so: it names each leg as not gated,
+and the legs whose reads cover a path the change touches as not gated and touched. A dispatched `checks` run did run
+them. Neither selected lane (`fast`, `affected`, `preflight`, `prose`) is citable, whichever machine runs it.
 
-**What it costs.** `verify-all` is the long pole of a run. Measured once, over the 45 green `verify-all` jobs from
-2026-11-25 to 2026-12-06 (`gh run list --workflow checks.yml`, then each run's jobs): 39 to 59 minutes, most of them
-47 to 58. The local full lane's figure is in `gate-timings.json`, and it holds the machine for all of it. The job's
-`timeout-minutes` is 60 outside the weekly schedule: eleven of those 45 jobs took 58 minutes or longer, and on
-2026-12-05 one run was killed by the timeout, so the bound is close enough to read as a red.
+**What it costs.** `verify-all` is the long pole of a run. Measured over the 111 green `verify-all` jobs of every
+event from 2026-11-25 to 2026-12-06 (`gh run list --workflow checks.yml`, then each run's jobs): median 50 minutes,
+95th percentile 58, longest 59.8, in two bands by runner speed (about 37 to 50 and 55 to 60). Of that, the solution
+build is 8 to 14 minutes and the `Samples` row is the longest single row (median 12.8 minutes). The local full lane's
+figure is in `gate-timings.json`, and it holds the machine for all of it. The job's `timeout-minutes` is 90 outside
+the weekly schedule: at 60, three jobs in that window were killed with every pack green so far, and a run that reads
+red for no defect is what a citable gate must never do. The bound stays finite, so a hang still fails; the job's
+comment in `checks.yml` carries the measurement behind the figure.
 
 ### CI runs on Linux only: what the citable gate does not cover
 
@@ -415,10 +431,13 @@ what opens each prose path and the move: [`docs/migrations/1395-prose-lane.md`](
 ## What the gate costs: `gate-timings.json`
 
 How long the gate takes is a committed record, not a figure to quote: read `gate-timings.json` at the repository root.
-It is the fold of the admission journal, and it states its window (`since`, `until`), the runs it folds and the
-machines that ran them. Per lane it gives, over the green `VerifyAll` runs, the median and p90 wall clock and beside
-them `body`, the median and p90 of the run under the gate. Per row it gives the median seconds over the green full-lane
-runs. A run is green when its exit code is 0 and no leg failed.
+It is the fold of the admission journal, one section per machine under `sections`, keyed by the machine's label. A
+section states its window (`since`, `until`) and the runs it folds. Per lane it gives, over the green `VerifyAll` runs,
+the median and p90 wall clock and beside them `body`, the median and p90 of the run under the gate, each with the
+number of runs it covers (`runs`, `body.runs`). Per row it gives the median seconds over the green full-lane runs. A
+run is green when its exit code is 0 and no leg failed. The top-level `since`, `until`, `runs`, `lanes` and `rows` copy
+the section `primary` names: the one with the most green full-lane runs, then the newest `until`, then the first
+label.
 
 Which figure to read:
 
@@ -435,18 +454,20 @@ Which figure to read:
   widens it) ending at the newest recorded run, so the same journal folds to the same record whenever it is folded. A
   re-fold that would change nothing but `foldedAt` leaves the file alone, which makes a second `--record` over the same
   journal a no-op diff. A journal with no runs writes nothing and says so.
-- A row's `Budget` in `GateManifest.rows` is its seed. `GateManifest.withRecordedBudgets` replaces it with the record's
-  median, and `budgetSource` says which one a row carries. `VerifyGate` reads the derived budgets, so the stale-holder
+- A row's `Budget` in `GateManifest.rows` is its seed. `GateManifest.withRecordedBudgets` replaces it with the median of
+  the section the machine reads (its own, else the primary), and `budgetSource` says which one a row carries. `VerifyGate` reads the derived budgets, so the stale-holder
   bound sums the same figures the planning tooling reads.
-- `GateReconcile` and `Gate --check` are red when the record measures a row `VerifyAll` does not run in the full lane,
-  or when a row it runs has neither a median in the record nor a seed. They warn when the record's window ended more
-  than 14 days ago. `--record` refuses to write a record that would fail that check.
+- `GateReconcile` and `Gate --check` are red when the chosen section measures a row `VerifyAll` does not run in the
+  full lane, or when a row it runs has neither a median there nor a seed. They warn when that section's window ended
+  more than 14 days ago, and when another section measures a row the manifest no longer runs. Every finding names the
+  section it read. `--record` refuses to write a record that would fail that check.
 - The record is in `gate-reads.json`'s `notRead`, so a commit carrying only it is gate-inert. The close-out of a series
   of landings runs `GateTimings --record` and commits `gate-timings.json` by name.
 - Never edit it by hand. A row added to the manifest needs a seed until a recorded run measures it.
 
-The journal lives under one clone's git directory, so a record folds one machine's runs. A fold on another machine
-replaces the record with that machine's window, and `machines` says which machine was measured. Machines are hashed
+The journal lives under one clone's git directory, so a fold reads one machine's runs. `--record` rewrites only the
+folding machine's section and keeps every other byte for byte, and drops a section whose window ended more than 60
+days before the newest section's, saying so. `machines` lists the sections. Machines are hashed
 labels (the first eight hex digits of the SHA-256 of the upper-cased host name), never host names: the journal is
 machine-local, the record is published.
 
@@ -465,7 +486,7 @@ fold, the admission names the fold reads, a wall clock never below the body), ne
 formatter's configuration and `verify.ps1`) plus the record's `reads` as the gate's inputs, and everything outside the
 union as gate-inert: a commit on `main` touching only gate-inert files is crossed by a landing without a re-gate.
 The record is **generated**. `GateManifest.fs` declares it (`stepReads` for `verify.ps1`'s own steps, `rowReads` per
-row, `notRead`), `dotnet run --project Build.fsproj -- Gate --render` writes it, and `Gate --check` and the
+row, `notRead`, `ciOnlyReads` per CI-only leg), `dotnet run --project Build.fsproj -- Gate --render` writes it, and `Gate --check` and the
 `GateReconcile` row are red when the committed file is not the render. Never edit the JSON by hand.
 
 **A path belongs in `reads` when the gate `verify.ps1` runs opens it.** That means one of its own steps (the root
@@ -479,9 +500,19 @@ Count an existence check as a read. Deleting the file changes the verdict.
 **A path belongs in `notRead` only when the census names it and the gate does not open it**, each with its reason:
 a fixture literal that shares the file's name (a test writing `README.md` into a temp directory), a file a target
 writes but no leg reads (`THIRD_PARTY_NOTICES.md`), or a file only a CI-only row reads (`docs-snippets/corpus-floor.txt`,
-the `doc-snippets` job). A CI-only row is not the gate a landing re-runs, so its reads go in `notRead`, never in
-`reads`. A `notRead` entry never widens the inert set. The landing tooling does not consult it. It only settles a
-census finding, and an entry that settles nothing is itself red.
+the `doc-snippets` job). A CI-only row is not the gate a landing re-runs, so its reads never go in `reads`: they go in
+`notRead` for the census, and in the row's `ciOnlyReads` entry, which the record renders as that `ciOnly` leg's
+`reads`. A `notRead` entry whose reason says a CI job reads the path (the word `CI`, as a word, in its reason) must be
+covered by some leg's `reads`, or a landing could not say which check it did not run; `GateReadsCensusTests` holds
+that over the committed record. A `notRead` entry never widens the inert set. It only settles a census finding, and an
+entry that settles nothing is itself red.
+
+**A `ciOnly` leg's reads are its own inputs**: the files only that leg opens (its project and what the project
+includes, its harness, corpus, floor file, script, and the documents or scaffolds it walks), not the SDK sources
+every gate compiles. The census sees a pack leg's project file and the files it includes, and a script leg's script,
+and fails for one its reads omit. A `Body` leg's code sits in `Build.fs` among every other target's, so the census
+cannot attribute a literal to it, and its list is reviewed by hand. A key of `ciOnlyReads` that names no leg is a
+finding of `Gate --check`.
 
 **The census is static and over-reports on purpose** (`GateReadsCensusTests`, registered under the `Gate.reconcile`
 list). It names a tracked file outside the default in two cases. A source that reaches the repository (it mentions a

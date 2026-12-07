@@ -184,10 +184,12 @@ let tests =
         ]
 
         // The committed timings record measures the rows the gate runs; the
-        // row is red when the two disagree in membership and warns when the
-        // record's window has aged.
+        // row is red when the section this machine reads disagrees with the
+        // manifest in membership, warns when that section's window has aged,
+        // and names the section in every finding.
         testList "gate-timings.json" [
             let rows = GateManifest.rows GateManifest.unbound
+            let here = GateManifest.machineLabel Environment.MachineName
 
             let record () =
                 File.ReadAllText(Path.Combine(repoRoot, GateManifest.GateTimingsFile))
@@ -197,10 +199,34 @@ let tests =
                 | Ok t -> t
                 | Error why -> failtestf "gate-timings.json parses: %s" why
 
-            let until = (parsed ()).Until
+            let chosen () =
+                match GateManifest.chooseSection here (parsed ()) with
+                | Some c -> c
+                | None -> failtest "gate-timings.json holds a section"
+
+            let until = (chosen ()).Section.Until
+
+            /// The committed record with the chosen section's rows narrowed to those `keep` admits.
+            let narrowed (keep: string -> bool) =
+                let t = parsed ()
+                let c = chosen ()
+
+                GateManifest.renderTimings {
+                    Sections =
+                        t.Sections
+                        |> List.map (fun (label, s) ->
+                            if label = c.Label then
+                                label,
+                                {
+                                    s with
+                                        Rows = s.Rows |> List.filter (fst >> keep)
+                                }
+                            else
+                                label, s)
+                }
 
             test "the committed record agrees with the manifest" {
-                match GateManifest.timingsFindings rows until (Some(record ())) with
+                match GateManifest.timingsFindings rows here until (Some(record ())) with
                 | [], [] -> ()
                 | errors, warnings ->
                     failtestf
@@ -212,50 +238,107 @@ let tests =
                 let withoutBuild = rows |> List.filter (fun r -> r.Name <> "Build")
 
                 Expect.exists
-                    (fst (GateManifest.timingsFindings withoutBuild until (Some(record ()))))
+                    (fst (GateManifest.timingsFindings withoutBuild here until (Some(record ()))))
                     (fun f -> f.Contains "`Build`" && f.Contains "no row")
                     "a measured row the manifest lacks"
             }
 
-            test "a row the record does not measure is red unless it declares a seed" {
-                let t = parsed ()
-
-                let unmeasured = {
-                    t with
-                        Rows = t.Rows |> List.filter (fun (name, _) -> name <> "Forms" && name <> "Samples")
-                }
-
-                let text = GateManifest.renderTimings unmeasured
-                let errors, _ = GateManifest.timingsFindings rows until (Some text)
+            test "a row the chosen section does not measure is red unless it declares a seed" {
+                let text = narrowed (fun name -> name <> "Forms" && name <> "Samples")
+                let errors, _ = GateManifest.timingsFindings rows here until (Some text)
                 Expect.exists errors (fun f -> f.Contains "`Forms`" && f.Contains "no seed") "Forms has no seed"
                 Expect.isFalse (errors |> List.exists (fun f -> f.Contains "`Samples`")) "Samples keeps its seed"
             }
 
             test "an aged window warns and is not red; an absent record is red" {
                 let errors, warnings =
-                    GateManifest.timingsFindings rows (until + TimeSpan.FromDays 15.) (Some(record ()))
+                    GateManifest.timingsFindings rows here (until + TimeSpan.FromDays 15.) (Some(record ()))
 
                 Expect.isEmpty errors "age alone is not red"
                 Expect.exists warnings (fun w -> w.Contains "more than 14 days") "it warns"
 
                 Expect.isEmpty
-                    (snd (GateManifest.timingsFindings rows (until + TimeSpan.FromDays 13.) (Some(record ()))))
+                    (snd (GateManifest.timingsFindings rows here (until + TimeSpan.FromDays 13.) (Some(record ()))))
                     "thirteen days is not stale"
 
                 Expect.exists
-                    (fst (GateManifest.timingsFindings rows until None))
+                    (fst (GateManifest.timingsFindings rows here until None))
                     (fun f -> f.Contains "absent")
                     "absent"
             }
 
-            test "every budget the stale-holder bound sums is read from the record or is the row's seed" {
-                let timings = Some(parsed ())
+            test "every finding names the section it read: this machine's, or the primary when it has none" {
+                let section = snd (parsed ()).Sections.Head
+                let other = "00000000"
+                let primaryLabel = fst (parsed ()).Sections.Head
+
+                let twoSections =
+                    GateManifest.renderTimings {
+                        Sections = [
+                            other,
+                            {
+                                section with
+                                    Rows =
+                                        ("Retired",
+                                         {
+                                             GateManifest.RowTiming.Median = 1.
+                                             Runs = 1
+                                         })
+                                        :: section.Rows
+                                    Lanes = []
+                            }
+                            yield! (parsed ()).Sections
+                        ]
+                    }
+
+                let at = section.Until + TimeSpan.FromDays 15.
+
+                let ownErrors, ownWarnings =
+                    GateManifest.timingsFindings
+                        (rows |> List.filter (fun r -> r.Name <> "Build"))
+                        primaryLabel
+                        at
+                        (Some twoSections)
+
+                Expect.all
+                    (ownErrors @ (ownWarnings |> List.filter (fun w -> w.Contains "14 days")))
+                    (fun f -> f.Contains(sprintf "section %s, this machine's" primaryLabel))
+                    "a machine with a section reads its own, and says so"
+
+                Expect.exists
+                    ownWarnings
+                    (fun w ->
+                        w.Contains(sprintf "section %s, another machine's" other)
+                        && w.Contains "`Retired`")
+                    "another section measuring a dropped row is a warning naming it"
+
+                Expect.isFalse
+                    (ownErrors |> List.exists (fun f -> f.Contains "`Retired`"))
+                    "and never refuses this machine for that machine's section"
+
+                let ciErrors, ciWarnings =
+                    GateManifest.timingsFindings
+                        (rows |> List.filter (fun r -> r.Name <> "Build"))
+                        "ffffffff"
+                        at
+                        (Some twoSections)
+
+                Expect.isNonEmpty ciErrors "the primary measures Build, which these rows lack"
+
+                Expect.all
+                    (ciErrors @ (ciWarnings |> List.filter (fun w -> w.Contains "14 days")))
+                    (fun f -> f.Contains(sprintf "section %s, the primary; this machine has none" primaryLabel))
+                    "a machine with none reads the primary, and says so"
+            }
+
+            test "every budget the stale-holder bound sums is read from the chosen section or is the row's seed" {
+                let section = Some (chosen ()).Section
                 let derived = VerifyGate.manifestAt repoRoot
 
                 for row in GateManifest.localRows rows do
                     let read = derived |> List.find (fun r -> r.Name = row.Name)
 
-                    match GateManifest.budgetSource timings row with
+                    match GateManifest.budgetSource section row with
                     | GateManifest.BudgetSource.Measured(median, _) ->
                         Expect.equal read.Budget (Some median) (sprintf "%s reads the record" row.Name)
                     | GateManifest.BudgetSource.Seed s ->
@@ -269,6 +352,26 @@ let tests =
 
             test "the committed record is its own render, so a re-fold of the same journal is a no-op diff" {
                 Expect.equal (GateManifest.renderTimings (parsed ())) (record ()) "render(parse(record)) = record"
+            }
+
+            test "the top level copies the primary, so a reader that knows no sections reads a full-lane figure" {
+                use doc = Text.Json.JsonDocument.Parse(record ())
+                let root = doc.RootElement
+                let primary = root.GetProperty("primary").GetString()
+                let copy = root.GetProperty("sections").GetProperty(primary)
+
+                for name in [ "since"; "until"; "runs"; "lanes"; "rows" ] do
+                    Expect.equal
+                        (root.GetProperty(name).GetRawText())
+                        (copy.GetProperty(name).GetRawText().Replace("\n    ", "\n"))
+                        (sprintf "the top-level %s is the primary's" name)
+
+                Expect.equal (root.GetProperty("lanes").ValueKind) Text.Json.JsonValueKind.Object "lanes is an object"
+                Expect.equal (root.GetProperty("rows").ValueKind) Text.Json.JsonValueKind.Object "rows is an object"
+
+                Expect.isTrue
+                    (fst (root.GetProperty("lanes").GetProperty("full").TryGetProperty "median"))
+                    "the full lane carries a numeric median"
             }
         ]
 

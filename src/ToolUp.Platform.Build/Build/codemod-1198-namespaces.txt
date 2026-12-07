@@ -2123,6 +2123,7 @@ type ToolUp.Platform WorkerPublicKey ToolUp.Platform.Infra
 type ToolUp.Platform WorkerSignature ToolUp.Platform.Infra
 type ToolUp.Platform WorkerSignatureVerifier ToolUp.Platform.Infra
 type ToolUp.Platform WorkerSigningKey ToolUp.Platform.Infra
+type ToolUp.Platform WriteGate ToolUp.Platform.Config
 type ToolUp.Platform.Auth IdentitySanitiser ToolUp.Platform.Config.Auth
 type ToolUp.Platform.Consent ConsentStateStore ToolUp.Platform.Audit.Consent
 type ToolUp.Platform.Files SessionFileStores ToolUp.Platform.Compose.Files

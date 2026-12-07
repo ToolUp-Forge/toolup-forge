@@ -4,7 +4,7 @@ open Microsoft.AspNetCore.Http
 open System.Text.Json
 open ToolUp.Remoting.Json.SystemTextJson
 open ToolUp.Platform
-open ToolUp.Platform.Config.TeamManagement
+open ToolUp.Platform.Config
 open ToolUp.Platform.Infra
 
 /// `FableConverters` is required on `ModuleVisibilityChangedPayload`
@@ -13,7 +13,7 @@ open ToolUp.Platform.Infra
 /// shape Fable cannot parse. Same pattern as `FeatureFlagHandler`.
 let private eventJsonOptions = PlatformJson.options
 
-/// Build the `IModuleVisibilityApi` ToolUp.Remoting handler (Phase 637).
+/// Build the `IModuleVisibilityApi` ToolUp.Remoting handler.
 /// Resolves `IModuleVisibilityStore` and `AccessContext` lazily from DI
 /// per request, the same pattern `FeatureFlagHandler` / `ConfigHandler`
 /// use.
@@ -29,9 +29,9 @@ let private eventJsonOptions = PlatformJson.options
 ///   AuthenticatedEphemeral, `None` for Anonymous). No method accepts a
 ///   scope from the wire — see `ModuleVisibilityProfileInput` for why
 ///   the input record deliberately omits one (GP 4).
-/// - Writes additionally require `TeamRoles.canWriteTeamConfig` in team
-///   mode (Owner/Admin only), mirroring `ConfigHandler` and
-///   `FeatureFlagHandler`. A user-scope writer owns their own scope.
+/// - Writes additionally pass `WriteGate.require` on
+///   `WriteGate.Surface.ModuleVisibility`, as `ConfigHandler` and
+///   `FeatureFlagHandler` do.
 /// - Writes validate that every id named by the rule is a registered
 ///   module. A typo'd id in an `Allow` list is not merely inert — it
 ///   silently shrinks the surface by one module and looks exactly like a
@@ -62,26 +62,12 @@ let moduleVisibilityApi (registeredModuleIds: string list) (ctx: HttpContext) : 
         AccessContext.tryResolve ctx.RequestServices
         |> Option.defaultWith (fun () -> AccessContext.unresolved "ModuleVisibilityApiHandler")
 
-    /// Team-mode write gate. Mirrors `FeatureFlagHandler.ensureWriteAllowed`:
-    /// Owner/Admin may write the team profile; Member is read-only; other
-    /// modes are ungated (user-scope callers own their scope).
-    let ensureWriteAllowed () : Async<Result<unit, string>> = async {
-        match accessContext.Subject with
-        | TeamMember(userId, teamId) ->
-            match ctx.RequestServices.GetService(typeof<ITeamStore>) with
-            | :? ITeamStore as ts ->
-                let! role = ts.GetMemberRole(TeamId teamId, UserId userId)
-
-                match role with
-                | Some r when TeamRoles.canWriteTeamConfig r -> return Ok()
-                | Some r ->
-                    return
-                        Error
-                            $"Only team owners and admins can change module visibility. Your role: {TeamRoles.displayName r}."
-                | None -> return Error "You are not a member of this team."
-            | _ -> return Error "Team management is not available in this deployment."
-        | _ -> return Ok()
-    }
+    let ensureWriteAllowed () : Async<Result<unit, string>> =
+        WriteGate.requireDescribed
+            (WriteGate.teamsOf ctx)
+            WriteGate.Surface.ModuleVisibility
+            "change module visibility"
+            accessContext
 
     let withScope (f: FlagScope -> Async<Result<_, string>>) = async {
         match AccessContext.flagScope accessContext with
@@ -195,7 +181,7 @@ let moduleVisibilityApi (registeredModuleIds: string list) (ctx: HttpContext) : 
         ClearProfile =
             fun () ->
                 withWriteScope (fun scope -> async {
-                    // Phase 971 — `ClearProfile` raises when the store
+                    // `ClearProfile` raises when the store
                     // refuses the delete. Answer it as `SetProfile` answers
                     // a refused save: Warn and Error, no "cleared" log and
                     // no Cleared audit, since the profile still governs.

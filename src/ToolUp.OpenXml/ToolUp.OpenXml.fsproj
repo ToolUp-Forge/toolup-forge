@@ -5,7 +5,7 @@
         <PackageId>ToolUp.OpenXml</PackageId>
         <Description>ToolUp.OpenXml — shared structural / revision layer over DocumentFormat.OpenXml for ToolUp.Platform consumers. Imports .docx into an immutable typed structural model (headings, styled runs, tables, numbering, comments, revisions) with an explicit lossy-residue report naming everything the model did not capture; emits the model back to .docx; and lowers programmatic edit sets to native Word tracked changes (w:ins / w:del runs + comment parts with author attribution) a reviewer can accept or reject in Word.</Description>
         <PackageTags>fsharp;sdk;server;docx;openxml;wordprocessingml;tracked-changes;revisions;redline;documents</PackageTags>
-        <!-- Phase 124 — single-tier companion (server-side; no Fable
+        <!-- Single-tier companion (server-side; no Fable
              client surface). Deliberately substrate-free: no
              ToolUp.Platform.* reference — the structural model, import,
              emission and revision lowering are pure document transforms,
@@ -19,7 +19,7 @@
     </ItemGroup>
     <ItemGroup>
         <Compile Include="DocModel.fs" />
-        <!-- Phase 576 — the figure seam + the figure model half. Both
+        <!-- The figure seam + the figure model half. Both
              sit above the plumbing: the seam has no dependency at all,
              and Figures is pure construction + sizing (no OpenXml
              types), so a caller can build and test figures without

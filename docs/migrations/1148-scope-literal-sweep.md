@@ -19,9 +19,14 @@ surface grows (additive); nothing a consumer compiles against is removed or rety
    `StorageScope.tryKey`. The bytes written are unchanged (the renderers are the byte-for-byte grammar
    pinned by `ScopeKeyTests`), and so is every container already at rest.
 3. **`VerifyScopeLiterals` is a zero, not a ratchet.** The per-package ceiling table is gone: any
-   gate-shaped literal under `src/` outside `ScopeKey.fs` is red, except the sites named in
-   `scopeLiteralExceptions` in `Build.fs`, each with its file, count and reason (a literal that has the
-   grammar's spelling but is not a scope, such as a `ComponentId` or a configuration schema key).
+   gate-shaped literal under `src/` outside `ScopeKey.fs` is red, except the sites excused by a row of
+   the `VerifyScopeLiterals` section of [`gate-exceptions.json`](../../gate-exceptions.json), each with
+   its file, count and reason (a literal that has the grammar's spelling but is not a scope, such as a
+   `ComponentId` or a configuration schema key). The record is read by `GateExceptions.fs` (Phase 1214;
+   the exceptions were first a `scopeLiteralExceptions` list in `Build.fs`). To excuse a new site, add a
+   row `{ path, count, reason }` to that section; `GateExceptionsTests` is red for a row whose file is
+   gone or whose count the file has outgrown, so lower or delete the row in the commit that removes the
+   sites. See [testing conventions](../platform/testing-conventions.md).
 
 ## What a reader may notice
 
