@@ -24,7 +24,7 @@ let rec private renderSpan (span: InlineSpan) : ReactElement =
             prop.text s
         ]
     | Metric(label, value, factRef) ->
-        // Phase 521 — an optional `factRef` surfaces as a `data-fact`
+        // An optional `factRef` surfaces as a `data-fact`
         // attribute so the number can be traced back to the fact it was
         // quoted from; absent a ref the markup is unchanged (GP 11). An
         // empty label drops the label + separator spans (the fact-bearing
@@ -46,12 +46,14 @@ let rec private renderSpan (span: InlineSpan) : ReactElement =
             | None -> ()
             prop.children children
         ]
+    | Link(href, spans) when not (SafeUrl.isSafe href) -> Html.span [ prop.children (renderSpans spans) ]
     | Link(href, spans) ->
         Html.a [
             prop.href href
             prop.className "text-brand underline underline-offset-2 hover:text-brand/80"
             prop.children (renderSpans spans)
         ]
+    | Image(src, alt, _) when not (SafeUrl.isSafe src) -> Html.span [ prop.text alt ]
     | Image(src, alt, title) ->
         Html.img [
             prop.src src
@@ -76,6 +78,29 @@ let private calloutClasses (severity: Severity) : string =
     | Notice -> "bg-gray-50 border-gray-200 text-gray-800"
     | Warning -> "bg-amber-50 border-amber-300 text-amber-900"
     | Critical -> "bg-red-50 border-red-300 text-red-900"
+
+/// The `<source>` and `<track>` children of a video or audio player; a
+/// refused URL leaves its element out.
+let private mediaChildren (sources: MediaSource list) (tracks: MediaTrack list) : ReactElement list = [
+    for source in sources |> List.filter (fun s -> SafeUrl.isSafe s.Src) do
+        Html.source [
+            prop.src source.Src
+            match source.Type with
+            | Some t -> prop.type' t
+            | None -> ()
+        ]
+    for track in tracks |> List.filter (fun t -> SafeUrl.isSafe t.Src) do
+        Html.track [
+            prop.custom ("kind", track.Kind)
+            prop.src track.Src
+            prop.custom ("label", track.Label)
+            match track.SrcLang with
+            | Some lang -> prop.custom ("srclang", lang)
+            | None -> ()
+            if track.IsDefault then
+                prop.custom ("default", true)
+        ]
+]
 
 let rec private renderElement (el: NarrativeElement) : ReactElement =
     match el with
@@ -215,7 +240,7 @@ let rec private renderElement (el: NarrativeElement) : ReactElement =
             ]
         ]
     | Divider -> Misc.divider
-    // ─── Phase 87 — media + layout blocks ────────────────────────────
+    // ─── Media + layout blocks ───────────────────────────────────────
     | Video spec ->
         Html.figure [
             prop.className "narrative-video flex flex-col gap-2"
@@ -224,28 +249,9 @@ let rec private renderElement (el: NarrativeElement) : ReactElement =
                     prop.className "narrative-video__player w-full rounded"
                     prop.controls true
                     match spec.Poster with
-                    | Some p -> prop.custom ("poster", p)
-                    | None -> ()
-                    prop.children [
-                        for source in spec.Sources do
-                            Html.source [
-                                prop.src source.Src
-                                match source.Type with
-                                | Some t -> prop.type' t
-                                | None -> ()
-                            ]
-                        for track in spec.Tracks do
-                            Html.track [
-                                prop.custom ("kind", track.Kind)
-                                prop.src track.Src
-                                prop.custom ("label", track.Label)
-                                match track.SrcLang with
-                                | Some lang -> prop.custom ("srclang", lang)
-                                | None -> ()
-                                if track.IsDefault then
-                                    prop.custom ("default", true)
-                            ]
-                    ]
+                    | Some p when SafeUrl.isSafe p -> prop.custom ("poster", p)
+                    | _ -> ()
+                    prop.children (mediaChildren spec.Sources spec.Tracks)
                 ]
                 match spec.Caption with
                 | Some c -> Html.figcaption [ prop.className "text-sm text-gray-500"; prop.text c ]
@@ -259,26 +265,7 @@ let rec private renderElement (el: NarrativeElement) : ReactElement =
                 Html.audio [
                     prop.className "narrative-audio__player w-full"
                     prop.controls true
-                    prop.children [
-                        for source in spec.Sources do
-                            Html.source [
-                                prop.src source.Src
-                                match source.Type with
-                                | Some t -> prop.type' t
-                                | None -> ()
-                            ]
-                        for track in spec.Tracks do
-                            Html.track [
-                                prop.custom ("kind", track.Kind)
-                                prop.src track.Src
-                                prop.custom ("label", track.Label)
-                                match track.SrcLang with
-                                | Some lang -> prop.custom ("srclang", lang)
-                                | None -> ()
-                                if track.IsDefault then
-                                    prop.custom ("default", true)
-                            ]
-                    ]
+                    prop.children (mediaChildren spec.Sources spec.Tracks)
                 ]
                 match spec.Caption with
                 | Some c -> Html.figcaption [ prop.className "text-sm text-gray-500"; prop.text c ]
@@ -293,17 +280,27 @@ let rec private renderElement (el: NarrativeElement) : ReactElement =
                     Html.figure [
                         prop.className "narrative-gallery__item flex flex-col gap-1"
                         prop.children [
-                            Html.a [
-                                prop.className "narrative-gallery__lightbox block"
-                                prop.href (img.Href |> Option.defaultValue img.Src)
-                                prop.children [
+                            let lightboxHref = img.Href |> Option.defaultValue img.Src
+
+                            let image =
+                                if SafeUrl.isSafe img.Src then
                                     Html.img [
                                         prop.src img.Src
                                         prop.alt img.Alt
                                         prop.className "w-full h-auto rounded"
                                     ]
+                                else
+                                    Html.span [ prop.text img.Alt ]
+
+                            if SafeUrl.isSafe lightboxHref then
+                                Html.a [
+                                    prop.className "narrative-gallery__lightbox block"
+                                    prop.href lightboxHref
+                                    prop.children [ image ]
                                 ]
-                            ]
+                            else
+                                image
+
                             match img.Caption with
                             | Some c -> Html.figcaption [ prop.className "text-xs text-gray-500"; prop.text c ]
                             | None -> ()
@@ -315,20 +312,25 @@ let rec private renderElement (el: NarrativeElement) : ReactElement =
         // In-app narratives degrade an embed to a safe external link —
         // the CSP-aware iframe path is the server-side SSR renderer's
         // responsibility (it carries the origin allowlist). A link is
-        // deterministic and needs no client-side policy.
-        Html.a [
-            prop.className
-                "narrative-embed inline-flex items-center gap-1 text-brand underline underline-offset-2 hover:text-brand/80"
-            prop.href spec.Url
-            prop.rel "noopener nofollow"
-            prop.target "_blank"
-            prop.text spec.Title
-        ]
+        // deterministic and needs no client-side policy. A refused
+        // scheme degrades to the bare title.
+        if not (SafeUrl.isSafe spec.Url) then
+            Html.span [ prop.className "narrative-embed"; prop.text spec.Title ]
+        else
+            Html.a [
+                prop.className
+                    "narrative-embed inline-flex items-center gap-1 text-brand underline underline-offset-2 hover:text-brand/80"
+                prop.href spec.Url
+                prop.rel "noopener nofollow"
+                prop.target "_blank"
+                prop.text spec.Title
+            ]
     | Card spec ->
         Html.article [
             prop.className "narrative-card border border-gray-200 rounded-lg overflow-hidden flex flex-col"
             prop.children [
                 match spec.Image with
+                | Some img when not (SafeUrl.isSafe img.Src) -> Html.p [ prop.text img.Alt ]
                 | Some img ->
                     Html.img [
                         prop.src img.Src

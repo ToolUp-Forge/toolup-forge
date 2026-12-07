@@ -5,6 +5,8 @@ module ToolUp.Platform.Narrative.NarrativeHtml
 
 open System.Text
 
+module SafeUrl = ToolUp.Platform.SafeUrl
+
 /// How `Image` elements declare their loading hint. `Eager` (default)
 /// emits no attribute — the browser loads the image as part of the
 /// initial render. `Lazy` emits `loading="lazy"` — defers off-screen
@@ -44,7 +46,7 @@ type RenderOptions = {
     /// (e.g. a single-section embed inside a layout that handles the
     /// wrapper).
     EmitSectionAnchors: bool
-    /// Origins allowed for `Embed` blocks (Phase 87). An embed whose
+    /// Origins allowed for `Embed` blocks. An embed whose
     /// URL origin (`scheme://host[:port]`, lowercased) is in this set
     /// renders as a sandboxed `<iframe>`; any other origin degrades to
     /// a safe placeholder link. Defaults to the EMPTY set — i.e.
@@ -54,7 +56,7 @@ type RenderOptions = {
     /// deployment opts specific origins in). The PublicRendering
     /// `NarrativeLayout` builds this from its embed-origin allowlist.
     AllowedEmbedOrigins: Set<string>
-    /// Resolver for `Component` blocks (Phase 87). Given the component
+    /// Resolver for `Component` blocks. Given the component
     /// `name` and its `props`, returns the rendered HTML string (raw —
     /// the renderer is deployment-provided and trusted), or `None` to
     /// fall through to the safe `narrative-component--unresolved`
@@ -105,7 +107,7 @@ let rec private renderSpan (options: RenderOptions) (span: InlineSpan) : string 
     | Emphasis t -> sprintf "<em>%s</em>" (escape t)
     | Strong t -> sprintf "<strong>%s</strong>" (escape t)
     | Metric(label, value, factRef) ->
-        // Phase 521 — an optional `factRef` passes through as a
+        // An optional `factRef` passes through as a
         // machine-readable `data-fact` attribute so a rendered number can
         // be traced back to the fact it was quoted from. Absent a ref the
         // markup is byte-identical to before (GP 11). An empty label drops
@@ -130,7 +132,11 @@ let rec private renderSpan (options: RenderOptions) (span: InlineSpan) : string 
             | Some rel when isAbsoluteHref href -> sprintf " rel=\"%s\"" (escape rel)
             | _ -> ""
 
-        sprintf "<a href=\"%s\"%s>%s</a>" (escape href) relAttr (renderSpans options spans)
+        if SafeUrl.isSafe href then
+            sprintf "<a href=\"%s\"%s>%s</a>" (escape href) relAttr (renderSpans options spans)
+        else
+            renderSpans options spans
+    | Image(src, alt, _) when not (SafeUrl.isSafe src) -> escape alt
     | Image(src, alt, title) ->
         let loadingAttr =
             match options.ImageLoading with
@@ -157,7 +163,7 @@ let private alignAttr (a: TableAlignment) =
     | Right -> " style=\"text-align:right\""
     | Center -> " style=\"text-align:center\""
 
-// ─── Phase 87 — helpers for media + layout blocks ────────────────────
+// ─── Helpers for media + layout blocks ────────────────────────────────
 
 /// Lowercase + collapse runs of non-alphanumeric to a single `-` + trim
 /// edge dashes. Deterministic (no culture-sensitive ops) and Fable-safe
@@ -221,6 +227,7 @@ let private loadingAttr (options: RenderOptions) =
 
 let private renderMediaSource (sb: StringBuilder) (source: MediaSource) : unit =
     match source.Type with
+    | _ when not (SafeUrl.isSafe source.Src) -> ()
     | Some t ->
         sb.AppendFormat("    <source src=\"{0}\" type=\"{1}\" />", escape source.Src, escape t).AppendLine()
         |> ignore
@@ -229,24 +236,25 @@ let private renderMediaSource (sb: StringBuilder) (source: MediaSource) : unit =
         |> ignore
 
 let private renderMediaTrack (sb: StringBuilder) (track: MediaTrack) : unit =
-    let srcLangAttr =
-        match track.SrcLang with
-        | Some lang -> sprintf " srclang=\"%s\"" (escape lang)
-        | None -> ""
+    if SafeUrl.isSafe track.Src then
+        let srcLangAttr =
+            match track.SrcLang with
+            | Some lang -> sprintf " srclang=\"%s\"" (escape lang)
+            | None -> ""
 
-    let defaultAttr = if track.IsDefault then " default" else ""
+        let defaultAttr = if track.IsDefault then " default" else ""
 
-    sb
-        .AppendFormat(
-            "    <track kind=\"{0}\" src=\"{1}\" label=\"{2}\"{3}{4} />",
-            escape track.Kind,
-            escape track.Src,
-            escape track.Label,
-            srcLangAttr,
-            defaultAttr
-        )
-        .AppendLine()
-    |> ignore
+        sb
+            .AppendFormat(
+                "    <track kind=\"{0}\" src=\"{1}\" label=\"{2}\"{3}{4} />",
+                escape track.Kind,
+                escape track.Src,
+                escape track.Label,
+                srcLangAttr,
+                defaultAttr
+            )
+            .AppendLine()
+        |> ignore
 
 let rec private renderElement (options: RenderOptions) (sb: StringBuilder) (el: NarrativeElement) : unit =
     let renderSpans' = renderSpans options
@@ -333,14 +341,14 @@ let rec private renderElement (options: RenderOptions) (sb: StringBuilder) (el: 
 
         sb.AppendLine("</blockquote>") |> ignore
     | Divider -> sb.AppendLine("<hr />") |> ignore
-    // ─── Phase 87 — media + layout blocks ────────────────────────────
+    // ─── Media + layout blocks ───────────────────────────────────────
     | Video spec ->
         sb.AppendLine("<figure class=\"narrative-video\">") |> ignore
 
         let posterAttr =
             match spec.Poster with
-            | Some p -> sprintf " poster=\"%s\"" (escape p)
-            | None -> ""
+            | Some p when SafeUrl.isSafe p -> sprintf " poster=\"%s\"" (escape p)
+            | _ -> ""
 
         sb.AppendFormat("  <video class=\"narrative-video__player\" controls{0}>", posterAttr).AppendLine()
         |> ignore
@@ -396,20 +404,30 @@ let rec private renderElement (options: RenderOptions) (sb: StringBuilder) (el: 
             sb.AppendLine("  <figure class=\"narrative-gallery__item\">") |> ignore
             // Lightbox hook — the layout's CSS / JS activates it; the
             // href defaults to the display image when no full-res
-            // target is supplied. Always a real link so a no-JS reader
-            // can still open the image.
+            // target is supplied. A real link so a no-JS reader can
+            // still open the image, unless its URL is refused.
             let lightboxHref = img.Href |> Option.defaultValue img.Src
+            let linked = SafeUrl.isSafe lightboxHref
 
-            sb.AppendFormat("    <a class=\"narrative-gallery__lightbox\" href=\"{0}\">", escape lightboxHref)
-            |> ignore
+            sb.Append("    ") |> ignore
 
-            sb.AppendFormat(
-                "<img src=\"{0}\" alt=\"{1}\"{2} /></a>",
-                escape img.Src,
-                escape img.Alt,
-                loadingAttr options
-            )
-            |> ignore
+            if linked then
+                sb.AppendFormat("<a class=\"narrative-gallery__lightbox\" href=\"{0}\">", escape lightboxHref)
+                |> ignore
+
+            if SafeUrl.isSafe img.Src then
+                sb.AppendFormat(
+                    "<img src=\"{0}\" alt=\"{1}\"{2} />",
+                    escape img.Src,
+                    escape img.Alt,
+                    loadingAttr options
+                )
+                |> ignore
+            else
+                sb.Append(escape img.Alt) |> ignore
+
+            if linked then
+                sb.Append("</a>") |> ignore
 
             sb.AppendLine() |> ignore
 
@@ -423,10 +441,12 @@ let rec private renderElement (options: RenderOptions) (sb: StringBuilder) (el: 
 
         sb.AppendLine("</div>") |> ignore
     | Embed spec ->
+        let safe = SafeUrl.isSafe spec.Url
+
         let allowed =
             match embedOrigin spec.Url with
-            | Some origin -> options.AllowedEmbedOrigins.Contains origin
-            | None -> false
+            | Some origin when safe -> options.AllowedEmbedOrigins.Contains origin
+            | _ -> false
 
         if allowed then
             let aspectClass =
@@ -447,7 +467,7 @@ let rec private renderElement (options: RenderOptions) (sb: StringBuilder) (el: 
             |> ignore
 
             sb.AppendLine("</div>") |> ignore
-        else
+        elif safe then
             // Safe placeholder — origin not on the allowlist (or a
             // malformed URL). Degrade to a plain external link rather
             // than emit an iframe the CSP would block anyway.
@@ -459,10 +479,18 @@ let rec private renderElement (options: RenderOptions) (sb: StringBuilder) (el: 
                 )
                 .AppendLine()
             |> ignore
+        else
+            // A refused scheme degrades to the bare title.
+            sb
+                .AppendFormat("<p class=\"narrative-embed narrative-embed--blocked\">{0}</p>", escape spec.Title)
+                .AppendLine()
+            |> ignore
     | Card spec ->
         sb.AppendLine("<article class=\"narrative-card\">") |> ignore
 
         match spec.Image with
+        | Some img when not (SafeUrl.isSafe img.Src) ->
+            sb.AppendFormat("  <p>{0}</p>", escape img.Alt).AppendLine() |> ignore
         | Some img ->
             sb.AppendFormat(
                 "  <img class=\"narrative-card__image\" src=\"{0}\" alt=\"{1}\"{2} />",

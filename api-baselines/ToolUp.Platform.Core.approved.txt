@@ -12956,6 +12956,10 @@ ToolUp.Platform.RuntimeObservation+Tags.Observed : System.Int32 (literal)
 ToolUp.Platform.RuntimeObservation+Tags.Unattested : System.Int32 (literal)
 ToolUp.Platform.RuntimeObservation+Unattested (class)
 ToolUp.Platform.RuntimeObservation+Unattested.reason : System.String { get }
+ToolUp.Platform.SafeUrl (class)
+ToolUp.Platform.SafeUrl.defaultSchemes : Microsoft.FSharp.Collections.FSharpSet`1[System.String] { get }
+ToolUp.Platform.SafeUrl.isSafe(System.String) : System.Boolean
+ToolUp.Platform.SafeUrl.isSafeWith(Microsoft.FSharp.Collections.FSharpSet`1[System.String], System.String) : System.Boolean
 ToolUp.Platform.SanitizedContent (class)
 ToolUp.Platform.SanitizedContent..ctor(System.String, System.Boolean)
 ToolUp.Platform.SanitizedContent.Html : System.String { get }
