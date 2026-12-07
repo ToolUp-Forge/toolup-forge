@@ -220,6 +220,61 @@ let private resolverTests =
             Expect.equal (contentTypeFor "weird") "application/octet-stream" "unknown degrades safely"
     ]
 
+// ─── An original opens in the app origin only under a passive type ───
+//
+// The client opens an `Inline` original through a `blob:` URL, which is
+// same-origin with the app. `OriginalDisposition.forContentType` is the
+// one decision the client takes: an active or unknown type is downloaded
+// as `application/octet-stream`, never opened.
+
+let private dispositionTests =
+    testList "OriginalDisposition — only a passive content type is opened" [
+        testCase "every type the server's extension map emits, bar the octet-stream default, opens"
+        <| fun _ ->
+            for ext in [ "pdf"; "pptx"; "docx"; "xlsx"; "csv"; "txt"; "md"; "note" ] do
+                Expect.equal
+                    (OriginalDisposition.forContentType (contentTypeFor ext))
+                    OriginalDisposition.Open
+                    $"{ext} is passive"
+
+            Expect.equal
+                (OriginalDisposition.forContentType (contentTypeFor "html"))
+                OriginalDisposition.Download
+                "an unmapped extension degrades to octet-stream, which downloads"
+
+        testCase "passive image types open; parameters and letter case are ignored"
+        <| fun _ ->
+            for ct in
+                [
+                    "image/png"
+                    "image/jpeg"
+                    "image/gif"
+                    "image/webp"
+                    "Text/Plain; charset=utf-8"
+                ] do
+                Expect.equal (OriginalDisposition.forContentType ct) OriginalDisposition.Open ct
+
+        testCase "an active content type downloads, never opens"
+        <| fun _ ->
+            for ct in
+                [
+                    "text/html"
+                    "TEXT/HTML; charset=utf-8"
+                    "image/svg+xml"
+                    "application/xhtml+xml"
+                    "application/xml"
+                    "text/xml"
+                    "text/javascript"
+                    "application/javascript"
+                ] do
+                Expect.equal (OriginalDisposition.forContentType ct) OriginalDisposition.Download ct
+
+        testCase "an unknown, empty or null content type downloads"
+        <| fun _ ->
+            for ct in [ "application/x-unknown"; ""; "   "; null ] do
+                Expect.equal (OriginalDisposition.forContentType ct) OriginalDisposition.Download $"[{ct}]"
+    ]
+
 // ─── Phase 102 + 107 — handler scope gate + audit trail ──────────────
 
 let private handlerTests =
@@ -1544,6 +1599,7 @@ let tests =
         "KnowledgeOriginalRetrieval (Wave 15 — Phases 102/103/104/106/107; Phase 200 preview seam; Phase 201 redaction)"
         [
             resolverTests
+            dispositionTests
             handlerTests
             lineageTests
             previewAnchorTests

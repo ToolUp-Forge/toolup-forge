@@ -720,18 +720,19 @@ carelessly.
 > page routes (server-rendered pages, the application shell, media and the
 > sign-in routes). Refusing a cookie-carried session also expires the cookie,
 > so the browser is signed out rather than refused until the token expires.
-> The OIDC and GitHub providers stamp; a provider that does not records no
-> sessions and has none refused.
+> The OIDC, GitHub, StaticJwt and passkey providers stamp; a provider that
+> does not records no sessions and has none refused.
 > **Evidence:**
 > `src/ToolUp.Platform.Core/Shared/Interfaces/IAuthProvider.fs`
 > (`AcceptedCredential`) ·
 > `src/ToolUp.Platform.Server/Server/SessionRevocationMiddleware.fs` ·
-> `src/ToolUp.Platform.Server/Server/SessionRegistry.fs`
+> `src/ToolUp.Platform.Server/Auth/SessionIdentity.fs`
 > (`SessionIdentity.accept`, `SessionIdentity.ofAccepted`) ·
+> `src/ToolUp.Platform.Server/Auth/StaticJwtAuthProvider.fs` ·
 > `src/AuthProviders/Oidc/OidcAuthProvider.fs` ·
 > `src/AuthProviders/GitHub/GitHubAuthProvider.fs` ·
 > `src/ToolUp.Platform.Tests/SessionRevocationCookieTests.fs` (header,
-> cookie and both present; page routes) ·
+> cookie and both present; page routes; StaticJwt and passkey) ·
 > `docs/migrations/1293-session-revocation-reads-the-credential-the-provider-accepted.md`
 > (Phase 1293)
 
@@ -753,6 +754,28 @@ carelessly.
 > `src/ToolUp.Platform.Tests/SafeUrlTests.fs` ·
 > `docs/migrations/1316-a-rendered-link-carries-only-a-safe-scheme.md`
 > (Phase 1316)
+
+> **AN-18 — A client never opens stored bytes under an active content type in
+> the app origin.**
+> *Enablement:* Always on.
+> A `blob:` URL is same-origin with the application, so bytes a user uploaded
+> and opened through one run with the application's authority if their content
+> type is active (`text/html`, `image/svg+xml`, `application/xhtml+xml`, ...).
+> The knowledge-base client opens an inline original in a tab only when its
+> content type is on a passive allow-list (PDF, the Office OpenXml types,
+> plain text, CSV, Markdown and the raster image types), the same constants the
+> server's extension map emits; any other type is re-typed
+> `application/octet-stream` and delivered as a download, never a navigation.
+> A server-minted signed URL is opened as it is: it is not in the app origin.
+> **Evidence:**
+> `src/ToolUp.KnowledgeBase.Core/Shared/SharedTypes.fs`
+> (`OriginalContentType`, `OriginalDisposition.forContentType`) ·
+> `src/ToolUp.KnowledgeBase.Client/Client/ClientModel.fs` (`openOriginal`) ·
+> `src/ToolUp.KnowledgeBase.Server/Server/OriginalSourceResolver.fs`
+> (`contentTypeFor`) ·
+> `src/ToolUp.Platform.Tests/InProcess/KnowledgeOriginalRetrievalTests.fs`
+> (`dispositionTests`: passive opens, active, unknown, empty and null
+> download) (follow-up of Phase 1316)
 
 ---
 
