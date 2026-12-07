@@ -146,6 +146,33 @@ let tests =
             Expect.equal handler.Handled 1 "the event was handled exactly once"
         }
 
+        test "generic: a configured secret under 32 bytes is a 500, never blamed on the sender" {
+            let handler = FlakyHandler 0
+            let shortSecret = String('k', 31)
+
+            let routes =
+                WebhookRoutes.routes
+                    WebhookScheme.gitHubStyle
+                    (fun _ -> async { return Some shortSecret })
+                    (InMemoryWebhookDedupStore())
+                    (WebhookRegistry.ofList [ handler ])
+
+            let body = """{"action":"opened","number":9}"""
+
+            let response =
+                invoke
+                    routes
+                    "/webhooks/github"
+                    [
+                        "X-Hub-Signature-256", "sha256=" + hexHmac shortSecret body
+                        "X-GitHub-Delivery", "d-short"
+                    ]
+                    body
+
+            Expect.equal (fst response) 500 "a short secret is a deployment misconfiguration"
+            Expect.equal handler.Calls 0 "the handler never ran"
+        }
+
         test "generic: a captured delivery re-sent under a fresh delivery id is a replay" {
             let handler = FlakyHandler 0
             let routes = genericRoutes handler

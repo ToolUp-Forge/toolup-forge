@@ -62,6 +62,7 @@ ToolUp.Webhooks.WebhookError.IsDuplicateDelivery : System.Boolean { get }
 ToolUp.Webhooks.WebhookError.IsMalformedHeader : System.Boolean { get }
 ToolUp.Webhooks.WebhookError.IsMissingSignature : System.Boolean { get }
 ToolUp.Webhooks.WebhookError.IsNoHandlerRegistered : System.Boolean { get }
+ToolUp.Webhooks.WebhookError.IsSecretTooShort : System.Boolean { get }
 ToolUp.Webhooks.WebhookError.IsSignatureMismatch : System.Boolean { get }
 ToolUp.Webhooks.WebhookError.IsTimestampDrift : System.Boolean { get }
 ToolUp.Webhooks.WebhookError.MalformedHeader : ToolUp.Webhooks.WebhookError { get }
@@ -70,11 +71,14 @@ ToolUp.Webhooks.WebhookError.SignatureMismatch : ToolUp.Webhooks.WebhookError { 
 ToolUp.Webhooks.WebhookError.Tag : System.Int32 { get }
 ToolUp.Webhooks.WebhookError+NoHandlerRegistered (class)
 ToolUp.Webhooks.WebhookError+NoHandlerRegistered.kind : System.String { get }
+ToolUp.Webhooks.WebhookError+SecretTooShort (class)
+ToolUp.Webhooks.WebhookError+SecretTooShort.minimumBytes : System.Int32 { get }
 ToolUp.Webhooks.WebhookError+Tags (class)
 ToolUp.Webhooks.WebhookError+Tags.DuplicateDelivery : System.Int32 (literal)
 ToolUp.Webhooks.WebhookError+Tags.MalformedHeader : System.Int32 (literal)
 ToolUp.Webhooks.WebhookError+Tags.MissingSignature : System.Int32 (literal)
 ToolUp.Webhooks.WebhookError+Tags.NoHandlerRegistered : System.Int32 (literal)
+ToolUp.Webhooks.WebhookError+Tags.SecretTooShort : System.Int32 (literal)
 ToolUp.Webhooks.WebhookError+Tags.SignatureMismatch : System.Int32 (literal)
 ToolUp.Webhooks.WebhookError+Tags.TimestampDrift : System.Int32 (literal)
 ToolUp.Webhooks.WebhookError+TimestampDrift (class)
@@ -94,6 +98,7 @@ ToolUp.Webhooks.WebhookSchemeModule.gitHubStyle : ToolUp.Webhooks.WebhookScheme 
 ToolUp.Webhooks.WebhookSchemeModule.stripeStyle : ToolUp.Webhooks.WebhookScheme { get }
 ToolUp.Webhooks.WebhookSchemeModule.validate(ToolUp.Webhooks.WebhookScheme) : Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.Unit, System.String]
 ToolUp.Webhooks.WebhookVerifier (class)
+ToolUp.Webhooks.WebhookVerifier.MinimumSecretBytes : System.Int32 (literal)
 ToolUp.Webhooks.WebhookVerifier.dedupKey(ToolUp.Webhooks.VerifiedWebhook) : System.String
 ToolUp.Webhooks.WebhookVerifier.verify(ToolUp.Webhooks.WebhookScheme, System.String, System.String, System.String, Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Core.FSharpOption`1[System.String]]) : Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Webhooks.VerifiedWebhook, ToolUp.Webhooks.WebhookError]
 ToolUp.Webhooks.WebhookVerifier.verifyWith(System.DateTimeOffset, ToolUp.Webhooks.WebhookScheme, System.String, System.String, System.String, Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Core.FSharpOption`1[System.String]]) : Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Webhooks.VerifiedWebhook, ToolUp.Webhooks.WebhookError]

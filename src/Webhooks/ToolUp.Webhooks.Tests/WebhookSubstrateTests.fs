@@ -8,7 +8,7 @@ open ToolUp.Webhooks
 open ToolUp.Webhooks.Server
 open ToolUp.Platform.Jobs
 
-// ─── Phase 238 — generic inbound-webhook receiver substrate ──────────
+// ─── the generic inbound-webhook receiver substrate ──────────
 //
 // Proves the scheme-driven verifier and the registry/dedup contracts:
 //   (1) a valid Stripe-style (t=,v1=) signature verifies;
@@ -28,6 +28,24 @@ let private hexHmac (secret: string) (payload: string) : string =
 let private clockAt (ts: int64) =
     DateTimeOffset.FromUnixTimeSeconds(ts + 10L)
 
+/// Signing secrets at the verifier's 32-byte floor or above.
+let private stripeSecret = "whsec_test_secret_of_at_least_32_bytes"
+
+let private gitHubSecret = "github-webhook-secret-of-32-bytes!"
+
+/// A body-only scheme whose signature is Base64 (Shopify-style).
+let private base64Scheme: WebhookScheme = {
+    WebhookScheme.gitHubStyle with
+        SignatureHeader = "X-Signature"
+        SignaturePrefix = None
+        Encoding = Base64
+        EventIdHeader = None
+}
+
+let private base64Hmac (secret: string) (payload: string) : string =
+    use h = new HMACSHA256(Encoding.UTF8.GetBytes secret)
+    Convert.ToBase64String(h.ComputeHash(Encoding.UTF8.GetBytes payload))
+
 let private headerMap (pairs: (string * string) list) : string -> string option =
     let m = Map.ofList pairs
     fun k -> m.TryFind k
@@ -35,7 +53,7 @@ let private headerMap (pairs: (string * string) list) : string -> string option 
 let tests =
     testList "WebhookSubstrate (Phase 238)" [
         test "stripe-style valid signature verifies" {
-            let secret = "whsec_test"
+            let secret = stripeSecret
             let body = """{"id":"evt_1","type":"x"}"""
             let ts = 1_700_000_000L
             let signature = hexHmac secret (sprintf "%d.%s" ts body)
@@ -52,7 +70,7 @@ let tests =
         }
 
         test "github-style valid signature verifies + extracts event id" {
-            let secret = "ghsecret"
+            let secret = gitHubSecret
             let body = """{"action":"opened"}"""
             let signature = "sha256=" + hexHmac secret body
 
@@ -68,7 +86,7 @@ let tests =
         }
 
         test "tampered body fails closed with SignatureMismatch" {
-            let secret = "ghsecret"
+            let secret = gitHubSecret
             let body = """{"action":"opened"}"""
             let signature = "sha256=" + hexHmac secret body
             let header = headerMap [ "X-Hub-Signature-256", signature ]
@@ -80,7 +98,7 @@ let tests =
         }
 
         test "stale stripe timestamp → TimestampDrift" {
-            let secret = "whsec_test"
+            let secret = stripeSecret
             let body = "{}"
             let ts = 1_700_000_000L
             let signature = hexHmac secret (sprintf "%d.%s" ts body)
@@ -98,7 +116,7 @@ let tests =
 
         test "missing signature header → MissingSignature" {
             let result =
-                WebhookVerifier.verify WebhookScheme.gitHubStyle "push" "s" "{}" (headerMap [])
+                WebhookVerifier.verify WebhookScheme.gitHubStyle "push" gitHubSecret "{}" (headerMap [])
 
             Expect.equal result (Error MissingSignature) "absent header rejected"
         }
@@ -107,9 +125,77 @@ let tests =
             let header = headerMap [ "Stripe-Signature", "garbage-no-elements" ]
 
             let result =
-                WebhookVerifier.verify WebhookScheme.stripeStyle "billing" "s" "{}" header
+                WebhookVerifier.verify WebhookScheme.stripeStyle "billing" stripeSecret "{}" header
 
             Expect.equal result (Error MalformedHeader) "unparseable header rejected"
+        }
+
+        test "a secret under 32 bytes is refused before any signature is computed" {
+            let secret = String('k', 31)
+            let body = """{"action":"opened"}"""
+            let header = headerMap [ "X-Hub-Signature-256", "sha256=" + hexHmac secret body ]
+
+            let result =
+                WebhookVerifier.verify WebhookScheme.gitHubStyle "push" secret body header
+
+            Expect.equal result (Error(SecretTooShort 32)) "a 31-byte secret is a misconfiguration"
+        }
+
+        test "a 32-byte secret is accepted" {
+            let secret = String('k', 32)
+            let body = """{"action":"opened"}"""
+            let header = headerMap [ "X-Hub-Signature-256", "sha256=" + hexHmac secret body ]
+
+            let result =
+                WebhookVerifier.verify WebhookScheme.gitHubStyle "push" secret body header
+
+            Expect.isOk result "the floor is inclusive"
+        }
+
+        test "a Base64 signature verifies byte-for-byte" {
+            let body = """{"order":1}"""
+            let header = headerMap [ "X-Signature", base64Hmac gitHubSecret body ]
+
+            let result = WebhookVerifier.verify base64Scheme "orders" gitHubSecret body header
+
+            Expect.isOk result "the exact Base64 signature verifies"
+        }
+
+        test "a Base64 signature with one letter's case flipped is rejected" {
+            let body = """{"order":1}"""
+            let signature = base64Hmac gitHubSecret body
+            let i = signature |> Seq.findIndex Char.IsLetter
+
+            let flipped =
+                let c = signature[i]
+
+                let swapped =
+                    if Char.IsUpper c then
+                        Char.ToLowerInvariant c
+                    else
+                        Char.ToUpperInvariant c
+
+                signature.Substring(0, i) + string swapped + signature.Substring(i + 1)
+
+            let result =
+                WebhookVerifier.verify base64Scheme "orders" gitHubSecret body (headerMap [ "X-Signature", flipped ])
+
+            Expect.equal result (Error SignatureMismatch) "Base64 is case-sensitive"
+        }
+
+        test "an upper-case hex signature still verifies" {
+            let body = """{"action":"opened"}"""
+            let signature = "sha256=" + (hexHmac gitHubSecret body).ToUpperInvariant()
+
+            let result =
+                WebhookVerifier.verify
+                    WebhookScheme.gitHubStyle
+                    "push"
+                    gitHubSecret
+                    body
+                    (headerMap [ "X-Hub-Signature-256", signature ])
+
+            Expect.isOk result "hex is case-insensitive"
         }
 
         test "registry rejects duplicate kinds" {

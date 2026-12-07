@@ -15,11 +15,14 @@ module WebhookRoutes =
 
     /// HTTP status for a verification failure. `TimestampDrift` → 408
     /// (matching the freshness-window convention); a missing handler →
-    /// 404; every other verification failure → 400.
+    /// 404; a signing secret under the floor → 500 (the deployment's
+    /// misconfiguration, never the sender's fault); every other
+    /// verification failure → 400.
     let private statusForError (err: WebhookError) : int =
         match err with
         | TimestampDrift _ -> 408
         | NoHandlerRegistered _ -> 404
+        | SecretTooShort _ -> 500
         | MissingSignature
         | MalformedHeader
         | SignatureMismatch
@@ -35,6 +38,7 @@ module WebhookRoutes =
         | SignatureMismatch -> "signature mismatch"
         | DuplicateDelivery -> "duplicate delivery"
         | NoHandlerRegistered kind -> sprintf "no handler registered for kind '%s'" kind
+        | SecretTooShort minimum -> sprintf "the configured signing secret is under %d bytes" minimum
 
     let private readRawBody (ctx: HttpContext) : Task<string> = task {
         use reader =
@@ -88,6 +92,14 @@ module WebhookRoutes =
                     let! body = readRawBody ctx
 
                     match WebhookVerifier.verify scheme kind secret body (headerLookup ctx) with
+                    | Error(SecretTooShort _ as err) ->
+                        logger.LogError(
+                            "Inbound webhook for '{Kind}' cannot be verified: {Reason}; rotate to a longer secret",
+                            kind,
+                            describe err
+                        )
+
+                        return! finish (statusForError err) "secret misconfigured" next ctx
                     | Error err ->
                         logger.LogWarning(
                             "Inbound webhook verification failed for '{Kind}': {Reason}",
