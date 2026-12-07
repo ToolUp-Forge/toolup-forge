@@ -12,7 +12,7 @@ open ToolUp.Platform.Narrative
 open ToolUp.AI.Client.Tests.NodeTest
 
 [<Fable.Core.Import("renderToStaticMarkup", from = "react-dom/server")>]
-let private renderToStaticMarkup (element: Feliz.ReactElement) : string = Fable.Core.Util.jsNative
+let private renderToStaticMarkup (element: 'element) : string = Fable.Core.Util.jsNative
 
 let private markdown (text: string) =
     RenderScope.installDom "markdown-link" |> ignore
