@@ -736,6 +736,25 @@ carelessly.
 > `docs/migrations/1293-session-revocation-reads-the-credential-the-provider-accepted.md`
 > (Phase 1293)
 
+> **AN-17 — A link or source bound from data carries only a safe scheme.**
+> *Enablement:* Always on in the SDK's renderers.
+> A value a renderer binds to an `href` or a `src` from data goes through
+> `ToolUp.Platform.SafeUrl`. A value with no scheme (a relative reference, an
+> anchor, a query) is admitted; a value with a scheme is admitted only when the
+> scheme is `http`, `https`, `mailto` or `tel`. Whitespace and control characters
+> are dropped and the scheme is compared lower-cased, so `java	script:` is read
+> as `javascript:`. Any other scheme (`javascript:`, `vbscript:`, `data:`) renders
+> inert: the link is not bound. The server-rendered narrative HTML, the client
+> narrative and chat-markdown renderers and the hosted-content sanitizer apply the
+> one check, so the server and the browser decide identically.
+> **Evidence:**
+> `src/ToolUp.Platform.Core/Shared/SafeUrl.fs` ·
+> `src/ToolUp.Platform.Core/Shared/NarrativeHtml.fs` ·
+> `src/ToolUp.Platform.Core/Shared/Types/HostContentSanitizer.fs` ·
+> `src/ToolUp.Platform.Tests/SafeUrlTests.fs` ·
+> `docs/migrations/1316-a-rendered-link-carries-only-a-safe-scheme.md`
+> (Phase 1316)
+
 ---
 
 ## 3. Authorisation

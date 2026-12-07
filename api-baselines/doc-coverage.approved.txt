@@ -191,7 +191,7 @@ ToolUp.Voice.Client 6/18
 ToolUp.Voice.Core 31/77
 ToolUp.VoiceProviders.AzureSpeech 14/23
 ToolUp.VoiceProviders.Whisper 14/21
-ToolUp.Webhooks.Core 43/94
+ToolUp.Webhooks.Core 45/99
 ToolUp.Webhooks.Server 8/9
 ToolUp.Workflow.Core 10/61
 ToolUp.Workflow.Server 16/28

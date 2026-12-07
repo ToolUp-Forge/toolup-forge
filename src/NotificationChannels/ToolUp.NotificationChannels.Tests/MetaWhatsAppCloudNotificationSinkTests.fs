@@ -33,17 +33,17 @@ open ToolUp.Platform.Compose
 open ToolUp.Platform.Tests.InProcess
 open ToolUp.Platform.Testing
 
-// ─── Phase 6f.C — the Meta WhatsApp Business Cloud companion ─────────
+// ─── the Meta WhatsApp Business Cloud companion ─────────
 //
 // No live credential anywhere in this file. The outbound half runs
 // against a `StubHandler` transport behind `EndpointOverride`, with the
 // token in a real `FileSecretStore` and recipients resolved by the real
 // blob-backed address book over the real entity-backed contact store —
 // so consent gating is the shipped `ResolveWhatsApp`, not a fake. The
-// inbound half posts signed payloads through Phase 238's own
+// inbound half posts signed payloads through the generic receiver's
 // `WebhookRoutes.routes` (mounted by `MetaCloudInbound.routes`).
 //
-//   1. `INotificationSinkContract.tests` + 827's `whatsAppTests`.
+//   1. `INotificationSinkContract.tests` + the contract's `whatsAppTests`.
 //   2. The request the sink sends, pinned byte-for-byte: URL, bearer
 //      token, template JSON (header / body / button split by the
 //      registry's arity, default language) and text JSON.
@@ -59,7 +59,7 @@ let private actor = "admin-1"
 let private phoneNumberId = "106540352242922"
 let private stubBase = "https://graph.test.invalid"
 let private accessToken = "EAAG-test-system-user-token"
-let private appSecret = "meta-app-secret-test"
+let private appSecret = "meta-app-secret-test-of-at-least-32-bytes"
 let private verifyToken = "verify-me-6fC"
 
 /// A transport that records every request and answers from a script

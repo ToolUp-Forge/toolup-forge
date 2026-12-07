@@ -12,7 +12,7 @@ Three packages, composed independently:
 | Package | Tier | What it carries |
 |---|---|---|
 | `ToolUp.Offline.Core` | shared | `QueuedMutation` / `SyncOutcome` / `RetryPolicy` / `SyncStatus`, and the `IOfflineSyncApi` wire contract. Fable-safe. |
-| `ToolUp.Offline.Server` | server | The replay handler — routes queued mutations through `IEntityStore.Save` with last-writer-wins conflict detection, plus opt-in audit emission. |
+| `ToolUp.Offline.Server` | server | The replay handler — routes queued mutations through `IEntityStore.Save` with last-writer-wins conflict detection, plus audit provenance through the entity store's audit log. |
 | `ToolUp.Offline.Client` | browser | Service-worker + PWA-manifest boot, the IndexedDB queue, the drain-on-reconnect coordinator, and the conflict-resolver / status-badge components. |
 
 ## Off by default
@@ -161,15 +161,15 @@ mutation is **rejected** and the rest of its batch goes on.
 
 ## Audit
 
-Opt in with `OfflineSyncOptions.withAuditLog`, passing the `IAuditLog` your entity store is composed
-with. An applied replay then records **one** `EntityCreated` / `EntityUpdated` / `EntityDeleted`
-audit row carrying the **applying user's id** and, in its `Replay` provenance, the mutation's
-**original enqueue time** beside the **application time** and the queue's mutation id — so an
-inspection edited at 09:14 in a tunnel and synced at 11:02 is audited as one row: made at 09:14 by
-the person who made it, landed at 11:02. The entity store's own generic `"system"` row for that
-version is suppressed for the replay only; live writes are audited exactly as before.
+The entity store records the audit row, not the handler: compose the store with an `IAuditLog`
+(`BlobEntityStore`'s `auditLog` argument, or the SQL companion's) and every applied replay records **one**
+`EntityCreated` / `EntityUpdated` / `EntityDeleted` row carrying the **applying user's id** and, in its
+`Replay` provenance, the mutation's **original enqueue time** beside the **application time** and the
+queue's mutation id. An inspection edited at 09:14 in a tunnel and synced at 11:02 is audited as one row:
+made at 09:14 by the person who made it, landed at 11:02. There is no second row to suppress. A store
+composed without an audit log records nothing, as for a live write.
 
-[`TECHNICAL_GUIDE.md`](TECHNICAL_GUIDE.md) §4 has the worked example, how the collapse works, and
+[`TECHNICAL_GUIDE.md`](TECHNICAL_GUIDE.md) §4 has the worked example and
 why the row's own `OccurredAt` is the application time rather than the origination time.
 
 ## Requirements and limits

@@ -37,16 +37,16 @@ open ToolUp.Platform.Compose
 //     responsibility — this handler accepts an `auditOnRender`
 //     callback so the audit-sink wiring stays caller-side.
 //
-// ─── Disclosure export door (Phase 564.B) ────────────────────────────
+// ─── Disclosure export door ──────────────────────────────────────────
 //
 // A rendered report is a fact egress surface: narrative content whose
-// `Metric` spans carry fact refs (Phase 521) can ride a render request
+// `Metric` spans carry fact refs can ride a render request
 // as a `NarrativeValue` placeholder. When the fact companion's
 // disclosure gate is supplied (`createWithDisclosureGate`), every fact
 // ref in every narrative value is checked at the `FactExport` surface
 // *before* rendering — the one `IFactDisclosureGate` is consulted,
 // never a per-surface re-implementation. A denied fact's value is
-// redacted to the policy-naming marker (the Phase 525 redaction walk,
+// redacted to the policy-naming marker (the redaction walk
 // `NarrativeFacts.redactDeniedFacts`, reused verbatim) and the report
 // gains a "Withheld values" section noting each withheld ref (fact id
 // + policy — never the value). Every deny is audited by the gate
@@ -106,11 +106,11 @@ let private withheldNoteSection (withheld: (string * string) list) : NarrativeSe
 
 /// The export door itself: check every fact ref in `document` at the
 /// `FactExport` surface, redact denied values to the policy-naming
-/// marker (the Phase 525 walk reused), and append the withheld-values
+/// marker (the `NarrativeFacts` walk reused), and append the withheld-values
 /// note. A document citing no facts never consults the gate; a
 /// document whose facts are all disclosable returns unchanged.
 ///
-/// Public since Phase 650, and deliberately so: the chart export bundle
+/// Public deliberately: the chart export bundle
 /// is a second document-egress surface, and a second surface with its
 /// own copy of this walk is how one door becomes two doors that agree
 /// until they do not. `NarrativeExportBundle` calls THIS function — the
@@ -149,13 +149,12 @@ let applyExportDisclosure
 /// Does this renderer expand a narrative into the output format's own
 /// structures, for THIS format?
 ///
-/// Phase 534 (closing Phase 575's spillover). Until this existed, the
-/// handler projected every disclosure-resolved narrative to text before
-/// any renderer ran — so `Docx`, the one format that had gained native
-/// Word structures, was the one format the shipped API path denied them
-/// to: a narrative exported as `.docx` arrived as flattened markdown
-/// prose, and Phase 575's projection engine was unreachable except by a
-/// direct caller bypassing the handler.
+/// Projecting every disclosure-resolved narrative to text before any
+/// renderer ran would deny `Docx`, the one format with native Word
+/// structures, those structures on the API path: a narrative exported as
+/// `.docx` would arrive as flattened markdown prose, and the projection
+/// engine would be reachable only by a direct caller bypassing the
+/// handler.
 ///
 /// The test is the RENDERER's own declaration, never the format. A
 /// deployment composing some other `Docx` renderer — one that never
@@ -172,19 +171,19 @@ let private expandsStructurally (renderer: IReportRenderer) (format: TemplateFor
 /// the renderer that is about to consume them.
 ///
 /// **The disclosure door runs first, always, either way.** That is the
-/// invariant Phase 564 established and the one that matters: what
+/// invariant that matters: what
 /// reaches a structural renderer is the *redacted* document, including
 /// the "Withheld values" section the door appends — an ordinary
 /// `NarrativeSection`, so it survives the structural projection like
-/// any other content. What changed in Phase 534 is only the SHAPE the
-/// resolved value arrives in: a structural renderer receives the
+/// any other content. Only the SHAPE the resolved value arrives in
+/// varies: a structural renderer receives the
 /// `NarrativeValue` and expands it; every other renderer receives the
 /// format-appropriate text projection, exactly as before.
 ///
 /// A values map with no narrative content is returned as-is, so the
-/// pre-existing render path is untouched (GP 11).
+/// ordinary render path is untouched (GP 11).
 ///
-/// Public since Phase 534, and for the same reason
+/// Public, for the same reason
 /// `applyExportDisclosure` is: the scheduled-subscription job is a
 /// second render surface, and a second surface with its own copy of
 /// this routing is how one door becomes two doors that agree until they
@@ -233,7 +232,7 @@ let resolveValuesFor
     }
 
 /// Shared handler body — `principal` is the resolved caller every
-/// template write is recorded under (Phase 814); `disclosure` carries
+/// template write is recorded under; `disclosure` carries
 /// the fact-disclosure gate when the deployment composes the fact tier.
 let private createCore
     (principal: string)
@@ -245,7 +244,7 @@ let private createCore
     (config: ReportApiConfig)
     (scopeId: string)
     : IReportApi =
-    // Phase 814 — the caller, as the template seam records it.
+    // The caller, as the template seam records it.
     let caller = EntityPrincipal.ofPrincipal principal
 
     let disclosure =
@@ -273,19 +272,18 @@ let private createCore
                 match templateOpt with
                 | None -> return Result.Error(TemplateNotFound id)
                 | Some template ->
-                    // Phase 647 — `Route`, not `TryResolve`: a deck-tier
+                    // `Route`, not `TryResolve`: a deck-tier
                     // format refuses with the error that names the deck
                     // tier, rather than the "missing PackageReference"
                     // one it would otherwise fall through to.
                     match registry.Route template.Format with
                     | Result.Error routing -> return Result.Error(Renderer routing)
                     | Result.Ok renderer ->
-                        // Phase 564.B — the disclosure export door runs
-                        // before rendering; a values map with no
-                        // narrative content passes through untouched.
-                        // Phase 534 — and the resolved value keeps its
-                        // narrative shape when THIS renderer expands it
-                        // structurally.
+                        // The disclosure export door runs before
+                        // rendering; a values map with no narrative
+                        // content passes through untouched. The resolved
+                        // value keeps its narrative shape when THIS
+                        // renderer expands it structurally.
                         let! values = resolveValuesFor disclosure renderer template.Format values
 
                         let! renderResult = renderer.Render(template, values)
@@ -322,7 +320,7 @@ let private createCore
 /// text unchecked (a deployment without the fact tier pays nothing —
 /// GP 13). `principal` is the resolved caller — resolve it upstream
 /// alongside `scopeId` (both are per-caller); every template save and
-/// delete is recorded under it (Phase 814).
+/// delete is recorded under it.
 let create
     (principal: string)
     (templateStore: IReportTemplateStore)
@@ -334,8 +332,7 @@ let create
     : IReportApi =
     createCore principal None templateStore registry storeBlob auditOnRender config scopeId
 
-/// `create` with the fact-disclosure export door engaged (Phase
-/// 564.B): every fact ref carried by a `NarrativeValue` placeholder is
+/// `create` with the fact-disclosure export door engaged: every fact ref carried by a `NarrativeValue` placeholder is
 /// checked through the supplied gate at the `FactExport` surface
 /// before rendering. `principal` is the resolved caller the gate
 /// audits denies against — resolve it upstream alongside `scope`, the
@@ -355,17 +352,15 @@ let createWithDisclosureGate
     : IReportApi =
     createCore principal (Some(gate, scope)) templateStore registry storeBlob auditOnRender config scope.ScopeId
 
-// ─── In-handler management gate (Phase 619) ──────────────────────────
+// ─── In-handler management gate ──────────────────────────────────────
 //
 // `IReportApi`'s per-method attributes (`[<RequiresClaim "scope">]` on
-// all four) are the primary gate: the dispatcher's Phase 69d classifier
-// refuses an anonymous caller before this handler runs. That closes the
-// defect Phase 619 was filed for — every method used to be
+// all four) are the primary gate: the dispatcher's classifier
+// refuses an anonymous caller before this handler runs. A method left
 // `[<AllowAnonymous>]` while its doc comments claimed "Owner / Admin
-// gated", the same tell Phase 229 found on the DSR export/erasure
-// endpoints.
+// gated" would be the same tell as on the DSR export/erasure endpoints.
 //
-// 229's lesson was that ONE gate whose enforcement lives entirely in
+// The lesson there is that ONE gate whose enforcement lives entirely in
 // deployment wiring is a gate nobody can point at. So, as there, the
 // mutating half gets a second, in-handler check that does not depend on
 // the deployment's auth middleware being wired the way the contract
@@ -373,14 +368,14 @@ let createWithDisclosureGate
 // the deployment's answer to "may this caller manage templates?" is the
 // deployment's own role model — forge cannot express it (the first-party
 // providers leave `AuthenticatedUser.Roles` empty, so an
-// `[<RequiresRole "Owner">]` would be a Phase 132 dead gate denying
+// `[<RequiresRole "Owner">]` would be a dead gate denying
 // everyone) — and because a decorator composes with BOTH `create` and
 // `createWithDisclosureGate` without a combinatorial set of factories.
 //
 // Not composing it is a supported posture (GP 13): the attribute gate
-// still refuses anonymous callers, which is the breaking default this
-// phase ships. Composing it is how a deployment restores the Owner /
-// Admin restriction its templates need.
+// still refuses anonymous callers, which is the default. Composing it is
+// how a deployment restores the Owner / Admin restriction its templates
+// need.
 
 /// Predicate answering "may the current caller manage templates at this
 /// scope?". Resolved per call — not snapshotted at construction — so a
@@ -398,11 +393,11 @@ type CanManageTemplates = unit -> Async<bool>
 let TemplateManagementDenied =
     "report-template management requires an Owner / Admin caller at this scope"
 
-/// Phase 619 — wrap an `IReportApi` so `SaveTemplate` / `DeleteTemplate`
+/// Wrap an `IReportApi` so `SaveTemplate` / `DeleteTemplate`
 /// additionally consult the deployment's management predicate. Reads and
 /// renders are untouched: listing and rendering are the ordinary
 /// user-facing operations, and `Render`'s own fact-level `FactExport`
-/// gate (Phase 564.B) is what decides which values a principal may
+/// gate is what decides which values a principal may
 /// egress.
 ///
 /// Composes over either factory:
