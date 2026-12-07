@@ -61,10 +61,17 @@ module WebhookVerifier =
             | false, _ -> None
         | _ -> None
 
+    /// The shortest signing secret `verifyWith` accepts, in UTF-8 bytes:
+    /// the floor the Stripe signer also applies to its HMAC-SHA256 key.
+    [<Literal>]
+    let MinimumSecretBytes = 32
+
     /// Verify an inbound webhook against `scheme`. `header` looks a
     /// request header up by name (case-insensitive is the caller's
     /// responsibility). Returns the verified, in-window delivery or a
-    /// typed error — fail-closed: any error means do not dispatch.
+    /// typed error — fail-closed: any error means do not dispatch. A
+    /// secret under `MinimumSecretBytes` is `SecretTooShort`, ahead of any
+    /// header error and before any signature is computed.
     let verifyWith
         (now: DateTimeOffset)
         (scheme: WebhookScheme)
@@ -108,6 +115,7 @@ module WebhookVerifier =
                 | NoTimestamp -> Ok(None, stripPrefix scheme.SignaturePrefix sigHeader)
 
         match resolved with
+        | _ when Encoding.UTF8.GetByteCount secret < MinimumSecretBytes -> Error(SecretTooShort MinimumSecretBytes)
         | Error e -> Error e
         | Ok(tsOpt, providedSig) ->
             // Build the signed payload.
@@ -131,10 +139,17 @@ module WebhookVerifier =
                 | Ok() ->
                     let expected = encodeSig scheme.Encoding (hmac secret payload)
 
+                    // Hex is case-insensitive on the wire; Base64 is not,
+                    // so it is compared byte-for-byte.
+                    let canonical (s: string) =
+                        match scheme.Encoding with
+                        | HexLower -> s.ToLowerInvariant()
+                        | Base64 -> s
+
                     let sigOk =
                         constantTimeEquals
-                            (Encoding.UTF8.GetBytes(providedSig.ToLowerInvariant()))
-                            (Encoding.UTF8.GetBytes(expected.ToLowerInvariant()))
+                            (Encoding.UTF8.GetBytes(canonical providedSig))
+                            (Encoding.UTF8.GetBytes expected)
 
                     if not sigOk then
                         Error SignatureMismatch

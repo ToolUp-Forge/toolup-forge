@@ -52,8 +52,10 @@ type PdfRenderOptions = {
     /// print-CSS-wins).
     PreferCssPageSize: bool
     /// Wait for network idle before printing — needed only when the
-    /// template references external assets (images, webfonts) rather
-    /// than inlined data URLs.
+    /// template loads assets (images, webfonts) from an origin its
+    /// `HtmlPdfContentPolicy` names rather than inlining them as data
+    /// URLs. A render reaches no other origin, so there is nothing else
+    /// to wait for.
     WaitForNetworkIdle: bool
 }
 

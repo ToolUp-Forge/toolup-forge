@@ -38,3 +38,11 @@ let app = WebhookRoutes.routes WebhookScheme.gitHubStyle resolveSecret dedup reg
 
 Status mapping: `200` handled (or replay / ignored); `400` missing/malformed/mismatch;
 `404` no handler for the kind; `408` timestamp outside the freshness window.
+`500` (body `handler error`) the handler threw: its dedup claim is released, so the provider's
+redelivery is processed rather than dropped as a duplicate.
+
+`WebhookRoutes.routes` refuses, at compose, a scheme `WebhookScheme.validate` rejects: a
+`TimestampHeader` with a `BodyOnly` payload (the timestamp is outside the signature, so a captured
+delivery could be replayed with a fresh one) raises `ArgumentException` instead of mounting. Sign the
+timestamp with `TimestampDotBody`, or use `NoTimestamp`.
+
