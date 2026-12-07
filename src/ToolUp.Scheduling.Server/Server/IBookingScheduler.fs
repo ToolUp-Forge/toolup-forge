@@ -152,7 +152,10 @@ type IBookingScheduler =
     /// availability windows, subtracts existing bookings (excluding
     /// Cancelled / NoShow), subtracts FullDay / PartialBlock
     /// exceptions, adds ExtendedHours exceptions; emits slots of
-    /// `slotDurationMinutes` on the boundaries that survive.
+    /// `slotDurationMinutes` on the boundaries that survive. A search
+    /// outside `SlotSearchLimits.defaults` (too wide a window, or too
+    /// many candidate slots) raises `ArgumentOutOfRangeException`; the
+    /// scheduling API answers the same refusal as a `SlotSearchRefusal`.
     abstract FindAvailableSlots:
         scopeId: string * resourceId: ResourceId * window: DateRange * slotDurationMinutes: int -> Async<TimeSlot list>
 

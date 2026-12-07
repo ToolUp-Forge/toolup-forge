@@ -32,9 +32,13 @@ open ToolUp.Platform.Jobs
 //      `OutsideAvailability`. The closest default window for the
 //      day is attached for diagnostic display.
 //
+// Local times are measured from the start of the booking's local
+// date, so its end may lie at or past 24:00: a booking that ends at or
+// crosses midnight fits only a window that reaches midnight.
+//
 // **Simplifications** (v1 — see TECHNICAL_GUIDE for the deferred set):
-//   * Multi-day bookings: only the start date's local window is
-//     checked. Bookings that span midnight are not v1.
+//   * Multi-day bookings: only the start date's windows and exceptions
+//     are checked.
 //   * Wrapping windows (`EndTime <= StartTime` — night shifts): the
 //     detector treats them as "fits any time on this day". Caller
 //     gets no false-positive conflicts but gets no enforcement on
@@ -88,13 +92,15 @@ let private withinEffectiveDates (window: AvailabilityWindow) (date: DateOnly) :
 
     aboveLower && belowUpper
 
-let private fitsInWindow (window: AvailabilityWindow) (start: TimeOnly) (endT: TimeOnly) : bool =
+/// `start` and `endT` are offsets from the start of the booking's local
+/// date; `endT` is past 24:00 when the booking ends on a later day.
+let private fitsInWindow (window: AvailabilityWindow) (start: TimeSpan) (endT: TimeSpan) : bool =
     if window.EndTime <= window.StartTime then
         // Wrapping (night-shift) — v1 treats as always-available on
         // this day. TECHNICAL_GUIDE flags this for follow-up.
         true
     else
-        start >= window.StartTime && endT <= window.EndTime
+        start >= window.StartTime.ToTimeSpan() && endT <= window.EndTime.ToTimeSpan()
 
 /// Detect conflicts for a proposed booking. Pure. Returns the empty
 /// list when the booking would succeed; otherwise returns every
@@ -122,8 +128,10 @@ let detect (inputs: DetectorInputs) (proposed: Booking) : BookingConflict list =
     let localEnd = toLocal tz proposed.EndUtc
     let localDate = DateOnly.FromDateTime localStart
     let localDow = localStart.DayOfWeek
-    let bookingStartTime = TimeOnly.FromDateTime localStart
-    let bookingEndTime = TimeOnly.FromDateTime localEnd
+    // Offsets from the local date's midnight; a `TimeOnly` end would
+    // read a booking ending at midnight as ending at 00:00 today.
+    let bookingStartTime = localStart - localStart.Date
+    let bookingEndTime = localEnd - localStart.Date
 
     // 2. Exceptions on the local date.
     for exc in inputs.Exceptions do
@@ -132,7 +140,7 @@ let detect (inputs: DetectorInputs) (proposed: Booking) : BookingConflict list =
             | FullDay -> conflicts.Add(ResourceUnavailable exc)
             | PartialBlock ->
                 match exc.StartTime, exc.EndTime with
-                | Some es, Some ee when es < bookingEndTime && ee > bookingStartTime ->
+                | Some es, Some ee when es.ToTimeSpan() < bookingEndTime && ee.ToTimeSpan() > bookingStartTime ->
                     conflicts.Add(ResourceUnavailable exc)
                 | _ -> ()
             | ExtendedHours -> ()
