@@ -100,15 +100,15 @@ type IOriginalSourceResolver =
 /// rather than failing the fetch.
 let contentTypeFor (fileType: string) : string =
     match (if isNull fileType then "" else fileType.ToLowerInvariant()) with
-    | "pdf" -> "application/pdf"
-    | "pptx" -> "application/vnd.openxmlformats-officedocument.presentationml.presentation"
-    | "docx" -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-    | "xlsx" -> "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-    | "csv" -> "text/csv"
-    | "txt" -> "text/plain"
+    | "pdf" -> OriginalContentType.Pdf
+    | "pptx" -> OriginalContentType.Pptx
+    | "docx" -> OriginalContentType.Docx
+    | "xlsx" -> OriginalContentType.Xlsx
+    | "csv" -> OriginalContentType.Csv
+    | "txt" -> OriginalContentType.PlainText
     | "md"
-    | "note" -> "text/markdown"
-    | _ -> "application/octet-stream"
+    | "note" -> OriginalContentType.Markdown
+    | _ -> OriginalContentType.OctetStream
 
 /// Default `IOriginalSourceResolver`, one branch per `KnowledgeSource`:
 ///

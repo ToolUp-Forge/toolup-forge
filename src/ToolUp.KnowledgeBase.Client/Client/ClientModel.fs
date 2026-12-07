@@ -267,8 +267,8 @@ let private schedulePoll () : Steps = [ Do(RemoteEffect.delay "KnowledgeBase.sch
 // ─── Original-bytes → browser ──────────
 //
 // Fetches an original through a scope-gated API and hands it to the
-// browser: a new tab where the popup is allowed, a download anchor
-// where it is blocked. Honours a PDF page locator as a `#page=N` deep
+// browser: a new tab where the popup is allowed and the content type
+// is passive, a download anchor otherwise. Honours a PDF page locator as a `#page=N` deep
 // link where present; other locator kinds have no portable in-document
 // anchor and degrade to opening at the top.
 //
@@ -298,23 +298,37 @@ let private pageFragment (location: VK.SourceLocator option) : string =
     | Some(VK.SourceLocator.Page n) -> sprintf "#page=%d" n
     | _ -> ""
 
+let private downloadOriginal (url: string) (fileName: string) : unit =
+    let a = Browser.Dom.document.createElement "a" :?> Browser.Types.HTMLAnchorElement
+
+    a.href <- url
+    a?download <- fileName
+    Browser.Dom.document.body.appendChild a |> ignore
+    a.click ()
+    Browser.Dom.document.body.removeChild a |> ignore
+
+/// A `blob:` URL is same-origin with the app, so only a passive content
+/// type is opened in a tab (`OriginalDisposition.forContentType`). An
+/// active or unknown type is re-typed `application/octet-stream` and
+/// downloaded: its script never runs in the app's origin.
 let private openOriginal (original: OriginalDocument) (location: VK.SourceLocator option) : unit =
-    let blob = makeOriginalBlob original.Content original.ContentType
-    let url = createOriginalObjectUrl blob
-    let win = openOriginalTab (url + pageFragment location)
+    match OriginalDisposition.forContentType original.ContentType with
+    | OriginalDisposition.Open ->
+        let url =
+            createOriginalObjectUrl (makeOriginalBlob original.Content original.ContentType)
 
-    if isNull win then
-        // Popup blocked — fall back to a download (loses the page deep
-        // link but still delivers the file to the user).
-        let a = Browser.Dom.document.createElement "a" :?> Browser.Types.HTMLAnchorElement
+        if isNull (openOriginalTab (url + pageFragment location)) then
+            // Popup blocked — fall back to a download (loses the page deep
+            // link but still delivers the file to the user).
+            downloadOriginal url original.FileName
 
-        a.href <- url
-        a?download <- original.FileName
-        Browser.Dom.document.body.appendChild a |> ignore
-        a.click ()
-        Browser.Dom.document.body.removeChild a |> ignore
+        revokeOriginalUrlLater url
+    | OriginalDisposition.Download ->
+        let url =
+            createOriginalObjectUrl (makeOriginalBlob original.Content OriginalContentType.OctetStream)
 
-    revokeOriginalUrlLater url
+        downloadOriginal url original.FileName
+        revokeOriginalUrlLater url
 
 /// Deliver a document's preserved original to the browser
 /// through the **existing** original-delivery path, rather than through

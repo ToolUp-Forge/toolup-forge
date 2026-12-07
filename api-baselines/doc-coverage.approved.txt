@@ -115,7 +115,7 @@ ToolUp.Hosts.GoogleCloudFunctions 2/4
 ToolUp.IngestionQueues.Redis 27/39
 ToolUp.JobSchedulers.Quartz 34/43
 ToolUp.KnowledgeBase.Client 58/396
-ToolUp.KnowledgeBase.Core 198/472
+ToolUp.KnowledgeBase.Core 216/497
 ToolUp.KnowledgeBase.Server 326/570
 ToolUp.Media.CloudTranscode 2/3
 ToolUp.Media.FFmpeg 13/33

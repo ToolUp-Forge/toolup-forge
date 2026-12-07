@@ -345,6 +345,31 @@ SharedTypes+NoteSource.Author : System.String { get }
 SharedTypes+NoteSource.CreatedAt : System.DateTimeOffset { get }
 SharedTypes+NoteSource.LastEditedAt : Microsoft.FSharp.Core.FSharpOption`1[System.DateTimeOffset] { get }
 SharedTypes+NoteSource.Title : System.String { get }
+SharedTypes+OriginalContentType (class)
+SharedTypes+OriginalContentType.Csv : System.String (literal)
+SharedTypes+OriginalContentType.Docx : System.String (literal)
+SharedTypes+OriginalContentType.Gif : System.String (literal)
+SharedTypes+OriginalContentType.Jpeg : System.String (literal)
+SharedTypes+OriginalContentType.Markdown : System.String (literal)
+SharedTypes+OriginalContentType.OctetStream : System.String (literal)
+SharedTypes+OriginalContentType.Pdf : System.String (literal)
+SharedTypes+OriginalContentType.PlainText : System.String (literal)
+SharedTypes+OriginalContentType.Png : System.String (literal)
+SharedTypes+OriginalContentType.Pptx : System.String (literal)
+SharedTypes+OriginalContentType.Webp : System.String (literal)
+SharedTypes+OriginalContentType.Xlsx : System.String (literal)
+SharedTypes+OriginalDisposition (class)
+SharedTypes+OriginalDisposition.Download : SharedTypes+OriginalDisposition { get }
+SharedTypes+OriginalDisposition.IsDownload : System.Boolean { get }
+SharedTypes+OriginalDisposition.IsOpen : System.Boolean { get }
+SharedTypes+OriginalDisposition.Open : SharedTypes+OriginalDisposition { get }
+SharedTypes+OriginalDisposition.Tag : System.Int32 { get }
+SharedTypes+OriginalDisposition+Tags (class)
+SharedTypes+OriginalDisposition+Tags.Download : System.Int32 (literal)
+SharedTypes+OriginalDisposition+Tags.Open : System.Int32 (literal)
+SharedTypes+OriginalDispositionModule (class)
+SharedTypes+OriginalDispositionModule.forContentType(System.String) : SharedTypes+OriginalDisposition
+SharedTypes+OriginalDispositionModule.passiveContentTypes : Microsoft.FSharp.Collections.FSharpSet`1[System.String] { get }
 SharedTypes+OriginalDocument (class)
 SharedTypes+OriginalDocument..ctor(System.String, System.String, System.Int64, System.Byte[])
 SharedTypes+OriginalDocument.Content : System.Byte[] { get }
