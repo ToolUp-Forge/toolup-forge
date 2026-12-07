@@ -209,7 +209,11 @@ type FileSecretStore(?baseDir: string, ?path: string) =
             psi.ArgumentList.Add filePath
             psi.ArgumentList.Add "/inheritance:r" // remove inherited ACEs (Authenticated Users RX)
             psi.ArgumentList.Add "/grant:r"
-            psi.ArgumentList.Add $"{account}:(R,W)" // current user only
+            // Current user only. DELETE is part of the owner's grant: renaming
+            // the hardened temp file into place, replacing the previous file
+            // and cleaning up a failed write all need it on the file itself
+            // wherever the folder does not grant delete-child.
+            psi.ArgumentList.Add $"{account}:(R,W,D)"
 
             let p = System.Diagnostics.Process.Start psi
 
@@ -259,20 +263,37 @@ type FileSecretStore(?baseDir: string, ?path: string) =
         // never momentarily world-readable at the final path.
         let tempPath = filePath + ".tmp-" + Guid.NewGuid().ToString("N")
 
+        // Each step names itself, so a failure reports the folder and the
+        // operation refused: a caller can tell a permission or filesystem
+        // problem from a corrupt store. An access refusal keeps its type.
+        let step (operation: string) (action: unit -> unit) =
+            try
+                action ()
+            with ex ->
+                let folder = if String.IsNullOrEmpty dir then "." else dir
+
+                let message =
+                    $"FileSecretStore could not {operation} in folder '{folder}': {ex.Message}"
+
+                match ex with
+                | :? UnauthorizedAccessException -> raise (UnauthorizedAccessException(message, ex))
+                | _ -> raise (IOException(message, ex))
+
         try
-            File.WriteAllText(tempPath, json)
+            step "write the temporary file" (fun () -> File.WriteAllText(tempPath, json))
             restrictPermissions tempPath
             // Same-volume overwrite rename: MoveFileEx/MOVEFILE_REPLACE_EXISTING
             // on Windows, rename(2) on Unix — atomic on both.
-            File.Move(tempPath, filePath, overwrite = true)
-        with _ ->
-            // Don't leave a stray temp file behind on failure.
-            (try
-                File.Delete tempPath
-             with _ ->
-                 ())
-
-            reraise ()
+            step $"rename the temporary file into place as '{Path.GetFileName filePath}'" (fun () ->
+                File.Move(tempPath, filePath, overwrite = true))
+        finally
+            // Best effort: never leave a stray temp file behind, whichever
+            // step failed. After a successful rename it no longer exists.
+            try
+                if File.Exists tempPath then
+                    File.Delete tempPath
+            with _ ->
+                ()
 
     interface ISecretStore with
         member _.GetSecret(scopeId, key) = async {

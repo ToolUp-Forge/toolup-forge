@@ -32,6 +32,29 @@ let private setOk (store: ISecretStore) scope key value = async {
     | Error e -> failwithf "SetSecret %s/%s failed: %s" scope key e
 }
 
+/// Runs `icacls` with the given arguments and waits for it; returns its exit code.
+let private icacls (args: string list) =
+    let psi = Diagnostics.ProcessStartInfo("icacls")
+    psi.UseShellExecute <- false
+    psi.CreateNoWindow <- true
+    psi.RedirectStandardOutput <- true
+    psi.RedirectStandardError <- true
+
+    for a in args do
+        psi.ArgumentList.Add a
+
+    use p = Diagnostics.Process.Start psi
+    p.WaitForExit()
+    p.ExitCode
+
+let private currentAccount () =
+    let domain = Environment.UserDomainName
+
+    if String.IsNullOrEmpty domain then
+        Environment.UserName
+    else
+        $"{domain}\\{Environment.UserName}"
+
 let tests =
     testList "FileSecretStoreAtomicity" [
         testCaseAsync "N concurrent SetSecret calls with distinct keys all survive"
@@ -138,5 +161,60 @@ let tests =
 
             let leftovers = Directory.GetFiles(dir.Path, $"secrets-{scope}.json.tmp-*")
             Expect.equal (Array.length leftovers) 0 "no temp files are left behind"
+        }
+
+        // A refused rename must not strand the temp file, and the error must
+        // name the folder and the step, so a caller can tell a permission or
+        // filesystem problem from a corrupt store. Portable: the scope file's
+        // path is occupied by a DIRECTORY, so the temp write succeeds and the
+        // rename into place is refused on every OS.
+        testCaseAsync "a refused rename leaves no temp file and names the folder and the operation"
+        <| async {
+            use dir = TempDir.create "secret-atomic"
+            let store = freshStore dir
+            let scope = "team-blocked"
+            Directory.CreateDirectory(dir.File $"secrets-{scope}.json") |> ignore
+
+            match! store.SetSecret(scope, "K", "v") with
+            | Ok() -> failwith "a write whose rename is refused must not answer Ok"
+            | Error msg ->
+                Expect.stringContains msg dir.Path "the error names the folder"
+                Expect.stringContains msg "rename" "the error names the refused operation"
+
+            let leftovers = Directory.GetFiles(dir.Path, $"secrets-{scope}.json.tmp-*")
+            Expect.equal (Array.length leftovers) 0 "the refused rename's temp file is cleaned up"
+        }
+
+        // Windows only: a folder that lets the user add files but not delete
+        // them (no DELETE_CHILD). The owner-only ACL on the written file must
+        // still grant its owner DELETE, which a rename into place and the
+        // cleanup of a failed write both need; without it the store cannot
+        // write there and strands a temp file the user cannot remove.
+        testCaseAsync "on Windows the store writes in a folder without delete-child rights and strands nothing"
+        <| async {
+            if OperatingSystem.IsWindows() then
+                use dir = TempDir.create "secret-atomic"
+                let work = dir.Sub "no-delete-child"
+                let account = currentAccount ()
+
+                Expect.equal
+                    (icacls [ work; "/inheritance:r"; "/grant:r"; $"{account}:(RX,W)" ])
+                    0
+                    "icacls restricts the folder"
+
+                try
+                    let store = FileSecretStore.FileSecretStore(baseDir = work) :> ISecretStore
+
+                    // Two writes: the second replaces an existing file.
+                    do! setOk store "team-acl" "A" "1"
+                    do! setOk store "team-acl" "B" "2"
+
+                    let! b = store.GetSecret("team-acl", "B")
+                    Expect.equal b (Some "2") "the write is readable back"
+
+                    let leftovers = Directory.GetFiles(work, "secrets-team-acl.json.tmp-*")
+                    Expect.equal (Array.length leftovers) 0 "no temp files are left behind"
+                finally
+                    icacls [ work; "/grant:r"; $"{account}:(OI)(CI)F" ] |> ignore
         }
     ]
