@@ -623,7 +623,7 @@ jobs:
         uses: actions/checkout@v6
         with:
           repository: Fuaran-Data/fuaran-fact-specification
-          ref: 1d29ce13e18f0b54a5de5a67bbe8badcc60fd976
+          ref: bd9075c4b1cf68b06c1cfe98d9ed6ee7b06c23ab
           path: fuaran-fact-specification
           persist-credentials: false
 

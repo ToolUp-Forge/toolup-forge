@@ -140,14 +140,15 @@ let private assetsJson (targets: (string * (string * string) list) list) =
 
     sprintf "{ \"version\": 3, \"targets\": { %s } }" (targets |> List.map target |> String.concat ", ")
 
-/// The graph the 0.6.0 / 0.3.0 / 0.2.0 raise left: every Core and Compute
-/// package at one version.
+/// The graph the 0.6.0 / 0.4.0 / 0.2.0 pins leave: every Core and Compute
+/// package at one version beside Fuaran.Facts 0.4.0.
 let private oneCore = [
     "Fuaran.Core.Column", "0.46.0"
     "Fuaran.Core.AiSurface", "0.46.0"
     "Fuaran.Core.Tree", "0.46.0"
     "Fuaran.Compute.DataFrame", "0.50.1"
     "Fuaran.Compute.Regression", "0.50.1"
+    "Fuaran.Facts", "0.4.0"
     "Fuaran.MVU", "0.2.0"
 ]
 
@@ -522,6 +523,45 @@ let tests =
                     (File.ReadAllText(Path.Combine(fixtureRoot, "Directory.Packages.props"))
                      |> pinsOfPackagesProps)
                     "the props resolve")
+
+            testCase "Directory.Packages.props pins one Fuaran.Facts 0.4.0 and resolves cleanly" (fun () ->
+                let pins =
+                    match
+                        File.ReadAllText(Path.Combine(fixtureRoot, "Directory.Packages.props"))
+                        |> pinsOfPackagesProps
+                    with
+                    | Ok p -> p
+                    | Error es -> failtest (String.concat "; " es)
+
+                let factsPins = pins |> List.filter (fun p -> p.Id = "Fuaran.Facts")
+
+                Expect.equal
+                    factsPins
+                    [
+                        {
+                            Id = "Fuaran.Facts"
+                            Version = "0.4.0"
+                        }
+                    ]
+                    "Fuaran.Facts is pinned once at 0.4.0"
+
+                let snapshot =
+                    match
+                        File.ReadAllText(Path.Combine(fixtureRoot, "shipped-floors.json"))
+                        |> snapshotOfJson
+                    with
+                    | Ok s -> s
+                    | Error e -> failtest e
+
+                let leads =
+                    match
+                        File.ReadAllText(Path.Combine(fixtureRoot, "open-core-boundary.md"))
+                        |> leadsOfMarkdown
+                    with
+                    | Ok l -> l
+                    | Error e -> failtest e
+
+                Expect.isEmpty (refusalsOf pins snapshot leads) "committed inputs carry zero co-resolution refusals")
 
             testCase "the lead table records the worked example, closed by Fuaran.UI 0.98.1" (fun () ->
                 match

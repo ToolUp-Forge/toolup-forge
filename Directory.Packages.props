@@ -23,15 +23,16 @@
     <!-- The fuaran-facts repository's pin, for Fuaran.Facts: the Fact kernel,
          its identity rule, codec, laws, definitions and rendering standard,
          which ToolUp.Platform.Core and ToolUp.Facts.Core build on. Public: a
-         release on nuget.org. 0.3.0 floors Fuaran.Core.Text and
-         Fuaran.Core.Unit at 0.46.0, the Core pin above. -->
-    <FuaranFactsVersion>0.3.0</FuaranFactsVersion>
+         release on nuget.org. 0.4.0 adds ModelledFact (Fact wire specification
+         v1, revision 1.4) on the same Fuaran.Core.Text and Fuaran.Core.Unit
+         0.46.0 floors as 0.3.0. -->
+    <FuaranFactsVersion>0.4.0</FuaranFactsVersion>
     <!-- The fuaran-method-cards repository's pin, for Fuaran.MethodCards: the
          method card specification's card type, codec, rules and hash, which
          ToolUp.Facts.Core's method registry reads cards as. Public: a release
          on nuget.org. 0.1.0 floors Fuaran.Core.Wire and
-         Fuaran.Core.ContentAddress at 0.46.0 and Fuaran.Facts at 0.3.0, the
-         pins above, so the graph holds one version of each. -->
+         Fuaran.Core.ContentAddress at 0.46.0 and Fuaran.Facts at 0.3.0 (which
+         0.4.0 satisfies), so the graph holds one version of each. -->
     <FuaranMethodCardsVersion>0.1.0</FuaranMethodCardsVersion>
   </PropertyGroup>
   <PropertyGroup>
