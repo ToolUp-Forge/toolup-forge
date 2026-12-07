@@ -155,7 +155,7 @@ type SessionRevocationMiddleware(next: RequestDelegate, config: ServerConfig) =
                 match subjectOf ctx, scopeOf ctx with
                 | Some(AnonymousSession _), _ when not isApi -> None
                 | Some subject, Some scope ->
-                    SessionRegistry.SessionIdentity.ofAccepted subject accepted
+                    SessionIdentity.ofAccepted subject accepted
                     |> Option.map (fun sid -> subject, scope, sid)
                 | _ -> None
 

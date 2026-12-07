@@ -98,7 +98,9 @@ type private Fixture = {
     Registry: ISessionRegistry
 }
 
-let private startFixture () : Fixture =
+/// The fixture over `provider`, with `secrets` as the request's secret store
+/// (the passkey provider resolves its signing secret from it).
+let private startFixtureWith (provider: IAuthProvider) (secrets: ToolUp.Platform.Secrets.ISecretStore) : Fixture =
     let config = {
         ServerConfig.defaults with
             Surfaces = [ SurfaceProfile.individual ]
@@ -131,7 +133,8 @@ let private startFixture () : Fixture =
                         services.AddGiraffe() |> ignore
                         services.AddMemoryCache() |> ignore
                         services.AddSingleton<ILogger>(silentLogger) |> ignore
-                        services.AddSingleton<IAuthProvider>(provider ()) |> ignore
+                        services.AddSingleton<IAuthProvider>(provider) |> ignore
+                        services.AddSingleton<ToolUp.Platform.Secrets.ISecretStore>(secrets) |> ignore
                         services.AddSingleton<ISessionRegistry>(registry) |> ignore
 
                         services.AddSingleton<PermissionStore.IPermissionStore>(permissionStore)
@@ -169,6 +172,9 @@ let private stop (f: Fixture) =
     f.Client.Dispose()
     f.Host.StopAsync().GetAwaiter().GetResult()
     f.Host.Dispose()
+
+let private startFixture () =
+    startFixtureWith (provider ()) (ToolUp.Platform.Testing.Fakes.standardSecretStore ())
 
 let private send (f: Fixture) (path: string) (header: string option) (cookie: string option) = task {
     use request = new HttpRequestMessage(HttpMethod.Get, path)
@@ -210,13 +216,15 @@ let private listed (f: Fixture) (scopeId: string) =
         | Ok sessions -> sessions
         | Error e -> failwithf "list failed: %A" e
 
-let private withFixture (body: Fixture -> Task<unit>) =
-    let f = startFixture ()
+let private withFixtureOf (start: unit -> Fixture) (body: Fixture -> Task<unit>) =
+    let f = start ()
 
     try
         (body f).GetAwaiter().GetResult()
     finally
         stop f
+
+let private withFixture body = withFixtureOf startFixture body
 
 let private expiresTheCookie (setCookies: string list) =
     setCookies
@@ -447,9 +455,108 @@ let private gitHubTests =
             Expect.isNone (gitHubStamp provider None (Some "refused-token")) "a refused token stamps nothing"
     ]
 
+// ─── The StaticJwt provider, and the passkey provider over it ────────
+
+let private staticJwtSecret = "static-jwt-secret-at-least-32-bytes!"
+
+/// An HS256 token for `user` under `secret`, with a `jti` of its own.
+let private mintStaticJwt (secret: string) =
+    let b64 (s: string) =
+        Base64Url.encode (Text.Encoding.UTF8.GetBytes s)
+
+    let exp = DateTimeOffset.UtcNow.AddHours(1.0).ToUnixTimeSeconds()
+
+    let signingInput =
+        b64 """{"alg":"HS256","typ":"JWT"}"""
+        + "."
+        + b64 (sprintf """{"sub":"%s","jti":"%s","exp":%d}""" user (Guid.NewGuid().ToString "N") exp)
+
+    let signature =
+        Base64Url.encode (
+            Infra.JwtCrypto.computeHmac (Text.Encoding.UTF8.GetBytes secret) (Text.Encoding.UTF8.GetBytes signingInput)
+        )
+
+    signingInput + "." + signature
+
+let private staticJwtProvider () : IAuthProvider =
+    StaticJwtAuthProvider.StaticJwtAuthProvider(
+        {
+            Secret = staticJwtSecret
+            Issuer = None
+            Audience = None
+        }
+    )
+
+let private startStaticJwt () =
+    startFixtureWith (staticJwtProvider ()) (ToolUp.Platform.Testing.Fakes.standardSecretStore ())
+
+let private passkeyConfig =
+    ToolUp.AuthProviders.Passkey.PasskeyTypes.PasskeyConfig.create "example.com" "Example" [ "https://example.com" ]
+
+let private passkeySecret = "passkey-signing-secret-at-least-32-b"
+
+let private startPasskey () =
+    let secrets = ToolUp.Platform.Testing.Fakes.standardSecretStore ()
+
+    secrets.SetSecret(
+        ToolUp.AuthProviders.Passkey.PasskeyTypes.PasskeyConfig.PlatformContainer,
+        ToolUp.AuthProviders.Passkey.PasskeyTypes.PasskeyConfig.SigningKeySecretName,
+        passkeySecret
+    )
+    |> Async.RunSynchronously
+    |> ignore
+
+    startFixtureWith (PasskeyAuthProvider.PasskeyAuthProvider passkeyConfig) secrets
+
+/// What the passkey ceremony mints once an assertion verifies.
+let private mintPasskey () =
+    ToolUp.AuthProviders.Passkey.PasskeySessionToken.mint passkeySecret passkeyConfig {
+        UserId = UserId user
+        DisplayName = "Zoe"
+        Email = None
+    }
+
+/// A bearer the provider accepts is a recorded session, and once revoked the
+/// same bearer is refused.
+let private recordedAndRevocable (start: unit -> Fixture) (mint: unit -> string) () =
+    withFixtureOf start (fun f -> task {
+        let token = mint ()
+        let! status, body, _ = send f "/api/rest" (Some token) None
+        Expect.equal status HttpStatusCode.OK "the bearer authenticates"
+        let scopeId, sessionId = sessionOf body
+        Expect.notEqual sessionId "-" "the accepted bearer derives a session"
+
+        Expect.equal (listed f scopeId |> List.map _.SessionId) [ sessionId ] "the sign-in is in the session list"
+
+        revoke f (scopeId, sessionId)
+        let! status, refused, _ = send f "/api/rest" (Some token) None
+        Expect.equal status HttpStatusCode.Unauthorized "the revoked bearer is refused"
+        Expect.stringContains refused "session_revoked" "the refusal names the revocation"
+    })
+
+let private staticJwtTests =
+    testList "StaticJwt and passkey providers stamp the credential they accepted" [
+        testCase "a StaticJwt bearer is a recorded session, refused once revoked"
+        <| recordedAndRevocable startStaticJwt (fun () -> mintStaticJwt staticJwtSecret)
+        testCase "a passkey session token is a recorded session, refused once revoked"
+        <| recordedAndRevocable startPasskey mintPasskey
+        testCase "a refused StaticJwt bearer stamps nothing"
+        <| fun () ->
+            let ctx = DefaultHttpContext()
+            let forged = mintStaticJwt "another-secret-of-thirty-two-bytes!!"
+            ctx.Request.Headers["Authorization"] <- StringValues("Bearer " + forged)
+
+            staticJwtProvider().ValidateRequest(RequestContextBuilder.ofHttpContext ctx)
+            |> Async.RunSynchronously
+            |> ignore
+
+            Expect.isNone (AcceptedCredential.ofItems ctx.Items) "a refused bearer is not stamped"
+    ]
+
 let tests =
     testList "Phase 1293 — session revocation reads the credential the provider accepted" [
         middlewareTests
         stampTests
         gitHubTests
+        staticJwtTests
     ]
