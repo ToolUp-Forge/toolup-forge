@@ -323,4 +323,97 @@ let tests =
             // fits the 09:00–17:00 default window.
             Expect.isEmpty (detect inputs proposed) "graceful fallback"
         }
+
+        test "a slot ending at midnight is refused by a window that ends before midnight" {
+            let inputs = {
+                Resource = alwaysAvailableResource
+                Bookings = []
+                Exceptions = []
+            }
+
+            // 23:00–00:00: its end is 00:00 the next day, not 00:00 today.
+            let proposed = booking "new" (utc 2026 6 1 23 0) 1.0 Confirmed
+
+            let outside =
+                detect inputs proposed
+                |> List.exists (function
+                    | OutsideAvailability _ -> true
+                    | _ -> false)
+
+            Expect.isTrue outside "23:00–00:00 does not fit 09:00–17:00"
+        }
+
+        test "a booking crossing midnight is refused by a window that ends before midnight" {
+            let inputs = {
+                Resource = alwaysAvailableResource
+                Bookings = []
+                Exceptions = []
+            }
+
+            // 16:00 today to 10:00 tomorrow: both times of day lie inside
+            // 09:00–17:00, the span does not.
+            let proposed = booking "new" (utc 2026 6 1 16 0) 18.0 Confirmed
+
+            let outside =
+                detect inputs proposed
+                |> List.exists (function
+                    | OutsideAvailability _ -> true
+                    | _ -> false)
+
+            Expect.isTrue outside "16:00–10:00(+1) does not fit 09:00–17:00"
+        }
+
+        test "a slot ending at midnight fits a window that reaches midnight" {
+            let wholeDay: BookableResource = {
+                alwaysAvailableResource with
+                    DefaultAvailability = [
+                        {
+                            DayOfWeek = None
+                            StartTime = timeOf 0 0
+                            EndTime = timeOf 0 0
+                            EffectiveFrom = None
+                            EffectiveTo = None
+                        }
+                    ]
+            }
+
+            let inputs = {
+                Resource = wholeDay
+                Bookings = []
+                Exceptions = []
+            }
+
+            let proposed = booking "new" (utc 2026 6 1 23 0) 1.0 Confirmed
+            Expect.isEmpty (detect inputs proposed) "23:00–00:00 fits 00:00–24:00"
+        }
+
+        test "a partial block before midnight conflicts with a slot ending at midnight" {
+            let block: AvailabilityException = {
+                Id = "x1"
+                Type = "AvailabilityException"
+                Version = 1
+                ResourceId = "R1"
+                Date = DateOnly(2026, 6, 1)
+                Kind = PartialBlock
+                StartTime = Some(timeOf 22 30)
+                EndTime = Some(timeOf 23 30)
+                Reason = None
+            }
+
+            let inputs = {
+                Resource = alwaysAvailableResource
+                Bookings = []
+                Exceptions = [ block ]
+            }
+
+            let proposed = booking "new" (utc 2026 6 1 23 0) 1.0 Confirmed
+
+            let blocked =
+                detect inputs proposed
+                |> List.exists (function
+                    | ResourceUnavailable _ -> true
+                    | _ -> false)
+
+            Expect.isTrue blocked "the 22:30–23:30 block overlaps 23:00–00:00"
+        }
     ]

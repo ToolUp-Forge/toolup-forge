@@ -360,10 +360,12 @@ let private slotSearchTests =
             let! result =
                 (apiAs scheduler "bob").FindAvailableSlots {
                     ResourceId = resource.Id
-                    Window = { Start = utc 1 8; End = utc 1 20 }
+                    Window = { Start = utc 1 0; End = utc 2 0 }
                     SlotDurationMinutes = 60
                 }
 
+            // A whole day: the 23:00–00:00 candidate ends at midnight and
+            // stays outside the 09:00–17:00 window.
             match result with
             | Ok slots -> Expect.equal slots.Length 8 "09:00 to 17:00 in hour slots"
             | Error e -> failtestf "refused: %A" e
