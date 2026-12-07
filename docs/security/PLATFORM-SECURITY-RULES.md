@@ -720,18 +720,19 @@ carelessly.
 > page routes (server-rendered pages, the application shell, media and the
 > sign-in routes). Refusing a cookie-carried session also expires the cookie,
 > so the browser is signed out rather than refused until the token expires.
-> The OIDC and GitHub providers stamp; a provider that does not records no
-> sessions and has none refused.
+> The OIDC, GitHub, StaticJwt and passkey providers stamp; a provider that
+> does not records no sessions and has none refused.
 > **Evidence:**
 > `src/ToolUp.Platform.Core/Shared/Interfaces/IAuthProvider.fs`
 > (`AcceptedCredential`) ·
 > `src/ToolUp.Platform.Server/Server/SessionRevocationMiddleware.fs` ·
-> `src/ToolUp.Platform.Server/Server/SessionRegistry.fs`
+> `src/ToolUp.Platform.Server/Auth/SessionIdentity.fs`
 > (`SessionIdentity.accept`, `SessionIdentity.ofAccepted`) ·
+> `src/ToolUp.Platform.Server/Auth/StaticJwtAuthProvider.fs` ·
 > `src/AuthProviders/Oidc/OidcAuthProvider.fs` ·
 > `src/AuthProviders/GitHub/GitHubAuthProvider.fs` ·
 > `src/ToolUp.Platform.Tests/SessionRevocationCookieTests.fs` (header,
-> cookie and both present; page routes) ·
+> cookie and both present; page routes; StaticJwt and passkey) ·
 > `docs/migrations/1293-session-revocation-reads-the-credential-the-provider-accepted.md`
 > (Phase 1293)
 

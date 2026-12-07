@@ -931,9 +931,7 @@ let private validate
                                             | None ->
                                                 incr AuthMetrics.ValidateSuccess
 
-                                                AcceptedCredential.stamp
-                                                    ctx.Items
-                                                    (SessionRegistry.SessionIdentity.accept carrier raw)
+                                                AcceptedCredential.stamp ctx.Items (SessionIdentity.accept carrier raw)
 
                                                 return Ok baseUser
                                             | Some mapping ->
@@ -982,7 +980,7 @@ let private validate
 
                                                         AcceptedCredential.stamp
                                                             ctx.Items
-                                                            (SessionRegistry.SessionIdentity.accept carrier raw)
+                                                            (SessionIdentity.accept carrier raw)
 
                                                         return Ok admitted
                                                     | Result.Error reason ->

@@ -41,6 +41,8 @@
              precede every `IAuthProvider` impl so they can compile against
              the shared boxing path. -->
         <Compile Include="..\ToolUp.Platform.Server\Server\Auth\RequestContext.fs" />
+        <!-- `SessionIdentity`: the pure session-id derivation the providers stamp with, ahead of them. -->
+        <Compile Include="..\ToolUp.Platform.Server\Auth\SessionIdentity.fs" />
         <Compile Include="..\ToolUp.Platform.Server\Auth\StaticJwtAuthProvider.fs" />
         <!-- `AuthProvider.fromEnv` (env-var-driven dispatch). -->
         <Compile Include="..\ToolUp.Platform.Server\Auth\AuthProviderFromEnv.fs" />

@@ -267,7 +267,7 @@ let private validate
             match cached with
             | Some user ->
                 incr ValidateCacheHit
-                AcceptedCredential.stamp ctx.Items (SessionRegistry.SessionIdentity.accept carrier token)
+                AcceptedCredential.stamp ctx.Items (SessionIdentity.accept carrier token)
                 return Ok user
             | None ->
                 match! issuedToThisApp token with
@@ -347,7 +347,7 @@ let private validate
                                 cache[cacheKey] <- (expiry, user)
 
                             incr AuthMetrics.ValidateSuccess
-                            AcceptedCredential.stamp ctx.Items (SessionRegistry.SessionIdentity.accept carrier token)
+                            AcceptedCredential.stamp ctx.Items (SessionIdentity.accept carrier token)
                             return Ok user
     }
 

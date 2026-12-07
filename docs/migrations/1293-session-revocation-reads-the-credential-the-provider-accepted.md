@@ -22,16 +22,17 @@ deployments whose provider takes the token from a cookie.
    recorded on `/api` only. Refusing a session whose token rode a cookie also expires that cookie (`Path=/`),
    so a browser holding a revoked cookie is signed out rather than locked out until the token expires.
 4. **Surface.** New in `ToolUp.Platform.Core`: `AcceptedCredential`, `CredentialCarrier` and the
-   `AcceptedCredential` module. New in `ToolUp.Platform.Server` (`SessionRegistry.SessionIdentity`): `accept`,
-   `identityOf`, `ofAccepted` and `ofAcceptedIdentity`; `ofCredential` and `ofSubject` are unchanged.
+   `AcceptedCredential` module. `SessionRegistry.SessionIdentity` moves out of the registry to a module of its
+   own, `ToolUp.Platform.Scope.SessionIdentity` (breaking for a caller that names it through `SessionRegistry`:
+   drop the qualifier), so the auth providers can stamp ahead of the registry. New in it: `accept`, `identityOf`,
+   `ofAccepted` and `ofAcceptedIdentity`; `ofCredential` and `ofSubject` are unchanged.
 
 ## Do this
 
-Nothing, for the OIDC and GitHub providers.
+Nothing, for the OIDC, GitHub, `StaticJwtAuthProvider` and passkey providers: each stamps the token it validated.
 
-**`StaticJwtAuthProvider`, and the passkey provider built on it, do not stamp in this change.** Until they do, a
-deployment on them records no session and refuses no revoked one; where that matters, stay on the previous
-release or compose the OIDC provider.
+A caller that wrote `SessionRegistry.SessionIdentity.<fn>` writes `SessionIdentity.<fn>` (with
+`open ToolUp.Platform.Scope`).
 
 **A custom `IAuthProvider`** has sessions recorded and revoked only once it stamps the credential it accepted.
 Stamp it after validation succeeds, naming where it came from:

@@ -190,15 +190,22 @@ let private validateToken (config: StaticJwtConfig) (token: string) : Result<Aut
         }
     }
 
-/// Validate the request's bearer. A refused token's class is stamped on the
-/// request, so the gate that then refuses the anonymous principal can say
-/// why; a request with no bearer stamps nothing.
+/// Validate the request's bearer. An accepted token is stamped on the request
+/// (`AcceptedCredential`: its `jti` or a SHA-256 of it, never the token), so
+/// its session is recorded and a revoked one refused; a refused token's class
+/// is stamped instead, so the gate that then refuses the anonymous principal
+/// can say why; a request with no bearer stamps nothing.
 let private authenticate (config: StaticJwtConfig) (httpCtx: HttpContext) : Result<AuthenticatedUser, string> =
     match extractBearerToken httpCtx with
     | None -> Error "No Bearer token provided"
     | Some token ->
         match validateToken config token with
-        | Ok user -> Ok user
+        | Ok user ->
+            AcceptedCredential.stamp
+                httpCtx.Items
+                (SessionIdentity.accept (CredentialCarrier.Header "Authorization") token)
+
+            Ok user
         | Error(reasonClass, message) ->
             CredentialRefusal.stamp httpCtx.Items reasonClass
             Error message
