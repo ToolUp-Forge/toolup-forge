@@ -16,6 +16,7 @@ open ToolUp.Platform.Secrets
 open ToolUp.AuthProviders.GitHubApi
 open ToolUp.AuthProviders.GitHubAuthConfig
 open ToolUp.Platform.Infra
+open ToolUp.Platform.Scope
 open ToolUp.Platform.Infra.Metrics
 open ToolUp.Platform.Config.Auth
 open ToolUp.Platform.Compose
@@ -266,7 +267,7 @@ let private validate
             match cached with
             | Some user ->
                 incr ValidateCacheHit
-                AcceptedCredential.stamp ctx.Items carrier token
+                AcceptedCredential.stamp ctx.Items (SessionRegistry.SessionIdentity.accept carrier token)
                 return Ok user
             | None ->
                 match! issuedToThisApp token with
@@ -346,7 +347,7 @@ let private validate
                                 cache[cacheKey] <- (expiry, user)
 
                             incr AuthMetrics.ValidateSuccess
-                            AcceptedCredential.stamp ctx.Items carrier token
+                            AcceptedCredential.stamp ctx.Items (SessionRegistry.SessionIdentity.accept carrier token)
                             return Ok user
     }
 

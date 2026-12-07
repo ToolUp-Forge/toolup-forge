@@ -727,7 +727,7 @@ carelessly.
 > (`AcceptedCredential`) ·
 > `src/ToolUp.Platform.Server/Server/SessionRevocationMiddleware.fs` ·
 > `src/ToolUp.Platform.Server/Server/SessionRegistry.fs`
-> (`SessionIdentity.ofAccepted`) ·
+> (`SessionIdentity.accept`, `SessionIdentity.ofAccepted`) ·
 > `src/AuthProviders/Oidc/OidcAuthProvider.fs` ·
 > `src/AuthProviders/GitHub/GitHubAuthProvider.fs` ·
 > `src/ToolUp.Platform.Tests/SessionRevocationCookieTests.fs` (header,

@@ -210,54 +210,11 @@ module AcceptedCredential =
     let ItemsKey = "ToolUp.AcceptedCredential"
 
 #if !FABLE_COMPILER
-    let private sha256Hex (material: string) : string =
-        System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes material)
-        |> Array.map _.ToString("x2")
-        |> String.concat ""
-
-    /// A JWT's `jti`, read without validation: the provider stamping the
-    /// credential has already validated it, and the claim is read only so
-    /// that the identity is the token's own rather than its serialisation.
-    let private jtiOf (token: string) : string option =
-        match token.Split '.' with
-        | [| _; payload; _ |] ->
-            match Base64Url.tryDecode payload with
-            | None -> None
-            | Some bytes ->
-                try
-                    use doc = System.Text.Json.JsonDocument.Parse(System.ReadOnlyMemory bytes)
-
-                    match doc.RootElement.TryGetProperty "jti" with
-                    | true, el when el.ValueKind = System.Text.Json.JsonValueKind.String ->
-                        match el.GetString() with
-                        | null
-                        | "" -> None
-                        | jti -> Some jti
-                    | _ -> None
-                with _ ->
-                    None
-        | _ -> None
-
-    /// The identity of a raw credential: `jti:<jti>` for a JWT carrying
-    /// one, else `raw:<SHA-256 hex>`.
-    let identityOf (credential: string) : string =
-        match jtiOf credential with
-        | Some jti -> "jti:" + jti
-        | None -> "raw:" + sha256Hex credential
-
-    /// Record on the request that the provider accepted `credential`, carried
-    /// by `carrier`. Call it only once the credential has been validated; the
-    /// credential itself is hashed here and never stored.
-    let stamp
-        (items: System.Collections.Generic.IDictionary<obj, obj>)
-        (carrier: CredentialCarrier)
-        (credential: string)
-        =
-        items[box ItemsKey] <-
-            box {
-                Identity = identityOf credential
-                Carrier = carrier
-            }
+    /// Record on the request the credential its provider accepted, once
+    /// validated. Build `accepted` with `SessionIdentity.accept`, which hashes
+    /// the credential so it is never stored.
+    let stamp (items: System.Collections.Generic.IDictionary<obj, obj>) (accepted: AcceptedCredential) : unit =
+        items[box ItemsKey] <- box accepted
 
     /// The credential a provider accepted for this request, when one stamped.
     let ofItems (items: System.Collections.Generic.IDictionary<obj, obj>) : AcceptedCredential option =

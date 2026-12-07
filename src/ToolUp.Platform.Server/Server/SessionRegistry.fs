@@ -65,6 +65,47 @@ module SessionIdentity =
         |> Array.map _.ToString("x2")
         |> String.concat ""
 
+    /// Recover a JWT's `jti` claim without validating the token: the
+    /// provider that accepted the credential has already validated it, and
+    /// re-validating here would be a second, weaker implementation of its
+    /// job. The claim is read for STABILITY: a `jti` is the token's own
+    /// identity, so a re-issued token derives a different session (a
+    /// different sign-in) while the same token derives the same one.
+    let private jtiOf (token: string) : string option =
+        match token.Split '.' with
+        | [| _; payload; _ |] ->
+            match Base64Url.tryDecode payload with
+            | None -> None
+            | Some bytes ->
+                try
+                    use doc = JsonDocument.Parse(ReadOnlyMemory bytes)
+
+                    match doc.RootElement.TryGetProperty "jti" with
+                    | true, el when el.ValueKind = JsonValueKind.String ->
+                        match el.GetString() with
+                        | null
+                        | "" -> None
+                        | jti -> Some jti
+                    | _ -> None
+                with _ ->
+                    None
+        | _ -> None
+
+    /// The identity of a raw credential: `jti:<jti>` for a JWT carrying one,
+    /// else `raw:<SHA-256 hex>`. Never the credential itself.
+    let identityOf (credential: string) : string =
+        match jtiOf credential with
+        | Some jti -> "jti:" + jti
+        | None -> "raw:" + sha256Hex credential
+
+    /// What an `IAuthProvider` stamps once it has validated `credential`,
+    /// carried by `carrier`: `AcceptedCredential.stamp items (accept carrier
+    /// credential)`. The credential is hashed here and discarded.
+    let accept (carrier: Auth.CredentialCarrier) (credential: string) : Auth.AcceptedCredential = {
+        Identity = identityOf credential
+        Carrier = carrier
+    }
+
     /// Derive the session id for an authenticated caller from the identity
     /// of the credential its provider accepted (`AcceptedCredential.Identity`:
     /// the token's `jti`, or a SHA-256 of the raw value). A re-issued token
@@ -78,7 +119,7 @@ module SessionIdentity =
     /// returned value, the stored record, or the audit row can be walked
     /// back to it.
     let ofCredential (userId: string) (credential: string) : string =
-        ofAcceptedIdentity userId (Auth.AcceptedCredential.identityOf credential)
+        ofAcceptedIdentity userId (identityOf credential)
 
     /// Derive the session id for a sealed anonymous session.
     ///
@@ -127,11 +168,7 @@ module SessionIdentity =
 
     /// The session id for `subject` and a raw presented credential.
     let ofSubject (subject: Subject) (credential: string option) : string option =
-        ofSubjectIdentity
-            subject
-            (credential
-             |> Option.filter (fun c -> c <> "")
-             |> Option.map Auth.AcceptedCredential.identityOf)
+        ofSubjectIdentity subject (credential |> Option.filter (fun c -> c <> "") |> Option.map identityOf)
 
 // ─── Blob addressing ─────────────────────────────────────────────────
 

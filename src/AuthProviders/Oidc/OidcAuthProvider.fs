@@ -930,7 +930,11 @@ let private validate
                                             match config.ClaimMapping with
                                             | None ->
                                                 incr AuthMetrics.ValidateSuccess
-                                                AcceptedCredential.stamp ctx.Items carrier raw
+
+                                                AcceptedCredential.stamp
+                                                    ctx.Items
+                                                    (SessionRegistry.SessionIdentity.accept carrier raw)
+
                                                 return Ok baseUser
                                             | Some mapping ->
                                                 match applyValidatedClaimMapping mapping raw baseUser with
@@ -975,7 +979,11 @@ let private validate
                                                     match admission with
                                                     | Result.Ok admitted ->
                                                         incr AuthMetrics.ValidateSuccess
-                                                        AcceptedCredential.stamp ctx.Items carrier raw
+
+                                                        AcceptedCredential.stamp
+                                                            ctx.Items
+                                                            (SessionRegistry.SessionIdentity.accept carrier raw)
+
                                                         return Ok admitted
                                                     | Result.Error reason ->
                                                         // Counted with the

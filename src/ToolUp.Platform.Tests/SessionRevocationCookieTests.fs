@@ -337,7 +337,7 @@ let private stampTests =
         <| fun () ->
             let ctx = DefaultHttpContext()
             let token = "an-opaque-access-token"
-            AcceptedCredential.stamp ctx.Items (CredentialCarrier.Cookie "c") token
+            AcceptedCredential.stamp ctx.Items (SessionIdentity.accept (CredentialCarrier.Cookie "c") token)
 
             match AcceptedCredential.ofItems ctx.Items with
             | Some accepted ->
@@ -346,7 +346,7 @@ let private stampTests =
             | None -> failtest "nothing stamped"
 
         testCase "a JWT's identity is its jti"
-        <| fun () -> Expect.equal (AcceptedCredential.identityOf (jwtWith "tok-1")) "jti:tok-1" "jti wins"
+        <| fun () -> Expect.equal (SessionIdentity.identityOf (jwtWith "tok-1")) "jti:tok-1" "jti wins"
 
         testCase "a session derived from the stamp is the one the raw credential derives"
         <| fun () ->
@@ -354,7 +354,10 @@ let private stampTests =
             // the raw bearer; a revocation recorded then still bites.
             for credential in [ jwtWith "tok-1"; "an-opaque-access-token" ] do
                 let ctx = DefaultHttpContext()
-                AcceptedCredential.stamp ctx.Items (CredentialCarrier.Header "Authorization") credential
+
+                AcceptedCredential.stamp
+                    ctx.Items
+                    (SessionIdentity.accept (CredentialCarrier.Header "Authorization") credential)
 
                 Expect.equal
                     (SessionIdentity.ofAccepted (Subject.AuthenticatedUser "u") (AcceptedCredential.ofItems ctx.Items))

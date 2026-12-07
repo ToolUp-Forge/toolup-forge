@@ -2015,9 +2015,8 @@ ToolUp.Platform.Auth+AcceptedCredential.Carrier : ToolUp.Platform.Auth+Credentia
 ToolUp.Platform.Auth+AcceptedCredential.Identity : System.String { get }
 ToolUp.Platform.Auth+AcceptedCredentialModule (class)
 ToolUp.Platform.Auth+AcceptedCredentialModule.ItemsKey : System.String (literal)
-ToolUp.Platform.Auth+AcceptedCredentialModule.identityOf(System.String) : System.String
 ToolUp.Platform.Auth+AcceptedCredentialModule.ofItems(System.Collections.Generic.IDictionary`2[System.Object, System.Object]) : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Auth+AcceptedCredential]
-ToolUp.Platform.Auth+AcceptedCredentialModule.stamp(System.Collections.Generic.IDictionary`2[System.Object, System.Object], ToolUp.Platform.Auth+CredentialCarrier, System.String) : System.Void
+ToolUp.Platform.Auth+AcceptedCredentialModule.stamp(System.Collections.Generic.IDictionary`2[System.Object, System.Object], ToolUp.Platform.Auth+AcceptedCredential) : System.Void
 ToolUp.Platform.Auth+AuthenticatedUser (class)
 ToolUp.Platform.Auth+AuthenticatedUser..ctor(ToolUp.Platform.UserId, System.String, Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[System.String], ToolUp.Platform.Auth+PrincipalAdmission)
 ToolUp.Platform.Auth+AuthenticatedUser.Admission : ToolUp.Platform.Auth+PrincipalAdmission { get }

@@ -8,7 +8,7 @@ deployments whose provider takes the token from a cookie.
 
 1. **The provider that validated a credential stamps it on the request.** `ToolUp.Platform.Auth` gains
    `AcceptedCredential` (`Identity`, `Carrier`), `CredentialCarrier` (`Header name` / `Cookie name`) and
-   `AcceptedCredential.stamp` / `ofItems` / `identityOf`. The stamp holds the token's `jti`, or a SHA-256 of the
+   `AcceptedCredential.stamp` / `ofItems`; `SessionIdentity.accept` builds the stamp from a credential. The stamp holds the token's `jti`, or a SHA-256 of the
    raw value, never the credential. The OIDC and GitHub providers stamp every token they accept, from the
    `Authorization` header, a custom header or the `toolup-auth-token` cookie alike.
 2. **`SessionRevocationMiddleware` derives the session from the stamp and from nothing else.** It no longer
@@ -21,9 +21,9 @@ deployments whose provider takes the token from a cookie.
    `/dev`, and page routes (SSR pages, the SPA shell, media, the sign-in routes). An anonymous session is still
    recorded on `/api` only. Refusing a session whose token rode a cookie also expires that cookie (`Path=/`),
    so a browser holding a revoked cookie is signed out rather than locked out until the token expires.
-4. **Surface.** New in `ToolUp.Platform.Core`: the three items above. New in `ToolUp.Platform.Server`:
-   `SessionIdentity.ofAccepted` and `SessionIdentity.ofAcceptedIdentity`; `ofCredential` and `ofSubject` are
-   unchanged.
+4. **Surface.** New in `ToolUp.Platform.Core`: `AcceptedCredential`, `CredentialCarrier` and the
+   `AcceptedCredential` module. New in `ToolUp.Platform.Server` (`SessionRegistry.SessionIdentity`): `accept`,
+   `identityOf`, `ofAccepted` and `ofAcceptedIdentity`; `ofCredential` and `ofSubject` are unchanged.
 
 ## Do this
 
@@ -38,7 +38,7 @@ Stamp it after validation succeeds, naming where it came from:
 
 ```fsharp skip=fragment
 | Ok user ->
-    AcceptedCredential.stamp httpCtx.Items (CredentialCarrier.Header "Authorization") token
+    AcceptedCredential.stamp httpCtx.Items (SessionIdentity.accept (CredentialCarrier.Header "Authorization") token)
     return Ok user
 ```
 
