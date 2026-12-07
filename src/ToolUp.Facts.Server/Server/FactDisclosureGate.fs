@@ -1150,20 +1150,20 @@ module JudgedPopulation =
     /// Read `query` with its rankable population judged by `judge`: the door's
     /// own gate call at its own surface, over the facts it is handed.
     ///
-    /// The population is read once with every value filter removed and the
-    /// ceiling at `PopulationQuery.MaxTopK`. When that read holds every
-    /// rankable member, each one is judged, once; the verdicts of the members
-    /// the answer ranks are read from that judgement, so no member is judged,
-    /// audited or charged against a declassification budget twice. Without a
-    /// threshold the answer is that read cut to the requested top-k, which is
-    /// the ranking a read at that top-k returns, because the order is total.
-    /// With one, the answer is a second read as asked, made only when the
-    /// population's values are open to the caller; when they are closed the
-    /// read is refused (`FactStoreError.Refused`, the store's own refusal
-    /// shape) and nothing about the threshold is read. A population with more
-    /// rankable members than one read returns cannot be judged whole: its
-    /// thresholds are refused without a gate call, and without one only the
-    /// members the answer ranks are judged.
+    /// The answer is the store's to the query as asked. The query is first
+    /// read without its value threshold; when that read holds every rankable
+    /// member, those are the members judged, so a population inside the
+    /// requested top-k costs no read beyond the answer's. When it does not,
+    /// and the population has no more rankable members than one read returns
+    /// (`PopulationQuery.MaxTopK`), the population is read whole and every
+    /// member is judged. Each member is judged once, so none is audited or
+    /// charged against a declassification budget twice. A value threshold is
+    /// applied, by a read as asked, only when the population's values are open
+    /// to the caller; when they are closed the read is refused
+    /// (`FactStoreError.Refused`, the store's own refusal shape) and nothing
+    /// about the threshold is read. A population with more rankable members
+    /// than one read returns cannot be judged whole: its thresholds are
+    /// refused, and without one only the members the answer ranks are judged.
     let read
         (store: IFactStore)
         (judge: Fact list -> Async<Map<string, FactDisclosureVerdict>>)
@@ -1176,61 +1176,72 @@ module JudgedPopulation =
             else
                 judge facts
 
-        async {
-            let whole = {
-                query with
-                    Threshold = None
-                    TopK = PopulationQuery.MaxTopK
-            }
+        let unfiltered = { query with Threshold = None }
 
-            match! store.QueryPopulation(scope, whole) with
-            | Error error -> return Error error
-            | Ok population ->
-                let k = PopulationQuery.effectiveTopK query
-
-                let cut = {
-                    population with
-                        Ranked = List.truncate k population.Ranked
-                        EffectiveTopK = k
-                        Truncated = population.Truncated || List.length population.Ranked > k
+        // Every rankable member, or `None` when one read cannot hold them all.
+        let membersOf (first: PopulationResult) =
+            if not first.Truncated then
+                async.Return(Ok(Some first.Ranked))
+            elif first.Stats.ComparableCount > PopulationQuery.MaxTopK then
+                async.Return(Ok None)
+            else
+                async {
+                    match!
+                        store.QueryPopulation(
+                            scope,
+                            {
+                                unfiltered with
+                                    TopK = PopulationQuery.MaxTopK
+                            }
+                        )
+                    with
+                    | Error error -> return Error error
+                    | Ok whole -> return Ok(if whole.Truncated then None else Some whole.Ranked)
                 }
 
-                match population.Truncated, query.Threshold with
-                | true, Some _ ->
-                    return Error(FactStoreError.Refused(PopulationDisclosure.valueFilterRefusal BeyondOneRead))
-                | true, None ->
-                    let! verdicts = judged cut.Ranked
+        async {
+            match! store.QueryPopulation(scope, unfiltered) with
+            | Error error -> return Error error
+            | Ok first ->
+                match! membersOf first with
+                | Error error -> return Error error
+                | Ok None ->
+                    match query.Threshold with
+                    | Some _ ->
+                        return Error(FactStoreError.Refused(PopulationDisclosure.valueFilterRefusal BeyondOneRead))
+                    | None ->
+                        let! verdicts = judged first.Ranked
 
-                    return
-                        Ok {
-                            Result = cut
-                            VerdictFor = FactDisclosureGate.verdictFor verdicts
-                            Judgement = BeyondOneRead
-                        }
-                | false, threshold ->
-                    let! verdicts = judged population.Ranked
+                        return
+                            Ok {
+                                Result = first
+                                VerdictFor = FactDisclosureGate.verdictFor verdicts
+                                Judgement = BeyondOneRead
+                            }
+                | Ok(Some members) ->
+                    let! verdicts = judged members
                     let verdictFor = FactDisclosureGate.verdictFor verdicts
 
                     // Every rankable member, plus any the answer ranks that
-                    // the judgement did not see (one asserted between the
-                    // two reads): unjudged, and so denied.
+                    // the judgement did not see (one asserted between two
+                    // reads): unjudged, and so denied.
                     let judgementOf (answer: PopulationResult) =
                         let unseen =
                             answer.Ranked
                             |> List.filter (fun fact -> not (Map.containsKey fact.FactId verdicts))
 
-                        PopulationDisclosure.judge verdictFor (population.Ranked @ unseen) true
+                        PopulationDisclosure.judge verdictFor (members @ unseen) true
 
-                    match threshold with
+                    match query.Threshold with
                     | None ->
                         return
                             Ok {
-                                Result = cut
+                                Result = first
                                 VerdictFor = verdictFor
-                                Judgement = judgementOf cut
+                                Judgement = judgementOf first
                             }
                     | Some _ ->
-                        let judgement = judgementOf population
+                        let judgement = judgementOf first
 
                         if PopulationDisclosure.closesValues judgement then
                             return Error(FactStoreError.Refused(PopulationDisclosure.valueFilterRefusal judgement))

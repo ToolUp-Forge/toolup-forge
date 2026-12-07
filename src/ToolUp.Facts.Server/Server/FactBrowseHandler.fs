@@ -870,10 +870,10 @@ module FactBrowseHandler =
                 Methods = OneMethod(tableMethod table)
             }
 
-            // The tool's own read for this top-k: one gate call over every
+            // The page's own read for this top-k: one gate call over every
             // rankable member of the population, so the magnitude
-            // suppression below is the tool's and covers members ranked
-            // past the window as well as in it.
+            // suppression below covers members ranked past the window as
+            // well as in it.
             match! JudgedPopulation.read deps.Store (checkHeld deps scope principal) scope query with
             | Error refusal -> return Error(FactStoreError.describe refusal)
             | Ok judged ->

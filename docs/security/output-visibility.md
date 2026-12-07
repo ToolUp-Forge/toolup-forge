@@ -161,7 +161,7 @@ rankable member of the matched population, not only the members the answer ranks
 carries no single magnitude (a category, a range, a recorded absence) is counted and never ranked, and
 contributes to no magnitude and no threshold, so it is not judged. The read is
 `JudgedPopulation.read` (`ToolUp.Facts.Server`), and the population tool, the answer planner and the browse
-surface all use it. When any matched member is withheld from the viewer:
+surface's ranked page all use it. When any matched member is withheld from the viewer:
 
 | Part of the answer | What the viewer gets |
 |---|---|
@@ -171,7 +171,8 @@ surface all use it. When any matched member is withheld from the viewer:
 | `withheldCount` | how many rankable matched members are withheld, counted over the whole population the non-value filters match. It does not depend on top-k, ordering or a value threshold, so it is no oracle. `withheldCountCovers` says `population`. |
 | `factCount` | the number of matched members, as before |
 
-A population with no withheld member answers exactly as it did before the gate judged the whole population.
+A population of up to 1,000 rankable members with none withheld answers exactly as it did before the gate
+judged the whole population.
 
 **More members than one read can judge.** The gate judges at most 1,000 rankable members (`MaxTopK`) per
 read. When the matched population is larger, the members beyond that cannot be judged, so the answer
@@ -190,6 +191,12 @@ the ranks shows that a withheld member sits between two visible values, which bo
 its visible neighbours'. The bound is only as tight as the visible values around it, and the caller cannot
 move them, but it is a bound, and it is the open residual on this path: the true-rank gap is kept because a
 renumbered ranking would report the third-best as the second-best.
+
+**What the read costs.** The read answers the query as asked first, without its threshold. When that answer
+already holds every rankable member, nothing more is read. When it does not, and the population has no
+more than 1,000 rankable members, the population is read whole to be judged, so an answer of ten over a
+population of 800 reads 810 facts. A population larger than that is not read past the answer. The browse
+page's withheld count covers its own window, as before.
 
 The coverage narrative states existence only: it records the subject and member counts of a population and
 none of its magnitudes, whether or not a member is withheld.

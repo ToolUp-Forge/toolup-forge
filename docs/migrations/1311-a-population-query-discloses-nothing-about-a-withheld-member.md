@@ -2,7 +2,7 @@
 
 **Ships in:** ToolUp.Facts.Core (`PopulationJudgement`, `DisclosedPopulation`, and `PopulationDisclosure.existenceOnly`,
 `judge`, `closesValues`, `ofJudgement`, `disclose`, `valueFilterRefusal` and `MagnitudesNotJudgedReason`, all new) and
-ToolUp.Facts.Server (`JudgedPopulation` and `FactDisclosureGate.verdictFor`, new), the next release after 0.48.0.
+ToolUp.Facts.Server (`JudgedPopulation`, with `read` and `disclose`, and `FactDisclosureGate.verdictFor`, new), the next release after 0.48.0.
 
 **Affected:** a deployment that holds `Restricted` facts and serves them through `query_metric_population`, the answer
 planner's population steps, the browse surface's ranked page or the coverage narrative. A consumer that calls
@@ -15,8 +15,9 @@ one-subject filter, or read it as the minimum or maximum of a population whose w
 
 ## What changes
 
-`JudgedPopulation.read store judge scope query` reads the whole matched population once, with no value threshold and
-the widest top-k (`PopulationQuery.MaxTopK`), and passes every member to `judge`. Then:
+`JudgedPopulation.read store judge scope query` reads the query as asked without its value threshold. When that answer
+does not hold every rankable member and the population has at most `PopulationQuery.MaxTopK` of them, it reads the
+population whole; it then passes every rankable member to `judge`, once. Then:
 
 | The matched population | Value threshold | Minimum, maximum, mean | `withheldCount` |
 |---|---|---|---|
@@ -24,7 +25,8 @@ the widest top-k (`PopulationQuery.MaxTopK`), and passes every member to `judge`
 | a member withheld | refused (`FactStoreError.Refused`, naming the reason) | withheld, with `MagnitudesWithheldReason` | over the whole population |
 | more than `MaxTopK` rankable members | refused | withheld, with `MagnitudesNotJudgedReason` | over the ranking only |
 
-A population with no withheld member answers exactly as before: the same ranking, statistics and truncation. The
+A population of up to `MaxTopK` rankable members with none withheld answers exactly as before: the same ranking,
+statistics and truncation. The
 counts in the statistics (`FactCount`, `SubjectCount`, `ComparableCount`, `NonComparableCount`) and the period coverage are never withheld.
 
 `query_metric_population` gains `withheldCountCovers` (`population` or `ranking`). The answer planner plans a refused
