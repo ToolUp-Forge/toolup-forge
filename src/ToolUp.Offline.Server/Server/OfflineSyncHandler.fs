@@ -19,7 +19,7 @@ open ToolUp.Platform.Compose
 // ─── The offline replay handler ──────────────────────────────────────
 //
 // Builds a per-request `IOfflineSyncApi` from the resolved
-// `AccessContext` and the DI-resolved `IEntityStore`. Four properties
+// `AccessContext` and the DI-resolved `IEntityStore`. Five properties
 // are load-bearing and each is enforced here rather than trusted from
 // the wire:
 //
@@ -59,6 +59,12 @@ open ToolUp.Platform.Compose
 //     is `Rejected` before anything is written, whichever adapter
 //     carried it. Without that, a mutation could be checked against one
 //     entity and write another.
+//
+//  5. **Each entity type says who may write it.** Every registration
+//     carries an authorizer, asked once per mutation with the caller's
+//     resolved `AccessContext`; there is no default-allow, and a
+//     registration without one is refused when the handler is composed.
+//     A refused mutation is `Rejected` and the rest of its batch goes on.
 
 // ─── Replay registration ─────────────────────────────────────────────
 
@@ -87,6 +93,25 @@ type OfflineReplayError =
     /// client as `Rejected`.
     | ReplayRejected of string
 
+/// What an entity type's authorizer is asked about one replayed mutation.
+/// Every field is server-resolved or taken from the queued mutation the
+/// scope guard has already admitted.
+type OfflineReplayRequest = {
+    /// The caller, as the platform's auth middleware resolved it.
+    Access: AccessContext
+    /// Server-resolved storage scope the write would land in.
+    ScopeId: string
+    EntityType: string
+    EntityId: string
+    Operation: MutationOp
+}
+
+/// May this caller replay this mutation? `Error` carries the reason the
+/// client is shown with its `Rejected` outcome. `WriteGate.requireDescribed`
+/// over the entity type's surface is the platform's Owner/Admin rule in
+/// this shape.
+type OfflineReplayAuthorizer = OfflineReplayRequest -> Async<Result<unit, string>>
+
 /// Per-entity-type replay adapter. Registered by the module that owns
 /// the entity record, because only it knows the record's shape.
 ///
@@ -97,6 +122,9 @@ type OfflineReplayError =
 type OfflineEntityReplay = {
     /// `EntityFieldsCore.Type` this adapter handles.
     EntityType: string
+    /// Asked before every replayed save or delete of this type. Required:
+    /// a type nobody has said may be written offline is not written.
+    Authorize: OfflineReplayAuthorizer
     /// Current server bytes + version for one id. `Ok None` when the
     /// entity does not exist. Read when a replay conflicts, so the
     /// client can show both documents.
@@ -137,7 +165,7 @@ module OfflineEntityReplay =
     /// The one-liner registration for a JSON-serialised entity record.
     ///
     /// ```fsharp
-    /// let replays = [ OfflineEntityReplay.ofJson<Inspection> "Inspection" ]
+    /// let replays = [ OfflineEntityReplay.ofJson<Inspection> "Inspection" mayWriteInspections ]
     /// ```
     ///
     /// `entityType` is passed explicitly rather than reflected off
@@ -145,8 +173,9 @@ module OfflineEntityReplay =
     /// is a wire value that may deliberately differ from the CLR type
     /// name — inferring it would work until the first renamed record
     /// and then silently stop matching.
-    let ofJson<'T> (entityType: string) : OfflineEntityReplay = {
+    let ofJson<'T> (entityType: string) (authorize: OfflineReplayAuthorizer) : OfflineEntityReplay = {
         EntityType = entityType
+        Authorize = authorize
 
         Current =
             fun ctx entityId -> async {
@@ -231,6 +260,28 @@ type OfflineSyncOptions = {
 }
 
 module OfflineSyncOptions =
+    /// Refuse a registration set the handler could not serve safely: an
+    /// adapter with no authorizer, a blank entity type, or two adapters
+    /// for one type (the second would be silently shadowed, and with it
+    /// whichever authorizer it carried). Raises `ArgumentException`.
+    let validate (options: OfflineSyncOptions) : unit =
+        for replay in options.Replays do
+            if String.IsNullOrWhiteSpace replay.EntityType then
+                invalidArg (nameof options) "an offline replay adapter names its entity type"
+            elif isNull (box replay.Authorize) then
+                invalidArg
+                    (nameof options)
+                    $"the offline replay adapter for '{replay.EntityType}' has no authorizer; every replayed entity type says who may write it"
+
+        match
+            options.Replays
+            |> List.countBy _.EntityType
+            |> List.tryFind (fun (_, count) -> count > 1)
+        with
+        | Some(entityType, _) ->
+            invalidArg (nameof options) $"two offline replay adapters are registered for '{entityType}'"
+        | None -> ()
+
     /// No replays registered, batches of 50.
     let defaults: OfflineSyncOptions = { Replays = []; MaxBatchSize = 50 }
 
@@ -351,6 +402,7 @@ module private ReplayTarget =
 /// needs arrives by parameter, so `ApplyBatch` is a fold over this.
 let private applyOne
     (options: OfflineSyncOptions)
+    (access: AccessContext)
     (replayCtx: OfflineReplayContext)
     (mutation: QueuedMutation)
     : Async<SyncOutcome> =
@@ -376,66 +428,84 @@ let private applyOne
                             mutation.EntityType
                     )
             | Some replay ->
-                // Guard 2 — conflict detection, performed by the store:
-                // the mutation's `BaseVersion` is the expectation handed
-                // to the seam's compare-and-set, so the head compare and
-                // the write are one act. The head moved under the offline
-                // edit => the user chooses, with both documents in hand.
-                // An entity created offline (BaseVersion = 0) conflicts
-                // only if something now exists at that id.
-                let conflict () = async {
-                    match! replay.Current replayCtx mutation.EntityId with
-                    | Error msg -> return Rejected msg
-                    | Ok current ->
-                        let serverBytes =
-                            match current with
-                            | Some(bytes, _) -> bytes
-                            | None -> Array.empty
-
-                        return Conflict(mutation.Payload, serverBytes)
-                }
-
-                // The write carries its actor: the caller,
-                // replaying with this mutation's provenance. The store
-                // stamps it on the one lifecycle row it records for the
-                // version; nothing is emitted here and nothing has to be
-                // suppressed. The compare-and-set is untouched: the
-                // actor rides the seam call, it does not change what the
-                // seam is asked.
-                let actor = ReplayAudit.actor replayCtx.UserId.Value mutation DateTime.UtcNow
-
-                match mutation.Operation with
-                | DeleteOp ->
-                    match!
-                        replayCtx.Store.DeleteIfVersion(
-                            replayCtx.ScopeId,
-                            actor,
-                            mutation.EntityType,
-                            mutation.EntityId,
-                            mutation.BaseVersion
-                        )
-                    with
-                    | Error(EntityError.VersionConflict _) -> return! conflict ()
-                    | Error err -> return Rejected(EntityError.message err)
-                    | Ok() -> return Applied Array.empty
-                | SaveOp ->
-                    let targetCtx = {
-                        replayCtx with
-                            Store = ReplayTarget.guard mutation replayCtx.Store
+                let! verdict =
+                    replay.Authorize {
+                        Access = access
+                        ScopeId = replayCtx.ScopeId
+                        EntityType = mutation.EntityType
+                        EntityId = mutation.EntityId
+                        Operation = mutation.Operation
                     }
 
-                    match! replay.Apply targetCtx actor mutation.BaseVersion mutation.Payload with
-                    | Error(ReplayConflict _) -> return! conflict ()
-                    | Error(ReplayRejected msg) -> return Rejected msg
-                    | Ok(savedBytes, _) -> return Applied savedBytes
+                match verdict with
+                | Error reason ->
+                    return
+                        Rejected(
+                            sprintf
+                                "not permitted to %s '%s/%s': %s"
+                                (MutationOp.name mutation.Operation)
+                                mutation.EntityType
+                                mutation.EntityId
+                                reason
+                        )
+                | Ok() ->
+                    // Guard 2 — conflict detection, performed by the store:
+                    // the mutation's `BaseVersion` is the expectation handed
+                    // to the seam's compare-and-set, so the head compare and
+                    // the write are one act. The head moved under the offline
+                    // edit => the user chooses, with both documents in hand.
+                    // An entity created offline (BaseVersion = 0) conflicts
+                    // only if something now exists at that id.
+                    let conflict () = async {
+                        match! replay.Current replayCtx mutation.EntityId with
+                        | Error msg -> return Rejected msg
+                        | Ok current ->
+                            let serverBytes =
+                                match current with
+                                | Some(bytes, _) -> bytes
+                                | None -> Array.empty
+
+                            return Conflict(mutation.Payload, serverBytes)
+                    }
+
+                    // The write carries its actor: the caller,
+                    // replaying with this mutation's provenance. The store
+                    // stamps it on the one lifecycle row it records for the
+                    // version; nothing is emitted here and nothing has to be
+                    // suppressed. The compare-and-set is untouched: the
+                    // actor rides the seam call, it does not change what the
+                    // seam is asked.
+                    let actor = ReplayAudit.actor replayCtx.UserId.Value mutation DateTime.UtcNow
+
+                    match mutation.Operation with
+                    | DeleteOp ->
+                        match!
+                            replayCtx.Store.DeleteIfVersion(
+                                replayCtx.ScopeId,
+                                actor,
+                                mutation.EntityType,
+                                mutation.EntityId,
+                                mutation.BaseVersion
+                            )
+                        with
+                        | Error(EntityError.VersionConflict _) -> return! conflict ()
+                        | Error err -> return Rejected(EntityError.message err)
+                        | Ok() -> return Applied Array.empty
+                    | SaveOp ->
+                        let targetCtx = {
+                            replayCtx with
+                                Store = ReplayTarget.guard mutation replayCtx.Store
+                        }
+
+                        match! replay.Apply targetCtx actor mutation.BaseVersion mutation.Payload with
+                        | Error(ReplayConflict _) -> return! conflict ()
+                        | Error(ReplayRejected msg) -> return Rejected msg
+                        | Ok(savedBytes, _) -> return Applied savedBytes
     }
 
-/// Per-request API record over a resolved entity store.
-///
-/// The `HttpContext -> IOfflineSyncApi` shape is the repo's standard
-/// handler factory (see `AlgorithmCatalogApiHandler`); mount it with
-/// `makeApi` and `OfflineSyncApi.routeBuilder`.
-let offlineSyncApi (store: IEntityStore) (options: OfflineSyncOptions) (ctx: HttpContext) : IOfflineSyncApi =
+/// Per-request API record over a resolved entity store. `offlineSyncApi`
+/// below is the entry point that composes it.
+let private apiFor (store: IEntityStore) (options: OfflineSyncOptions) (ctx: HttpContext) : IOfflineSyncApi =
     let accessContext = resolveAccessContext ctx
     let scopeId = resolveScopeId ctx accessContext
 
@@ -446,7 +516,7 @@ let offlineSyncApi (store: IEntityStore) (options: OfflineSyncOptions) (ctx: Htt
     }
 
     {
-        Apply = fun mutation -> applyOne options replayCtx mutation
+        Apply = fun mutation -> applyOne options accessContext replayCtx mutation
 
         ApplyBatch =
             fun mutations -> async {
@@ -458,7 +528,7 @@ let offlineSyncApi (store: IEntityStore) (options: OfflineSyncOptions) (ctx: Htt
                 let mutable results = []
 
                 for mutation in admitted do
-                    let! outcome = applyOne options replayCtx mutation
+                    let! outcome = applyOne options accessContext replayCtx mutation
 
                     results <-
                         {
@@ -481,3 +551,19 @@ let offlineSyncApi (store: IEntityStore) (options: OfflineSyncOptions) (ctx: Htt
                     | Error _ -> return None
             }
     }
+
+/// The offline sync API over `store`, one per request: the repo's standard
+/// `HttpContext -> IOfflineSyncApi` handler factory (see
+/// `AlgorithmCatalogApiHandler`), mounted with `makeApi` and
+/// `OfflineSyncApi.routeBuilder`. Applied to the store
+/// and the options it validates the registrations (`OfflineSyncOptions.validate`)
+/// there and then, so a registration without an authorizer fails when the
+/// handler is composed, not on the first request:
+///
+/// ```fsharp
+/// let offline = offlineSyncApi entityStore options   // raises here on a bad registration
+/// makeApi offline
+/// ```
+let offlineSyncApi (store: IEntityStore) (options: OfflineSyncOptions) : HttpContext -> IOfflineSyncApi =
+    OfflineSyncOptions.validate options
+    apiFor store options

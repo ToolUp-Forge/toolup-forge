@@ -225,7 +225,9 @@ let private contextFor (scopeId: string) (userId: string) : HttpContext =
 
     ctx :> HttpContext
 
-let private replays = [ OfflineEntityReplay.ofJson<Inspection> "Inspection" ]
+let private replays = [
+    OfflineEntityReplay.ofJson<Inspection> "Inspection" (fun _ -> async { return Ok() })
+]
 
 let private enqueuedAt = DateTimeOffset(2026, 8, 31, 9, 14, 0, TimeSpan.Zero)
 

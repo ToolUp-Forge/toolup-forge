@@ -1,8 +1,11 @@
 # Phase 1308 — offline replay writes only the entity it names
 
-**Ships in:** ToolUp.Offline.Server and ToolUp.Platform.Server, the next release. Additive on the public surface:
-`ToolUp.Platform.Jobs.BlobCrdtLimits.MaxPayloadBytes` is new, and no member is removed, renamed or retyped. The
-behaviour below is a refusal where there used to be a write.
+**Ships in:** ToolUp.Offline.Server and ToolUp.Platform.Server, the next release. **Breaking** on the public
+surface of ToolUp.Offline.Server: `OfflineEntityReplay` gains a required `Authorize` field, `OfflineEntityReplay.ofJson`
+takes the authorizer as a second argument, and `offlineSyncApi` validates its options once at composition and returns
+the per-request handler (`offlineSyncApi store options ctx` still reads the same in F#). `OfflineReplayAuthorizer`,
+`OfflineReplayRequest` and `OfflineSyncOptions.validate` are new, as is `ToolUp.Platform.Jobs.BlobCrdtLimits.MaxPayloadBytes`.
+The rest of the behaviour below is a refusal where there used to be a write.
 
 **Affected:** a deployment that mounts `offlineSyncApi`, and a consumer module that writes to the durable co-editing
 store (`ServerConfig.CrdtDocuments = PersistentCrdtDocuments _`).
@@ -36,8 +39,29 @@ over 4 MiB splits it, or compacts more often so a merged base stays under the ca
 `BlobCrdtLimits.MaxPayloadBytes`. A client that sees a new `Rejected` naming two entities was queueing a payload
 under the wrong id: queue it under the payload's own id.
 
-## Not in this release
+## Every replay adapter names who may write its entity type
 
-Registering an offline replay adapter does not yet require an authorizer for its entity type; every caller who
-resolves to a scope may still replay a write to any registered type in it. That change alters
-`OfflineEntityReplay.ofJson`'s signature and is planned for a later release, with its own note.
+`OfflineEntityReplay` carries an `Authorize: OfflineReplayAuthorizer`, a function from an `OfflineReplayRequest`
+(the caller's `AccessContext`, the scope, the entity type and id, and the `MutationOp`) to
+`Async<Result<unit, string>>`. The handler asks it before every replayed save or delete of that type; an `Error`
+becomes a `Rejected` outcome carrying the reason, nothing is written, and the rest of the batch goes on. Before, every
+caller who resolved to a scope could replay a write to any registered type in it.
+
+`OfflineSyncOptions.validate` refuses, with `ArgumentException`, a registration set with an adapter that has no
+authorizer, a blank entity type, or two adapters for one type (the second would have silently shadowed the first,
+and with it whichever authorizer it carried). `offlineSyncApi` runs it once when the API is composed, so a
+misregistration fails at startup rather than on the first replay.
+
+**To change:** pass an authorizer to every `OfflineEntityReplay.ofJson<'T> "<Type>"` call, and set `Authorize` on
+every hand-written adapter. The platform's Owner/Admin rule in this shape is `WriteGate.requireDescribed` over the
+entity type's surface:
+
+```fsharp skip=fragment
+let mayWriteInspections: OfflineReplayAuthorizer =
+    fun request -> WriteGate.requireDescribed teams "inspections" "edit inspections offline" request.Access
+
+OfflineEntityReplay.ofJson<Inspection> "Inspection" mayWriteInspections
+```
+
+An adapter that should admit every authenticated caller says so explicitly, `fun _ -> async { return Ok () }`; there
+is no default, because a type nobody has said may be written offline is not written.

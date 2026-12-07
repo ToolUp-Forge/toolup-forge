@@ -22,7 +22,8 @@ open ToolUp.Offline.OfflineSyncHandler
 open ToolUp.Platform.Tests.Contracts.InMemoryBlobStorage
 open ToolUp.Offline.Tests.OfflineSyncHandlerTests
 
-// A replayed mutation writes only the entity it names, whichever adapter
+// Each replayed entity type says who may write it, and nothing replays
+// without that answer. A replayed mutation writes only the entity it names, whichever adapter
 // carries it; and the durable co-editing store refuses a document id a
 // backend could read as a path step, a payload over its cap, and keeps
 // its per-document gates only while a document is in use.
@@ -68,7 +69,9 @@ let private apiOver (store: IEntityStore) (replays: OfflineEntityReplay list) =
         (OfflineSyncOptions.defaults |> OfflineSyncOptions.withReplays replays)
         (contextFor "team-a" "alice")
 
-let private reference = [ OfflineEntityReplay.ofJson<Inspection> "Inspection" ]
+let private allowAll: OfflineReplayAuthorizer = fun _ -> async { return Ok() }
+
+let private reference = [ OfflineEntityReplay.ofJson<Inspection> "Inspection" allowAll ]
 
 let private writesTo (store: FakeEntityStore) =
     store.Actors
@@ -87,6 +90,7 @@ let private exists (store: FakeEntityStore) (entityId: string) =
 /// the store the handler hands it, not code the adapter has to call.
 let private careless: OfflineEntityReplay = {
     EntityType = "Inspection"
+    Authorize = allowAll
     Current = fun _ _ -> async { return Ok None }
     Apply =
         fun ctx actor _ payload -> async {
@@ -189,6 +193,148 @@ let payloadIdentityTests =
             | other -> failtestf "expected Applied, Rejected, Applied; got %A" other
 
             Expect.isFalse (exists store "e9") "the mismatched payload was not written"
+        }
+    ]
+
+/// Admits only the caller "alice", and records every request it is asked.
+let private aliceOnly () =
+    let asked = ResizeArray<OfflineReplayRequest>()
+
+    let authorize: OfflineReplayAuthorizer =
+        fun request -> async {
+            asked.Add request
+
+            if request.Access.UserId = "alice" then
+                return Ok()
+            else
+                return Error "only alice edits inspections offline"
+        }
+
+    asked, authorize
+
+let private apiAs (userId: string) (store: IEntityStore) (replays: OfflineEntityReplay list) =
+    offlineSyncApi
+        store
+        (OfflineSyncOptions.defaults |> OfflineSyncOptions.withReplays replays)
+        (contextFor "team-a" userId)
+
+let authorizationTests =
+    testList "each entity type says who may replay a write to it" [
+        test "a save the entity type's authorizer refuses is rejected, and nothing is written" {
+            let store = FakeEntityStore()
+            let asked, authorize = aliceOnly ()
+
+            let api =
+                apiAs "bob" store [ OfflineEntityReplay.ofJson<Inspection> "Inspection" authorize ]
+
+            match
+                api.Apply(mutation "m-1" "e1" (inspection "e1" "Inspection"))
+                |> Async.RunSynchronously
+            with
+            | Rejected reason ->
+                Expect.stringContains
+                    reason
+                    "only alice edits inspections offline"
+                    "the authorizer's reason reaches the client"
+
+                Expect.stringContains reason "save 'Inspection/e1'" "the refusal names the act and the entity"
+            | other -> failtestf "expected Rejected, got %A" other
+
+            Expect.isEmpty (writesTo store) "the store was never asked to write"
+
+            let request = Seq.exactlyOne asked
+            Expect.equal request.Access.UserId "bob" "the authorizer sees the resolved caller"
+            Expect.equal request.ScopeId "team-a" "and the server-resolved scope"
+            Expect.equal (request.EntityType, request.EntityId) ("Inspection", "e1") "and the entity"
+            Expect.equal request.Operation SaveOp "and the operation"
+        }
+
+        test "a delete the authorizer refuses is rejected, and the entity stays" {
+            let store = FakeEntityStore()
+            store.Seed("Inspection", "e1", """{"Id":"e1","Type":"Inspection","Version":1,"Notes":"n"}""", 1)
+            let _, authorize = aliceOnly ()
+
+            let api =
+                apiAs "bob" store [ OfflineEntityReplay.ofJson<Inspection> "Inspection" authorize ]
+
+            let delete = {
+                mutation "m-1" "e1" (inspection "e1" "Inspection") with
+                    Operation = DeleteOp
+                    BaseVersion = 1
+            }
+
+            match api.Apply delete |> Async.RunSynchronously with
+            | Rejected reason -> Expect.stringContains reason "delete 'Inspection/e1'" "the refusal names the delete"
+            | other -> failtestf "expected Rejected, got %A" other
+
+            Expect.isTrue (exists store "e1") "the entity was not deleted"
+        }
+
+        test "the caller the authorizer admits replays as before" {
+            // The go-red partner: an authorizer refusing everyone would
+            // pass both tests above.
+            let store = FakeEntityStore()
+            let _, authorize = aliceOnly ()
+
+            let api =
+                apiAs "alice" store [ OfflineEntityReplay.ofJson<Inspection> "Inspection" authorize ]
+
+            match
+                api.Apply(mutation "m-1" "e1" (inspection "e1" "Inspection"))
+                |> Async.RunSynchronously
+            with
+            | Applied _ -> Expect.isTrue (exists store "e1") "the entity was written"
+            | other -> failtestf "expected Applied, got %A" other
+        }
+
+        test "a refused mutation leaves the rest of its batch to apply, each type asked for itself" {
+            let store = FakeEntityStore()
+            let _, authorize = aliceOnly ()
+
+            let notes = OfflineEntityReplay.ofJson<Inspection> "Note" allowAll
+
+            let api =
+                apiAs "bob" store [ OfflineEntityReplay.ofJson<Inspection> "Inspection" authorize; notes ]
+
+            let note = {
+                mutation "m-2" "n1" (inspection "n1" "Note") with
+                    EntityType = "Note"
+            }
+
+            let results =
+                api.ApplyBatch [ mutation "m-1" "e1" (inspection "e1" "Inspection"); note ]
+                |> Async.RunSynchronously
+
+            match results |> List.map _.Outcome with
+            | [ Rejected _; Applied _ ] -> ()
+            | other -> failtestf "expected Rejected then Applied, got %A" other
+        }
+
+        test "a registration without an authorizer fails when the handler is composed" {
+            let unauthorized = {
+                OfflineEntityReplay.ofJson<Inspection> "Inspection" allowAll with
+                    Authorize = Unchecked.defaultof<OfflineReplayAuthorizer>
+            }
+
+            let options =
+                OfflineSyncOptions.defaults |> OfflineSyncOptions.withReplays [ unauthorized ]
+
+            Expect.throwsT<ArgumentException>
+                (fun () -> offlineSyncApi (FakeEntityStore()) options |> ignore)
+                "composing the handler refuses it, before any request"
+        }
+
+        test "two registrations for one entity type fail when the handler is composed" {
+            let options =
+                OfflineSyncOptions.defaults
+                |> OfflineSyncOptions.withReplays [
+                    OfflineEntityReplay.ofJson<Inspection> "Inspection" allowAll
+                    OfflineEntityReplay.ofJson<Inspection> "Inspection" (snd (aliceOnly ()))
+                ]
+
+            Expect.throwsT<ArgumentException>
+                (fun () -> offlineSyncApi (FakeEntityStore()) options |> ignore)
+                "the second registration, and its authorizer, would be silently shadowed"
         }
     ]
 
@@ -324,4 +470,4 @@ let crdtStoreTests =
 
 [<Tests>]
 let tests =
-    testList "OfflineReplayAuthorization" [ payloadIdentityTests; crdtStoreTests ]
+    testList "OfflineReplayAuthorization" [ authorizationTests; payloadIdentityTests; crdtStoreTests ]

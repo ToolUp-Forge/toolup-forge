@@ -133,7 +133,7 @@ ToolUp.Observability.Datadog 2/4
 ToolUp.OcrProviders.Tesseract 24/37
 ToolUp.Offline.Client 47/101
 ToolUp.Offline.Core 59/151
-ToolUp.Offline.Server 16/33
+ToolUp.Offline.Server 21/42
 ToolUp.OpenXml 107/298
 ToolUp.OpenXml.Spreadsheet 45/141
 ToolUp.OpenXml.SvgRasterizer.Skia 3/3
