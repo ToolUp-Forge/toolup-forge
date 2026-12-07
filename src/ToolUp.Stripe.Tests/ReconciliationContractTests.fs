@@ -93,6 +93,21 @@ type private ThrowingSink() =
     interface IBillingDivergenceSink with
         member _.OnDivergence(_outcome) = async { failwith "sink exploded" }
 
+/// Sink that throws on its first `failures` calls, then records.
+type private FlakySink(failures: int) =
+    let seen = ResizeArray<ReconcileOutcome>()
+    let mutable remaining = failures
+    member _.Seen = List.ofSeq seen
+
+    interface IBillingDivergenceSink with
+        member _.OnDivergence(outcome) = async {
+            if remaining > 0 then
+                remaining <- remaining - 1
+                failwith "sink unavailable"
+            else
+                seen.Add outcome
+        }
+
 let private readers (customers: string list) (local: string -> SubscriptionStatus option) : ReconcileReaders = {
     EnumerateCustomers = fun () -> async { return customers }
     ReadLocalStatus = fun customerId -> async { return local customerId }
@@ -268,6 +283,27 @@ let tests =
             // The classification is still returned truthfully on the second
             // pass — the caller asked what the state IS, not what was done.
             Expect.equal second first "the second run reports the same divergence"
+        }
+
+        test "a sink that throws releases the claim, so a rerun in the same hour applies the correction" {
+            let provider, _ = providerReturning noSubscriptionBody
+            let sink = FlakySink 1
+
+            let reconciler =
+                reconcilerWith
+                    provider
+                    (readers [ "cus_1" ] (fun _ -> Some(ActiveSubscription "price_pro")))
+                    sink
+                    (InMemoryIdempotencyStore() :> IWebhookIdempotencyStore)
+
+            match reconciler.ReconcileCustomer "cus_1" |> Async.RunSynchronously with
+            | Unreadable(_, reason) -> Expect.stringContains reason "sink unavailable" "the failure is reported"
+            | other -> failtestf "expected Unreadable, got %A" other
+
+            reconciler.ReconcileCustomer "cus_1" |> Async.RunSynchronously |> ignore
+            reconciler.ReconcileCustomer "cus_1" |> Async.RunSynchronously |> ignore
+
+            Expect.equal (List.length sink.Seen) 1 "the correction is applied once, by the rerun"
         }
 
         test "the claim key is recon-prefixed, per customer, per status, per UTC hour" {
