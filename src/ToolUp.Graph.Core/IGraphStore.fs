@@ -691,3 +691,15 @@ module CypherScopeGuard =
             Ok rewritten
         with :? GuardRefusal as refusal ->
             Error refusal.Message
+
+    /// The names of the parameters `cypher` references (`$name`, `` $`name` ``),
+    /// read by the same scanner as `rewrite`, so a `$` inside a string literal or
+    /// a comment names none. `Error` names why the scanner could not read the text.
+    let parameters (cypher: string) : Result<Set<string>, string> =
+        try
+            tokenize cypher
+            |> Array.choose (fun t -> if t.Kind = Parameter then Some t.Value else None)
+            |> Set.ofArray
+            |> Ok
+        with :? GuardRefusal as refusal ->
+            Error refusal.Message

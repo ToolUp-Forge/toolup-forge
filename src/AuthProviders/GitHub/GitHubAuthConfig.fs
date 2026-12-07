@@ -155,9 +155,11 @@ module GitHubAuthConfig =
 
     /// Read a `GitHubAuthConfig` from the standard `TOOLUP_GITHUB_*`
     /// environment variables, layered over `defaults`. Every var is
-    /// optional. `ClientId` is not read from the environment: the caller
-    /// sets it (`GitHubAuthProvider.fromEnv` takes it as an argument).
+    /// optional here; the provider refuses an empty `ClientId` when built.
+    /// The client secret is never an environment variable: it is read from
+    /// the secret store under `ClientSecretKey`.
     ///
+    ///   - `TOOLUP_GITHUB_CLIENT_ID`         — the OAuth app's client id.
     ///   - `TOOLUP_GITHUB_API_BASE_URL`      — override for GHES.
     ///   - `TOOLUP_GITHUB_ALLOWED_ORGS`      — comma-separated org allow-list.
     ///   - `TOOLUP_GITHUB_CACHE_TTL_SECONDS` — identity-cache TTL; a
@@ -168,7 +170,10 @@ module GitHubAuthConfig =
     ///                                          `/user/emails` fallback.
     ///   - `TOOLUP_GITHUB_USER_AGENT`        — override the API User-Agent.
     let fromEnv () : GitHubAuthConfig = {
-        ClientId = defaults.ClientId
+        ClientId =
+            envVar ConfigKeys.Names.githubClientId
+            |> Option.map _.Trim()
+            |> Option.defaultValue defaults.ClientId
         ClientSecretKey = defaults.ClientSecretKey
         ApiBaseUrl =
             envVar ConfigKeys.Names.githubApiBaseUrl
