@@ -232,9 +232,11 @@ strand a client whose backlog grew past the limit.
 
 ### What is emitted
 
-Opt in with `OfflineSyncOptions.withAuditLog`, passing **the `IAuditLog` the entity store is
-composed with** (resolve it from DI). An **applied** replay then records, through
-`IAuditLog.Record`, exactly one lifecycle row for the version it produced:
+The handler holds no audit log of its own. The **entity store** records the row: for each mutation the
+handler builds an `EntityPrincipal` (the caller, replaying with provenance) and passes it on the seam call,
+so the store's lifecycle row for the version is the provenance-carrying one. Compose the store with an
+`IAuditLog` (resolve it from DI) and an **applied** replay records, through `IAuditLog.Record`, exactly one
+lifecycle row for the version it produced:
 
 - `EventType` = `EntityCreated` (new version 1) / `EntityUpdated` / `EntityDeleted`
 - `Payload` = an `EntityLifecycleEventPayload` carrying the **resolved caller's** user id (not
@@ -249,16 +251,13 @@ composed with** (resolve it from DI). An **applied** replay then records, throug
 - the row's own `OccurredAt` = the **write** time, as for every other audit row (see below for why
   this is not the origination time)
 
-`withAuditEventStore` — the Phase 24 shape — still compiles: it is `withAuditLog` over the
-SDK-default `EventStoreAuditLog` on that store, with a silent logger.
-
 A **conflicted** or **rejected** replay emits nothing — nothing was written, so auditing it would
 record a write that did not happen.
 
 ### The worked example
 
 An inspection edited at **09:14** in a tunnel and synced at **11:02** by `alice`, whose deployment
-composes `BlobEntityStore` with the same `EventStoreAuditLog` the handler is given, leaves ONE row:
+composes `BlobEntityStore` with an `EventStoreAuditLog`, leaves ONE row:
 
 | `OccurredAt` | `EventType` | `UserId` | `Replay.OriginatedAt` | `Replay.ReplayedAt` | `Replay.MutationId` |
 |---|---|---|---|---|---|
@@ -268,34 +267,6 @@ composes `BlobEntityStore` with the same `EventStoreAuditLog` the handler is giv
 timestamps side by side in the payload — which is why `ReplayedAt` is carried explicitly rather than
 left to the envelope. A live write by the same user through the ordinary API leaves the row it
 always did — `UserId = "system"`, `Replay = None` — byte for byte.
-
-### How the store's own row is collapsed (Phase 759)
-
-`BlobEntityStore.Save` / `Delete` emit a generic lifecycle row from inside the call, stamped
-`UserId = "system"` because `IEntityStore` does not carry caller identity. Before Phase 759 an
-applied replay therefore produced **two** rows for one version — the store's and the handler's —
-distinguishable by `UserId` but never deduplicated.
-
-The handler now applies each mutation under `EntityAuditReplayScope.run entityType entityId` (an
-`AsyncLocal` in `ToolUp.Platform.AuditLog`, the same shape as the request-scope context in `Api.fs`).
-While the scope is active on that async flow, `EventStoreAuditLog.Record` drops a lifecycle row for
-that entity whose `Replay` is `None` — the store's generic one — and the handler's provenance-carrying
-row, recorded immediately after, is the only one that lands. Three properties hold by construction:
-
-- **Never global.** The scope is set for the duration of one store write on one async flow and
-  restored on every exit path; an unrelated emission on the same flow (a different entity) is
-  untouched, and a deployment that never composes the handler never enters it.
-- **Never a lost row.** The scope is entered only when the handler has an `AuditLog` to record its
-  own row through. With no audit log on the handler, the store's generic row stands exactly as it
-  did before — opting out of provenance never opts out of audit.
-- **Not a seam change.** `IEntityStore.Save` keeps its arity (GP 11); a "suppress audit" flag threaded
-  through the store's signature would have widened the seam every store implementation and consumer
-  compiles against, and a decorator cannot reach an emission that happens inside the call.
-
-The Offline test pack pins this against a **real** `BlobEntityStore` over `LocalFileStorage` +
-`EventStoreAuditLog` + `InMemoryEventStore`: a replayed create, a live update, a replayed update and
-a replayed delete leave exactly four rows, and the same composition with no audit log on the handler
-leaves the store's single `"system"` row.
 
 ### Why `OccurredAt` is the write time — the Phase 24 premise this phase refutes
 
