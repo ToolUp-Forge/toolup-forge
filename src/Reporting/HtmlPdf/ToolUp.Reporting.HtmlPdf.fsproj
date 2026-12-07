@@ -5,8 +5,8 @@
         <PackageId>ToolUp.Reporting.HtmlPdf</PackageId>
         <Description>ToolUp.Reporting HTML→PDF rendering sub-companion — renders HTML report templates (print CSS respected: @page size/margins, page breaks, headers/footers) to paginated PDF via Playwright / headless Chromium, implementing IReportRenderer and registering through the standard RendererRegistry path. Placeholder semantics inherited from the shipped HtmlRenderer. Requires Chromium in the deployment image — see the README.</Description>
         <PackageTags>fsharp;sdk;server;reporting;pdf;html;print-css;playwright;chromium</PackageTags>
-        <!-- Phase 126 — Reporting sub-companion (the src/Reporting/<Format>/
-             directory convention from Phase 23). GP 1: the headless-browser
+        <!-- Reporting sub-companion (the src/Reporting/<Format>/
+             directory convention). GP 1: the headless-browser
              vendor dependency lives here only — neither
              ToolUp.Reporting.Core nor ToolUp.Platform.* gains it. GP 13:
              the browser launches lazily on first render; composing the

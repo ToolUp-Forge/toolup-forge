@@ -2,7 +2,7 @@ namespace ToolUp.Reporting
 
 open ToolUp.Platform // 0.5.0 — forge-native auth attributes
 
-// ─── Phase 23 — ReportApi ToolUp.Remoting contract ────────────────────
+// ─── ReportApi ToolUp.Remoting contract ───────────────────────────────
 //
 // Typed RPC the client (Reporting admin UI / module-side render
 // callers) consumes. Returns a `RenderOutcome` that distinguishes
@@ -34,7 +34,7 @@ type RenderRpcError =
 /// `Async<Result<_, _>>` per the SDK convention. The handler is
 /// scope-resolved per request; callers don't pass scopeId.
 ///
-/// **Phase 619 — secure by default. No method is anonymous-reachable.**
+/// **Secure by default. No method is anonymous-reachable.**
 /// Every method carries `[<RequiresClaim "scope">]`: the forge-
 /// conventional gate for a scope-owned surface that is neither role-
 /// gated nor tenant-only, but *never* anonymous. Against the default
@@ -48,19 +48,17 @@ type RenderRpcError =
 /// `[<RequiresClaim "scope">]` is not a per-scope binding. It admits any
 /// authenticated subject, including a share-token `ClaimBearer`. That
 /// the caller may only reach *their own* scope is enforced structurally
-/// by the `StorageScope` resolver upstream (GP 4), which is what this
-/// contract's pre-619 comment was gesturing at — except that nothing
-/// enforced it against an anonymous caller, because there was no gate at
-/// all. There is now.
+/// by the `StorageScope` resolver upstream (GP 4); the gate adds that an
+/// anonymous caller never reaches a method.
 ///
 /// **Why not `[<RequiresRole …>]`.** A report template is scope-owned,
 /// not platform-owned, so `"PlatformAdmin"` would break per-team
 /// template management in every deployment. `"Owner"` / `"Admin"` are
 /// worse: the first-party providers leave `AuthenticatedUser.Roles`
 /// empty, so any role string other than the server-resolved
-/// `"PlatformAdmin"` is a Phase 132 *dead gate* — it denies every
-/// caller, admins included. The Owner/Admin intent the pre-619 comments
-/// asserted lives in `ReportApiHandler.withManagementGate` instead,
+/// `"PlatformAdmin"` is a *dead gate* — it denies every
+/// caller, admins included. The Owner/Admin intent
+/// lives in `ReportApiHandler.withManagementGate` instead,
 /// where the deployment supplies the predicate that its own role model
 /// can actually answer.
 ///
@@ -100,7 +98,7 @@ type IReportApi = {
     /// values. Inline-vs-blob routing decided by the handler based
     /// on output size + ReportApiConfig.
     /// **Gate: any authenticated caller at the resolved scope.** This is
-    /// the [Phase 564] disclosure egress door — narrative placeholders
+    /// the disclosure egress door — narrative placeholders
     /// carrying fact refs leave the deployment through here — so an
     /// anonymous caller must never reach it. It is deliberately NOT
     /// admin-gated: rendering is the ordinary user-facing operation the
