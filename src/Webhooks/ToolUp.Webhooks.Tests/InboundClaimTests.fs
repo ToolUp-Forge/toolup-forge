@@ -8,7 +8,6 @@ module ToolUp.Webhooks.Tests.InboundClaimTests
 // Stripe webhook.
 
 open System
-open System.IO
 open System.Security.Cryptography
 open System.Text
 open System.Threading.Tasks
@@ -27,7 +26,8 @@ let private hexHmac (secret: string) (payload: string) : string =
 let private services =
     lazy (ServiceCollection().AddLogging().BuildServiceProvider() :> IServiceProvider)
 
-/// Run one POST through `handler`; `(status, responseBody)`.
+/// Run one POST through `handler`; `(status, responseBody)`. The request and
+/// response bodies are in-memory streams: nothing here touches the tree.
 let private invoke (handler: Giraffe.Core.HttpHandler) (path: string) (headers: (string * string) list) (body: string) =
     let ctx = DefaultHttpContext()
     ctx.RequestServices <- services.Force()
@@ -37,8 +37,8 @@ let private invoke (handler: Giraffe.Core.HttpHandler) (path: string) (headers: 
     for name, value in headers do
         ctx.Request.Headers[name] <- StringValues value
 
-    ctx.Request.Body <- new MemoryStream(Encoding.UTF8.GetBytes body)
-    let responseBody = new MemoryStream()
+    ctx.Request.Body <- new IO.MemoryStream(Encoding.UTF8.GetBytes body)
+    let responseBody = new IO.MemoryStream()
     ctx.Response.Body <- responseBody
 
     handler (fun c -> Task.FromResult(Some c)) ctx
