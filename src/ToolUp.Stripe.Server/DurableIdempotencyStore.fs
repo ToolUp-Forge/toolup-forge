@@ -100,7 +100,7 @@ type DurableIdempotencyStore(blobStorage: IBlobStorage, container: string) =
             do! gate.WaitAsync() |> Async.AwaitTask
 
             try
-                let! _ = blobStorage.Delete(container, keyFor eventId)
+                let! _ = blobStorage.Delete(container, keyFor eventId) // best-effort-write: a failed delete keeps the claim, so the redelivery is deduplicated as by a store without the release half
                 ()
             finally
                 gate.Release() |> ignore

@@ -2000,6 +2000,7 @@ type ToolUp.Platform ServiceStatusBoardApiHandler ToolUp.Platform.Compose
 type ToolUp.Platform ServiceStatusBoardDepsValidator ToolUp.Platform.Config
 type ToolUp.Platform SessionApiHandler ToolUp.Platform.Scope
 type ToolUp.Platform SessionFileStoreInstanceValidator ToolUp.Platform.Files
+type ToolUp.Platform SessionIdentity ToolUp.Platform.Scope
 type ToolUp.Platform SessionRegistry ToolUp.Platform.Scope
 type ToolUp.Platform SessionRevocation ToolUp.Platform.Scope
 type ToolUp.Platform ShadowComparison ToolUp.Platform.Jobs
