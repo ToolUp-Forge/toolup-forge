@@ -1888,6 +1888,7 @@ ToolUp.Facts.FitSupportBreach.IsAboveMaximum : System.Boolean { get }
 ToolUp.Facts.FitSupportBreach.IsBelowMinimum : System.Boolean { get }
 ToolUp.Facts.FitSupportBreach.IsIncomparable : System.Boolean { get }
 ToolUp.Facts.FitSupportBreach.IsUnseenLevel : System.Boolean { get }
+ToolUp.Facts.FitSupportBreach.IsWithheld : System.Boolean { get }
 ToolUp.Facts.FitSupportBreach.Tag : System.Int32 { get }
 ToolUp.Facts.FitSupportBreach+AboveMaximum (class)
 ToolUp.Facts.FitSupportBreach+AboveMaximum.input : System.String { get }
@@ -1905,13 +1906,34 @@ ToolUp.Facts.FitSupportBreach+Tags.AboveMaximum : System.Int32 (literal)
 ToolUp.Facts.FitSupportBreach+Tags.BelowMinimum : System.Int32 (literal)
 ToolUp.Facts.FitSupportBreach+Tags.Incomparable : System.Int32 (literal)
 ToolUp.Facts.FitSupportBreach+Tags.UnseenLevel : System.Int32 (literal)
+ToolUp.Facts.FitSupportBreach+Tags.Withheld : System.Int32 (literal)
 ToolUp.Facts.FitSupportBreach+UnseenLevel (class)
 ToolUp.Facts.FitSupportBreach+UnseenLevel.input : System.String { get }
 ToolUp.Facts.FitSupportBreach+UnseenLevel.level : System.String { get }
+ToolUp.Facts.FitSupportBreach+Withheld (class)
+ToolUp.Facts.FitSupportBreach+Withheld.direction : ToolUp.Facts.FitSupportDirection { get }
+ToolUp.Facts.FitSupportBreach+Withheld.input : System.String { get }
+ToolUp.Facts.FitSupportBreach+Withheld.policies : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
+ToolUp.Facts.FitSupportDirection (class)
+ToolUp.Facts.FitSupportDirection.Above : ToolUp.Facts.FitSupportDirection { get }
+ToolUp.Facts.FitSupportDirection.Below : ToolUp.Facts.FitSupportDirection { get }
+ToolUp.Facts.FitSupportDirection.Incomparable : ToolUp.Facts.FitSupportDirection { get }
+ToolUp.Facts.FitSupportDirection.IsAbove : System.Boolean { get }
+ToolUp.Facts.FitSupportDirection.IsBelow : System.Boolean { get }
+ToolUp.Facts.FitSupportDirection.IsIncomparable : System.Boolean { get }
+ToolUp.Facts.FitSupportDirection.IsUnseenLevel : System.Boolean { get }
+ToolUp.Facts.FitSupportDirection.Tag : System.Int32 { get }
+ToolUp.Facts.FitSupportDirection.UnseenLevel : ToolUp.Facts.FitSupportDirection { get }
+ToolUp.Facts.FitSupportDirection+Tags (class)
+ToolUp.Facts.FitSupportDirection+Tags.Above : System.Int32 (literal)
+ToolUp.Facts.FitSupportDirection+Tags.Below : System.Int32 (literal)
+ToolUp.Facts.FitSupportDirection+Tags.Incomparable : System.Int32 (literal)
+ToolUp.Facts.FitSupportDirection+Tags.UnseenLevel : System.Int32 (literal)
 ToolUp.Facts.FitSupportModule (class)
 ToolUp.Facts.FitSupportModule.breach(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.FitInputSupport], ToolUp.Platform.DatasetSchema, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.DatasetRow]) : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.FitSupportBreach]
 ToolUp.Facts.FitSupportModule.describe(ToolUp.Facts.FitSupportBreach) : System.String
-ToolUp.Facts.FitSupportModule.statement(ToolUp.Facts.FitInputSupport) : System.String
+ToolUp.Facts.FitSupportModule.redact(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.DeclassifiedInput], ToolUp.Facts.FitSupportBreach) : ToolUp.Facts.FitSupportBreach
+ToolUp.Facts.FitSupportModule.statement(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.DeclassifiedInput], ToolUp.Facts.FitInputSupport) : System.String
 ToolUp.Facts.ForecastAccuracy (class)
 ToolUp.Facts.ForecastAccuracy.query(ToolUp.Facts.NarrativeForecasts, ToolUp.Facts.IFactStore, ToolUp.Platform.VectorKnowledgeTypes+IFactDisclosureGate, ToolUp.Platform.ResolvedScope, System.String, ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface, ToolUp.Facts.ForecastAccuracyRequest) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.ForecastAccuracyReport, ToolUp.Facts.ForecastRefusal]]
 ToolUp.Facts.ForecastAccuracyPair (class)
