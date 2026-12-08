@@ -1718,17 +1718,9 @@ type DelegateTableWriter
     let passOn (tableId: string) =
         Error(FactTableNotBoundHere(tableId, registrations.DestinationOf tableId, DelegateFact.Destination))
 
-    // A record that opens or ends a run, the pointer and the table's standing
-    // following it as the default writer's do (`FactTableLatestRun`,
-    // `FactTableStanding`).
-    let putRecord (scopeId: string) (run: FactTableRunRecord) : Async<Result<unit, FactTableWriteError>> = async {
-        match! FactTableBlobIo.put storage scopeId (tables.RecordName run.RunId) run with
-        | Error e -> return Error e
-        | Ok() ->
-            let! _ = FactTableLatestRun.record storage scopeId tables.Root run // best-effort-write: the record is durable; a missed pointer write is made good by the table's next record write
-            do! FactTableStanding.record storage scopeId tables.Root run
-            return Ok()
-    }
+    // A record that opens or ends a run, as the default writer writes one.
+    let putRecord (scopeId: string) (run: FactTableRunRecord) =
+        FactTableRunRecordWrite.put storage scopeId tables.Root tables.RecordName run
 
     let loadRun (scopeId: string) (runId: string) = async {
         match! FactTableRunRecordIo.tryGet storage scopeId (tables.RecordName runId) with

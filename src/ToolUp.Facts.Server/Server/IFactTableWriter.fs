@@ -1527,6 +1527,33 @@ module internal FactTableStanding =
                 return indexed |> Result.map (Map.tryFind tableId)
         }
 
+/// A run's record as both platform writers write it, each under its own
+/// layout root.
+module internal FactTableRunRecordWrite =
+
+    /// Write a record that opens or ends a run, with the table's latest-run
+    /// pointer moved to it when it is the newest (`FactTableLatestRun`) and a
+    /// committed, sliced run's period taken into the table's standing
+    /// (`FactTableStanding`). The record is the run and both follow it: failing
+    /// an open or a commit whose record is already durable would misreport it,
+    /// so a pointer write that fails leaves the pointer on an earlier run until
+    /// the table's next record write moves it.
+    let put
+        (storage: IBlobStorage)
+        (scopeId: string)
+        (root: string)
+        (recordName: string -> string)
+        (run: FactTableRunRecord)
+        : Async<Result<unit, FactTableWriteError>> =
+        async {
+            match! FactTableBlobIo.put storage scopeId (recordName run.RunId) run with
+            | Error e -> return Error e
+            | Ok() ->
+                let! _ = FactTableLatestRun.record storage scopeId root run // best-effort-write: the record is durable; a missed pointer write is made good by the table's next record write
+                do! FactTableStanding.record storage scopeId root run
+                return Ok()
+        }
+
 /// What observing a committed run for its triggers reads: the run's own
 /// record, and its standing, the newest period another committed, sliced run
 /// of its table stated, as `(To, From)`.
@@ -2028,21 +2055,8 @@ type DefaultFactTableWriter
         | Error e -> return Error e
     }
 
-    // A record that opens or ends a run, written with the table's latest-run
-    // pointer moved to it when it is the newest (`FactTableLatestRun`), and a
-    // committed, sliced run's period taken into the table's standing
-    // (`FactTableStanding`). The record is the run and both follow it: failing
-    // an open or a commit whose record is already durable would misreport it,
-    // so a pointer write that fails leaves the pointer on an earlier run until
-    // the table's next record write moves it.
-    let putRecord (scopeId: string) (run: FactTableRunRecord) : Async<Result<unit, FactTableWriteError>> = async {
-        match! FactTableBlobIo.put storage scopeId (recordName run.RunId) run with
-        | Error e -> return Error e
-        | Ok() ->
-            let! _ = FactTableLatestRun.record storage scopeId root run // best-effort-write: the record is durable; a missed pointer write is made good by the table's next record write
-            do! FactTableStanding.record storage scopeId root run
-            return Ok()
-    }
+    let putRecord (scopeId: string) (run: FactTableRunRecord) =
+        FactTableRunRecordWrite.put storage scopeId root recordName run
 
     let openRun (scopeId: string) (runId: string) : Async<Result<OpenFactTableRun, FactTableWriteError>> = async {
         match! loadRun scopeId runId with
