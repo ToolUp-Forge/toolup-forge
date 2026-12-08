@@ -420,6 +420,30 @@ let private firingTests =
                 Expect.equal (invalidated first) [ Orders + "@1" |> sprintf "fact-table:%s" ] "its commit"
             | [] -> failtest "nothing fired"
         }
+
+        testCaseAsync
+            "a history loaded a day at a time fires each new day once, and its newest day re-delivered or an earlier one restated fires nothing (forge#1538)"
+        <| async {
+            let world = DeliveryTriggerWorld()
+            let days = 12
+
+            for n in 1..days do
+                do! publishDay world n "0123456789ab".[n - 1] (decimal n)
+
+            Expect.hasLength world.Fired days "each new day fired once"
+
+            match List.last world.Fired with
+            | _, newest -> Expect.contains (invalidated newest) (periodOf days) "the last over the newest day"
+
+            do! publishDay world days 'c' (decimal days)
+            Expect.hasLength world.Fired days "the newest day re-delivered unchanged fires nothing"
+
+            do! publishDay world 3 'd' 99m
+            Expect.hasLength world.Fired days "an earlier day restated fires nothing"
+
+            do! publishDay world days 'e' 99m
+            Expect.hasLength world.Fired (days + 1) "and the newest day corrected fires"
+        }
     ]
 
 // ─── Refusals ─────────────────────────────────────────────────────────
