@@ -3,7 +3,7 @@
   "formatVersion": 1,
   "profile": "server-app-host",
   "profileKind": "vocabulary",
-  "profileVersion": "8.2",
+  "profileVersion": "8.3",
   "registry": "../registry.json",
   "conformanceFamilies": [
     "document",
@@ -2863,7 +2863,7 @@
       "sha256": "e03bcc1b3a5b671315fb118340e42cbc65500e429e008b3aafc0ed252fcdd1e8",
       "reject": "narrative-knowledge-undeclared",
       "detect": "profile",
-      "description": "A narrative reading the declared files collection policies, the collection pricing, which the composition does not declare, and the upload collection team-documents, which holds only the users' own documents (section P4.98): two refusals, one per entry, and policies is admitted."
+      "description": "A narrative reading the declared files collection policies, the collection pricing, which the composition does not declare, and the upload collection team-documents (section P4.98): one refusal, for pricing. policies is admitted, and since 8.3 so is team-documents, whose uploads a narrative may cite."
     },
     {
       "id": "profile-server-app-host/reject-narrative-knowledge-forbidden",
@@ -2888,6 +2888,28 @@
       "reject": "narrative-malformed",
       "detect": "profile",
       "description": "Two narratives outside section P4.24's grammar for knowledgeReads: daily-insights reads nothing, the absent member spelled a second way, and weekly-review names policies twice."
+    },
+    {
+      "id": "profile-server-app-host/grounded-narrative-knowledge-uploads",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "round-trip",
+      "file": "profile-server-app-host/grounded-narrative-knowledge-uploads.json",
+      "sha256": "b92f00cdbe384e82dfe44d9bc4fc360aea69f3b35f65d3d0a6acb7836136ff5f",
+      "description": "A narrative reading an uploads collection (8.3, section P4.98): daily-insights is published at narrativePublication and reads the authenticated files collection policies and the authenticated upload collection team-documents, whose passages it cites pinned by the content hash their upload recorded (section P3.4). Both reads name a declared collection whose audience admits the narrative's readers (section P4.99). Synthetic: the hash pins no real file and no application's composition is copied."
+    },
+    {
+      "id": "profile-server-app-host/reject-narrative-knowledge-uploads-forbidden",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-narrative-knowledge-uploads-forbidden.json",
+      "sha256": "4663621174f1ecc28be3b85be761fb84edb0a991711fd36e7f4397a2eb96ff5d",
+      "reject": "narrative-knowledge-forbidden",
+      "detect": "profile",
+      "description": "An exported narrative reading the authenticated upload collection team-documents (8.3, section P4.99): an uploads collection is read under the same audience rule as a files collection, and an authenticated one does not admit a narrative that leaves the deployment. One refusal; the read is declared (section P4.98)."
     },
     {
       "id": "profile-server-app-host/answer-gate",

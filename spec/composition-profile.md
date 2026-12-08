@@ -1,6 +1,6 @@
 # forge composition profile — `server-app-host`
 
-**Profile version 8.2.** forge's evaluator profile of the **App-composition wire specification, format version 1**
+**Profile version 8.3.** forge's evaluator profile of the **App-composition wire specification, format version 1**
 (<https://github.com/Fuaran-Build/fuaran-app-composition-specification>, cited throughout as *core*). Sections §P1–§P8 are **normative** within this profile. §P0 and Appendix P-A
 are not.
 
@@ -47,7 +47,7 @@ Each shape this profile fills in is the core's, cited by its section: the root (
 | | |
 |---|---|
 | Profile identifier | `server-app-host` |
-| Profile version | 8.2 |
+| Profile version | 8.3 |
 | Profile kind | vocabulary (core §8.6) |
 | Core | App-composition wire specification, format version 1 — <https://github.com/Fuaran-Build/fuaran-app-composition-specification> |
 | Core version | 1 |
@@ -635,6 +635,15 @@ to the same level when one is named. The level is named in the hierarchy's own v
 does not carry as a scalar or equal to the metric, and a sum of a metric not declared additive are each
 `narrative-malformed`. Every 8.1 composition carries neither member, so it encodes byte for byte as before and is valid
 at 8.2 with the same verdict.
+
+**8.2 → 8.3 lets a grounded narrative cite a document its users uploaded, additively.** Until 8.3 a narrative read
+only collections with declared files (§P4.98), because a citation is sealed with the narrative and must name bytes a
+reader can find again, and the composition pins no uploaded bytes. 8.3 moves that pin into the citation: a passage of an
+uploaded document is cited with the content hash its upload recorded (§P3.4), and it is current only while a live
+uploaded document of the scope the narrative runs in holds those bytes. §P4.98 now admits a read of any declared
+collection, an `uploads` one included, and §P4.99 judges an `uploads` collection's audience exactly as a `files`
+collection's. No node kind, member, token or refusal class is added: a composition valid at 8.2 is valid at 8.3 with
+the same verdict, and one refused at 8.2 only because a narrative read an `uploads` collection is admitted.
 
 ## §P2. Token vocabularies
 
@@ -1643,19 +1652,26 @@ surface may disclose. The node's `id` is the run's stable key. Its one admissibl
   absence, so it re-encodes without the member. Any other spelling, a JSON literal among them, is refused as
   `boolean-spelling-invalid` (core §4.5).
 - `knowledgeReads`, when present, names the knowledge collections the narrative reads (7.11): each entry the `id` of a
-  declared `knowledgeCollection` with a `files` source (§P4.98) whose audience admits the readers the narrative reaches
-  (§P4.99). A host gives the run a way to read passages from those collections' declared files, and from nothing else,
-  and the narrative may cite a passage it read to say why a figure moved, as a reference of the kind `knowledge`:
-  `knowledge:<collection id>/<document id>@<version>#<locator>`, the passage at `locator` in that version of the document.
-  The publication check resolves such a reference as it resolves any declared reference: **current** while the
-  composition declares the bytes of that version of the document, **superseded** when the document moved to a later
+  declared `knowledgeCollection` (§P4.98) whose audience admits the readers the narrative reaches (§P4.99). A host
+  gives the run a way to read passages from those collections' declared files and, for an `uploads` collection (8.3),
+  from the documents uploaded to the scope the narrative runs in, and from nothing else; and the narrative may cite a
+  passage it read to say why a figure moved, as a reference of the kind `knowledge`. A passage of a declared file is
+  `knowledge:<collection id>/<document id>@<version>#<locator>`, the passage at `locator` in that version of the
+  document. The publication check resolves such a reference as it resolves any declared reference: **current** while
+  the composition declares the bytes of that version of the document, **superseded** when the document moved to a later
   version or the composition now declares other bytes for its file, naming the version that replaced it, **withheld**
   when the collection's audience does not admit the identity the narrative publishes as, and **unresolved** otherwise.
-  A passage gives context and is never a figure: a number whose only citation is a `knowledge` reference is refused,
-  and so is a chart drawing its values from one, however the reference resolves. Every number is still a reference
-  to a current fact the surface may disclose. Only a collection's declared files are read, because a citation is sealed
-  with the narrative and must name bytes the composition pins; the users' own documents an `uploads` source holds are
-  not cited. Absent, the run is given no way to read knowledge and its narrative cites none, exactly as before 7.11.
+  A passage of an uploaded document (8.3) carries its own pin, since the composition pins no uploaded bytes:
+  `knowledge:<collection id>/<document id>@<version>~<content hash>#<locator>`, the content hash being the 64
+  lower-case hexadecimal digits of the SHA-256 of the raw bytes the upload recorded. It is **current** while a live
+  uploaded document of that id, in the scope the narrative runs in, holds those bytes at that version; **superseded**
+  when a later version of the document replaced them, naming that version with its content hash; **withheld** as
+  above; and **unresolved** otherwise, a removed document included. Each source has one spelling: a reference to a
+  `files` collection carries no content hash, and one to an `uploads` collection always does. A document a host keeps
+  without the hash of its bytes, a note or a stored narrative, is not offered and not cited. A passage gives context and
+  is never a figure: a number whose only citation is a `knowledge` reference is refused, and so is a chart drawing its
+  values from one, however the reference resolves. Every number is still a reference to a current fact the surface may
+  disclose. Absent, the run is given no way to read knowledge and its narrative cites none, exactly as before 7.11.
 
   On forge the member reduces to `AICompose.withKnowledgeReads` (`ToolUp.KnowledgeBase.Server`), which gives the run
   the tool `read_knowledge` over those collections; the `knowledge` reference kind is registered with the collections
@@ -3336,10 +3352,11 @@ unit. A reference §P4.96 refuses is not also refused here. Refused once per nar
 ### §P4.98 A narrative reads only declared knowledge it can cite — `narrative-knowledge-undeclared`
 
 Each entry of a `groundedNarrative`'s `knowledgeReads` is the `id` of a `knowledgeCollection` the composition declares
-with at least one `files` source (7.11). A read of a collection that is not there reads nothing, and a collection that
-holds only the users' own documents (§P3.21) holds nothing a narrative cites: a citation is sealed with the narrative
-and names bytes the composition pins. A `knowledgeReads` outside §P4.24's grammar is `narrative-malformed`, and its
-entries are not also refused here. Refused once per entry.
+(7.11), with a `files` source or, since 8.3, an `uploads` one. A read of a collection that is not there reads nothing.
+Until 8.3 a collection holding only the users' own documents was refused here too, because a citation is sealed with
+the narrative and named only bytes the composition pins; since 8.3 a citation of an uploaded passage pins its bytes
+itself (§P3.4). A `knowledgeReads` outside §P4.24's grammar is `narrative-malformed`, and its entries are not also
+refused here. Refused once per entry.
 
 ### §P4.99 A narrative reads only knowledge its readers may see — `narrative-knowledge-forbidden`
 

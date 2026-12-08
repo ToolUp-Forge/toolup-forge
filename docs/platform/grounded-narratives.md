@@ -566,6 +566,39 @@ The gate resolves a citation against the deployment's collections, not against t
 reads; the reads decide what the model is offered. Migration:
 [`docs/migrations/1379-knowledge-citations.md`](../migrations/1379-knowledge-citations.md).
 
+## Uploaded documents cited for context
+
+The documents that explain a move are often a client's own: a trading calendar, the notes of a call. Since profile
+8.3 a narrative may cite a passage of a document its users uploaded, where the section above cites only a
+collection's declared files. The narrative's `knowledgeReads` names the uploads collection, and that read is the whole
+declaration:
+
+```fsharp skip=fragment
+ServerApp.empty
+|> ToolUp.KnowledgeBase.Server.AICompose.withCollections [ policies; teamDocuments ]
+|> GroundedNarratives.compose (GroundedNarrativeRunOptions.create NarrativeGrounding.factTools) [ dailyReport ]
+|> ToolUp.KnowledgeBase.Server.AICompose.withKnowledgeReads dailyReport.Key [ "policies"; "team-documents" ]
+```
+
+- **The pin is in the citation.** The composition pins no uploaded bytes, so the reference carries the content hash
+  the upload recorded: `knowledge:<collection id>/<document id>@<version>~<content hash>#<locator>`, the hash in 64
+  lower-case hexadecimal digits. `read_knowledge` returns it with each passage
+  (`PinnedKnowledgeReference.cite`).
+- **The documents read** are the uploaded files of the scope the narrative runs in: live, not a note and not a stored
+  narrative, and pinned by a hash their upload recorded (an upload made with document dedup off records none and is
+  not offered). The tool reads the run's own scope, as a member of its team; nothing outside that scope is read.
+- **The resolution.** **Current** while a live uploaded document of that id holds the pinned bytes at that version;
+  **superseded** when a later version replaced them, naming that version with its hash; **unresolved** when the
+  document was removed or never there; **withheld** when the collection's audience does not admit the principal the
+  narrative runs as. A citation of replaced or removed bytes is never current, and the gate refuses it.
+- **Unchanged:** the start check judges an uploads collection's audience against the narrative's surface exactly as
+  a files collection's, a passage grounds no figure (`KnowledgeGroundsNoFigure`), and the certificate seals a cited
+  passage as an admission of kind `knowledge`. A narrative whose uploads collection holds nothing is given the tool,
+  finds nothing to cite, and publishes as before.
+
+The bullet above that says the users' own uploads are not cited describes a files collection read. Migration:
+[`docs/migrations/1529-citable-uploads.md`](../migrations/1529-citable-uploads.md).
+
 ## The run
 
 A deployment registers runs; neither trigger names a report.

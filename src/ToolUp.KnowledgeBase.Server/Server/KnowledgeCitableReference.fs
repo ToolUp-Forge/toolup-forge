@@ -26,11 +26,14 @@ open KnowledgeCollections
 // the gate refuses a number whose only citation is one.
 //
 // A narrative reads only the collections it declares (`withKnowledgeReads`),
-// and only their declared files: a citation names bytes the composition pins
-// by their content hash, so the certificate that seals it names something a
-// reader can find again. A passage is cited at the version of the document it
-// was read from, and a citation is current only while the composition still
-// declares that document's bytes.
+// and a citation always names bytes a reader can find again and verify, so
+// the certificate that seals it names something. A declared file's bytes are
+// pinned by the composition: its passage is cited at the version of the
+// document it was read from, current only while the composition still
+// declares that document's bytes. An uploaded document's bytes are pinned by
+// no composition, so its citation carries the content hash its upload
+// recorded, and is current only while a live upload of the scope the
+// narrative runs in holds those bytes.
 
 /// A `knowledge:` reference, parsed: a passage of one version of a document in
 /// a declared collection. `Locator` is the passage's position in that version,
@@ -82,6 +85,69 @@ module KnowledgeReference =
     let version (collectionId: string) (document: KnowledgeDocument) : string =
         sprintf "%s:%s/%s@%d" NarrativeCitation.KnowledgeKind collectionId document.Id document.Version
 
+/// A `knowledge:` reference to a passage of an uploaded document, pinned by
+/// the bytes it was read from: the passage, and `ContentHash`, the 64
+/// lower-case hex digits of the SHA-256 the upload recorded
+/// (`KnowledgeDocument.ContentHash`).
+type PinnedKnowledgeReference = {
+    Reference: KnowledgeReference
+    ContentHash: string
+}
+
+[<RequireQualifiedAccess>]
+module PinnedKnowledgeReference =
+
+    let private grammar =
+        Regex(@"\A([a-z0-9][a-z0-9-]{0,31})/([^/@#\s]+)@([1-9][0-9]{0,8})~([0-9a-f]{64})#(0|[1-9][0-9]{0,8})\z")
+
+    /// The reference id (the part after `knowledge:`):
+    /// `<collection id>/<document id>@<version>~<content hash>#<locator>`.
+    let render (pinned: PinnedKnowledgeReference) : string =
+        let reference = pinned.Reference
+
+        sprintf
+            "%s/%s@%d~%s#%d"
+            reference.CollectionId
+            reference.DocumentId
+            reference.Version
+            pinned.ContentHash
+            reference.Locator
+
+    /// The reference a narrative cites: `knowledge:` and its id.
+    let cite (pinned: PinnedKnowledgeReference) : string =
+        NarrativeCitation.KnowledgeKind + ":" + render pinned
+
+    /// The reference id `id` renders, or `None` when it is not in the grammar.
+    let tryParse (id: string) : PinnedKnowledgeReference option =
+        if isNull id then
+            None
+        else
+            let m = grammar.Match id
+
+            if not m.Success then
+                None
+            else
+                match Int32.TryParse m.Groups[3].Value, Int32.TryParse m.Groups[5].Value with
+                | (true, version), (true, locator) ->
+                    Some {
+                        Reference = {
+                            CollectionId = m.Groups[1].Value
+                            DocumentId = m.Groups[2].Value
+                            Version = version
+                            Locator = locator
+                        }
+                        ContentHash = m.Groups[4].Value
+                    }
+                | _ -> None
+
+    /// A version of an uploaded document and its bytes, as a superseded
+    /// reference names its successor:
+    /// `knowledge:<collection id>/<document id>@<version>~<content hash>`;
+    /// `None` for a document whose upload recorded no hash.
+    let version (collectionId: string) (document: KnowledgeDocument) : string option =
+        document.ContentHash
+        |> Option.map (fun hash -> sprintf "%s~%s" (KnowledgeReference.version collectionId document) hash)
+
 [<RequireQualifiedAccess>]
 module KnowledgeCitation =
 
@@ -93,17 +159,25 @@ module KnowledgeCitation =
     let readerOf (principal: string) : AccessContext =
         AccessContext.carrying "knowledge citation" (AuthenticatedUser principal)
 
-    let private hasFiles (collection: KnowledgeCollection) =
-        collection.Sources
-        |> List.exists (function
-            | KnowledgeCollectionSource.Files _ -> true
-            | KnowledgeCollectionSource.Uploads _ -> false)
-
     let private live (document: KnowledgeDocument) =
         match document.Status with
         | Failed _
         | UploadRejected _ -> false
         | _ -> true
+
+    /// Whether `document`, read from the container of the scope a narrative
+    /// runs in, is one of `collection`'s uploads a narrative may cite: the
+    /// collection has an uploads source, and the document is live, an
+    /// uploaded file (not a note or a stored narrative) and pinned by the
+    /// content hash its upload recorded.
+    let uploaded (collection: KnowledgeCollection) (document: KnowledgeDocument) : bool =
+        KnowledgeCollection.hasUploads collection
+        && live document
+        && Option.isSome document.ContentHash
+        && match document.Source with
+           | UploadedFile -> true
+           | FromNarrative _
+           | Note _ -> false
 
     /// The documents of `collection` the composition declares now: live, tagged
     /// for it, and holding bytes one of its declared files hashes to.
@@ -117,10 +191,11 @@ module KnowledgeCitation =
         && List.contains (KnowledgeCollection.tagOf collection.Id) document.Tags
         && document.ContentHash |> Option.exists (fun hash -> List.contains hash declared)
 
-    /// The declared collection a narrative may cite: one `set` declares, with a
-    /// files source.
+    /// The declared collection a narrative may cite: any one `set` declares.
+    /// Its declared files are cited as a `KnowledgeReference`, its uploads as
+    /// a `PinnedKnowledgeReference`.
     let citable (set: KnowledgeCollectionSet) (collectionId: string) : KnowledgeCollection option =
-        set.Collections |> List.tryFind (fun c -> c.Id = collectionId && hasFiles c)
+        set.Collections |> List.tryFind (fun c -> c.Id = collectionId)
 
     /// What the reference id `id` resolves to for `reader`, against the
     /// deployment-wide container's `documents`:
@@ -146,7 +221,7 @@ module KnowledgeCitation =
         match KnowledgeReference.tryParse id with
         | None -> CitableReferenceUnresolved
         | Some reference ->
-            match citable set reference.CollectionId with
+            match citable set reference.CollectionId |> Option.filter KnowledgeCollection.hasFiles with
             | None -> CitableReferenceUnresolved
             | Some collection when not (KnowledgeCollection.admits reader collection.Audience) ->
                 CitableReferenceWithheld(policyOf collection.Id)
@@ -182,35 +257,108 @@ module KnowledgeCitation =
 
                         CitableReferenceSuperseded(successor |> Option.map (KnowledgeReference.version collection.Id))
 
-    /// The deployment-wide container's documents. A container that cannot be
-    /// read raises: a citation is never judged against an index nobody read.
-    let documentsIn (storage: IBlobStorage) : Async<KnowledgeDocument list> = async {
-        match! loadIndex storage VectorScope.DeploymentContainer with
+    /// What the pinned reference id `id` resolves to for `reader`, against
+    /// `uploads`, the documents of the scope the narrative runs in:
+    ///
+    ///   * **unresolved** when it is not in the pinned grammar, names no
+    ///     declared collection with an uploads source, names no live upload
+    ///     of that collection pinned by a hash (a removed document included),
+    ///     names a version the document has not reached, other bytes at the
+    ///     document's own version, or a passage that version does not hold;
+    ///   * **withheld** when the collection's audience does not admit
+    ///     `reader`, naming the collection, never the passage;
+    ///   * **superseded** when a later version of the document replaced the
+    ///     bytes, naming that version and its bytes;
+    ///   * **current** otherwise, rendered as its document's file name.
+    let resolveUpload
+        (set: KnowledgeCollectionSet)
+        (uploads: KnowledgeDocument list)
+        (reader: AccessContext)
+        (id: string)
+        : CitableReferenceResolution =
+        match PinnedKnowledgeReference.tryParse id with
+        | None -> CitableReferenceUnresolved
+        | Some pinned ->
+            let reference = pinned.Reference
+
+            match
+                citable set reference.CollectionId
+                |> Option.filter KnowledgeCollection.hasUploads
+            with
+            | None -> CitableReferenceUnresolved
+            | Some collection when not (KnowledgeCollection.admits reader collection.Audience) ->
+                CitableReferenceWithheld(policyOf collection.Id)
+            | Some collection ->
+                match
+                    uploads
+                    |> List.tryFind (fun d -> d.Id = reference.DocumentId && uploaded collection d)
+                with
+                | None -> CitableReferenceUnresolved
+                | Some document when reference.Version < document.Version ->
+                    CitableReferenceSuperseded(PinnedKnowledgeReference.version collection.Id document)
+                | Some document when
+                    reference.Version = document.Version
+                    && document.ContentHash = Some pinned.ContentHash
+                    && reference.Locator < document.ChunkCount
+                    ->
+                    CitableReferenceCurrent([ document.FileName ], None)
+                | Some _ -> CitableReferenceUnresolved
+
+    let private indexIn (storage: IBlobStorage) (container: string) : Async<KnowledgeDocument list> = async {
+        match! loadIndex storage container with
         | Ok documents -> return documents
         | Error error ->
             return
                 raise (
                     InvalidOperationException(
-                        "the deployment's knowledge index could not be read: "
-                        + IndexReadError.describe error
+                        sprintf
+                            "the knowledge index of '%s' could not be read: %s"
+                            container
+                            (IndexReadError.describe error)
                     )
                 )
     }
 
-/// The `knowledge` citable reference kind: a passage of a declared
-/// collection's file, resolved by `KnowledgeCitation.resolve` for the
-/// principal the narrative runs as, against the deployment-wide container.
-/// With no storage composed every reference is unresolved.
+    /// The deployment-wide container's documents. A container that cannot be
+    /// read raises: a citation is never judged against an index nobody read.
+    let documentsIn (storage: IBlobStorage) : Async<KnowledgeDocument list> =
+        indexIn storage VectorScope.DeploymentContainer
+
+    /// The documents uploaded to the scope `scopeId` names: its team's
+    /// container and its user's, the two renderings of the one shard the id
+    /// keys, and nothing else. A container that cannot be read raises.
+    let uploadsIn (storage: IBlobStorage) (scopeId: string) : Async<KnowledgeDocument list> = async {
+        let! read =
+            [ VectorScope.Team scopeId; VectorScope.User scopeId ]
+            |> List.choose VectorScope.container
+            |> List.distinct
+            |> List.map (indexIn storage)
+            |> Async.Sequential
+
+        return List.concat read
+    }
+
+/// The `knowledge` citable reference kind, for the principal the narrative
+/// runs as: a passage of a declared collection's file, resolved by
+/// `KnowledgeCitation.resolve` against the deployment-wide container, and a
+/// pinned passage of an upload, resolved by `KnowledgeCitation.resolveUpload`
+/// against the uploads of the scope the narrative runs in. With no storage
+/// composed every reference is unresolved.
 type KnowledgeCitableReferenceKind(set: KnowledgeCollectionSet, storage: IBlobStorage option) =
     interface ICitableReferenceKind with
         member _.Kind = NarrativeCitation.KnowledgeKind
 
-        member _.Resolve(_scopeId, principal, referenceId) = async {
+        member _.Resolve(scopeId, principal, referenceId) = async {
+            let reader = KnowledgeCitation.readerOf principal
+
             match storage with
             | None -> return CitableReferenceUnresolved
+            | Some storage when (PinnedKnowledgeReference.tryParse referenceId).IsSome ->
+                let! uploads = KnowledgeCitation.uploadsIn storage scopeId
+                return KnowledgeCitation.resolveUpload set uploads reader referenceId
             | Some storage ->
                 let! documents = KnowledgeCitation.documentsIn storage
-                return KnowledgeCitation.resolve set documents (KnowledgeCitation.readerOf principal) referenceId
+                return KnowledgeCitation.resolve set documents reader referenceId
         }
 
 /// The collections each grounded narrative reads, by the narrative's run key:
@@ -246,8 +394,9 @@ module KnowledgeReads =
 
     /// What no host could honour in `reads`, one refusal per fault: a narrative
     /// the application does not register, a collection named twice, one the
-    /// composition does not declare or that declares no files, and one whose
-    /// audience does not admit the surface the narrative is published at.
+    /// composition does not declare, and one whose audience does not admit the
+    /// surface the narrative is published at. A files collection and an
+    /// uploads collection are judged alike.
     let problems
         (reads: NarrativeKnowledgeReads)
         (collections: KnowledgeCollection list)
@@ -266,16 +415,6 @@ module KnowledgeReads =
                         | None ->
                             sprintf
                                 "narrative '%s' reads knowledge collection '%s', which the composition does not declare"
-                                key
-                                id
-                        | Some collection when
-                            collection.Sources
-                            |> List.forall (function
-                                | KnowledgeCollectionSource.Uploads _ -> true
-                                | KnowledgeCollectionSource.Files _ -> false)
-                            ->
-                            sprintf
-                                "narrative '%s' reads knowledge collection '%s', which declares no files: a narrative cites only files a collection pins"
                                 key
                                 id
                         | Some collection when not (admitsSurface collection.Audience narrative.Surface) ->
@@ -327,8 +466,7 @@ module KnowledgeReadsTool =
         with _ ->
             None
 
-    /// The tool over `collections`, the collections a narrative reads that the
-    /// deployment declares with files.
+    /// The tool over `collections`, the declared collections a narrative reads.
     let definition (collections: KnowledgeCollection list) : AIToolDefinition = {
         Name = ToolUp.AI.GroundedNarrativeRun.KnowledgeToolName
         Description =
@@ -363,8 +501,9 @@ module KnowledgeReadsTool =
 
     /// Retrieve passages for `argsJson`'s query from `collections`, for the
     /// principal the run carries. Only a passage of a document the composition
-    /// declares now is returned, each with its `knowledge:` reference and its
-    /// citation (the document's file name).
+    /// declares now, or of an upload of the scope the run carries pinned by the
+    /// hash its upload recorded, is returned, each with its `knowledge:`
+    /// reference and its citation (the document's file name).
     let execute
         (deps: KnowledgeReadsDeps)
         (collections: KnowledgeCollection list)
@@ -398,56 +537,127 @@ module KnowledgeReadsTool =
                         wanted |> Option.forall ((=) c.Id)
                         && KnowledgeCollection.admits reader c.Audience)
 
-                let! documents = KnowledgeCitation.documentsIn storage
+                // The passages of `matches` in `documents` that `cites` gives a
+                // reference to, each with the citation to state.
+                let passagesOf
+                    (collection: KnowledgeCollection)
+                    (documents: KnowledgeDocument list)
+                    (cites: KnowledgeReference -> KnowledgeDocument -> string option)
+                    (matches: VectorMatch list)
+                    =
+                    [
+                        for m in matches do
+                            match ChunkId.tryParse m.ChunkId with
+                            | None -> ()
+                            | Some chunk ->
+                                let cited =
+                                    documents
+                                    |> List.filter (fun d -> d.Id = chunk.DocumentId)
+                                    |> List.tryPick (fun document ->
+                                        cites
+                                            {
+                                                CollectionId = collection.Id
+                                                DocumentId = document.Id
+                                                Version = document.Version
+                                                Locator = chunk.Ordinal
+                                            }
+                                            document
+                                        |> Option.map (fun reference -> document, reference))
 
-                let! found =
-                    searched
-                    |> List.map (fun collection -> async {
-                        let request = {
-                            RetrievalRequest.create query [ Deployment ] MaxPassages Interleaved with
-                                Filters =
-                                    Some(
-                                        Map.ofList [
-                                            KnowledgeTags.metadataKey (KnowledgeCollection.tagOf collection.Id),
-                                            KnowledgeTags.MetadataValue
-                                        ]
-                                    )
-                        }
-
-                        let! matches = pipeline.Retrieve request reader
-
-                        return [
-                            for m in matches do
-                                match ChunkId.tryParse m.ChunkId with
+                                match cited with
                                 | None -> ()
-                                | Some chunk ->
-                                    match
-                                        documents
-                                        |> List.tryFind (fun d ->
-                                            d.Id = chunk.DocumentId && KnowledgeCitation.current deps.Set collection d)
-                                    with
-                                    | None -> ()
-                                    | Some document ->
-                                        let reference = {
-                                            CollectionId = collection.Id
-                                            DocumentId = document.Id
-                                            Version = document.Version
-                                            Locator = chunk.Ordinal
-                                        }
+                                | Some(document, reference) ->
+                                    m.Score,
+                                    {|
+                                        reference = reference
+                                        citation = document.FileName
+                                        collection = collection.DisplayName
+                                        passage = m.Content
+                                    |}
+                    ]
 
-                                        m.Score,
-                                        {|
-                                            reference = KnowledgeReference.cite reference
-                                            citation = document.FileName
-                                            collection = collection.DisplayName
-                                            passage = m.Content
-                                        |}
-                        ]
-                    })
-                    |> Async.Sequential
+                let fromFiles (documents: KnowledgeDocument list) (collection: KnowledgeCollection) = async {
+                    let request = {
+                        RetrievalRequest.create query [ Deployment ] MaxPassages Interleaved with
+                            Filters =
+                                Some(
+                                    Map.ofList [
+                                        KnowledgeTags.metadataKey (KnowledgeCollection.tagOf collection.Id),
+                                        KnowledgeTags.MetadataValue
+                                    ]
+                                )
+                    }
+
+                    let! matches = pipeline.Retrieve request reader
+
+                    let cites reference document =
+                        if KnowledgeCitation.current deps.Set collection document then
+                            Some(KnowledgeReference.cite reference)
+                        else
+                            None
+
+                    return passagesOf collection documents cites matches
+                }
+
+                // A collection's uploads are read in the scope the run carries,
+                // as a member of its team or as its user, and nowhere else.
+                let fromUploads
+                    (scope: StorageScope, access: AccessContext)
+                    (uploads: KnowledgeDocument list)
+                    (collection: KnowledgeCollection)
+                    =
+                    async {
+                        let request =
+                            RetrievalRequest.create query [ VectorScope.ofContainer scope ] MaxPassages Interleaved
+
+                        let! matches = pipeline.Retrieve request access
+
+                        let cites reference (document: KnowledgeDocument) =
+                            match document.ContentHash with
+                            | Some hash when KnowledgeCitation.uploaded collection document ->
+                                Some(
+                                    PinnedKnowledgeReference.cite {
+                                        Reference = reference
+                                        ContentHash = hash
+                                    }
+                                )
+                            | _ -> None
+
+                        return passagesOf collection uploads cites matches
+                    }
+
+                let filed = searched |> List.filter KnowledgeCollection.hasFiles
+                let uploading = searched |> List.filter KnowledgeCollection.hasUploads
+
+                let runScope =
+                    AccessContext.ofItems ctx.Items
+                    |> Option.bind _.StorageScope
+                    |> Option.bind (fun scope ->
+                        AccessContext.forConfigScope reader.UserId scope
+                        |> Option.map (fun access -> scope, access))
+
+                let! fromDeclared = async {
+                    if List.isEmpty filed then
+                        return []
+                    else
+                        let! documents = KnowledgeCitation.documentsIn storage
+                        let! found = filed |> List.map (fromFiles documents) |> Async.Sequential
+                        return List.ofArray found
+                }
+
+                let! fromUploaded = async {
+                    match runScope with
+                    | Some((scope, _) as run) when not (List.isEmpty uploading) ->
+                        // The documents the reference kind resolves against, so
+                        // every passage offered resolves.
+                        let! uploads = KnowledgeCitation.uploadsIn storage scope.ScopeId
+                        let! found = uploading |> List.map (fromUploads run uploads) |> Async.Sequential
+                        return List.ofArray found
+                    | _ -> return []
+                }
 
                 let passages =
-                    found
+                    fromDeclared @ fromUploaded
                     |> List.concat
                     |> List.sortByDescending fst
                     |> List.truncate MaxPassages

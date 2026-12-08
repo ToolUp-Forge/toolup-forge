@@ -1747,14 +1747,21 @@ let private knowledgeReads (doc: JsonElement) : (JsonElement * string list) list
         | Some id, Some reads when not (malformed.Contains id) -> Some(n, reads)
         | _ -> None)
 
-/// The declared collections with a `files` source, by id.
+/// The declared collections a narrative may read and cite, by id: every one, with a `files` source or an
+/// `uploads` one.
 let private citableCollections (doc: JsonElement) : Map<string, JsonElement> =
     nodesOfKind "knowledgeCollection" doc
-    |> List.filter (fun c -> elements "sources" c |> List.exists (fun s -> str "kind" s = Some "files"))
     |> List.choose (fun c -> str "id" c |> Option.map (fun id -> id, c))
     |> Map.ofList
 
-/// §P4.98, as (narrative id, entry): each read that names no declared collection with files.
+/// The ids of the declared collections with an `uploads` source.
+let private uploadCollections (doc: JsonElement) : Set<string> =
+    nodesOfKind "knowledgeCollection" doc
+    |> List.filter (fun c -> elements "sources" c |> List.exists (fun s -> str "kind" s = Some "uploads"))
+    |> List.choose (str "id")
+    |> Set.ofList
+
+/// §P4.98, as (narrative id, entry): each read that names no declared collection.
 let private knowledgeUndeclaredFaults (doc: JsonElement) : (string * string) list = [
     let citable = citableCollections doc
 
@@ -1823,13 +1830,14 @@ let private knowledgeForbiddenFaults (doc: JsonElement) : (string * string) list
 /// refused under a knowledge rule must fail that rule and only it, a `narrative-malformed` vector fails
 /// neither knowledge rule, every other vector passes all three, and the accepted vectors must carry a
 /// narrative reading an `authenticated` collection inside the deployment, one reading a `public`
-/// collection at a surface that leaves it, and one reading none beside one that reads, so a vector
-/// accepted or refused for the wrong reason goes red.
+/// collection at a surface that leaves it, one reading none beside one that reads, and one reading an
+/// `uploads` collection, so a vector accepted or refused for the wrong reason goes red.
 let narrativeKnowledgeFindings (p: Profile) (read: string -> JsonElement) : string list = [
     let rules = [ "narrative-knowledge-undeclared"; "narrative-knowledge-forbidden" ]
     let mutable inside = false
     let mutable outside = false
     let mutable none = false
+    let mutable uploads = false
     let refused = Collections.Generic.HashSet<string>()
 
     for e in vectorEntries p do
@@ -1882,6 +1890,9 @@ let narrativeKnowledgeFindings (p: Profile) (read: string -> JsonElement) : stri
                     then
                         outside <- true
 
+                    if reads |> List.exists (uploadCollections doc).Contains then
+                        uploads <- true
+
                 if
                     not (knowledgeReads doc).IsEmpty
                     && nodesOfKind "groundedNarrative" doc
@@ -1904,6 +1915,9 @@ let narrativeKnowledgeFindings (p: Profile) (read: string -> JsonElement) : stri
 
     if not none then
         "no accepted vector carries a narrative reading no knowledge beside one that reads it, so §P3.4 went untested"
+
+    if not uploads then
+        "no accepted narrative reads an uploads collection, so §P4.98 went untested"
 ]
 
 // ── 3h. a narrative's address ────────────────────────────────────────
@@ -4749,7 +4763,7 @@ let tests =
             expectNone (knowledgeCollectionFindings p (readVector p))
         }
 
-        test "a narrative reads only declared knowledge with files that its readers may see" {
+        test "a narrative reads only declared knowledge that its readers may see" {
             let p = load ()
             expectNone (narrativeKnowledgeFindings p (readVector p))
         }
@@ -5419,9 +5433,20 @@ let tests =
                 // a knowledge vector refused, or accepted, for the wrong reason.
                 "the accepted narrative reading an undeclared collection",
                 knowledgeWith knowledgeVector [ "[\"policies\",\"market-notes\"]", "[\"policies\",\"pricing\"]" ]
-                "the accepted narrative reading the upload collection",
-                knowledgeWith knowledgeVector [ "[\"policies\",\"market-notes\"]", "[\"team-documents\"]" ]
-                "the undeclared vector reading only declared files",
+                "an exported narrative reading the authenticated upload collection",
+                knowledgeWith "grounded-narrative-knowledge-uploads" [
+                    "\"surface\":\"narrativePublication\"", "\"surface\":\"export\""
+                    "[\"policies\",\"team-documents\"]", "[\"team-documents\"]"
+                ]
+                "the accepted uploads vector reading no uploads collection",
+                knowledgeWith "grounded-narrative-knowledge-uploads" [
+                    "[\"policies\",\"team-documents\"]", "[\"policies\"]"
+                ]
+                "the uploads forbidden vector kept inside the deployment",
+                knowledgeWith "reject-narrative-knowledge-uploads-forbidden" [
+                    "\"surface\":\"export\"", "\"surface\":\"narrativePublication\""
+                ]
+                "the undeclared vector reading only declared collections",
                 knowledgeWith "reject-narrative-knowledge-undeclared" [
                     "[\"policies\",\"pricing\",\"team-documents\"]", "[\"policies\"]"
                 ]

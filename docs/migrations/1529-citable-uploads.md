@@ -63,3 +63,40 @@ widened a collection's audience.
   to.
 - *Numbers.* A passage still grounds no figure: a number whose only citation is a `knowledge:` reference is refused
   (`KnowledgeGroundsNoFigure`), whichever source it names.
+
+## What changes
+
+Nothing breaks. Forge's composition profile moves to `server-app-host` 8.3, and `ToolUp.KnowledgeBase.Server` gains:
+
+- `PinnedKnowledgeReference` (`render`, `cite`, `tryParse`, `version`): the reference to a passage of an uploaded
+  document, with the content hash it pins.
+- `KnowledgeCitation.uploaded`, `resolveUpload` and `uploadsIn`; `KnowledgeCollection.hasFiles` and `hasUploads`.
+
+Two behaviours widen. `KnowledgeCitation.citable` now returns any declared collection, an uploads one included, and
+`KnowledgeReads.problems` no longer refuses a read of an uploads collection, so `AICompose.withKnowledgeReads` over one
+starts where it was refused before. A files collection reads, cites and resolves exactly as before.
+
+## Adopting
+
+1. **Name the uploads collection in the narrative's reads.** The composition declares at most one uploads collection
+   (`KnowledgeCollectionSource.Uploads`):
+
+   ```fsharp skip=fragment
+   ServerApp.empty
+   |> ToolUp.KnowledgeBase.Server.AICompose.withCollections [ policies; teamDocuments ]
+   |> GroundedNarratives.compose options [ dailyReport ]
+   |> ToolUp.KnowledgeBase.Server.AICompose.withKnowledgeReads dailyReport.Key [ "policies"; "team-documents" ]
+   ```
+
+2. **Check the collection's audience against the narrative's surface**, as for a files collection: an `Authenticated`
+   uploads collection admits a narrative published inside the deployment, and refuses the start of one exported,
+   sent by webhook, answered across a federation or emailed.
+
+3. **Keep document dedup on** (the default). An upload pins its bytes only when its content hash is recorded; a
+   deployment that composed `withDocumentDedup false` records none, and its uploads are not offered to a narrative.
+
+4. **A composition at profile 8.2** encodes byte for byte as before. An evaluator that mirrors the profile's rules adds
+   §P4.98's widening (an `uploads` collection is a declared collection a narrative may read) and the pinned reference
+   form of §P3.4.
+
+Further reading: [`docs/platform/grounded-narratives.md`](../platform/grounded-narratives.md#uploaded-documents-cited-for-context).

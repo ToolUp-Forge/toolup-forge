@@ -124,6 +124,20 @@ module KnowledgeCollection =
     /// its id, which is its own normal form (`KnowledgeTags.normalise`).
     let tagOf (collectionId: string) : string = "collection-" + collectionId
 
+    /// Whether `collection` declares files.
+    let hasFiles (collection: KnowledgeCollection) : bool =
+        collection.Sources
+        |> List.exists (function
+            | KnowledgeCollectionSource.Files _ -> true
+            | KnowledgeCollectionSource.Uploads _ -> false)
+
+    /// Whether `collection` holds the documents the deployment's users upload.
+    let hasUploads (collection: KnowledgeCollection) : bool =
+        collection.Sources
+        |> List.exists (function
+            | KnowledgeCollectionSource.Uploads _ -> true
+            | KnowledgeCollectionSource.Files _ -> false)
+
     let private idPattern = Regex(@"\A[a-z0-9][a-z0-9-]{0,31}\z")
     let private hashPattern = Regex(@"\Asha256:[0-9a-f]{64}\z")
 
@@ -415,18 +429,6 @@ module KnowledgeCollection =
     /// caller's audience admits, and a team or user match (the users' own
     /// documents) when an upload collection admits the caller.
     let admission (collections: KnowledgeCollection list) : IRetrievalAdmission =
-        let hasFiles (c: KnowledgeCollection) =
-            c.Sources
-            |> List.exists (function
-                | KnowledgeCollectionSource.Files _ -> true
-                | KnowledgeCollectionSource.Uploads _ -> false)
-
-        let hasUploads (c: KnowledgeCollection) =
-            c.Sources
-            |> List.exists (function
-                | KnowledgeCollectionSource.Uploads _ -> true
-                | KnowledgeCollectionSource.Files _ -> false)
-
         { new IRetrievalAdmission with
             member _.Admit context matches =
                 async.Return(
@@ -465,13 +467,7 @@ module KnowledgeCollection =
     /// declared, otherwise when an upload collection admits it.
     let admitsUploads (collections: KnowledgeCollection list) (context: AccessContext) : bool =
         List.isEmpty collections
-        || collections
-           |> List.exists (fun c ->
-               admits context c.Audience
-               && c.Sources
-                  |> List.exists (function
-                      | KnowledgeCollectionSource.Uploads _ -> true
-                      | KnowledgeCollectionSource.Files _ -> false))
+        || collections |> List.exists (fun c -> admits context c.Audience && hasUploads c)
 
 /// Ingests the declared files at start, into the scope `deps` names. A
 /// refusal fails the start.
