@@ -10,10 +10,10 @@ open ToolUp.Platform
 open ToolUp.Platform.Infra
 open ToolUp.Platform.VectorKnowledgeTypes
 
-// ─── DisclosureTaint (Phase 562) ─────────────────────────────────────
+// ─── DisclosureTaint ─────────────────────────────────────────────────
 //
 // The taint walk: information-flow control as *data* on the fact
-// derivation graph, layered onto the Phase 525 egress verdict. For a fact
+// derivation graph, layered onto the egress verdict of a fact's own disclosure. For a fact
 // whose derivation includes a `Restricted(TaintPropagating)` input, the
 // gate inherits the restriction — unless the path from that tainted input
 // down to the fact crosses a declared declassification routine (a
@@ -30,16 +30,16 @@ open ToolUp.Platform.VectorKnowledgeTypes
 // that does not chain facts through series outputs sees no taint, exactly
 // as before (GP 11).
 //
-// **Phase 674 — the conjunction.** Taint is carried as the SET of
+// **The conjunction.** Taint is carried as the SET of
 // contributing policies rather than one representative, and a policy may
 // declare a contributor scope (a party). A declassification routine then
 // clears only the parties that accepted it, so a joint fact discloses only
 // when the path satisfies EVERY contributing party's policy. Fail-closed:
 // a party-scoped policy needs an explicit acceptance, and an unscoped
-// policy behaves exactly as Phase 562, so a deployment declaring no scope
+// policy is cleared by any declared routine, so a deployment declaring no scope
 // is unchanged.
 //
-// **Phase 794 — computed lineage.** The graph above is INFERRED, and the
+// **Computed lineage.** The graph above is INFERRED, and the
 // sentence two paragraphs up states the consequence plainly: a derivation
 // not routed through a `Series` output is invisible, and an invisible
 // upstream carries no taint. That is a property of the projection, not of
@@ -50,7 +50,7 @@ open ToolUp.Platform.VectorKnowledgeTypes
 // fallback is not silent: it raises a `LineageInferred` finding naming the
 // facts it fell back on, so a verdict resting on inference can never pass
 // for one resting on computation. Verdicts are otherwise unchanged — a
-// deployment wiring no transform trees is byte-for-byte Phase 674.
+// deployment wiring no transform trees gets the verdicts of the inferred graph.
 //
 // **A fact computed from named facts.** A derived fact whose evidence names
 // its inputs as facts (`FactInput`, `fact:<id>`) carries a computed lineage
@@ -76,16 +76,16 @@ type FactDerivationGraph = {
 
 /// One declassification crossing found on a fact's derivation — a
 /// declared routine that cleared otherwise-inherited taint. Audited on the
-/// disclose path (Phase 562.C / GP 6).
+/// disclose path (GP 6).
 type TaintCrossing = {
     /// The declassifier fact on the path.
     DeclassifierFactId: string
     OperationId: string
     Rationale: string
-    /// Phase 674 — the contributing parties whose taint this crossing
+    /// The contributing parties whose taint this crossing
     /// actually cleared (the routine's accepting scopes ∩ what reached it).
-    /// Empty when the cleared policies declare no party — the Phase 562
-    /// shape, in which no party accepted anything.
+    /// Empty when the cleared policies declare no party, so no party
+    /// accepted anything.
     AcceptedScopes: string list
 }
 
@@ -95,33 +95,31 @@ type TaintOutcome = {
     /// input ⇒ the gate must deny even though the target's own disclosure
     /// permits egress. `None` when the target is clean.
     ///
-    /// Phase 674 keeps this as the *representative* of `InheritedPolicyRefs`
-    /// (the nearest declared policy first) so the single-party verdict and
-    /// its deny ref are byte-for-byte Phase 562.
+    /// The *representative* of `InheritedPolicyRefs` (the nearest declared
+    /// policy first), which a single-party verdict's deny ref names.
     InheritedPolicyRef: string option
-    /// Phase 674 — EVERY tainting policy that reaches the target and that
+    /// EVERY tainting policy that reaches the target and that
     /// no accepted declassification cleared. The conjunction is exactly
     /// "this list is empty": a path satisfies every contributing party's
     /// policy or the gate denies.
     InheritedPolicyRefs: string list
-    /// Phase 674 — the contributing parties among `InheritedPolicyRefs`,
+    /// The contributing parties among `InheritedPolicyRefs`,
     /// distinct and sorted. These are the parties whose consent is missing;
     /// the deny names them.
     UnsatisfiedScopes: string list
-    /// Phase 674 — every contributing party whose restricted data reaches
+    /// Every contributing party whose restricted data reaches
     /// the target's lineage at all, cleared or not (the contribution facet,
     /// plan D4). Distinct and sorted.
     ContributorScopes: string list
     /// Declassification crossings on the target's derivation (deduped by
     /// declassifier fact id). Audited when the target discloses.
     Crossings: TaintCrossing list
-    /// Phase 794 — `InheritedPolicyRefs` as a lattice element. The same
+    /// `InheritedPolicyRefs` as a lattice element. The same
     /// content, in the type that has a named join and executable laws; the
     /// list beside it keeps its nearest-declared-first ORDER, which is what
-    /// picks `InheritedPolicyRef` and is why the Phase 562 deny ref is
-    /// unchanged.
+    /// picks `InheritedPolicyRef`, the deny ref.
     InheritedLabel: TaintLabel
-    /// Phase 794 — what the reader of this verdict must know about the
+    /// What the reader of this verdict must know about the
     /// EVIDENCE it rests on, over and above the verdict itself. Findings
     /// never change a verdict. The one raised here names the facts whose
     /// upstream was inferred from evidence linkage rather than computed from
@@ -130,7 +128,7 @@ type TaintOutcome = {
     Findings: DisclosureFinding list
 }
 
-/// Phase 794 — the COMPUTED side of lineage: the label a fact's own
+/// The COMPUTED side of lineage: the label a fact's own
 /// transform tree computed for it, for the facts that have one.
 ///
 /// The inferred graph beside it answers "what does the store's evidence
@@ -148,7 +146,7 @@ module ComputedLineage =
 
     /// Nothing is computed: every derivation falls back to the inferred
     /// graph and says so. What `analyze` passes, so a deployment that has
-    /// wired no transform trees keeps its Phase 562 / 674 verdicts exactly
+    /// wired no transform trees keeps the inferred graph's verdicts exactly
     /// and gains only the honesty about how they were reached.
     let none: ComputedLineage = { LabelOf = fun _ -> None }
 
@@ -186,14 +184,13 @@ module DisclosureTaint =
     /// which clears the taint its routine is entitled to clear (and whose
     /// clearing is recorded as a crossing). The target's verdict is driven
     /// by its *inputs*: it inherits whatever taint survives. The target's
-    /// own disclosure is handled by the Phase 525 resolver, not here — so a
+    /// own disclosure is handled by the egress resolver, not here — so a
     /// directly-classified fact permitted at the surface is not self-denied.
     ///
-    /// **Phase 674 — the conjunction.** Taint is carried as the SET of
+    /// **The conjunction.** Taint is carried as the SET of
     /// contributing policies rather than one representative, and a
     /// declassifier clears only the policies its `AcceptingScopes` entitles
-    /// it to (`DisclosureTaintConfig.routineClears`). Two consequences, both
-    /// the point of the phase:
+    /// it to (`DisclosureTaintConfig.routineClears`). Two consequences:
     ///
     ///  - a routine accepted by party A does **not** clear party B's taint —
     ///    B's restriction survives A's declassification and the target
@@ -204,11 +201,11 @@ module DisclosureTaint =
     ///
     /// Fail-closed throughout: a party-scoped policy is cleared only by an
     /// explicit acceptance, so an absent, unknown or unevaluable acceptance
-    /// denies. An **unscoped** policy is cleared by any declared routine —
-    /// exactly Phase 562 — so a deployment that declares no contributor
+    /// denies. An **unscoped** policy is cleared by any declared routine,
+    /// so a deployment that declares no contributor
     /// scope is byte-for-byte unchanged (GP 11 / GP 13).
     ///
-    /// **Phase 794 — computed lineage, with the inferred graph as a reported
+    /// **Computed lineage, with the inferred graph as a reported
     /// fallback.** Where `lineage` supplies a label a transform tree
     /// computed for a fact, that label IS the fact's upstream: the
     /// computation says what flowed in, so the inferred adjacency is neither
@@ -231,10 +228,10 @@ module DisclosureTaint =
         let memo = Dictionary<string, string list>()
         // Crossings deduped by declassifier fact id.
         let crossings = Dictionary<string, TaintCrossing>()
-        // Phase 674 — every contributing party seen anywhere on the walked
+        // Every contributing party seen anywhere on the walked
         // lineage, cleared or not (the contribution facet).
         let contributors = HashSet<string>()
-        // Phase 794 — facts whose upstream the walk took from the inferred
+        // Facts whose upstream the walk took from the inferred
         // graph because no transform tree had labelled them.
         let inferred = HashSet<string>()
 
@@ -360,7 +357,7 @@ module DisclosureTaint =
         // The target's own registered policy is a contribution too — a
         // party's own fact disclosed under its own policy is still that
         // party's data leaving (the audit facet, plan D4). Its egress
-        // stance is the Phase 525 resolver's business, not the walk's.
+        // stance is the egress resolver's business, not the walk's.
         targetNode
         |> Option.iter (fun node -> node.Policies |> List.iter noteContributor)
 
@@ -408,10 +405,45 @@ module DisclosureTaint =
         : TaintOutcome =
         walk config ComputedLineage.none (fun factId -> DisclosureTaintIndex.tryNode factId index) upstream targetId
 
+    /// The walk of a figure the server derives from facts and never stores (a
+    /// forecast), over a scope's disclosure-taint index: the figure is the node
+    /// `figureId`, carrying no policy of its own, whose evidence names each of
+    /// `inputs` as a fact, and whose operation is `operationId` when one is
+    /// given. So the figure is decided exactly as a stored fact computed from
+    /// the same facts by the same operation would be: it inherits what its
+    /// inputs' outputs carry, and a declared routine for the operation clears
+    /// what its accepting scopes entitle it to, recording the crossing.
+    /// `figureId` must not be a fact id the index holds.
+    let analyzeDerived
+        (config: DisclosureTaintConfig)
+        (index: DisclosureTaintIndex)
+        (upstream: string -> string list)
+        (figureId: string)
+        (operationId: string option)
+        (inputs: string list)
+        : TaintOutcome =
+        let figure: DisclosureTaintNode = {
+            Policies = []
+            Operations = Option.toList operationId
+            Inputs = inputs |> List.map FactInput.ofFactId
+            Produces = []
+        }
+
+        walk
+            config
+            ComputedLineage.none
+            (fun factId ->
+                if factId = figureId then
+                    Some figure
+                else
+                    DisclosureTaintIndex.tryNode factId index)
+            upstream
+            figureId
+
     /// The walk with no computed lineage — every derivation taken from the
     /// inferred graph, which is what the store can offer on its own. Verdicts
-    /// are byte-for-byte Phase 674; the only difference is that the outcome
-    /// now SAYS its lineage was inferred.
+    /// are the inferred graph's, and the outcome SAYS its lineage was
+    /// inferred.
     let analyze (config: DisclosureTaintConfig) (graph: FactDerivationGraph) (targetId: string) : TaintOutcome =
         analyzeWithLineage config ComputedLineage.none graph targetId
 
@@ -427,7 +459,7 @@ module DisclosureTaint =
         UpstreamOf = DisclosureTaintIndex.upstream (DisclosureTaintIndex.ofFacts facts)
     }
 
-/// Phase 794 — the bridge between the dataset-assembly transform algebra
+/// The bridge between the dataset-assembly transform algebra
 /// and the taint lattice: the one place the two tiers meet.
 ///
 /// The algebra's fold (`AssemblyLabelling`) is generic in the label and

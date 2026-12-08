@@ -291,7 +291,8 @@ numbers, and an argument it does not name is refused. It refuses, by name: an un
 metric the declaration does not cover, too little history, a history over 366 periods, a horizon over
 either cap, a declared break inside the history, a gap in it, a point that is not a number, two points
 for one period, and a point the caller may not read at the tool-result or the narrative-publication
-surface (a withheld point is never filled in). A design whose periods are all equal, a zero actual
+surface (a withheld point is never filled in, and one is admitted only as [a forecast over a withheld
+input](#a-forecast-over-an-input-its-surface-withholds) says). A design whose periods are all equal, a zero actual
 under MAPE and a result no `decimal` holds are declared refusals, never infinity or NaN. It answers
 with the reference, each period ahead's rendering, the inputs and as-of, the backtest and the fit's
 summary (n, R² and the residual standard error, which are for the reader of the answer and are not
@@ -453,6 +454,43 @@ Recipe: [`docs/migrations/1222-forecast-with-model.md`](../migrations/1222-forec
 refit of an existing line: [`docs/migrations/1450-model-fit-support.md`](../migrations/1450-model-fit-support.md);
 offering the tool under a bounded policy: [`docs/migrations/1460-forecast-tool-spend.md`](../migrations/1460-forecast-tool-spend.md);
 holding tools to their declared spend: [`docs/migrations/1492-optional-spend-enforcement.md`](../migrations/1492-optional-spend-enforcement.md).
+
+### A forecast over an input its surface withholds
+
+A forecast is decided as a fact derived from its inputs would be ([facts.md, a figure derived from facts
+and never stored](facts.md#a-figure-derived-from-facts-and-never-stored-is-decided-as-a-derived-fact)). Both tools read
+every input through the disclosure gate at each surface they judge (the tools at the tool-result and the
+narrative-publication surfaces, the gate's re-score at the surface it is asked about). An input the surface
+withholds is admitted to the score when a declassification routine is declared for the forecast's operation,
+`toolup.facts.forecast` (`NarrativeForecasts.FactOperationId`, the operation a kept forecast is asserted under),
+and that routine clears every policy a figure derived from the input would inherit, through
+`DisclosureTaintConfig.routineClears` and nothing else: an unscoped policy is cleared by the routine, and a
+party-scoped one only when the routine's `AcceptingScopes` names the party. The rule is one function,
+`DerivedFigure.judgeAt`, which both tools and both re-scores call.
+
+Only an input withheld by taint its own derivation carries, or by its own `TaintPropagating` policy, can be
+admitted. An input withheld as `Internal`, under a `Plain` or an unregistered policy, for the claimed purpose,
+for its viewer or by a declassification budget is refused exactly as before, with the same case and wording
+(`InputWithheld`, `PointWithheld`). A `Plain` policy does not taint a derived fact at all, so a fact computed
+from such an input discloses where a forecast from it is still refused: the forecast keeps the stricter rule.
+A deployment that declares no routine for the operation sees nothing change.
+
+An admitted forecast is released as a derived fact is: at each surface that admitted an input, the gate walks
+the forecast as a node whose evidence names the admitted inputs and whose operation is the routine's, reserves
+its crossings from the declassification budget where one is composed, and writes a `FactDisclosureDeclassified`
+row per crossing and a `FactDisclosureAccessed` row where a contributing party's data left, each naming the
+forecast's `fcst:` reference as the disclosed figure. A budget that refuses is a refusal under its own ref
+(`declassification-budget-exhausted:toolup.facts.forecast`). The input's own denial row is written as before:
+the input did not leave, the forecast did. The record names what was cleared (`ForecastRecord.Declassified`: each
+input's fact id, metric, the policies cleared and the routine), and so does the certificate's `forecast`
+admission (`declassified`, one value per input, `<metric> <fact id> cleared <policy>+<policy> by <routine>`).
+No input's value is stated in the answer, a refusal, an audit row or the certificate.
+
+A forecast kept as facts (`ForecastFacts`) is asserted under the same operation with every input named as a
+`fact:` evidence entry, so the kept fact's own disclosure is the taint walk's, unaided: the routine clears it at
+every door, and a gate declaring no routine withholds it.
+
+Recipe: [`docs/migrations/1535-forecasts-over-withheld-inputs.md`](../migrations/1535-forecasts-over-withheld-inputs.md).
 
 ### A model line monitored, and suspended when it stops working
 

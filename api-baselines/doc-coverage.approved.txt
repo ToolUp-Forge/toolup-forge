@@ -96,7 +96,7 @@ ToolUp.Facts.Client 53/123
 ToolUp.Facts.Core 707/1320
 ToolUp.Facts.Presentation 168/269
 ToolUp.Facts.Presentation.Server 204/369
-ToolUp.Facts.Server 2155/3768
+ToolUp.Facts.Server 2179/3803
 ToolUp.Facts.Shared 315/375
 ToolUp.FeatureFlagProviders.OpenFeature 5/9
 ToolUp.Forms.Client 4/19

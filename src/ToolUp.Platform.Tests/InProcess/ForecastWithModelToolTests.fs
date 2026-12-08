@@ -69,9 +69,11 @@ type private World = {
     Datasets: IDatasetStore
     Fits: ModelFitProviderRegistry
     Audit: TestAuditLog
+    Events: IEventStore
 }
 
-let private world () : World =
+/// A world whose disclosure gate is `gateOf` over its store and events.
+let private worldWith (gateOf: IFactStore -> IEventStore -> IFactDisclosureGate) : World =
     let clock = ref t0
     let events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
 
@@ -83,7 +85,7 @@ let private world () : World =
     let graph =
         ProvenanceGraph.createWithFacts lineage (FactStoreEvidenceSource.create store)
 
-    let disclosure = FactDisclosureGate.create store events
+    let disclosure = gateOf store events
     let secrets = Fakes.TestSecretStore() :> ISecretStore
 
     let signer =
@@ -106,7 +108,10 @@ let private world () : World =
         Datasets = datasets
         Fits = ModelFitProviderRegistry [ provider :> IModelFitProvider ]
         Audit = audit
+        Events = events
     }
+
+let private world () : World = worldWith FactDisclosureGate.create
 
 let private now (w: World) () = DateTimeOffset(w.Clock.Value)
 
@@ -1001,6 +1006,271 @@ let gateTests =
                     "the support its inputs lay inside"
     ]
 
+// ── A forecast over an input its surfaces withhold ────────────────────
+//
+// The planned spend is one supplier's data, restricted under a
+// taint-propagating policy scoped to that supplier and permitted at no
+// surface. A forecast from it is decided as a fact derived from it would be:
+// a declared routine for the forecast's operation that the supplier accepted
+// admits it, each crossing audited and budgeted; no routine, or a routine the
+// supplier did not accept, refuses it exactly as before. The spend's values
+// are chosen so that no other figure in any output contains them.
+
+let private sealedPolicy = "supplier-terms"
+let private supplier = "supplier-a"
+let private sealedValues = [ 9.137m; 11.719m ]
+
+let private sealedTerms (mode: DisclosureMode) : DisclosurePolicy = {
+    PolicyRef = sealedPolicy
+    Mode = mode
+    PermitSurfaces = []
+    ContributorScope = Some supplier
+}
+
+let private forecastRoutine (accepting: string list) : DeclassificationRoutine = {
+    OperationId = NarrativeForecasts.FactOperationId
+    Rationale = "a forecast states a projection of its inputs, never an input"
+    AcceptingScopes = accepting
+}
+
+let private oneCrossing: DeclassificationBudget = {
+    OperationId = NarrativeForecasts.FactOperationId
+    Charge = CountedCrossings 1
+    NoiseMechanism = None
+    Epoch = PerpetualBudget
+    WithholdCharge = WithholdCharged
+    ReservationTtl = TimeSpan.FromMinutes 15.0
+}
+
+/// A world whose gate composes the supplier's policy under `mode`, the
+/// routines `routines` and the budgets `budgets`, with the line promoted and
+/// the planned spend for 2026-03 and 2026-04 asserted under the policy.
+let private sealedWorld (mode: DisclosureMode) (routines: DeclassificationRoutine list) budgets =
+    let taint = DisclosureTaintConfig.ofLists [ sealedTerms mode ] routines
+
+    let budgetsOf () =
+        match budgets with
+        | [] -> None
+        | declared ->
+            Some(
+                DeclassificationBudgetConfig.create
+                    (InMemoryPrivacyBudgetLedger(fun () -> DateTimeOffset t0) :> IPrivacyBudgetLedger)
+                    declared
+                |> DeclassificationBudgetConfig.withClock (fun () -> DateTimeOffset t0)
+            )
+
+    let w =
+        worldWith (fun store events ->
+            FactDisclosureGate.createConfiguredWithBudgets (Some taint) None (budgetsOf ()) store events)
+
+    let artifact = approvedArtifact w 3.0 None |> Async.RunSynchronously
+    promote w lineName artifact |> Async.RunSynchronously
+    w.Clock.Value <- t0.AddDays 1.0
+
+    let inputs =
+        sealedValues
+        |> List.mapi (fun k value -> spend w (sprintf "2026-%02d" (k + 3)) value (Restricted sealedPolicy))
+
+    w, inputs
+
+let private auditRows (w: World) (eventType: string) =
+    w.Events.ReadBySource(w.Scope.ScopeId, FactEvents.SourceModule)
+    |> Async.RunSynchronously
+    |> List.filter (fun e -> e.EventType = eventType)
+
+let private statesNoSealedValue (text: string) (what: string) =
+    for value in sealedValues do
+        Expect.isFalse (text.Contains(string value)) (sprintf "%s never states the input %M" what value)
+
+let withheldTests =
+    testList "a forecast over an input its surfaces withhold" [
+
+        testCase "a routine the supplier accepted admits the forecast, audited per crossing and naming no input value"
+        <| fun () ->
+            let w, inputs = sealedWorld TaintPropagating [ forecastRoutine [ supplier ] ] []
+            let tool = compute w [ entry ] lineName 2 |> ok
+
+            Expect.equal
+                tool.Record.Declassified
+                [
+                    for fact in inputs ->
+                        {
+                            FactId = fact.FactId
+                            Metric = "spend"
+                            Policies = [ sealedPolicy ]
+                            Routine = NarrativeForecasts.FactOperationId
+                        }
+                ]
+                "each input names the policy cleared and the routine that cleared it"
+
+            let declassified = auditRows w DisclosureEvents.DeclassifiedType
+
+            Expect.equal declassified.Length 2 "one crossing at each surface the tool judged"
+
+            for row in declassified do
+                Expect.stringContains row.Payload tool.Record.Reference "the crossing names the forecast"
+                Expect.stringContains row.Payload NarrativeForecasts.FactOperationId "and the routine"
+                Expect.stringContains row.Payload supplier "and the party that accepted it"
+
+            let accessed = auditRows w DisclosureEvents.AccessedType
+            Expect.equal accessed.Length 2 "the supplier's data left at each surface, once"
+
+            let denied = auditRows w DisclosureEvents.DeniedType
+
+            Expect.isTrue
+                (denied |> List.forall (fun row -> row.Payload.Contains sealedPolicy))
+                "each input's own denial still names its policy"
+
+            for row in declassified @ accessed @ denied do
+                statesNoSealedValue row.Payload "an audit row"
+
+            let answer =
+                ModelForecasts.executeWith
+                    (bound w [ entry ])
+                    w.Store
+                    w.Disclosure
+                    w.Scope
+                    "analyst"
+                    """{"line":"demand","metric":"units","subject_hierarchy":"brand","subject_path":"acme","after":"2026-02","horizon":2}"""
+                |> Async.RunSynchronously
+
+            Expect.stringContains answer tool.Record.Reference "the tool answers with the forecast"
+            statesNoSealedValue answer "the answer"
+
+        testCase "no routine, or a routine the supplier did not accept, refuses as before"
+        <| fun () ->
+            for routines in [ []; [ forecastRoutine [ "supplier-b" ] ] ] do
+                let w, inputs = sealedWorld TaintPropagating routines []
+
+                match compute w [ entry ] lineName 1 |> refusalOf with
+                | ModelForecastRefusal.InputWithheld("spend", id, policyRef) as refusal ->
+                    Expect.equal id inputs[0].FactId "the withheld fact"
+                    Expect.equal policyRef sealedPolicy "under its own policy"
+
+                    Expect.stringContains
+                        (ModelForecastRefusal.describe refusal)
+                        "a withheld input is never filled in"
+                        "today's wording"
+
+                    statesNoSealedValue (ModelForecastRefusal.describe refusal) "the refusal"
+                | other -> failtestf "must be withheld, got %A" other
+
+                Expect.isEmpty (auditRows w DisclosureEvents.DeclassifiedType) "nothing crossed"
+
+        testCase "a Plain policy is refused even with a routine: a forecast keeps the stricter rule"
+        <| fun () ->
+            let w, _ = sealedWorld Plain [ forecastRoutine [ supplier ] ] []
+
+            match compute w [ entry ] lineName 1 |> refusalOf with
+            | ModelForecastRefusal.InputWithheld("spend", _, policyRef) ->
+                Expect.equal policyRef sealedPolicy "under its own policy"
+            | other -> failtestf "must be withheld, got %A" other
+
+        testCase "a declassification budget that refuses is a refusal by name"
+        <| fun () ->
+            let w, inputs =
+                sealedWorld TaintPropagating [ forecastRoutine [ supplier ] ] [ oneCrossing ]
+
+            match compute w [ entry ] lineName 1 |> refusalOf with
+            | ModelForecastRefusal.InputWithheld("spend", id, policyRef) ->
+                Expect.equal id inputs[0].FactId "naming the input"
+
+                Expect.equal
+                    policyRef
+                    (DeclassificationBudget.ExhaustedPrefix + NarrativeForecasts.FactOperationId)
+                    "the budget, by name: the second surface found it spent"
+            | other -> failtestf "must be refused by the budget, got %A" other
+
+        testCase "the gate's re-score admits and withholds at each surface by that surface's own answer"
+        <| fun () ->
+            let w, _ = sealedWorld TaintPropagating [ forecastRoutine [ supplier ] ] []
+            let tool = compute w [ entry ] lineName 1 |> ok
+
+            for surface in [ FactToolResult; FactNarrativePublication ] do
+                match rederive w [ entry ] surface tool.Record.Reference with
+                | ModelForecastHolds again ->
+                    Expect.equal again.Record.Address tool.Record.Address "the same forecast"
+                    Expect.equal again.Record.Declassified tool.Record.Declassified "cleared as the tool cleared it"
+                | other -> failtestf "must hold at %A, got %A" surface other
+
+            // The same store, judged by a gate that declares no routine.
+            let unrouted =
+                FactDisclosureGate.createWithTaint
+                    (DisclosureTaintConfig.ofLists [ sealedTerms TaintPropagating ] [])
+                    w.Store
+                    w.Events
+
+            for surface in [ FactToolResult; FactNarrativePublication ] do
+                Expect.equal
+                    (ModelForecasts.rederive
+                        (bound w [ entry ])
+                        w.Store
+                        unrouted
+                        w.Scope
+                        "reader"
+                        surface
+                        (tool.Record.Reference.Substring(DeclaredForecast.ReferenceKind.Length + 1))
+                     |> Async.RunSynchronously)
+                    (ModelForecastWithheld sealedPolicy)
+                    "withheld where the surface's own answer withholds it"
+
+            match
+                checkAt
+                    w
+                    (gateOver w [ entry ])
+                    FactToolResult
+                    (stating tool.Record.Points[0].Rendering tool.Record.Reference)
+            with
+            | Grounded _ -> ()
+            | other -> failtestf "must be grounded, got %A" other
+
+        testCase "the certificate names the policies cleared and the routine, and no input value"
+        <| fun () ->
+            let w, inputs = sealedWorld TaintPropagating [ forecastRoutine [ supplier ] ] []
+            let tool = compute w [ entry ] lineName 1 |> ok
+            let gate = gateOver w [ entry ]
+            let document = stating tool.Record.Points[0].Rendering tool.Record.Reference
+
+            let citations =
+                match checkAt w gate FactToolResult document with
+                | Grounded citations -> citations
+                | other -> failtestf "must pass first, got %A" other
+
+            match
+                (gate :?> IInstructedNarrativeGroundingGate)
+                    .CertifyWith(
+                        w.Scope,
+                        "reader",
+                        FactToolResult,
+                        "narrative-model-fcst-sealed",
+                        document,
+                        GroundingCheckOptions.none,
+                        citations
+                    )
+                |> Async.RunSynchronously
+            with
+            | Error reason -> failtestf "the certificate must issue: %s" reason
+            | Ok issued ->
+                let sealedCert =
+                    JsonSerializer.Deserialize<GroundingCertificate>(issued.CertificateJson, PlatformJson.options)
+
+                match sealedCert.Body.Admissions with
+                | Some [ admission ] ->
+                    Expect.equal
+                        (CertificateAdmission.attribute CertificateAdmission.DeclassifiedAttribute admission)
+                        (Some [
+                            sprintf
+                                "spend %s cleared %s by %s"
+                                inputs[0].FactId
+                                sealedPolicy
+                                NarrativeForecasts.FactOperationId
+                        ])
+                        "the input, the policy cleared and the routine"
+                | other -> failtestf "one admission must be sealed, got %A" other
+
+                statesNoSealedValue issued.CertificateJson "the certificate"
+    ]
+
 let composeTests =
     testList "the allowlist on FactsComposeOptions" [
 
@@ -1056,4 +1326,5 @@ let composeTests =
             Expect.isEmpty (refusalsOf [ entry ]) "a well-formed allowlist composes"
     ]
 
-let tests = testList "Forecast with model" [ toolTests; gateTests; composeTests ]
+let tests =
+    testList "Forecast with model" [ toolTests; gateTests; withheldTests; composeTests ]
