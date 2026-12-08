@@ -147,6 +147,7 @@ case ToolUp.Platform DefectWarning ToolUp.Platform.Compose
 case ToolUp.Platform DeleteFailed ToolUp.Platform.Infra
 case ToolUp.Platform Delivered ToolUp.Platform.Jobs
 case ToolUp.Platform Denied ToolUp.Platform.Compose
+case ToolUp.Platform Derived ToolUp.Platform.Compose
 case ToolUp.Platform DerivedFrom ToolUp.Platform.Infra
 case ToolUp.Platform DescriptorSchemaMigration ToolUp.Platform.Compose
 case ToolUp.Platform DescriptorSchemaRejected ToolUp.Platform.Compose

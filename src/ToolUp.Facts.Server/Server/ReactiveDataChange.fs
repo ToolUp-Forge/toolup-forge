@@ -71,8 +71,8 @@ open ToolUp.Platform.Compose
 // **Awaited, not fire-and-forget.** The reaction is part of the same
 // `Async` as the save. Firing it detached would make "the data landed" and
 // "the facts reacted" unordered, which is untestable through a compose
-// root and unobservable in production — the exact shape that let Phase
-// 561's gap sit unnoticed. The cost is bounded by the gate above.
+// root and unobservable in production — the exact shape that lets a wiring
+// gap sit unnoticed. The cost is bounded by the gate above.
 //
 // **The scope rides the change.** `IDataObjectStore.Save` / `Recover` hand
 // the decorator a `scopeId: string` and nothing else, and promoting that
@@ -307,8 +307,8 @@ module ReactiveDataChange =
                             )
         }
 
-    /// The scope source a composed deployment hands the decorator (Phase
-    /// 930): the scope the platform's resolution recorded for the request
+    /// The scope source a composed deployment hands the decorator: the scope
+    /// the platform's resolution recorded for the request
     /// being served, read through `ScopeResolution.forRequest`, the doors'
     /// one read. `None` off the request path (no request, or a request that
     /// has already completed), so such a write rides as carried.
@@ -400,11 +400,37 @@ module GroundedNarrativeTrigger =
     [<Literal>]
     let MovePrefix = "move:"
 
-    /// A change-set entry naming a move, read back: its table, metric and
-    /// subject, and the two facts that say so, as the trigger named them.
-    /// The fact ids are content addresses and never hold a `:`, so they are
-    /// read from the right; the table and the metric are the first two
-    /// segments, and the subject is the rest. `None` for any other entry.
+    [<Literal>]
+    let private PeriodMark = "@"
+
+    [<Literal>]
+    let private PeriodFormat = "yyyyMMdd'T'HHmmss.fffffff'Z'"
+
+    /// How a change-set entry names a derived figure's period in place of a fact:
+    /// a mark no fact id begins with, and the instant written with no `:`.
+    let internal periodMark (period: DateTime) : string =
+        PeriodMark
+        + period.ToString(PeriodFormat, System.Globalization.CultureInfo.InvariantCulture)
+
+    let private tryPeriod (side: string) : DateTime option =
+        match
+            DateTime.TryParseExact(
+                side.Substring PeriodMark.Length,
+                PeriodFormat,
+                System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.AssumeUniversal
+                ||| System.Globalization.DateTimeStyles.AdjustToUniversal
+            )
+        with
+        | true, period -> Some period
+        | false, _ -> None
+
+    /// A change-set entry naming a move, read back: its table, figure and
+    /// subject, and the two facts that say so, or a derived figure's two
+    /// periods, as the trigger named them. The fact ids are content addresses
+    /// and never hold a `:`, and neither does a period, so they are read from
+    /// the right; the table and the figure are the first two segments, and the
+    /// subject is the rest. `None` for any other entry.
     let private tryParseMove (entry: string) : (string * string * string * string * string) option =
         if not (entry.StartsWith(MovePrefix, StringComparison.Ordinal)) then
             None
@@ -443,24 +469,36 @@ module GroundedNarrativeTrigger =
         | Some head -> return GroundedNarrativeMoveFact.Restated(factId, head.FactId)
     }
 
-    /// The moves `change` names, each fact read as it stands now, in the
-    /// change set's order. A change naming no move gives none.
+    /// The moves `change` names, each fact read as it stands now and each
+    /// derived figure by its period, in the change set's order. A change naming
+    /// no move gives none, and a period that does not read is no move.
     let movesOf (store: IFactStore) (scope: ResolvedScope) (change: string list) : Async<GroundedNarrativeMove list> = async {
         let mutable moves: GroundedNarrativeMove list = []
 
-        for table, metric, subject, from, current in change |> List.choose tryParseMove do
-            let! from = standing store scope from
-            let! current = standing store scope current
+        let side (named: string) = async {
+            if named.StartsWith(PeriodMark, StringComparison.Ordinal) then
+                return tryPeriod named |> Option.map GroundedNarrativeMoveFact.Derived
+            else
+                let! fact = standing store scope named
+                return Some fact
+        }
 
-            moves <-
-                {
-                    Table = table
-                    Metric = metric
-                    Subject = subject
-                    From = from
-                    To = current
-                }
-                :: moves
+        for table, metric, subject, from, current in change |> List.choose tryParseMove do
+            let! from = side from
+            let! current = side current
+
+            match from, current with
+            | Some from, Some current ->
+                moves <-
+                    {
+                        Table = table
+                        Metric = metric
+                        Subject = subject
+                        From = from
+                        To = current
+                    }
+                    :: moves
+            | _ -> ()
 
         return List.rev moves
     }

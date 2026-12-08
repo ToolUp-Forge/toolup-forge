@@ -471,6 +471,10 @@ let private movedFact (fact: GroundedNarrativeMoveFact) : string =
         sprintf "fact %s (restated since the run was started: it supersedes %s, which is no longer the figure)" head id
     | GroundedNarrativeMoveFact.Withdrawn id ->
         sprintf "no fact (%s is no longer readable here, so nothing states this figure)" id
+    | GroundedNarrativeMoveFact.Derived period ->
+        sprintf
+            "the figure for the period starting %s (no one fact states it: read the facts it is derived from)"
+            (period.ToString("o", System.Globalization.CultureInfo.InvariantCulture))
 
 /// Each fact a run's moves name that is no longer the one the trigger saw,
 /// one sentence each: what the run's audit row records beside its outcome.
@@ -478,7 +482,8 @@ let overtaken (moves: GroundedNarrativeMove list) : string list = [
     for move in moves do
         for fact in [ move.From; move.To ] do
             match fact with
-            | GroundedNarrativeMoveFact.Current _ -> ()
+            | GroundedNarrativeMoveFact.Current _
+            | GroundedNarrativeMoveFact.Derived _ -> ()
             | GroundedNarrativeMoveFact.Restated(id, head) ->
                 sprintf "%s (%s): fact %s was superseded by %s before the run" move.Subject move.Metric id head
             | GroundedNarrativeMoveFact.Withdrawn id ->

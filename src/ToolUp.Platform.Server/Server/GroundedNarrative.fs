@@ -1096,6 +1096,10 @@ type GroundedNarrativeMoveFact =
     | Restated of factId: string * head: string
     /// No longer readable in the run's scope, so nothing states the figure.
     | Withdrawn of factId: string
+    /// A derived figure, which no one fact states: a sum of cells, or a ratio of
+    /// two sums, at the period starting `period`. The run reads the cells it is
+    /// derived from through its tools.
+    | Derived of period: DateTime
 
 /// One subject a tolerance trigger saw move beyond its tolerance, by the
 /// facts that say so. It carries no figure: the run reads each figure
@@ -1103,13 +1107,14 @@ type GroundedNarrativeMoveFact =
 type GroundedNarrativeMove = {
     /// The declared fact table whose commit asked the question.
     Table: string
-    /// The scalar metric that moved.
+    /// The figure that moved: a scalar metric, or a figure derived from one,
+    /// named as the trigger names it ("revenue summed to region").
     Metric: string
     /// The subject's path, joined by `>`.
     Subject: string
-    /// The fact the move is measured from.
+    /// The fact, or the derived figure's period, the move is measured from.
     From: GroundedNarrativeMoveFact
-    /// The newest fact: the figure that moved.
+    /// The newest fact, or the derived figure's newest period: what moved.
     To: GroundedNarrativeMoveFact
 }
 

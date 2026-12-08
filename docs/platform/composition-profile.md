@@ -9,7 +9,7 @@ layers, companion slots and settings forge composes, registered as found on forg
 
 ## Which profile version this release satisfies
 
-**This release of forge satisfies `server-app-host` 8.1**, the version in `spec/composition-profile.md`, its
+**This release of forge satisfies `server-app-host` 8.2**, the version in `spec/composition-profile.md`, its
 registry and its fixture manifest. The profile is versioned with the surface it describes, so the version a forge
 release satisfies is the one in that release's own `spec/` folder. Pin a profile version, not a forge commit; a
 profile version moves only when its vocabulary does (§P1 of the profile).
@@ -206,6 +206,12 @@ grain the declared one holds a whole number of (§P2.29.2), complete periods onl
 read so; forge's `forecast` tool does this
 ([`docs/migrations/1497-forecast-reads-a-finer-grain.md`](../migrations/1497-forecast-reads-a-finer-grain.md)). It is
 additive: no composition's verdict changes and a series holding a fact at its own grain is read as before.
+
+8.2 gives a tolerance trigger two optional members, `level` and `denominator` (§P3.4), so it asks about the figure a
+reader sees: the metric summed to a level of the table's hierarchy, or the ratio of two of the table's metrics, cell
+by cell or each summed to the level. Both reduce to `ToleranceTrigger.Figure`
+([`docs/migrations/1533-derived-figure-triggers.md`](../migrations/1533-derived-figure-triggers.md)). It is additive: a
+composition without either member encodes as before, with the same verdict.
 
 ## How the check works
 

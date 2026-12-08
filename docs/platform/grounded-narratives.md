@@ -1198,6 +1198,7 @@ app
                 RunKey = "reading-change"
                 Table = "sensor.reading"
                 Metric = "temperature"
+                Figure = ToleranceFigure.Cell
                 Subjects = None
                 Comparison = ToleranceComparison.PreviousDelivery
                 Tolerance = Tolerance.Relative 0.10m
@@ -1205,6 +1206,22 @@ app
         ]
 }
 ```
+
+**The figure a trigger compares.** `Figure` names what moves, and a subject is a path in the table's hierarchy:
+
+| `Figure` | The figure at a period | Its subjects |
+|---|---|---|
+| `Cell` | the metric's fact, as the table states it | the table's own |
+| `RollUp level` | the metric summed over the table's subjects under each subject at `level` | the subjects at `level` |
+| `Ratio (denominator, None)` | the metric over the `denominator` metric, subject by subject | the table's own |
+| `Ratio (denominator, Some level)` | each summed to `level`, then divided | the subjects at `level` |
+
+The level is one of the table's hierarchy's declared levels, above the table's own, and a summed metric is one the
+metric registry declares `RollUp.Additive`; a denominator is a scalar metric of the same table, never the metric
+itself. A recorded gap among the facts a figure sums leaves no figure, exactly as a gap does for a cell. **A
+denominator of zero, or one no fact states, leaves the ratio undefined, never a zero:** that subject did not move, and
+an Info line names it with the reason. A derived figure is stated by no one fact, so the move names it by the period
+it was observed at and the run reads it through the facts it is derived from.
 
 The newest period is the newest the table holds a fact of the metric for, over any subject. It is compared with:
 
@@ -1240,7 +1257,8 @@ tolerance, whatever its limit, and zero to zero is no move.
 Several triggers may name one run. It is enqueued at most once per unit of work, however many tables they watch.
 
 The job's change set names each move as `move:<table>:<metric>:<subject>:<from fact>-><to fact>`, with the period it
-was observed at and a digest of the figures. It carries no figure itself, because a job's payload is not a disclosure
+was observed at and a digest of the figures. A derived figure's entry names the figure in place of the metric
+(`revenue summed to region`) and each side as `@` and the start of its period, since no one fact states it. It carries no figure itself, because a job's payload is not a disclosure
 surface. The run reads its figures through the fact tools, under each fact's disclosure stance, as every run does.
 
 **What the run is told moved.** The job hands the run its moves on `GroundedNarrativeRequest.Moves`, one
@@ -1254,13 +1272,16 @@ other claim.
 | Still the head of its lineage | `Current` | the fact, by id |
 | Superseded since the trigger named it | `Restated (fact, head)` | the head, by id, and that it supersedes the named fact |
 | No longer readable in the run's scope | `Withdrawn` | that no fact states the figure |
+| A derived figure, named by its period | `Derived period` | the period, and that it reads the facts the figure is derived from |
 
 A superseded or unreadable fact is never handed to the model as the figure. The run's audit row names each one in
 `Overtaken`, beside its outcome. A run given no moves (a data arrival, a cadence, a regeneration, a report schedule)
 builds its instruction byte for byte as before.
 
-A trigger written wrongly is refused at the call. A table no module declares, a metric the table does not carry, or
-a column that is not `Scalar` is refused by the `fact-tolerance-triggers` preflight at startup. Every other refusal on
+A trigger written wrongly is refused at the call: a roll-up naming no level, a ratio naming no denominator, or a
+metric divided by itself. A table no module declares, a metric or denominator the table does not carry, a column that
+is not `Scalar`, a level the table's hierarchy does not declare or that is not above the table's own, and a sum of a
+metric not declared additive are refused by the `fact-tolerance-triggers` preflight at startup. Every other refusal on
 the path is logged at Warning with the run key and the table, and none reaches the commit: no scheduler composed, a
 schedule or trigger refused, a fault reading the facts, and a commit with no resolved scope to carry the run. A fault
 is never read as nothing having moved.

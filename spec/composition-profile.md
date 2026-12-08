@@ -1,6 +1,6 @@
 # forge composition profile — `server-app-host`
 
-**Profile version 8.1.** forge's evaluator profile of the **App-composition wire specification, format version 1**
+**Profile version 8.2.** forge's evaluator profile of the **App-composition wire specification, format version 1**
 (<https://github.com/Fuaran-Build/fuaran-app-composition-specification>, cited throughout as *core*). Sections §P1–§P8 are **normative** within this profile. §P0 and Appendix P-A
 are not.
 
@@ -47,7 +47,7 @@ Each shape this profile fills in is the core's, cited by its section: the root (
 | | |
 |---|---|
 | Profile identifier | `server-app-host` |
-| Profile version | 8.1 |
+| Profile version | 8.2 |
 | Profile kind | vocabulary (core §8.6) |
 | Core | App-composition wire specification, format version 1 — <https://github.com/Fuaran-Build/fuaran-app-composition-specification> |
 | Core version | 1 |
@@ -623,6 +623,18 @@ facts of the finer periods it spans, complete periods only, for a metric whose r
 finer grain the declaration's holds a whole number of, and refuses by name a series it cannot read so. No node kind,
 member, token, composition rule or refusal class moves: a composition valid at 8.0 is valid at 8.1 with the same
 verdict, and a series holding a fact at its declaration's own grain is read as it was.
+
+**8.1 → 8.2 lets a tolerance trigger ask about a derived figure, additively.** Until 8.2 a trigger compared one scalar
+metric cell by cell, so a question about a figure a reader sees (a metric summed by a level of the hierarchy, or a
+ratio of two measures) fired on single cells the question never reads, and a ratio could not be asked at all. 8.2
+gives the trigger object two OPTIONAL members (§P3.4): `level`, a level of the table's hierarchy above the table's own,
+to which the metric is summed, and `denominator`, another scalar column of the table the metric is divided by, summed
+to the same level when one is named. The level is named in the hierarchy's own vocabulary (§P3.4's `subjectDefinitions`
+`levels`), and a sum is admitted only for a metric whose roll-up is `additive` (§P2.8.8). No refusal class is added:
+§P4.24 widens, so a level the hierarchy does not have or that is not above the table's own, a denominator the table
+does not carry as a scalar or equal to the metric, and a sum of a metric not declared additive are each
+`narrative-malformed`. Every 8.1 composition carries neither member, so it encodes byte for byte as before and is valid
+at 8.2 with the same verdict.
 
 ## §P2. Token vocabularies
 
@@ -1524,6 +1536,8 @@ A trigger object, its members in this order:
 |---|---|---|
 | `table` | string | REQUIRED; the `id` of a declared fact table (§P4.24) |
 | `metric` | string | REQUIRED; a metric that table carries as a scalar (§P4.24) |
+| `denominator` | string | OPTIONAL (8.2); a second metric that table carries as a scalar, never `metric` (§P4.24); absent for no ratio |
+| `level` | string | OPTIONAL (8.2); a level of the table's hierarchy above the table's own (§P4.24); absent for the figure cell by cell |
 | `subjects` | array of string | OPTIONAL; absent for every subject of the table, never empty |
 | `comparison` | string | REQUIRED; `previousDelivery`, or `daysBefore:` and a day count |
 | `tolerance` | string | REQUIRED; `absolute:` or `relative:` and a decimal |
@@ -1603,8 +1617,18 @@ surface may disclose. The node's `id` is the run's stable key. Its one admissibl
     leading zero but a lone `0`, optionally a point and more digits. A move is beyond the tolerance only when strictly
     greater, so `absolute:0` admits any move. Under `relative`, any move from a compared figure of zero is beyond the
     tolerance, and zero to zero is no move.
-  - `subjects` are subject paths, each level joined by `>`. No entry is blank, and none appears twice. A subject
-    with no fact at either period, or with a recorded absence at either, has not moved: an absence is never a zero.
+  - `subjects` are subject paths, each level joined by `>`, through `level` when the trigger names one. No entry is
+    blank, and none appears twice. A subject with no fact at either period, or with a recorded absence at either, has
+    not moved: an absence is never a zero.
+  - `level` and `denominator` (8.2) name a derived figure in place of the metric as each cell states it. With `level`
+    the figure is the metric summed to that level: one figure per subject at the level (the path through it, so every
+    level above it is kept), the total of the table's cells beneath it, and a recorded absence in any of those cells is
+    an absence of the total. With `denominator` the figure is the metric over the denominator, cell by cell, or each
+    summed to `level` and the totals divided. A denominator that is zero, or absent at a period, gives no figure there:
+    the subject has not moved, and a host says so where it says why nothing was compared. It never divides by it. The
+    newest period is the newest the table holds a fact of `metric` for. A host tells the run it enqueues which figure
+    moved, for which subject and between which periods; no one fact states a derived figure, so the run reads the
+    cells it is derived from.
 - `allowsConjecture`, when `"true"`, permits the run to state a hypothesis the facts do not establish (6.7). A host
   publishes such a statement only marked as a conjecture, distinct from the narrative's grounded prose, and the mark
   does not relax the publication check: a conjecture carries no number, and every number the narrative states
@@ -2691,8 +2715,12 @@ entry twice in `dependsOnMetrics` or `onCommit`; `cadence` and `runsAs` both pre
 honoured; and,
 when `triggers` is present (7.3), at least one trigger and no trigger twice, each trigger's members in §P3.4's grammar,
 its `table` the `id` of a fact table some `moduleRef` declares, and its `metric` one of that table's `metrics`, carried
-by a column whose `shape`, where the table declares a `definition`, is `scalar`. A question about a table that is not there, or a figure that cannot be compared,
-never fires, and a reader of the composition would believe it could.
+by a column whose `shape`, where the table declares a `definition`, is `scalar`; its `denominator`, when present (8.2),
+another of that table's `metrics`, not `metric`, held to the same `shape`; and its `level`, when present (8.2), one of
+the `levels` of the subject definition the table's `definition` names as its `hierarchy`, above the table's own
+`level`, with every metric it sums (`metric`, and `denominator` when present) one whose `rollUp` `kind` is `additive`.
+A question about a table that is not there, or a figure that cannot be compared, never fires, and a reader of the
+composition would believe it could.
 
 A narrative carrying `template` (7.10) is held to this rule, and to §P4.21–§P4.23, as the narrative the template expands
 to (§P3.4): its prompt and its sections are the expansion's, so a template supplies the non-empty prompt and the
