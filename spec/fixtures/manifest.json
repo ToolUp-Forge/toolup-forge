@@ -3,7 +3,7 @@
   "formatVersion": 1,
   "profile": "server-app-host",
   "profileKind": "vocabulary",
-  "profileVersion": "8.1",
+  "profileVersion": "8.2",
   "registry": "../registry.json",
   "conformanceFamilies": [
     "document",
@@ -2198,6 +2198,76 @@
       "reject": "narrative-malformed",
       "detect": "profile",
       "description": "One trigger written twice (section P4.24, widened at 7.3). Each is in its grammar and names a declared table and metric; the second asks nothing the first did not."
+    },
+    {
+      "id": "profile-server-app-host/tolerance-trigger-derived-figure",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "round-trip",
+      "file": "profile-server-app-host/tolerance-trigger-derived-figure.json",
+      "sha256": "6531d884e0a0128b86b90633d2b0bcda04dca0fb5f192acf4ebc2516c24cd1a1",
+      "description": "Tolerance triggers over derived figures (8.2, section P3.4): one narrative asks about revenue summed to the region level of a two-level hierarchy, and about revenue over visits each summed to region, seven days back; another asks about revenue over visits cell by cell for two sites. Both metrics are declared additive. The vector pins denominator and level between metric and subjects, in that order."
+    },
+    {
+      "id": "profile-server-app-host/reject-tolerance-trigger-level-undeclared",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-tolerance-trigger-level-undeclared.json",
+      "sha256": "ad8b7494277b15b330f93409d3aca30325979cefe2263939b1bef7a214e77ce8",
+      "reject": "narrative-malformed",
+      "detect": "profile",
+      "description": "A tolerance trigger summing to a level its table's hierarchy does not have (section P4.24, widened at 8.2). Every other member is in its grammar: a sum to a level that is not there has no figure."
+    },
+    {
+      "id": "profile-server-app-host/reject-tolerance-trigger-level-not-above",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-tolerance-trigger-level-not-above.json",
+      "sha256": "b5e6005b893580346380592219126d00ffa7997752bd097c86cdc08ae913dd68",
+      "reject": "narrative-malformed",
+      "detect": "profile",
+      "description": "A tolerance trigger naming its table's own level as the level summed to (section P4.24, widened at 8.2). The figure cell by cell has one spelling, the absent member."
+    },
+    {
+      "id": "profile-server-app-host/reject-tolerance-trigger-denominator-undeclared",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-tolerance-trigger-denominator-undeclared.json",
+      "sha256": "68df9428c391da0a860504803648ec2c684b76b4d5ddb66f4ff241895cb87a8c",
+      "reject": "narrative-malformed",
+      "detect": "profile",
+      "description": "A tolerance trigger dividing by a metric its table does not carry (section P4.24, widened at 8.2). A ratio over a column that is not there has no figure."
+    },
+    {
+      "id": "profile-server-app-host/reject-tolerance-trigger-denominator-is-metric",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-tolerance-trigger-denominator-is-metric.json",
+      "sha256": "e72dcefcd9e0e5c4d7ed04733f1b7ba006156899b4855174134bd66088baaf27",
+      "reject": "narrative-malformed",
+      "detect": "profile",
+      "description": "A tolerance trigger dividing its metric by itself (section P4.24, widened at 8.2). The ratio is one wherever it is defined, so it never moves."
+    },
+    {
+      "id": "profile-server-app-host/reject-tolerance-trigger-sum-not-additive",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-tolerance-trigger-sum-not-additive.json",
+      "sha256": "039ac904437849b0499f7a89795cdae265f94b4d46642c5e2458b81ed87abfda",
+      "reject": "narrative-malformed",
+      "detect": "profile",
+      "description": "A tolerance trigger summing a metric whose roll-up is nonAdditive to a level (section P4.24, widened at 8.2). A total of a figure that does not sum is not a figure a reader sees."
     },
     {
       "id": "profile-server-app-host/principal-user-forms",

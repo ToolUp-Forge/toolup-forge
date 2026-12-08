@@ -49,3 +49,57 @@ existing trigger had. It is still breaking (a record gaining a field), and so ar
 In the composition profile, the trigger object gains two OPTIONAL members, `denominator` and `level`, after `metric`.
 `server-app-host` moves 8.1 → 8.2, additively: no refusal class is added, §P4.24 (`narrative-malformed`) widens, and a
 composition without either member encodes byte for byte as before with the same verdict.
+
+**Who:** a composition root that constructs a `ToleranceTrigger`; code that reads a `ToleranceMove`,
+`ToleranceReading` or `GroundedNarrativeMoveFact`, or calls `ToleranceTrigger.read`, `undeclared` or `decorate`; and an
+evaluator that reduces a composition's `groundedNarrative.triggers`.
+
+**What changes:** every trigger you construct names its figure. `Figure = ToleranceFigure.Cell` keeps the trigger
+exactly as it was: the same moves, the same change-set entries, the same jobs.
+
+## The composition root
+
+```diff
+ {
+     RunKey = "reading-change"
+     Table = "sensor.reading"
+     Metric = "temperature"
++    Figure = ToleranceFigure.Cell
+     Subjects = None
+     Comparison = ToleranceComparison.PreviousDelivery
+     Tolerance = Tolerance.Relative 0.10m
+ }
+```
+
+A derived figure names it instead: `Figure = ToleranceFigure.RollUp "region"`, or
+`Figure = ToleranceFigure.Ratio("visits", Some "region")`. A summed metric must be declared `RollUp.Additive` and the
+table's hierarchy must declare the level, so compose the metric registry the declarations live in (`Grounding`).
+
+## The code that reads a move
+
+A `ToleranceMove` holds `From` and `To` as `Fact list`: match `[ fact ]` where you read the one fact of a cell trigger.
+A `ToleranceReading.Compared` is `Compared(moves, undefined)`; the second list says which subjects had no defined
+figure, and is empty for a cell trigger. A match on `GroundedNarrativeMoveFact` adds a `Derived period` arm.
+
+## The composition
+
+Nothing to change. An evaluator that mirrors the profile reads the two optional members, `denominator` and `level`,
+holds them to §P4.24, and reduces them to `ToleranceTrigger.Figure`: neither is `Cell`, `level` alone is `RollUp`, and
+`denominator` is `Ratio` with the level when one is named.
+
+```diff
+   "metric": "revenue",
++  "level": "region",
+   "comparison": "previousDelivery",
+```
+
+## Verify
+
+The build names every construction that lacks `Figure`. A cell trigger's job payload is unchanged. A roll-up trigger's
+change set holds `move:<table>:<metric> summed to <level>:<subject>:@<period>->@<period>`. A level the hierarchy does not
+declare, a level not above the table's, or a sum of a metric not declared additive fails the `fact-tolerance-triggers`
+preflight at startup.
+
+## Rollback
+
+Pin the previous release and remove the `Figure` lines.

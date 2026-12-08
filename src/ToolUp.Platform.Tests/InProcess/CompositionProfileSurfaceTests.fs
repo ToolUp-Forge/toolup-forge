@@ -2970,6 +2970,127 @@ let narrativeLearningFindings (p: Profile) (read: string -> JsonElement) : strin
         "no accepted vector carries a learning loop, so §P3.24 went untested"
 ]
 
+// ── 3m. a tolerance trigger's derived figure ─────────────────────────
+
+/// §P4.24's derived-figure clauses (8.2) over one composition: each trigger naming a `denominator` or a `level`, held
+/// to the fact table, hierarchy and metric definitions the composition declares. Each fault is a kind and a sentence.
+let private toleranceFigureFaults (doc: JsonElement) : (string * string) list = [
+    let modules = nodesOfKind "moduleRef" doc
+
+    let byId (items: JsonElement list) =
+        items
+        |> List.choose (fun item -> str "id" item |> Option.map (fun id -> id, item))
+        |> Map.ofList
+
+    let tables = modules |> List.collect (elements "factTables") |> byId
+
+    let hierarchies =
+        modules
+        |> List.collect (elements "subjectDefinitions")
+        |> byId
+        |> Map.map (fun _ h -> strings (prop "levels" h))
+
+    let additive =
+        modules
+        |> List.collect (elements "metricDefinitions")
+        |> List.filter (fun m -> prop "rollUp" m |> Option.bind (str "kind") = Some "additive")
+        |> List.choose (str "id")
+        |> Set.ofList
+
+    for n in nodesOfKind "groundedNarrative" doc do
+        for t in elements "triggers" n do
+            let at =
+                sprintf
+                    "%s: the trigger on %s"
+                    (str "id" n |> Option.defaultValue "?")
+                    (str "table" t |> Option.defaultValue "?")
+
+            let metric = str "metric" t
+            let denominator = str "denominator" t
+
+            match str "table" t |> Option.bind tables.TryFind with
+            | None -> ()
+            | Some table ->
+                let definition = prop "definition" table
+
+                match denominator with
+                | Some d when Some d = metric -> "itself", sprintf "%s divides its metric by itself" at
+                | Some d when not (List.contains d (strings (prop "metrics" table))) ->
+                    "denominator", sprintf "%s divides by %s, which its table does not carry" at d
+                | Some d when
+                    definition
+                    |> Option.exists (
+                        elements "columns"
+                        >> List.exists (fun c -> str "metric" c = Some d && str "shape" c <> Some "scalar")
+                    )
+                    ->
+                    "denominator", sprintf "%s divides by %s, which its table does not carry as a scalar" at d
+                | _ -> ()
+
+                match str "level" t with
+                | None -> ()
+                | Some level ->
+                    let levels =
+                        definition
+                        |> Option.bind (str "hierarchy")
+                        |> Option.bind hierarchies.TryFind
+                        |> Option.defaultValue []
+
+                    let own =
+                        definition
+                        |> Option.bind (str "level")
+                        |> Option.bind (fun own -> List.tryFindIndex ((=) own) levels)
+
+                    match List.tryFindIndex ((=) level) levels, own with
+                    | None, _ -> "level", sprintf "%s sums to %s, which its hierarchy does not have" at level
+                    | Some kept, Some own when kept >= own ->
+                        "above", sprintf "%s sums to %s, which is not above its table's own level" at level
+                    | _ ->
+                        for summed in Option.toList metric @ Option.toList denominator do
+                            if not (additive.Contains summed) then
+                                "additive", sprintf "%s sums %s, which is not declared additive" at summed
+]
+
+/// §P4.24's derived-figure clauses, executed over every vector. Only a `narrative-malformed` vector may fail them,
+/// every kind of fault is exhibited by one, and the accepted vectors carry a roll-up, a ratio summed to a level and
+/// a ratio cell by cell, so a vector accepted or refused for the wrong reason goes red.
+let toleranceFigureFindings (p: Profile) (read: string -> JsonElement) : string list = [
+    let exhibited = Collections.Generic.HashSet<string>()
+    let carried = Collections.Generic.HashSet<string>()
+
+    for e in vectorEntries p do
+        let id = str "id" e |> Option.defaultValue "?"
+        let doc = read (str "file" e |> Option.defaultValue "")
+        let faults = toleranceFigureFaults doc
+
+        match str "reject" e with
+        | Some "narrative-malformed" ->
+            for kind, _ in faults do
+                exhibited.Add kind |> ignore
+        | Some rule ->
+            for _, fault in faults do
+                sprintf "%s: refused as %s, and it also fails §P4.24: %s" id rule fault
+        | None ->
+            for _, fault in faults do
+                sprintf "%s: §P4.24 refuses it, and the vector does not say so: %s" id fault
+
+            if str "kind" e = Some "round-trip" || str "kind" e = Some "accept" then
+                for t in nodesOfKind "groundedNarrative" doc |> List.collect (elements "triggers") do
+                    match str "denominator" t, str "level" t with
+                    | None, Some _ -> carried.Add "a roll-up" |> ignore
+                    | Some _, Some _ -> carried.Add "a ratio summed to a level" |> ignore
+                    | Some _, None -> carried.Add "a ratio cell by cell" |> ignore
+                    | None, None -> ()
+
+    for kind in [ "itself"; "denominator"; "level"; "above"; "additive" ] do
+        if not (exhibited.Contains kind) then
+            sprintf "no narrative-malformed vector commits a %s fault in a derived figure, so it went untested" kind
+
+    for figure in [ "a roll-up"; "a ratio summed to a level"; "a ratio cell by cell" ] do
+        if not (carried.Contains figure) then
+            sprintf "no accepted vector's trigger asks about %s, so §P3.4's derived figure went untested" figure
+]
+
 // ── 3n. the member grammar ───────────────────────────────────────────
 
 /// §P3.0's forms, closed here as well as in the registry's `memberGrammar`, so a form added to the registry alone is a
@@ -4589,6 +4710,11 @@ let tests =
         }
 
         test "the document's tables and the registry say the same things" { expectNone (documentFindings (load ())) }
+
+        test "a tolerance trigger's derived figure names what its table declares, above its level, summing what adds" {
+            let p = load ()
+            expectNone (toleranceFigureFindings p (readVector p))
+        }
 
         test "the setting grammars admit every accepted vector and refuse every knob-value-unregistered one" {
             expectNone (grammarFindings (load ()))
