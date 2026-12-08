@@ -3,7 +3,7 @@
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
   </PropertyGroup>
   <PropertyGroup>
-    <!-- Phase 1127 — one pin per PRODUCING repository (see the
+    <!-- one pin per PRODUCING repository (see the
          PackageVersion entries beside FSharp.Core). Both are public:
          released versions on nuget.org, never a local-feed build. -->
     <FuaranRestorePath>public</FuaranRestorePath>
@@ -38,11 +38,11 @@
   <PropertyGroup>
     <!-- The Fuaran-UI repository's pin, for Fuaran.UI and Fuaran.UI.Charts
          (ToolUp.Facts.Presentation, and InterPlatform's fit-diagnostic
-         charts). Public: a release on nuget.org. 0.113.0 is built on the
-         same Fuaran.Core and Fuaran.Compute line as 0.112.0: every package of
-         it that a pin here names floors Core at 0.46.0 and Compute at 0.50.1,
-         the pins above, so the raise moves no other pin. -->
-    <FuaranUIVersion>0.113.0</FuaranUIVersion>
+         charts). Public: a release on nuget.org. 0.113.1 is a patch release on
+         the same Fuaran.Core and Fuaran.Compute line: every package of it that
+         a pin here names floors Core at 0.46.0 and Compute at 0.50.1, the pins
+         above, so the raise moves no other pin. -->
+    <FuaranUIVersion>0.113.1</FuaranUIVersion>
     <!-- The pin for Fuaran.MVU and its React adapter, Fuaran.MVU.React, one
          repository's packages released together: the model-update-view
          runtime the client shell mounts on (ToolUp.Platform.Client). Public:
@@ -54,7 +54,7 @@
     <FuaranMvuVersion>0.2.0</FuaranMvuVersion>
   </PropertyGroup>
   <!--
-    Phase 11.C.1 (2026-05-08) Paket -> CPM migration. Versions are
+    The Paket -> CPM migration (2026-05-08). Versions are
     ported verbatim from paket.lock. Add a new <PackageVersion>
     entry here for any new dependency; consumers reference it via
     <PackageReference Include="..." /> (no Version attribute).
@@ -64,19 +64,19 @@
          package requires: AWSSDK.S3 4.0.23.3 and AWSSDK.SecretsManager
          4.0.4.23 both depend on AWSSDK.Core [4.0.7.1, 5.0.0), so Core is
          pinned at or above 4.0.7.1. Bump the three together — a v3 Core
-         under a v4 service package is an unsupported mix. Phase 1035
-         raised it to 4.0.102.1: AWSSDK.Athena 4.0.100.11 and
+         under a v4 service package is an unsupported mix. A later
+         raise took it to 4.0.102.1: AWSSDK.Athena 4.0.100.11 and
          AWSSDK.RedshiftDataAPIService 4.0.102.5 (the two warehouse data
          sources below) require AWSSDK.Core >= 4.0.102.1, so the older pin
          was a NU1605 downgrade in both projects. -->
     <PackageVersion Include="AWSSDK.Core" Version="4.0.102.1" />
     <PackageVersion Include="AWSSDK.S3" Version="4.0.23.4" />
     <PackageVersion Include="AWSSDK.SecretsManager" Version="4.0.4.24" />
-    <!-- Phase 22a — AWS KMS-backed IBlobEncryptionKeyResolver (envelope
+    <!-- AWS KMS-backed IBlobEncryptionKeyResolver (envelope
          encryption via GenerateDataKey / Decrypt). 4.0.x line tracks the
          pinned AWSSDK.Core 4.0.7.1. -->
     <PackageVersion Include="AWSSDK.KeyManagementService" Version="4.0.4.4" />
-    <!-- Phase 16 — AWS Lambda host adapter companion (src/Hosts/AwsLambda).
+    <!-- AWS Lambda host adapter companion (src/Hosts/AwsLambda).
          APIGatewayEvents carries the three trigger payload types
          (APIGatewayHttpApiV2ProxyRequest/Response, APIGatewayProxyRequest/
          Response, ApplicationLoadBalancerRequest/Response); .Core carries
@@ -97,12 +97,12 @@
     <PackageVersion Include="Azure.Data.Tables" Version="12.10.0" />
     <PackageVersion Include="Azure.Identity" Version="1.21" />
     <PackageVersion Include="Azure.Security.KeyVault.Secrets" Version="4.11" />
-    <!-- Phase 22a — Azure Key Vault-backed IBlobEncryptionKeyResolver
+    <!-- Azure Key Vault-backed IBlobEncryptionKeyResolver
          (envelope encryption: a local AES-256 DEK wrapped/unwrapped by a
          Key Vault KEK via CryptographyClient). Lockstep with the
          KeyVault.Secrets 4.11 line. -->
     <PackageVersion Include="Azure.Security.KeyVault.Keys" Version="4.10.0" />
-    <!-- Phase 16c — Azure Monitor OTel distro for the
+    <!-- Azure Monitor OTel distro for the
          ToolUp.Cloud.Azure umbrella. First-party Microsoft-published
          all-in-one Azure Monitor exporter; bundles metric + trace
          exporters with a single configure call
@@ -153,11 +153,11 @@
     <PackageVersion Include="Farmer" Version="1.9.27" />
     <PackageVersion Include="Feliz" Version="3.3.3" />
     <PackageVersion Include="Feliz.CompilerPlugins" Version="3.1" />
-    <!-- Phase 92 — opt-in server-side Feliz DSL for SSR layouts
+    <!-- opt-in server-side Feliz DSL for SSR layouts
          (ToolUp.PublicRendering FelizLayout adapter). MIT; depends on
          FSharp.Core only. See docs/design/feliz-viewengine-evaluation.md. -->
     <PackageVersion Include="Feliz.ViewEngine" Version="1.0.3" />
-    <!-- Phase 443 — WebAuthn / passkey auth companion
+    <!-- WebAuthn / passkey auth companion
          (src/AuthProviders/Passkey). MIT-licensed (GP 2); isolated to the
          companion package (GP 1) — ToolUp.Platform.* carries no Fido2NetLib
          reference. Pulls Fido2.Models + NSec.Cryptography + System.Formats.Cbor
@@ -166,7 +166,7 @@
     <PackageVersion Include="FParsec" Version="1.1.1" />
     <PackageVersion Include="FSharp.Control.Reactive" Version="5.0.5" />
     <PackageVersion Include="FSharp.Core" Version="10.1.300" />
-    <!-- Phase 1127 — the published Apache-2.0 Fuaran libraries the fact
+    <!-- the published Apache-2.0 Fuaran libraries the fact
          browse's view slice rides: `Fuaran.Core.Column` (the canonical
          columnar `Table` and its wire codec) and `Fuaran.Compute.DataFrame`
          (the `Transform` algebra and its reference evaluator). Both are
@@ -186,7 +186,7 @@
          docs/platform/open-core-boundary.md. -->
     <PackageVersion Include="Fuaran.Core.Column" Version="$(FuaranCoreVersion)" />
     <PackageVersion Include="Fuaran.Compute.DataFrame" Version="$(FuaranComputeVersion)" />
-    <!-- Phase 1348 — the published Apache-2.0 dataset model a module declares
+    <!-- the published Apache-2.0 dataset model a module declares
          over its fact tables (ToolUp.Facts.Server only): `Fuaran.DB` (tables,
          relations, measures, the pipeline check, ModelProjection and the AI
          tools surface). The core package only. It restores from nuget.org at
@@ -206,7 +206,7 @@
          package's, read from nuget.org at the one fuaran-method-cards pin.
          See docs/platform/facts.md. -->
     <PackageVersion Include="Fuaran.MethodCards" Version="$(FuaranMethodCardsVersion)" />
-    <!-- Phase 1129 — the published Apache-2.0 Fuaran-UI libraries the fact
+    <!-- the published Apache-2.0 Fuaran-UI libraries the fact
          presentation builders, and InterPlatform's fit-diagnostic charts
          (the second consumer of this pin), draw with: `Fuaran.UI` (the node vocabulary
          and its pre-emit validator) and `Fuaran.UI.Charts` (the chart
@@ -216,7 +216,7 @@
          resolve at the pins above. See docs/platform/open-core-boundary.md. -->
     <PackageVersion Include="Fuaran.UI" Version="$(FuaranUIVersion)" />
     <PackageVersion Include="Fuaran.UI.Charts" Version="$(FuaranUIVersion)" />
-    <!-- Phase 1130 — the published Apache-2.0 Fuaran-UI browser renderer the
+    <!-- the published Apache-2.0 Fuaran-UI browser renderer the
          conversation panel draws a block part with (ToolUp.AI.Client only).
          Same repository, same pin; Fable-clean (sources under fable/). Its
          npm imports (react, react-dom, ag-grid, ag-charts) are the ones the
@@ -249,7 +249,7 @@
     <PackageVersion Include="Fuaran.UI.Ops.Abstractions" Version="$(FuaranUIVersion)" />
     <PackageVersion Include="Fuaran.UI.Ops" Version="$(FuaranUIVersion)" />
     <PackageVersion Include="Fuaran.UI.OpStream.Abstractions" Version="$(FuaranUIVersion)" />
-    <!-- Phase 195 — compile-time auth/audit analyzer (src/ToolUp.Remoting.Analyzers).
+    <!-- compile-time auth/audit analyzer (src/ToolUp.Remoting.Analyzers).
          0.36.0 tracks the F# 10 FCS line (FSharp.Compiler.Service 43.10.101);
          the analyzer package consumes it host-provided (PrivateAssets="all").
          FSharp.Analyzers.SDK.Testing drives the analyzer-fixture test pack. -->
@@ -259,10 +259,10 @@
     <PackageVersion Include="Giraffe" Version="8.2" />
     <PackageVersion Include="Giraffe.ViewEngine" Version="1.4" />
     <PackageVersion Include="Google.Api.Gax" Version="4.13.1" />
-    <!-- Phase 239 — OpenFeature flag-provider companion (opt-in). -->
+    <!-- OpenFeature flag-provider companion (opt-in). -->
     <PackageVersion Include="OpenFeature" Version="2.3.0" />
     <PackageVersion Include="Google.Api.Gax.Rest" Version="4.13.1" />
-    <!-- Phase 1035 — the Google.Apis line moved 1.73 -> 1.74 together:
+    <!-- the Google.Apis line moved 1.73 -> 1.74 together:
          Google.Cloud.BigQuery.V2 3.12.0 (ToolUp.DataSources.BigQuery)
          requires Google.Apis / Google.Apis.Auth >= 1.74.0 through
          Google.Apis.Bigquery.v2 1.74.0.4090, so a 1.73 pin was a NU1605
@@ -271,7 +271,7 @@
     <PackageVersion Include="Google.Apis.Auth" Version="1.74" />
     <PackageVersion Include="Google.Apis.Core" Version="1.74" />
     <PackageVersion Include="Google.Apis.Storage.v1" Version="1.74.0.4115" />
-    <!-- Phase 10f — Google Analytics 4 connector companion
+    <!-- Google Analytics 4 connector companion
          (src/DataSources/GoogleAnalytics). Companion-only deps (GP 1):
          no ToolUp.Platform.* project references either package.
          `Google.Analytics.Data.V1Beta` is the GA4 Data API (reports) and
@@ -288,7 +288,7 @@
          `Google.Apis.Core` above; move the four together. -->
     <PackageVersion Include="Google.Analytics.Data.V1Beta" Version="2.0.0-beta10" />
     <PackageVersion Include="Google.Apis.GoogleAnalyticsAdmin.v1beta" Version="1.74.0.4107" />
-    <!-- Phase 16 — Google Cloud Functions host adapter companion
+    <!-- Google Cloud Functions host adapter companion
          (src/Hosts/GoogleCloudFunctions). Framework carries the
          `IHttpFunction` interface the adapter implements; Hosting
          carries the entry-point helpers consumers use to bootstrap
@@ -296,19 +296,19 @@
          compatibility for net10.0. -->
     <PackageVersion Include="Google.Cloud.Functions.Framework" Version="3.0.1" />
     <PackageVersion Include="Google.Cloud.Functions.Hosting" Version="3.0.1" />
-    <!-- Phase 2b — GCP Secret Manager ISecretStore companion
+    <!-- GCP Secret Manager ISecretStore companion
          (src/Secrets/GcpSecretManager). Companion-only dep (GP 1): the
          SDK core never references the GCP Secret Manager SDK; only the
          opt-in companion package pulls it in. -->
     <PackageVersion Include="Google.Cloud.SecretManager.V1" Version="2.7.0" />
-    <!-- Phase 22a — GCP Cloud KMS-backed IBlobEncryptionKeyResolver
+    <!-- GCP Cloud KMS-backed IBlobEncryptionKeyResolver
          (envelope encryption: a local AES-256 DEK Encrypt/Decrypt'd by a
          KMS CryptoKey). Companion-only dep (GP 1); pulls Grpc + Protobuf
          transitively. -->
     <PackageVersion Include="Google.Cloud.Kms.V1" Version="3.24.0" />
     <PackageVersion Include="Google.Cloud.Storage.V1" Version="4.14" />
     <PackageVersion Include="HNSW" Version="26.4.177" />
-    <!-- Phase 717 — JSON Schema evaluator, TEST TIER ONLY. The SBOM
+    <!-- JSON Schema evaluator, TEST TIER ONLY. The SBOM
          projection's SPDX 2.3 and CycloneDX 1.6 output is validated
          against each format's own published schema (vendored offline as
          test fixtures) rather than eyeballed, so a document the format
@@ -319,7 +319,7 @@
          of this Apache-2.0 repo unchanged. -->
     <PackageVersion Include="JsonSchema.Net" Version="8.0.5" />
     <PackageVersion Include="MailKit" Version="4.16" />
-    <!-- Phase 38 — markdown + YAML-frontmatter parser for the public-
+    <!-- markdown + YAML-frontmatter parser for the public-
          rendering companion (`src/ToolUp.PublicRendering/`). MIT;
          net10.0-compatible; covers CommonMark + GFM tables + the
          `YamlFrontMatter` extension in one dep. -->
@@ -335,7 +335,7 @@
     <PackageVersion Include="MessagePack" Version="3.1.12" />
     <PackageVersion Include="MessagePack.Annotations" Version="3.1.12" />
     <PackageVersion Include="MessagePackAnalyzer" Version="3.1.12" />
-    <!-- Phase 18 — TestServer harness for the InterPlatform peer-substrate
+    <!-- TestServer harness for the InterPlatform peer-substrate
          buyer->seller worked example (in ToolUp.Platform.Tests). Pinned to
          the installed ASP.NET Core runtime (10.0.8). -->
     <PackageVersion Include="Microsoft.AspNetCore.TestHost" Version="10.0.8" />
@@ -356,10 +356,10 @@
     <PackageVersion Include="Microsoft.Identity.Client.Extensions.Msal" Version="4.84" />
     <PackageVersion Include="Microsoft.IdentityModel.Abstractions" Version="8.18" />
     <PackageVersion Include="Microsoft.IO.RecyclableMemoryStream" Version="3.0.1" />
-    <!-- Phase 126 — ToolUp.Reporting.HtmlPdf sub-companion only (GP 1:
+    <!-- ToolUp.Reporting.HtmlPdf sub-companion only (GP 1:
          the headless-browser dependency never reaches core packages). -->
     <PackageVersion Include="Microsoft.Playwright" Version="1.49.0" />
-    <!-- Phase 14f — ONNX cross-encoder reranker companion
+    <!-- ONNX cross-encoder reranker companion
          (src/Rerankers/Local). Companion-only deps (GP 1/11): the SDK
          core never references ONNX; only the opt-in reranker package
          pulls these. -->
@@ -369,18 +369,18 @@
     <PackageVersion Include="Microsoft.NET.StringTools" Version="18.4" />
     <PackageVersion Include="MimeKit" Version="4.16" />
     <PackageVersion Include="Mono.Cecil" Version="0.11.6" />
-    <!-- Phase 68b — official Neo4j .NET driver for the ToolUp.Graph.Neo4j
+    <!-- official Neo4j .NET driver for the ToolUp.Graph.Neo4j
          companion (distributed openCypher IGraphStore). Apache-2.0 (GP 2 — the
          driver imposes no paid tier; the Neo4j server's own licensing is the
          consumer's deployment choice); isolated to the companion (GP 1) — the
          driver never reaches ToolUp.Platform.* / ToolUp.Graph.Core. -->
     <PackageVersion Include="Neo4j.Driver" Version="5.28.1" />
-    <!-- Phase 161 — Npgsql for the ToolUp.TimeSeriesStores.Timescale
+    <!-- Npgsql for the ToolUp.TimeSeriesStores.Timescale
          companion (PostgreSQL / TimescaleDB ITimeSeriesStore backend).
          MIT-licensed managed driver (GP 2 — no paid default); isolated to
          the companion (GP 1). -->
     <PackageVersion Include="Npgsql" Version="10.0.3" />
-    <!-- Phase 16c — OTLP exporter for the cloud umbrella packages.
+    <!-- OTLP exporter for the cloud umbrella packages.
          Pulled by all three (ToolUp.Cloud.Azure / .Aws / .Gcp) as
          the universal collector-side metrics path. Consumers configure
          the collector endpoint via OTEL_EXPORTER_OTLP_ENDPOINT and
@@ -391,7 +391,7 @@
          GHSA-4625-4j76-fww9 / GHSA-8785-wc3w-h8q6 on the
          exporter). -->
     <PackageVersion Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" Version="1.15.3" />
-    <!-- Phase 598 — ParquetDatasetCodec companion (`src/DataSources/Parquet/`).
+    <!-- ParquetDatasetCodec companion (`src/DataSources/Parquet/`).
          Apache-2.0 managed Parquet reader/writer; never referenced by
          `ToolUp.Platform.*` core (GP 1 — the codec seam keeps it in the
          companion). -->
@@ -399,7 +399,7 @@
     <PackageVersion Include="PdfPig" Version="0.1.14" />
     <PackageVersion Include="Pipelines.Sockets.Unofficial" Version="2.2.8" />
     <PackageVersion Include="Portable.BouncyCastle" Version="1.9" />
-    <!-- Phase 39 — SkiaSharp default IDerivativeRenderer for the
+    <!-- SkiaSharp default IDerivativeRenderer for the
          asset-store companion (`src/ToolUp.AssetStore/`). MIT;
          net10.0-compatible; cross-platform 2D graphics. Linux
          containers must additionally reference
@@ -407,7 +407,7 @@
          on the AssetStore fsproj — kept host-specific so non-Linux
          dev hosts don't drag in Linux natives). -->
     <PackageVersion Include="SkiaSharp" Version="3.119.2" />
-    <!-- Phase 617 — the linux-x64 native for SkiaSharp, referenced by
+    <!-- the linux-x64 native for SkiaSharp, referenced by
          `ToolUp.Platform.Tests` only. The `IAssetStore` contract pack
          builds real PNGs through SkiaSharp, so without a native for the
          running RID all ten of its cases error out on a Linux runner
@@ -423,7 +423,7 @@
          re-encodes raster images; it renders no text. -->
     <PackageVersion Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="3.119.2" />
     <PackageVersion Include="StackExchange.Redis" Version="2.13.1" />
-    <!-- Phase 576 — the SVG rasterisation companion
+    <!-- the SVG rasterisation companion
          (`src/SvgRasterizers/Skia/`), which produces the optional PNG
          fallback part of an SVG figure behind `ISvgRasterizer`. MIT
          throughout (Svg.Skia / Svg.Model / Svg.Custom / Svg.SceneGraph
@@ -451,10 +451,10 @@
     <PackageVersion Include="System.Management" Version="10.0.6" />
     <PackageVersion Include="System.Memory.Data" Version="10.0.7" />
     <PackageVersion Include="System.Reactive" Version="5.0" />
-    <!-- Phase 175 — metadata-only reflection for the Public-API approval
+    <!-- metadata-only reflection for the Public-API approval
          baseline (test-tier only; ToolUp.Platform.Tests). -->
     <PackageVersion Include="System.Reflection.MetadataLoadContext" Version="10.0.7" />
-    <!-- Phase 1035 — 10.0.13 is the first 10.0.x outside GHSA-846f-f764-76mx
+    <!-- 10.0.13 is the first 10.0.x outside GHSA-846f-f764-76mx
          (high) and GHSA-2fmv-rv2c-59x7 (moderate), which cover [10.0.0,
          10.0.12] and [9.0.0, 9.0.20]. Nothing references Pkcs for its own
          sake: Microsoft.Data.SqlClient brings 9.0.13 and MimeKit 10.0.0
@@ -466,7 +466,7 @@
     <PackageVersion Include="System.Security.Cryptography.Pkcs" Version="10.0.13" />
     <PackageVersion Include="System.Security.Cryptography.ProtectedData" Version="10.0.7" />
     <PackageVersion Include="System.Text.Json" Version="8.0.6" />
-    <!-- Phase 500 — the Tesseract IOcrProvider companion
+    <!-- the Tesseract IOcrProvider companion
          (`src/OcrProviders/Tesseract/`). Apache-2.0 managed wrapper over
          libtesseract 5 + libleptonica, vendoring the native binaries for
          win-x64 / win-x86 inside the package (GP 1 — never referenced by
@@ -494,7 +494,7 @@
     <PackageVersion Include="ToolUp.Platform.Core" Version="$(ToolUpSdkVersion)" />
     <PackageVersion Include="ToolUp.Platform.Server" Version="$(ToolUpSdkVersion)" />
     <PackageVersion Include="ToolUp.Platform.Client" Version="$(ToolUpSdkVersion)" />
-    <!-- Phase 307 — the UI toolkit, promoted out of ToolUp.Platform.Client
+    <!-- the UI toolkit, promoted out of ToolUp.Platform.Client
          into its own package so a consumer that wants the components
          without the SDK client tier can take it alone. Versions with the
          rest of the repo off $(ToolUpSdkVersion). -->
@@ -517,19 +517,19 @@
     <PackageVersion Include="ToolUp.Scheduling.Core" Version="$(ToolUpSdkVersion)" />
     <PackageVersion Include="ToolUp.Scheduling.Server" Version="$(ToolUpSdkVersion)" />
 
-    <!-- Phase 11.E.2 — analytical-primitive catalog companion. Tier-suffixed
+    <!-- analytical-primitive catalog companion. Tier-suffixed
          ids; there is no unsuffixed ToolUp.Algorithms package published from
          this repository (see src/ToolUp.Algorithms/README.md). -->
     <PackageVersion Include="ToolUp.Algorithms.Core" Version="$(ToolUpSdkVersion)" />
     <PackageVersion Include="ToolUp.Algorithms.Server" Version="$(ToolUpSdkVersion)" />
     <PackageVersion Include="ToolUp.Algorithms.Client" Version="$(ToolUpSdkVersion)" />
 
-    <!-- Phase 11.E.3 — algorithm provider companions. The vendor numerics
+    <!-- algorithm provider companions. The vendor numerics
          live here and nowhere else in the graph (GP 1): a deployment that
          composes no provider carries no numerics dependency at all. -->
     <PackageVersion Include="ToolUp.AlgorithmProviders.MathNet" Version="$(ToolUpSdkVersion)" />
 
-    <!-- Phase 520 — grounding fact store companion -->
+    <!-- grounding fact store companion -->
     <PackageVersion Include="ToolUp.Facts.Core" Version="$(ToolUpSdkVersion)" />
     <PackageVersion Include="ToolUp.Facts.Server" Version="$(ToolUpSdkVersion)" />
     <PackageVersion Include="ToolUp.Facts.Shared" Version="$(ToolUpSdkVersion)" />
@@ -554,15 +554,15 @@
     <PackageVersion Include="ToolUp.Storage.AwsS3" Version="$(ToolUpSdkVersion)" />
     <PackageVersion Include="ToolUp.Storage.GoogleCloud" Version="$(ToolUpSdkVersion)" />
     <PackageVersion Include="ToolUp.Secrets.AzureKeyVault" Version="$(ToolUpSdkVersion)" />
-    <!-- Phase 2b — GCP Secret Manager ISecretStore companion. -->
+    <!-- GCP Secret Manager ISecretStore companion. -->
     <PackageVersion Include="ToolUp.Secrets.GcpSecretManager" Version="$(ToolUpSdkVersion)" />
     <PackageVersion Include="ToolUp.VectorStores.Hnsw" Version="$(ToolUpSdkVersion)" />
 
-    <!-- Audit sinks (Phase 11.C.5 — Platform prefix dropped 2026-05-27) -->
+    <!-- Audit sinks (the Platform prefix dropped 2026-05-27) -->
     <PackageVersion Include="ToolUp.AuditSinks.S3Archive" Version="$(ToolUpSdkVersion)" />
     <PackageVersion Include="ToolUp.AuditSinks.SplunkHec" Version="$(ToolUpSdkVersion)" />
     <PackageVersion Include="ToolUp.AuditSinks.DatadogLogs" Version="$(ToolUpSdkVersion)" />
-    <!-- Phase 16c — Azure / GCP audit-sink parity with S3Archive.
+    <!-- Azure / GCP audit-sink parity with S3Archive.
          Both companions write through the abstract IBlobStorage (no
          vendor SDK in the audit-sink package itself); the cloud-
          specific WORM mechanism (Azure Blob Immutability Policy /
@@ -581,13 +581,13 @@
 
     <!-- Metrics + UI -->
     <PackageVersion Include="ToolUp.Metrics.OpenTelemetry" Version="$(ToolUpSdkVersion)" />
-    <!-- Phase 344 — the AG Grid / AG Charts bindings are standalone
+    <!-- the AG Grid / AG Charts bindings are standalone
          Apache-2.0 Feliz packages now, and ToolUp.AgGridEnterprise was
          renamed Feliz.AgGrid.Enterprise to join them. They version with the
          rest of the repo (one <Version> in Directory.Build.props), so they
          resolve off $(ToolUpSdkVersion) like every other package here.
 
-         Phase 754 — the PUBLIC ids are `ToolUp.Feliz.*`. `Feliz.AgGrid`
+         The PUBLIC ids are `ToolUp.Feliz.*`. `Feliz.AgGrid`
          on nuget.org belongs to Compositional-IT, and the repo's Trusted
          Publishing policy is registered against the `ToolUp.*` glob, so
          the bare `Feliz.*` ids were both unclaimable and unpublishable.
@@ -595,12 +595,12 @@
          NOT retained: nothing produces a package by those names any
          more, and a PackageVersion for an id this feed cannot serve
          resolves to a STRANGER'S package (NU1603) rather than to
-         nothing — the exact class Phase 307 hit. -->
+         nothing — a class this repository has already hit. -->
     <PackageVersion Include="ToolUp.Feliz.AgGrid" Version="$(ToolUpSdkVersion)" />
     <PackageVersion Include="ToolUp.Feliz.AgCharts" Version="$(ToolUpSdkVersion)" />
     <PackageVersion Include="ToolUp.Feliz.AgGrid.Enterprise" Version="$(ToolUpSdkVersion)" />
 
-    <!-- Phase 16c — Cloud umbrella packages. One PackageReference per
+    <!-- Cloud umbrella packages. One PackageReference per
          cloud transitively pulls Storage + Secrets + AuditSinks +
          Metrics.OpenTelemetry + the cloud's recommended OTel exporter
          package. Pure meta-packages (no F# source); consumers can
@@ -610,7 +610,7 @@
     <PackageVersion Include="ToolUp.Cloud.Aws" Version="$(ToolUpSdkVersion)" />
     <PackageVersion Include="ToolUp.Cloud.Gcp" Version="$(ToolUpSdkVersion)" />
 
-    <!-- ═══ Phase 10c — cloud data-source connectors ═══════════════
+    <!-- ═══ cloud data-source connectors ═══════════════
          Vendor pins for the `IDataSource` companions under
          `src/DataSources/`. Every one is isolated to its own companion
          package (GP 1) — none reaches ToolUp.Platform.*. All verified
@@ -638,14 +638,14 @@
     <!-- ToolUp.DataSources.Snowflake — Snowflake's own ADO.NET
          provider; Apache-2.0. -->
     <PackageVersion Include="Snowflake.Data" Version="6.0.0" />
-    <!-- Phase 194 — TEST-ONLY. `ToolUp.Cli.Tests` parses the YAML that
+    <!-- TEST-ONLY. `ToolUp.Cli.Tests` parses the YAML that
          `toolup k8s emit` writes and asserts over the document tree, so
          the gate measures the emitted structure rather than its text. No
          shipped package references it: the CLI writes YAML through the
          embedded-template seam and reads none. MIT, which leaves this
          Apache-2.0 repo's licence set unchanged. -->
     <PackageVersion Include="YamlDotNet" Version="16.3.0" />
-    <!-- Phase 9c.E — Quartz.NET, the second IJobScheduler / IJobStore
+    <!-- Quartz.NET, the second IJobScheduler / IJobStore
          backend (src/JobSchedulers/Quartz). Apache-2.0 with no commercial
          tier, so it carries no GP 2 exposure; the 4.x line is the current
          major and ships a single net10.0 target whose only dependencies are
