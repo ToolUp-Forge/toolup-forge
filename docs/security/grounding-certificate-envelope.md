@@ -62,7 +62,11 @@ the detached-JWS seal it was issued with. Field names are the certificate's publ
 unchanged. The attested projection's predicate is below.
 
 **Selective disclosure carries over unchanged.** A withheld fact is collapsed to id + policy ref +
-stance *before* the certificate exists, and no certificate carries a fact's value at all. Wrapping
+stance *before* the certificate exists, and no certificate carries a fact's value at all. Nor does it
+carry a value of a withheld input's training series: a model-backed forecast admission's `support`
+attribute states, for an input its `declassified` attribute names, only that the input lay inside the
+declared support and the policies it is withheld under (`spend=inside (withheld under <policy>)`), never
+its range or its levels; an input the surface may show keeps its range (`spend=[7,14]`). Wrapping
 re-derives nothing, so it cannot widen disclosure — on either projection.
 
 ### The attested predicate
