@@ -411,18 +411,37 @@ let private measured (storage: CountingStorage) (mints: MintCounter) (work: Asyn
         }
 }
 
-/// A writer decorator recording what its last `Commit` and its last `Runs`
-/// cost, and how many run records that `Runs` returned.
+/// A writer decorator recording what its last `Commit` cost, and what its
+/// last read of a run cost, `Runs` or the narrower observation, with how many
+/// run records that read returned. It forwards the observation as the
+/// platform's decorators do, so a trigger above it reads what it would read
+/// over the writer itself.
 type private WriterProbe(inner: IFactTableWriter, storage: CountingStorage, mints: MintCounter) =
     let mutable lastCommit: Measure option = None
-    let mutable lastRuns: (Measure * int) option = None
+    let mutable lastRead: (Measure * int) option = None
 
     member _.Reset() =
         lastCommit <- None
-        lastRuns <- None
+        lastRead <- None
 
     member _.LastCommit = lastCommit
-    member _.LastRuns = lastRuns
+    member _.LastRead = lastRead
+
+    interface IFactTableRunObservation with
+        member _.Observe(scope, tableId, runId) = async {
+            let! result, cost = measured storage mints (FactTableRunObservation.observe inner scope tableId runId)
+
+            lastRead <-
+                Some(
+                    cost,
+                    match result with
+                    | Ok(Some _) -> 1
+                    | Ok None -> 0
+                    | Error _ -> -1
+                )
+
+            return result
+        }
 
     interface IFactTableWriter with
         member _.OpenRun(scope, tableId, ?provenance, ?options) =
@@ -441,7 +460,7 @@ type private WriterProbe(inner: IFactTableWriter, storage: CountingStorage, mint
         member _.Runs(scope, tableId) = async {
             let! result, cost = measured storage mints (inner.Runs(scope, tableId))
 
-            lastRuns <-
+            lastRead <-
                 Some(
                     cost,
                     match result with
@@ -580,8 +599,10 @@ type private AdmitAll() =
 
 // ─── The world ───────────────────────────────────────────────────────
 
-/// A table writer decorated by a delivery trigger and a tolerance trigger,
-/// over counting storage, with a probe at each seam a figure is read at.
+/// A table writer decorated by a delivery trigger and a tolerance trigger in
+/// the order the facts composition applies them (the delivery trigger over
+/// the writer, the tolerance trigger over both), over counting storage, with
+/// a probe at each seam a figure is read at.
 type private World = {
     Storage: CountingStorage
     Mints: MintCounter
@@ -589,10 +610,9 @@ type private World = {
     Store: IFactStore
     /// The writer a module resolves: both triggers over the table's writer.
     Writer: IFactTableWriter
-    /// Directly over the table's writer: what its commit costs.
+    /// Directly over the table's writer, under the delivery trigger: what its
+    /// commit costs, and what the trigger's observation of the commit reads.
     Commits: WriterProbe
-    /// Directly under the delivery trigger: what its observation reads.
-    Observations: WriterProbe
     /// The store the tolerance trigger reads.
     ToleranceReads: ReadProbe
     Scheduler: RecordingScheduler
@@ -647,31 +667,28 @@ let private worldOf (history: FactTableHistoryMode) (delegated: bool) : World =
     let commits = WriterProbe(writer, storage, mints)
     let toleranceReads = ReadProbe(store, storage, mints)
 
-    let tolerance =
-        ToleranceTrigger.decorate
-            [ watchedSales ]
-            (fun () -> Some tables)
-            (fun () -> Some(toleranceReads :> IFactStore))
+    let delivery =
+        DeliveryTrigger.decorate
+            (fun tableId -> if tableId = TableId then [ Report ] else [])
             (fun () -> Some(scheduler :> IJobScheduler))
             (fun () -> None)
             quiet
             commits
-
-    let observations = WriterProbe(tolerance, storage, mints)
 
     {
         Storage = storage
         Mints = mints
         Store = store
         Writer =
-            DeliveryTrigger.decorate
-                (fun tableId -> if tableId = TableId then [ Report ] else [])
+            ToleranceTrigger.decorate
+                [ watchedSales ]
+                (fun () -> Some tables)
+                (fun () -> Some(toleranceReads :> IFactStore))
                 (fun () -> Some(scheduler :> IJobScheduler))
                 (fun () -> None)
                 quiet
-                observations
+                delivery
         Commits = commits
-        Observations = observations
         ToleranceReads = toleranceReads
         Scheduler = scheduler
         Tables = tables
@@ -712,7 +729,6 @@ type private Delivery = {
 /// day's input, holding `rows`.
 let private deliver (w: World) (n: int) (variant: string) (rows: FactTableRow list) : Delivery =
     w.Commits.Reset()
-    w.Observations.Reset()
     w.ToleranceReads.Reset()
     let before = w.Scheduler.Fired.Length
 
@@ -757,7 +773,7 @@ let private deliver (w: World) (n: int) (variant: string) (rows: FactTableRow li
             w.Commits.LastCommit
             |> Option.defaultWith (fun () -> failtestf "day %d: no commit was seen" n)
         Observation =
-            w.Observations.LastRuns
+            w.Commits.LastRead
             |> Option.defaultWith (fun () -> failtestf "day %d: the delivery trigger read no run" n)
         Tolerance =
             match w.ToleranceReads.Reads with
@@ -1094,17 +1110,17 @@ let private costTests (mode: string) (year: Lazy<Year>) = [
             (2L * y.NewestImage)
             (sprintf "row images held at day %d: %d B; the newest image alone: %d B" Days y.HeldRows y.NewestImage)
 
-    ptestCase $"a delivery trigger's observation reads the run it observes, not every run of the table ({mode})"
-    <| fun () ->
+    test $"a delivery trigger's observation reads the run it observes, not every run of the table ({mode})" {
         let earlyCost, earlyRecords = year.Force().At[Early].Delivered.Observation
         let lateCost, lateRecords = year.Force().At[Late].Delivered.Observation
 
-        Expect.isLessThanOrEqual
-            lateRecords
-            earlyRecords
+        Expect.equal
+            (earlyRecords, lateRecords)
+            (1, 1)
             (sprintf "run records read: day %d %d, day %d %d" Early earlyRecords Late lateRecords)
 
         notGrown "the observation" earlyCost.Traffic.Table lateCost.Traffic.Table
+    }
 
     ptestCase $"a point read of one day costs the same on day {Late} as on day {Early} ({mode})"
     <| fun () ->
@@ -1188,8 +1204,11 @@ let tests =
                 for n in [ Early; Late ] do
                     Expect.equal
                         y.At[n].Delivered.Commit.Traffic.Table.Writes
-                        3
-                        (sprintf "%A day %d: the commit wrote its image, the head and the run record" y.History n)
+                        4
+                        (sprintf
+                            "%A day %d: the commit wrote its image, the head, the run record and the table's standing"
+                            y.History
+                            n)
         }
 
         for mode, year in modes do
