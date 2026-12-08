@@ -855,7 +855,8 @@ module private Dispatch =
     /// Run an admitted server-resident tool inside its declared effect
     /// envelope (an undeclared tool has none) and under the turn's
     /// cancellation: the typed executor when the tool has one, else the
-    /// string contract over a request stamped with the turn's carry.
+    /// string contract over the request the round stamped with the turn's
+    /// carry (`act`).
     let private runServer (turn: TurnContext) (tc: AIProviderToolCall) (tool: RegisteredTool) = async {
         let def = tool.Definition
         let context = TurnContext.toolContext turn
@@ -870,12 +871,10 @@ module private Dispatch =
                     return outcome, []
               }
             | None, Some answer -> async {
-                ToolContext.stamp context
                 let! answered = answer turn.Request tc.Arguments
                 return ToolOutcome.Produced answered.Text, answered.Parts
               }
             | None, None -> async {
-                ToolContext.stamp context
                 let! content = tool.Execute turn.Request tc.Arguments
                 return ToolOutcome.Produced content, []
               }
@@ -1213,6 +1212,11 @@ module Loop =
             if not (String.IsNullOrWhiteSpace response.Content) then
                 complete ()
 
+            // The carry is stamped once, before the calls run in parallel:
+            // the request's items are an unsynchronised dictionary, and two
+            // calls writing them at once can fault one of the calls, which
+            // then loses the parts it attached.
+            ToolContext.stamp (TurnContext.toolContext turn)
             let! results = calls |> List.map (Dispatch.execute turn) |> Async.Parallel
 
             // The round is complete: each attached part goes to the stream
