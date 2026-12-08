@@ -380,6 +380,12 @@ type ForecastRecord = {
     /// Lowercase-hex SHA-256 of the canonical tuple.
     Address: string
     Reference: string
+    /// The inputs a surface the forecast was judged at withholds, each
+    /// admitted because the declared declassification routine for the
+    /// forecast's operation (`NarrativeForecasts.FactOperationId`) clears the
+    /// policies it names; empty when every input was disclosable. Not part of
+    /// the address: it is the surfaces' answer, not the forecast's content.
+    Declassified: DeclassifiedInput list
 }
 
 /// What the pure grounding check reads of a forecast reference: the points
@@ -844,6 +850,7 @@ module ForecastDeclaration =
                         horizon
                         asOf.Ticks
                         address
+                Declassified = []
             }
 
     /// The record of `result`, computed over `inputs` (period index, Fact id,
@@ -1946,7 +1953,14 @@ module NarrativeForecasts =
         (last: int64)
         (asOf: DateTime option)
         (sourceFor: Fact list -> Result<ForecastPeriod option, ForecastRefusal>)
-        : Async<Result<ForecastPeriod option * (int64 * decimal * Fact list) list, ForecastRefusal>> =
+        : Async<
+              Result<
+                  (ForecastPeriod option * (int64 * decimal * Fact list) list) *
+                  (FactEgressSurface * DeclassifiedInput list) list,
+                  ForecastRefusal
+               >
+           >
+        =
         async {
             let grain = declaration.Period
 
@@ -1987,22 +2001,7 @@ module NarrativeForecasts =
 
                 let ids = points |> List.map (fun (_, f) -> f.FactId)
 
-                let! verdicts =
-                    surfaces
-                    |> List.map (fun surface -> disclosure.Check(scope, principal, surface, ids))
-                    |> Async.Sequential
-
-                // An id a surface returned no verdict for is denied: the door
-                // never fails open.
-                let withheld =
-                    points
-                    |> List.tryPick (fun (_, fact) ->
-                        verdicts
-                        |> Array.tryPick (fun byId ->
-                            match Map.tryFind fact.FactId byId with
-                            | Some FactDisclosable -> None
-                            | Some(FactNotDisclosable policyRef) -> Some(fact.FactId, policyRef)
-                            | None -> Some(fact.FactId, "unknown-fact")))
+                let! judged = DerivedFigure.judgeAt disclosure scope principal surfaces FactOperationId ids
 
                 let byIndex = points |> List.groupBy fst |> Map.ofList
                 let label = ForecastPeriodIndex.label grain
@@ -2027,9 +2026,9 @@ module NarrativeForecasts =
                         | Error(ForecastRollUp.NotANumber id) -> Error(PointNotANumber id)
                         | Error ForecastRollUp.TooLarge -> Error(ResultOutOfRange declaration.Name)
 
-                match withheld with
-                | Some(id, policyRef) -> return Error(PointWithheld(id, policyRef))
-                | None ->
+                match judged with
+                | Error(id, policyRef) -> return Error(PointWithheld(id, policyRef))
+                | Ok admitted ->
                     return
                         [ first..last ]
                         |> List.fold
@@ -2038,7 +2037,38 @@ module NarrativeForecasts =
                                 | Error e -> Error e
                                 | Ok xs -> pointAt i |> Result.map (fun (value, read) -> (i, value, read) :: xs))
                             (Ok [])
-                        |> Result.map (fun xs -> source, List.rev xs)
+                        |> Result.map (fun xs -> (source, List.rev xs), admitted)
+        }
+
+    /// `record` released: its admitted inputs' crossings recorded at each
+    /// surface that admitted one (`DerivedFigure.record`), and the record
+    /// naming them. A surface that refuses (a declassification budget)
+    /// withholds the forecast under its ref.
+    let private released
+        (disclosure: IFactDisclosureGate)
+        (scope: ResolvedScope)
+        (principal: string)
+        (admitted: (FactEgressSurface * DeclassifiedInput list) list)
+        (record: ForecastRecord)
+        : Async<Result<ForecastRecord, ForecastRefusal>> =
+        async {
+            match!
+                DerivedFigure.record
+                    disclosure
+                    scope
+                    principal
+                    FactOperationId
+                    record.Reference
+                    record.Series.Metric
+                    admitted
+            with
+            | Error(input, policyRef) -> return Error(PointWithheld(input.FactId, policyRef))
+            | Ok() ->
+                return
+                    Ok {
+                        record with
+                            Declassified = DerivedFigure.declassified admitted
+                    }
         }
 
     /// The evaluation the tool (`gate = false`) or the gate fits
@@ -2160,11 +2190,14 @@ module NarrativeForecasts =
                         None
                         (detected registry declaration series)
 
-                return
+                match
                     points
-                    |> Result.bind (
-                        recordOver (evaluation forecasts false declaration) declaration series first last horizon
-                    )
+                    |> Result.bind (fun (read, admitted) ->
+                        recordOver (evaluation forecasts false declaration) declaration series first last horizon read
+                        |> Result.map (fun record -> record, admitted))
+                with
+                | Error refusal -> return Error refusal
+                | Ok(record, admitted) -> return! released disclosure scope principal admitted record
         }
 
     /// The gate's path: fit the forecast a `fcst:` reference names again,
@@ -2216,17 +2249,28 @@ module NarrativeForecasts =
 
                         return
                             points
-                            |> Result.bind (
-                                recordOver (evaluation forecasts true declaration) declaration series first last horizon
-                            )
+                            |> Result.bind (fun (read, admitted) ->
+                                recordOver
+                                    (evaluation forecasts true declaration)
+                                    declaration
+                                    series
+                                    first
+                                    last
+                                    horizon
+                                    read
+                                |> Result.map (fun record -> record, admitted))
                     }
 
                     match! fit None with
                     | Error(PointWithheld(_, policyRef)) -> return ForecastWithheld policyRef
                     | Error refusal -> return ForecastRefused refusal
-                    | Ok current when version <> declaration.Version -> return ForecastMoved(Some current.Reference)
-                    | Ok current when current.Address = address -> return ForecastHolds current
-                    | Ok current ->
+                    | Ok(current, _) when version <> declaration.Version -> return ForecastMoved(Some current.Reference)
+                    | Ok(current, admitted) when current.Address = address ->
+                        match! released disclosure scope principal admitted current with
+                        | Ok held -> return ForecastHolds held
+                        | Error(PointWithheld(_, policyRef)) -> return ForecastWithheld policyRef
+                        | Error refusal -> return ForecastRefused refusal
+                    | Ok(current, _) ->
                         // Valid as known at its as-of, and a point revised since:
                         // superseded, naming what the forecast is now.
                         let asOf =
@@ -2239,7 +2283,8 @@ module NarrativeForecasts =
                         | None -> return ForecastRefused(AddressMismatch reference)
                         | Some at ->
                             match! fit (Some at) with
-                            | Ok earlier when earlier.Address = address -> return ForecastMoved(Some current.Reference)
+                            | Ok(earlier, _) when earlier.Address = address ->
+                                return ForecastMoved(Some current.Reference)
                             | _ -> return ForecastRefused(AddressMismatch reference)
         }
 
@@ -2289,6 +2334,10 @@ module NarrativeForecasts =
             match summedFrom record with
             | Some fine -> SourceGrainAttribute, [ ForecastRollUp.name fine ]
             | None -> ()
+            // Only a forecast over an input its surface withholds names one.
+            match record.Declassified with
+            | [] -> ()
+            | inputs -> CertificateAdmission.DeclassifiedAttribute, inputs |> List.map DeclassifiedInput.statement
         ]
 
     // ── The `forecast` tool ───────────────────────────────────────

@@ -193,6 +193,15 @@ module CertificateAdmission =
     [<Literal>]
     let SupportAttribute = "support"
 
+    /// The inputs a forecast read although its surface withholds them, one
+    /// value per input: its metric, its fact id, the policies a declared
+    /// declassification routine cleared and the routine's operation
+    /// (`spend 3f…a1 cleared supplier-terms by toolup.facts.forecast`).
+    /// Carried only when there is one, so every other admission keeps its
+    /// bytes.
+    [<Literal>]
+    let DeclassifiedAttribute = "declassified"
+
     let private ofDeclared
         (kind: string)
         (location: string)

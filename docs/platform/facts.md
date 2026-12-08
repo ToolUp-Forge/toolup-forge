@@ -1499,6 +1499,46 @@ table runs over 200 SKUs, two months; each read warm):
 | `GetRunMovers` | 32 | 52 | 32 |
 | `GetFact`, with its chain | 4 | 6 | 4 |
 
+### A figure derived from facts and never stored is decided as a derived fact
+
+A forecast is a figure the server computes from facts and never stores, so the
+taint walk has no node for it. The gate gives it one: `IDerivedFigureDisclosureGate`,
+which the platform gate implements, judges a figure's inputs and records its
+release. `DisclosureTaint.analyzeDerived` walks the figure as a node carrying no
+policy of its own, whose evidence names each input as a `fact:` entry and whose
+operation is the figure's, so it is decided exactly as a stored fact computed
+from the same facts by the same operation would be.
+
+**The admission rule.** An input the surface withholds is admitted to the
+figure when a declassification routine is declared for the figure's operation and
+clears every policy a figure derived from the input would inherit, through
+`DisclosureTaintConfig.routineClears` and nothing else (`DisclosureStages.derivedInput`).
+Only an input withheld by taint its own derivation carries, or by its own
+`TaintPropagating` policy, can be admitted. One withheld as `Internal`, under a
+`Plain` or an unregistered policy, for its purpose, for its viewer or by a budget
+is withheld exactly as the id form withholds it: a `Plain` policy taints no derived
+fact, so a fact computed from such an input discloses while a figure read from it
+directly stays refused.
+
+**The crossing is recorded.** At each surface that admitted an input, the figure's
+walk is budgeted (`DeclassificationBudgetGate.reserve`, where budgets are composed)
+and audited by `DisclosureStages.auditRows`, as a disclosed fact's is: a
+`FactDisclosureDeclassified` row per crossing and a `FactDisclosureAccessed` row
+where a contributing party's data left, both naming the figure (a forecast's
+`fcst:` reference) as the disclosed fact. A budget that refuses withholds the
+figure under its own ref. The input's own `FactDisclosureDenied` row is written as
+before.
+
+**Every door asks through one function.** `DerivedFigure.judgeAt` judges the inputs
+at each surface a door names and `DerivedFigure.record` records the release; the
+`forecast` and `forecast_with_model` tools and the grounding gate's re-score of
+each call them, with the operation `toolup.facts.forecast`
+(`NarrativeForecasts.FactOperationId`). A gate that does not implement the entry (a
+deployment's decorator, a test double) is asked in the id form, so it admits
+nothing it would not disclose and is never bypassed. A deployment that declares no
+routine for the operation sees nothing change. The forecast side of the rule:
+[grounded-narratives.md](grounded-narratives.md#a-forecast-over-an-input-its-surface-withholds).
+
 ## What the fact browse lets a resolver set (Phase 1162)
 
 The browse (`FactBrowseView`, module `FactBrowseLinks.ModuleId`) is the client module every grounded deployment
