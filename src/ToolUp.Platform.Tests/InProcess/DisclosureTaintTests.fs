@@ -16,7 +16,7 @@ open ToolUp.Platform.Infra.Metrics
 open ToolUp.Platform.Scope
 open ToolUp.Platform.Compose
 
-// ─── Phase 562 — taint-propagating disclosure + declassification ─────
+// ─── Taint-propagating disclosure + declassification ─────
 //
 // A `Restricted` policy gains an opt-in `TaintPropagating` mode: anything
 // derived from a restricted input inherits the restriction unless the
@@ -346,7 +346,7 @@ let gateTests =
             Expect.equal denies.Length 1 "one deny row for the inherited-taint refusal"
             Expect.stringContains denies.Head.Payload "licensed" "the deny names the inherited policy"
             Expect.stringContains denies.Head.Payload "Export" "the deny names the surface"
-            // The fact id is hex and may contain "42" by chance (Phase 1089's
+            // The fact id is hex and may contain "42" by chance (the evidence
             // frame gives this fact one that does), so it is cut out first.
             Expect.isFalse
                 (denies.Head.Payload.Replace(d.FactId, "").Contains "42")
@@ -473,7 +473,7 @@ let gateTests =
         }
     ]
 
-// ── Phase 794 — the taint label lattice ───────────────────────────
+// ── The taint label lattice ───────────────────────────
 //
 // The laws are predicates, not assertions, and that is deliberate — the
 // `CommutativeCipher` pack's idiom, for its reason. A commutativity
@@ -808,7 +808,7 @@ let fanOutTests =
         }
     ]
 
-// ── Phase 1134 — an inert config decides exactly as a walked one ──
+// ── An inert config decides exactly as a walked one ──
 //
 // A config whose policies are all `Plain`, unscoped, and that registers no
 // declassifier no longer builds the derivation graph. The skip must change
@@ -1002,7 +1002,7 @@ let private inertEqualityTests =
                     let! walked, walkedAudit, walkedReads =
                         judged counting store scope ids (fun events -> (gateOn events).WalkingInertConfigs())
 
-                    // The Phase 525 gate's own cost over the same checks: the id
+                    // The base gate's own cost over the same checks: the id
                     // form's reads of the ids it judges, and no graph.
                     let! _, _, baseReads =
                         judged counting store scope ids (fun events -> FactDisclosureGate(store, events))
@@ -1439,6 +1439,167 @@ type private QueryCountingStore(inner: IFactStore) =
 
 /// A tainted lineage (R restricted `licensed`, D derived from it) in a fresh
 /// scope over a counting blob store, with the gate over a counting fact store.
+// ── A figure derived from facts and never stored (pure) ──────────
+
+let private sealedCfg (routines: DeclassificationRoutine list) =
+    DisclosureTaintConfig.ofLists
+        [
+            {
+                PolicyRef = "sealed"
+                Mode = TaintPropagating
+                PermitSurfaces = []
+                ContributorScope = Some "party-a"
+            }
+            {
+                PolicyRef = "plain-sealed"
+                Mode = Plain
+                PermitSurfaces = []
+                ContributorScope = Some "party-a"
+            }
+            {
+                PolicyRef = "sealed-b"
+                Mode = TaintPropagating
+                PermitSurfaces = []
+                ContributorScope = Some "party-b"
+            }
+        ]
+        routines
+
+let private forecastOp = "derived-op"
+
+let private routineFor (accepting: string list) : DeclassificationRoutine = {
+    OperationId = forecastOp
+    Rationale = "an approved projection"
+    AcceptingScopes = accepting
+}
+
+/// A read of `F` withheld under `policyRef`, with the walk `taint` when one ran.
+let private withheldRead (policyRef: string) (taint: TaintOutcome option) : GroundedRead = {
+    FactId = "F"
+    Metric = "m"
+    Verdict = FactNotDisclosable policyRef
+    Taint = taint
+    ContributorScopes = []
+}
+
+let private judgeDerived (config: DisclosureTaintConfig) (policies: string list) (inherited: string list) read =
+    DisclosureStages.derivedInput
+        config
+        (DisclosureTaintConfig.declassifierFor config forecastOp)
+        policies
+        (fun () -> TaintLabel.ofPolicyRefs inherited)
+        read
+
+let private sealedIndex =
+    DisclosureTaintIndex.ofEntries [
+        "R",
+        {
+            Policies = [ "sealed" ]
+            Operations = []
+            Inputs = []
+            Produces = []
+        }
+    ]
+
+let private derivedFigureStageTests =
+    testList "a figure derived from facts and never stored" [
+
+        test "a routine the party accepted admits an input withheld by its own taint-propagating policy" {
+            let config = sealedCfg [ routineFor [ "party-a" ] ]
+
+            Expect.equal
+                (judgeDerived config [ "sealed" ] [ "sealed" ] (withheldRead "sealed" None))
+                (DerivedInputVerdict.Declassified {
+                    FactId = "F"
+                    Metric = "m"
+                    Policies = [ "sealed" ]
+                    Routine = forecastOp
+                })
+                "cleared, naming the policy and the routine"
+        }
+
+        test "an input withheld by inherited taint is admitted on the same rule" {
+            let config = sealedCfg [ routineFor [ "party-a" ] ]
+            let read = withheldRead "sealed" (Some(outcomeOf [ "sealed" ] [] [ "party-a" ]))
+
+            match judgeDerived config [] [ "sealed" ] read with
+            | DerivedInputVerdict.Declassified input -> Expect.equal input.Policies [ "sealed" ] "the inherited policy"
+            | other -> failtestf "must be admitted, got %A" other
+        }
+
+        test "no routine, a routine the party did not accept, or one that leaves a policy, withholds as before" {
+            for config, inherited in
+                [
+                    sealedCfg [], [ "sealed" ]
+                    sealedCfg [ routineFor [ "party-b" ] ], [ "sealed" ]
+                    sealedCfg [ routineFor [ "party-a" ] ], [ "sealed"; "sealed-b" ]
+                ] do
+                Expect.equal
+                    (judgeDerived config [ "sealed" ] inherited (withheldRead "sealed" None))
+                    (DerivedInputVerdict.Withheld "sealed")
+                    "today's ref"
+        }
+
+        test "Internal, a Plain or an unregistered policy, a purpose and a budget refusal are never admitted" {
+            let config = sealedCfg [ routineFor [ "party-a" ] ]
+
+            for policies, policyRef in
+                [
+                    [], "Internal"
+                    [ "plain-sealed" ], "plain-sealed"
+                    [ "unregistered" ], "unregistered"
+                    [ "sealed" ], "purpose-unclaimed (allowed: none)"
+                    [], DeclassificationBudget.ExhaustedPrefix + forecastOp
+                ] do
+                Expect.equal
+                    (judgeDerived config policies [ "sealed" ] (withheldRead policyRef None))
+                    (DerivedInputVerdict.Withheld policyRef)
+                    (sprintf "%s stays withheld" policyRef)
+        }
+
+        test "a disclosed input is disclosable, whatever is declared" {
+            let read = {
+                withheldRead "sealed" None with
+                    Verdict = FactDisclosable
+            }
+
+            Expect.equal
+                (judgeDerived (sealedCfg [ routineFor [ "party-a" ] ]) [ "sealed" ] [ "sealed" ] read)
+                DerivedInputVerdict.Disclosable
+                "unchanged"
+        }
+
+        test "the walk decides the figure as a fact computed from the same input by the same operation" {
+            let config = sealedCfg [ routineFor [ "party-a" ] ]
+            let upstream = DisclosureTaintIndex.upstream sealedIndex
+
+            let plain =
+                DisclosureTaint.analyzeDerived config sealedIndex upstream "fig" None [ "R" ]
+
+            Expect.equal plain.InheritedPolicyRefs [ "sealed" ] "by no operation, the figure inherits the policy"
+            Expect.isEmpty plain.Crossings "and crosses nothing"
+
+            let declassified =
+                DisclosureTaint.analyzeDerived config sealedIndex upstream "fig" (Some forecastOp) [ "R" ]
+
+            Expect.isEmpty declassified.InheritedPolicyRefs "the routine clears it"
+
+            Expect.equal
+                declassified.Crossings
+                [
+                    {
+                        DeclassifierFactId = "fig"
+                        OperationId = forecastOp
+                        Rationale = "an approved projection"
+                        AcceptedScopes = [ "party-a" ]
+                    }
+                ]
+                "one crossing, naming the figure and the party that accepted it"
+
+            Expect.equal declassified.ContributorScopes [ "party-a" ] "the party contributed"
+        }
+    ]
+
 let private taintedScope () =
     let blobs = FactStoreTests.CountingBlobStorage(InMemoryBlobStorage())
     let events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
@@ -1819,6 +1980,7 @@ let tests =
         derivedFactTests
         indexLawTests
         stageTests
+        derivedFigureStageTests
         scopeLoadTests
         pureWalkTests
         resolverVocabularyTests
