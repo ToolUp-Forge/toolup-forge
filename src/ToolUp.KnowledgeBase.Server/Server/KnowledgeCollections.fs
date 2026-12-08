@@ -376,7 +376,12 @@ module KnowledgeCollection =
                 outcomes.Add(Tagged(verified.CollectionId, source, doc.Id))
             | None ->
                 let! doc =
-                    KnowledgeBase.ServerApiDocuments.uploadDocumentCore false deps bytes (Path.GetFileName source)
+                    KnowledgeBase.ServerApiDocuments.uploadTaggedDocumentCore
+                        [ tagName ]
+                        false
+                        deps
+                        bytes
+                        (Path.GetFileName source)
 
                 match doc.Status with
                 | UploadRejected reason ->
@@ -390,7 +395,13 @@ module KnowledgeCollection =
                         ]
                     )
                 | _ ->
-                    do! tag deps doc tagName
+                    // Tagged at upload, so its one extraction stamps the
+                    // tag. Only a document the upload deduplicated onto (one
+                    // another start uploaded meanwhile) can come back without
+                    // it.
+                    if not (List.contains tagName doc.Tags) then
+                        do! tag deps doc tagName
+
                     outcomes.Add(Ingested(verified.CollectionId, source, doc.Id))
 
         return List.ofSeq outcomes
