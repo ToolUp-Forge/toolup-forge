@@ -40,6 +40,13 @@ let private withPolicyFile (body: string -> string -> unit) =
     File.WriteAllBytes(Path.Combine(dir.Sub "knowledge", "trading.md"), bytes)
     body dir.Path (hashOf bytes)
 
+/// The policy as plain text, a format the default extractors read into chunks.
+let private withExtractablePolicyFile (body: string -> string -> unit) =
+    use dir = TempDir.create "collections"
+    let bytes = Encoding.UTF8.GetBytes policyText
+    File.WriteAllBytes(Path.Combine(dir.Sub "knowledge", "trading.txt"), bytes)
+    body dir.Path (hashOf bytes)
+
 let private policies (hash: string) : KnowledgeCollection = {
     Id = "policies"
     DisplayName = "Trading policies"
@@ -205,6 +212,86 @@ let tests =
                 match KnowledgeCollection.ingest deps files |> Async.RunSynchronously with
                 | [ AlreadyIngested("policies", "knowledge/trading.md", _) ] -> ()
                 | other -> failtestf "expected the file already ingested, got %A" other)
+        }
+
+        // The upload's own extraction and any later re-tag are two ingestion
+        // jobs over the same chunk ids, and whichever is indexed last wins.
+        // Nothing drains the queue here, so every job either path enqueues
+        // is read back, whatever order they were enqueued in.
+        test "a first ingestion enqueues one job, and every chunk in it carries the collection tag" {
+            withExtractablePolicyFile (fun dir hash ->
+                let collections = [
+                    {
+                        policies hash with
+                            Sources = [
+                                KnowledgeCollectionSource.Files [
+                                    {
+                                        Source = "knowledge/trading.txt"
+                                        ContentHash = hash
+                                    }
+                                ]
+                            ]
+                    }
+                ]
+
+                let files = KnowledgeCollection.verify dir collections
+                let storage = InMemoryBlobStorage() :> IBlobStorage
+                let queue = IngestionQueue()
+                let services = ServiceCollection()
+                services.AddSingleton<IBlobStorage>(storage) |> ignore
+                services.AddSingleton<INotificationChannel>(noNotifications) |> ignore
+                services.AddSingleton<IngestionQueue>(queue) |> ignore
+                use provider = services.BuildServiceProvider()
+
+                let deps =
+                    KnowledgeBase.ServerApiDeps.KnowledgeApiDeps.resolveFrom
+                        provider
+                        ResolvedScope.anonymous
+                        (Some KnowledgeCollection.deploymentScope)
+                        KnowledgeCollection.IngestingPrincipal
+
+                let docId =
+                    match KnowledgeCollection.ingest deps files |> Async.RunSynchronously with
+                    | [ Ingested("policies", "knowledge/trading.txt", docId) ] -> docId
+                    | other -> failtestf "expected the file ingested, got %A" other
+
+                // The upload's extraction runs off the request path and writes
+                // the chunk manifest only after it has enqueued, so the
+                // manifest's arrival says its job is on the queue.
+                let container = KnowledgeCollection.deploymentScope.Container
+                let deadline = DateTime.UtcNow.AddSeconds 30.0
+
+                while List.isEmpty (loadChunkHashes storage container docId |> Async.RunSynchronously)
+                      && DateTime.UtcNow < deadline do
+                    Thread.Sleep 20
+
+                Expect.isNonEmpty
+                    (loadChunkHashes storage container docId |> Async.RunSynchronously)
+                    "the upload's extraction finished"
+
+                let jobs = [
+                    let source = queue :> IIngestionQueue
+                    let mutable next = source.TryDequeue() |> Async.RunSynchronously
+
+                    while next.IsSome do
+                        yield next.Value.Job
+                        next <- source.TryDequeue() |> Async.RunSynchronously
+                ]
+
+                let tagKey = KnowledgeTags.metadataKey (KnowledgeCollection.tagOf "policies")
+
+                Expect.hasLength jobs 1 "one ingestion job for the one declared file"
+
+                for job in jobs do
+                    Expect.isNonEmpty job.Chunks "the job carries the file's chunks"
+
+                    for chunkId, chunk in job.Chunks do
+                        Expect.isTrue
+                            (chunk.Metadata.ContainsKey tagKey)
+                            (sprintf "chunk %s carries the collection tag" chunkId)
+
+                let doc = deploymentDocuments storage |> List.exactlyOne
+                Expect.contains doc.Tags "collection-policies" "the document carries its collection's tag")
         }
 
         test "a mismatched file refuses the start naming the collection, the path and both hashes" {
