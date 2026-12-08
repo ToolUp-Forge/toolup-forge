@@ -214,6 +214,16 @@ no extra wiring:
   period slice reads and writes only the committed rows inside it, plus a head that grows with the
   periods the table holds; a whole-table run costs the table. A table committed by an earlier release
   is carried into periods by its next commit, which re-stamps no fact.
+- **What it keeps beside the runs:** for each table, a pointer to its latest run, so `Status` reads a
+  fixed number of blobs; and its standing: the newest period a committed, sliced run stated, the run
+  that stated it, and the newest period any other run stated. A delivery trigger observing a commit
+  reads the run's own record by its id and that standing, never the run ledger, so a late commit in a
+  long history costs what an early one does. Both are written with a run's record and only move
+  forward; a re-delivery of the newest period stands on the period the run it re-delivers stated. A
+  scope written by an earlier release needs no migration: the first read that finds no index reads the
+  ledger once and keeps every table's records, and a release that predates them reads the ledger as it
+  always did. `Runs` still reads the whole ledger, because it answers every run of the table (the fact
+  browse surface lists them). The delegate writer keeps the same records under its own root.
 
 ## Portability (GP 12)
 
