@@ -556,6 +556,7 @@ let private persistAndIngest
     (ext: string)
     (contentHash: string option)
     (predecessor: KnowledgeDocument option)
+    (initialTags: string list)
     : Async<KnowledgeDocument> =
     async {
         // Persist the raw blob synchronously so a refresh during extraction
@@ -583,11 +584,16 @@ let private persistAndIngest
             // A new version of a tagged document keeps its
             // tags. The lineage is the same document, so dropping them
             // here would silently un-scope every query that had been
-            // narrowing to it, on nothing more than a re-upload.
+            // narrowing to it, on nothing more than a re-upload. Tags the
+            // caller asked for at upload join them, so the one extraction
+            // below stamps them and no second re-index is needed.
             Tags =
-                match predecessor with
-                | Some prior -> KnowledgeTags.normalise prior.Tags
-                | None -> []
+                KnowledgeTags.normalise (
+                    (match predecessor with
+                     | Some prior -> prior.Tags
+                     | None -> [])
+                    @ initialTags
+                )
         }
 
         // Archive the outgoing version FIRST. Everything
@@ -843,12 +849,11 @@ let private quotaRefusal (deps: KnowledgeApiDeps) (incomingBytes: int64) (addsDo
 }
 
 /// The single-item upload path. **Every admission the Knowledge Base
-/// makes goes through this function** — the interactive upload, and
-/// every item of a Phase 511 bulk import alike — so the Phase 119 policy
-/// checks, the Phase 515 content scan, the Phase 14x dedup, the Phase
-/// 512 corpus quota and the Phase 510 versioning decision are applied
-/// once, in one order, with no second implementation that could drift
-/// out of step with them.
+/// makes goes through this function** — the interactive upload, every
+/// item of a bulk import, and a declared collection's files alike — so the
+/// upload-policy checks, the content scan, the dedup, the corpus quota and
+/// the versioning decision are applied once, in one order, with no second
+/// implementation that could drift out of step with them.
 ///
 /// `announceToUser` is the ONLY thing the bulk caller
 /// changes, and it changes nothing about admission: it suppresses the
@@ -857,10 +862,18 @@ let private quotaRefusal (deps: KnowledgeApiDeps) (incomingBytes: int64) (addsDo
 /// migration that emitted 200 of those toasts would be indistinguishable
 /// from an outage from the user's seat; the batch publishes one
 /// completion summary instead (`BulkImportNotificationKey`). The
-/// interactive path passes `true` and is byte-for-byte its pre-511 self
-/// (GP 11). The dedup AUDIT row is emitted either way — a trail that
+/// interactive path passes `true` (GP 11). The dedup AUDIT row is emitted either way — a trail that
 /// thinned out under bulk import would be worse than useless.
-let uploadDocumentCore
+///
+/// `initialTags` are stamped on the document and on every chunk its first
+/// extraction enqueues. A caller that must have the document tagged passes
+/// them here rather than tagging after the upload: a later `setDocumentTags`
+/// is a second ingestion job over the same chunk ids, racing the upload's
+/// own, and when the untagged job lands last no chunk carries the tag. A
+/// deduplicated upload returns the existing document as it is, tags and
+/// all, so the caller still checks the tags of what comes back.
+let internal uploadTaggedDocumentCore
+    (initialTags: string list)
     (announceToUser: bool)
     (deps: KnowledgeApiDeps)
     (bytes: byte[])
@@ -986,7 +999,7 @@ let uploadDocumentCore
                         | Some prior -> prior.Id
                         | None -> docId
 
-                    return! persistAndIngest deps bytes targetDocId safeName ext contentHash predecessor
+                    return! persistAndIngest deps bytes targetDocId safeName ext contentHash predecessor initialTags
         }
 
         // Run the composed content scanner and audit its verdict.
@@ -1127,6 +1140,16 @@ let uploadDocumentCore
 
                     return existing
     }
+
+/// `uploadTaggedDocumentCore` with no tags: the upload every untagged
+/// admission (the interactive upload, each bulk-import item) makes.
+let uploadDocumentCore
+    (announceToUser: bool)
+    (deps: KnowledgeApiDeps)
+    (bytes: byte[])
+    (fileName: string)
+    : Async<KnowledgeDocument> =
+    uploadTaggedDocumentCore [] announceToUser deps bytes fileName
 
 /// The interactive single-file upload — `uploadDocumentCore` with user
 /// announcements on. Kept as its own name so `KnowledgeApi.UploadDocument`
@@ -1719,31 +1742,48 @@ let setDocumentTags (deps: KnowledgeApiDeps) (req: SetDocumentTagsRequest) : Asy
                                 Error
                                     "The document's original content is no longer available, so its chunks cannot be re-stamped with the new tags. Re-upload the document and tag it again."
                         | Some chunkPairs ->
-                            let updated = { doc with Tags = normalised }
-                            do! upsertIndexEntry deps.Storage deps.Scope.Container updated
+                            // Only the tags change in the stored record: an
+                            // extraction still in flight writes the status and
+                            // chunk count, and writing back the whole record
+                            // read above would undo it.
+                            let! stored =
+                                updateIndexEntry deps.Storage deps.Scope.Container doc.Id (fun d -> {
+                                    d with
+                                        Tags = normalised
+                                })
 
-                            // Re-upsert EVERY position. The Phase 510
-                            // incremental diff is deliberately bypassed:
-                            // it compares chunk CONTENT hashes, and a tag
-                            // change alters no content at all, so the
-                            // diff would correctly report nothing changed
-                            // and the new metadata would never be
-                            // written. Content-hash-keyed embeddings mean
-                            // the cost is upserts, not embedding calls.
-                            match! KnowledgeIngest.enqueue deps updated chunkPairs with
-                            | Error refused -> return Error(EnqueueRefused.describe refused)
-                            | Ok _ ->
-                                deps.Logger.Info(
-                                    sprintf
-                                        "[KnowledgeBase] Tags on '%s' (docId=%s) set to [%s]; %d chunk(s) re-stamped."
-                                        doc.FileName
-                                        doc.Id
-                                        (String.concat "; " normalised)
-                                        chunkPairs.Length
-                                )
+                            match stored with
+                            | None -> return Error "Document not found in this scope."
+                            | Some stored ->
+                                // The document's chunk count is the full
+                                // re-derived set, which the attempt seeds.
+                                let updated = {
+                                    stored with
+                                        ChunkCount = chunkPairs.Length
+                                }
 
-                                do! deps.PublishInventory()
-                                return Ok updated
+                                // Re-upsert EVERY position. The incremental
+                                // diff is deliberately bypassed: it compares
+                                // chunk CONTENT hashes, and a tag change alters
+                                // no content at all, so the diff would report
+                                // nothing changed and the new metadata would
+                                // never be written. Content-hash-keyed
+                                // embeddings mean the cost is upserts, not
+                                // embedding calls.
+                                match! KnowledgeIngest.enqueue deps updated chunkPairs with
+                                | Error refused -> return Error(EnqueueRefused.describe refused)
+                                | Ok _ ->
+                                    deps.Logger.Info(
+                                        sprintf
+                                            "[KnowledgeBase] Tags on '%s' (docId=%s) set to [%s]; %d chunk(s) re-stamped."
+                                            doc.FileName
+                                            doc.Id
+                                            (String.concat "; " normalised)
+                                            chunkPairs.Length
+                                    )
+
+                                    do! deps.PublishInventory()
+                                    return Ok updated
 }
 
 // ─── Original-document retrieval ─────────────────────
