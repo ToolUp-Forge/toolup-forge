@@ -695,6 +695,7 @@ let private registeredTests =
         FactBrowseTests.tests
         FactDeclarationsValidatorTests.tests
         DelegateFactTests.tests
+        DelegateDailyHistoryTests.tests
         FactsOperatorTaskTests.tests
         TeamOutputVisibilityTests.tests
         FactPublicationTests.tests
