@@ -31,12 +31,17 @@ open ToolUp.Platform.Compose
 //    approved and allowlisted, because the gate could not score it again;
 //  - every input is a Fact of the series' subject at the period ahead, read
 //    through the disclosure gate: an input the caller may not see is
-//    refused, naming the Fact and the policy, never its value;
+//    refused, naming the Fact and the policy, never its value, unless the
+//    routine declared for a forecast's operation admits it
+//    (`DerivedFigure.judgeAt`);
 //  - the model is never extrapolated: every value the score reads must lie
 //    inside the support the artifact declares (`FitSupport`), and an input
 //    outside it is refused, naming the input, the bound it crossed and the
-//    line. An artifact in the earlier format declares no support, and its
-//    line is refused until it is refitted.
+//    line. For an input the answering surface withholds, the refusal and the
+//    certificate name which way it lay and the policy, and never the bound,
+//    a value of a series that surface may not disclose. An artifact in the
+//    earlier format declares no support, and its line is refused until it
+//    is refitted.
 //
 // The frame scored for each period ahead is `subject`, `period_from`,
 // `period_to` and one decimal column per declared input metric, scored with
@@ -551,6 +556,8 @@ module ModelForecasts =
     /// The forecast of `series` for the `horizon` periods after `after`, from
     /// the artifact `entry`'s line names at `at`, with the inputs as the store
     /// holds them `inputsAsOf` (`None`: now), disclosable at `surfaces`.
+    /// A breach of the support is stated as `answering` may state it: with no
+    /// value and no bound for an input that surface withholds.
     /// Shared by the tool and the gate, so the gate's bytes are the tool's.
     let private score
         (deps: ModelForecastDeps)
@@ -559,6 +566,7 @@ module ModelForecasts =
         (scope: ResolvedScope)
         (principal: string)
         (surfaces: FactEgressSurface list)
+        (answering: FactEgressSurface)
         (entry: ModelForecastLine)
         (series: ForecastSeries)
         (after: int64)
@@ -584,11 +592,20 @@ module ModelForecasts =
                         match! readInputs store disclosure scope principal surfaces entry series targets inputsAsOf with
                         | Error refusal -> return Error refusal
                         | Ok(inputs, admitted) ->
+                            let withheldHere =
+                                admitted |> List.filter (fst >> (=) answering) |> List.collect snd
+
                             match
                                 frame entry series targets inputs
                                 |> Result.bind (fun (schema, rows) ->
                                     match FitSupport.breach support schema rows with
-                                    | Some breach -> Error(ModelForecastRefusal.OutsideSupport(line, breach))
+                                    | Some breach ->
+                                        Error(
+                                            ModelForecastRefusal.OutsideSupport(
+                                                line,
+                                                FitSupport.redact withheldHere breach
+                                            )
+                                        )
                                     | None -> Ok(schema, rows))
                             with
                             | Error refusal -> return Error refusal
@@ -852,6 +869,7 @@ module ModelForecasts =
                             scope
                             principal
                             [ FactToolResult; FactNarrativePublication ]
+                            FactToolResult
                             entry
                             series
                             index
@@ -934,6 +952,7 @@ module ModelForecasts =
                                 scope
                                 principal
                                 [ surface ]
+                                surface
                                 entry
                                 series
                                 after
@@ -977,7 +996,8 @@ module ModelForecasts =
     /// The certificate admission sealing `record`, cited at `location`: the
     /// line, the artifact's composite key and the as-of, with the inputs,
     /// the horizon, the points, the fit sigma, the declared support the
-    /// inputs lay inside, and the address.
+    /// inputs lay inside (with no range for an input the record names as
+    /// declassified), and the address.
     let admission (location: string) (record: ModelForecastRecord) : CertificateAdmission =
         let r = record.Record
         let declaration = r.Declaration
@@ -1002,7 +1022,7 @@ module ModelForecasts =
             r.Points
             |> List.map (fun p -> sprintf "%s=%s" p.Period (ForecastDeclaration.fixedText declaration p.Display))
             CertificateAdmission.FitSigmaAttribute, [ ForecastDeclaration.fixedText declaration r.Error ]
-            CertificateAdmission.SupportAttribute, record.Support |> List.map FitSupport.statement
+            CertificateAdmission.SupportAttribute, record.Support |> List.map (FitSupport.statement r.Declassified)
             CertificateAdmission.AddressAttribute, [ r.Address ]
             // Only a forecast over an input its surface withholds names one,
             // so every other admission keeps its bytes.

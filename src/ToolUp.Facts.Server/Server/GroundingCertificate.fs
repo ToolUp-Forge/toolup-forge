@@ -189,7 +189,10 @@ module CertificateAdmission =
 
     /// The support a model-backed forecast's inputs lay inside: one value per
     /// input the artifact's score reads, with what its training vintage held
-    /// (`spend=[7,14]`, `region={north,south}`, `period_from=unbounded`).
+    /// (`spend=[7,14]`, `region={north,south}`, `period_from=unbounded`). An
+    /// input the `declassified` attribute names states no range and no
+    /// levels, only that it lay inside and the policies it is withheld under
+    /// (`spend=inside (withheld under supplier-terms)`).
     [<Literal>]
     let SupportAttribute = "support"
 
