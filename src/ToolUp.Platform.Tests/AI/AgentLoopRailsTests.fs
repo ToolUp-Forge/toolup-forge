@@ -532,37 +532,113 @@ let private toolCalls (content: string) (toolNames: string list) : AIProviderRes
     Usage = None
 }
 
+/// Run one turn through the record entry over `tools` and `request`,
+/// returning the loop's state and what was streamed.
+let private runTurnOver
+    (request: HttpContext)
+    (tools: AIToolRegistry.RegisteredTool list)
+    (script: int -> AIProviderResponse)
+    =
+    async {
+        let provider = ScriptedProvider(fun n -> async { return Ok(script n) })
+        let registry = AIToolRegistry.AIToolRegistry()
+        registry.RegisterAll tools
+        let events = ResizeArray<AIStreamEvent>()
+
+        let turn =
+            AIAgentEngine.TurnContext.create
+                provider
+                registry
+                (ClientToolDispatch.ClientToolDispatchRegistry())
+                request
+                (Guid.NewGuid())
+                (Guid.NewGuid())
+                AISurface.FullPage
+                None
+                None
+                ModelInput.empty
+                AIAgentEngine.AgentCallBudget.interactive
+                SystemPromptBuilder.AgentLoopLimits.defaults
+                (fun evt -> lock events (fun () -> events.Add evt))
+                CancellationToken.None
+
+        let! result = AIAgentEngine.run turn AIAgentEngine.TurnPlan.RunLoop [ userTurn ]
+
+        match result with
+        | Ok state -> return state, lock events (fun () -> List.ofSeq events)
+        | Error stop -> return failtestf "the turn was expected to answer, and stopped: %A" stop
+    }
+
 /// Run one turn through the record entry over `tools`, returning the
 /// loop's state and what was streamed.
-let private runTurn (tools: AIToolRegistry.RegisteredTool list) (script: int -> AIProviderResponse) = async {
-    let provider = ScriptedProvider(fun n -> async { return Ok(script n) })
-    let registry = AIToolRegistry.AIToolRegistry()
-    registry.RegisterAll tools
-    let events = ResizeArray<AIStreamEvent>()
+let private runTurn tools script = runTurnOver (context ()) tools script
 
-    let turn =
-        AIAgentEngine.TurnContext.create
-            provider
-            registry
-            (ClientToolDispatch.ClientToolDispatchRegistry())
-            (context ())
-            (Guid.NewGuid())
-            (Guid.NewGuid())
-            AISurface.FullPage
-            None
-            None
-            ModelInput.empty
-            AIAgentEngine.AgentCallBudget.interactive
-            SystemPromptBuilder.AgentLoopLimits.defaults
-            (fun evt -> lock events (fun () -> events.Add evt))
-            CancellationToken.None
+/// A request's items that refuse two writers at once, as an unsynchronised
+/// dictionary may: two threads inserting into one can throw, or corrupt it.
+/// Each write holds the items for a few milliseconds, so writers that
+/// overlap meet, and the second is refused. `Overlaps` counts them.
+type private ExclusiveItems() =
+    let inner = Collections.Generic.Dictionary<obj, obj>()
+    let mutable writing = 0
+    let mutable overlaps = 0
 
-    let! result = AIAgentEngine.run turn AIAgentEngine.TurnPlan.RunLoop [ userTurn ]
+    member _.Overlaps = overlaps
 
-    match result with
-    | Ok state -> return state, lock events (fun () -> List.ofSeq events)
-    | Error stop -> return failtestf "the turn was expected to answer, and stopped: %A" stop
-}
+    member private _.Write(key: obj, value: obj) =
+        if Interlocked.Increment &writing > 1 then
+            Interlocked.Decrement &writing |> ignore
+            Interlocked.Increment &overlaps |> ignore
+            invalidOp "Operations that change non-concurrent collections must have exclusive access."
+
+        try
+            Thread.Sleep 20
+            lock inner (fun () -> inner[key] <- value)
+        finally
+            Interlocked.Decrement &writing |> ignore
+
+    member private _.Pairs = lock inner (fun () -> List.ofSeq inner)
+
+    interface Collections.Generic.IDictionary<obj, obj> with
+        member this.Item
+            with get key = lock inner (fun () -> inner[key])
+            and set key value = this.Write(key, value)
+
+        member _.Keys = lock inner (fun () -> ResizeArray inner.Keys)
+        member _.Values = lock inner (fun () -> ResizeArray inner.Values)
+        member this.Add(key, value) = this.Write(key, value)
+
+        member _.ContainsKey key =
+            lock inner (fun () -> inner.ContainsKey key)
+
+        member _.Remove(key: obj) = lock inner (fun () -> inner.Remove key)
+
+        member _.TryGetValue(key, value) =
+            match lock inner (fun () -> inner.TryGetValue key) with
+            | true, found ->
+                value <- found
+                true
+            | false, _ -> false
+
+    interface Collections.Generic.ICollection<Collections.Generic.KeyValuePair<obj, obj>> with
+        member _.Count = lock inner (fun () -> inner.Count)
+        member _.IsReadOnly = false
+        member this.Add pair = this.Write(pair.Key, pair.Value)
+        member _.Clear() = lock inner (fun () -> inner.Clear())
+        member this.Contains pair = List.contains pair this.Pairs
+
+        member this.CopyTo(array, index) =
+            (Array.ofList this.Pairs).CopyTo(array, index)
+
+        member _.Remove(pair: Collections.Generic.KeyValuePair<obj, obj>) =
+            lock inner (fun () -> inner.Remove pair.Key)
+
+    interface Collections.Generic.IEnumerable<Collections.Generic.KeyValuePair<obj, obj>> with
+        member this.GetEnumerator() =
+            (this.Pairs :> Collections.Generic.IEnumerable<_>).GetEnumerator()
+
+    interface Collections.IEnumerable with
+        member this.GetEnumerator() =
+            (this.Pairs :> Collections.IEnumerable).GetEnumerator()
 
 let private attachedOf (events: AIStreamEvent list) =
     events
@@ -703,6 +779,37 @@ let private attachTests =
                 (completedOf events
                  |> List.exists (fun c -> c.Contains BlockPartFixtures.NodeMarker))
                 "the node never reaches the model"
+        }
+
+        testCaseAsync "tools in one round never write the request's items at once"
+        <| async {
+            let request = context ()
+            let seeded = List.ofSeq request.Items
+            let items = ExclusiveItems()
+            request.Items <- items
+
+            for pair in seeded do
+                request.Items[pair.Key] <- pair.Value
+
+            let quickTable =
+                attaching "_test.render_table" 0 "a table of revenue by site" BlockPartFixtures.tableBlock
+
+            let! state, events =
+                runTurnOver request [ quickTable; trendTool ] (function
+                    | 1 -> toolCalls "" [ "_test.render_table"; "_test.render_trend" ]
+                    | _ -> finalReply "done")
+
+            Expect.equal items.Overlaps 0 "no two tool calls wrote the request's items at once"
+
+            Expect.equal
+                (completedOf events |> List.sort)
+                [ "a table of revenue by site"; "a trend of revenue" ]
+                "neither call faulted: the model is shown each tool's text"
+
+            Expect.equal
+                state.Attached
+                [ BlockPartFixtures.tableBlock; BlockPartFixtures.trendBlock ]
+                "and both blocks attached, in call order"
         }
 
         testCaseAsync "blocks attached in two rounds accumulate in round order"
