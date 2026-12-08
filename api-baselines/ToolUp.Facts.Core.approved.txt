@@ -191,10 +191,11 @@ ToolUp.Facts.DeclaredMethodModule.problem(ToolUp.Facts.DeclaredMethod) : Microso
 ToolUp.Facts.DeclaredMethodModule.token(ToolUp.Facts.DeclaredMethod) : System.String
 ToolUp.Facts.DeclaredMethodModule.tryParse(System.String) : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.DeclaredMethod]
 ToolUp.Facts.DeclassificationRoutine (class)
-ToolUp.Facts.DeclassificationRoutine..ctor(System.String, System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String])
+ToolUp.Facts.DeclassificationRoutine..ctor(System.String, System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[System.String])
 ToolUp.Facts.DeclassificationRoutine.AcceptingScopes : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
 ToolUp.Facts.DeclassificationRoutine.OperationId : System.String { get }
 ToolUp.Facts.DeclassificationRoutine.Rationale : System.String { get }
+ToolUp.Facts.DeclassificationRoutine.Versions : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
 ToolUp.Facts.DelegateChildTotal (class)
 ToolUp.Facts.DelegateChildTotal..ctor(Microsoft.FSharp.Collections.FSharpList`1[System.String], Fuaran.Facts.TemporalExtent, System.Decimal, System.Int32, System.Int32)
 ToolUp.Facts.DelegateChildTotal.AbsentCount : System.Int32 { get }
@@ -348,7 +349,7 @@ ToolUp.Facts.DisclosureTaintConfigModule.isTaintInert(ToolUp.Facts.DisclosureTai
 ToolUp.Facts.DisclosureTaintConfigModule.isTaintPropagating(ToolUp.Facts.DisclosureTaintConfig, System.String) : System.Boolean
 ToolUp.Facts.DisclosureTaintConfigModule.ofLists(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.DisclosurePolicy], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.DeclassificationRoutine]) : ToolUp.Facts.DisclosureTaintConfig
 ToolUp.Facts.DisclosureTaintConfigModule.resolver(ToolUp.Facts.DisclosureTaintConfig, System.String, ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface) : Microsoft.FSharp.Core.FSharpOption`1[System.Boolean]
-ToolUp.Facts.DisclosureTaintConfigModule.routineClears(ToolUp.Facts.DisclosureTaintConfig, ToolUp.Facts.DeclassificationRoutine, System.String) : System.Boolean
+ToolUp.Facts.DisclosureTaintConfigModule.routineClears(ToolUp.Facts.DisclosureTaintConfig, ToolUp.Facts.DeclassificationRoutine, Microsoft.FSharp.Core.FSharpOption`1[System.String], System.String) : System.Boolean
 ToolUp.Facts.DisclosureTaintConfigModule.scopeOf(ToolUp.Facts.DisclosureTaintConfig, System.String) : Microsoft.FSharp.Core.FSharpOption`1[System.String]
 ToolUp.Facts.DisclosureTaintConfigModule.taintVocabulary(ToolUp.Facts.DisclosureTaintConfig) : Microsoft.FSharp.Collections.FSharpList`1[System.String]
 ToolUp.Facts.DisclosureTaintConfigModule.withholdingReach(ToolUp.Facts.DisclosureTaintConfig) : ToolUp.Facts.WithholdingReach
@@ -373,16 +374,18 @@ ToolUp.Facts.DisclosureTaintIndexModule.tryNode(System.String, ToolUp.Facts.Disc
 ToolUp.Facts.DisclosureTaintIndexModule.union(ToolUp.Facts.DisclosureTaintIndex, ToolUp.Facts.DisclosureTaintIndex) : ToolUp.Facts.DisclosureTaintIndex
 ToolUp.Facts.DisclosureTaintIndexModule.upstream(ToolUp.Facts.DisclosureTaintIndex) : Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String]]
 ToolUp.Facts.DisclosureTaintNode (class)
-ToolUp.Facts.DisclosureTaintNode..ctor(Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[System.String])
+ToolUp.Facts.DisclosureTaintNode..ctor(Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[System.String])
 ToolUp.Facts.DisclosureTaintNode.Inputs : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
 ToolUp.Facts.DisclosureTaintNode.Operations : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
 ToolUp.Facts.DisclosureTaintNode.Policies : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
 ToolUp.Facts.DisclosureTaintNode.Produces : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
+ToolUp.Facts.DisclosureTaintNode.Versions : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
 ToolUp.Facts.DisclosureTaintNodeModule (class)
 ToolUp.Facts.DisclosureTaintNodeModule.inferredInputs(ToolUp.Facts.DisclosureTaintNode) : Microsoft.FSharp.Collections.FSharpList`1[System.String]
 ToolUp.Facts.DisclosureTaintNodeModule.join(ToolUp.Facts.DisclosureTaintNode, ToolUp.Facts.DisclosureTaintNode) : ToolUp.Facts.DisclosureTaintNode
 ToolUp.Facts.DisclosureTaintNodeModule.namedInputs(ToolUp.Facts.DisclosureTaintNode) : Microsoft.FSharp.Collections.FSharpList`1[System.String]
 ToolUp.Facts.DisclosureTaintNodeModule.ofFact(Fuaran.Facts.Fact) : ToolUp.Facts.DisclosureTaintNode
+ToolUp.Facts.DisclosureTaintNodeModule.versionOf(ToolUp.Facts.DisclosureTaintNode) : Microsoft.FSharp.Core.FSharpOption`1[System.String]
 ToolUp.Facts.DisclosureViewer (class)
 ToolUp.Facts.DisclosureViewer..ctor(Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.TeamRole], System.Boolean, ToolUp.Platform.TeamVisibilityLevel)
 ToolUp.Facts.DisclosureViewer.IsPlatformAdmin : System.Boolean { get }
@@ -439,12 +442,13 @@ ToolUp.Facts.FactDisclosureAccessedEvent.Purpose : System.String { get }
 ToolUp.Facts.FactDisclosureAccessedEvent.Surface : System.String { get }
 ToolUp.Facts.FactDisclosureAccessedEvent.TaxonomyVersion : System.String { get }
 ToolUp.Facts.FactDisclosureDeclassifiedEvent (class)
-ToolUp.Facts.FactDisclosureDeclassifiedEvent..ctor(System.String, System.String, System.String, System.String, System.String, System.String, System.String, System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[System.String])
+ToolUp.Facts.FactDisclosureDeclassifiedEvent..ctor(System.String, System.String, System.String, System.String, System.String, System.String, System.String, System.String, System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[System.String])
 ToolUp.Facts.FactDisclosureDeclassifiedEvent.AcceptedScopes : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
 ToolUp.Facts.FactDisclosureDeclassifiedEvent.ContributorScopes : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
 ToolUp.Facts.FactDisclosureDeclassifiedEvent.DeclassifierFactId : System.String { get }
 ToolUp.Facts.FactDisclosureDeclassifiedEvent.FactId : System.String { get }
 ToolUp.Facts.FactDisclosureDeclassifiedEvent.OperationId : System.String { get }
+ToolUp.Facts.FactDisclosureDeclassifiedEvent.OperationVersion : System.String { get }
 ToolUp.Facts.FactDisclosureDeclassifiedEvent.Principal : System.String { get }
 ToolUp.Facts.FactDisclosureDeclassifiedEvent.Purpose : System.String { get }
 ToolUp.Facts.FactDisclosureDeclassifiedEvent.Rationale : System.String { get }

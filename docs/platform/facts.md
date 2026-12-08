@@ -1539,6 +1539,40 @@ nothing it would not disclose and is never bypassed. A deployment that declares 
 routine for the operation sees nothing change. The forecast side of the rule:
 [grounded-narratives.md](grounded-narratives.md#a-forecast-over-an-input-its-surface-withholds).
 
+### A routine can name the versions of its operation it clears
+
+A `DeclassificationRoutine` names an operation, and a method behind one operation
+changes: a forecast method is re-declared at a new version, a model line is promoted
+again. `DeclassificationRoutine.Versions` lets a routine clear only the versions an
+operator has reviewed. Each entry is matched exactly against the version a fact was
+computed at, the second field of `Computed(operation, version, params)`. For a
+forecast that is the method's name and version, `<name>@<version>`
+(`ForecastDeclaration.methodVersion`): a declared forecast's declaration name and
+version, a model-backed forecast's line and promotion.
+
+**The rule is one predicate.** `DisclosureTaintConfig.routineClears config routine
+version policyRef` decides every crossing, in the stored-fact walk, in a derived
+figure's admission and in `AssemblyTaint.declassify`:
+
+- an empty `Versions` clears at every version, so a routine declared before the field
+  existed decides as it did;
+- a routine that names versions clears a policy only at a version it names, and never
+  where the version is unknown;
+- the version is necessary and never sufficient: a party-scoped policy is still cleared
+  only when the routine's `AcceptingScopes` names the party.
+
+A crossing records the version it cleared at (`TaintCrossing.OperationVersion`), and the
+`FactDisclosureDeclassified` row names it (`OperationVersion`, empty when the walk saw no
+single version).
+
+**The index records the version.** A fact's node in the derivation index records the
+version it was computed at (`DisclosureTaintNode.Versions`), so a walk read from the
+index decides as one over the facts. A node persisted before the index recorded versions
+reads as recording none: an unnarrowed routine decides there as before, and a narrowed
+routine clears nothing there until the store re-records the node. On the blob store,
+delete the scope's `_disclosuretaint/index.json` and the next read rebuilds it from the
+facts; on Postgres, delete the scope's taint-node rows and the next read re-records them.
+
 ## What the fact browse lets a resolver set (Phase 1162)
 
 The browse (`FactBrowseView`, module `FactBrowseLinks.ModuleId`) is the client module every grounded deployment

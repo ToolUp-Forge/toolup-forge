@@ -466,7 +466,12 @@ withholds is admitted to the score when a declassification routine is declared f
 `toolup.facts.forecast` (`NarrativeForecasts.FactOperationId`, the operation a kept forecast is asserted under),
 and that routine clears every policy a figure derived from the input would inherit, through
 `DisclosureTaintConfig.routineClears` and nothing else: an unscoped policy is cleared by the routine, and a
-party-scoped one only when the routine's `AcceptingScopes` names the party. The rule is one function,
+party-scoped one only when the routine's `AcceptingScopes` names the party. A routine that names
+`Versions` clears only at a version it names: a declared forecast crosses at `<name>@<version>` of its
+declaration, a model-backed forecast at `<line>@<promotion>` (`ForecastDeclaration.methodVersion`), so a
+re-declared method or a new promotion is admitted only once the routine names it ([facts.md, a routine can
+name the versions of its operation it
+clears](facts.md#a-routine-can-name-the-versions-of-its-operation-it-clears)). The rule is one function,
 `DerivedFigure.judgeAt`, which both tools and both re-scores call.
 
 Only an input withheld by taint its own derivation carries, or by its own `TaintPropagating` policy, can be
