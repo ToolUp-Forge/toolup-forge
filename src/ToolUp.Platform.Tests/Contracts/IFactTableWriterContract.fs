@@ -2004,6 +2004,47 @@ type private CountingStorage(inner: IBlobStorage, prefix: string) =
         member _.Erase(container, erasePrefix, policy, dryRun) =
             inner.Erase(container, erasePrefix, policy, dryRun)
 
+/// `inner` with the delivery trigger watching `watched`, the traffic counted
+/// from the moment `inner`'s own commit returns: what `counting` reports after
+/// a commit is what observing it for its triggers cost. No scheduler and no
+/// request are composed, so nothing fires; the observation still reads.
+let private observing (counting: CountingStorage) (watched: string) (inner: IFactTableWriter) : IFactTableWriter =
+    let measured =
+        { new IFactTableWriter with
+            member _.OpenRun(scope, tableId, ?provenance, ?options) =
+                inner.OpenRun(scope, tableId, ?provenance = provenance, ?options = options)
+
+            member _.WriteRows(scope, runId, rows) = inner.WriteRows(scope, runId, rows)
+
+            member _.Commit(scope, runId) = async {
+                let! result = inner.Commit(scope, runId)
+                counting.Reset()
+                return result
+            }
+
+            member _.Abandon(scope, runId, reason) = inner.Abandon(scope, runId, reason)
+            member _.Runs(scope, tableId) = inner.Runs(scope, tableId)
+            member _.Status(scope, tableId) = inner.Status(scope, tableId)
+          interface IFactTableRunObservation with
+              member _.Observe(scope, tableId, runId) =
+                  FactTableRunObservation.observe inner scope tableId runId
+        }
+
+    let silent =
+        { new ILogger with
+            member _.Debug _ = ()
+            member _.Info _ = ()
+            member _.Warn _ = ()
+            member _.Error(_, _) = ()
+        }
+
+    DeliveryTrigger.decorate
+        (fun tableId -> if tableId = watched then [ "narrative" ] else [])
+        (fun () -> None)
+        (fun () -> None)
+        silent
+        measured
+
 /// The standing-read pack: `writerOn` builds the writer over a given
 /// storage, and `root` is the layout root its run records sit under.
 let latestRunReadTests (name: string) (root: string) (writerOn: IBlobStorage -> FactTableWriterFactory) =
@@ -2034,6 +2075,94 @@ let latestRunReadTests (name: string) (root: string) (writerOn: IBlobStorage -> 
         ok "runs" (f.Writer.Runs(TestScope.resolved f.ScopeA, tableId))
         |> List.tryHead
         |> Option.map _.RunId
+
+    // Observing a commit for its triggers: a daily table the trigger watches,
+    // beside `tableB`'s runs.
+    let watched = dailyTable "sku-watched" FactTableHistoryMode.AppendByRun
+
+    let observedWorld () =
+        let counting = CountingStorage(InMemoryBlobStorage.InMemoryBlobStorage(), root)
+        counting, writerOn counting (fun () -> t0) [ watched; tableB ] registry
+
+    let dayOf (n: int) : TemporalExtent =
+        let from = DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddDays(float n)
+        KernelFixtures.period from (from.AddDays 1.0) (Some(from.ToString "yyyy-MM-dd"))
+
+    /// Commit day `n` of the watched table through `writer` as a one-day
+    /// slice, or as a whole-table run for `None`, and answer the run's id.
+    let commitDay (writer: IFactTableWriter) (f: FactTableWriterFixture) (n: int option) (revenue: decimal) =
+        let scope = TestScope.resolved f.ScopeA
+        let day = defaultArg n 1
+
+        let run =
+            match n with
+            | Some n ->
+                ok
+                    "open"
+                    (writer.OpenRun(
+                        scope,
+                        watched.Id,
+                        options = (FactTableRunOptions.none |> FactTableRunOptions.forSlice (dayOf n))
+                    ))
+            | None -> ok "open" (writer.OpenRun(scope, watched.Id))
+
+        ok
+            "write"
+            (writer.WriteRows(
+                scope,
+                run.RunId,
+                [
+                    {
+                        row "acme" "s1" revenue "core" with
+                            Period = dayOf day
+                    }
+                ]
+            ))
+        |> ignore
+
+        ok "commit" (writer.Commit(scope, run.RunId)) |> ignore
+        run.RunId
+
+    /// The observation through `writer`, and what the table's runs say it is.
+    let observedAndLedger (writer: IFactTableWriter) (f: FactTableWriterFixture) (runId: string) =
+        let scope = TestScope.resolved f.ScopeA
+
+        let observed =
+            ok "observe" (FactTableRunObservation.observe writer scope watched.Id runId)
+
+        let ledger =
+            ok "runs" (f.Writer.Runs(scope, watched.Id))
+            |> FactTableRunObservation.ofRuns runId
+
+        observed, ledger
+
+    /// `inner` with every member passed through and no narrower read: a
+    /// writer the observation knows nothing more of than `Runs`.
+    let runsOnly (inner: IFactTableWriter) : IFactTableWriter =
+        { new IFactTableWriter with
+            member _.OpenRun(scope, tableId, ?provenance, ?options) =
+                inner.OpenRun(scope, tableId, ?provenance = provenance, ?options = options)
+
+            member _.WriteRows(scope, runId, rows) = inner.WriteRows(scope, runId, rows)
+            member _.Commit(scope, runId) = inner.Commit(scope, runId)
+            member _.Abandon(scope, runId, reason) = inner.Abandon(scope, runId, reason)
+            member _.Runs(scope, tableId) = inner.Runs(scope, tableId)
+            member _.Status(scope, tableId) = inner.Status(scope, tableId)
+        }
+
+    /// The reads observing each of `days` consecutive daily commits made, ten
+    /// runs of `tableB` landing before each: `shape` composes what sits
+    /// between the trigger and the writer.
+    let observationCosts (shape: IFactTableWriter -> IFactTableWriter) (days: int) =
+        let counting, f = observedWorld ()
+        let writer = observing counting watched.Id (shape f.Writer)
+
+        [
+            for n in 1..days ->
+                publish f tableB.Id 10
+                commitDay writer f (Some n) (decimal n) |> ignore
+                counting.Reads, counting.Lists
+        ]
 
     testList $"IFactTableWriter standing reads — {name}" [
         test "a table's standing costs the same reads after one run as after forty, beside a longer ledger" {
@@ -2120,6 +2249,195 @@ let latestRunReadTests (name: string) (root: string) (writerOn: IBlobStorage -> 
             Expect.equal againLists 0 "through the index"
             Expect.equal (other.LatestRun |> Option.map _.RunId) (newest f tableB.Id) "every table was indexed"
             Expect.equal otherLists 0 "by that one read"
+        }
+
+        test
+            "observing a daily commit for its triggers reads as much on the fortieth day as on the third, beside a growing ledger (forge#1538)" {
+            let days = 40
+            let early = 3
+
+            // Bare, and beneath the change-signal decorator the composition
+            // always puts between the trigger and a platform writer.
+            let raising =
+                FactTableChangeSignal.raisingWriter (FactTableChangeSignal.create None (fun () -> false))
+
+            for shape, composed in [ id, "the writer"; raising, "the change-signal decorator over it" ] do
+                let costs = observationCosts shape days
+                let earlyReads, _ = costs[early - 1]
+                let lateReads, lateLists = costs[days - 1]
+
+                Expect.isGreaterThan earlyReads 0 $"the observation reads the run, through {composed}"
+
+                Expect.equal
+                    lateReads
+                    earlyReads
+                    (sprintf
+                        "reads observing day %d: %d; day %d, %d runs later: %d, through %s"
+                        early
+                        earlyReads
+                        days
+                        ((days - early) * 11)
+                        lateReads
+                        composed)
+
+                Expect.equal lateLists 0 $"and the ledger is not listed, through {composed}"
+        }
+
+        test "a writer without the narrower read is observed through its runs, as before" {
+            let costs = observationCosts runsOnly 12
+            let early, _ = costs[2]
+            let late, lateLists = costs[11]
+
+            Expect.isGreaterThan late early "its observation still reads the ledger"
+            Expect.isGreaterThan lateLists 0 "listing it"
+
+            let _, f = observedWorld ()
+            let runId = commitDay f.Writer f (Some 1) 1m
+            let observed, ledger = observedAndLedger (runsOnly f.Writer) f runId
+
+            Expect.isSome observed "the run is observed"
+            Expect.equal observed ledger "as its runs say"
+        }
+
+        test "the kept standing answers what the ledger does, run by run, through re-deliveries and restatements" {
+            let _, f = observedWorld ()
+
+            let runs = [
+                commitDay f.Writer f (Some 1) 10m
+                commitDay f.Writer f (Some 2) 20m
+                commitDay f.Writer f (Some 2) 20m // a re-delivery of the newest day
+                commitDay f.Writer f (Some 1) 11m // a restatement of an earlier day
+                commitDay f.Writer f (Some 3) 30m
+                commitDay f.Writer f None 30m // a whole-table run states no period
+                commitDay f.Writer f (Some 3) 31m // a correction of the newest day
+                commitDay f.Writer f (Some 2) 21m
+            ]
+
+            for runId in runs do
+                let observed, ledger = observedAndLedger f.Writer f runId
+                Expect.isSome observed $"run {runId} is observed"
+                Expect.equal observed ledger $"run {runId} stands where the ledger says"
+
+            Expect.hasLength
+                (ok "runs" (f.Writer.Runs(TestScope.resolved f.ScopeA, watched.Id)))
+                runs.Length
+                "and the ledger holds the runs and nothing the writer keeps beside them"
+
+            let observed, _ = observedAndLedger f.Writer f "no-such-run"
+            Expect.isNone observed "a run the table does not hold is not observed"
+        }
+
+        test "a re-delivery of the newest day stands on the period the run it re-delivers stated" {
+            let _, f = observedWorld ()
+            let first = commitDay f.Writer f (Some 1) 10m
+            let newest = commitDay f.Writer f (Some 2) 20m
+            let again = commitDay f.Writer f (Some 2) 20m
+
+            let standingOf runId =
+                (fst (observedAndLedger f.Writer f runId)).Value.Standing
+
+            let day2 = dayOf 2
+
+            Expect.equal
+                (standingOf again)
+                (Some(Instant.toDateTime day2.To, Instant.toDateTime day2.From))
+                "the re-delivery stands on the newest day, which the run before it stated"
+
+            Expect.equal (standingOf newest) (standingOf again) "and so does the run it re-delivers"
+            Expect.equal (standingOf first) (standingOf again) "as every earlier run does"
+        }
+
+        test "a scope with no kept record is indexed by its first observation, once" {
+            let counting, f = observedWorld ()
+
+            let runs = [
+                commitDay f.Writer f (Some 1) 10m
+                commitDay f.Writer f (Some 2) 20m
+                commitDay f.Writer f (Some 2) 21m
+            ]
+
+            publish f tableB.Id 5
+            let storage = counting :> IBlobStorage
+
+            // The scope as an earlier release left it: run records, nothing kept.
+            let kept = storage.List(f.ScopeA, root + "standing") |> Async.RunSynchronously
+            Expect.isNonEmpty kept "the writer keeps the standing under the root"
+
+            for blob in kept do
+                match storage.Delete(f.ScopeA, blob) |> Async.RunSynchronously with
+                | Ok() -> ()
+                | Error e -> failtestf "delete %s: %s" blob e
+
+            /// The observation of `runId`, the listings it made, and what the
+            /// table's runs say it is.
+            let observe runId =
+                counting.Reset()
+
+                let observed =
+                    ok
+                        "observe"
+                        (FactTableRunObservation.observe f.Writer (TestScope.resolved f.ScopeA) watched.Id runId)
+
+                let lists = counting.Lists
+                observed, lists, snd (observedAndLedger f.Writer f runId)
+
+            let first, firstLists, firstLedger = observe runs[2]
+            Expect.equal first firstLedger "the first observation answers from the ledger"
+            Expect.equal firstLists 1 "reading it once"
+
+            for runId in runs do
+                let observed, lists, ledger = observe runId
+                Expect.equal lists 0 $"run {runId} is then observed without the ledger"
+                Expect.equal observed ledger $"and stands where the ledger says"
+        }
+
+        test "a kept record a commit could not write is made good by indexing the scope again" {
+            let backing = InMemoryBlobStorage.InMemoryBlobStorage() :> IBlobStorage
+            let refusing = ref false
+
+            let storage =
+                { new IBlobStorage with
+                    member _.CanComposeFrom = backing.CanComposeFrom
+
+                    member _.ComposeFrom(container, blobName, parts) =
+                        backing.ComposeFrom(container, blobName, parts)
+
+                    member _.Upload(container, blobName, content) =
+                        if
+                            refusing.Value
+                            && blobName.StartsWith(root + "standing/", StringComparison.Ordinal)
+                        then
+                            async { return Error "refused by the test" }
+                        else
+                            backing.Upload(container, blobName, content)
+
+                    member _.Download(container, blobName) = backing.Download(container, blobName)
+                    member _.Delete(container, blobName) = backing.Delete(container, blobName)
+                    member _.List(container, listPrefix) = backing.List(container, listPrefix)
+                    member _.Exists(container, blobName) = backing.Exists(container, blobName)
+
+                    member _.GetMetadata(container, blobName) =
+                        backing.GetMetadata(container, blobName)
+
+                    member _.DownloadRange(container, blobName, offset, length) =
+                        backing.DownloadRange(container, blobName, offset, length)
+
+                    member _.Erase(container, erasePrefix, policy, dryRun) =
+                        backing.Erase(container, erasePrefix, policy, dryRun)
+                }
+
+            let f = writerOn storage (fun () -> t0) [ watched; tableB ] registry
+            let first = commitDay f.Writer f (Some 1) 10m
+            let indexed, _ = observedAndLedger f.Writer f first
+            Expect.isSome indexed "the first observation indexes the scope"
+
+            refusing.Value <- true
+            let second = commitDay f.Writer f (Some 2) 20m
+            refusing.Value <- false
+
+            for runId in [ first; second ] do
+                let observed, ledger = observedAndLedger f.Writer f runId
+                Expect.equal observed ledger $"run {runId} stands where the ledger says, the missed period included"
         }
     ]
 

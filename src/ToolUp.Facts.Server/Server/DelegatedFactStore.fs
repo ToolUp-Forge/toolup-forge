@@ -1718,13 +1718,15 @@ type DelegateTableWriter
     let passOn (tableId: string) =
         Error(FactTableNotBoundHere(tableId, registrations.DestinationOf tableId, DelegateFact.Destination))
 
-    // A record that opens or ends a run, the pointer following it as the
-    // default writer's does (`FactTableLatestRun`).
+    // A record that opens or ends a run, the pointer and the table's standing
+    // following it as the default writer's do (`FactTableLatestRun`,
+    // `FactTableStanding`).
     let putRecord (scopeId: string) (run: FactTableRunRecord) : Async<Result<unit, FactTableWriteError>> = async {
         match! FactTableBlobIo.put storage scopeId (tables.RecordName run.RunId) run with
         | Error e -> return Error e
         | Ok() ->
             let! _ = FactTableLatestRun.record storage scopeId tables.Root run // best-effort-write: the record is durable; a missed pointer write is made good by the table's next record write
+            do! FactTableStanding.record storage scopeId tables.Root run
             return Ok()
     }
 
@@ -2392,6 +2394,29 @@ type DelegateTableWriter
                 | Error e -> return Error e
                 | Ok passed -> return Ok(FactTableOrphanSweepReport.combine own passed)
         }
+
+    interface IFactTableRunObservation with
+
+        // A delegated table's run from this layout; every other table's from
+        // the writer it is handed to, as `Runs` answers it.
+        member _.Observe(scope: ResolvedScope, tableId, runId) =
+            if not (isDelegated tableId) then
+                match inner with
+                | Some w -> FactTableRunObservation.observe w scope tableId runId
+                | None -> async {
+                    match registrations.TryGetTable tableId with
+                    | None -> return Error(FactTableUndeclared tableId)
+                    | Some _ -> return passOn tableId
+                  }
+            else
+                FactTableRunObservation.read
+                    storage
+                    scope.ScopeId
+                    tables.Root
+                    tables.RecordsPrefix
+                    tables.RecordName
+                    tableId
+                    runId
 
 /// Construction for the delegate pieces. The table store is internal, so a
 /// deployment builds the decorator and the writer here, over ONE blob store
