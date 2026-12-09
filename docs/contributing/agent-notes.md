@@ -515,7 +515,8 @@ on a merge that brought one into `ToolUp.Platform.Server`: its dependants failed
 removes every `obj/**/ref` folder when `HEAD` has moved since the last solution build (`Directory.Solution.targets`,
 which records the commit in `obj/ref-assemblies.head`). The copy that restores each folder keeps `refint/`'s timestamp,
 so only the dependants of a project that recompiled since its last copy rebuild: on an unchanged tree a sweep of 259
-folders cost about 2 s. An unmoved tree is not swept, because there a re-copy would stamp an internal edit's identical
+folders cost about 2 s. (A moved `HEAD` recompiles every project in any case: the commit is stamped into each
+assembly's informational version.) An unmoved tree is not swept, because there a re-copy would stamp an internal edit's identical
 reference assembly as new and lose the 2-not-129 incremental build. `ToolUpKeepRefAssemblies=true` turns the sweep off. An
 UNCOMMITTED public-surface edit does not move `HEAD`, so it still needs the clean build. `ParallelCompilation` is deliberately unset: measured
 here it slowed both bottleneck projects, and the compiler marks it test-only (FS0075). `ToolUp.Platform.Build.Tests`
