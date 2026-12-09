@@ -7,7 +7,7 @@ open Fuaran.Facts
 
 open ToolUp.Platform.VectorKnowledgeTypes
 
-// ─── Disclosure egress predicate (Phase 525) ─────────────────────────
+// ─── Disclosure egress predicate ─────────────────────────
 //
 // THE disclosure predicate — `fact × egress-surface → allow/deny` — in one
 // place, shared by every egress choke point (retrieval, tool results,
@@ -39,7 +39,7 @@ module DisclosurePolicyResolver =
     /// every `Restricted` policy ref resolves as unknown ⇒ deny.
     let denyUnknown: DisclosurePolicyResolver = fun _ _ -> None
 
-// ─── Viewer-aware resolution (Phase 896) ─────────────────────────────
+// ─── Viewer-aware resolution ─────────────────────────────
 //
 // `DisclosurePolicyResolver` receives no principal and no role, so a
 // `Restricted` fact is visible to everyone or to no one at a surface. The
@@ -49,7 +49,7 @@ module DisclosurePolicyResolver =
 // the platform-resolved access context of the request, or, for a carried
 // scope with no request (a job, a webhook), as the least-privileged viewer.
 
-/// Who a disclosure decision is made for (Phase 896). Built by the
+/// Who a disclosure decision is made for. Built by the
 /// disclosure gate from the request's resolved access context and the
 /// team's output-visibility level; a caller can neither supply nor widen it.
 type DisclosureViewer = {
@@ -76,8 +76,8 @@ module DisclosureViewer =
         OutputVisibility = outputVisibility
     }
 
-/// Resolves a `Restricted` policy ref at an egress surface FOR A VIEWER
-/// (Phase 896). Same answers as `DisclosurePolicyResolver` — `Some true`
+/// Resolves a `Restricted` policy ref at an egress surface FOR A VIEWER.
+/// Same answers as `DisclosurePolicyResolver` — `Some true`
 /// permits, `Some false` forbids, `None` is an unknown policy and denies —
 /// with the viewer as a further input.
 type ViewerAwareDisclosurePolicyResolver = string -> FactEgressSurface -> DisclosureViewer -> bool option
@@ -106,7 +106,7 @@ module ViewerAwareDisclosurePolicyResolver =
 
 module DisclosureEgress =
 
-    /// The one disclosure predicate (Phase 525.A). Pure — evaluation over
+    /// The one disclosure predicate. Pure — evaluation over
     /// the classification alone; the calling gate supplies scope
     /// resolution and audit.
     ///
@@ -134,7 +134,7 @@ module DisclosureEgress =
     let evaluateFact (resolvePolicy: DisclosurePolicyResolver) (surface: FactEgressSurface) (fact: Fact) =
         evaluate resolvePolicy surface fact.Disclosure
 
-    /// The predicate for a viewer (Phase 896) — `evaluate` with a
+    /// The predicate for a viewer — `evaluate` with a
     /// viewer-aware resolver. `Surfaceable` and `Internal` are decided
     /// exactly as `evaluate` decides them; only a `Restricted` fact consults
     /// the viewer, and a denial names its policy ref, never the value.
@@ -163,18 +163,18 @@ module DisclosureEvents =
     let DeniedType = "FactDisclosureDenied"
 
     /// A declared declassification routine cleared inherited taint on a
-    /// fact that then disclosed (Phase 562.C — every declassification an
-    /// auditable event, GP 6). Rides the same `_facts` source module as
+    /// fact that then disclosed (every declassification is an auditable
+    /// event, GP 6). Rides the same `_facts` source module as
     /// the deny trail, so the whole disclosure story is one queryable
     /// record.
     [<Literal>]
     let DeclassifiedType = "FactDisclosureDeclassified"
 
     /// A fact carrying at least one contributing party's restricted data
-    /// disclosed at an egress surface (Phase 674.C — the per-party
-    /// **access** facet, plan D4). Emitted ONLY when the disclosed fact has
+    /// disclosed at an egress surface (the per-party **access** facet, plan
+    /// D4). Emitted ONLY when the disclosed fact has
     /// a contributing contributor scope, so a deployment that declares no
-    /// party never sees this row and stays byte-for-byte pre-674 (GP 11 /
+    /// party never sees this row and stays byte-for-byte as before (GP 11 /
     /// GP 13). Rides the same `_facts` source module, so contribution,
     /// access, refusal and declassification are one queryable record.
     [<Literal>]
@@ -191,30 +191,30 @@ type FactDisclosureDeniedEvent = {
     /// unresolvable in scope.
     Metric: string
     /// Why: `"Internal"`, the `Restricted` policy ref, `"unknown-fact"`
-    /// for an id the scope cannot see, or a Phase 592 `purpose-*` ref for
+    /// for an id the scope cannot see, or a `purpose-*` ref for
     /// a claim outside the surface's allowed purpose set.
     PolicyRef: string
     /// The principal whose egress was refused.
     Principal: string
-    /// Phase 592 — the purpose the request claimed; empty when no
+    /// The purpose the request claimed; empty when no
     /// taxonomy is declared (facet absent) or the request claimed none.
     Purpose: string
-    /// Phase 592 — the taxonomy version the claim was judged against;
+    /// The taxonomy version the claim was judged against;
     /// empty when the facet is absent.
     TaxonomyVersion: string
-    /// Phase 674 — every contributing party whose restricted data reaches
+    /// Every contributing party whose restricted data reaches
     /// this fact's lineage (the **contribution** facet, plan D4). Empty in
     /// a deployment that declares no contributor scope, so a per-party
     /// projection is derivable from this one stream without a second
     /// (GP 6).
     ContributorScopes: string list
-    /// Phase 674 — the contributing parties whose policy this derivation
+    /// The contributing parties whose policy this derivation
     /// path did NOT satisfy: the parties that caused the refusal. Names the
     /// party, never the counterparty's data.
     UnsatisfiedScopes: string list
 }
 
-// ─── Taint-propagating disclosure vocabulary (Phase 562) ─────────────
+// ─── Taint-propagating disclosure vocabulary ─────────────
 //
 // The licensed-data story: a `Restricted` policy gains an opt-in
 // **`TaintPropagating`** mode. Anything *derived* from a restricted input
@@ -225,17 +225,17 @@ type FactDisclosureDeniedEvent = {
 // type system — a routine is data the gate reads, never code the gate
 // special-cases. The default stays permissive (deriving disclosable
 // insight from confidential inputs is the point): no policy declared ⇒ the
-// conservative Phase 525 resolver, no declassifier ⇒ no path ever clears
-// taint, and — crucially — an empty config is byte-for-byte the Phase 525
-// gate (GP 11 / GP 13; plan D17).
+// conservative resolver, no declassifier ⇒ no path ever clears taint,
+// and — crucially — an empty config is byte-for-byte the gate without a
+// taint walk (GP 11 / GP 13; plan D17).
 //
 // Honesty boundary (restated from the plan): this is NOT statistical
 // disclosure control / inference-control. It propagates a *declared*
 // classification along *recorded* derivation edges; it makes no claim
 // about what a determined reader could infer from an aggregate.
 
-/// The disclosure mode of a `Restricted` policy (Phase 562.A). `Plain` is
-/// the Phase 525 behaviour — the policy governs only the facts directly
+/// The disclosure mode of a `Restricted` policy. `Plain` is
+/// the policy as a plain classification — it governs only the facts directly
 /// classified under it. `TaintPropagating` additionally taints everything
 /// derived from such a fact (see `DisclosureTaint`), until a declared
 /// declassification routine clears it.
@@ -245,8 +245,8 @@ type DisclosureMode =
 
 /// A registered disclosure policy — the typed vocabulary a deployment
 /// declares at compose time so `Restricted(policyRef)` refs resolve to a
-/// real per-surface allow/deny stance (Phase 562.A). This is the first
-/// concrete source the Phase 525 `DisclosurePolicyResolver` seam has had;
+/// real per-surface allow/deny stance. This is the first
+/// concrete source the `DisclosurePolicyResolver` seam has had;
 /// an undeclared ref still resolves as unknown ⇒ deny (conservative
 /// default unchanged).
 type DisclosurePolicy = {
@@ -259,7 +259,7 @@ type DisclosurePolicy = {
     /// Taint of *derived* facts is governed separately by `DisclosureTaint`
     /// — this stance is only about a directly-classified fact's own egress.
     PermitSurfaces: FactEgressSurface list
-    /// Phase 674 — the **contributing party** this policy belongs to, as a
+    /// The **contributing party** this policy belongs to, as a
     /// value-typed party id (plan D4). Deliberately NOT an auth principal:
     /// a contributor scope is a declared data-provenance dimension of the
     /// composition, not an identity the request carries — it is resolved
@@ -267,16 +267,16 @@ type DisclosurePolicy = {
     /// never be asserted by a caller.
     ///
     /// `None` (the shipped shape) ⇒ the policy makes no per-party claim and
-    /// behaves byte-for-byte as Phase 562: its taint is cleared by any
+    /// behaves as an unscoped policy: its taint is cleared by any
     /// declared declassification routine. `Some party` opts the policy into
-    /// the Phase 674 conjunction, at which point only a routine that names
+    /// the multi-party conjunction, at which point only a routine that names
     /// `party` in its `AcceptingScopes` can clear its taint — one party's
     /// consent can never launder another's data (plan D3).
     ContributorScope: string option
 }
 
 /// Catalog metadata declaring a deterministic operation a **declassification
-/// routine** (Phase 562.B): its output is disclosable regardless of tainted
+/// routine**: its output is disclosable regardless of tainted
 /// inputs, because the operation is an approved information-losing transform
 /// (aggregation-over-k, an approved index formula). A routine is *data* —
 /// the `OperationId` matches a `Computed(operationId, _, _)` method; the
@@ -287,32 +287,40 @@ type DeclassificationRoutine = {
     /// Why this operation is a safe declassifier — recorded verbatim on
     /// every crossing (GP 6), so the audit trail explains the exemption.
     Rationale: string
-    /// Phase 674 — the contributor scopes that **accept** this routine as a
+    /// The contributor scopes that **accept** this routine as a
     /// declassifier of their own restricted data (plan D3). Fail-closed by
     /// construction: a party-scoped policy's taint is cleared only when this
     /// list names that party, so the empty list (the shipped shape) accepts
     /// *no* party and can never launder a scoped contribution. An
     /// **unscoped** policy is unaffected — it is cleared by any declared
-    /// routine, exactly as Phase 562 (GP 11), so a deployment that declares
+    /// routine (GP 11), so a deployment that declares
     /// no contributor scope never pays for the conjunction (GP 13).
     ///
     /// A scope named here that no registered policy declares is inert: it
     /// clears nothing. Acceptance is a claim about a party that exists.
     AcceptingScopes: string list
+    /// The versions of the operation this routine clears, each matched
+    /// exactly against the second field of a `Computed(operationId,
+    /// version, _)` method (a declared forecast's `<name>@<version>`, a
+    /// derived table's `v<schemaVersion>`). Empty means every version, now
+    /// and later. A routine that names versions clears nothing at a crossing
+    /// of any other version, or of a version the taint index did not record,
+    /// so an acceptance given for one method is never inherited by a method
+    /// added afterwards.
+    Versions: string list
 }
 
-/// The taint configuration a deployment registers at compose time (Phase
-/// 562.A/B): the policy vocabulary keyed by policy ref + the
+/// The taint configuration a deployment registers at compose time: the policy vocabulary keyed by policy ref + the
 /// declassification catalog keyed by operation id. Inert when empty
 /// (`DisclosureTaintConfig.empty`): the gate then behaves byte-for-byte as
-/// the Phase 525 gate (GP 11).
+/// the gate without a taint walk (GP 11).
 type DisclosureTaintConfig = {
     Policies: Map<string, DisclosurePolicy>
     Declassifiers: Map<string, DeclassificationRoutine>
 }
 
 /// What a `DisclosureTaintConfig` can withhold at the egress surfaces asked
-/// about (Phase 1252) — the reading a deployment's advertised withholding
+/// about — the reading a deployment's advertised withholding
 /// is checked against. `Internal` facts are withheld under every
 /// configuration; this is about `Restricted` refs, which a configuration
 /// decides.
@@ -333,7 +341,7 @@ type WithholdingReach =
 module DisclosureTaintConfig =
 
     /// The inert config — no policy vocabulary, no declassifiers. A gate
-    /// built with this is indistinguishable from the Phase 525 gate.
+    /// built with this is indistinguishable from the gate without a taint walk.
     let empty: DisclosureTaintConfig = {
         Policies = Map.empty
         Declassifiers = Map.empty
@@ -352,7 +360,7 @@ module DisclosureTaintConfig =
         }
 
     /// Nothing registered ⇒ the gate skips the taint walk entirely and is
-    /// byte-for-byte the Phase 525 gate (GP 13).
+    /// byte-for-byte the gate without a taint walk (GP 13).
     let isEmpty (config: DisclosureTaintConfig) : bool =
         config.Policies.IsEmpty && config.Declassifiers.IsEmpty
 
@@ -362,7 +370,7 @@ module DisclosureTaintConfig =
     let private canTaint (policy: DisclosurePolicy) : bool =
         policy.Mode <> Plain || Option.isSome policy.ContributorScope
 
-    /// Phase 1134 — whether the taint walk can change nothing under this
+    /// Whether the taint walk can change nothing under this
     /// config: no registered policy is `TaintPropagating`, none declares a
     /// `ContributorScope`, and no declassification routine is registered.
     /// The walk then arrives exactly where an empty walk starts (no inherited
@@ -391,7 +399,7 @@ module DisclosureTaintConfig =
         FactEmail
     ]
 
-    /// What the config can withhold at `surfaces` (Phase 1252). A policy
+    /// What the config can withhold at `surfaces`. A policy
     /// withholds at a surface it does not permit (an unregistered ref denies
     /// at every surface, which `Unregistered` states); a policy that can
     /// taint withholds derived facts whatever it permits. The reading a
@@ -424,8 +432,8 @@ module DisclosureTaintConfig =
     /// `withholdingReachAt` every egress surface.
     let withholdingReach (config: DisclosureTaintConfig) : WithholdingReach = withholdingReachAt allSurfaces config
 
-    /// The Phase 525 `DisclosurePolicyResolver` built from the registered
-    /// policies (Phase 562.A) — the policy vocabulary the resolver seam has
+    /// The `DisclosurePolicyResolver` built from the registered
+    /// policies — the policy vocabulary the resolver seam has
     /// lacked. A registered ref permits a surface iff it is in the policy's
     /// `PermitSurfaces`; an *unregistered* ref stays unknown ⇒ deny, so the
     /// conservative default is preserved for undeclared refs.
@@ -447,7 +455,7 @@ module DisclosureTaintConfig =
     let declassifierFor (config: DisclosureTaintConfig) (operationId: string) : DeclassificationRoutine option =
         config.Declassifiers.TryFind operationId
 
-    // ── Phase 674 — contributor scope + policy conjunction ────────
+    // ── Contributor scope + policy conjunction ────────
     //
     // Contributor scope is resolved from the REGISTERED POLICY, never from
     // anything the caller supplies: `scopeOf` is a lookup in the composed
@@ -456,7 +464,7 @@ module DisclosureTaintConfig =
     // point — a party id a caller could assert would be an authorisation
     // token, and this is a provenance dimension.
 
-    /// The contributing party a registered policy belongs to (Phase 674).
+    /// The contributing party a registered policy belongs to.
     /// `None` for an unscoped policy AND for an unregistered ref — an
     /// unregistered ref is not a taint source at all (see
     /// `isTaintPropagating`), so it never reaches the conjunction.
@@ -473,22 +481,38 @@ module DisclosureTaintConfig =
         |> List.distinct
         |> List.sort
 
-    /// Whether a declassification routine may clear the taint of the named
-    /// policy — the conjunction's single decision point (Phase 674.B).
+    /// Whether a declassification routine, crossed at `version` of its
+    /// operation, may clear the taint of the named policy — the single
+    /// decision point of every declassification.
     ///
-    /// **Fail-closed.** An unscoped policy is cleared by any declared
-    /// routine (Phase 562, unchanged — the policy makes no party claim). A
-    /// party-scoped policy is cleared ONLY by a routine whose
-    /// `AcceptingScopes` names that party; absent, unknown or unevaluable
-    /// acceptance never clears, so an unsatisfied party's restriction
-    /// survives every other party's declassification.
-    let routineClears (config: DisclosureTaintConfig) (routine: DeclassificationRoutine) (policyRef: string) : bool =
-        match scopeOf config policyRef with
-        | None -> true
-        | Some party -> List.contains party routine.AcceptingScopes
+    /// **Fail-closed, on both conditions, which must both hold.** The
+    /// version: a routine whose `Versions` is empty clears at every version;
+    /// one that names versions clears only at a crossing whose version it
+    /// names, and never at a crossing whose version is unknown (`None`). The
+    /// party: an unscoped policy is cleared by the routine (the policy makes
+    /// no party claim); a party-scoped policy is cleared ONLY by a routine
+    /// whose `AcceptingScopes` names that party, so absent, unknown or
+    /// unevaluable acceptance never clears and an unsatisfied party's
+    /// restriction survives every other party's declassification.
+    let routineClears
+        (config: DisclosureTaintConfig)
+        (routine: DeclassificationRoutine)
+        (version: string option)
+        (policyRef: string)
+        : bool =
+        let versionNamed =
+            match routine.Versions, version with
+            | [], _ -> true
+            | named, Some crossed -> List.contains crossed named
+            | _, None -> false
+
+        versionNamed
+        && match scopeOf config policyRef with
+           | None -> true
+           | Some party -> List.contains party routine.AcceptingScopes
 
 
-    /// Phase 794 — the closed label alphabet a deployment declares: its
+    /// The closed label alphabet a deployment declares: its
     /// registered `TaintPropagating` policy refs, distinct and sorted. A
     /// `Plain` policy never taints and an unregistered ref is not a taint
     /// source at all, so neither is a label. Closed because the vocabulary
@@ -505,12 +529,11 @@ module DisclosureTaintConfig =
         |> List.distinct
         |> List.sort
 
-// ─── Phase 794 — the taint label lattice ─────────────────────────────
+// ─── The taint label lattice ─────────────────────────────
 //
-// Taint has been a `string list` of policy refs since Phase 562, combined
-// wherever two lineages met by `List.collect … |> List.distinct`: a join in
-// fact, with no name, no stated law, and no test that it is one. This
-// phase gives it a type. A `TaintLabel` is the SET of taint-propagating
+// Taint was a `string list` of policy refs, combined wherever two lineages
+// met by `List.collect … |> List.distinct`: a join in fact, with no name,
+// no stated law, and no test that it is one. `TaintLabel` gives it a type. A `TaintLabel` is the SET of taint-propagating
 // policy refs a value's lineage carries, ordered by inclusion — `bottom`
 // (nothing reaches the value) at the foot, the whole declared vocabulary
 // at the head.
@@ -519,8 +542,8 @@ module DisclosureTaintConfig =
 // meet. It is associative, commutative, idempotent, and has `bottom` as a
 // two-sided identity. `narrowsTo` is the ONE operator in the model that
 // moves DOWN the lattice, and it moves only as far as a declared
-// declassification routine's accepting scopes entitle it to
-// (`routineClears` above, unchanged by this phase). Nothing else can lower
+// declassification routine is entitled to move it at the version of its
+// operation crossed (`routineClears` above). Nothing else can lower
 // a label — which is the property every downstream claim rests on, and the
 // reason declassification is a single named operator rather than a
 // scattering of filters.
@@ -577,11 +600,11 @@ module TaintLabel =
 
     /// Declassification — the ONE operator that LOWERS a label. `clears` is
     /// the routine's entitlement predicate
-    /// (`DisclosureTaintConfig.routineClears config routine`): an unscoped
-    /// policy is cleared by any declared routine, a party-scoped one only
-    /// by a routine that party accepted. So one party's consent can never
-    /// lower another party's label, and no other code path can lower one at
-    /// all.
+    /// (`DisclosureTaintConfig.routineClears config routine version`): at a
+    /// version the routine clears, an unscoped policy is cleared and a
+    /// party-scoped one only by a routine that party accepted. So one
+    /// party's consent can never lower another party's label, and no other
+    /// code path can lower one at all.
     let narrowsTo (clears: string -> bool) (TaintRefs refs) : TaintLabel =
         TaintRefs(refs |> Set.filter (clears >> not))
 
@@ -590,7 +613,7 @@ module TaintLabel =
     /// nothing and is not recorded as one.
     let clearedBy (clears: string -> bool) (TaintRefs refs) : string list = refs |> Set.filter clears |> Set.toList
 
-    /// Phase 796 — the label as the RUNTIME tier's egress decision sees
+    /// The label as the RUNTIME tier's egress decision sees
     /// it. The projection across the tier boundary, written on this side
     /// because this is the side that can see both types: `ToolUp.Facts`
     /// depends on `ToolUp.Platform`, never the reverse, so the egress
@@ -713,7 +736,7 @@ module TaintLabel =
     let narrowingLawFailures (clears: string -> bool) (labels: TaintLabel list) : string list =
         narrowingLawFailuresOf narrowsTo clears labels
 
-/// Phase 794 — a finding raised alongside a disclosure verdict: something
+/// A finding raised alongside a disclosure verdict: something
 /// the verdict's reader must be told that is not itself an allow or a deny.
 /// A finding never changes a verdict — it qualifies the EVIDENCE the
 /// verdict rests on — which is why it is a separate value and not a third
@@ -721,7 +744,7 @@ module TaintLabel =
 [<RequireQualifiedAccess>]
 type DisclosureFinding =
     /// The named facts' upstream was INFERRED from evidence linkage (the
-    /// Phase 562 projection: a fact's `Evidence.InputHashes` matched against
+    /// evidence projection: a fact's `Evidence.InputHashes` matched against
     /// whichever fact emitted that data-object version as `Series`) rather
     /// than COMPUTED from the transform tree that produced them. That
     /// inference is sound only where a derivation is routed through a series
@@ -748,8 +771,7 @@ module DisclosureFinding =
                 (List.length factIds)
                 (String.concat ", " factIds)
 
-/// Payload of a `FactDisclosureDeclassified` audit event (Phase 562.C —
-/// JSON-serialised into `ModuleEvent.Payload`). PII-free: the fact being
+/// Payload of a `FactDisclosureDeclassified` audit event (JSON-serialised into `ModuleEvent.Payload`). PII-free: the fact being
 /// disclosed, the declassifier fact on its derivation path, the operation
 /// id + catalog rationale, the surface, and the principal — never any
 /// fact *value*.
@@ -763,27 +785,33 @@ type FactDisclosureDeclassifiedEvent = {
     DeclassifierFactId: string
     /// The declassifying operation id.
     OperationId: string
+    /// The version of the operation that crossed: the second field of the
+    /// declassifier's `Computed` method (a declared forecast's
+    /// `<name>@<version>`). Empty when the taint index recorded no single
+    /// version for the declassifier, which only a routine that names no
+    /// version can have cleared.
+    OperationVersion: string
     /// The rationale recorded from the catalog (why the exemption holds).
     Rationale: string
     /// The principal whose egress the declassification permitted.
     Principal: string
-    /// Phase 592 — the purpose the request claimed (grants stamp the
+    /// The purpose the request claimed (grants stamp the
     /// declared why too); empty when the facet is absent.
     Purpose: string
-    /// Phase 592 — the taxonomy version the claim was judged against;
+    /// The taxonomy version the claim was judged against;
     /// empty when the facet is absent.
     TaxonomyVersion: string
-    /// Phase 674 — every contributing party whose restricted data reaches
+    /// Every contributing party whose restricted data reaches
     /// the disclosed fact's lineage (the contribution facet).
     ContributorScopes: string list
-    /// Phase 674 — the contributing parties whose taint THIS crossing
+    /// The contributing parties whose taint THIS crossing
     /// cleared, i.e. the parties that accepted this routine. Empty when the
-    /// cleared policies declare no party (the Phase 562 shape), which is
+    /// cleared policies declare no party (the unscoped shape), which is
     /// exactly the case in which no party accepted anything.
     AcceptedScopes: string list
 }
 
-/// Payload of a `FactDisclosureAccessed` audit event (Phase 674.C). The
+/// Payload of a `FactDisclosureAccessed` audit event. The
 /// per-party access facet: a fact carrying contributing parties' data left
 /// through an egress surface. PII-free — ids, parties, surface, principal;
 /// never a fact value. Emitted only when `ContributorScopes` is non-empty.
@@ -797,13 +825,13 @@ type FactDisclosureAccessedEvent = {
     ContributorScopes: string list
     /// The principal the disclosure was made to.
     Principal: string
-    /// Phase 592 — the purpose the request claimed; empty when absent.
+    /// The purpose the request claimed; empty when absent.
     Purpose: string
-    /// Phase 592 — the taxonomy version; empty when the facet is absent.
+    /// The taxonomy version; empty when the facet is absent.
     TaxonomyVersion: string
 }
 
-/// Phase 674 — the typed refusal vocabulary for a multi-party conjunction
+/// The typed refusal vocabulary for a multi-party conjunction
 /// failure. The verdict's policy ref names the **unsatisfied party**, not
 /// the counterparty's policy internals and never its data: the refused
 /// caller learns which consent is missing and nothing else.
@@ -818,7 +846,7 @@ module DisclosureContributorScope =
     let unsatisfiedRef (scopes: string list) : string =
         UnsatisfiedPrefix + String.concat "," scopes
 
-// ─── Purpose-bound disclosure — the declared-why facet (Phase 592) ───
+// ─── Purpose-bound disclosure — the declared-why facet ───
 //
 // The disclosure model above gates *who* may receive *what*; mature
 // governance regimes also demand the **declared why** — access justified
@@ -828,7 +856,7 @@ module DisclosureContributorScope =
 // plain declared data, not a policy engine), each egress surface carries
 // the purposes it is *allowed* to serve, a request carries the purpose
 // it *claims* (the ambient `FactPurposeContext` in the server companion),
-// and the Phase 525 gate refuses a claim outside the surface's allowed
+// and the disclosure gate refuses a claim outside the surface's allowed
 // set — an auditable refusal, like every other disclosure denial. Grants
 // and denials both stamp the claimed purpose into the audit events above,
 // so "who did what, why" is answerable from the trail. Because the
@@ -846,8 +874,8 @@ type DisclosurePurpose = {
     Description: string
 }
 
-/// The closed, versioned purpose taxonomy a composition declares (Phase
-/// 592.A). Plain declared data; the version is stamped into every
+/// The closed, versioned purpose taxonomy a composition declares. Plain
+/// declared data; the version is stamped into every
 /// purpose-bearing audit event so the trail records *which* vocabulary a
 /// claim was judged against.
 type PurposeTaxonomy = {
@@ -859,8 +887,8 @@ type PurposeTaxonomy = {
     Purposes: DisclosurePurpose list
 }
 
-/// The purpose configuration a deployment registers at compose time
-/// (Phase 592.A): the taxonomy + the per-surface allowed sets — "this
+/// The purpose configuration a deployment registers at compose time:
+/// the taxonomy + the per-surface allowed sets — "this
 /// disclosure route may serve these purposes". A surface absent from the
 /// map serves NO purpose (default-deny-by-shape, the same posture as
 /// `DisclosurePolicy.PermitSurfaces`).
@@ -950,8 +978,15 @@ module FactInput =
 // content address does not cover a fact's classification) leave the JOIN,
 // never the last writer's: every policy either named stays a taint source,
 // and an address claiming two operations is no declassifier. Fail-closed.
+//
+// A node records the version of the operation its fact was computed by, so a
+// routine narrowed to versions is decided from the index alone. A node
+// persisted before versions were recorded reads as recording none
+// (`DisclosureTaintIndex.ofEntries`): every routine that names no version
+// decides it exactly as before, and a routine that names versions clears
+// nothing at it until the store records the node again.
 
-/// One fact as the taint walk reads it: the four facets of a fact the walk
+/// One fact as the taint walk reads it: the five facets of a fact the walk
 /// consults, and nothing else.
 type DisclosureTaintNode = {
     /// The `Restricted` policy refs the fact is classified under (one for a
@@ -960,6 +995,10 @@ type DisclosureTaintNode = {
     /// The `Computed` operation ids the fact came from (at most one for a
     /// stored fact). A node with exactly one may be a declassifier.
     Operations: string list
+    /// The versions of those operations, each the second field of a
+    /// `Computed` method (at most one for a stored fact). A routine that
+    /// names versions clears at the node only when it holds exactly one.
+    Versions: string list
     /// The data-object versions the fact was derived from, in evidence order.
     Inputs: string list
     /// The data-object versions the fact produced as its `Series` value.
@@ -981,6 +1020,11 @@ module DisclosureTaintNode =
             | Computed(operationId, _, _) -> [ operationId ]
             | HumanAsserted _
             | Imported _ -> []
+        Versions =
+            match fact.Method with
+            | Computed(_, version, _) -> [ version ]
+            | HumanAsserted _
+            | Imported _ -> []
         Inputs = fact.Evidence.InputHashes
         Produces =
             match fact.Value with
@@ -997,6 +1041,15 @@ module DisclosureTaintNode =
     let inferredInputs (node: DisclosureTaintNode) : string list =
         node.Inputs |> List.filter (FactInput.tryFactId >> Option.isNone)
 
+    /// The version of the node's operation, when it records exactly one: the
+    /// version a crossing at the node is decided at. `None` for a node with
+    /// none (one persisted before versions were recorded) or with two (a join
+    /// of payloads that disagree).
+    let versionOf (node: DisclosureTaintNode) : string option =
+        match node.Versions with
+        | [ version ] -> Some version
+        | _ -> None
+
     /// Two nodes for one address. Equal nodes join to themselves, so a
     /// well-formed index keeps every field in the fact's own order; unequal
     /// nodes join to the sorted union of every field.
@@ -1009,6 +1062,7 @@ module DisclosureTaintNode =
             {
                 Policies = union a.Policies b.Policies
                 Operations = union a.Operations b.Operations
+                Versions = union a.Versions b.Versions
                 Inputs = union a.Inputs b.Inputs
                 Produces = union a.Produces b.Produces
             }
@@ -1097,8 +1151,20 @@ module DisclosureTaintIndex =
     let toEntries (index: DisclosureTaintIndex) : (string * DisclosureTaintNode) list = Map.toList index.Nodes
 
     /// The index a persisted entry list describes; a repeated address joins.
+    /// A node persisted before versions were recorded deserialises with no
+    /// `Versions` list at all, and is read as recording none.
     let ofEntries (entries: (string * DisclosureTaintNode) list) : DisclosureTaintIndex =
-        apply { Entries = entries } empty
+        let recorded (factId: string, node: DisclosureTaintNode) =
+            if isNull (box node.Versions) then
+                factId, { node with Versions = [] }
+            else
+                factId, node
+
+        apply
+            {
+                Entries = entries |> List.map recorded
+            }
+            empty
 
 /// A fact store that keeps each scope's disclosure-taint index. The
 /// disclosure gate reads a scope's index through this rather than listing

@@ -661,8 +661,8 @@ what a particular resolver answers.
 
 ### Rung 1 — Proved
 
-**Formally verified, on the pinned prover, with `--report_assumes error`, and spent on these seven
-lemmas alone:**
+**Formally verified, on the pinned prover, with `--report_assumes error`, and spent on these lemmas
+alone:**
 
 * **`join_laws`.** The six laws the shipped lattice checks executably. Associativity and `bottom` as
   a two-sided identity hold *on the nose*; commutativity, idempotence and the upper-bound law hold up
@@ -683,9 +683,18 @@ lemmas alone:**
   about what they are *able to read*, which is the thing the label tracks. That quantification is why
   the model needs nothing from the production executor.
 * **`declassify_only_lowers`.** The exception, stated as the exception. If a label carried a
-  contributor and the narrowed label does not, the routine's entitlement predicate cleared it — and
-  where that contributor's policy declares a contributor scope, the routine's accepting scopes name
-  that scope. One contributor's consent can never lower another's label.
+  contributor and the narrowed label does not, the routine's entitlement predicate cleared it at the
+  version the operation crossed at — where the routine names versions, that version is known and one
+  the routine names — and where that contributor's policy declares a contributor scope, the routine's
+  accepting scopes name that scope. One contributor's consent can never lower another's label, and a
+  review of one version never clears another.
+* **`unnamed_version_clears_nothing`.** A routine that names versions lowers no label at a version
+  it does not name, nor where the version is unknown: the narrowed label *is* the label, whatever the
+  policies and scopes. `unnarrowed_is_version_blind` is the other side: a routine that names no
+  version decides at every version as at any other, so a routine declared before versions existed
+  decides as it did. Both are about `routine_clears`, the model of
+  `DisclosureTaintConfig.routineClears`, which is the predicate the walk, a derived figure's admission
+  and `AssemblyTaint.declassify` all call.
 * **`conjunction_sound`.** An empty inherited-policy set means every taint-propagating source that
   reached the target was *dropped* somewhere on its derivation, and every drop anywhere in that
   derivation was made by a routine entitled to make it. So the gate's single condition — "this list
@@ -696,7 +705,7 @@ lemmas alone:**
   the same values, in the same order, and the same number of them. Ordering and count are covered
   because the conclusion is list equality, not equality of one output.
 
-And **`refinement_leaks_no_more`**, the seventh: an amended room whose contributor-`q` view can be
+And **`refinement_leaks_no_more`**: an amended room whose contributor-`q` view can be
 exhibited as a function of the baseline's contributor-`q` view and public data inherits the
 baseline's noninterference. The obligation is on whoever supplies the rebuild function; the lemma is
 that supplying it *suffices*, which is the whole content of the refinement pattern.
@@ -722,10 +731,13 @@ Not proved. *Measured*, on every run of the gate.
 * **The model agrees with production.** `TaintFlowProofOracleTests` runs the extracted model beside
   the shipped code over the two-contributor fixtures and the Phase 794 generated pipelines. Four arms
   compare: the lattice over the power set of a three-ref vocabulary (`join`, the order, `isBottom`,
-  `narrowsTo` under every clearing predicate), the entitlement predicate over every config and
-  acceptance set including an undeclared scope, **the whole labelled assembly** — every node's label
+  `narrowsTo` under every clearing predicate), the entitlement predicate over every config,
+  acceptance set and version — including an undeclared scope, a routine narrowed to versions and a
+  crossing at no known version — **the whole labelled assembly** — every node's label
   *and what that node contributed*, not merely the output, because the contribution is where a second
-  contributor enters — and the derivation walk against production's own `InheritedLabel`.
+  contributor enters — and the derivation walk against production's own `InheritedLabel`, at the
+  version each node records. A model blind to the narrowing (one whose routine clears at every
+  version) is run beside production over the narrowed configs and shown to disagree.
 * **The two relational laws are measured directly, not restated.** Comparing outputs cannot test a
   relational law, so these arms do the experiment: relabel one contributor's input rows and require
   the pipeline's output to be identical wherever production's *own* computed label says that
@@ -857,7 +869,7 @@ naming them is no longer needed):
 | `DisclosureFold` | 14 of 14 | builds | not compiled under Fable |
 | `ToolGate` | 9 of 9 | builds | not compiled under Fable |
 | `ModelInput` | 28 of 28 | **builds** (FS0058 gone: #4626) | not compiled under Fable |
-| `TaintFlow` | 36 of 36 | builds | not compiled under Fable |
+| `TaintFlow` | 37 of 37 | builds | not compiled under Fable |
 | `ElmishRing` | 15 of 15 | builds | transpiles, runs live in the Fable pack |
 | `ElmishSub` | 12 of 12 | builds | not compiled under Fable (the Fable pack replays its corpus) |
 | `ElmishLoop` | 26 of 26 | builds | transpiles, runs live in the Fable pack |
@@ -878,7 +890,8 @@ module under its own name and refers across modules as `ElmishRing.push`, so a h
 uses. What did move, and every host bridge was rewritten for: an inductive with ONE constructor and
 named fields is an F# record (`pair` / `triple` / `quad` are `{ first; second; … }`, `ElmishSub`'s
 `diff_result` and `TaintFlow`'s `derivation` are records, not `Diff (…)` / `DNode (…)`); a record with
-ONE field is collapsed to that field (`TaintFlow.routine` is the `list string` it wrapped); a
+ONE field is collapsed to that field (`TaintFlow.routine` was the `list string` it wrapped until it
+gained its `versions`, and is a record now); a
 definition the legacy printer thunked for the value restriction (`as_int32 ()`) is eta-expanded over
 its value argument instead (`as_int32 v`); and `Prims.int` is `bigint` on both hosts. Case counts are
 unchanged on every host (10 / 7 / 8 / 10 / 12 / 22 / 41 on .NET), the go-red cases still go red, and

@@ -53,17 +53,29 @@ let eq_label (a : list<string>) (b : list<string>) : bool =
 let below (a : list<string>) (b : list<string>) : bool =
   (eq_label (join a b) b)
 
+type routine = {
+  accepting_scopes : list<string>;
+  versions : list<string>;
+}
+
 type opt<'a> =
   | ONone
   | OSome of 'a
 
 
-type routine = list<string>
+let version_named (rt : routine) (version : opt<string>) : bool =
+  (match (rt).versions with
+   | [] -> true
+   | named -> (match version with
+               | (OSome (crossed)) -> (mem_of crossed named)
+               | ONone -> false))
 
-let routine_clears (scope_of : (string -> opt<string>)) (rt : list<string>) (policy_ref : string) : bool =
-  (match (scope_of policy_ref) with
-   | ONone -> true
-   | (OSome (party)) -> (mem_of party rt))
+let routine_clears (scope_of : (string -> opt<string>)) (rt : routine) (version : opt<string>) (policy_ref : string) : bool =
+  ((version_named rt version) && (match (scope_of policy_ref) with
+                                  | ONone -> 
+                                      true
+                                  | (OSome (party)) -> 
+                                      (mem_of party (rt).accepting_scopes)))
 
 let rec narrows_to (clears : (string -> bool)) (l : list<string>) : list<string> =
   (match l with
@@ -168,7 +180,8 @@ let run (sem : semantics<'src, 'frame>) (assign : ('src -> 'frame)) (base_source
 
 type derivation = {
   own : opt<string>;
-  routine_of : opt<list<string>>;
+  routine_of : opt<routine>;
+  version_of : opt<string>;
   upstream : list<derivation>;
 }
 
@@ -180,7 +193,7 @@ let rec inputs_taint (scope_of : (string -> opt<string>)) (ds : list<derivation>
 and taint_of (scope_of : (string -> opt<string>)) (d : derivation) : list<string> =
   (let inputs = (inputs_taint scope_of (d).upstream) in
    (match (d).routine_of with
-    | (OSome (r)) -> (narrows_to (routine_clears scope_of r) inputs)
+    | (OSome (r)) -> (narrows_to (routine_clears scope_of r (d).version_of) inputs)
     | ONone -> (match (d).own with
                 | (OSome (s)) -> (s :: inputs)
                 | ONone -> inputs)))
@@ -206,7 +219,7 @@ let rec drops_are_entitled_list (scope_of : (string -> opt<string>)) (r : string
 and drops_are_entitled (scope_of : (string -> opt<string>)) (r : string) (d : derivation) : bool =
   ((if ((mem r (inputs_taint scope_of (d).upstream)) && (not (mem r (taint_of scope_of d)))) then (match (d).routine_of with
                                                                                                    | (OSome (rt')) -> 
-                                                                                                       (routine_clears scope_of rt' r)
+                                                                                                       (routine_clears scope_of rt' (d).version_of r)
                                                                                                    | ONone -> 
                                                                                                        false) else true) && (drops_are_entitled_list scope_of r (d).upstream))
 
@@ -221,7 +234,8 @@ and drop_occurred (scope_of : (string -> opt<string>)) (r : string) (d : derivat
 type release<'src> = {
   rel_base : 'src;
   rel_transforms : list<transform<'src>>;
-  rel_routine : opt<list<string>>;
+  rel_routine : opt<routine>;
+  rel_version : opt<string>;
   rel_observers : list<string>;
 }
 
@@ -230,7 +244,7 @@ type room<'src> = list<release<'src>>
 let release_label (scope_of : (string -> opt<string>)) (los : ('src -> list<string>)) (rl : release<'src>) : list<string> =
   (let computed = (output_label los (rl).rel_base (rl).rel_transforms) in
    (match (rl).rel_routine with
-    | (OSome (rt)) -> (narrows_to (routine_clears scope_of rt) computed)
+    | (OSome (rt)) -> (narrows_to (routine_clears scope_of rt (rl).rel_version) computed)
     | ONone -> computed))
 
 type emission<'frame> = {

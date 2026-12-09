@@ -533,17 +533,20 @@ type DerivedInputVerdict =
 /// nothing the id form would not disclose.
 type IDerivedFigureDisclosureGate =
     /// Each id in `factIds` judged as an input of a figure derived by
-    /// `operationId` at `surface`, audited as the id form audits it.
+    /// `operationId` at `version` of it, at `surface`, audited as the id form
+    /// audits it.
     abstract JudgeInputs:
         scope: ResolvedScope *
         principal: string *
         surface: FactEgressSurface *
         operationId: string *
+        version: string *
         factIds: string list ->
             Async<Map<string, DerivedInputVerdict>>
 
-    /// The figure `figure` (of metric `metric`), derived by `operationId` from
-    /// the admitted `inputs`, released at `surface`: its crossings reserved
+    /// The figure `figure` (of metric `metric`), derived by `operationId` at
+    /// `version` of it from the admitted `inputs`, released at `surface`: its
+    /// crossings reserved
     /// from the declassification budget where one is composed, and a
     /// declassification row per crossing and an access row where a
     /// contributing party's data left, both naming `figure`. The verdict is
@@ -553,6 +556,7 @@ type IDerivedFigureDisclosureGate =
         principal: string *
         surface: FactEgressSurface *
         operationId: string *
+        version: string *
         figure: string *
         metric: string *
         inputs: DeclassifiedInput list ->
@@ -667,18 +671,21 @@ module DisclosureStages =
         | _ -> verdict
 
     /// The derived-figure stage: `read` judged as an input of a figure
-    /// derived by `routine`'s operation (`None`: no routine is declared for
-    /// it). A withheld input is admitted only when it was withheld by taint
-    /// its derivation carries or by its own `TaintPropagating` policy (one of
-    /// `policies`, the refs its node carries), and when the routine clears
-    /// every policy `figureTaint` says a figure derived from it inherits,
-    /// through `DisclosureTaintConfig.routineClears` alone. Anything else is
+    /// derived by `routine`'s operation at `version` of it (`None`: no routine
+    /// is declared for the operation). A withheld input is admitted only when
+    /// it was withheld by taint its derivation carries or by its own
+    /// `TaintPropagating` policy (one of `policies`, the refs its node
+    /// carries), and when the routine clears every policy `figureTaint` says a
+    /// figure derived from it inherits, at that version, through
+    /// `DisclosureTaintConfig.routineClears` alone. A routine that does not
+    /// name the version clears nothing, so the input is withheld. Anything else is
     /// withheld under the read's own ref, so an input withheld as `Internal`,
     /// under a `Plain` or an unregistered policy, for its purpose, for its
     /// viewer or by a budget is refused exactly as before.
     let derivedInput
         (config: DisclosureTaintConfig)
         (routine: DeclassificationRoutine option)
+        (version: string)
         (policies: string list)
         (figureTaint: unit -> TaintLabel)
         (read: GroundedRead)
@@ -695,7 +702,7 @@ module DisclosureStages =
 
             match routine with
             | Some routine when byTaint || byOwnPolicy ->
-                let clears = DisclosureTaintConfig.routineClears config routine
+                let clears = DisclosureTaintConfig.routineClears config routine (Some version)
                 let inherited = figureTaint ()
                 let cleared = TaintLabel.clearedBy clears inherited
 
@@ -742,6 +749,7 @@ module DisclosureStages =
                         FactId = read.FactId
                         DeclassifierFactId = crossing.DeclassifierFactId
                         OperationId = crossing.OperationId
+                        OperationVersion = crossing.OperationVersion |> Option.defaultValue ""
                         Rationale = crossing.Rationale
                         Principal = context.Principal
                         Purpose = context.Purpose
@@ -1060,10 +1068,11 @@ type FactDisclosureGate
 
     // The derived-figure judgement: the read, then each withheld input
     // judged by `DisclosureStages.derivedInput` against the routine declared
-    // for `operationId`. The index is read once for both, and only when a
-    // routine is declared and something is withheld does the walk run again
-    // for what a figure derived from each withheld input would inherit.
-    let judgeInputs getHead readTaintIndex scopeId scopeTeam principal surface operationId factIds = async {
+    // for `operationId`, at `version` of it. The index is read once for both,
+    // and only when a routine is declared and something is withheld does the
+    // walk run again for what a figure derived from each withheld input would
+    // inherit.
+    let judgeInputs getHead readTaintIndex scopeId scopeTeam principal surface operationId version factIds = async {
         let index = lazy (Async.StartAsTask(readTaintIndex ()))
         let indexOnce () = Async.AwaitTask(index.Force())
         let! reads = read getHead indexOnce scopeId scopeTeam principal surface factIds
@@ -1098,20 +1107,27 @@ type FactDisclosureGate
             reads
             |> List.map (fun r ->
                 r.FactId,
-                DisclosureStages.derivedInput taintConfig routine (policiesOf r.FactId) (figureTaint r.FactId) r)
+                DisclosureStages.derivedInput
+                    taintConfig
+                    routine
+                    version
+                    (policiesOf r.FactId)
+                    (figureTaint r.FactId)
+                    r)
             |> Map.ofList
     }
 
     // A derived figure released at `surface`: the figure walked as a node
     // whose evidence names the admitted inputs and whose operation is the
-    // routine's, its crossings budgeted, and its rows written as a disclosed
-    // fact's are, naming the figure.
+    // routine's at `version`, its crossings budgeted, and its rows written as
+    // a disclosed fact's are, naming the figure and the version.
     let recordDerived
         readTaintIndex
         scopeId
         principal
         surface
         operationId
+        version
         figure
         metric
         (inputs: DeclassifiedInput list)
@@ -1134,7 +1150,7 @@ type FactDisclosureGate
                                 index
                                 (DisclosureTaintIndex.upstream index)
                                 figure
-                                (Some operationId)
+                                (Some(operationId, version))
                                 (inputs |> List.map _.FactId)
 
                         return DisclosureStages.taint (Some(fun _ -> outcome)) figure FactDisclosable
@@ -1246,7 +1262,7 @@ type FactDisclosureGate
 
     interface IDerivedFigureDisclosureGate with
 
-        member _.JudgeInputs(scope: ResolvedScope, principal, surface, operationId, factIds) =
+        member _.JudgeInputs(scope: ResolvedScope, principal, surface, operationId, version, factIds) =
             judgeInputs
                 (fun factId -> headIn (store.Get(scope, factId)))
                 (taintIndexIn scope)
@@ -1255,10 +1271,11 @@ type FactDisclosureGate
                 principal
                 surface
                 operationId
+                version
                 factIds
 
-        member _.RecordDerived(scope: ResolvedScope, principal, surface, operationId, figure, metric, inputs) =
-            recordDerived (taintIndexIn scope) scope.ScopeId principal surface operationId figure metric inputs
+        member _.RecordDerived(scope: ResolvedScope, principal, surface, operationId, version, figure, metric, inputs) =
+            recordDerived (taintIndexIn scope) scope.ScopeId principal surface operationId version figure metric inputs
 
     // The held form: the request-path form with each id
     // resolved from the facts the caller read, not from the store.
@@ -1385,7 +1402,7 @@ module FactDisclosureGate =
 module DerivedFigure =
 
     /// Each id's verdict as an input of a figure derived by `operationId` at
-    /// `surface`. A gate that does not offer the derived-figure entry (a
+    /// `version` of it, at `surface`. A gate that does not offer the derived-figure entry (a
     /// deployment's decorator, a test double) is asked in the id form, so it
     /// admits nothing it would not disclose and is never bypassed. An id the
     /// gate returned no verdict for is withheld `unknown-fact`.
@@ -1395,12 +1412,13 @@ module DerivedFigure =
         (principal: string)
         (surface: FactEgressSurface)
         (operationId: string)
+        (version: string)
         (factIds: string list)
         : Async<string -> DerivedInputVerdict> =
         async {
             match gate with
             | :? IDerivedFigureDisclosureGate as derived ->
-                let! verdicts = derived.JudgeInputs(scope, principal, surface, operationId, factIds)
+                let! verdicts = derived.JudgeInputs(scope, principal, surface, operationId, version, factIds)
 
                 return
                     fun factId ->
@@ -1417,7 +1435,7 @@ module DerivedFigure =
         }
 
     /// `factIds` judged as the inputs of a figure derived by `operationId` at
-    /// every one of `surfaces`, in turn. `Error` names the first id, in
+    /// `version` of it, at every one of `surfaces`, in turn. `Error` names the first id, in
     /// `factIds`' order, that a surface withholds and nothing clears, with the
     /// ref of the first surface that withheld it. `Ok` lists each surface that
     /// admitted an input through a routine, with the inputs it admitted; it is
@@ -1428,13 +1446,14 @@ module DerivedFigure =
         (principal: string)
         (surfaces: FactEgressSurface list)
         (operationId: string)
+        (version: string)
         (factIds: string list)
         : Async<Result<(FactEgressSurface * DeclassifiedInput list) list, string * string>> =
         async {
             let! judged =
                 surfaces
                 |> List.map (fun surface -> async {
-                    let! verdictOf = judge gate scope principal surface operationId factIds
+                    let! verdictOf = judge gate scope principal surface operationId version factIds
                     return surface, verdictOf
                 })
                 |> Async.Sequential
@@ -1467,8 +1486,8 @@ module DerivedFigure =
                     ]
         }
 
-    /// The release of `figure` (of metric `metric`, derived by `operationId`)
-    /// recorded at each surface `judgeAt` admitted inputs at: budgeted and
+    /// The release of `figure` (of metric `metric`, derived by `operationId` at
+    /// `version` of it) recorded at each surface `judgeAt` admitted inputs at: budgeted and
     /// audited by the gate (`IDerivedFigureDisclosureGate.RecordDerived`).
     /// `Error` names the first admitted input of the first surface that
     /// refused, with that surface's ref; nothing is recorded at the surfaces
@@ -1479,6 +1498,7 @@ module DerivedFigure =
         (scope: ResolvedScope)
         (principal: string)
         (operationId: string)
+        (version: string)
         (figure: string)
         (metric: string)
         (admitted: (FactEgressSurface * DeclassifiedInput list) list)
@@ -1491,7 +1511,9 @@ module DerivedFigure =
                 match remaining with
                 | [] -> return Ok()
                 | (surface, inputs) :: rest ->
-                    match! derived.RecordDerived(scope, principal, surface, operationId, figure, metric, inputs) with
+                    match!
+                        derived.RecordDerived(scope, principal, surface, operationId, version, figure, metric, inputs)
+                    with
                     | FactDisclosable -> return! go rest derived
                     | FactNotDisclosable policyRef -> return Error(List.head inputs, policyRef)
             }

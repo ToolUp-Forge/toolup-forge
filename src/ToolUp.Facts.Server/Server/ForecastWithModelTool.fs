@@ -386,8 +386,10 @@ module ModelForecasts =
     /// Each input metric's Fact at each period ahead (`targets`), as the store
     /// holds them `asOf` (`None`: now), every one present, a single number and
     /// disclosable at every one of `surfaces` or admitted there through the
-    /// declared routine for a forecast's operation (`DerivedFigure.judgeAt`);
-    /// in input order, then period order, with what each surface admitted.
+    /// declared routine for a forecast's operation, decided at `version` of it
+    /// (the line and its promotion, as a kept forecast's method names them;
+    /// `DerivedFigure.judgeAt`); in input order, then period order, with what
+    /// each surface admitted.
     let private readInputs
         (store: IFactStore)
         (disclosure: IFactDisclosureGate)
@@ -395,6 +397,7 @@ module ModelForecasts =
         (principal: string)
         (surfaces: FactEgressSurface list)
         (entry: ModelForecastLine)
+        (version: string)
         (series: ForecastSeries)
         (targets: int64 list)
         (asOf: DateTime option)
@@ -439,7 +442,7 @@ module ModelForecasts =
                 read |> Array.toList |> List.collect (snd >> List.map (fun (_, f) -> f.FactId))
 
             let! judged =
-                DerivedFigure.judgeAt disclosure scope principal surfaces NarrativeForecasts.FactOperationId ids
+                DerivedFigure.judgeAt disclosure scope principal surfaces NarrativeForecasts.FactOperationId version ids
 
             let metricOf (id: string) =
                 read
@@ -589,7 +592,12 @@ module ModelForecasts =
                     match artifact.Diagnostics.TryFind SigmaDiagnostic with
                     | None -> return Error(ModelForecastRefusal.NoFitSigma key)
                     | Some sigma ->
-                        match! readInputs store disclosure scope principal surfaces entry series targets inputsAsOf with
+                        let version =
+                            ForecastDeclaration.methodVersion (declarationOf entry promotion.Sequence)
+
+                        match!
+                            readInputs store disclosure scope principal surfaces entry version series targets inputsAsOf
+                        with
                         | Error refusal -> return Error refusal
                         | Ok(inputs, admitted) ->
                             let withheldHere =
@@ -747,6 +755,7 @@ module ModelForecasts =
                     scope
                     principal
                     NarrativeForecasts.FactOperationId
+                    (ForecastDeclaration.methodVersion record.Record.Declaration)
                     record.Record.Reference
                     record.Record.Series.Metric
                     admitted
