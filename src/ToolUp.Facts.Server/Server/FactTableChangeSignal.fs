@@ -686,7 +686,9 @@ module ToleranceTrigger =
     /// `inner`, asking `triggers` when a unit of work that moved one of their tables
     /// completes, under the scope the platform resolved for it. A run is enqueued at
     /// most once per unit, naming every subject its triggers found beyond tolerance.
-    /// A move within tolerance enqueues nothing and says nothing. Every refusal on
+    /// A move within tolerance enqueues nothing and says nothing. A table the unit
+    /// moved only by runs opened as a history load is not asked about, and the log
+    /// says so as it says a refusal. Every refusal on
     /// the path is logged at Warning with the run key and the table, none of them
     /// reaches the commit, and a fault reading the facts is one of them: it is never
     /// read as nothing having moved.
@@ -808,20 +810,31 @@ module ToleranceTrigger =
                         do! enqueue change
         }
 
-        let flush (pending: CommitUnit.Pending<FactTableCommit>) (resolved: ResolvedScope) = async {
+        /// A unit's commits, each with whether its run was opened as a history load.
+        let flush (pending: CommitUnit.Pending<FactTableCommit * bool>) (resolved: ResolvedScope) = async {
             let mine, foreign = CommitUnit.split pending resolved
 
-            for scopeId, commit in foreign do
+            for scopeId, (commit, _) in foreign do
                 let table = commit.Watermark.TableId
 
                 for trigger in triggersOf table do
                     refused trigger.RunKey table (CommitUnit.foreignReason resolved scopeId)
 
-            let movedTables =
+            let tablesMoved (history: bool) =
                 mine
-                |> List.filter DeliveryTrigger.moved
-                |> List.map _.Watermark.TableId
+                |> List.filter (fun (commit, loaded) -> loaded = history && DeliveryTrigger.moved commit)
+                |> List.map (fst >> _.Watermark.TableId)
                 |> Set.ofList
+
+            let movedTables = tablesMoved false
+            let loadedTables = tablesMoved true
+
+            for trigger in triggers do
+                if loadedTables.Contains trigger.Table && not (movedTables.Contains trigger.Table) then
+                    refused
+                        trigger.RunKey
+                        trigger.Table
+                        "the unit moved the table only by runs opened as a history load, so nothing was asked"
 
             for runKey, asked in
                 triggers
@@ -853,7 +866,29 @@ module ToleranceTrigger =
                     | watching ->
                         try
                             match pendingOfUnit () with
-                            | Some pending -> pending.Add(scope.ScopeId, commit)
+                            | Some pending ->
+                                // A commit that moved nothing is never asked about,
+                                // so only one that moved reads its run's record.
+                                let! history = async {
+                                    if not (DeliveryTrigger.moved commit) then
+                                        return false
+                                    else
+                                        match! FactTableRunObservation.observe inner scope table runId with
+                                        | Ok(Some observed) -> return observed.Record.Options.History
+                                        | Ok None -> return false
+                                        | Error error ->
+                                            for trigger in watching do
+                                                refused
+                                                    trigger.RunKey
+                                                    table
+                                                    (sprintf
+                                                        "its run could not be read (%s), so it is asked about as a delivery"
+                                                        (FactTableWriteError.describe error))
+
+                                            return false
+                                }
+
+                                pending.Add(scope.ScopeId, (commit, history))
                             | None ->
                                 for trigger in watching do
                                     refused

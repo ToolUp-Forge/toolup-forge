@@ -214,7 +214,7 @@ type FactTableRunProvenance =
     /// the origin did not place. A row under no origin stays `Computed`.
     | ImportedRun of origins: FactTableImportOrigin list
 
-// ─── Run options: inputs and the period slice ────────────────────────
+// ─── Run options: inputs, the period slice, method and history ───────
 //
 // A daily producer publishes one day per run. Two declarations make that
 // cheap and auditable, and both are made when the run is OPENED, so any
@@ -240,6 +240,13 @@ type FactTableRunProvenance =
 // whatever method wrote them (still `Computed(producingOperation,
 // "v<schemaVersion>", tableId)`), so a run by method M2 supersedes the facts M1
 // wrote for the same subject and period exactly as a same-method run does.
+//
+// **History.** A fourth declaration says the run loads past periods rather
+// than delivering news (`FactTableRunOptions.asHistory`). The writer commits it
+// exactly as it would any other run and keeps the mark on the run's record, so
+// the triggers that read the record enqueue nothing for its commit and say why.
+// Loaded in date order, each past period would otherwise be the newest the table
+// holds when it arrives, and fire as a delivery does.
 
 /// What a run declares beyond its table and provenance. Part of
 /// the `IFactTableWriter` contract: every writer honours it or refuses the
@@ -258,6 +265,11 @@ type FactTableRunOptions = {
     /// commits, absences included, names it in its evidence. `None`
     /// declares nothing.
     Method: DeclaredMethod option
+    /// Whether the run loads past periods rather than delivering news. It
+    /// commits as any other run, and its commit enqueues no triggered run:
+    /// neither the delivery trigger nor a tolerance trigger fires for it, and
+    /// each says so. `false` declares nothing.
+    History: bool
 }
 
 /// Construction and validation of `FactTableRunOptions`.
@@ -268,6 +280,7 @@ module FactTableRunOptions =
         Inputs = []
         Slice = None
         Method = None
+        History = false
     }
 
     /// Name the inputs the run was computed from.
@@ -288,9 +301,15 @@ module FactTableRunOptions =
             Method = Some method
     }
 
+    /// Mark the run as a history load: its commit enqueues no triggered run.
+    let asHistory (options: FactTableRunOptions) : FactTableRunOptions = { options with History = true }
+
     /// Whether the options declare nothing (`none`, or an omitted argument).
     let isNone (options: FactTableRunOptions) : bool =
-        List.isEmpty options.Inputs && options.Slice.IsNone && options.Method.IsNone
+        List.isEmpty options.Inputs
+        && options.Slice.IsNone
+        && options.Method.IsNone
+        && not options.History
 
     /// The options as a writer keeps them: each input once, in ordinal
     /// order — or the reason they cannot be honoured.
@@ -323,6 +342,7 @@ module FactTableRunOptions =
                         |> List.sortWith (fun a b -> String.CompareOrdinal(a, b))
                     Slice = slice
                     Method = options.Method
+                    History = options.History
                 }
 
     /// The options as the run record keeps them.
@@ -341,6 +361,7 @@ module FactTableRunOptions =
                 RunMethod.MethodId = m.MethodId
                 RunMethod.MethodVersion = m.MethodVersion
             })
+        RunOptions.History = options.History
     }
 
     /// The options a run record keeps, as a writer honours them.
@@ -359,6 +380,7 @@ module FactTableRunOptions =
                 MethodId = m.MethodId
                 MethodVersion = m.MethodVersion
             })
+        History = options.History
     }
 
     /// Whether a period lies inside a slice.
@@ -400,8 +422,9 @@ type IFactTableWriter =
     /// `FactTableRunProvenance.rewrite`. A decorator hands it to the writer
     /// it decorates untouched — an omitted provenance stays omitted.
     ///
-    /// `options` names the inputs the run was computed from and
-    /// the period slice it replaces (`FactTableRunOptions`); omitted, or
+    /// `options` names the inputs the run was computed from, the
+    /// period slice it replaces, its method and whether it loads history
+    /// (`FactTableRunOptions`); omitted, or
     /// `FactTableRunOptions.none`, the run replaces the whole table as
     /// before. A writer that cannot honour them refuses the run with
     /// `FactTableRunOptionsRefused`; a decorator passes them on untouched.
@@ -2965,7 +2988,8 @@ module DeliveryTrigger =
 
     /// `inner`, enqueueing the runs `runsFor` names for a committed table. A run
     /// opened with options fires once per delivery, per `firing`, when its unit
-    /// completes; one opened with none fires per commit. Every refusal on the
+    /// completes; one opened with none fires per commit; one opened as a history
+    /// load fires nothing, and says so as a refusal does. Every refusal on the
     /// path is logged at Warning with the run key and the table, and none of them
     /// reaches the commit, whose result is `inner`'s.
     let decorate
@@ -3033,7 +3057,9 @@ module DeliveryTrigger =
                 | Some({ Record = record; Standing = standing }: FactTableRunObservation) ->
                     let options = FactTableRunOptions.ofRun record.Options
 
-                    if FactTableRunOptions.isNone options then
+                    if options.History then
+                        refusedAll (sprintf "run '%s' was opened as a history load, so nothing fired" runId)
+                    elif FactTableRunOptions.isNone options then
                         match
                             CommitUnit.httpContext accessor
                             |> Option.map ToolUp.Platform.Scope.StorageScopeResolver.ScopeResolution.forRequest

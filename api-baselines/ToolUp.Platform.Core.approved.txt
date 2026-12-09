@@ -12888,7 +12888,8 @@ ToolUp.Platform.RunMethod..ctor(System.String, System.String)
 ToolUp.Platform.RunMethod.MethodId : System.String { get }
 ToolUp.Platform.RunMethod.MethodVersion : System.String { get }
 ToolUp.Platform.RunOptions (class)
-ToolUp.Platform.RunOptions..ctor(Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.RunSlice], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.RunMethod])
+ToolUp.Platform.RunOptions..ctor(Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.RunSlice], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.RunMethod], System.Boolean)
+ToolUp.Platform.RunOptions.History : System.Boolean { get }
 ToolUp.Platform.RunOptions.Inputs : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
 ToolUp.Platform.RunOptions.Method : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.RunMethod] { get }
 ToolUp.Platform.RunOptions.Slice : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.RunSlice] { get }

@@ -1533,11 +1533,13 @@ ToolUp.Facts.FactTableRunEvent.SchemaVersion : System.Int32 { get }
 ToolUp.Facts.FactTableRunEvent.StagedRows : System.Int32 { get }
 ToolUp.Facts.FactTableRunEvent.TableId : System.String { get }
 ToolUp.Facts.FactTableRunOptions (class)
-ToolUp.Facts.FactTableRunOptions..ctor(Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[Fuaran.Facts.TemporalExtent], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.DeclaredMethod])
+ToolUp.Facts.FactTableRunOptions..ctor(Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[Fuaran.Facts.TemporalExtent], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.DeclaredMethod], System.Boolean)
+ToolUp.Facts.FactTableRunOptions.History : System.Boolean { get }
 ToolUp.Facts.FactTableRunOptions.Inputs : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
 ToolUp.Facts.FactTableRunOptions.Method : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.DeclaredMethod] { get }
 ToolUp.Facts.FactTableRunOptions.Slice : Microsoft.FSharp.Core.FSharpOption`1[Fuaran.Facts.TemporalExtent] { get }
 ToolUp.Facts.FactTableRunOptionsModule (class)
+ToolUp.Facts.FactTableRunOptionsModule.asHistory(ToolUp.Facts.FactTableRunOptions) : ToolUp.Facts.FactTableRunOptions
 ToolUp.Facts.FactTableRunOptionsModule.contains(Fuaran.Facts.TemporalExtent, Fuaran.Facts.Instant, Fuaran.Facts.Instant) : System.Boolean
 ToolUp.Facts.FactTableRunOptionsModule.forSlice(Fuaran.Facts.TemporalExtent, ToolUp.Facts.FactTableRunOptions) : ToolUp.Facts.FactTableRunOptions
 ToolUp.Facts.FactTableRunOptionsModule.isNone(ToolUp.Facts.FactTableRunOptions) : System.Boolean
