@@ -9,7 +9,7 @@ layers, companion slots and settings forge composes, registered as found on forg
 
 ## Which profile version this release satisfies
 
-**This release of forge satisfies `server-app-host` 8.3**, the version in `spec/composition-profile.md`, its
+**This release of forge satisfies `server-app-host` 8.4**, the version in `spec/composition-profile.md`, its
 registry and its fixture manifest. The profile is versioned with the surface it describes, so the version a forge
 release satisfies is the one in that release's own `spec/` folder. Pin a profile version, not a forge commit; a
 profile version moves only when its vocabulary does (§P1 of the profile).
@@ -221,6 +221,25 @@ collection's. It reduces to the same `AICompose.withKnowledgeReads`
 ([`docs/migrations/1529-citable-uploads.md`](../migrations/1529-citable-uploads.md)). It adds no member: a composition
 valid at 8.2 keeps its verdict, and one refused at 8.2 only because a narrative read an uploads collection is admitted.
 
+8.4 lets a composition hold a declared fact table as delegate facts (§P3.25, §P4.113, §P4.114): the `delegateFacts` node,
+whose one member `tables` names declared tables by their `id`. A named table is kept as rows, the fact tier holds one
+record per column that points at it, and only the rows a read returns become facts
+([fact-tables.md](fact-tables.md#delegate-facts--a-population-held-as-a-pointer-to-a-table)). The node reduces to
+`FactsComposeOptions.DelegateFacts`, the same list in order, on the options `FactsCompose.withOptions` composes the fact
+tier with, so a composition declaring a table delegated and an application root naming it in that field compose the
+same bindings, store and writer. This composition delegates `daily-trade` and holds `daily-margin`, which its unit also
+declares, one fact per cell as before:
+
+```json
+{ "kind": "delegateFacts", "tables": ["daily-trade"], "id": "delegate-facts", "children": [] }
+```
+
+It is a node of its own, not a member of the fact-table object: that object is the core specification's (core §5.4),
+and the profile adds members only to its own node kinds. An entry naming a table no unit declares is
+`delegate-facts-table-undeclared`, and forge refuses that start at its fact-table preflight, naming the table; an empty
+list, a blank entry or a table named twice is `delegate-facts-malformed`. It is additive: a composition carrying no
+`delegateFacts` holds every table as before and encodes byte for byte as it did, with the same verdict.
+
 ## How the check works
 
 `CompositionProfileSurfaceTests`, in the Platform test pack that `verify.ps1` runs, is the profile's §P7 gate. It is a
@@ -243,6 +262,7 @@ set of checks, each a pure function that returns the disagreements it finds:
 | Answer gates | A vector §P2.28, §P4.101 or §P4.102 would refuse that does not say so, a vector refused under one of those that meets it or also fails another of the three, an answer-gate vector refused as `token-unregistered` whose mode is registered, any of the three with no vector refused under it or either class not listed by the registry, or no accepted vector carrying a gate that verifies. Forge executes the mode vocabulary and both rules over the vectors, as it does the stored-page rules. |
 | Navigation | A vector §P4.110, or §P4.74's `navigation` clause, would refuse that does not say so, a vector refused under one of them, while carrying a `navigation`, that meets it or also fails the other, either with no vector refused under it, `ui-control-navigation-ungranted` not listed by the registry, or no accepted vector opening a unit from anywhere. Forge executes both rules over the vectors, as it does the answer-gate rules. |
 | Learning loops | A vector §P4.111 or §P4.112 would refuse that does not say so, a vector refused under one of them that meets it or also fails the other, either with no vector refused under it or not listed by the registry, or no accepted vector carrying a learning loop. Forge executes both rules over the vectors, as it does the answer-gate rules. |
+| Delegate facts | A vector §P4.113 or §P4.114 would refuse that does not say so, a vector refused under one of them that meets it or also fails the other, either with no vector refused under it or not listed by the registry, or no accepted vector holding one declared table as delegate facts beside one it does not. Forge executes both rules over the vectors, as it does the learning-loop rules, and composes the accepted vector's declaration beside the coded option naming the same table to show the two register the same bindings, store and writer. |
 | Schedule zones | A vector §P4.103, or the zone clauses of §P4.24 and §P4.57, would refuse that does not say so, a `schedule-zone-unknown` vector naming only known zones or whose zone also stands beside no schedule, a vector refused under a zone clause whose zone also fails §P4.103, any of the three kinds with no accepted vector naming a known zone or no vector refused for an unknown one, either clause with no vector placing a zone where it fails, or the class not listed by the registry. Forge executes the rule with its own resolver, `CronExpression.tryScheduleZone`, so a vector's zone is judged as a forge host would judge it at startup. |
 | Facet declaration | A §P8 value no pinned specification vector for this profile demonstrates, or a pinned vector demonstrating a value §P8 does not honour (core §11.3), or a declaration missing an axis or a note (core §11.4). The vectors are the specification's own facet-family vectors, copied to `spec/fixtures/core/` and held to the digests the specification's manifest records at the pinned commit. Whether each vector's content exhibits what it claims is checked by the specification's own suite, where the vectors live. |
 | Root bases | A duplicated `appRoot.base` token, or a pinned `vocabulary-unresolved` vector whose root names a base this profile registers (it would then resolve, and falsify nothing). The specification checks base ownership only where a vocabulary registry is published, which is here. |
@@ -312,6 +332,10 @@ not resolved, because the check runs on the server and does not load the client'
 forge adds fails the check until the profile registers it or says why not. What an absent member means, as the registry
 states it, must be the value `NarrativeLearningPolicy.defaults` holds, and the window's bound the runs those defaults keep.
 The compose step, `NarrativeOffenceLearning.compose`, must resolve, be one §P3.24 names, and take the policy first.
+
+**Delegate facts.** `delegateFacts.tables` is bound to `FactsComposeOptions.DelegateFacts`, which must resolve and hold
+the list of table ids the member lists. The compose step, `FactsCompose.withOptions`, must resolve, be one §P3.25 names,
+and take the facts options first.
 
 **A knowledge collection.** Every member the registry gives `knowledgeCollection` is bound to a member of
 `KnowledgeCollection` or a case of `KnowledgeCollectionAudience`, each of which must resolve, and so must the compose step
