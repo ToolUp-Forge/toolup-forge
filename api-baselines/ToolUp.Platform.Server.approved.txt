@@ -2894,16 +2894,20 @@ ToolUp.Platform.Compose.GroundedNarrativeMove.Table : System.String { get }
 ToolUp.Platform.Compose.GroundedNarrativeMove.To : ToolUp.Platform.Compose.GroundedNarrativeMoveFact { get }
 ToolUp.Platform.Compose.GroundedNarrativeMoveFact (class)
 ToolUp.Platform.Compose.GroundedNarrativeMoveFact.IsCurrent : System.Boolean { get }
+ToolUp.Platform.Compose.GroundedNarrativeMoveFact.IsDerived : System.Boolean { get }
 ToolUp.Platform.Compose.GroundedNarrativeMoveFact.IsRestated : System.Boolean { get }
 ToolUp.Platform.Compose.GroundedNarrativeMoveFact.IsWithdrawn : System.Boolean { get }
 ToolUp.Platform.Compose.GroundedNarrativeMoveFact.Tag : System.Int32 { get }
 ToolUp.Platform.Compose.GroundedNarrativeMoveFact+Current (class)
 ToolUp.Platform.Compose.GroundedNarrativeMoveFact+Current.factId : System.String { get }
+ToolUp.Platform.Compose.GroundedNarrativeMoveFact+Derived (class)
+ToolUp.Platform.Compose.GroundedNarrativeMoveFact+Derived.period : System.DateTime { get }
 ToolUp.Platform.Compose.GroundedNarrativeMoveFact+Restated (class)
 ToolUp.Platform.Compose.GroundedNarrativeMoveFact+Restated.factId : System.String { get }
 ToolUp.Platform.Compose.GroundedNarrativeMoveFact+Restated.head : System.String { get }
 ToolUp.Platform.Compose.GroundedNarrativeMoveFact+Tags (class)
 ToolUp.Platform.Compose.GroundedNarrativeMoveFact+Tags.Current : System.Int32 (literal)
+ToolUp.Platform.Compose.GroundedNarrativeMoveFact+Tags.Derived : System.Int32 (literal)
 ToolUp.Platform.Compose.GroundedNarrativeMoveFact+Tags.Restated : System.Int32 (literal)
 ToolUp.Platform.Compose.GroundedNarrativeMoveFact+Tags.Withdrawn : System.Int32 (literal)
 ToolUp.Platform.Compose.GroundedNarrativeMoveFact+Withdrawn (class)

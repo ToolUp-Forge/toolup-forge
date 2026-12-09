@@ -1063,7 +1063,7 @@
     {
       "id": "taint-declassify-only-lowers",
       "level": "proved",
-      "claim": "The exception stated as the exception. If a label carried a contributor and the narrowed label does not, the routine's entitlement predicate cleared it - and where that contributor's policy declares a contributor scope, the routine's accepting scopes name that scope. So one contributor's consent can never lower another's label, and nothing else lowers a label at all (label_never_falls, above, is that second half over the algebra).",
+      "claim": "The exception stated as the exception. If a label carried a contributor and the narrowed label does not, the routine's entitlement predicate cleared it at the version the operation crossed at - where the routine names versions, that version is known and named - and where that contributor's policy declares a contributor scope, the routine's accepting scopes name that scope. So one contributor's consent can never lower another's label, a review of one version never clears another, and nothing else lowers a label at all (label_never_falls, above, is that second half over the algebra).",
       "evidence": {
         "theorem": "declassify_only_lowers",
         "model": "proofs/TaintFlow.fst",
@@ -1071,6 +1071,20 @@
         "definitions": [
           "narrows_to_characterised",
           "narrows_to_only_lowers"
+        ]
+      }
+    },
+    {
+      "id": "taint-routine-version-narrowing",
+      "level": "proved",
+      "claim": "A routine that names versions lowers no label at a version it does not name, nor where the version is unknown: the narrowed label is the label, whatever the policies, the scopes and the version. A routine that names no version decides at every version exactly as at any other, so a routine declared before versions were named decides as it did.",
+      "evidence": {
+        "theorem": "unnamed_version_clears_nothing",
+        "model": "proofs/TaintFlow.fst",
+        "prover": "proofs/fstar-pin.json",
+        "supporting": [
+          "unnarrowed_is_version_blind",
+          "narrows_to_nothing"
         ]
       }
     },
@@ -1115,15 +1129,16 @@
     {
       "id": "taint-model-agrees-with-shipped-code",
       "level": "tested",
-      "claim": "The extracted model and the shipped code agree over the two-contributor fixtures and the Phase 794 generated pipelines, on four things: the lattice over the power set of a three-ref vocabulary (join, the order, isBottom, narrowsTo under every clearing predicate); the entitlement predicate over every config and acceptance set, including an undeclared scope; the WHOLE labelled assembly - every node's label and what that node contributed, not merely the output, because the contribution is where a second contributor enters; and the derivation walk against production's own InheritedLabel. This is the only thing that says the proved model is about the code that runs.",
+      "claim": "The extracted model and the shipped code agree over the two-contributor fixtures and the Phase 794 generated pipelines, on four things: the lattice over the power set of a three-ref vocabulary (join, the order, isBottom, narrowsTo under every clearing predicate); the entitlement predicate over every config, acceptance set and version, including an undeclared scope, a routine narrowed to versions and a crossing at no known version; the WHOLE labelled assembly - every node's label and what that node contributed, not merely the output, because the contribution is where a second contributor enters; and the derivation walk against production's own InheritedLabel, at the version each node records. A model blind to the narrowing is shown to be caught. This is the only thing that says the proved model is about the code that runs.",
       "evidence": {
         "family": "Phase 795 - the proved taint flow as oracle",
         "host": "src/ToolUp.Platform.Tests/InProcess/TaintFlowProofOracleTests.fs",
         "cases": [
           "the extracted lattice agrees with production over the declared vocabulary",
-          "the extracted entitlement agrees with production over every policy and acceptance set",
+          "the extracted entitlement agrees with production over every policy, acceptance set and version",
           "the extracted labelling agrees with production over every pipeline",
           "the extracted derivation walk agrees with production's inherited label",
+          "the differential CATCHES a model blind to the narrowing",
           "the model never throws, on any pipeline, walk or room"
         ],
         "runner": "proofs/check.ps1 step 7, which asserts a CASE COUNT per module because a filter matching nothing reports success"

@@ -189,9 +189,21 @@ module CertificateAdmission =
 
     /// The support a model-backed forecast's inputs lay inside: one value per
     /// input the artifact's score reads, with what its training vintage held
-    /// (`spend=[7,14]`, `region={north,south}`, `period_from=unbounded`).
+    /// (`spend=[7,14]`, `region={north,south}`, `period_from=unbounded`). An
+    /// input the `declassified` attribute names states no range and no
+    /// levels, only that it lay inside and the policies it is withheld under
+    /// (`spend=inside (withheld under supplier-terms)`).
     [<Literal>]
     let SupportAttribute = "support"
+
+    /// The inputs a forecast read although its surface withholds them, one
+    /// value per input: its metric, its fact id, the policies a declared
+    /// declassification routine cleared and the routine's operation
+    /// (`spend 3f…a1 cleared supplier-terms by toolup.facts.forecast`).
+    /// Carried only when there is one, so every other admission keeps its
+    /// bytes.
+    [<Literal>]
+    let DeclassifiedAttribute = "declassified"
 
     let private ofDeclared
         (kind: string)

@@ -246,7 +246,7 @@ module ForecastFacts =
                 record.Series
                 (methodSummedFrom
                     (NarrativeForecasts.summedFrom record)
-                    (sprintf "%s@%d" declaration.Name declaration.Version)
+                    (ForecastDeclaration.methodVersion declaration)
                     record.AsOf
                     (sprintf "%s..%s" record.From record.To))
                 record.Inputs

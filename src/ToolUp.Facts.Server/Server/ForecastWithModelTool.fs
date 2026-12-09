@@ -31,12 +31,17 @@ open ToolUp.Platform.Compose
 //    approved and allowlisted, because the gate could not score it again;
 //  - every input is a Fact of the series' subject at the period ahead, read
 //    through the disclosure gate: an input the caller may not see is
-//    refused, naming the Fact and the policy, never its value;
+//    refused, naming the Fact and the policy, never its value, unless the
+//    routine declared for a forecast's operation admits it
+//    (`DerivedFigure.judgeAt`);
 //  - the model is never extrapolated: every value the score reads must lie
 //    inside the support the artifact declares (`FitSupport`), and an input
 //    outside it is refused, naming the input, the bound it crossed and the
-//    line. An artifact in the earlier format declares no support, and its
-//    line is refused until it is refitted.
+//    line. For an input the answering surface withholds, the refusal and the
+//    certificate name which way it lay and the policy, and never the bound,
+//    a value of a series that surface may not disclose. An artifact in the
+//    earlier format declares no support, and its line is refused until it
+//    is refitted.
 //
 // The frame scored for each period ahead is `subject`, `period_from`,
 // `period_to` and one decimal column per declared input metric, scored with
@@ -380,8 +385,11 @@ module ModelForecasts =
 
     /// Each input metric's Fact at each period ahead (`targets`), as the store
     /// holds them `asOf` (`None`: now), every one present, a single number and
-    /// disclosable at every one of `surfaces`; in input order, then period
-    /// order.
+    /// disclosable at every one of `surfaces` or admitted there through the
+    /// declared routine for a forecast's operation, decided at `version` of it
+    /// (the line and its promotion, as a kept forecast's method names them;
+    /// `DerivedFigure.judgeAt`); in input order, then period order, with what
+    /// each surface admitted.
     let private readInputs
         (store: IFactStore)
         (disclosure: IFactDisclosureGate)
@@ -389,10 +397,14 @@ module ModelForecasts =
         (principal: string)
         (surfaces: FactEgressSurface list)
         (entry: ModelForecastLine)
+        (version: string)
         (series: ForecastSeries)
         (targets: int64 list)
         (asOf: DateTime option)
-        : Async<Result<(string * Fact list) list, ModelForecastRefusal>> =
+        : Async<
+              Result<(string * Fact list) list * (FactEgressSurface * DeclassifiedInput list) list, ModelForecastRefusal>
+           >
+        =
         async {
             let grain = entry.Period
             let first, last = List.head targets, List.last targets
@@ -429,30 +441,23 @@ module ModelForecasts =
             let ids =
                 read |> Array.toList |> List.collect (snd >> List.map (fun (_, f) -> f.FactId))
 
-            let! verdicts =
-                surfaces
-                |> List.map (fun surface -> disclosure.Check(scope, principal, surface, ids))
-                |> Async.Sequential
+            let! judged =
+                DerivedFigure.judgeAt disclosure scope principal surfaces NarrativeForecasts.FactOperationId version ids
 
-            // An id a surface returned no verdict for is denied: the door never
-            // fails open.
-            let withheld =
+            let metricOf (id: string) =
                 read
                 |> Array.tryPick (fun (metric, points) ->
-                    points
-                    |> List.tryPick (fun (_, fact) ->
-                        verdicts
-                        |> Array.tryPick (fun byId ->
-                            match Map.tryFind fact.FactId byId with
-                            | Some FactDisclosable -> None
-                            | Some(FactNotDisclosable policyRef) -> Some(metric, fact.FactId, policyRef)
-                            | None -> Some(metric, fact.FactId, "unknown-fact"))))
+                    if points |> List.exists (fun (_, f) -> f.FactId = id) then
+                        Some metric
+                    else
+                        None)
+                |> Option.defaultValue ""
 
             let label = ForecastPeriodIndex.label grain
 
-            match withheld with
-            | Some(metric, id, policyRef) -> return Error(ModelForecastRefusal.InputWithheld(metric, id, policyRef))
-            | None ->
+            match judged with
+            | Error(id, policyRef) -> return Error(ModelForecastRefusal.InputWithheld(metricOf id, id, policyRef))
+            | Ok admitted ->
                 return
                     read
                     |> Array.toList
@@ -477,6 +482,7 @@ module ModelForecasts =
                         |> collect
                         |> Result.map (fun facts -> metric, facts))
                     |> collect
+                    |> Result.map (fun inputs -> inputs, admitted)
         }
 
     /// The scored frame: one row per period ahead.
@@ -553,6 +559,8 @@ module ModelForecasts =
     /// The forecast of `series` for the `horizon` periods after `after`, from
     /// the artifact `entry`'s line names at `at`, with the inputs as the store
     /// holds them `inputsAsOf` (`None`: now), disclosable at `surfaces`.
+    /// A breach of the support is stated as `answering` may state it: with no
+    /// value and no bound for an input that surface withholds.
     /// Shared by the tool and the gate, so the gate's bytes are the tool's.
     let private score
         (deps: ModelForecastDeps)
@@ -561,13 +569,14 @@ module ModelForecasts =
         (scope: ResolvedScope)
         (principal: string)
         (surfaces: FactEgressSurface list)
+        (answering: FactEgressSurface)
         (entry: ModelForecastLine)
         (series: ForecastSeries)
         (after: int64)
         (horizon: int)
         (at: DateTimeOffset)
         (inputsAsOf: DateTime option)
-        : Async<Result<ModelForecastRecord, ModelForecastRefusal>> =
+        : Async<Result<ModelForecastRecord * (FactEgressSurface * DeclassifiedInput list) list, ModelForecastRefusal>> =
         async {
             let line = entry.Line
             let targets = [ for k in 1..horizon -> after + int64 k ]
@@ -583,14 +592,28 @@ module ModelForecasts =
                     match artifact.Diagnostics.TryFind SigmaDiagnostic with
                     | None -> return Error(ModelForecastRefusal.NoFitSigma key)
                     | Some sigma ->
-                        match! readInputs store disclosure scope principal surfaces entry series targets inputsAsOf with
+                        let version =
+                            ForecastDeclaration.methodVersion (declarationOf entry promotion.Sequence)
+
+                        match!
+                            readInputs store disclosure scope principal surfaces entry version series targets inputsAsOf
+                        with
                         | Error refusal -> return Error refusal
-                        | Ok inputs ->
+                        | Ok(inputs, admitted) ->
+                            let withheldHere =
+                                admitted |> List.filter (fst >> (=) answering) |> List.collect snd
+
                             match
                                 frame entry series targets inputs
                                 |> Result.bind (fun (schema, rows) ->
                                     match FitSupport.breach support schema rows with
-                                    | Some breach -> Error(ModelForecastRefusal.OutsideSupport(line, breach))
+                                    | Some breach ->
+                                        Error(
+                                            ModelForecastRefusal.OutsideSupport(
+                                                line,
+                                                FitSupport.redact withheldHere breach
+                                            )
+                                        )
                                     | None -> Ok(schema, rows))
                             with
                             | Error refusal -> return Error refusal
@@ -703,13 +726,51 @@ module ModelForecasts =
                                             | Error refusal -> return failed (ForecastRefusal.describe refusal)
                                             | Ok record ->
                                                 return
-                                                    Ok {
-                                                        Record = record
-                                                        Line = line
-                                                        Promotion = promotion.Sequence
-                                                        Artifact = k
-                                                        Support = support
-                                                    }
+                                                    Ok(
+                                                        {
+                                                            Record = record
+                                                            Line = line
+                                                            Promotion = promotion.Sequence
+                                                            Artifact = k
+                                                            Support = support
+                                                        },
+                                                        admitted
+                                                    )
+        }
+
+    /// `record` released: its admitted inputs' crossings recorded at each
+    /// surface that admitted one (`DerivedFigure.record`), and the record
+    /// naming them. A surface that refuses (a declassification budget)
+    /// withholds the input under its ref.
+    let private released
+        (disclosure: IFactDisclosureGate)
+        (scope: ResolvedScope)
+        (principal: string)
+        (record: ModelForecastRecord, admitted: (FactEgressSurface * DeclassifiedInput list) list)
+        : Async<Result<ModelForecastRecord, ModelForecastRefusal>> =
+        async {
+            match!
+                DerivedFigure.record
+                    disclosure
+                    scope
+                    principal
+                    NarrativeForecasts.FactOperationId
+                    (ForecastDeclaration.methodVersion record.Record.Declaration)
+                    record.Record.Reference
+                    record.Record.Series.Metric
+                    admitted
+            with
+            | Error(input, policyRef) ->
+                return Error(ModelForecastRefusal.InputWithheld(input.Metric, input.FactId, policyRef))
+            | Ok() ->
+                return
+                    Ok {
+                        record with
+                            Record = {
+                                record.Record with
+                                    Declassified = DerivedFigure.declassified admitted
+                            }
+                    }
         }
 
     /// Why the line `record` was scored on is suspended now; empty when it is
@@ -817,12 +878,18 @@ module ModelForecasts =
                             scope
                             principal
                             [ FactToolResult; FactNarrativePublication ]
+                            FactToolResult
                             entry
                             series
                             index
                             horizon
                             (deps.Now())
                             None
+
+                    let! scored =
+                        match scored with
+                        | Ok scoredWith -> released disclosure scope principal scoredWith
+                        | Error refusal -> async.Return(Error refusal)
 
                     match reservation, scored with
                     | Some(guard, r), Ok _ -> do! guard.Settle r
@@ -894,6 +961,7 @@ module ModelForecasts =
                                 scope
                                 principal
                                 [ surface ]
+                                surface
                                 entry
                                 series
                                 after
@@ -908,20 +976,24 @@ module ModelForecasts =
                         | Error(ModelForecastRefusal.InputWithheld(_, _, policyRef)) ->
                             return ModelForecastWithheld policyRef
                         | Error refusal -> return ModelForecastRefused refusal
-                        | Ok current when holds current ->
+                        | Ok(current, admitted) when holds current ->
                             match! suspensions deps scope.ScopeId current with
-                            | [] -> return ModelForecastHolds current
-                            | suspended when NarrativeForecasts.requiresInterval surface ->
+                            | suspended when not (List.isEmpty suspended) && NarrativeForecasts.requiresInterval surface ->
                                 return ModelForecastWithheld(ModelLineSuspension.policyRef line suspended)
-                            | suspended -> return ModelForecastHolds(warned suspended current)
-                        | Ok current ->
+                            | suspended ->
+                                match! released disclosure scope principal (current, admitted) with
+                                | Ok held -> return ModelForecastHolds(warned suspended held)
+                                | Error(ModelForecastRefusal.InputWithheld(_, _, policyRef)) ->
+                                    return ModelForecastWithheld policyRef
+                                | Error refusal -> return ModelForecastRefused refusal
+                        | Ok(current, _) ->
                             if asOfTicks < DateTime.MinValue.Ticks || asOfTicks > DateTime.MaxValue.Ticks then
                                 return ModelForecastRefused(ModelForecastRefusal.AddressMismatch reference)
                             else
                                 let at = DateTime(asOfTicks, DateTimeKind.Utc)
 
                                 match! scoreAt (DateTimeOffset at) (Some at) with
-                                | Ok earlier when holds earlier ->
+                                | Ok(earlier, _) when holds earlier ->
                                     return ModelForecastMoved(Some current.Record.Reference)
                                 | Error(ModelForecastRefusal.Retired _ as refusal)
                                 | Error(ModelForecastRefusal.NotApproved _ as refusal) ->
@@ -933,7 +1005,8 @@ module ModelForecasts =
     /// The certificate admission sealing `record`, cited at `location`: the
     /// line, the artifact's composite key and the as-of, with the inputs,
     /// the horizon, the points, the fit sigma, the declared support the
-    /// inputs lay inside, and the address.
+    /// inputs lay inside (with no range for an input the record names as
+    /// declassified), and the address.
     let admission (location: string) (record: ModelForecastRecord) : CertificateAdmission =
         let r = record.Record
         let declaration = r.Declaration
@@ -958,8 +1031,13 @@ module ModelForecasts =
             r.Points
             |> List.map (fun p -> sprintf "%s=%s" p.Period (ForecastDeclaration.fixedText declaration p.Display))
             CertificateAdmission.FitSigmaAttribute, [ ForecastDeclaration.fixedText declaration r.Error ]
-            CertificateAdmission.SupportAttribute, record.Support |> List.map FitSupport.statement
+            CertificateAdmission.SupportAttribute, record.Support |> List.map (FitSupport.statement r.Declassified)
             CertificateAdmission.AddressAttribute, [ r.Address ]
+            // Only a forecast over an input its surface withholds names one,
+            // so every other admission keeps its bytes.
+            match r.Declassified with
+            | [] -> ()
+            | inputs -> CertificateAdmission.DeclassifiedAttribute, inputs |> List.map DeclassifiedInput.statement
         ]
 
     // ── The `forecast_with_model` tool ────────────────────────────

@@ -291,7 +291,8 @@ numbers, and an argument it does not name is refused. It refuses, by name: an un
 metric the declaration does not cover, too little history, a history over 366 periods, a horizon over
 either cap, a declared break inside the history, a gap in it, a point that is not a number, two points
 for one period, and a point the caller may not read at the tool-result or the narrative-publication
-surface (a withheld point is never filled in). A design whose periods are all equal, a zero actual
+surface (a withheld point is never filled in, and one is admitted only as [a forecast over a withheld
+input](#a-forecast-over-an-input-its-surface-withholds) says). A design whose periods are all equal, a zero actual
 under MAPE and a result no `decimal` holds are declared refusals, never infinity or NaN. It answers
 with the reference, each period ahead's rendering, the inputs and as-of, the backtest and the fit's
 summary (n, R² and the residual standard error, which are for the reader of the answer and are not
@@ -443,7 +444,8 @@ column, the series' `subject` among them when the pipeline reads it), and no bou
 forecast reaches past the training periods by its nature. The values are exact, never rounded, and a
 column with no non-missing training value is a fit refusal by name. `forecast_with_model` refuses a value
 outside the support, naming the line, the input, its value and the bound it crossed (`below the minimum 7`,
-`above the maximum 14`, or a level never trained); a value on a bound is served. An artifact in the earlier
+`above the maximum 14`, or a level never trained); a value on a bound is served. For an input its surface
+withholds, the refusal states the direction and not the bound (below). An artifact in the earlier
 format (`fuaran.compute.fit/v1`) declares no support: it still loads and scores through the provider, and
 the tool refuses its line by name, saying it needs a refit. The gate's re-score goes through the same
 check, so a quoted forecast whose inputs have since left the support, or whose line now names an artifact
@@ -453,6 +455,63 @@ Recipe: [`docs/migrations/1222-forecast-with-model.md`](../migrations/1222-forec
 refit of an existing line: [`docs/migrations/1450-model-fit-support.md`](../migrations/1450-model-fit-support.md);
 offering the tool under a bounded policy: [`docs/migrations/1460-forecast-tool-spend.md`](../migrations/1460-forecast-tool-spend.md);
 holding tools to their declared spend: [`docs/migrations/1492-optional-spend-enforcement.md`](../migrations/1492-optional-spend-enforcement.md).
+
+### A forecast over an input its surface withholds
+
+A forecast is decided as a fact derived from its inputs would be ([facts.md, a figure derived from facts
+and never stored](facts.md#a-figure-derived-from-facts-and-never-stored-is-decided-as-a-derived-fact)). Both tools read
+every input through the disclosure gate at each surface they judge (the tools at the tool-result and the
+narrative-publication surfaces, the gate's re-score at the surface it is asked about). An input the surface
+withholds is admitted to the score when a declassification routine is declared for the forecast's operation,
+`toolup.facts.forecast` (`NarrativeForecasts.FactOperationId`, the operation a kept forecast is asserted under),
+and that routine clears every policy a figure derived from the input would inherit, through
+`DisclosureTaintConfig.routineClears` and nothing else: an unscoped policy is cleared by the routine, and a
+party-scoped one only when the routine's `AcceptingScopes` names the party. A routine that names
+`Versions` clears only at a version it names: a declared forecast crosses at `<name>@<version>` of its
+declaration, a model-backed forecast at `<line>@<promotion>` (`ForecastDeclaration.methodVersion`), so a
+re-declared method or a new promotion is admitted only once the routine names it ([facts.md, a routine can
+name the versions of its operation it
+clears](facts.md#a-routine-can-name-the-versions-of-its-operation-it-clears)). The rule is one function,
+`DerivedFigure.judgeAt`, which both tools and both re-scores call.
+
+Only an input withheld by taint its own derivation carries, or by its own `TaintPropagating` policy, can be
+admitted. An input withheld as `Internal`, under a `Plain` or an unregistered policy, for the claimed purpose,
+for its viewer or by a declassification budget is refused exactly as before, with the same case and wording
+(`InputWithheld`, `PointWithheld`). A `Plain` policy does not taint a derived fact at all, so a fact computed
+from such an input discloses where a forecast from it is still refused: the forecast keeps the stricter rule.
+A deployment that declares no routine for the operation sees nothing change.
+
+An admitted forecast is released as a derived fact is: at each surface that admitted an input, the gate walks
+the forecast as a node whose evidence names the admitted inputs and whose operation is the routine's, reserves
+its crossings from the declassification budget where one is composed, and writes a `FactDisclosureDeclassified`
+row per crossing and a `FactDisclosureAccessed` row where a contributing party's data left, each naming the
+forecast's `fcst:` reference as the disclosed figure. A budget that refuses is a refusal under its own ref
+(`declassification-budget-exhausted:toolup.facts.forecast`). The input's own denial row is written as before:
+the input did not leave, the forecast did. The record names what was cleared (`ForecastRecord.Declassified`: each
+input's fact id, metric, the policies cleared and the routine), and so does the certificate's `forecast`
+admission (`declassified`, one value per input, `<metric> <fact id> cleared <policy>+<policy> by <routine>`).
+No input's value is stated in the answer, a refusal, an audit row or the certificate.
+
+**A withheld input's support states no value.** The support of a model-backed forecast's input is the least and
+greatest value (or the levels) its training vintage held, which for a withheld input are values of a series the
+surface may not disclose. So the support check runs unchanged (a model is never extrapolated, whether or not the
+bound is stated), and only its wording follows the surface: where the answering surface withholds the input and
+the routine admitted it, a refusal names the line, the input and which way it lay outside (below the least
+value, above the greatest, a level never trained, or not of the trained kind) and the policies it is withheld
+under (`FitSupportBreach.Withheld`, worded by `FitSupport.describe`), and neither its value nor the bound. The
+certificate's `support` attribute states, for an input the `declassified` attribute names, only that it lay
+inside and the policies (`spend=inside (withheld under <policy>)`), never its range or its levels. The rule keys
+on what the disclosure gate admitted at that surface and on nothing a caller supplies. The surface is the
+answer's own: the tool answers in the conversation, so an input the conversation may see is refused there with
+its bound and range as before, and the gate's re-score at a publishing surface that withholds it states neither.
+An input the surface may show is stated as it always was.
+
+A forecast kept as facts (`ForecastFacts`) is asserted under the same operation with every input named as a
+`fact:` evidence entry, so the kept fact's own disclosure is the taint walk's, unaided: the routine clears it at
+every door, and a gate declaring no routine withholds it.
+
+Recipe: [`docs/migrations/1535-forecasts-over-withheld-inputs.md`](../migrations/1535-forecasts-over-withheld-inputs.md);
+the support of a withheld input: [`docs/migrations/1536-support-over-a-withheld-input.md`](../migrations/1536-support-over-a-withheld-input.md).
 
 ### A model line monitored, and suspended when it stops working
 
@@ -1198,6 +1257,7 @@ app
                 RunKey = "reading-change"
                 Table = "sensor.reading"
                 Metric = "temperature"
+                Figure = ToleranceFigure.Cell
                 Subjects = None
                 Comparison = ToleranceComparison.PreviousDelivery
                 Tolerance = Tolerance.Relative 0.10m
@@ -1205,6 +1265,22 @@ app
         ]
 }
 ```
+
+**The figure a trigger compares.** `Figure` names what moves, and a subject is a path in the table's hierarchy:
+
+| `Figure` | The figure at a period | Its subjects |
+|---|---|---|
+| `Cell` | the metric's fact, as the table states it | the table's own |
+| `RollUp level` | the metric summed over the table's subjects under each subject at `level` | the subjects at `level` |
+| `Ratio (denominator, None)` | the metric over the `denominator` metric, subject by subject | the table's own |
+| `Ratio (denominator, Some level)` | each summed to `level`, then divided | the subjects at `level` |
+
+The level is one of the table's hierarchy's declared levels, above the table's own, and a summed metric is one the
+metric registry declares `RollUp.Additive`; a denominator is a scalar metric of the same table, never the metric
+itself. A recorded gap among the facts a figure sums leaves no figure, exactly as a gap does for a cell. **A
+denominator of zero, or one no fact states, leaves the ratio undefined, never a zero:** that subject did not move, and
+an Info line names it with the reason. A derived figure is stated by no one fact, so the move names it by the period
+it was observed at and the run reads it through the facts it is derived from.
 
 The newest period is the newest the table holds a fact of the metric for, over any subject. It is compared with:
 
@@ -1240,7 +1316,8 @@ tolerance, whatever its limit, and zero to zero is no move.
 Several triggers may name one run. It is enqueued at most once per unit of work, however many tables they watch.
 
 The job's change set names each move as `move:<table>:<metric>:<subject>:<from fact>-><to fact>`, with the period it
-was observed at and a digest of the figures. It carries no figure itself, because a job's payload is not a disclosure
+was observed at and a digest of the figures. A derived figure's entry names the figure in place of the metric
+(`revenue summed to region`) and each side as `@` and the start of its period, since no one fact states it. It carries no figure itself, because a job's payload is not a disclosure
 surface. The run reads its figures through the fact tools, under each fact's disclosure stance, as every run does.
 
 **What the run is told moved.** The job hands the run its moves on `GroundedNarrativeRequest.Moves`, one
@@ -1254,13 +1331,16 @@ other claim.
 | Still the head of its lineage | `Current` | the fact, by id |
 | Superseded since the trigger named it | `Restated (fact, head)` | the head, by id, and that it supersedes the named fact |
 | No longer readable in the run's scope | `Withdrawn` | that no fact states the figure |
+| A derived figure, named by its period | `Derived period` | the period, and that it reads the facts the figure is derived from |
 
 A superseded or unreadable fact is never handed to the model as the figure. The run's audit row names each one in
 `Overtaken`, beside its outcome. A run given no moves (a data arrival, a cadence, a regeneration, a report schedule)
 builds its instruction byte for byte as before.
 
-A trigger written wrongly is refused at the call. A table no module declares, a metric the table does not carry, or
-a column that is not `Scalar` is refused by the `fact-tolerance-triggers` preflight at startup. Every other refusal on
+A trigger written wrongly is refused at the call: a roll-up naming no level, a ratio naming no denominator, or a
+metric divided by itself. A table no module declares, a metric or denominator the table does not carry, a column that
+is not `Scalar`, a level the table's hierarchy does not declare or that is not above the table's own, and a sum of a
+metric not declared additive are refused by the `fact-tolerance-triggers` preflight at startup. Every other refusal on
 the path is logged at Warning with the run key and the table, and none reaches the commit: no scheduler composed, a
 schedule or trigger refused, a fault reading the facts, and a commit with no resolved scope to carry the run. A fault
 is never read as nothing having moved.

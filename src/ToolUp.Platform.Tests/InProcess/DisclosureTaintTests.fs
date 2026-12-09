@@ -16,7 +16,7 @@ open ToolUp.Platform.Infra.Metrics
 open ToolUp.Platform.Scope
 open ToolUp.Platform.Compose
 
-// ─── Phase 562 — taint-propagating disclosure + declassification ─────
+// ─── Taint-propagating disclosure + declassification ─────
 //
 // A `Restricted` policy gains an opt-in `TaintPropagating` mode: anything
 // derived from a restricted input inherits the restriction unless the
@@ -88,8 +88,38 @@ let private taintCfg =
             OperationId = "aggregate-over-k"
             Rationale = "aggregation over ≥5 members loses individual attribution"
             AcceptingScopes = []
+            Versions = []
         }
     ]
+
+// ── A routine narrowed to versions of its operation ──────────────
+//
+// A declared forecast is `Computed("<op>", "<name>@<version>", …)`, so a
+// routine for the operation would otherwise clear every method it has, now
+// and later. A routine that names versions clears only at those; one that
+// names none clears at every version, as before.
+
+/// `taintCfg` with its routine narrowed to `versions` of `aggregate-over-k`.
+let private taintCfgAt (versions: string list) =
+    DisclosureTaintConfig.ofLists (taintCfg.Policies |> Map.toList |> List.map snd) [
+        {
+            OperationId = "aggregate-over-k"
+            Rationale = "aggregation over ≥5 members loses individual attribution"
+            AcceptingScopes = []
+            Versions = versions
+        }
+    ]
+
+/// R (restricted `licensed`) with a declassifier of each of two versions
+/// of one operation derived from it.
+let private twoVersions =
+    let r =
+        mkFact "R" "raw" (Computed("load", "1", "p")) (Series(HostKey "dov-raw", None)) (Restricted "licensed") []
+
+    let at (id: string) (version: string) =
+        mkFact id "index" (Computed("aggregate-over-k", version, "p")) (scalar 7m) Surfaceable [ "dov-raw" ]
+
+    DisclosureTaint.buildGraph [ r; at "A1" "trend@1"; at "A2" "trend@2" ]
 
 // ── The pure walk (562.A/B/C over hand-built graphs) ──────────────
 
@@ -346,7 +376,7 @@ let gateTests =
             Expect.equal denies.Length 1 "one deny row for the inherited-taint refusal"
             Expect.stringContains denies.Head.Payload "licensed" "the deny names the inherited policy"
             Expect.stringContains denies.Head.Payload "Export" "the deny names the surface"
-            // The fact id is hex and may contain "42" by chance (Phase 1089's
+            // The fact id is hex and may contain "42" by chance (the evidence
             // frame gives this fact one that does), so it is cut out first.
             Expect.isFalse
                 (denies.Head.Payload.Replace(d.FactId, "").Contains "42")
@@ -473,7 +503,7 @@ let gateTests =
         }
     ]
 
-// ── Phase 794 — the taint label lattice ───────────────────────────
+// ── The taint label lattice ───────────────────────────
 //
 // The laws are predicates, not assertions, and that is deliberate — the
 // `CommutativeCipher` pack's idiom, for its reason. A commutativity
@@ -698,10 +728,11 @@ let latticeLawTests =
                 OperationId = "joint-aggregate"
                 Rationale = "aggregation over >=5 members loses individual attribution"
                 AcceptingScopes = [ "party-a" ]
+                Versions = []
             }
 
             let joint = TaintLabel.ofPolicyRefs [ "a-licensed"; "b-licensed" ]
-            let narrowed = AssemblyTaint.declassify cfg acceptedByA joint
+            let narrowed = AssemblyTaint.declassify cfg acceptedByA None joint
 
             Expect.isFalse (TaintLabel.contains "a-licensed" narrowed) "the accepting party's own label is cleared"
 
@@ -808,7 +839,7 @@ let fanOutTests =
         }
     ]
 
-// ── Phase 1134 — an inert config decides exactly as a walked one ──
+// ── An inert config decides exactly as a walked one ──
 //
 // A config whose policies are all `Plain`, unscoped, and that registers no
 // declassifier no longer builds the derivation graph. The skip must change
@@ -964,6 +995,7 @@ let private inertEqualityTests =
                             OperationId = "aggregate-over-k"
                             Rationale = "r"
                             AcceptingScopes = []
+                            Versions = []
                         }
                     ]
                 ))
@@ -1002,7 +1034,7 @@ let private inertEqualityTests =
                     let! walked, walkedAudit, walkedReads =
                         judged counting store scope ids (fun events -> (gateOn events).WalkingInertConfigs())
 
-                    // The Phase 525 gate's own cost over the same checks: the id
+                    // The base gate's own cost over the same checks: the id
                     // form's reads of the ids it judges, and no graph.
                     let! _, _, baseReads =
                         judged counting store scope ids (fun events -> FactDisclosureGate(store, events))
@@ -1133,6 +1165,78 @@ let private indexLawTests =
             Expect.isEmpty outcome.Crossings "and records no crossing"
         }
 
+        test
+            "the index records each fact's version, so a narrowed routine decides the same over the index as over the facts" {
+            let index = DisclosureTaintIndex.ofFacts indexCorpus
+            let upstream = DisclosureTaintIndex.upstream index
+            let graph = DisclosureTaint.buildGraph indexCorpus
+
+            Expect.equal
+                (DisclosureTaintIndex.tryNode "A" index |> Option.map _.Versions)
+                (Some [ "1" ])
+                "the node records the version of its operation"
+
+            Expect.equal
+                (DisclosureTaintIndex.tryNode "I" index |> Option.map _.Versions)
+                (Some [])
+                "and a human assertion records none"
+
+            for config in [ taintCfgAt [ "1" ]; taintCfgAt [ "2" ] ] do
+                for f in indexCorpus do
+                    Expect.equal
+                        (DisclosureTaint.analyzeIndex config index upstream f.FactId)
+                        (DisclosureTaint.analyze config graph f.FactId)
+                        (sprintf "the outcome for %s" f.FactId)
+
+            Expect.equal
+                (DisclosureTaint.analyzeIndex (taintCfgAt [ "2" ]) index upstream "E").InheritedPolicyRef
+                (Some "licensed")
+                "not vacuous: a routine narrowed to another version leaves E tainted"
+        }
+
+        test "a node persisted before versions were recorded reads as recording none" {
+            let persisted =
+                DisclosureTaintIndex.ofFacts indexCorpus
+                |> DisclosureTaintIndex.toEntries
+                |> fun entries ->
+                    System.Text.Json.JsonSerializer.Serialize(
+                        entries,
+                        ToolUp.Remoting.Json.SystemTextJson.PlatformJson.options
+                    )
+
+            let before =
+                persisted
+                    .Replace("\"Versions\":[\"1\"],", "")
+                    .Replace("\"Versions\":[\"2\"],", "")
+                    .Replace("\"Versions\":[],", "")
+
+            Expect.isFalse (before.Contains "Versions") "the fixture is a node list without the field"
+
+            let read =
+                System.Text.Json.JsonSerializer.Deserialize<(string * DisclosureTaintNode) list>(
+                    before,
+                    ToolUp.Remoting.Json.SystemTextJson.PlatformJson.options
+                )
+                |> DisclosureTaintIndex.ofEntries
+
+            Expect.equal
+                (DisclosureTaintIndex.tryNode "A" read |> Option.map _.Versions)
+                (Some [])
+                "an old node records no version"
+
+            let upstream = DisclosureTaintIndex.upstream read
+
+            Expect.equal
+                (DisclosureTaint.analyzeIndex taintCfg read upstream "E").InheritedPolicyRef
+                None
+                "a routine that names no version decides it as before"
+
+            Expect.equal
+                (DisclosureTaint.analyzeIndex (taintCfgAt [ "1" ]) read upstream "E").InheritedPolicyRef
+                (Some "licensed")
+                "and a routine that names versions clears nothing at it: fail-closed"
+        }
+
         test "a write plan's delta is a node for every fact it stores, asserted or superseding" {
             let drafts = [
                 draftOf "raw" (Computed("load", "1", "p")) (Series(HostKey "dov-raw", None)) (Restricted "licensed") []
@@ -1221,6 +1325,7 @@ let private outcomeOf (refs: string list) (crossings: TaintCrossing list) (scope
 let private crossing: TaintCrossing = {
     DeclassifierFactId = "A"
     OperationId = "aggregate-over-k"
+    OperationVersion = Some "1"
     Rationale = "r"
     AcceptedScopes = []
 }
@@ -1390,6 +1495,7 @@ let private stageTests =
             match DisclosureStages.auditRows context disclosed with
             | [ DisclosureAuditRow.Declassified d; DisclosureAuditRow.Accessed a ] ->
                 Expect.equal d.DeclassifierFactId "A" "the crossing row"
+                Expect.equal d.OperationVersion "1" "naming the version of the operation that crossed"
                 Expect.equal a.ContributorScopes [ "party-a" ] "the access row"
             | other -> failtestf "a crossing row and an access row, got %A" other
 
@@ -1439,6 +1545,224 @@ type private QueryCountingStore(inner: IFactStore) =
 
 /// A tainted lineage (R restricted `licensed`, D derived from it) in a fresh
 /// scope over a counting blob store, with the gate over a counting fact store.
+// ── A figure derived from facts and never stored (pure) ──────────
+
+let private sealedCfg (routines: DeclassificationRoutine list) =
+    DisclosureTaintConfig.ofLists
+        [
+            {
+                PolicyRef = "sealed"
+                Mode = TaintPropagating
+                PermitSurfaces = []
+                ContributorScope = Some "party-a"
+            }
+            {
+                PolicyRef = "plain-sealed"
+                Mode = Plain
+                PermitSurfaces = []
+                ContributorScope = Some "party-a"
+            }
+            {
+                PolicyRef = "sealed-b"
+                Mode = TaintPropagating
+                PermitSurfaces = []
+                ContributorScope = Some "party-b"
+            }
+        ]
+        routines
+
+let private forecastOp = "derived-op"
+
+/// The version a figure of `forecastOp` is derived at in these cases.
+let private figureVersion = "trend@2"
+
+/// The routine for `forecastOp` that `accepting` accepted, narrowed to
+/// `versions` of it.
+let private routineAt (accepting: string list) (versions: string list) : DeclassificationRoutine = {
+    OperationId = forecastOp
+    Rationale = "an approved projection"
+    AcceptingScopes = accepting
+    Versions = versions
+}
+
+let private routineFor (accepting: string list) = routineAt accepting []
+
+/// A read of `F` withheld under `policyRef`, with the walk `taint` when one ran.
+let private withheldRead (policyRef: string) (taint: TaintOutcome option) : GroundedRead = {
+    FactId = "F"
+    Metric = "m"
+    Verdict = FactNotDisclosable policyRef
+    Taint = taint
+    ContributorScopes = []
+}
+
+let private judgeDerived (config: DisclosureTaintConfig) (policies: string list) (inherited: string list) read =
+    DisclosureStages.derivedInput
+        config
+        (DisclosureTaintConfig.declassifierFor config forecastOp)
+        figureVersion
+        policies
+        (fun () -> TaintLabel.ofPolicyRefs inherited)
+        read
+
+let private sealedIndex =
+    DisclosureTaintIndex.ofEntries [
+        "R",
+        {
+            Policies = [ "sealed" ]
+            Operations = []
+            Versions = []
+            Inputs = []
+            Produces = []
+        }
+    ]
+
+let private derivedFigureStageTests =
+    testList "a figure derived from facts and never stored" [
+
+        test "a routine the party accepted admits an input withheld by its own taint-propagating policy" {
+            let config = sealedCfg [ routineFor [ "party-a" ] ]
+
+            Expect.equal
+                (judgeDerived config [ "sealed" ] [ "sealed" ] (withheldRead "sealed" None))
+                (DerivedInputVerdict.Declassified {
+                    FactId = "F"
+                    Metric = "m"
+                    Policies = [ "sealed" ]
+                    Routine = forecastOp
+                })
+                "cleared, naming the policy and the routine"
+        }
+
+        test "an input withheld by inherited taint is admitted on the same rule" {
+            let config = sealedCfg [ routineFor [ "party-a" ] ]
+            let read = withheldRead "sealed" (Some(outcomeOf [ "sealed" ] [] [ "party-a" ]))
+
+            match judgeDerived config [] [ "sealed" ] read with
+            | DerivedInputVerdict.Declassified input -> Expect.equal input.Policies [ "sealed" ] "the inherited policy"
+            | other -> failtestf "must be admitted, got %A" other
+        }
+
+        test "no routine, a routine the party did not accept, or one that leaves a policy, withholds as before" {
+            for config, inherited in
+                [
+                    sealedCfg [], [ "sealed" ]
+                    sealedCfg [ routineFor [ "party-b" ] ], [ "sealed" ]
+                    sealedCfg [ routineFor [ "party-a" ] ], [ "sealed"; "sealed-b" ]
+                ] do
+                Expect.equal
+                    (judgeDerived config [ "sealed" ] inherited (withheldRead "sealed" None))
+                    (DerivedInputVerdict.Withheld "sealed")
+                    "today's ref"
+        }
+
+        test "Internal, a Plain or an unregistered policy, a purpose and a budget refusal are never admitted" {
+            let config = sealedCfg [ routineFor [ "party-a" ] ]
+
+            for policies, policyRef in
+                [
+                    [], "Internal"
+                    [ "plain-sealed" ], "plain-sealed"
+                    [ "unregistered" ], "unregistered"
+                    [ "sealed" ], "purpose-unclaimed (allowed: none)"
+                    [], DeclassificationBudget.ExhaustedPrefix + forecastOp
+                ] do
+                Expect.equal
+                    (judgeDerived config policies [ "sealed" ] (withheldRead policyRef None))
+                    (DerivedInputVerdict.Withheld policyRef)
+                    (sprintf "%s stays withheld" policyRef)
+        }
+
+        test "a routine narrowed to the figure's version admits; one narrowed to another version withholds" {
+            let read = withheldRead "sealed" None
+
+            match
+                judgeDerived (sealedCfg [ routineAt [ "party-a" ] [ figureVersion ] ]) [ "sealed" ] [ "sealed" ] read
+            with
+            | DerivedInputVerdict.Declassified input ->
+                Expect.equal input.Policies [ "sealed" ] "admitted at its version"
+            | other -> failtestf "must be admitted at the named version, got %A" other
+
+            for versions in [ [ "trend@1" ]; [ "trend@1"; "trend@3" ] ] do
+                Expect.equal
+                    (judgeDerived (sealedCfg [ routineAt [ "party-a" ] versions ]) [ "sealed" ] [ "sealed" ] read)
+                    (DerivedInputVerdict.Withheld "sealed")
+                    (sprintf "a routine narrowed to %A clears nothing at %s" versions figureVersion)
+        }
+
+        test "at the named version, a party-scoped policy still needs the party's acceptance" {
+            Expect.equal
+                (judgeDerived
+                    (sealedCfg [ routineAt [ "party-b" ] [ figureVersion ] ])
+                    [ "sealed" ]
+                    [ "sealed" ]
+                    (withheldRead "sealed" None))
+                (DerivedInputVerdict.Withheld "sealed")
+                "the version is necessary, never sufficient"
+        }
+
+        test "a disclosed input is disclosable, whatever is declared" {
+            let read = {
+                withheldRead "sealed" None with
+                    Verdict = FactDisclosable
+            }
+
+            Expect.equal
+                (judgeDerived (sealedCfg [ routineFor [ "party-a" ] ]) [ "sealed" ] [ "sealed" ] read)
+                DerivedInputVerdict.Disclosable
+                "unchanged"
+        }
+
+        test "the walk decides the figure as a fact computed from the same input by the same operation" {
+            let config = sealedCfg [ routineFor [ "party-a" ] ]
+            let upstream = DisclosureTaintIndex.upstream sealedIndex
+
+            let plain =
+                DisclosureTaint.analyzeDerived config sealedIndex upstream "fig" None [ "R" ]
+
+            Expect.equal plain.InheritedPolicyRefs [ "sealed" ] "by no operation, the figure inherits the policy"
+            Expect.isEmpty plain.Crossings "and crosses nothing"
+
+            let declassified =
+                DisclosureTaint.analyzeDerived config sealedIndex upstream "fig" (Some(forecastOp, figureVersion)) [
+                    "R"
+                ]
+
+            Expect.isEmpty declassified.InheritedPolicyRefs "the routine clears it"
+
+            Expect.equal
+                declassified.Crossings
+                [
+                    {
+                        DeclassifierFactId = "fig"
+                        OperationId = forecastOp
+                        OperationVersion = Some figureVersion
+                        Rationale = "an approved projection"
+                        AcceptedScopes = [ "party-a" ]
+                    }
+                ]
+                "one crossing, naming the figure and the party that accepted it"
+
+            Expect.equal declassified.ContributorScopes [ "party-a" ] "the party contributed"
+
+            let otherVersion =
+                DisclosureTaint.analyzeDerived
+                    (sealedCfg [ routineAt [ "party-a" ] [ figureVersion ] ])
+                    sealedIndex
+                    upstream
+                    "fig"
+                    (Some(forecastOp, "trend@1"))
+                    [ "R" ]
+
+            Expect.equal
+                otherVersion.InheritedPolicyRefs
+                [ "sealed" ]
+                "a narrowed routine clears nothing at another version"
+
+            Expect.isEmpty otherVersion.Crossings "and records no crossing"
+        }
+    ]
+
 let private taintedScope () =
     let blobs = FactStoreTests.CountingBlobStorage(InMemoryBlobStorage())
     let events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
@@ -1523,6 +1847,7 @@ let private derivedCfg (routines: string list) =
              OperationId = operationId
              Rationale = "an approved derivation"
              AcceptingScopes = []
+             Versions = []
          }))
 
 let private derivedMethod =
@@ -1813,14 +2138,149 @@ let private reachTests =
         }
     ]
 
+let narrowingTests =
+    testList "a routine narrowed to versions of its operation" [
+
+        test "a routine narrowed to one version clears a figure of that version and not one of another version" {
+            let config = taintCfgAt [ "trend@1" ]
+            let named = DisclosureTaint.analyze config twoVersions "A1"
+            let other = DisclosureTaint.analyze config twoVersions "A2"
+
+            Expect.equal named.InheritedPolicyRef None "the named version clears"
+
+            Expect.equal
+                (named.Crossings |> List.map (fun c -> c.DeclassifierFactId, c.OperationVersion))
+                [ "A1", Some "trend@1" ]
+                "and its crossing names the version that crossed"
+
+            Expect.equal
+                other.InheritedPolicyRef
+                (Some "licensed")
+                "another version of the same operation clears nothing"
+
+            Expect.isEmpty other.Crossings "and a crossing that clears nothing is not recorded as one"
+        }
+
+        test "a routine that names no version clears every version, as before" {
+            for target in [ "A1"; "A2" ] do
+                let outcome = DisclosureTaint.analyze taintCfg twoVersions target
+                Expect.equal outcome.InheritedPolicyRef None (sprintf "%s is cleared" target)
+                Expect.equal outcome.Crossings.Length 1 (sprintf "and %s's crossing is recorded" target)
+        }
+
+        test "a routine naming several versions clears at each of them" {
+            let config = taintCfgAt [ "trend@1"; "trend@2" ]
+
+            for target in [ "A1"; "A2" ] do
+                Expect.equal
+                    (DisclosureTaint.analyze config twoVersions target).InheritedPolicyRef
+                    None
+                    (sprintf "%s is cleared" target)
+        }
+
+        test "the predicate decides the version and the party together, and an unknown version only when none is named" {
+            let config =
+                DisclosureTaintConfig.ofLists [
+                    {
+                        PolicyRef = "a-licensed"
+                        Mode = TaintPropagating
+                        PermitSurfaces = []
+                        ContributorScope = Some "party-a"
+                    }
+                ] []
+
+            let routine accepting versions = {
+                OperationId = "op"
+                Rationale = "r"
+                AcceptingScopes = accepting
+                Versions = versions
+            }
+
+            for accepting, versions, crossed, policyRef, expected in
+                [
+                    [ "party-a" ], [], None, "a-licensed", true
+                    [ "party-a" ], [], Some "v9", "a-licensed", true
+                    [ "party-a" ], [ "v1" ], Some "v1", "a-licensed", true
+                    [ "party-a" ], [ "v1" ], Some "v2", "a-licensed", false
+                    [ "party-a" ], [ "v1" ], None, "a-licensed", false
+                    [], [ "v1" ], Some "v1", "a-licensed", false
+                    [], [ "v1" ], Some "v1", "unscoped", true
+                    [], [ "v1" ], Some "v2", "unscoped", false
+                ] do
+                Expect.equal
+                    (DisclosureTaintConfig.routineClears config (routine accepting versions) crossed policyRef)
+                    expected
+                    (sprintf "accepting %A, versions %A, crossed %A, %s" accepting versions crossed policyRef)
+        }
+
+        test "the computed-label operator reads the same predicate" {
+            let label = TaintLabel.ofPolicyRef "licensed"
+            let routine = (taintCfgAt [ "trend@1" ]).Declassifiers["aggregate-over-k"]
+
+            Expect.isTrue
+                (TaintLabel.isBottom (AssemblyTaint.declassify taintCfg routine (Some "trend@1") label))
+                "cleared at the named version"
+
+            Expect.equal
+                (AssemblyTaint.declassify taintCfg routine (Some "trend@2") label)
+                label
+                "and left whole at another"
+        }
+
+        testCaseAsync
+            "on the real gate: the named version discloses with the version on its audit row, another is denied"
+        <| async {
+            let store, events = newStore ()
+            let scope = "team-" + Guid.NewGuid().ToString("N")
+
+            let gate =
+                FactDisclosureGate.createWithTaint (taintCfgAt [ "trend@1" ]) store events
+
+            assertFact
+                store
+                scope
+                (draftOf "raw" (Computed("load", "1", "p")) (Series(HostKey "dov-raw", None)) (Restricted "licensed") [])
+            |> ignore
+
+            let at (version: string) =
+                assertFact
+                    store
+                    scope
+                    (draftOf "index" (Computed("aggregate-over-k", version, "p")) (scalar 7m) Surfaceable [ "dov-raw" ])
+
+            let named = at "trend@1"
+            let other = at "trend@2"
+
+            let! verdicts = gate.Check(TestScope.resolved scope, "user-1", FactExport, [ named.FactId; other.FactId ])
+
+            Expect.equal (verdicts.TryFind named.FactId) (Some FactDisclosable) "the named version discloses"
+
+            Expect.equal
+                (verdicts.TryFind other.FactId)
+                (Some(FactNotDisclosable "licensed"))
+                "another version of the operation is denied under the inherited policy"
+
+            let! rows = events.ReadBySource(scope, FactEvents.SourceModule)
+
+            let declassifieds =
+                rows |> List.filter (fun e -> e.EventType = DisclosureEvents.DeclassifiedType)
+
+            Expect.equal declassifieds.Length 1 "one crossing is audited"
+            Expect.stringContains declassifieds.Head.Payload named.FactId "naming the disclosed fact"
+            Expect.stringContains declassifieds.Head.Payload "trend@1" "and the version that crossed"
+        }
+    ]
+
 let tests =
     testList "Phase 562 taint-propagating disclosure" [
         reachTests
         derivedFactTests
         indexLawTests
         stageTests
+        derivedFigureStageTests
         scopeLoadTests
         pureWalkTests
+        narrowingTests
         resolverVocabularyTests
         gateTests
         latticeLawTests

@@ -15,7 +15,7 @@ open ToolUp.Platform.Audit
 open ToolUp.Platform.Testing
 open ToolUp.Platform.Tests.KernelFixtures
 
-// ─── Phase 565 — grounding certificates ──────────────────────────────
+// ─── Grounding certificates ──────────────────────────────────────────
 //
 // Seeds a real fact store (`BlobFactStore`) with a disclosable + a
 // withheld fact, builds the provenance graph over it, and issues a signed
