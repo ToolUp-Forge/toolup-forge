@@ -415,19 +415,19 @@ module PostgresModelledFactStore =
         | [] -> ()
         | problems -> fail ("[PostgresModelledFactStore] Invalid options: " + String.concat " " problems)
 
-    let private scalar (dataSource: NpgsqlDataSource) (sql: string) (table: string) : Async<obj> = async {
+    let private scalar (dataSource: NpgsqlDataSource) (sql: string) (table: string) : obj =
         use cmd = dataSource.CreateCommand sql
         cmd.Parameters.AddWithValue("table", table) |> ignore
-        return! cmd.ExecuteScalarAsync() |> Async.AwaitTask
-    }
+        cmd.ExecuteScalar()
 
     // Connectivity, schema reconciliation and the shape check, once, at
-    // construction — never a deferred failure on a live request.
-    let private probeAndMigrate (dataSource: NpgsqlDataSource) (options: PostgresModelledFactStoreOptions) = async {
+    // construction — never a deferred failure on a live request. Synchronous
+    // because construction is: it runs once, when the store is composed or
+    // first resolved, and every store operation after it is asynchronous.
+    let private probeAndMigrate (dataSource: NpgsqlDataSource) (options: PostgresModelledFactStoreOptions) =
         try
             use cmd = dataSource.CreateCommand "SELECT 1"
-            let! _ = cmd.ExecuteScalarAsync() |> Async.AwaitTask
-            ()
+            cmd.ExecuteScalar() |> ignore
         with ex ->
             fail (
                 sprintf
@@ -437,8 +437,8 @@ module PostgresModelledFactStore =
 
         // A table that exists is checked BEFORE any statement runs against it,
         // so the observed store's table is refused untouched.
-        let checkShape () = async {
-            let! columns = scalar dataSource ModelledFactSql.shapeProbe options.Table
+        let checkShape () =
+            let columns = scalar dataSource ModelledFactSql.shapeProbe options.Table
 
             if Convert.ToInt64 columns <> 1L then
                 fail (
@@ -446,21 +446,19 @@ module PostgresModelledFactStore =
                         "[PostgresModelledFactStore] Table '%s' is not a modelled-fact table (it has no modelled_fact_id column). Modelled facts are never kept in the observed fact store's table: name a table of their own."
                         options.Table
                 )
-        }
 
-        let! exists = scalar dataSource Sql.tableRegclass options.Table
+        let exists = scalar dataSource Sql.tableRegclass options.Table
         let absent = isNull exists || exists = box DBNull.Value
 
         if not absent then
-            do! checkShape ()
+            checkShape ()
 
         match options.SchemaMode with
         | AutoMigrate ->
             for statement in ModelledFactSql.migration options.Table do
                 try
                     use cmd = dataSource.CreateCommand statement
-                    let! _ = cmd.ExecuteNonQueryAsync() |> Async.AwaitTask
-                    ()
+                    cmd.ExecuteNonQuery() |> ignore
                 with ex ->
                     fail (
                         sprintf
@@ -476,8 +474,7 @@ module PostgresModelledFactStore =
             )
         | VerifyOnly -> ()
 
-        do! checkShape ()
-    }
+        checkShape ()
 
     /// Build a store over a data source the CALLER owns. Options are validated
     /// and the database probed (or migrated) and its table checked before the
@@ -489,7 +486,7 @@ module PostgresModelledFactStore =
         (clock: unit -> DateTime)
         : PostgresModelledFactStore =
         validateOrFail options
-        probeAndMigrate dataSource options |> Async.RunSynchronously
+        probeAndMigrate dataSource options
         new PostgresModelledFactStore(dataSource, options, events, clock, false)
 
     /// Build a store from a connection string. The store owns the pooled data
@@ -513,7 +510,7 @@ module PostgresModelledFactStore =
                 fail (sprintf "[PostgresModelledFactStore] The connection string could not be parsed: %s" ex.Message)
 
         try
-            probeAndMigrate dataSource options |> Async.RunSynchronously
+            probeAndMigrate dataSource options
         with _ ->
             dataSource.Dispose()
             reraise ()
