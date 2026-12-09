@@ -92,6 +92,29 @@ let entryLeafName (entryName: string) : string =
 
 // ─── Archive expansion ────────────────────────────────────────────
 
+/// CRC-32 (IEEE, the zip checksum) of `bytes`, to compare with an entry's
+/// recorded `Crc32`.
+let private crc32Of (bytes: byte[]) : uint32 =
+    let table =
+        Array.init 256 (fun n ->
+            let mutable c = uint32 n
+
+            for _ in 0..7 do
+                c <-
+                    if c &&& 1u <> 0u then
+                        0xEDB88320u ^^^ (c >>> 1)
+                    else
+                        c >>> 1
+
+            c)
+
+    let mutable crc = 0xFFFFFFFFu
+
+    for b in bytes do
+        crc <- table[int ((crc ^^^ uint32 b) &&& 0xFFu)] ^^^ (crc >>> 8)
+
+    crc ^^^ 0xFFFFFFFFu
+
 /// Expand a zip archive into items under `policy`.
 ///
 /// Refusals come in two shapes, and the distinction is deliberate:
@@ -217,6 +240,19 @@ let expandArchive (policy: ArchiveImportPolicy) (archiveName: string) (archiveBy
                                         sprintf
                                             "archive entry streamed more than its %d-byte limit (the declared size understated the real content) — refused as a decompression bomb"
                                             entryLimit
+                                    )
+                            // A runtime may bound the entry stream by the DECLARED size
+                            // (the .NET 10.0.16 reader does), so a lying entry is cut short
+                            // instead of overrunning. The recorded CRC-32 still describes the
+                            // real content, so a cut-short read no longer matches it.
+                            | Some content when entry.Crc32 <> crc32Of content ->
+                                yield
+                                    Rejected(
+                                        label entry.FullName,
+                                        entryLeafName entry.FullName,
+                                        sprintf
+                                            "archive entry streamed more than its declared %d bytes, or is corrupt: its content does not match the recorded CRC-32 (the declared size understated the real content) — refused"
+                                            entry.Length
                                     )
                             | Some content ->
                                 actualTotal <- actualTotal + content.LongLength
