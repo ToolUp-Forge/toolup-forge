@@ -320,11 +320,29 @@ let private shellScenario (name: string) (body: IPage -> Async<unit>) : Test =
                 printfn "browser-smoke: %s PASSED ON RETRY — treat as a flake signal, not a green." name
         })
 
+/// Put the pointer on the rail and wait until it has drawn its expanded form:
+/// the `header:` stop of `group` is then visible. The narrow form's `group:`
+/// stops are replaced by those headers the moment the pointer enters, so a
+/// click aimed at a narrow stop can land after the swap, on whatever the wide
+/// form drew at that point (a slow runner lost the click this way, then found
+/// no row). Clicking only once the wide form is on the page removes the swap
+/// from under the click. The point is inside the rail in both forms and below
+/// every stop.
+let private holdRailOpen (page: IPage) (group: string) = async {
+    do! page.Mouse.MoveAsync(40.0f, 400.0f) |> Async.AwaitTask
+
+    do!
+        page.Locator(sprintf "[data-toolup-rail-stop='header:%s']" group).First.WaitForAsync()
+        |> Async.AwaitTask
+}
+
 /// Open a page from the navigation rail: its group, then its row. The rail
 /// expands while the pointer is over it, and its expanded form overlays the
 /// page's left edge, so the pointer then leaves it, as a person's does on
 /// the way to the page.
 let private openFromRail (page: IPage) (group: string) (moduleId: string) = async {
+    do! holdRailOpen page group
+
     let row =
         page.Locator(sprintf "[data-toolup-rail-stop='row:%s:%s']" group moduleId).Locator("visible=true")
 
@@ -790,7 +808,7 @@ let private scenarios = [
 
         // A module of several pages lists them under its row once the row is
         // opened, so the pointer holds the rail open over both clicks.
-        do! page.Mouse.MoveAsync(40.0f, 268.0f) |> Async.AwaitTask
+        do! holdRailOpen page "Platform Management"
 
         let! parents = page.Locator(parent).Locator("visible=true").CountAsync() |> Async.AwaitTask
 
