@@ -520,7 +520,7 @@
     },
     "delegateFacts": {
       "members": [
-        { "name": "tables", "type": { "array": "string", "nonEmpty": true }, "presence": "required" }
+        { "name": "tables", "type": { "array": { "shape": "delegateFacts.tables" }, "nonEmpty": true }, "presence": "required" }
       ],
       "refusedAs": "delegate-facts-malformed",
       "leaf": true
@@ -675,6 +675,9 @@
       { "name": "period", "type": { "token": "forecasts.calendar.period" }, "presence": "required" },
       { "name": "cycleLength", "type": { "countString": { "min": 2 } }, "presence": "required" },
       { "name": "dataset", "type": "string", "presence": "required" }
+    ],
+    "delegateFacts.tables": [
+      { "name": "table", "type": "string", "presence": "required" }
     ]
   },
   "containment": {

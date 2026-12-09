@@ -649,7 +649,9 @@ the same verdict, and one refused at 8.2 only because a narrative read an `uploa
 cell of every declared table as a fact, and a composition could not say otherwise: holding a large table as rows, with
 the fact tier keeping one record per column that points at it, was chosen in an application's root by hand, where no
 composition showed it. 8.4 adds the node kind `delegateFacts` (§P3.25), at most one per composition (§P4.1), whose
-`tables` names the declared tables a host holds that way. It is a node of its own and not a member of the fact-table
+`tables` lists the declared tables a host holds that way, each as a delegated-table object naming it by `table`. An
+element is an object rather than a bare string so that a later setting of one table's is a member added to it,
+additively, not a retype of the list. It is a node of its own and not a member of the fact-table
 object, because that object is the core's (core §5.4) and this profile re-shapes no core member (§P0.1); and it is one
 node for the composition rather than one per unit, because how the fact tier holds a table is the host's choice, not a
 fact about the unit's output, and a table's `id` already names it across the composition (§P4.8). Two rules and their
@@ -2552,11 +2554,18 @@ host composes beside the node and the node does not compose.
 
 | Member | Type | Presence |
 |---|---|---|
-| `tables` | array of strings | REQUIRED (8.4); never empty |
+| `tables` | array of delegated-table objects | REQUIRED (8.4); never empty |
+
+A delegated-table object is `{ "table": string }`, `table` REQUIRED: the `id` a unit declares the table under in
+`factTables` (core §5.4, §P4.113). It is an object and not a bare string so that a later setting of one table's is a
+member added to it, additively, rather than a retype of the list. An element that is not an object is a `value` fault
+and an object carrying no `table` an `absent` one (§P3.0), each refused under the kind's class,
+`delegate-facts-malformed`; a member the object does not list is an unknown member, ignored and never refused (core
+§9.3).
 
 **Delegate facts** (8.4): the declared fact tables a host holds as rows rather than as one fact per cell. A child of
-`appRoot` and a leaf; a composition carries at most one (§P4.1). `tables` names each such table by the `id` its unit
-declares it under in `factTables` (core §5.4, §P4.113), in the composition's own order. A composition carrying no
+`appRoot` and a leaf; a composition carries at most one (§P4.1). `tables` names each such table by its `table`, in the
+composition's own order. A composition carrying no
 `delegateFacts` holds every declared table as one fact per cell, exactly as before 8.4, and so does a table the node
 does not name.
 
@@ -2568,7 +2577,7 @@ declares and judged at every surface like any other fact. Delegation moves where
 may be read: a declaration composes a holding, and it never widens a disclosure, an audience or a grant.
 
 **What it reduces to.** On forge the node reduces to `FactsComposeOptions.DelegateFacts` (`ToolUp.Facts.Server`), the
-list `tables` names in order, on the one options record the fact tier is composed with (`FactsCompose.withOptions`). It
+`table` of each element of `tables` in order, on the one options record the fact tier is composed with (`FactsCompose.withOptions`). It
 binds each named table to the delegate destination and decorates the composed fact store and table writer, so the
 composition's declared tables are held exactly as an application root naming the same tables in that field holds them.
 
@@ -3559,18 +3568,19 @@ recurs. A node §P4.111 refuses is not also judged here. Refused once per node.
 
 ### §P4.113 A delegated table is a declared one — `delegate-facts-table-undeclared`
 
-Every entry of a `delegateFacts` node's `tables` is the `id` of a fact table some `moduleRef` in the composition declares
-in its `factTables` (core §5.4) (8.4). A table no unit declares has no writer, no definition and no rows for a host to
+The `table` of every element of a `delegateFacts` node's `tables` is the `id` of a fact table some `moduleRef` in the
+composition declares in its `factTables` (core §5.4) (8.4). A table no unit declares has no writer, no definition and no rows for a host to
 hold, so the entry would read as delegating a table the composition does not have; forge refuses to start on it,
 naming the table. Because a declared table stands only over a fact tier (§P4.7), a composition meeting this rule
-composes the tier its delegated tables are held by. An entry §P4.114 refuses as blank is not also judged here. Refused
-once per entry, naming it.
+composes the tier its delegated tables are held by. A `table` §P4.114 refuses as blank, and an element §P3.0 refuses,
+is not also judged here. Refused once per element, naming its table.
 
 ### §P4.114 A delegated list is one a host can hold — `delegate-facts-malformed`
 
-A `delegateFacts` node's `tables` is not empty, and each entry is not blank and appears once (8.4). An empty list is "no
-table is delegated" spelled a second way, which the absent node already says, and a table named twice is one choice
-written twice. Refused once per node.
+A `delegateFacts` node's `tables` is not empty, and each element's `table` is not blank and is named by no other element
+(8.4). An empty list is "no table is delegated" spelled a second way, which the absent node already says, and a table
+named twice is one choice written twice. An element that is not an object, or carries no `table`, is refused under this
+class too, by §P3.0 (§P3.25). Refused once per node.
 
 ## §P5. Extension
 

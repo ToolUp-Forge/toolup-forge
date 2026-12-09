@@ -3286,8 +3286,8 @@
       "home": "server-app-host",
       "kind": "round-trip",
       "file": "profile-server-app-host/delegate-facts.json",
-      "sha256": "2bec6c9d89c603de4794755f0911d3bb7219f373d951d7d2664e588964b0270e",
-      "description": "Delegate facts (8.4, section P3.25) over a fact tier: the Trade unit declares two tables, and the composition holds daily-trade as rows while daily-margin, which the node does not name, is held one fact per cell as before. The one entry names a table a unit declares (section P4.113) and the list is non-empty and repeats nothing (section P4.114). Synthetic: no application's composition is copied. An emitter that writes the node as a member of the fact-table object, or writes tables as one string, fails it."
+      "sha256": "16acf766162891941e23947d1f1c6e792631f71f92064a72bc2fba061301d413",
+      "description": "Delegate facts (8.4, section P3.25) over a fact tier: the Trade unit declares two tables, and the composition holds daily-trade as rows while daily-margin, which the node does not name, is held one fact per cell as before. The one entry names a table a unit declares (section P4.113) and the list is non-empty and repeats nothing (section P4.114). Synthetic: no application's composition is copied. Each element of tables is a delegated-table object naming its table by table. An emitter that writes the node as a member of the fact-table object, writes tables as one string, or writes an element as a bare string, fails it."
     },
     {
       "id": "profile-server-app-host/reject-delegate-facts-table-undeclared",
@@ -3296,7 +3296,7 @@
       "home": "server-app-host",
       "kind": "reject",
       "file": "profile-server-app-host/reject-delegate-facts-table-undeclared.json",
-      "sha256": "7710591b8b74cffd64d1a28b2ed6fb63293d22a80fdb5af6820adfd8cc52af17",
+      "sha256": "e31a4e36d3a5a635617fa36588820a9acf53531a3a0a8f63d6c58e463eb06f9b",
       "reject": "delegate-facts-table-undeclared",
       "detect": "profile",
       "description": "The delegate-facts vector delegating daily-cost beside daily-trade (section P4.113): no unit declares daily-cost, so the node delegates a table the composition does not have. The list is non-empty and repeats nothing, so the vector exhibits this class and no other."
@@ -3308,10 +3308,22 @@
       "home": "server-app-host",
       "kind": "reject",
       "file": "profile-server-app-host/reject-delegate-facts-malformed.json",
-      "sha256": "94ff2cdfb5782886aa67091953a410cf258217402bcd05d0cd1e0792e175b41e",
+      "sha256": "557768587bb1a18c4ec184b1cb1761b9959cd1733e93b0385ce4402911dde106",
       "reject": "delegate-facts-malformed",
       "detect": "profile",
       "description": "The delegate-facts vector naming daily-trade twice (section P4.114): one choice written twice. The table is one the Trade unit declares, so section P4.113 is met."
+    },
+    {
+      "id": "profile-server-app-host/reject-delegate-facts-element-malformed",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-delegate-facts-element-malformed.json",
+      "sha256": "255e8a4913e04e7c94af6dc84ae8a2f817a3a2b6e77167d2cef28b98805bb1ee",
+      "reject": "delegate-facts-malformed",
+      "detect": "profile",
+      "description": "The delegate-facts vector whose list holds a delegated-table object, a bare string and an object carrying no table (sections P3.25, P3.0): the string is a value fault and the object without table an absent fault, each refused under the node's class. The misspelt member tabel is an unknown member, which a reader ignores and never refuses (core section 9.3). Every table named is one the Trade unit declares, so section P4.113 is met."
     }
   ]
 }

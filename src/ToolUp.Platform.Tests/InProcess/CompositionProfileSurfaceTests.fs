@@ -3719,9 +3719,17 @@ let private readVector (p: Profile) (file: string) =
 // ── 3o. delegate facts ───────────────────────────────────────────────
 
 /// What a composition's `delegateFacts` node reduces to (§P3.25): the value of `FactsComposeOptions.DelegateFacts`,
-/// the tables the node lists in order, and the empty list, the field's default, when the composition carries none.
+/// the `table` of each element of its `tables` in order, and the empty list, the field's default, when the composition
+/// carries none.
 let reduceDelegateFacts (doc: JsonElement) : string list =
-    nodesOfKind "delegateFacts" doc |> List.collect (prop "tables" >> strings)
+    nodesOfKind "delegateFacts" doc
+    |> List.collect (elements "tables")
+    |> List.choose (str "table")
+
+/// Whether an element of a `delegateFacts` node's `tables` is not a delegated-table object carrying a `table`, which
+/// §P3.0 refuses under the kind's class (§P3.25).
+let private notADelegatedTable (element: JsonElement) =
+    element.ValueKind <> JsonValueKind.Object || (str "table" element).IsNone
 
 /// The ids of the fact tables a composition's units declare, in order.
 let private declaredTableIds (doc: JsonElement) : string list =
@@ -3729,20 +3737,23 @@ let private declaredTableIds (doc: JsonElement) : string list =
     |> List.collect (elements "factTables")
     |> List.choose (str "id")
 
-/// §P4.113, as each entry naming a table no unit declares. A blank entry is §P4.114's.
+/// §P4.113, as each `table` naming one no unit declares. A blank `table` is §P4.114's.
 let private delegateUndeclaredFaults (doc: JsonElement) : string list =
     let declared = Set.ofList (declaredTableIds doc)
 
     reduceDelegateFacts doc
     |> List.filter (fun table -> not (String.IsNullOrWhiteSpace table || declared.Contains table))
 
-/// §P4.114, as the id of each node whose list is empty, holds a blank entry or names a table twice.
+/// §P4.114, as the id of each node whose list is empty, holds a blank `table` or names a table twice, or holds an
+/// element that is not a delegated-table object, which §P3.0 refuses under the same class.
 let private delegateMalformedFaults (doc: JsonElement) : string list = [
     for n in nodesOfKind "delegateFacts" doc do
-        let tables = strings (prop "tables" n)
+        let items = elements "tables" n
+        let tables = items |> List.choose (str "table")
 
         if
-            tables.IsEmpty
+            items.IsEmpty
+            || List.exists notADelegatedTable items
             || List.exists String.IsNullOrWhiteSpace tables
             || List.distinct tables <> tables
         then
@@ -3751,10 +3762,12 @@ let private delegateMalformedFaults (doc: JsonElement) : string list = [
 
 /// §P4.113 and §P4.114, executed over every vector with `read` supplying each composition: a vector refused under one
 /// must fail it and not the other, every other vector must pass both, an accepted vector must hold one declared table
-/// as delegate facts beside one it does not, and the registry must list each class.
+/// as delegate facts beside one it does not, a refused vector must hold an element that is not a delegated-table
+/// object, and the registry must list each class.
 let delegateFactsFindings (p: Profile) (read: string -> JsonElement) : string list = [
     let rules = [ "delegate-facts-table-undeclared"; "delegate-facts-malformed" ]
     let mutable delegating = 0
+    let mutable notObjects = 0
     let refused = Collections.Generic.HashSet<string>()
 
     for e in vectorEntries p do
@@ -3770,6 +3783,9 @@ let delegateFactsFindings (p: Profile) (read: string -> JsonElement) : string li
         match str "reject" e with
         | Some rule when List.contains rule rules ->
             refused.Add rule |> ignore
+
+            if nodes |> List.collect (elements "tables") |> List.exists notADelegatedTable then
+                notObjects <- notObjects + 1
 
             if nodes.IsEmpty then
                 sprintf "%s: refused as %s, and it carries no delegateFacts" id rule
@@ -3800,6 +3816,9 @@ let delegateFactsFindings (p: Profile) (read: string -> JsonElement) : string li
 
     if delegating = 0 then
         "no accepted vector holds one declared table as delegate facts beside one it does not, so §P3.25 went untested"
+
+    if notObjects = 0 then
+        "no refused vector holds an element that is not a delegated-table object, so §P3.25's element went untested"
 ]
 
 /// The union case of `'T` a profile token names: the case of the same name, its first letter capitalised, as forge
@@ -5147,20 +5166,19 @@ let tests =
 
             // One vector's composition, edited as text in each place `edits` names, through `check`; every edit
             // must land or the plant proves nothing.
-            let vectorWith (check: Profile -> (string -> JsonElement) -> string list) (vector: string) edits =
+            let vectorsWith (check: Profile -> (string -> JsonElement) -> string list) edits =
                 check p (fun file ->
-                    let source = (readVector p file).GetRawText()
+                    edits
+                    |> List.filter (fun (vector: string, _, _) -> file.EndsWith("/" + vector + ".json"))
+                    |> List.fold
+                        (fun (text: string) (vector, from: string, into: string) ->
+                            Expect.stringContains text from (sprintf "the plant must land in %s" vector)
+                            text.Replace(from, into))
+                        ((readVector p file).GetRawText())
+                    |> fun text -> JsonDocument.Parse(text).RootElement)
 
-                    if file.EndsWith("/" + vector + ".json") then
-                        edits
-                        |> List.fold
-                            (fun (text: string) (from: string, into: string) ->
-                                Expect.stringContains text from (sprintf "the plant must land in %s" vector)
-                                text.Replace(from, into))
-                            source
-                        |> fun text -> JsonDocument.Parse(text).RootElement
-                    else
-                        JsonDocument.Parse(source).RootElement)
+            let vectorWith check (vector: string) edits =
+                vectorsWith check [ for from, into in edits -> vector, from, into ]
 
             let edited check vector (from: string) (into: string) = vectorWith check vector [ from, into ]
             let principalWith = edited principalFindings
@@ -5246,8 +5264,11 @@ let tests =
                 grammarWith "narrative-learning" "\"window\":\"8\"" "\"window\":\"eight\""
                 "an unknown member in a round-trip vector",
                 grammarWith "narrative-learning" "\"threshold\":\"4\"" "\"threshold\":\"4\",\"planted\":\"4\""
-                "the wrong-scalar vector's window brought back within its type",
-                grammarWith "reject-narrative-learning-window-not-count" "\"window\":\"eight\"" "\"window\":\"8\""
+                "the wrong-scalar vectors' values brought back within their types",
+                vectorsWith memberGrammarFindings [
+                    "reject-narrative-learning-window-not-count", "\"window\":\"eight\"", "\"window\":\"8\""
+                    "reject-delegate-facts-element-malformed", "\"daily-margin\",{", "{"
+                ]
                 // a forecasts vector refused, or accepted, for the wrong reason.
                 "an accepted forecast of a metric no declared table carries",
                 forecastWith "forecasts" "\"metrics\":[\"units\"]" "\"metrics\":[\"footfall\"]"
@@ -5718,24 +5739,31 @@ let tests =
                     surface
                 // a delegate-facts vector refused, or accepted, for the wrong reason.
                 "the accepted delegated table renamed to one no unit declares",
-                delegateWith "delegate-facts" "\"tables\":[\"daily-trade\"]" "\"tables\":[\"daily-cost\"]"
+                delegateWith "delegate-facts" "{\"table\":\"daily-trade\"}" "{\"table\":\"daily-cost\"}"
                 "an accepted list naming its table twice",
                 delegateWith
                     "delegate-facts"
-                    "\"tables\":[\"daily-trade\"]"
-                    "\"tables\":[\"daily-trade\",\"daily-trade\"]"
+                    "{\"table\":\"daily-trade\"}"
+                    "{\"table\":\"daily-trade\"},{\"table\":\"daily-trade\"}"
+                "an accepted list writing its table as a bare string",
+                delegateWith "delegate-facts" "[{\"table\":\"daily-trade\"}]" "[\"daily-trade\"]"
                 "an accepted list delegating every declared table, so none is held as facts beside it",
                 delegateWith
                     "delegate-facts"
-                    "\"tables\":[\"daily-trade\"]"
-                    "\"tables\":[\"daily-trade\",\"daily-margin\"]"
+                    "{\"table\":\"daily-trade\"}"
+                    "{\"table\":\"daily-trade\"},{\"table\":\"daily-margin\"}"
                 "the undeclared vector naming only declared tables",
                 delegateWith "reject-delegate-facts-table-undeclared" "\"daily-cost\"" "\"daily-margin\""
                 "the malformed vector naming each table once",
                 delegateWith
                     "reject-delegate-facts-malformed"
-                    "[\"daily-trade\",\"daily-trade\"]"
-                    "[\"daily-trade\",\"daily-margin\"]"
+                    "{\"table\":\"daily-trade\"},{\"table\":\"daily-trade\"}"
+                    "{\"table\":\"daily-trade\"},{\"table\":\"daily-margin\"}"
+                "the element vector holding only delegated-table objects",
+                delegateWith
+                    "reject-delegate-facts-element-malformed"
+                    "\"daily-margin\",{\"tabel\":\"daily-margin\"}"
+                    "{\"table\":\"daily-margin\"}"
                 "a delegate-facts class dropped from the registry",
                 delegateFactsFindings
                     {

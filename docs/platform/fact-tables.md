@@ -331,10 +331,11 @@ unchanged.
 
 **Declared by a composition.** An application whose composition is a document declares the same
 choice there, not in code: the composition profile's `delegateFacts` node lists the declared tables
-it holds this way,
-`{ "kind": "delegateFacts", "tables": ["sku-sales"], "id": "delegate-facts", "children": [] }`, and
-reduces to exactly this `DelegateFacts` list ([composition-profile.md](composition-profile.md), profile §P3.25). A
-table the node names that no module declares is refused, as it is here.
+it holds this way, one object per table,
+`{ "kind": "delegateFacts", "tables": [{ "table": "sku-sales" }], "id": "delegate-facts", "children": [] }`,
+and reduces to exactly this `DelegateFacts` list, each object's `table` in order
+([composition-profile.md](composition-profile.md), profile §P3.25). A table the node names that no
+module declares is refused, as it is here.
 
 **The record.** Each (table, column) pair becomes a `DelegateFact`: the metric, the table id, a
 source reference, the declared query spec, the table's current watermark, the method, the

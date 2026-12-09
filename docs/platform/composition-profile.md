@@ -221,24 +221,27 @@ collection's. It reduces to the same `AICompose.withKnowledgeReads`
 ([`docs/migrations/1529-citable-uploads.md`](../migrations/1529-citable-uploads.md)). It adds no member: a composition
 valid at 8.2 keeps its verdict, and one refused at 8.2 only because a narrative read an uploads collection is admitted.
 
-8.4 lets a composition hold a declared fact table as delegate facts (§P3.25, §P4.113, §P4.114): the `delegateFacts` node,
-whose one member `tables` names declared tables by their `id`. A named table is kept as rows, the fact tier holds one
-record per column that points at it, and only the rows a read returns become facts
-([fact-tables.md](fact-tables.md#delegate-facts--a-population-held-as-a-pointer-to-a-table)). The node reduces to
-`FactsComposeOptions.DelegateFacts`, the same list in order, on the options `FactsCompose.withOptions` composes the fact
-tier with, so a composition declaring a table delegated and an application root naming it in that field compose the
-same bindings, store and writer. This composition delegates `daily-trade` and holds `daily-margin`, which its unit also
-declares, one fact per cell as before:
+8.4 lets a composition hold a declared fact table as delegate facts (§P3.25, §P4.113, §P4.114): the `delegateFacts`
+node, whose one member `tables` lists declared tables, each as a delegated-table object naming the table's `id` by
+`table`. An element is an object so that a later setting of one table's is a member added to it, not a retype of the
+list. A named table is kept as rows, the fact tier holds one record per column that points at it, and only the rows a
+read returns become facts ([fact-tables.md](fact-tables.md#delegate-facts--a-population-held-as-a-pointer-to-a-table)).
+The node reduces to `FactsComposeOptions.DelegateFacts`, each element's `table` in order, on the options
+`FactsCompose.withOptions` composes the fact tier with, so a composition declaring a table delegated and an application
+root naming it in that field compose the same bindings, store and writer. This composition delegates `daily-trade` and
+holds `daily-margin`, which its unit also declares, one fact per cell as before:
 
 ```json
-{ "kind": "delegateFacts", "tables": ["daily-trade"], "id": "delegate-facts", "children": [] }
+{ "kind": "delegateFacts", "tables": [{ "table": "daily-trade" }], "id": "delegate-facts", "children": [] }
 ```
 
-It is a node of its own, not a member of the fact-table object: that object is the core specification's (core §5.4),
-and the profile adds members only to its own node kinds. An entry naming a table no unit declares is
+It is a node of its own, not a member of the fact-table object: that object is the core specification's (core §5.4), and
+the profile adds members only to its own node kinds. A `table` naming one no unit declares is
 `delegate-facts-table-undeclared`, and forge refuses that start at its fact-table preflight, naming the table; an empty
-list, a blank entry or a table named twice is `delegate-facts-malformed`. It is additive: a composition carrying no
-`delegateFacts` holds every table as before and encodes byte for byte as it did, with the same verdict.
+list, a blank `table`, a table named twice, an element that is not an object and an object carrying no `table` are
+`delegate-facts-malformed`. A member the object does not list is ignored, as any unknown member is. It is additive: a
+composition carrying no `delegateFacts` holds every table as before and encodes byte for byte as it did, with the same
+verdict.
 
 ## How the check works
 
@@ -334,8 +337,8 @@ states it, must be the value `NarrativeLearningPolicy.defaults` holds, and the w
 The compose step, `NarrativeOffenceLearning.compose`, must resolve, be one §P3.24 names, and take the policy first.
 
 **Delegate facts.** `delegateFacts.tables` is bound to `FactsComposeOptions.DelegateFacts`, which must resolve and hold
-the list of table ids the member lists. The compose step, `FactsCompose.withOptions`, must resolve, be one §P3.25 names,
-and take the facts options first.
+the list of table ids the member's elements name. The compose step, `FactsCompose.withOptions`, must resolve, be one
+§P3.25 names, and take the facts options first.
 
 **A knowledge collection.** Every member the registry gives `knowledgeCollection` is bound to a member of
 `KnowledgeCollection` or a case of `KnowledgeCollectionAudience`, each of which must resolve, and so must the compose step
