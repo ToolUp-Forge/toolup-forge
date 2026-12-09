@@ -132,46 +132,46 @@
        family's property in Directory.Packages.props moves that family alone.
   -->
   <PropertyGroup>
-    <ToolUpAIProvidersVersion Condition="'$(ToolUpAIProvidersVersion)' == ''">0.40.6</ToolUpAIProvidersVersion>
-    <ToolUpAlgorithmProvidersVersion Condition="'$(ToolUpAlgorithmProvidersVersion)' == ''">0.39.9</ToolUpAlgorithmProvidersVersion>
-    <ToolUpArtefactSigningVersion Condition="'$(ToolUpArtefactSigningVersion)' == ''">0.39.9</ToolUpArtefactSigningVersion>
-    <ToolUpAuditSinksVersion Condition="'$(ToolUpAuditSinksVersion)' == ''">0.39.9</ToolUpAuditSinksVersion>
-    <ToolUpAuthProvidersVersion Condition="'$(ToolUpAuthProvidersVersion)' == ''">0.41.5</ToolUpAuthProvidersVersion>
-    <ToolUpCalendarVersion Condition="'$(ToolUpCalendarVersion)' == ''">0.39.9</ToolUpCalendarVersion>
+    <ToolUpAIProvidersVersion Condition="'$(ToolUpAIProvidersVersion)' == ''">0.40.7</ToolUpAIProvidersVersion>
+    <ToolUpAlgorithmProvidersVersion Condition="'$(ToolUpAlgorithmProvidersVersion)' == ''">0.39.10</ToolUpAlgorithmProvidersVersion>
+    <ToolUpArtefactSigningVersion Condition="'$(ToolUpArtefactSigningVersion)' == ''">0.39.10</ToolUpArtefactSigningVersion>
+    <ToolUpAuditSinksVersion Condition="'$(ToolUpAuditSinksVersion)' == ''">0.39.10</ToolUpAuditSinksVersion>
+    <ToolUpAuthProvidersVersion Condition="'$(ToolUpAuthProvidersVersion)' == ''">0.42.0</ToolUpAuthProvidersVersion>
+    <ToolUpCalendarVersion Condition="'$(ToolUpCalendarVersion)' == ''">0.39.10</ToolUpCalendarVersion>
     <ToolUpCloudVersion Condition="'$(ToolUpCloudVersion)' == ''">0.39.1</ToolUpCloudVersion>
-    <ToolUpContainerSchedulersVersion Condition="'$(ToolUpContainerSchedulersVersion)' == ''">0.39.9</ToolUpContainerSchedulersVersion>
-    <ToolUpContentScannersVersion Condition="'$(ToolUpContentScannersVersion)' == ''">0.39.9</ToolUpContentScannersVersion>
-    <ToolUpDataSourcesVersion Condition="'$(ToolUpDataSourcesVersion)' == ''">0.41.2</ToolUpDataSourcesVersion>
-    <ToolUpEmbeddingCachesVersion Condition="'$(ToolUpEmbeddingCachesVersion)' == ''">0.39.9</ToolUpEmbeddingCachesVersion>
-    <ToolUpEmbeddingProvidersVersion Condition="'$(ToolUpEmbeddingProvidersVersion)' == ''">0.39.9</ToolUpEmbeddingProvidersVersion>
-    <ToolUpEncryptionVersion Condition="'$(ToolUpEncryptionVersion)' == ''">0.39.9</ToolUpEncryptionVersion>
-    <ToolUpEntityStoresVersion Condition="'$(ToolUpEntityStoresVersion)' == ''">0.39.9</ToolUpEntityStoresVersion>
+    <ToolUpContainerSchedulersVersion Condition="'$(ToolUpContainerSchedulersVersion)' == ''">0.39.10</ToolUpContainerSchedulersVersion>
+    <ToolUpContentScannersVersion Condition="'$(ToolUpContentScannersVersion)' == ''">0.39.10</ToolUpContentScannersVersion>
+    <ToolUpDataSourcesVersion Condition="'$(ToolUpDataSourcesVersion)' == ''">0.41.3</ToolUpDataSourcesVersion>
+    <ToolUpEmbeddingCachesVersion Condition="'$(ToolUpEmbeddingCachesVersion)' == ''">0.39.10</ToolUpEmbeddingCachesVersion>
+    <ToolUpEmbeddingProvidersVersion Condition="'$(ToolUpEmbeddingProvidersVersion)' == ''">0.39.10</ToolUpEmbeddingProvidersVersion>
+    <ToolUpEncryptionVersion Condition="'$(ToolUpEncryptionVersion)' == ''">0.39.10</ToolUpEncryptionVersion>
+    <ToolUpEntityStoresVersion Condition="'$(ToolUpEntityStoresVersion)' == ''">0.39.10</ToolUpEntityStoresVersion>
     <ToolUpExperimentsVersion Condition="'$(ToolUpExperimentsVersion)' == ''">0.1.0-alpha</ToolUpExperimentsVersion>
-    <ToolUpFactStoresVersion Condition="'$(ToolUpFactStoresVersion)' == ''">0.40.5</ToolUpFactStoresVersion>
-    <ToolUpFeatureFlagProvidersVersion Condition="'$(ToolUpFeatureFlagProvidersVersion)' == ''">0.1.10-alpha</ToolUpFeatureFlagProvidersVersion>
-    <ToolUpHostsVersion Condition="'$(ToolUpHostsVersion)' == ''">0.39.10</ToolUpHostsVersion>
-    <ToolUpIngestionQueuesVersion Condition="'$(ToolUpIngestionQueuesVersion)' == ''">0.39.9</ToolUpIngestionQueuesVersion>
-    <ToolUpJobSchedulersVersion Condition="'$(ToolUpJobSchedulersVersion)' == ''">0.40.2</ToolUpJobSchedulersVersion>
-    <ToolUpMediaVersion Condition="'$(ToolUpMediaVersion)' == ''">0.39.9</ToolUpMediaVersion>
-    <ToolUpMetricsVersion Condition="'$(ToolUpMetricsVersion)' == ''">0.39.9</ToolUpMetricsVersion>
-    <ToolUpModelProvidersVersion Condition="'$(ToolUpModelProvidersVersion)' == ''">0.39.9</ToolUpModelProvidersVersion>
-    <ToolUpNotificationChannelsVersion Condition="'$(ToolUpNotificationChannelsVersion)' == ''">0.39.9</ToolUpNotificationChannelsVersion>
-    <ToolUpObservabilityVersion Condition="'$(ToolUpObservabilityVersion)' == ''">0.39.9</ToolUpObservabilityVersion>
-    <ToolUpOcrProvidersVersion Condition="'$(ToolUpOcrProvidersVersion)' == ''">0.39.9</ToolUpOcrProvidersVersion>
-    <ToolUpRateLimitVersion Condition="'$(ToolUpRateLimitVersion)' == ''">0.39.9</ToolUpRateLimitVersion>
-    <ToolUpReportRenderersVersion Condition="'$(ToolUpReportRenderersVersion)' == ''">0.39.9</ToolUpReportRenderersVersion>
-    <ToolUpRerankersVersion Condition="'$(ToolUpRerankersVersion)' == ''">0.39.9</ToolUpRerankersVersion>
-    <ToolUpSecretsVersion Condition="'$(ToolUpSecretsVersion)' == ''">0.39.9</ToolUpSecretsVersion>
-    <ToolUpShareTokenStoreDecoratorsVersion Condition="'$(ToolUpShareTokenStoreDecoratorsVersion)' == ''">0.39.9</ToolUpShareTokenStoreDecoratorsVersion>
-    <ToolUpSparseIndicesVersion Condition="'$(ToolUpSparseIndicesVersion)' == ''">0.39.9</ToolUpSparseIndicesVersion>
-    <ToolUpStorageVersion Condition="'$(ToolUpStorageVersion)' == ''">0.40.6</ToolUpStorageVersion>
-    <ToolUpStripeVersion Condition="'$(ToolUpStripeVersion)' == ''">0.2.10</ToolUpStripeVersion>
-    <ToolUpSvgRasterizersVersion Condition="'$(ToolUpSvgRasterizersVersion)' == ''">0.39.9</ToolUpSvgRasterizersVersion>
-    <ToolUpTelemetrySinksVersion Condition="'$(ToolUpTelemetrySinksVersion)' == ''">0.39.9</ToolUpTelemetrySinksVersion>
-    <ToolUpTimeSeriesStoresVersion Condition="'$(ToolUpTimeSeriesStoresVersion)' == ''">0.39.9</ToolUpTimeSeriesStoresVersion>
-    <ToolUpVectorStoresVersion Condition="'$(ToolUpVectorStoresVersion)' == ''">0.40.6</ToolUpVectorStoresVersion>
-    <ToolUpVoiceProvidersVersion Condition="'$(ToolUpVoiceProvidersVersion)' == ''">0.39.9</ToolUpVoiceProvidersVersion>
-    <ToolUpWebhooksVersion Condition="'$(ToolUpWebhooksVersion)' == ''">0.1.0-alpha</ToolUpWebhooksVersion>
+    <ToolUpFactStoresVersion Condition="'$(ToolUpFactStoresVersion)' == ''">0.40.6</ToolUpFactStoresVersion>
+    <ToolUpFeatureFlagProvidersVersion Condition="'$(ToolUpFeatureFlagProvidersVersion)' == ''">0.1.11-alpha</ToolUpFeatureFlagProvidersVersion>
+    <ToolUpHostsVersion Condition="'$(ToolUpHostsVersion)' == ''">0.39.11</ToolUpHostsVersion>
+    <ToolUpIngestionQueuesVersion Condition="'$(ToolUpIngestionQueuesVersion)' == ''">0.39.10</ToolUpIngestionQueuesVersion>
+    <ToolUpJobSchedulersVersion Condition="'$(ToolUpJobSchedulersVersion)' == ''">0.40.3</ToolUpJobSchedulersVersion>
+    <ToolUpMediaVersion Condition="'$(ToolUpMediaVersion)' == ''">0.39.10</ToolUpMediaVersion>
+    <ToolUpMetricsVersion Condition="'$(ToolUpMetricsVersion)' == ''">0.39.10</ToolUpMetricsVersion>
+    <ToolUpModelProvidersVersion Condition="'$(ToolUpModelProvidersVersion)' == ''">0.39.10</ToolUpModelProvidersVersion>
+    <ToolUpNotificationChannelsVersion Condition="'$(ToolUpNotificationChannelsVersion)' == ''">0.39.10</ToolUpNotificationChannelsVersion>
+    <ToolUpObservabilityVersion Condition="'$(ToolUpObservabilityVersion)' == ''">0.39.10</ToolUpObservabilityVersion>
+    <ToolUpOcrProvidersVersion Condition="'$(ToolUpOcrProvidersVersion)' == ''">0.39.10</ToolUpOcrProvidersVersion>
+    <ToolUpRateLimitVersion Condition="'$(ToolUpRateLimitVersion)' == ''">0.39.10</ToolUpRateLimitVersion>
+    <ToolUpReportRenderersVersion Condition="'$(ToolUpReportRenderersVersion)' == ''">0.40.0</ToolUpReportRenderersVersion>
+    <ToolUpRerankersVersion Condition="'$(ToolUpRerankersVersion)' == ''">0.39.10</ToolUpRerankersVersion>
+    <ToolUpSecretsVersion Condition="'$(ToolUpSecretsVersion)' == ''">0.39.10</ToolUpSecretsVersion>
+    <ToolUpShareTokenStoreDecoratorsVersion Condition="'$(ToolUpShareTokenStoreDecoratorsVersion)' == ''">0.39.10</ToolUpShareTokenStoreDecoratorsVersion>
+    <ToolUpSparseIndicesVersion Condition="'$(ToolUpSparseIndicesVersion)' == ''">0.39.10</ToolUpSparseIndicesVersion>
+    <ToolUpStorageVersion Condition="'$(ToolUpStorageVersion)' == ''">0.40.7</ToolUpStorageVersion>
+    <ToolUpStripeVersion Condition="'$(ToolUpStripeVersion)' == ''">0.3.0</ToolUpStripeVersion>
+    <ToolUpSvgRasterizersVersion Condition="'$(ToolUpSvgRasterizersVersion)' == ''">0.39.10</ToolUpSvgRasterizersVersion>
+    <ToolUpTelemetrySinksVersion Condition="'$(ToolUpTelemetrySinksVersion)' == ''">0.39.10</ToolUpTelemetrySinksVersion>
+    <ToolUpTimeSeriesStoresVersion Condition="'$(ToolUpTimeSeriesStoresVersion)' == ''">0.39.10</ToolUpTimeSeriesStoresVersion>
+    <ToolUpVectorStoresVersion Condition="'$(ToolUpVectorStoresVersion)' == ''">0.40.7</ToolUpVectorStoresVersion>
+    <ToolUpVoiceProvidersVersion Condition="'$(ToolUpVoiceProvidersVersion)' == ''">0.39.10</ToolUpVoiceProvidersVersion>
+    <ToolUpWebhooksVersion Condition="'$(ToolUpWebhooksVersion)' == ''">0.2.0-alpha</ToolUpWebhooksVersion>
     <ToolUpWorkflowVersion Condition="'$(ToolUpWorkflowVersion)' == ''">0.1.0-alpha</ToolUpWorkflowVersion>
   </PropertyGroup>
   <ItemGroup>

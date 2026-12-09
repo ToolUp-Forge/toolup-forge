@@ -6,7 +6,7 @@
     <PackageId>ToolUp.Webhooks.Server</PackageId>
     <Description>Giraffe / ASP.NET Core wiring for ToolUp.Webhooks.Core: per-kind handler registry, in-memory dedup store, and the verify-then-dedup-then-dispatch inbound route. Fail-closed on bad signature.</Description>
     <PackageTags>fsharp;webhooks;giraffe;aspnetcore;inbound</PackageTags>
-    <Version>0.1.0-alpha</Version>
+    <Version>0.2.0-alpha</Version>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="WebhookRegistry.fs" />
