@@ -17,7 +17,7 @@ open ToolUp.Platform.Scope
 open ToolUp.Platform.Jobs
 open ToolUp.Platform.Compose
 
-// ─── FactsCompose (Phase 520 wiring) ─────────────────────────────────
+// ─── FactsCompose ────────────────────────────────────────────────────
 //
 // Turns the introspectable `ServerConfig.Stores.FactStore` knob into real
 // composition: when `FeatureMode.Enabled`, folds an `IFactStore`
@@ -25,7 +25,7 @@ open ToolUp.Platform.Compose
 // `IFactEvidenceSource` adapter, the `IFactDisclosureGate` egress gate,
 // and the `IFactResolver` retrieval adapter into DI, so the fact tier is
 // available to request handlers, the provenance graph, and fact-first
-// retrieval (Phase 558 — `RAGCompose` picks the resolver + gate up into
+// retrieval (`RAGCompose` picks the resolver + gate up into
 // the `RetrievalPipeline` with zero extra config). `FeatureMode.Disabled` (the
 // default) folds nothing — the composition is byte-for-byte unchanged
 // (GP 11 + GP 13).
@@ -34,7 +34,7 @@ open ToolUp.Platform.Compose
 // resolved from the built provider on first use, so this composes cleanly
 // regardless of the order `ServerApp` registers its substrate.
 
-// ─── Phase 888 — the blob fact store's multi-replica scale guard ─────
+// ─── The blob fact store's multi-replica scale guard ────────────────
 //
 // `BlobFactStore` is correct at any size and distributed-ready, but its
 // population read, its asserts and its whole-store walks read every fact
@@ -50,9 +50,8 @@ open ToolUp.Platform.Compose
 // `BlobFactStoreScale.WarnAboveFacts` facts in any one scope, and warns
 // again, in stronger terms, above `BlobFactStoreScale.RefuseAboveFacts`.
 //
-// **Warn-only in this release (operator decision, 2026-09-29).** Phase 888
-// shipped the upper threshold as a startup REFUSAL. It is a warning for
-// now: both thresholds and the advice to move to the indexed companion
+// **Warn-only in this release (operator decision, 2026-09-29).** The upper
+// threshold was first a startup REFUSAL. It is a warning for now: both thresholds and the advice to move to the indexed companion
 // stand, and nothing this guard reports stops a deployment starting. The
 // upper constant keeps its name so no caller breaks.
 //
@@ -60,7 +59,7 @@ open ToolUp.Platform.Compose
 // one blob per fact): one `List` per scope, no download.
 
 /// The fact counts at which the blob fact store's scale guard speaks, and
-/// the pure verdict it reaches (Phase 888).
+/// the pure verdict it reaches.
 module BlobFactStoreScale =
 
     /// Above this many facts in one scope, with more than one replica, the
@@ -72,8 +71,8 @@ module BlobFactStoreScale =
     /// guard's warning becomes the stronger one. Sized at the grounding
     /// plane's stated population (300,000 subjects), where one blob-store
     /// population read is 300,000 blob reads per replica per question.
-    /// Warn-only in this release (operator decision, 2026-09-29): Phase 888
-    /// refused startup here, and the name is kept from then.
+    /// Warn-only in this release (operator decision, 2026-09-29): startup was
+    /// first refused here, and the name is kept from then.
     [<Literal>]
     let RefuseAboveFacts = 300_000
 
@@ -130,7 +129,7 @@ module BlobFactStoreScale =
 /// blob store from a replacement even when a decorator wraps it.
 type internal FactStoreBackend = { Backend: string }
 
-/// Startup guard (Phase 888): warns a multi-replica deployment whose blob
+/// Startup guard: warns a multi-replica deployment whose blob
 /// fact store holds more facts in one scope than the blob layout serves
 /// well, in stronger terms past the upper threshold, naming
 /// `ToolUp.FactStores.Postgres` as the remedy. Warn-only in this release
@@ -194,7 +193,7 @@ type BlobFactStoreScaleValidator
         }
 
 
-/// Phase 946 — the registered form of `BlobFactStoreScaleValidator`: an
+/// The registered form of `BlobFactStoreScaleValidator`: an
 /// instance (the compose-time preflight refuses a factory registration)
 /// that builds the guard when it runs, from the instance registrations of
 /// the service collection it was registered into. Last registration wins,
@@ -246,7 +245,7 @@ type internal BlobFactStoreScaleGuard(replicaCount: int, services: IServiceColle
                     )
         }
 
-/// Phase 986 — a deployment's explicit question-compiler choice, registered
+/// A deployment's explicit question-compiler choice, registered
 /// by `FactsComposeOptions.QuestionCompiler`. Its presence outranks every
 /// derived compiler, and it is what tells the startup guard below that a
 /// compiler-less planner was chosen rather than forgotten.
@@ -254,7 +253,7 @@ type internal BlobFactStoreScaleGuard(replicaCount: int, services: IServiceColle
 type internal ExplicitQuestionCompiler(compiler: QuestionCompiler) =
     member _.Compiler = compiler
 
-/// Phase 986 — warns at startup when the composed answer planner has no
+/// Warns at startup when the composed answer planner has no
 /// question compiler. The planner then refuses every question, so fact
 /// clause planning (the push door) never places a fact in the prompt and
 /// only the fact tools reach the store — a state that used to be silent.
@@ -285,25 +284,40 @@ type internal FactQuestionCompilerGuard(services: IServiceCollection) =
                         "The fact tier is composed but its answer planner has no question compiler, so fact clause planning (the push door: facts placed in the prompt ahead of retrieved passages) refuses every question and never pushes a fact; only the fact tools reach the store. Remedy: compose the AI tier (the planner then compiles through its IAIProviderFactory), register an IAIProvider, or supply a compiler as FactsComposeOptions.QuestionCompiler. To leave the push door off on purpose, set QuestionCompiler = Some AnswerPlanner.noQuestionCompiler."
         }
 
-/// Refuses to start a composition whose tolerance triggers name a table or metric
-/// no module declares. It reads the registry when it runs, because a registration
-/// runs before the modules' declarations are folded into one.
+/// The instances registered, unkeyed, for a service type, in registration
+/// order. A guard that decides when it runs reads the service collection as
+/// finally assembled through this; a factory registration yields nothing.
+module internal RegisteredInstances =
+
+    let all<'T when 'T: not struct> (services: IServiceCollection) : 'T list =
+        services
+        |> Seq.filter (fun d -> d.ServiceType = typeof<'T> && not d.IsKeyedService)
+        |> Seq.choose (fun d ->
+            match d.ImplementationInstance with
+            | :? 'T as instance -> Some instance
+            | _ -> None)
+        |> List.ofSeq
+
+/// Refuses to start a composition whose tolerance triggers name a table, metric,
+/// denominator or level no module declares, or sum a metric not declared additive.
+/// It reads the registries when it runs, because a registration runs before the
+/// modules' declarations are folded into one.
 type internal ToleranceTriggerGuard(triggers: ToleranceTrigger list, services: IServiceCollection) =
+
+    member private _.Registered<'T when 'T: not struct>() : 'T option =
+        RegisteredInstances.all<'T> services |> List.tryLast
+
     interface ConfigValidation.IConfigValidator with
         member _.Name = "fact-tolerance-triggers"
         member _.Timeout = ConfigValidation.IConfigValidator.defaultTimeout
 
-        member _.Validate() = async {
-            let tables =
-                services
-                |> Seq.filter (fun d -> d.ServiceType = typeof<Grounding.IFactTableRegistry> && not d.IsKeyedService)
-                |> Seq.choose (fun d ->
-                    match d.ImplementationInstance with
-                    | :? Grounding.IFactTableRegistry as registry -> Some registry
-                    | _ -> None)
-                |> Seq.tryLast
-
-            match ToleranceTrigger.undeclared tables triggers with
+        member this.Validate() = async {
+            match
+                ToleranceTrigger.undeclared
+                    (this.Registered<Grounding.IFactTableRegistry>())
+                    (this.Registered<Grounding.IMetricRegistry>())
+                    triggers
+            with
             | [] -> return ConfigValidation.ValidationResult.Ok
             | problems ->
                 return
@@ -321,14 +335,7 @@ type internal ToleranceTriggerGuard(triggers: ToleranceTrigger list, services: I
 /// so the surfaces may be composed before or after the fact tier.
 type internal DisclosureReachGuard(requiresAuth: bool, services: IServiceCollection) =
 
-    member private _.Instances<'T when 'T: not struct>() : 'T list =
-        services
-        |> Seq.filter (fun d -> d.ServiceType = typeof<'T> && not d.IsKeyedService)
-        |> Seq.choose (fun d ->
-            match d.ImplementationInstance with
-            | :? 'T as instance -> Some instance
-            | _ -> None)
-        |> List.ofSeq
+    member private _.Instances<'T when 'T: not struct>() : 'T list = RegisteredInstances.all<'T> services
 
     interface ConfigValidation.IConfigValidator with
         member _.Name = "fact-disclosure-reach"
@@ -361,7 +368,7 @@ type internal DisclosureReachGuard(requiresAuth: bool, services: IServiceCollect
 
 module FactsCompose =
 
-    /// Phase 1052 — the Facts companion's identity; every registration it
+    /// The Facts companion's identity; every registration it
     /// makes is a `Contribution.service` under it.
     let private owner: ComponentId = ComponentId.forCompanionSlot "ToolUp.Facts"
 
@@ -383,20 +390,17 @@ module FactsCompose =
     // composed substrate).
     let private registerFactStore (services: IServiceCollection) : IServiceCollection =
         services
-            // Phase 703 — the store is composed WITH the metric registry.
-            // It was registry-less until now, and that was a wiring gap
-            // rather than a choice: a registry-less store resolves a
-            // Phase 701 `RegistryDirection` ordering to the refusal
-            // "metric '…' is not registered", which in a composed
-            // deployment that HAS registered the metric is not merely
-            // unhelpful but untrue — the store simply could not see the
-            // declaration. Task 703.C's "ordering comes from the
-            // registry's direction-of-better" is only true once the store
-            // holds the registry. The lookup is optional (`tryService`),
-            // so a deployment with no grounding declarations composes
-            // exactly as before, and a metric with no `CanonicalMethod`
-            // declaration keeps the pre-566 selection byte-for-byte
-            // (GP 11).
+            // The store is composed WITH the metric registry. A
+            // registry-less store resolves a `RegistryDirection` ordering
+            // to the refusal "metric '…' is not registered", which in a
+            // composed deployment that HAS registered the metric is not
+            // merely unhelpful but untrue — the store could not see the
+            // declaration. An ordering comes from the registry's
+            // direction-of-better only once the store holds the registry.
+            // The lookup is optional (`tryService`), so a deployment with
+            // no grounding declarations composes exactly as before, and a
+            // metric with no `CanonicalMethod` declaration keeps its
+            // default selection byte-for-byte (GP 11).
             //
             // The blob store this composition builds is its own singleton, so
             // the index inspector below can tell it from a replacement.
@@ -437,14 +441,13 @@ module FactsCompose =
                     FactStoreEvidenceSource.create (sp.GetRequiredService<IFactStore>()))
             )
             // The provenance graph, composed on the SAME knob as the
-            // evidence source that feeds it. It was constructed ad hoc at
-            // every call site — the Phase 524 traversal, Phase 560's
-            // `AnswerPlanProvenance.chainForMessage`, and the certificate
-            // issuer below all rebuilt `lineage + evidence source` by
-            // hand — so a deployment that had composed the fact tier
-            // still had no `IProvenanceGraph` to resolve, and an answer
-            // surface wanting a one-call "show the working" API had to
-            // re-derive the join.
+            // evidence source that feeds it. Without it every call site —
+            // the provenance traversal, `AnswerPlanProvenance.chainForMessage`
+            // and the certificate issuer below — rebuilds `lineage +
+            // evidence source` by hand, a deployment that composed the fact
+            // tier has no `IProvenanceGraph` to resolve, and an answer
+            // surface wanting a one-call "show the working" API re-derives
+            // the join.
             //
             // Registered with the same `AddSingleton` shape as its
             // siblings here, so a deployment that registers its own
@@ -453,7 +456,7 @@ module FactsCompose =
             //
             // Built through `createWith` rather than `createWithFacts`
             // because the artifact leg is an OPTION the graph already
-            // models: `IArtifactProvenanceSource` (Phase 646) is filled
+            // models: `IArtifactProvenanceSource` is filled
             // by `ModelArtifactProvenance.source` over an
             // `IModelRegistry` and is not registered by any forge
             // compose today, so `tryService` resolves `None` and the
@@ -467,15 +470,14 @@ module FactsCompose =
                         (tryService<IFactEvidenceSource> sp)
                         (tryService<IArtifactProvenanceSource> sp))
             )
-            // Phase 525 — the disclosure egress gate is registered with the
-            // store, never separately: a deployment cannot compose the fact
-            // tier without its egress doors armed. Dormant with no
-            // classified facts (every Surfaceable fact passes — plan D17).
-            // Phase 562 — taint propagation arms only when a deployment
-            // registers a `DisclosureTaintConfig` in DI (the optional-
-            // registry pattern below); unregistered ⇒ the plain gate,
-            // byte-identical to the pre-562 composition (GP 11 / GP 13).
-            // Phase 592 — purpose binding arms the same way, off an
+            // The disclosure egress gate is registered with the store, never
+            // separately: a deployment cannot compose the fact tier without
+            // its egress doors armed. Dormant with no classified facts
+            // (every Surfaceable fact passes).
+            // Taint propagation arms only when a deployment registers a
+            // `DisclosureTaintConfig` in DI (the optional-registry pattern
+            // below); unregistered ⇒ the plain gate (GP 11 / GP 13).
+            // Purpose binding arms the same way, off an
             // optional `DisclosurePurposeConfig` registration (the
             // `DisclosurePurposes` compose below); unregistered ⇒ the
             // facet is absent.
@@ -488,11 +490,10 @@ module FactsCompose =
 
                     let purpose = tryService<DisclosurePurposeConfig> sp
 
-                    // Phase 675 — declassification budgets arm the same
-                    // way, off an optional `DeclassificationBudgetConfig`
-                    // registration (the `DeclassificationBudgets`
-                    // compose below); unregistered ⇒ the facet is absent
-                    // and the gate is byte-for-byte the pre-675 one.
+                    // Declassification budgets arm the same way, off an
+                    // optional `DeclassificationBudgetConfig` registration
+                    // (the `DeclassificationBudgets` compose below);
+                    // unregistered ⇒ the facet is absent.
                     let budgets = tryService<DeclassificationBudgetConfig> sp
 
                     let gate =
@@ -506,7 +507,7 @@ module FactsCompose =
                     | Some bound, (:? FactDisclosureGate as concrete) -> concrete.WithFanOut bound
                     | _ -> gate)
             )
-            // Phase 1125 — the held form of whichever gate is composed last
+            // The held form of whichever gate is composed last
             // (`TeamOutputVisibility` replaces the gate above), resolved
             // through DI rather than registered beside it, so the two can
             // never disagree: the platform gate is its own held form, and a
@@ -517,21 +518,20 @@ module FactsCompose =
                 Func<IServiceProvider, IHeldFactDisclosureGate>(fun sp ->
                     FactDisclosureGate.held (sp.GetRequiredService<IFactDisclosureGate>()))
             )
-            // Phase 558 — the concrete fact resolver closes the Phase 522
-            // seam, registered with the store + gate so the fact tier is
-            // one compose knob, never three. The metric registry (Phase
-            // 519) is optional: a deployment with no grounding declarations
-            // derives freshness under the `UntilSuperseded` default and
-            // renders values verbatim.
-            // Phase 623.B — the resolver is composed in its *reactive*
-            // form: `IDataObjectStore` supplies the derived
-            // `inputsChanged` signal that makes `UntilUpstreamChange`
-            // real at the read path, and `IFactRecomputer` arms the
-            // `OnQuery` recompute-at-read arm. Both are read back out of
-            // DI as options, so a deployment missing either resolves
-            // byte-for-byte the pre-623 projection (GP 11), and the
-            // probe itself only runs for metrics that declare one of the
-            // two policies (GP 13).
+            // The concrete fact resolver fills the `IFactResolver` seam,
+            // registered with the store + gate so the fact tier is one
+            // compose knob, never three. The metric registry is optional: a
+            // deployment with no grounding declarations derives freshness
+            // under the `UntilSuperseded` default and renders values
+            // verbatim.
+            // The resolver is composed in its *reactive* form:
+            // `IDataObjectStore` supplies the derived `inputsChanged`
+            // signal that makes `UntilUpstreamChange` real at the read
+            // path, and `IFactRecomputer` arms the `OnQuery`
+            // recompute-at-read arm. Both are read back out of DI as
+            // options, so a deployment missing either resolves the plain
+            // projection (GP 11), and the probe itself only runs for
+            // metrics that declare one of the two policies (GP 13).
             .AddSingleton<IFactResolver>(
                 Func<IServiceProvider, IFactResolver>(fun sp ->
                     FactStoreFactResolver.createReactive
@@ -540,12 +540,12 @@ module FactsCompose =
                         (tryService<IDataObjectStore> sp)
                         (tryService<IFactRecomputer> sp))
             )
-            // Phase 560 — the grounded answer planner rides the same
-            // knob: question → (subject, metric, period) triples →
-            // typed PlanStep resolution, recorded into the answer's
-            // provenance chain. The registry supplies the vocabulary
-            // (none composed ⇒ every triple refuses honestly as
-            // unrecognised); the 67b structured-output compiler arms
+            // The grounded answer planner rides the same knob: question →
+            // (subject, metric, period) triples → typed PlanStep
+            // resolution, recorded into the answer's provenance chain. The
+            // registry supplies the vocabulary (none composed ⇒ every
+            // triple refuses honestly as unrecognised); the structured-
+            // output question compiler arms
             // only when a deployment registers an `IAIProvider` in DI —
             // otherwise questions refuse with the typed
             // missing-compiler reason (GP 9 / GP 13, no cost and no
@@ -554,18 +554,16 @@ module FactsCompose =
                 Func<IServiceProvider, IAnswerPlanner>(fun sp ->
                     let registry = tryService<Grounding.IMetricRegistry> sp
 
-                    // Phase 706 — the question seam: one 67b call compiles
+                    // The question seam: one structured call compiles
                     // point triples AND population triples, so superlative
                     // and aggregate questions reach a `UseAggregate` step
                     // instead of degrading to an unanswerable point lookup.
                     // A deployment with no provider refuses with the same
                     // typed missing-compiler reason it always did.
                     //
-                    // Phase 986 — the compiler is chosen in this order: a
-                    // deployment's explicit choice
-                    // (`QuestionCompiler`, which is also how one opts
-                    // out); a registered `IAIProvider` (the pre-986 route,
-                    // unchanged); else the AI tier's `IAIProviderFactory`,
+                    // The compiler is chosen in this order: a deployment's
+                    // explicit choice (`QuestionCompiler`, which is also
+                    // how one opts out); a registered `IAIProvider`; else the AI tier's `IAIProviderFactory`,
                     // resolved per plan under the planning principal — the
                     // registration a standard AI composition actually
                     // makes, so the push door fires without any extra
@@ -590,21 +588,19 @@ module FactsCompose =
                                 AnswerPlanner.createOverProviderFactory store gate registry events factory
                             | None -> fixedCompiler AnswerPlanner.noQuestionCompiler)
             )
-            // Phase 708 — the fact-clause feeder, on the SAME knob again.
-            // Phase 522 built the push path (facts resolved ahead of
-            // vector search, merged at score 1.0 under the verbatim-
-            // quoting contract) and Phase 558 wired its resolver in; what
-            // was missing was anything that ever PRODUCED a clause, so the
-            // path was dormant in every composed deployment and facts
-            // reached the model only when it thought to call a tool. This
-            // registration closes that loop: `RAGCompose` probes for the
+            // The fact-clause feeder, on the SAME knob again. The push path
+            // (facts resolved ahead of vector search, merged at score 1.0
+            // under the verbatim-quoting contract) needs something that
+            // PRODUCES a clause, or it is dormant and facts reach the model
+            // only when it thinks to call a tool. This registration is that
+            // producer: `RAGCompose` probes for the
             // seam exactly as it probes for the resolver, and a
             // deployment with no fact store registers neither (GP 13).
             //
             // One instance, registered under BOTH faces. The planner and
             // the recorder share the retained plans by construction —
             // registering two would give the recorder an empty retention
-            // and make 708.B's "reuse, don't recompute" quietly false.
+            // and make "reuse, don't recompute" quietly false.
             .AddSingleton<AnswerPlanClausePlanner>(
                 Func<IServiceProvider, AnswerPlanClausePlanner>(fun sp ->
                     AnswerPlanClausePlanner.create (sp.GetRequiredService<IAnswerPlanner>()))
@@ -617,9 +613,9 @@ module FactsCompose =
                 Func<IServiceProvider, IPlannedAnswerRecorder>(fun sp ->
                     sp.GetRequiredService<AnswerPlanClausePlanner>() :> IPlannedAnswerRecorder)
             )
-            // Phase 565 — the grounding-certificate issuer rides the same
-            // knob. It seals an answer's provenance chain (Phase 524) with
-            // the composed `IArtefactSigner` (Phase 40): a signed,
+            // The grounding-certificate issuer rides the same knob. It seals
+            // an answer's provenance chain with the composed
+            // `IArtefactSigner`: a signed,
             // third-party-checkable "this number came from these facts,
             // under these disclosure policies", verifiable offline against
             // the deployment public key. The signer is optional (GP 13): no
@@ -630,16 +626,16 @@ module FactsCompose =
             // buildable so a certificate can be issued the moment a signer
             // is present.
             //
-            // Phase 685 — the issuer logs each issuance through the
+            // The issuer logs each issuance through the
             // composed `IAuditLog`, so the audit trail becomes the
             // deployment's certificate log and a certificate stops being
             // unlisted. The log is looked up as an OPTION and not
-            // required: a deployment somehow without one issues exactly as
-            // it did before rather than failing to compose (GP 11 /
+            // required: a deployment somehow without one issues without a
+            // log entry rather than failing to compose (GP 11 /
             // GP 13), and a deployment that never issues records nothing
             // either way.
             //
-            // Note what this does NOT do: Phase 682's attested issuer
+            // Note what this does NOT do: the attested issuer
             // stays uncomposed here, deliberately (GP 13). Its logging
             // constructor exists for a composition root that wires it by
             // hand — the emission is on the issuer, not on this
@@ -695,13 +691,12 @@ module FactsCompose =
                     :> INarrativeGroundingGate)
             )
 
-    // ─── Phase 623 — activate reactive recomputation ──────────────────
+    // ─── Reactive recomputation ───────────────────────────────────────
     //
-    // Phase 561 shipped the substrate and wired none of it: the recompute
-    // handler was never registered with a scheduler, so a job it enqueued
-    // had no handler to dispatch to, and nothing ever told the fact tier a
-    // data-object version had landed. The three registrations below are
-    // what take it live, and they ride the SAME `FeatureMode.Enabled` knob as
+    // Without these registrations the recompute handler is registered with
+    // no scheduler, so a job it enqueues has no handler to dispatch to, and
+    // nothing tells the fact tier a data-object version has landed. The
+    // three registrations below take it live, and they ride the SAME `FeatureMode.Enabled` knob as
     // the store itself — one compose knob, never four.
     //
     //   1. `IFactRecomputer` — the deployment seam that actually
@@ -709,11 +704,11 @@ module FactsCompose =
     //      deployment's own engine always wins and the default
     //      (`NoFactRecomputer`, recomputes nothing) is only the floor.
     //   2. The recompute job handler, registered with the scheduler
-    //      through the Phase 623.A DI-deferred declaration — the handler
+    //      through a DI-deferred declaration — the handler
     //      needs `IFactStore` + `IFactRecomputer`, neither of which
     //      exists until the container is built.
     //   3. The `IDataObjectStore` decorator that reacts to a landed
-    //      version (Phase 623.C). It self-gates on a declared non-`Manual`
+    //      version. It self-gates on a declared non-`Manual`
     //      `RecomputePolicy`, so a fact deployment that declares none pays
     //      one boolean test per save.
     //
@@ -721,7 +716,7 @@ module FactsCompose =
     // returns before `registerFactStore` is ever composed into
     // `ServiceConfig` (GP 13).
 
-    // Phase 888 — the blob store's multi-replica scale guard. Registers
+    // The blob store's multi-replica scale guard. Registers
     // nothing at one replica (GP 11). The scopes it counts come from the
     // composed `IScopeEnumerator`, else from the team store, else the two
     // well-known containers.
@@ -731,9 +726,10 @@ module FactsCompose =
         else
             services.TryAddSingleton<FactStoreBackend>({ Backend = "blob" })
 
-            // Phase 946 — an INSTANCE, as the preflight requires (it reads
-            // `ImplementationInstance` at compose time and refuses a factory,
-            // which made a multi-replica composition raise). The guard is
+            // An INSTANCE, as the preflight requires (it reads
+            // `ImplementationInstance` at compose time and refuses a
+            // factory, which would make a multi-replica composition raise).
+            // The guard is
             // built when it runs, from the instance registrations of the
             // collection it was registered into — the platform registers the
             // blob storage, the team store and this backend marker as
@@ -807,7 +803,7 @@ module FactsCompose =
                     let registry () =
                         tryService<Grounding.IMetricRegistry> sp
 
-                    // Phase 985 — grounded narratives react to the same
+                    // Grounded narratives react to the same
                     // arrival, after the recompute reaction (so an Eager
                     // recompute is scheduled before the narrative job that
                     // waits for it), and arm the decorator on their own.
@@ -1499,6 +1495,7 @@ module FactsCompose =
                     ToleranceTrigger.decorate
                         triggers
                         (fun () -> tryService<Grounding.IFactTableRegistry> sp)
+                        (fun () -> tryService<Grounding.IMetricRegistry> sp)
                         (fun () -> tryService<IFactStore> sp)
                         (fun () -> tryService<IJobScheduler> sp)
                         (fun () -> tryService<Microsoft.AspNetCore.Http.IHttpContextAccessor> sp)

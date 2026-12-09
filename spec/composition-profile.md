@@ -1,6 +1,6 @@
 # forge composition profile — `server-app-host`
 
-**Profile version 8.1.** forge's evaluator profile of the **App-composition wire specification, format version 1**
+**Profile version 8.3.** forge's evaluator profile of the **App-composition wire specification, format version 1**
 (<https://github.com/Fuaran-Build/fuaran-app-composition-specification>, cited throughout as *core*). Sections §P1–§P8 are **normative** within this profile. §P0 and Appendix P-A
 are not.
 
@@ -47,7 +47,7 @@ Each shape this profile fills in is the core's, cited by its section: the root (
 | | |
 |---|---|
 | Profile identifier | `server-app-host` |
-| Profile version | 8.1 |
+| Profile version | 8.3 |
 | Profile kind | vocabulary (core §8.6) |
 | Core | App-composition wire specification, format version 1 — <https://github.com/Fuaran-Build/fuaran-app-composition-specification> |
 | Core version | 1 |
@@ -623,6 +623,27 @@ facts of the finer periods it spans, complete periods only, for a metric whose r
 finer grain the declaration's holds a whole number of, and refuses by name a series it cannot read so. No node kind,
 member, token, composition rule or refusal class moves: a composition valid at 8.0 is valid at 8.1 with the same
 verdict, and a series holding a fact at its declaration's own grain is read as it was.
+
+**8.1 → 8.2 lets a tolerance trigger ask about a derived figure, additively.** Until 8.2 a trigger compared one scalar
+metric cell by cell, so a question about a figure a reader sees (a metric summed by a level of the hierarchy, or a
+ratio of two measures) fired on single cells the question never reads, and a ratio could not be asked at all. 8.2
+gives the trigger object two OPTIONAL members (§P3.4): `level`, a level of the table's hierarchy above the table's own,
+to which the metric is summed, and `denominator`, another scalar column of the table the metric is divided by, summed
+to the same level when one is named. The level is named in the hierarchy's own vocabulary (§P3.4's `subjectDefinitions`
+`levels`), and a sum is admitted only for a metric whose roll-up is `additive` (§P2.8.8). No refusal class is added:
+§P4.24 widens, so a level the hierarchy does not have or that is not above the table's own, a denominator the table
+does not carry as a scalar or equal to the metric, and a sum of a metric not declared additive are each
+`narrative-malformed`. Every 8.1 composition carries neither member, so it encodes byte for byte as before and is valid
+at 8.2 with the same verdict.
+
+**8.2 → 8.3 lets a grounded narrative cite a document its users uploaded, additively.** Until 8.3 a narrative read
+only collections with declared files (§P4.98), because a citation is sealed with the narrative and must name bytes a
+reader can find again, and the composition pins no uploaded bytes. 8.3 moves that pin into the citation: a passage of an
+uploaded document is cited with the content hash its upload recorded (§P3.4), and it is current only while a live
+uploaded document of the scope the narrative runs in holds those bytes. §P4.98 now admits a read of any declared
+collection, an `uploads` one included, and §P4.99 judges an `uploads` collection's audience exactly as a `files`
+collection's. No node kind, member, token or refusal class is added: a composition valid at 8.2 is valid at 8.3 with
+the same verdict, and one refused at 8.2 only because a narrative read an `uploads` collection is admitted.
 
 ## §P2. Token vocabularies
 
@@ -1524,6 +1545,8 @@ A trigger object, its members in this order:
 |---|---|---|
 | `table` | string | REQUIRED; the `id` of a declared fact table (§P4.24) |
 | `metric` | string | REQUIRED; a metric that table carries as a scalar (§P4.24) |
+| `denominator` | string | OPTIONAL (8.2); a second metric that table carries as a scalar, never `metric` (§P4.24); absent for no ratio |
+| `level` | string | OPTIONAL (8.2); a level of the table's hierarchy above the table's own (§P4.24); absent for the figure cell by cell |
 | `subjects` | array of string | OPTIONAL; absent for every subject of the table, never empty |
 | `comparison` | string | REQUIRED; `previousDelivery`, or `daysBefore:` and a day count |
 | `tolerance` | string | REQUIRED; `absolute:` or `relative:` and a decimal |
@@ -1603,8 +1626,18 @@ surface may disclose. The node's `id` is the run's stable key. Its one admissibl
     leading zero but a lone `0`, optionally a point and more digits. A move is beyond the tolerance only when strictly
     greater, so `absolute:0` admits any move. Under `relative`, any move from a compared figure of zero is beyond the
     tolerance, and zero to zero is no move.
-  - `subjects` are subject paths, each level joined by `>`. No entry is blank, and none appears twice. A subject
-    with no fact at either period, or with a recorded absence at either, has not moved: an absence is never a zero.
+  - `subjects` are subject paths, each level joined by `>`, through `level` when the trigger names one. No entry is
+    blank, and none appears twice. A subject with no fact at either period, or with a recorded absence at either, has
+    not moved: an absence is never a zero.
+  - `level` and `denominator` (8.2) name a derived figure in place of the metric as each cell states it. With `level`
+    the figure is the metric summed to that level: one figure per subject at the level (the path through it, so every
+    level above it is kept), the total of the table's cells beneath it, and a recorded absence in any of those cells is
+    an absence of the total. With `denominator` the figure is the metric over the denominator, cell by cell, or each
+    summed to `level` and the totals divided. A denominator that is zero, or absent at a period, gives no figure there:
+    the subject has not moved, and a host says so where it says why nothing was compared. It never divides by it. The
+    newest period is the newest the table holds a fact of `metric` for. A host tells the run it enqueues which figure
+    moved, for which subject and between which periods; no one fact states a derived figure, so the run reads the
+    cells it is derived from.
 - `allowsConjecture`, when `"true"`, permits the run to state a hypothesis the facts do not establish (6.7). A host
   publishes such a statement only marked as a conjecture, distinct from the narrative's grounded prose, and the mark
   does not relax the publication check: a conjecture carries no number, and every number the narrative states
@@ -1619,19 +1652,26 @@ surface may disclose. The node's `id` is the run's stable key. Its one admissibl
   absence, so it re-encodes without the member. Any other spelling, a JSON literal among them, is refused as
   `boolean-spelling-invalid` (core §4.5).
 - `knowledgeReads`, when present, names the knowledge collections the narrative reads (7.11): each entry the `id` of a
-  declared `knowledgeCollection` with a `files` source (§P4.98) whose audience admits the readers the narrative reaches
-  (§P4.99). A host gives the run a way to read passages from those collections' declared files, and from nothing else,
-  and the narrative may cite a passage it read to say why a figure moved, as a reference of the kind `knowledge`:
-  `knowledge:<collection id>/<document id>@<version>#<locator>`, the passage at `locator` in that version of the document.
-  The publication check resolves such a reference as it resolves any declared reference: **current** while the
-  composition declares the bytes of that version of the document, **superseded** when the document moved to a later
+  declared `knowledgeCollection` (§P4.98) whose audience admits the readers the narrative reaches (§P4.99). A host
+  gives the run a way to read passages from those collections' declared files and, for an `uploads` collection (8.3),
+  from the documents uploaded to the scope the narrative runs in, and from nothing else; and the narrative may cite a
+  passage it read to say why a figure moved, as a reference of the kind `knowledge`. A passage of a declared file is
+  `knowledge:<collection id>/<document id>@<version>#<locator>`, the passage at `locator` in that version of the
+  document. The publication check resolves such a reference as it resolves any declared reference: **current** while
+  the composition declares the bytes of that version of the document, **superseded** when the document moved to a later
   version or the composition now declares other bytes for its file, naming the version that replaced it, **withheld**
   when the collection's audience does not admit the identity the narrative publishes as, and **unresolved** otherwise.
-  A passage gives context and is never a figure: a number whose only citation is a `knowledge` reference is refused,
-  and so is a chart drawing its values from one, however the reference resolves. Every number is still a reference
-  to a current fact the surface may disclose. Only a collection's declared files are read, because a citation is sealed
-  with the narrative and must name bytes the composition pins; the users' own documents an `uploads` source holds are
-  not cited. Absent, the run is given no way to read knowledge and its narrative cites none, exactly as before 7.11.
+  A passage of an uploaded document (8.3) carries its own pin, since the composition pins no uploaded bytes:
+  `knowledge:<collection id>/<document id>@<version>~<content hash>#<locator>`, the content hash being the 64
+  lower-case hexadecimal digits of the SHA-256 of the raw bytes the upload recorded. It is **current** while a live
+  uploaded document of that id, in the scope the narrative runs in, holds those bytes at that version; **superseded**
+  when a later version of the document replaced them, naming that version with its content hash; **withheld** as
+  above; and **unresolved** otherwise, a removed document included. Each source has one spelling: a reference to a
+  `files` collection carries no content hash, and one to an `uploads` collection always does. A document a host keeps
+  without the hash of its bytes, a note or a stored narrative, is not offered and not cited. A passage gives context and
+  is never a figure: a number whose only citation is a `knowledge` reference is refused, and so is a chart drawing its
+  values from one, however the reference resolves. Every number is still a reference to a current fact the surface may
+  disclose. Absent, the run is given no way to read knowledge and its narrative cites none, exactly as before 7.11.
 
   On forge the member reduces to `AICompose.withKnowledgeReads` (`ToolUp.KnowledgeBase.Server`), which gives the run
   the tool `read_knowledge` over those collections; the `knowledge` reference kind is registered with the collections
@@ -2691,8 +2731,12 @@ entry twice in `dependsOnMetrics` or `onCommit`; `cadence` and `runsAs` both pre
 honoured; and,
 when `triggers` is present (7.3), at least one trigger and no trigger twice, each trigger's members in §P3.4's grammar,
 its `table` the `id` of a fact table some `moduleRef` declares, and its `metric` one of that table's `metrics`, carried
-by a column whose `shape`, where the table declares a `definition`, is `scalar`. A question about a table that is not there, or a figure that cannot be compared,
-never fires, and a reader of the composition would believe it could.
+by a column whose `shape`, where the table declares a `definition`, is `scalar`; its `denominator`, when present (8.2),
+another of that table's `metrics`, not `metric`, held to the same `shape`; and its `level`, when present (8.2), one of
+the `levels` of the subject definition the table's `definition` names as its `hierarchy`, above the table's own
+`level`, with every metric it sums (`metric`, and `denominator` when present) one whose `rollUp` `kind` is `additive`.
+A question about a table that is not there, or a figure that cannot be compared, never fires, and a reader of the
+composition would believe it could.
 
 A narrative carrying `template` (7.10) is held to this rule, and to §P4.21–§P4.23, as the narrative the template expands
 to (§P3.4): its prompt and its sections are the expansion's, so a template supplies the non-empty prompt and the
@@ -3308,10 +3352,11 @@ unit. A reference §P4.96 refuses is not also refused here. Refused once per nar
 ### §P4.98 A narrative reads only declared knowledge it can cite — `narrative-knowledge-undeclared`
 
 Each entry of a `groundedNarrative`'s `knowledgeReads` is the `id` of a `knowledgeCollection` the composition declares
-with at least one `files` source (7.11). A read of a collection that is not there reads nothing, and a collection that
-holds only the users' own documents (§P3.21) holds nothing a narrative cites: a citation is sealed with the narrative
-and names bytes the composition pins. A `knowledgeReads` outside §P4.24's grammar is `narrative-malformed`, and its
-entries are not also refused here. Refused once per entry.
+(7.11), with a `files` source or, since 8.3, an `uploads` one. A read of a collection that is not there reads nothing.
+Until 8.3 a collection holding only the users' own documents was refused here too, because a citation is sealed with
+the narrative and named only bytes the composition pins; since 8.3 a citation of an uploaded passage pins its bytes
+itself (§P3.4). A `knowledgeReads` outside §P4.24's grammar is `narrative-malformed`, and its entries are not also
+refused here. Refused once per entry.
 
 ### §P4.99 A narrative reads only knowledge its readers may see — `narrative-knowledge-forbidden`
 

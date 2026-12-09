@@ -421,12 +421,14 @@ let withCollections (collections: KnowledgeCollections.KnowledgeCollection list)
 /// **Sets** the knowledge collections the grounded narrative registered as
 /// `narrativeKey` reads; a later call for the same narrative replaces them, and
 /// an empty list reads none. Its run is given one tool, `read_knowledge`, that
-/// retrieves passages from the declared files of those collections alone, each
-/// with the `knowledge:` reference the narrative cites it by; a narrative that
-/// reads none is given no such tool and runs exactly as before. The start is
-/// refused when a narrative reads a collection the composition does not declare,
-/// one that declares no files, or one whose audience does not admit the surface
-/// the narrative is published at (`KnowledgeReads.problems`):
+/// retrieves passages from the declared files of those collections and, for an
+/// uploads collection, from the documents uploaded to the scope the run carries,
+/// each with the `knowledge:` reference the narrative cites it by (an upload's
+/// pinned by the content hash its upload recorded); a narrative that reads none
+/// is given no such tool and runs exactly as before. The start is refused when a
+/// narrative reads a collection the composition does not declare, or one whose
+/// audience does not admit the surface the narrative is published at
+/// (`KnowledgeReads.problems`):
 ///
 ///     ServerApp.empty
 ///     |> ToolUp.KnowledgeBase.Server.AICompose.withCollections collections

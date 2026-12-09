@@ -2,7 +2,7 @@
   "specification": "app-composition-wire",
   "coreVersion": 1,
   "profile": "server-app-host",
-  "profileVersion": "8.1",
+  "profileVersion": "8.3",
   "note": "The machine-readable rendering of composition-profile.md sections P2, P3 and P8. Normative; the composition-profile surface check in this repository compares the two renderings and fails when they disagree. Counts appear nowhere: this file is the enumeration. Every member of every node kind, and of every named shape a member holds, states its type and its presence in the closed grammar memberGrammar enumerates (section P3.0), so a tool checks a composition's members against this file without reading prose.",
   "memberGrammar": {
     "note": "Section P3.0. A member is { name, type, presence } and, where a fault in it is refused under a class of its own, refusedAs; members are listed in canonical order. Every form is listed here and no other is admitted. A constraint the grammar does not state (a blank name, a duplicate, a reference to another node, a bound set by another member) is a composition rule's (section P4). A member a kind does not list is an unknown member, which a reader ignores and never refuses (core section 9.3).",
@@ -543,6 +543,8 @@
     "groundedNarrative.triggers": [
       { "name": "table", "type": "string", "presence": "required" },
       { "name": "metric", "type": "string", "presence": "required" },
+      { "name": "denominator", "type": "string", "presence": "optional" },
+      { "name": "level", "type": "string", "presence": "optional" },
       { "name": "subjects", "type": { "array": "string", "nonEmpty": true }, "presence": "optional" },
       { "name": "comparison", "type": "string", "presence": "required" },
       { "name": "tolerance", "type": "string", "presence": "required" }

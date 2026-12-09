@@ -1747,14 +1747,21 @@ let private knowledgeReads (doc: JsonElement) : (JsonElement * string list) list
         | Some id, Some reads when not (malformed.Contains id) -> Some(n, reads)
         | _ -> None)
 
-/// The declared collections with a `files` source, by id.
+/// The declared collections a narrative may read and cite, by id: every one, with a `files` source or an
+/// `uploads` one.
 let private citableCollections (doc: JsonElement) : Map<string, JsonElement> =
     nodesOfKind "knowledgeCollection" doc
-    |> List.filter (fun c -> elements "sources" c |> List.exists (fun s -> str "kind" s = Some "files"))
     |> List.choose (fun c -> str "id" c |> Option.map (fun id -> id, c))
     |> Map.ofList
 
-/// §P4.98, as (narrative id, entry): each read that names no declared collection with files.
+/// The ids of the declared collections with an `uploads` source.
+let private uploadCollections (doc: JsonElement) : Set<string> =
+    nodesOfKind "knowledgeCollection" doc
+    |> List.filter (fun c -> elements "sources" c |> List.exists (fun s -> str "kind" s = Some "uploads"))
+    |> List.choose (str "id")
+    |> Set.ofList
+
+/// §P4.98, as (narrative id, entry): each read that names no declared collection.
 let private knowledgeUndeclaredFaults (doc: JsonElement) : (string * string) list = [
     let citable = citableCollections doc
 
@@ -1823,13 +1830,14 @@ let private knowledgeForbiddenFaults (doc: JsonElement) : (string * string) list
 /// refused under a knowledge rule must fail that rule and only it, a `narrative-malformed` vector fails
 /// neither knowledge rule, every other vector passes all three, and the accepted vectors must carry a
 /// narrative reading an `authenticated` collection inside the deployment, one reading a `public`
-/// collection at a surface that leaves it, and one reading none beside one that reads, so a vector
-/// accepted or refused for the wrong reason goes red.
+/// collection at a surface that leaves it, one reading none beside one that reads, and one reading an
+/// `uploads` collection, so a vector accepted or refused for the wrong reason goes red.
 let narrativeKnowledgeFindings (p: Profile) (read: string -> JsonElement) : string list = [
     let rules = [ "narrative-knowledge-undeclared"; "narrative-knowledge-forbidden" ]
     let mutable inside = false
     let mutable outside = false
     let mutable none = false
+    let mutable uploads = false
     let refused = Collections.Generic.HashSet<string>()
 
     for e in vectorEntries p do
@@ -1882,6 +1890,9 @@ let narrativeKnowledgeFindings (p: Profile) (read: string -> JsonElement) : stri
                     then
                         outside <- true
 
+                    if reads |> List.exists (uploadCollections doc).Contains then
+                        uploads <- true
+
                 if
                     not (knowledgeReads doc).IsEmpty
                     && nodesOfKind "groundedNarrative" doc
@@ -1904,6 +1915,9 @@ let narrativeKnowledgeFindings (p: Profile) (read: string -> JsonElement) : stri
 
     if not none then
         "no accepted vector carries a narrative reading no knowledge beside one that reads it, so §P3.4 went untested"
+
+    if not uploads then
+        "no accepted narrative reads an uploads collection, so §P4.98 went untested"
 ]
 
 // ── 3h. a narrative's address ────────────────────────────────────────
@@ -2968,6 +2982,127 @@ let narrativeLearningFindings (p: Profile) (read: string -> JsonElement) : strin
 
     if learning = 0 then
         "no accepted vector carries a learning loop, so §P3.24 went untested"
+]
+
+// ── 3m. a tolerance trigger's derived figure ─────────────────────────
+
+/// §P4.24's derived-figure clauses (8.2) over one composition: each trigger naming a `denominator` or a `level`, held
+/// to the fact table, hierarchy and metric definitions the composition declares. Each fault is a kind and a sentence.
+let private toleranceFigureFaults (doc: JsonElement) : (string * string) list = [
+    let modules = nodesOfKind "moduleRef" doc
+
+    let byId (items: JsonElement list) =
+        items
+        |> List.choose (fun item -> str "id" item |> Option.map (fun id -> id, item))
+        |> Map.ofList
+
+    let tables = modules |> List.collect (elements "factTables") |> byId
+
+    let hierarchies =
+        modules
+        |> List.collect (elements "subjectDefinitions")
+        |> byId
+        |> Map.map (fun _ h -> strings (prop "levels" h))
+
+    let additive =
+        modules
+        |> List.collect (elements "metricDefinitions")
+        |> List.filter (fun m -> prop "rollUp" m |> Option.bind (str "kind") = Some "additive")
+        |> List.choose (str "id")
+        |> Set.ofList
+
+    for n in nodesOfKind "groundedNarrative" doc do
+        for t in elements "triggers" n do
+            let at =
+                sprintf
+                    "%s: the trigger on %s"
+                    (str "id" n |> Option.defaultValue "?")
+                    (str "table" t |> Option.defaultValue "?")
+
+            let metric = str "metric" t
+            let denominator = str "denominator" t
+
+            match str "table" t |> Option.bind tables.TryFind with
+            | None -> ()
+            | Some table ->
+                let definition = prop "definition" table
+
+                match denominator with
+                | Some d when Some d = metric -> "itself", sprintf "%s divides its metric by itself" at
+                | Some d when not (List.contains d (strings (prop "metrics" table))) ->
+                    "denominator", sprintf "%s divides by %s, which its table does not carry" at d
+                | Some d when
+                    definition
+                    |> Option.exists (
+                        elements "columns"
+                        >> List.exists (fun c -> str "metric" c = Some d && str "shape" c <> Some "scalar")
+                    )
+                    ->
+                    "denominator", sprintf "%s divides by %s, which its table does not carry as a scalar" at d
+                | _ -> ()
+
+                match str "level" t with
+                | None -> ()
+                | Some level ->
+                    let levels =
+                        definition
+                        |> Option.bind (str "hierarchy")
+                        |> Option.bind hierarchies.TryFind
+                        |> Option.defaultValue []
+
+                    let own =
+                        definition
+                        |> Option.bind (str "level")
+                        |> Option.bind (fun own -> List.tryFindIndex ((=) own) levels)
+
+                    match List.tryFindIndex ((=) level) levels, own with
+                    | None, _ -> "level", sprintf "%s sums to %s, which its hierarchy does not have" at level
+                    | Some kept, Some own when kept >= own ->
+                        "above", sprintf "%s sums to %s, which is not above its table's own level" at level
+                    | _ ->
+                        for summed in Option.toList metric @ Option.toList denominator do
+                            if not (additive.Contains summed) then
+                                "additive", sprintf "%s sums %s, which is not declared additive" at summed
+]
+
+/// §P4.24's derived-figure clauses, executed over every vector. Only a `narrative-malformed` vector may fail them,
+/// every kind of fault is exhibited by one, and the accepted vectors carry a roll-up, a ratio summed to a level and
+/// a ratio cell by cell, so a vector accepted or refused for the wrong reason goes red.
+let toleranceFigureFindings (p: Profile) (read: string -> JsonElement) : string list = [
+    let exhibited = Collections.Generic.HashSet<string>()
+    let carried = Collections.Generic.HashSet<string>()
+
+    for e in vectorEntries p do
+        let id = str "id" e |> Option.defaultValue "?"
+        let doc = read (str "file" e |> Option.defaultValue "")
+        let faults = toleranceFigureFaults doc
+
+        match str "reject" e with
+        | Some "narrative-malformed" ->
+            for kind, _ in faults do
+                exhibited.Add kind |> ignore
+        | Some rule ->
+            for _, fault in faults do
+                sprintf "%s: refused as %s, and it also fails §P4.24: %s" id rule fault
+        | None ->
+            for _, fault in faults do
+                sprintf "%s: §P4.24 refuses it, and the vector does not say so: %s" id fault
+
+            if str "kind" e = Some "round-trip" || str "kind" e = Some "accept" then
+                for t in nodesOfKind "groundedNarrative" doc |> List.collect (elements "triggers") do
+                    match str "denominator" t, str "level" t with
+                    | None, Some _ -> carried.Add "a roll-up" |> ignore
+                    | Some _, Some _ -> carried.Add "a ratio summed to a level" |> ignore
+                    | Some _, None -> carried.Add "a ratio cell by cell" |> ignore
+                    | None, None -> ()
+
+    for kind in [ "itself"; "denominator"; "level"; "above"; "additive" ] do
+        if not (exhibited.Contains kind) then
+            sprintf "no narrative-malformed vector commits a %s fault in a derived figure, so it went untested" kind
+
+    for figure in [ "a roll-up"; "a ratio summed to a level"; "a ratio cell by cell" ] do
+        if not (carried.Contains figure) then
+            sprintf "no accepted vector's trigger asks about %s, so §P3.4's derived figure went untested" figure
 ]
 
 // ── 3n. the member grammar ───────────────────────────────────────────
@@ -4590,6 +4725,11 @@ let tests =
 
         test "the document's tables and the registry say the same things" { expectNone (documentFindings (load ())) }
 
+        test "a tolerance trigger's derived figure names what its table declares, above its level, summing what adds" {
+            let p = load ()
+            expectNone (toleranceFigureFindings p (readVector p))
+        }
+
         test "the setting grammars admit every accepted vector and refuse every knob-value-unregistered one" {
             expectNone (grammarFindings (load ()))
         }
@@ -4623,7 +4763,7 @@ let tests =
             expectNone (knowledgeCollectionFindings p (readVector p))
         }
 
-        test "a narrative reads only declared knowledge with files that its readers may see" {
+        test "a narrative reads only declared knowledge that its readers may see" {
             let p = load ()
             expectNone (narrativeKnowledgeFindings p (readVector p))
         }
@@ -5293,9 +5433,20 @@ let tests =
                 // a knowledge vector refused, or accepted, for the wrong reason.
                 "the accepted narrative reading an undeclared collection",
                 knowledgeWith knowledgeVector [ "[\"policies\",\"market-notes\"]", "[\"policies\",\"pricing\"]" ]
-                "the accepted narrative reading the upload collection",
-                knowledgeWith knowledgeVector [ "[\"policies\",\"market-notes\"]", "[\"team-documents\"]" ]
-                "the undeclared vector reading only declared files",
+                "an exported narrative reading the authenticated upload collection",
+                knowledgeWith "grounded-narrative-knowledge-uploads" [
+                    "\"surface\":\"narrativePublication\"", "\"surface\":\"export\""
+                    "[\"policies\",\"team-documents\"]", "[\"team-documents\"]"
+                ]
+                "the accepted uploads vector reading no uploads collection",
+                knowledgeWith "grounded-narrative-knowledge-uploads" [
+                    "[\"policies\",\"team-documents\"]", "[\"policies\"]"
+                ]
+                "the uploads forbidden vector kept inside the deployment",
+                knowledgeWith "reject-narrative-knowledge-uploads-forbidden" [
+                    "\"surface\":\"export\"", "\"surface\":\"narrativePublication\""
+                ]
+                "the undeclared vector reading only declared collections",
                 knowledgeWith "reject-narrative-knowledge-undeclared" [
                     "[\"policies\",\"pricing\",\"team-documents\"]", "[\"policies\"]"
                 ]

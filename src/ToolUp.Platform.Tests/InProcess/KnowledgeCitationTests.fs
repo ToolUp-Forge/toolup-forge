@@ -115,6 +115,51 @@ let private documents = [
     document "doc-minutes" "minutes.md" minutesHash 1 "board"
 ]
 
+/// The team a narrative runs in, and the storage scope its users' uploads
+/// are written to.
+let private teamId = "team-1"
+
+let private teamStorage = StorageScope.ofKey true (ScopeKey.Team(TeamId teamId))
+
+let private calendarHash = hex 'e'
+let private notesHash = hex 'f'
+let private firstNotesHash = hex '9'
+
+let private uploaded (id: string) (fileName: string) (hash: string) (version: int) : KnowledgeDocument = {
+    document id fileName hash version teamDocuments.Id with
+        UploadedBy = "analyst"
+        Tags = []
+}
+
+/// The team's own container: a trading calendar, call notes at their second
+/// version, an upload that recorded no hash, a note and a failed upload.
+let private uploads = [
+    uploaded "up-calendar" "calendar.md" calendarHash 1
+    uploaded "up-notes" "call-notes.md" notesHash 2
+    {
+        uploaded "up-unpinned" "loose.md" (hex '1') 1 with
+            ContentHash = None
+    }
+    {
+        uploaded "up-note" "Desk note" (hex '2') 1 with
+            Source =
+                Note {
+                    Title = "Desk note"
+                    Author = "analyst"
+                    CreatedAt = DateTimeOffset.UnixEpoch
+                    LastEditedAt = None
+                }
+    }
+    {
+        uploaded "up-failed" "broken.md" (hex '3') 1 with
+            Status = Failed "unreadable"
+    }
+]
+
+/// A passage of an uploaded document, pinned by the hash its citation records.
+let private pinned (documentId: string) (version: int) (hash: string) (locator: int) =
+    sprintf "%s/%s@%d~%s#%d" teamDocuments.Id documentId version hash locator
+
 let private narrator = KnowledgeCitation.readerOf "narrator"
 
 let private resolve (id: string) =
@@ -197,10 +242,57 @@ let private storageWith (docs: KnowledgeDocument list) =
 
     storage
 
+/// The deployment's index, and `docs` in the container of `scope`.
+let private storageWithUploads (scope: StorageScope) (docs: KnowledgeDocument list) =
+    let storage = storageWith documents
+    saveIndex storage scope.Container docs |> Async.RunSynchronously
+    storage
+
+/// What the registered kind resolves `id` to for a narrative run in `scopeId`.
+let private resolveIn (collections: KnowledgeCollectionSet) (storage: IBlobStorage) (scopeId: string) (id: string) =
+    (KnowledgeCitableReferenceKind(collections, Some storage) :> ICitableReferenceKind).Resolve(scopeId, "narrator", id)
+    |> Async.RunSynchronously
+
+let private resolveUploaded (id: string) =
+    resolveIn set (storageWithUploads teamStorage uploads) teamId id
+
+/// A pipeline that answers `matches` and records what it was asked, and as whom.
+let private recordingPipeline (matches: VectorMatch list) =
+    let asked = ResizeArray<RetrievalRequest * AccessContext>()
+
+    { new IRetrievalPipeline with
+        member _.Retrieve request access =
+            asked.Add((request, access))
+            async.Return matches
+
+        member _.Index _ _ _ = async.Return()
+        member _.DeleteByScope _ = async.Return()
+    },
+    asked
+
 let private runContext () =
     let ctx = DefaultHttpContext()
     AccessContext.stamp ctx.Items narrator
     ctx :> HttpContext
+
+/// The request context a narrative run in the team carries, as the run stamps
+/// it: its principal, a member of the team, and the team's storage scope.
+let private teamRunContext () =
+    let ctx = DefaultHttpContext()
+
+    AccessContext.stamp ctx.Items {
+        AccessContext.carrying "narrative run" (TeamMember("narrator", teamId)) with
+            StorageScope = Some teamStorage
+    }
+
+    ctx :> HttpContext
+
+let private passagesOf (answer: string) =
+    use parsed = JsonDocument.Parse answer
+
+    parsed.RootElement.GetProperty("passages").EnumerateArray()
+    |> Seq.map (fun p -> p.GetProperty("reference").GetString(), p.GetProperty("citation").GetString())
+    |> List.ofSeq
 
 let private toolNames (tools: (AIToolDefinition * (HttpContext -> string -> Async<string>)) list) =
     tools |> List.map (fun (definition, _) -> definition.Name)
@@ -408,17 +500,17 @@ let tests =
                     "the instruction names no knowledge tool"
             }
 
-            test "only collections with declared files are read" {
-                let uploadsOnly =
+            test "only collections the composition declares are read" {
+                let undeclared =
                     KnowledgeReadsToolSource(
                         {
-                            Reads = Map.ofList [ "daily", [ "team-documents"; "pricing" ] ]
+                            Reads = Map.ofList [ "daily", [ "pricing" ] ]
                         },
                         deps
                     )
                     :> IGroundedNarrativeToolSource
 
-                Expect.isEmpty (uploadsOnly.ToolsFor daily) ""
+                Expect.isEmpty (undeclared.ToolsFor daily) ""
             }
 
             test "the tool returns passages of declared documents, each with the reference that resolves" {
@@ -466,6 +558,209 @@ let tests =
             }
         ]
 
+        testList "an uploaded document" [
+            let calendar = pinned "up-calendar" 1 calendarHash 1
+
+            test "a passage is current while the document holds the bytes its citation pins" {
+                Expect.equal (resolveUploaded calendar) (CitableReferenceCurrent([ "calendar.md" ], None)) ""
+            }
+
+            test "a document replaced by a later version is superseded by that version and its bytes" {
+                Expect.equal
+                    (resolveUploaded (pinned "up-notes" 1 firstNotesHash 0))
+                    (CitableReferenceSuperseded(Some(kref (sprintf "team-documents/up-notes@2~%s" notesHash))))
+                    ""
+            }
+
+            test "a removed document, other bytes, and anything the upload did not pin do not resolve" {
+                for id in
+                    [
+                        pinned "up-gone" 1 calendarHash 0
+                        pinned "up-calendar" 1 notesHash 0
+                        pinned "up-calendar" 2 calendarHash 0
+                        pinned "up-calendar" 1 calendarHash 3
+                        "team-documents/up-calendar@1#0"
+                        pinned "up-unpinned" 1 (hex '1') 0
+                        pinned "up-note" 1 (hex '2') 0
+                        pinned "up-failed" 1 (hex '3') 0
+                        sprintf "policies/doc-trading@1~%s#1" tradingHash
+                        pinned "up-calendar" 1 (calendarHash.ToUpperInvariant()) 0
+                        pinned "up-calendar" 1 (calendarHash.Substring 1) 0
+                        (pinned "up-calendar" 1 calendarHash 0).Replace("team-documents/", "pricing/")
+                    ] do
+                    Expect.equal (resolveUploaded id) CitableReferenceUnresolved id
+            }
+
+            test "only the uploads of the scope the narrative runs in are read" {
+                let storage = storageWithUploads teamStorage uploads
+
+                Expect.equal (resolveIn set storage "team-2" calendar) CitableReferenceUnresolved "another team"
+
+                let userStorage = StorageScope.ofKey true (ScopeKey.User(UserId "analyst-7"))
+
+                Expect.equal
+                    (resolveIn set (storageWithUploads userStorage uploads) "analyst-7" calendar)
+                    (CitableReferenceCurrent([ "calendar.md" ], None))
+                    "a user's own scope"
+            }
+
+            test "a reader the collection's audience does not admit is withheld, naming the collection" {
+                let confined = {
+                    set with
+                        Collections = [
+                            policies
+                            {
+                                teamDocuments with
+                                    Audience = KnowledgeCollectionAudience.Scope [ "board" ]
+                            }
+                        ]
+                }
+
+                Expect.equal
+                    (resolveIn confined (storageWithUploads teamStorage uploads) teamId calendar)
+                    (CitableReferenceWithheld(KnowledgeCitation.policyOf teamDocuments.Id))
+                    ""
+            }
+
+            test "a narrative that reads the uploads collection is given the knowledge tool" {
+                let source =
+                    KnowledgeReadsToolSource(
+                        {
+                            Reads = Map.ofList [ "daily", [ teamDocuments.Id ] ]
+                        },
+                        {
+                            Set = set
+                            Storage = Some(storageWithUploads teamStorage uploads)
+                            Pipeline = Some(fixedPipeline [])
+                        }
+                    )
+                    :> IGroundedNarrativeToolSource
+
+                Expect.equal (toolNames (source.ToolsFor daily)) [ KnowledgeToolName ] ""
+            }
+
+            test "the tool returns passages of the run's own uploads, each pinned by the hash that resolves" {
+                let pipeline, asked =
+                    recordingPipeline [
+                        {
+                            chunk "up-calendar:chunk:1" 0.9 with
+                                Scope = Team teamId
+                        }
+                        {
+                            chunk "up-unpinned:chunk:0" 0.95 with
+                                Scope = Team teamId
+                        }
+                        {
+                            chunk "up-note:chunk:0" 0.85 with
+                                Scope = Team teamId
+                        }
+                        {
+                            chunk "elsewhere:chunk:0" 0.8 with
+                                Scope = Team teamId
+                        }
+                    ]
+
+                let storage = storageWithUploads teamStorage uploads
+
+                let answer =
+                    KnowledgeReadsTool.execute
+                        {
+                            Set = set
+                            Storage = Some storage
+                            Pipeline = Some pipeline
+                        }
+                        [ teamDocuments ]
+                        (teamRunContext ())
+                        """{"query":"campaign"}"""
+                    |> Async.RunSynchronously
+
+                Expect.equal
+                    (passagesOf answer)
+                    [ kref calendar, "calendar.md" ]
+                    "an upload that pins nothing, a note and a loose chunk are not offered"
+
+                Expect.equal
+                    (asked
+                     |> Seq.map (fun (request, access) -> request.Scopes, access.TeamId)
+                     |> List.ofSeq)
+                    [ [ Team teamId ], Some teamId ]
+                    "the run's own scope is read, as a member of its team"
+
+                Expect.equal
+                    (resolveIn set storage teamId calendar)
+                    (CitableReferenceCurrent([ "calendar.md" ], None))
+                    "the reference the tool returned resolves current"
+            }
+
+            test "the tool offers nothing a reader outside the audience may not see" {
+                let confined = {
+                    teamDocuments with
+                        Audience = KnowledgeCollectionAudience.Scope [ "board" ]
+                }
+
+                let pipeline, asked =
+                    recordingPipeline [
+                        {
+                            chunk "up-calendar:chunk:1" 0.9 with
+                                Scope = Team teamId
+                        }
+                    ]
+
+                let answer =
+                    KnowledgeReadsTool.execute
+                        {
+                            Set = { set with Collections = [ confined ] }
+                            Storage = Some(storageWithUploads teamStorage uploads)
+                            Pipeline = Some pipeline
+                        }
+                        [ confined ]
+                        (teamRunContext ())
+                        """{"query":"campaign"}"""
+                    |> Async.RunSynchronously
+
+                Expect.isEmpty (passagesOf answer) "no passage"
+                Expect.isEmpty asked "nothing is retrieved"
+            }
+
+            test "an empty uploads collection publishes as before" {
+                let answer =
+                    KnowledgeReadsTool.execute
+                        {
+                            Set = set
+                            Storage = Some(storageWith documents)
+                            Pipeline = Some(fixedPipeline [])
+                        }
+                        [ teamDocuments ]
+                        (teamRunContext ())
+                        """{"query":"campaign"}"""
+                    |> Async.RunSynchronously
+
+                Expect.isEmpty (passagesOf answer) "nothing to cite"
+
+                match check [ Paragraph [ Text "Orders held steady." ] ] with
+                | Grounded citations -> Expect.isEmpty citations "a narrative citing no passage grounds as before"
+                | Ungrounded offences -> failtestf "refused: %A" offences
+            }
+
+            test "a number grounded in an uploaded passage is still refused" {
+                let cited = kref calendar
+
+                let resolveUpload (reference: string) =
+                    if reference = cited then
+                        GroundingCurrent([ "calendar.md" ], None, false)
+                    else
+                        GroundingUnresolved
+
+                let verdict =
+                    NarrativeGrounding.check
+                        NarrativeGrounding.defaultPolicy
+                        resolveUpload
+                        (docOf [ Paragraph [ Metric("the campaign uplift", "12%", Some cited) ] ])
+
+                Expect.equal (reasons verdict) [ KnowledgeGroundsNoFigure cited ] ""
+            }
+        ]
+
         testList "the reads" [
             let narratives = [
                 daily
@@ -484,23 +779,27 @@ let tests =
                 Expect.isEmpty (problems [ "daily", [ "policies" ] ]) ""
             }
 
+            test "a narrative reading the uploads collection its surface admits is honoured" {
+                Expect.isEmpty (problems [ "daily", [ "policies"; "team-documents" ] ]) ""
+            }
+
             test "a read no host could honour is refused, one refusal per fault" {
                 let refused =
                     problems [
                         "missing", [ "policies" ]
                         "daily", [ "pricing"; "team-documents"; "board" ]
                         "weekly", [ "policies"; "policies" ]
-                        "emailed", [ "policies" ]
+                        "emailed", [ "policies"; "team-documents" ]
                     ]
 
                 for expected in
                     [
                         "'missing', which the application does not register"
                         "'pricing', which the composition does not declare"
-                        "'team-documents', which declares no files"
                         "'board' does not admit"
                         "names knowledge collection 'policies' twice"
                         "FactEmail, which the audience of knowledge collection 'policies' does not admit"
+                        "FactEmail, which the audience of knowledge collection 'team-documents' does not admit"
                     ] do
                     Expect.exists refused (fun r -> r.Contains expected) expected
 

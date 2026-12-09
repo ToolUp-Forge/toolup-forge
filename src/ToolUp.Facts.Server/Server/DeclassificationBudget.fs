@@ -9,22 +9,22 @@ open ToolUp.Remoting.Json.SystemTextJson
 open ToolUp.Platform
 open ToolUp.Platform.Compose
 
-// ─── Phase 675 — declassification budgets at the grounding tier ──────
+// ─── Declassification budgets at the grounding tier ──────────────────
 //
-// Phase 562 made a declassification routine *data*: a catalog entry whose
+// A declassification routine is *data*: a catalog entry whose
 // output is disclosable regardless of tainted inputs, because the
-// operation is an approved information-losing transform. Phase 674 made
-// clearance per-party. Neither counts. A routine that is safe to cross
+// operation is an approved information-losing transform, and clearance
+// is per-party. Neither counts. A routine that is safe to cross
 // once is a routine a counterparty may cross a thousand times, and the
 // taint walk — a pure function of the derivation graph in front of it —
 // cannot notice, because every single crossing was permitted. That is the
-// same gap the federation tier had before Phase 190, and it has the same
+// same gap the federation tier had before its privacy-budget ledger, and it has the same
 // answer: a cumulative ledger beside the per-query verdict.
 //
 // **Reuse, not rebuild.** The value types, the `IPrivacyBudgetLedger`
 // seam, the two ledger implementations and the blob-backed CAS store are
-// Phase 190's, consumed from `ToolUp.Platform` where Phase 675 moved
-// them; nothing here re-implements any of it. What this file adds is the
+// the federation ledger's, consumed from `ToolUp.Platform`, where they
+// were moved; nothing here re-implements any of it. What this file adds is the
 // grounding tier's own vocabulary — a budget declared per routine,
 // accounted per contributing party — and the binding into
 // `FactDisclosureGate`.
@@ -36,7 +36,7 @@ open ToolUp.Platform.Compose
 //     whose derivation crosses that routine is DENIED — a typed,
 //     audited refusal on exactly the path a policy denial takes, so a
 //     handler has no say in it (GP 6).
-//   * The accounting is ATOMIC, because it is the Phase 190 ledger's:
+//   * The accounting is ATOMIC, because it is the federation ledger's:
 //     reservations go through a conditional (compare-and-swap) write, so
 //     N concurrent disclosures against one remaining unit admit exactly
 //     one.
@@ -47,7 +47,7 @@ open ToolUp.Platform.Compose
 //   * One party's budget is never spent by another's crossing. The
 //     charge follows `TaintCrossing.AcceptedScopes` — the parties that
 //     accepted this routine as a declassifier of their OWN data — which
-//     is the same set Phase 674's conjunction cleared.
+//     is the same set the per-party conjunction cleared.
 //
 // ── What this does NOT guarantee, stated plainly ──
 //
@@ -55,7 +55,7 @@ open ToolUp.Platform.Compose
 // guarantee**, and the distinction is load-bearing rather than
 // pedantic. ε-differential privacy is a property of a RANDOMISED
 // mechanism: an answer is ε-DP because calibrated noise was added to it.
-// A declassification routine as Phase 562 defines it is a DETERMINISTIC
+// A declassification routine as defined here is a DETERMINISTIC
 // operation — an aggregation over k, an approved index formula — and
 // summing charges over deterministic answers bounds nothing formally.
 // What it bounds is **how many questions were asked** under a declared
@@ -64,7 +64,7 @@ open ToolUp.Platform.Compose
 // that number ε would be false, so this file does not let you.
 //
 // ε becomes chargeable exactly when something randomises: a routine that
-// names the `INoiseMechanism` (Phase 481) it draws calibrated noise from
+// names the `INoiseMechanism` it draws calibrated noise from
 // may declare `ChargedEpsilon`, and a routine that names none may not.
 // **That is refused at REGISTRATION** (`DeclassificationBudgetConfig`
 // validates before a config exists), not documented and hoped for — a
@@ -92,7 +92,7 @@ open ToolUp.Platform.Compose
 //     the total lifetime disclosure through a routine; `DailyBudget` /
 //     `MonthlyBudget` let a patient counterparty spend it again.
 //
-// ── Phase 679 — the ceiling moves only by countersigned amendment ──
+// ── The ceiling moves only by countersigned amendment ──
 //
 // A ceiling declared above is a term of an agreement, and it is the term
 // most often asked to move mid-engagement — the analysis needed one more
@@ -103,7 +103,7 @@ open ToolUp.Platform.Compose
 // disclose, made by one party alone, which is precisely the act the
 // clean-room's D2 principle forbids.
 //
-// So the raise itself is a countersigned subject (Phase 676's
+// So the raise itself is a countersigned subject (the roster's
 // `BudgetAmendment`, declared beside the registry) and the ceiling in
 // force is DERIVED rather than stored:
 //
@@ -148,12 +148,12 @@ open ToolUp.Platform.Compose
 // gate holds `None`, takes one option match on a path that already
 // matched an option, reads no ledger and allocates nothing — the
 // disclosure verdict, the event count and every audit payload are
-// byte-for-byte the Phase 674 gate's (GP 11).
+// byte-for-byte the per-party gate's (GP 11).
 //
 // The amendment facet is a second, narrower opt-in inside that one: a
 // budget config declaring no amendments consults no registry, reads no
 // ledger reading, writes no audit row and reserves against the declared
-// ceiling — byte-for-byte the Phase 675 path (GP 11 / GP 13). So is a
+// ceiling — byte-for-byte the budget path without amendments (GP 11 / GP 13). So is a
 // crossing whose (routine, party) pair has no declared amendment, which
 // is the common case in a deployment that has amended one budget.
 
@@ -194,7 +194,7 @@ type DeclassificationBudget = {
     OperationId: string
     /// What is charged, and against what ceiling.
     Charge: DeclassificationCharge
-    /// The Phase 481 `INoiseMechanism` this routine draws calibrated
+    /// The `INoiseMechanism` this routine draws calibrated
     /// noise from, named for the audit trail. `None` ⇒ the routine is
     /// deterministic ⇒ `ChargedEpsilon` is refused at registration.
     ///
@@ -223,7 +223,7 @@ type DeclassificationBudget = {
 module DeclassificationBudget =
 
     /// The party a budget is accounted against when the routine cleared
-    /// no *scoped* policy — a Phase 562 deployment that declares no
+    /// no *scoped* policy — a deployment that declares no
     /// contributor scope at all, or a crossing over unscoped policies.
     ///
     /// A real bucket rather than "skip the accounting": a single-party
@@ -241,7 +241,7 @@ module DeclassificationBudget =
     [<Literal>]
     let ScopePrefix = "declassify:"
 
-    /// The `BudgetScope.TemplateId` for one routine. Exposed (Phase 679)
+    /// The `BudgetScope.TemplateId` for one routine. Exposed
     /// because an amendment is keyed on the template id, and a caller
     /// that concatenated the prefix itself would be one typo away from
     /// amending a budget nothing accounts under — silently, since an
@@ -340,7 +340,7 @@ module DeclassificationBudget =
             $"the declassification routine '{budget.OperationId}' declares a reservation TTL of {budget.ReservationTtl}; a reservation that expires before it is settled is reclaimed on the spot and the accounting admits everything"
     ]
 
-    /// The Phase 190 accounting policy this declaration reduces to.
+    /// The accounting policy this declaration reduces to.
     ///
     /// The reduction is the reuse: a crossing count is accounted by the
     /// identical ledger arithmetic an ε is, charging one unit per
@@ -385,14 +385,14 @@ module DeclassificationBudget =
         }
 
     /// The parties a crossing is charged to: the contributing parties
-    /// that accepted this routine (Phase 674), or the single unscoped
+    /// that accepted this routine, or the single unscoped
     /// bucket when the crossing cleared no party-scoped policy.
     let chargedParties (acceptedScopes: string list) : string list =
         match acceptedScopes |> List.distinct |> List.sort with
         | [] -> [ UnscopedParty ]
         | parties -> parties
 
-// ─── Phase 679 — countersigned amendment, at the grounding tier ──────
+// ─── Countersigned amendment, at the grounding tier ──────────────────
 
 /// What one declared amendment did when the ceiling was resolved.
 ///
@@ -589,7 +589,7 @@ type DeclassificationAmendmentConfig = {
     Registry: ICountersignatureRegistry
     /// The parties every amendment here is agreed under. Signed into
     /// each record and part of the evaluation key, so adding a party
-    /// re-opens approval rather than inheriting it (Phase 676).
+    /// re-opens approval rather than inheriting it.
     Roster: string list
     /// The declared amendments, in the order the chain folds.
     Amendments: BudgetAmendment list
@@ -605,8 +605,8 @@ module DeclassificationAmendmentConfig =
 
     /// Build the config, or every reason it is unenforceable.
     ///
-    /// An EMPTY roster is refused rather than accepted-and-inert. Phase
-    /// 676 evaluates an empty roster as pending — "everyone has agreed"
+    /// An EMPTY roster is refused rather than accepted-and-inert. The
+    /// amendment evaluator treats an empty roster as pending — "everyone has agreed"
     /// must not be satisfiable by there being no one — so an empty roster
     /// here would produce a config whose every amendment silently never
     /// applies, which reads at the composition site exactly like one that
@@ -697,9 +697,9 @@ type DeclassificationBudgetConfig = {
     /// without waiting for one. Production passes
     /// `DateTimeOffset.UtcNow`.
     Now: unit -> DateTimeOffset
-    /// Phase 679 — the countersigned amendments that may move a declared
-    /// ceiling. `None` (the default, and what every pre-679 composition
-    /// produces) leaves every ceiling exactly as declared: no registry
+    /// The countersigned amendments that may move a declared
+    /// ceiling. `None` (the default, and what every composition without
+    /// amendments produces) leaves every ceiling exactly as declared: no registry
     /// is consulted, no ledger reading taken, no audit row written
     /// (GP 11 / GP 13).
     Amendments: DeclassificationAmendmentConfig option
@@ -759,7 +759,7 @@ module DeclassificationBudgetConfig =
     let budgetFor (config: DeclassificationBudgetConfig) (operationId: string) : DeclassificationBudget option =
         config.Budgets.TryFind operationId
 
-    /// Phase 679 — arm the amendment facet: declared ceilings may be
+    /// Arm the amendment facet: declared ceilings may be
     /// moved by an amendment the roster has countersigned over the exact
     /// delta. Refuses at compose time on an amendment declaring nothing
     /// enforceable (`DeclassificationAmendmentConfig.create`).
@@ -777,7 +777,7 @@ module DeclassificationBudgetConfig =
                 Amendments = Some amendments
         }
 
-/// Phase 679 — folding a declared ceiling through its countersigned
+/// Folding a declared ceiling through its countersigned
 /// amendments.
 ///
 /// Pure with respect to the ceiling: nothing is stored, so the answer is
@@ -979,7 +979,7 @@ module DeclassificationBudgetGate =
                         let party = List.head parties
                         parties <- List.tail parties
 
-                        // Phase 679 — the ceiling in force for THIS
+                        // The ceiling in force for THIS
                         // party, which is the declared one folded
                         // through every amendment the roster has
                         // countersigned and that still chains. Resolved

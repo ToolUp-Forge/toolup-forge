@@ -66,17 +66,41 @@ let private Band = "band"
 [<Literal>]
 let private Change = "reading-change"
 
+[<Literal>]
+let private Sales = "site.sales"
+
+[<Literal>]
+let private Revenue = "revenue"
+
+[<Literal>]
+let private Visits = "visits"
+
+[<Literal>]
+let private Score = "score"
+
+[<Literal>]
+let private SalesChange = "sales-change"
+
 let private metric (id: string) : MetricDefinition = {
     ToolUp.Platform.Tests.KernelFixtures.metric id id "1" "unit" "" with
         Direction = HigherIsBetter
 }
 
+let private additive (id: string) : MetricDefinition = {
+    metric id with
+        RollUp = Some(RollUp.Additive(DecimalText.ofDecimal 0m))
+}
+
 let private registry: IMetricRegistry =
     MetricRegistry.build
-        ([ Temperature; Humidity; Band; Pressure ]
-         |> List.map (fun id -> {
+        ([
+            yield! [ Temperature; Humidity; Band; Pressure; Score ] |> List.map metric
+            additive Revenue
+            additive Visits
+         ]
+         |> List.map (fun definition -> {
              MetricRegistration.Module = "sensors"
-             Definition = metric id
+             Definition = definition
          }))
         [
             {
@@ -85,6 +109,15 @@ let private registry: IMetricRegistry =
                     Id = "sensors"
                     Name = "Sensors"
                     Levels = [ "sensor" ]
+                    Calendar = None
+                }
+            }
+            {
+                SubjectRegistration.Module = "sensors"
+                Definition = {
+                    Id = "sites"
+                    Name = "Sites"
+                    Levels = [ "region"; "site" ]
                     Calendar = None
                 }
             }
@@ -114,6 +147,14 @@ let private tables: IFactTableRegistry =
                 table Pressures Pressure FactTableValueShape.Scalar with
                     HistoryMode = FactTableHistoryMode.Replace
             }
+            {
+                table Sales Revenue FactTableValueShape.Scalar with
+                    Hierarchy = "sites"
+                    Level = "site"
+                    Columns =
+                        [ Revenue; Visits; Score ]
+                        |> List.map (fun column -> FactTableDefinition.column column FactTableValueShape.Scalar)
+            }
          ]
          |> List.map (fun definition -> {
              FactTableRegistration.Module = "sensors"
@@ -125,6 +166,18 @@ let private trigger (tolerance: Tolerance) : ToleranceTrigger = {
     RunKey = Change
     Table = Readings
     Metric = Temperature
+    Figure = ToleranceFigure.Cell
+    Subjects = None
+    Comparison = ToleranceComparison.PreviousDelivery
+    Tolerance = tolerance
+}
+
+/// A trigger over the sales table's revenue, read as `figure`.
+let private salesTrigger (figure: ToleranceFigure) (tolerance: Tolerance) : ToleranceTrigger = {
+    RunKey = SalesChange
+    Table = Sales
+    Metric = Revenue
+    Figure = figure
     Subjects = None
     Comparison = ToleranceComparison.PreviousDelivery
     Tolerance = tolerance
@@ -259,6 +312,7 @@ type private World(triggers: ToleranceTrigger list, ?withScheduler: bool, ?store
         ToleranceTrigger.decorate
             triggers
             (fun () -> Some tables)
+            (fun () -> Some registry)
             (fun () ->
                 Some(
                     if defaultArg storeFaults false then
@@ -349,6 +403,35 @@ let private moved (registration: JobRegistration) =
 
 let private namesSubject (subject: string) (entry: string) =
     entry.StartsWith(sprintf "move:%s:%s:%s:" Readings Temperature subject, StringComparison.Ordinal)
+
+/// A delivery of one period of the sales table, as one unit of work: each row a
+/// site's path and its cells.
+let private deliverSales (world: World) (n: int) (input: char) (rows: (string list * (string * FactValue) list) list) =
+    let scope = TestScope.resolved scopeId
+
+    inUnit scope (fun () ->
+        world.Publish(
+            scope,
+            Sales,
+            n,
+            input,
+            rows
+            |> List.map (fun (path, values) -> {
+                Subject = path
+                Period = day n
+                Values = Map.ofList values
+            })
+        ))
+
+let private figure (value: decimal) = Scalar(DecimalText.ofDecimal value)
+
+/// A site's revenue and visits.
+let private site (region: string) (name: string) (revenue: decimal) (visits: decimal) =
+    [ region; name ], [ Revenue, figure revenue; Visits, figure visits; Score, figure 1m ]
+
+/// The mark a derived move names a period by.
+let private periodMark (n: int) =
+    "@" + (Instant.toDateTime (day n).From).ToString("yyyyMMdd'T'HHmmss.fffffff'Z'")
 
 // ─── The firing rule ──────────────────────────────────────────────────
 
@@ -959,6 +1042,186 @@ let private refusalTests =
         }
     ]
 
+// ─── Derived figures ──────────────────────────────────────────────────
+
+let private derivedTests =
+    let byRegion = ToleranceFigure.RollUp "region"
+    let perVisit = ToleranceFigure.Ratio(Visits, Some "region")
+
+    testList "derived figures" [
+
+        testCaseAsync "a roll-up fires when the sum moves beyond the tolerance, naming the subject at its level"
+        <| async {
+            let world = World [ salesTrigger byRegion (Tolerance.Absolute 5m) ]
+
+            do!
+                deliverSales world 1 'a' [
+                    site "north" "leeds" 10m 1m
+                    site "north" "york" 10m 1m
+                    site "south" "hull" 10m 1m
+                ]
+
+            do!
+                deliverSales world 2 'b' [
+                    site "north" "leeds" 14m 1m
+                    site "north" "york" 13m 1m
+                    site "south" "hull" 14m 1m
+                ]
+
+            match world.Fired with
+            | [ _, registration ] ->
+                Expect.equal
+                    (moved registration)
+                    [
+                        sprintf "move:%s:revenue summed to region:north:%s->%s" Sales (periodMark 1) (periodMark 2)
+                    ]
+                    "north's total moved by seven; south's by four, within the tolerance"
+            | fired -> failtestf "expected one firing, got %d" fired.Length
+
+            Expect.isEmpty world.Warnings "no refusal"
+        }
+
+        testCaseAsync "a roll-up does not fire when two cells move in opposite directions; a cell trigger does"
+        <| async {
+            let cells = {
+                salesTrigger ToleranceFigure.Cell (Tolerance.Absolute 5m) with
+                    RunKey = "cell-change"
+            }
+
+            let world = World [ salesTrigger byRegion (Tolerance.Absolute 5m); cells ]
+            do! deliverSales world 1 'a' [ site "north" "leeds" 10m 1m; site "north" "york" 10m 1m ]
+            do! deliverSales world 2 'b' [ site "north" "leeds" 20m 1m; site "north" "york" 0m 1m ]
+
+            Expect.equal
+                (world.Fired
+                 |> List.map (fun (_, r) -> (GroundedNarrativeTrigger.tryParsePayload r.Payload).Value.RunKey))
+                [ "cell-change" ]
+                "the total did not move, so only the cell question fired"
+        }
+
+        testCaseAsync "a ratio fires on its own move, and not when its numerator and denominator move together"
+        <| async {
+            let world = World [ salesTrigger perVisit (Tolerance.Relative 0.1m) ]
+            do! deliverSales world 1 'a' [ site "north" "leeds" 60m 6m; site "north" "york" 40m 4m ]
+            do! deliverSales world 2 'b' [ site "north" "leeds" 120m 12m; site "north" "york" 80m 8m ]
+            Expect.isEmpty world.Fired "revenue doubled and so did visits: ten a visit both times"
+
+            do! deliverSales world 3 'c' [ site "north" "leeds" 180m 12m; site "north" "york" 120m 8m ]
+
+            match world.Fired with
+            | [ _, registration ] ->
+                Expect.equal
+                    (moved registration)
+                    [
+                        sprintf
+                            "move:%s:revenue over visits, each summed to region:north:%s->%s"
+                            Sales
+                            (periodMark 2)
+                            (periodMark 3)
+                    ]
+                    "ten a visit to fifteen"
+            | fired -> failtestf "expected one firing, got %d" fired.Length
+        }
+
+        testCaseAsync "a ratio cell by cell compares each subject's own ratio"
+        <| async {
+            let world =
+                World [ salesTrigger (ToleranceFigure.Ratio(Visits, None)) (Tolerance.Absolute 1m) ]
+
+            do! deliverSales world 1 'a' [ site "north" "leeds" 10m 2m; site "north" "york" 10m 2m ]
+            do! deliverSales world 2 'b' [ site "north" "leeds" 10m 1m; site "north" "york" 11m 2m ]
+
+            match world.Fired with
+            | [ _, registration ] ->
+                Expect.equal
+                    (moved registration)
+                    [
+                        sprintf "move:%s:revenue over visits:north>leeds:%s->%s" Sales (periodMark 1) (periodMark 2)
+                    ]
+                    "leeds went from five a visit to ten; york from five to five and a half"
+            | fired -> failtestf "expected one firing, got %d" fired.Length
+        }
+
+        testCaseAsync "a zero denominator is no move, and the reading says so, never a division"
+        <| async {
+            let world = World [ salesTrigger perVisit (Tolerance.Absolute 0m) ]
+            do! deliverSales world 1 'a' [ site "north" "leeds" 10m 2m ]
+            do! deliverSales world 2 'b' [ site "north" "leeds" 30m 0m ]
+
+            Expect.isEmpty world.Fired "an undefined figure did not move"
+            Expect.isEmpty world.Warnings "not a refusal"
+
+            Expect.exists
+                world.Infos
+                (fun line -> line.Contains SalesChange && line.Contains "north" && line.Contains "zero")
+                (sprintf "the log says the denominator is zero: %A" world.Infos)
+        }
+
+        testCaseAsync "an absent denominator is no move, and the reading says so"
+        <| async {
+            let world = World [ salesTrigger perVisit (Tolerance.Absolute 0m) ]
+
+            do!
+                deliverSales world 1 'a' [
+                    [ "north"; "leeds" ], [ Revenue, figure 10m; Visits, Absent "not counted"; Score, figure 1m ]
+                ]
+
+            do! deliverSales world 2 'b' [ site "north" "leeds" 30m 2m ]
+
+            Expect.isEmpty world.Fired "an undefined figure did not move"
+            Expect.isEmpty world.Warnings "not a refusal"
+
+            Expect.exists
+                world.Infos
+                (fun line -> line.Contains "north" && line.Contains "absent")
+                (sprintf "the log says the denominator is absent: %A" world.Infos)
+        }
+
+        testCaseAsync "the run a derived move enqueued is told the figure, its subject and the two periods"
+        <| async {
+            let world =
+                World [
+                    {
+                        salesTrigger byRegion (Tolerance.Absolute 5m) with
+                            RunKey = Change
+                    }
+                ]
+
+            do! deliverSales world 1 'a' [ site "north" "leeds" 10m 1m ]
+            do! deliverSales world 2 'b' [ site "north" "leeds" 20m 1m ]
+            let registration = Seq.exactlyOne world.Fired |> snd
+            let! request = handed world.Facts registration
+
+            Expect.equal
+                request.Moves
+                [
+                    {
+                        Table = Sales
+                        Metric = "revenue summed to region"
+                        Subject = "north"
+                        From = GroundedNarrativeMoveFact.Derived(Instant.toDateTime (day 1).From)
+                        To = GroundedNarrativeMoveFact.Derived(Instant.toDateTime (day 2).From)
+                    }
+                ]
+                "the figure, by its periods: no one fact states it"
+
+            let told = (ToolUp.AI.GroundedNarrativeRun.movesInstruction request.Moves).Value
+            Expect.stringContains told "- north (revenue summed to region, table site.sales): from the figure" "named"
+            Expect.isEmpty (ToolUp.AI.GroundedNarrativeRun.overtaken request.Moves) "nothing to be overtaken"
+        }
+
+        testCaseAsync "a cell move's entry is the one it always was"
+        <| async {
+            let world = World [ salesTrigger ToleranceFigure.Cell (Tolerance.Absolute 5m) ]
+            do! deliverSales world 1 'a' [ site "north" "leeds" 10m 1m ]
+            do! deliverSales world 2 'b' [ site "north" "leeds" 20m 1m ]
+            let entry = Seq.exactlyOne (moved (Seq.exactlyOne world.Fired |> snd))
+            let from, current = factsOf entry
+            Expect.equal entry (sprintf "move:%s:%s:north>leeds:%s->%s" Sales Revenue from current) "two facts"
+            Expect.isFalse (from.StartsWith "@" || current.StartsWith "@") "named by fact, never by period"
+        }
+    ]
+
 // ─── Composition ──────────────────────────────────────────────────────
 
 let private factApp () : ServerApp =
@@ -1000,6 +1263,9 @@ let private compositionTests =
 
     let declared () =
         ServiceCollection().AddSingleton<IFactTableRegistry>(tables)
+
+    let withMetrics () =
+        declared().AddSingleton<IMetricRegistry>(registry)
 
     let refusedNaming (fragment: string) (result: ConfigValidation.ValidationResult) =
         match result with
@@ -1137,6 +1403,60 @@ let private compositionTests =
             |> refusedNaming "as a scalar"
         }
 
+        test "a declared roll-up and ratio pass" {
+            let declaredFigures = [
+                salesTrigger (ToleranceFigure.RollUp "region") (Tolerance.Absolute 1m)
+                {
+                    salesTrigger (ToleranceFigure.Ratio(Visits, Some "region")) (Tolerance.Absolute 1m) with
+                        RunKey = "per-visit"
+                }
+                {
+                    salesTrigger (ToleranceFigure.Ratio(Score, None)) (Tolerance.Absolute 1m) with
+                        RunKey = "per-score"
+                }
+            ]
+
+            match validate declaredFigures (withMetrics ()) with
+            | ConfigValidation.ValidationResult.Ok -> ()
+            | other -> failtestf "expected Ok, got %A" other
+        }
+
+        test "a derived figure naming what its table or hierarchy does not declare refuses at compose" {
+            for figure, fragment in
+                [
+                    ToleranceFigure.RollUp "country", "level 'country'"
+                    ToleranceFigure.RollUp "site", "the table's own level"
+                    ToleranceFigure.Ratio(Humidity, None), "denominator 'humidity'"
+                    ToleranceFigure.Ratio(Visits, Some "site"), "the table's own level"
+                ] do
+                validate [ salesTrigger figure (Tolerance.Absolute 1m) ] (withMetrics ())
+                |> refusedNaming fragment
+        }
+
+        test "summing a metric not declared additive refuses at compose, numerator or denominator" {
+            validate
+                [
+                    {
+                        salesTrigger (ToleranceFigure.RollUp "region") (Tolerance.Absolute 1m) with
+                            Metric = Score
+                    }
+                ]
+                (withMetrics ())
+            |> refusedNaming "'score', which is not declared additive"
+
+            validate
+                [
+                    salesTrigger (ToleranceFigure.Ratio(Score, Some "region")) (Tolerance.Absolute 1m)
+                ]
+                (withMetrics ())
+            |> refusedNaming "'score', which is not declared additive"
+        }
+
+        test "a level with no metric registry composed refuses at compose" {
+            validate [ salesTrigger (ToleranceFigure.RollUp "region") (Tolerance.Absolute 1m) ] (declared ())
+            |> refusedNaming "no metric registry"
+        }
+
         test "a trigger written wrongly refuses at the call, each for its reason" {
             let base' = trigger (Tolerance.Absolute 1m)
 
@@ -1172,6 +1492,26 @@ let private compositionTests =
                             Tolerance = Tolerance.Relative -0.1m
                     },
                     "negative"
+                    {
+                        base' with
+                            Figure = ToleranceFigure.RollUp " "
+                    },
+                    "names no level"
+                    {
+                        base' with
+                            Figure = ToleranceFigure.Ratio("", None)
+                    },
+                    "names no denominator"
+                    {
+                        base' with
+                            Figure = ToleranceFigure.Ratio(Humidity, Some "")
+                    },
+                    "names no level"
+                    {
+                        base' with
+                            Figure = ToleranceFigure.Ratio(Temperature, None)
+                    },
+                    "by itself"
                 ] do
                 Expect.throwsC
                     (fun () ->
@@ -1206,5 +1546,6 @@ let tests =
         onceTests
         movesTests
         refusalTests
+        derivedTests
         compositionTests
     ]

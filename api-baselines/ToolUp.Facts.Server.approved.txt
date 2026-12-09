@@ -3622,12 +3622,27 @@ ToolUp.Facts.ToleranceComparison+DaysBefore.days : System.Int32 { get }
 ToolUp.Facts.ToleranceComparison+Tags (class)
 ToolUp.Facts.ToleranceComparison+Tags.DaysBefore : System.Int32 (literal)
 ToolUp.Facts.ToleranceComparison+Tags.PreviousDelivery : System.Int32 (literal)
+ToolUp.Facts.ToleranceFigure (class)
+ToolUp.Facts.ToleranceFigure.Cell : ToolUp.Facts.ToleranceFigure { get }
+ToolUp.Facts.ToleranceFigure.IsCell : System.Boolean { get }
+ToolUp.Facts.ToleranceFigure.IsRatio : System.Boolean { get }
+ToolUp.Facts.ToleranceFigure.IsRollUp : System.Boolean { get }
+ToolUp.Facts.ToleranceFigure.Tag : System.Int32 { get }
+ToolUp.Facts.ToleranceFigure+Ratio (class)
+ToolUp.Facts.ToleranceFigure+Ratio.denominator : System.String { get }
+ToolUp.Facts.ToleranceFigure+Ratio.level : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
+ToolUp.Facts.ToleranceFigure+RollUp (class)
+ToolUp.Facts.ToleranceFigure+RollUp.level : System.String { get }
+ToolUp.Facts.ToleranceFigure+Tags (class)
+ToolUp.Facts.ToleranceFigure+Tags.Cell : System.Int32 (literal)
+ToolUp.Facts.ToleranceFigure+Tags.Ratio : System.Int32 (literal)
+ToolUp.Facts.ToleranceFigure+Tags.RollUp : System.Int32 (literal)
 ToolUp.Facts.ToleranceMove (class)
-ToolUp.Facts.ToleranceMove..ctor(ToolUp.Facts.ToleranceTrigger, System.String, Fuaran.Facts.Fact, Fuaran.Facts.Fact, System.Decimal, System.Decimal)
-ToolUp.Facts.ToleranceMove.From : Fuaran.Facts.Fact { get }
+ToolUp.Facts.ToleranceMove..ctor(ToolUp.Facts.ToleranceTrigger, System.String, Microsoft.FSharp.Collections.FSharpList`1[Fuaran.Facts.Fact], Microsoft.FSharp.Collections.FSharpList`1[Fuaran.Facts.Fact], System.Decimal, System.Decimal)
+ToolUp.Facts.ToleranceMove.From : Microsoft.FSharp.Collections.FSharpList`1[Fuaran.Facts.Fact] { get }
 ToolUp.Facts.ToleranceMove.FromValue : System.Decimal { get }
 ToolUp.Facts.ToleranceMove.Subject : System.String { get }
-ToolUp.Facts.ToleranceMove.To : Fuaran.Facts.Fact { get }
+ToolUp.Facts.ToleranceMove.To : Microsoft.FSharp.Collections.FSharpList`1[Fuaran.Facts.Fact] { get }
 ToolUp.Facts.ToleranceMove.ToValue : System.Decimal { get }
 ToolUp.Facts.ToleranceMove.Trigger : ToolUp.Facts.ToleranceTrigger { get }
 ToolUp.Facts.ToleranceReading (class)
@@ -3635,15 +3650,17 @@ ToolUp.Facts.ToleranceReading.IsCompared : System.Boolean { get }
 ToolUp.Facts.ToleranceReading.IsNothingToCompare : System.Boolean { get }
 ToolUp.Facts.ToleranceReading.Tag : System.Int32 { get }
 ToolUp.Facts.ToleranceReading+Compared (class)
-ToolUp.Facts.ToleranceReading+Compared.Item : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.ToleranceMove] { get }
+ToolUp.Facts.ToleranceReading+Compared.moves : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.ToleranceMove] { get }
+ToolUp.Facts.ToleranceReading+Compared.undefined : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
 ToolUp.Facts.ToleranceReading+NothingToCompare (class)
 ToolUp.Facts.ToleranceReading+NothingToCompare.reason : System.String { get }
 ToolUp.Facts.ToleranceReading+Tags (class)
 ToolUp.Facts.ToleranceReading+Tags.Compared : System.Int32 (literal)
 ToolUp.Facts.ToleranceReading+Tags.NothingToCompare : System.Int32 (literal)
 ToolUp.Facts.ToleranceTrigger (class)
-ToolUp.Facts.ToleranceTrigger..ctor(System.String, System.String, System.String, Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Collections.FSharpList`1[System.String]], ToolUp.Facts.ToleranceComparison, ToolUp.Facts.Tolerance)
+ToolUp.Facts.ToleranceTrigger..ctor(System.String, System.String, System.String, ToolUp.Facts.ToleranceFigure, Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Collections.FSharpList`1[System.String]], ToolUp.Facts.ToleranceComparison, ToolUp.Facts.Tolerance)
 ToolUp.Facts.ToleranceTrigger.Comparison : ToolUp.Facts.ToleranceComparison { get }
+ToolUp.Facts.ToleranceTrigger.Figure : ToolUp.Facts.ToleranceFigure { get }
 ToolUp.Facts.ToleranceTrigger.Metric : System.String { get }
 ToolUp.Facts.ToleranceTrigger.RunKey : System.String { get }
 ToolUp.Facts.ToleranceTrigger.Subjects : Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Collections.FSharpList`1[System.String]] { get }
@@ -3654,11 +3671,12 @@ ToolUp.Facts.ToleranceTriggerModule.MaxDaysBefore : System.Int32 (literal)
 ToolUp.Facts.ToleranceTriggerModule.alreadySaid(System.String, Microsoft.FSharp.Collections.FSharpSet`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.JobDefinition]) : System.Boolean
 ToolUp.Facts.ToleranceTriggerModule.beyond(ToolUp.Facts.Tolerance, System.Decimal, System.Decimal) : System.Boolean
 ToolUp.Facts.ToleranceTriggerModule.change(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.ToleranceMove]) : Microsoft.FSharp.Collections.FSharpSet`1[System.String]
-ToolUp.Facts.ToleranceTriggerModule.decorate(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.ToleranceTrigger], Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Grounding.IFactTableRegistry]], Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.IFactStore]], Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Jobs.IJobScheduler]], Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, Microsoft.FSharp.Core.FSharpOption`1[Microsoft.AspNetCore.Http.IHttpContextAccessor]], ToolUp.Platform.ILogger, ToolUp.Facts.IFactTableWriter) : ToolUp.Facts.IFactTableWriter
+ToolUp.Facts.ToleranceTriggerModule.decorate(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.ToleranceTrigger], Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Grounding.IFactTableRegistry]], Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Grounding.IMetricRegistry]], Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.IFactStore]], Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Jobs.IJobScheduler]], Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, Microsoft.FSharp.Core.FSharpOption`1[Microsoft.AspNetCore.Http.IHttpContextAccessor]], ToolUp.Platform.ILogger, ToolUp.Facts.IFactTableWriter) : ToolUp.Facts.IFactTableWriter
+ToolUp.Facts.ToleranceTriggerModule.figureName(ToolUp.Facts.ToleranceTrigger) : System.String
 ToolUp.Facts.ToleranceTriggerModule.malformed(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.ToleranceTrigger]) : Microsoft.FSharp.Collections.FSharpList`1[System.String]
 ToolUp.Facts.ToleranceTriggerModule.moveEntry(ToolUp.Facts.ToleranceMove) : System.String
-ToolUp.Facts.ToleranceTriggerModule.read(ToolUp.Facts.ToleranceTrigger, Microsoft.FSharp.Collections.FSharpList`1[Fuaran.Facts.Fact]) : ToolUp.Facts.ToleranceReading
-ToolUp.Facts.ToleranceTriggerModule.undeclared(Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Grounding.IFactTableRegistry], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.ToleranceTrigger]) : Microsoft.FSharp.Collections.FSharpList`1[System.String]
+ToolUp.Facts.ToleranceTriggerModule.read(ToolUp.Facts.ToleranceTrigger, Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[Fuaran.Facts.Fact]) : ToolUp.Facts.ToleranceReading
+ToolUp.Facts.ToleranceTriggerModule.undeclared(Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Grounding.IFactTableRegistry], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Grounding.IMetricRegistry], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.ToleranceTrigger]) : Microsoft.FSharp.Collections.FSharpList`1[System.String]
 ToolUp.Facts.UndescribedDeclarations (class)
 ToolUp.Facts.UndescribedDeclarations..ctor(System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[System.String])
 ToolUp.Facts.UndescribedDeclarations.Metrics : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }

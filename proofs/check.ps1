@@ -1,10 +1,9 @@
 #Requires -Version 7.0
 <#
 .SYNOPSIS
-    The whole proof leg for every model under proofs/ — Phase 787's
-    remoting decoder algebra, Phase 790's disclosure fold, Phase 793's
-    tool gate, Phase 792's model-input admissibility and Phase 795's taint
-    flow.
+    The whole proof leg for every model under proofs/ — the remoting
+    decoder algebra, the disclosure fold, the tool gate, the model-input
+    admissibility and the taint flow.
 
 .DESCRIPTION
     Self-contained and runnable from the repository root:
@@ -25,20 +24,20 @@
          `assume` or an `admit` fails the leg rather than quietly
          weakening a theorem.
       3. EXTRACT the five modules to F# in ONE run of Custard's F#
-         backend (`--codegen FSharp --custard_split`, Phase 957), from
+         backend (`--codegen FSharp --custard_split`), from
          the cache step 2 populated. Custard is a whole-program
          compiler: every module is a root (`--custard_entry_module`),
          and `--custard_split` writes one F# module per F* module under
          its own name, so the hosts bind each model by its module name. The run writes the modules, the support library
          `FStarCustard.fs` and a project `Custard.fsproj` listing them
-         in compile order. Until Phase 957 the eight first-order models
+         in compile order. Before this backend the eight first-order models
          went through the legacy `--codegen FSharp` printer and a layout
          normaliser; the release this leg pins carries neither the
          printer nor the `--extract` option, so there is no second route
          and nothing to normalise.
       4. One derived edit, deterministic: drop FS0025 from the
          `#nowarn` line Custard heads every module with, so the oracle
-         stays under the incomplete-match rule (Phase 1037) — the one
+         stays under the incomplete-match rule — the one
          edit the leg has ever made to Custard's output, and the reason
          a committed extraction with an incomplete match fails the build
          by name rather than compiling with the check off.

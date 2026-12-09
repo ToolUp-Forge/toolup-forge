@@ -627,6 +627,7 @@ let private watchedSales: ToleranceTrigger = {
     Subjects = Some [ watchedKey ]
     Comparison = ToleranceComparison.PreviousDelivery
     Tolerance = Tolerance.Absolute 20m
+    Figure = ToleranceFigure.Cell
 }
 
 let private worldOf (history: FactTableHistoryMode) (delegated: bool) : World =
@@ -683,6 +684,7 @@ let private worldOf (history: FactTableHistoryMode) (delegated: bool) : World =
             ToleranceTrigger.decorate
                 [ watchedSales ]
                 (fun () -> Some tables)
+                (fun () -> Some registry)
                 (fun () -> Some(toleranceReads :> IFactStore))
                 (fun () -> Some(scheduler :> IJobScheduler))
                 (fun () -> None)

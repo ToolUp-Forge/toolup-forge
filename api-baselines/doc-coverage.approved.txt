@@ -96,7 +96,7 @@ ToolUp.Facts.Client 53/123
 ToolUp.Facts.Core 711/1324
 ToolUp.Facts.Presentation 168/269
 ToolUp.Facts.Presentation.Server 204/369
-ToolUp.Facts.Server 2188/3827
+ToolUp.Facts.Server 2194/3845
 ToolUp.Facts.Shared 315/375
 ToolUp.FeatureFlagProviders.OpenFeature 5/9
 ToolUp.Forms.Client 4/19
@@ -116,7 +116,7 @@ ToolUp.IngestionQueues.Redis 27/39
 ToolUp.JobSchedulers.Quartz 34/43
 ToolUp.KnowledgeBase.Client 58/396
 ToolUp.KnowledgeBase.Core 216/497
-ToolUp.KnowledgeBase.Server 326/570
+ToolUp.KnowledgeBase.Server 336/584
 ToolUp.Media.CloudTranscode 2/3
 ToolUp.Media.FFmpeg 13/33
 ToolUp.MediaLibrary 279/658
@@ -140,7 +140,7 @@ ToolUp.OpenXml.SvgRasterizer.Skia 3/3
 ToolUp.Platform.Build 596/1076
 ToolUp.Platform.Client 2219/5556
 ToolUp.Platform.Core 8409/17406
-ToolUp.Platform.Server 3159/5652
+ToolUp.Platform.Server 3160/5656
 ToolUp.Platform.Server.Audit 403/727
 ToolUp.Platform.Server.Config 414/706
 ToolUp.Platform.Server.Infra 2399/4200

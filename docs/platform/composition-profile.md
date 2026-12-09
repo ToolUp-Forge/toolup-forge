@@ -9,7 +9,7 @@ layers, companion slots and settings forge composes, registered as found on forg
 
 ## Which profile version this release satisfies
 
-**This release of forge satisfies `server-app-host` 8.1**, the version in `spec/composition-profile.md`, its
+**This release of forge satisfies `server-app-host` 8.3**, the version in `spec/composition-profile.md`, its
 registry and its fixture manifest. The profile is versioned with the surface it describes, so the version a forge
 release satisfies is the one in that release's own `spec/` folder. Pin a profile version, not a forge commit; a
 profile version moves only when its vocabulary does (§P1 of the profile).
@@ -207,6 +207,20 @@ read so; forge's `forecast` tool does this
 ([`docs/migrations/1497-forecast-reads-a-finer-grain.md`](../migrations/1497-forecast-reads-a-finer-grain.md)). It is
 additive: no composition's verdict changes and a series holding a fact at its own grain is read as before.
 
+8.2 gives a tolerance trigger two optional members, `level` and `denominator` (§P3.4), so it asks about the figure a
+reader sees: the metric summed to a level of the table's hierarchy, or the ratio of two of the table's metrics, cell
+by cell or each summed to the level. Both reduce to `ToleranceTrigger.Figure`
+([`docs/migrations/1533-derived-figure-triggers.md`](../migrations/1533-derived-figure-triggers.md)). It is additive: a
+composition without either member encodes as before, with the same verdict.
+
+8.3 lets a grounded narrative cite a document its users uploaded (§P3.4, §P4.98): a narrative's `knowledgeReads` may
+name an `uploads` collection, and a passage of an uploaded document is cited pinned by the content hash its upload
+recorded, `knowledge:<collection id>/<document id>@<version>~<content hash>#<locator>`, current only while a live upload
+of the scope the narrative runs in holds those bytes. §P4.99 judges the collection's audience as it judges a files
+collection's. It reduces to the same `AICompose.withKnowledgeReads`
+([`docs/migrations/1529-citable-uploads.md`](../migrations/1529-citable-uploads.md)). It adds no member: a composition
+valid at 8.2 keeps its verdict, and one refused at 8.2 only because a narrative read an uploads collection is admitted.
+
 ## How the check works
 
 `CompositionProfileSurfaceTests`, in the Platform test pack that `verify.ps1` runs, is the profile's §P7 gate. It is a
@@ -224,7 +238,7 @@ set of checks, each a pure function that returns the disagreements it finds:
 | Stored pages | A vector §P4.91, §P4.92 or §P4.100 would refuse that does not say so, a `stored-page-without-tier` or `stored-page-malformed` vector that meets its rule or also fails the other, a `stored-page-key-unsupplied` vector whose environment supplies every key (or that states none, is not detected at the `runtime` layer, or whose composition already fails §P4.91 or §P4.92), any of the three with no vector refused under it or not listed by the registry, an unsupplied or a blank key no vector refuses, or no accepted vector storing a page with the environment that starts it. Forge executes the three rules over the vectors, as it does the digest rules. |
 | Knowledge collections | A vector §P4.93, §P4.94 or §P4.95 would refuse that does not say so, a vector refused under one of those classes that meets its rule or also fails another of the three, any of the three with no vector refused under it, or no accepted vector declaring both a files collection and an upload collection. Forge executes the three rules over the vectors, as it does the stored-page rules. |
 | Narrative templates | A vector §P4.96 or §P4.97 would refuse that does not say so, a vector refused under one of those classes that meets its rule or also fails the other or §P4.24's template clauses, either rule with no vector refused under it, no `narrative-malformed` vector failing those clauses, a vector whose narrative names a template and whose manifest entry states no `templates`, or no accepted vector carrying both a narrative wholly its template's and one re-wording its template. Forge executes the two rules and §P4.24's template clauses over the vectors, as it does the knowledge-collection rules, and reads a digest's narrative sections through its template (§P4.90). |
-| Narrative knowledge | A vector §P4.98 or §P4.99 would refuse that does not say so, a vector refused under one of those classes that meets its rule or also fails the other or §P4.24's `knowledgeReads` clause, either rule with no vector refused under it, no `narrative-malformed` vector failing that clause, or no accepted vectors carrying a narrative reading an `authenticated` collection inside the deployment, one reading a `public` collection at a surface that leaves it, and one reading none. Forge executes both rules and the clause over the vectors, as it does the template rules, reading a narrative's readers from its surface, its page's audience and any digest that emails it. |
+| Narrative knowledge | A vector §P4.98 or §P4.99 would refuse that does not say so, a vector refused under one of those classes that meets its rule or also fails the other or §P4.24's `knowledgeReads` clause, either rule with no vector refused under it, no `narrative-malformed` vector failing that clause, or no accepted vectors carrying a narrative reading an `authenticated` collection inside the deployment, one reading a `public` collection at a surface that leaves it, one reading none, and one reading an `uploads` collection. Forge executes both rules and the clause over the vectors, as it does the template rules, reading a narrative's readers from its surface, its page's audience and any digest that emails it. |
 | Narrative addresses | A vector §P4.23 or §P4.24's `address` clause would refuse that does not say so, a `narrative-page-invalid` vector that meets §P4.23 or also fails the clause, a `narrative-malformed` vector that fails §P4.23, no `narrative-page-invalid` vector selecting by a capture its page cannot carry, no `narrative-malformed` vector failing the clause, or no accepted vectors carrying a narrative that selects its page's narrative by a capture and one published under an address beside no page. Forge executes §P4.23 and the clause over the vectors, as it does the knowledge rules. |
 | Answer gates | A vector §P2.28, §P4.101 or §P4.102 would refuse that does not say so, a vector refused under one of those that meets it or also fails another of the three, an answer-gate vector refused as `token-unregistered` whose mode is registered, any of the three with no vector refused under it or either class not listed by the registry, or no accepted vector carrying a gate that verifies. Forge executes the mode vocabulary and both rules over the vectors, as it does the stored-page rules. |
 | Navigation | A vector §P4.110, or §P4.74's `navigation` clause, would refuse that does not say so, a vector refused under one of them, while carrying a `navigation`, that meets it or also fails the other, either with no vector refused under it, `ui-control-navigation-ungranted` not listed by the registry, or no accepted vector opening a unit from anywhere. Forge executes both rules over the vectors, as it does the answer-gate rules. |

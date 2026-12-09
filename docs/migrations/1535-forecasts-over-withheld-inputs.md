@@ -43,7 +43,8 @@ let taint =
         [ supplierTerms ] // a TaintPropagating DisclosurePolicy, scoped to the contributing party
         [ { OperationId = NarrativeForecasts.FactOperationId
             Rationale = "a forecast publishes a fitted trend, never an input value"
-            AcceptingScopes = [ "supplier-a" ] } ]
+            AcceptingScopes = [ "supplier-a" ]
+            Versions = [] } ] // [] clears at every version
 ```
 
 Compose a `DeclassificationBudgetConfig` for the same operation to bound how often a forecast may cross.

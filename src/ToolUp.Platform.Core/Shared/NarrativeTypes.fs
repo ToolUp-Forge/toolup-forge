@@ -466,7 +466,10 @@ module NarrativeCitation =
 
     /// The `ReferenceKind` of a passage from a declared knowledge collection,
     /// cited for context. Written
-    /// `knowledge:<collection id>/<document id>@<version>#<locator>`. It
+    /// `knowledge:<collection id>/<document id>@<version>#<locator>` for a
+    /// declared file, and
+    /// `knowledge:<collection id>/<document id>@<version>~<content hash>#<locator>`
+    /// for an uploaded document, pinned by the bytes it was read from. It
     /// grounds no figure: the gate refuses a number whose only citation is
     /// one.
     [<Literal>]

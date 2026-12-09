@@ -247,14 +247,33 @@ type Tolerance =
     /// move from a comparison of zero is beyond it.
     | Relative of decimal
 
+/// The figure a trigger compares at each period: what it reads of the table's
+/// facts. A level is a label of the table's subject hierarchy above the table's
+/// own; a subject's path is ordered from the top, so a figure summed to a level
+/// keeps that level and every level above it. Summing more than one cell needs a
+/// metric declared additive.
+[<RequireQualifiedAccess>]
+type ToleranceFigure =
+    /// Each subject's own figure of the trigger's metric, cell by cell.
+    | Cell
+    /// The metric summed to `level`: one figure per subject at that level, the
+    /// sum of the cells beneath it.
+    | RollUp of level: string
+    /// The metric over `denominator`, another scalar column of the table: cell by
+    /// cell when `level` is `None`, otherwise the sum of each to `level`, divided.
+    /// A zero or absent denominator gives no figure, so no move.
+    | Ratio of denominator: string * level: string option
+
 /// A standing question that enqueues a grounded narrative run.
 type ToleranceTrigger = {
     /// The run the move enqueues.
     RunKey: string
     /// The declared fact table whose commits ask the question.
     Table: string
-    /// A scalar column of that table.
+    /// A scalar column of that table: the figure's metric, a ratio's numerator.
     Metric: string
+    /// The figure compared: `Cell` for the metric as each cell states it.
+    Figure: ToleranceFigure
     /// The subjects asked about, each its path joined by `>`. `None` is all of
     /// them; there is no empty list.
     Subjects: string list option
@@ -266,14 +285,17 @@ type ToleranceTrigger = {
 
 /// One subject's figure beyond a trigger's tolerance.
 type ToleranceMove = {
-    /// The trigger whose tolerance it is beyond.
+    /// The trigger whose tolerance it is beyond; its `Figure` names what moved.
     Trigger: ToleranceTrigger
-    /// The subject's path, joined by `>`.
+    /// The subject's path, joined by `>`: through the figure's level, when it
+    /// names one.
     Subject: string
-    /// The fact compared against.
-    From: Fact
-    /// The newest fact.
-    To: Fact
+    /// The facts the compared figure is read from: a cell's one fact, or every
+    /// cell a derived figure sums, a ratio's numerator cells before its
+    /// denominator's. Never empty, and all of the compared period.
+    From: Fact list
+    /// The facts the newest figure is read from, as `From` is.
+    To: Fact list
     /// The figure `From` states.
     FromValue: decimal
     /// The figure `To` states.
@@ -285,8 +307,10 @@ type ToleranceMove = {
 type ToleranceReading =
     /// The series has no period to compare the newest against, so nothing moved.
     | NothingToCompare of reason: string
-    /// The subjects beyond the tolerance, none when nothing is.
-    | Compared of ToleranceMove list
+    /// The subjects beyond the tolerance, none when nothing is; and each selected
+    /// subject whose figure is undefined at either period, a sentence saying why
+    /// (a ratio's zero or absent denominator). An undefined figure did not move.
+    | Compared of moves: ToleranceMove list * undefined: string list
 
 /// The firing rule of `FactsComposeOptions.ToleranceTriggers`, and the decoration.
 [<RequireQualifiedAccess>]
@@ -305,81 +329,192 @@ module ToleranceTrigger =
         | Tolerance.Absolute limit -> size > limit
         | Tolerance.Relative limit -> if from = 0m then size <> 0m else size / abs from > limit
 
-    let private subjectOf (fact: Fact) : string = String.concat ">" fact.Subject.Path
+    /// The figure a trigger compares, as its run is told it: the metric, or what
+    /// is derived from it ("revenue summed to region").
+    let figureName (trigger: ToleranceTrigger) : string =
+        match trigger.Figure with
+        | ToleranceFigure.Cell -> trigger.Metric
+        | ToleranceFigure.RollUp level -> sprintf "%s summed to %s" trigger.Metric level
+        | ToleranceFigure.Ratio(denominator, None) -> sprintf "%s over %s" trigger.Metric denominator
+        | ToleranceFigure.Ratio(denominator, Some level) ->
+            sprintf "%s over %s, each summed to %s" trigger.Metric denominator level
 
-    /// Ask `trigger`'s question of `heads`, the current facts of its metric over
-    /// the table's hierarchy. The newest period is the newest any subject states,
-    /// and each selected subject is compared at that period. A subject with no
-    /// fact at either period, or a recorded gap at either, did not move: a gap is
-    /// never a zero.
-    let read (trigger: ToleranceTrigger) (heads: Fact list) : ToleranceReading =
-        let periods =
-            heads
-            |> List.map (fun fact -> Instant.toDateTime fact.Period.From)
-            |> List.distinct
-            |> List.sortDescending
+    let private levelOf (figure: ToleranceFigure) : string option =
+        match figure with
+        | ToleranceFigure.Cell
+        | ToleranceFigure.Ratio(_, None) -> None
+        | ToleranceFigure.RollUp level
+        | ToleranceFigure.Ratio(_, Some level) -> Some level
 
-        let comparedWith (newest: DateTime) =
-            match trigger.Comparison with
-            | ToleranceComparison.PreviousDelivery -> periods |> List.tryFind (fun period -> period < newest)
-            | ToleranceComparison.DaysBefore days ->
-                let period = newest.AddDays(-(float days))
-                if List.contains period periods then Some period else None
+    let private denominatorOf (figure: ToleranceFigure) : string option =
+        match figure with
+        | ToleranceFigure.Ratio(denominator, _) -> Some denominator
+        | ToleranceFigure.Cell
+        | ToleranceFigure.RollUp _ -> None
 
-        match periods with
-        | [] -> ToleranceReading.NothingToCompare "the table holds no fact of the metric"
-        | newest :: _ ->
-            match comparedWith newest with
-            | None ->
-                ToleranceReading.NothingToCompare(
-                    sprintf "the table holds nothing to compare the period of %s against" (newest.ToString "o")
-                )
-            | Some earlier ->
-                let at (period: DateTime) =
-                    heads
-                    |> List.filter (fun fact -> Instant.toDateTime fact.Period.From = period)
-                    |> List.groupBy subjectOf
-                    |> List.map (fun (subject, facts) -> subject, facts |> List.maxBy _.AsOf)
-                    |> Map.ofList
+    let private periodOf (fact: Fact) : DateTime = Instant.toDateTime fact.Period.From
 
-                let compared = at earlier
+    /// A figure at one period: its value and the facts it is read from, or why it
+    /// has none.
+    type private Figure =
+        | Stated of value: decimal * facts: Fact list
+        | Undefined of reason: string
 
-                let selected (subject: string) =
-                    trigger.Subjects |> Option.forall (List.contains subject)
+    /// Ask `trigger`'s question of `heads`, the current facts of its metric (and a
+    /// ratio's denominator) over the table's hierarchy, whose level labels, from the
+    /// top, are `levels`. The newest period is the newest any subject states the
+    /// metric for, and each selected subject's figure is compared at that period.
+    /// A subject with no fact at either period, or a recorded gap in any cell its
+    /// figure reads, did not move: a gap is never a zero. A ratio whose denominator
+    /// is zero or absent at either period has no figure there, did not move, and the
+    /// reading says so.
+    let read (trigger: ToleranceTrigger) (levels: string list) (heads: Fact list) : ToleranceReading =
+        let of' (metric: string) =
+            heads |> List.filter (fun fact -> fact.Metric.Value = metric)
 
-                at newest
+        let numerators = of' trigger.Metric
+
+        let denominators =
+            denominatorOf trigger.Figure |> Option.map of' |> Option.defaultValue []
+
+        match
+            levelOf trigger.Figure
+            |> Option.map (fun level -> level, List.tryFindIndex ((=) level) levels)
+        with
+        | Some(level, None) ->
+            ToleranceReading.NothingToCompare(
+                sprintf "the table's hierarchy has no level '%s', so nothing is summed to it" level
+            )
+        | kept ->
+            let depth = kept |> Option.bind snd |> Option.map ((+) 1)
+
+            let groupOf (fact: Fact) =
+                let path =
+                    match depth with
+                    | Some kept -> List.truncate kept fact.Subject.Path
+                    | None -> fact.Subject.Path
+
+                String.concat ">" path
+
+            let periods =
+                numerators |> List.map periodOf |> List.distinct |> List.sortDescending
+
+            let comparedWith (newest: DateTime) =
+                match trigger.Comparison with
+                | ToleranceComparison.PreviousDelivery -> periods |> List.tryFind (fun period -> period < newest)
+                | ToleranceComparison.DaysBefore days ->
+                    let period = newest.AddDays(-(float days))
+                    if List.contains period periods then Some period else None
+
+            /// The cells of `facts` at `period`, each subject's latest assertion,
+            /// grouped by the subject the figure is of.
+            let cellsAt (facts: Fact list) (period: DateTime) : Map<string, Fact list> =
+                facts
+                |> List.filter (fun fact -> periodOf fact = period)
+                |> List.groupBy _.Subject.Path
+                |> List.map (fun (_, asserted) -> asserted |> List.maxBy _.AsOf)
+                |> List.sortBy _.Subject.Path
+                |> List.groupBy groupOf
+                |> Map.ofList
+
+            /// The cells' total; none when any cell is not a figure.
+            let sum (cells: Fact list) : decimal option =
+                (Some 0m, cells)
+                ||> List.fold (fun total fact ->
+                    match total, fact.Value with
+                    | Some total, Scalar value -> Some(total + DecimalText.toDecimal value)
+                    | _ -> None)
+
+            let figuresAt (period: DateTime) : Map<string, Figure> =
+                let under = cellsAt denominators period
+                let at = period.ToString "o"
+
+                cellsAt numerators period
                 |> Map.toList
-                |> List.filter (fst >> selected)
-                |> List.choose (fun (subject, current) ->
-                    compared
-                    |> Map.tryFind subject
-                    |> Option.bind (fun from ->
-                        match from.Value, current.Value with
-                        | Scalar before, Scalar now when
-                            beyond trigger.Tolerance (DecimalText.toDecimal before) (DecimalText.toDecimal now)
-                            ->
-                            Some {
-                                Trigger = trigger
-                                Subject = subject
-                                From = from
-                                To = current
-                                FromValue = DecimalText.toDecimal before
-                                ToValue = DecimalText.toDecimal now
-                            }
-                        | _ -> None))
-                |> ToleranceReading.Compared
+                |> List.choose (fun (subject, cells) ->
+                    match sum cells, denominatorOf trigger.Figure with
+                    | None, _ -> None
+                    | Some value, None -> Some(subject, Stated(value, cells))
+                    | Some value, Some denominator ->
+                        let undefined (why: string) =
+                            Some(subject, Undefined(sprintf "its denominator '%s' %s at %s" denominator why at))
+
+                        match under |> Map.tryFind subject with
+                        | None -> undefined "is absent (no fact states it)"
+                        | Some divisors ->
+                            match sum divisors with
+                            | None -> undefined "is absent (a gap is recorded)"
+                            | Some divisor when divisor = 0m -> undefined "is zero"
+                            | Some divisor ->
+                                try
+                                    Some(subject, Stated(value / divisor, cells @ divisors))
+                                with :? OverflowException ->
+                                    Some(subject, Undefined(sprintf "its ratio at %s is beyond a decimal's range" at)))
+                |> Map.ofList
+
+            match periods with
+            | [] -> ToleranceReading.NothingToCompare "the table holds no fact of the metric"
+            | newest :: _ ->
+                match comparedWith newest with
+                | None ->
+                    ToleranceReading.NothingToCompare(
+                        sprintf "the table holds nothing to compare the period of %s against" (newest.ToString "o")
+                    )
+                | Some earlier ->
+                    let compared = figuresAt earlier
+
+                    let selected (subject: string) =
+                        trigger.Subjects |> Option.forall (List.contains subject)
+
+                    let asked =
+                        figuresAt newest
+                        |> Map.toList
+                        |> List.filter (fst >> selected)
+                        |> List.map (fun (subject, current) -> subject, compared.TryFind subject, current)
+
+                    let moves =
+                        asked
+                        |> List.choose (fun (subject, from, current) ->
+                            match from, current with
+                            | Some(Stated(before, fromFacts)), Stated(now, toFacts) when
+                                beyond trigger.Tolerance before now
+                                ->
+                                Some {
+                                    Trigger = trigger
+                                    Subject = subject
+                                    From = fromFacts
+                                    To = toFacts
+                                    FromValue = before
+                                    ToValue = now
+                                }
+                            | _ -> None)
+
+                    let undefined = [
+                        for subject, from, current in asked do
+                            for figure in [ from; Some current ] do
+                                match figure with
+                                | Some(Undefined reason) -> sprintf "%s did not move: %s" subject reason
+                                | _ -> ()
+                    ]
+
+                    ToleranceReading.Compared(moves, undefined)
 
     /// The change-set entry naming a move: what moved, and the two facts that say
     /// so. It carries no figure, because a job's payload is not a disclosure surface.
     let moveEntry (move: ToleranceMove) : string =
+        let side (facts: Fact list) =
+            match move.Trigger.Figure, facts with
+            | ToleranceFigure.Cell, [ fact ] -> fact.FactId
+            | _ -> GroundedNarrativeTrigger.periodMark (periodOf (List.head facts))
+
         sprintf
             "%s%s:%s:%s:%s->%s"
             GroundedNarrativeTrigger.MovePrefix
             move.Trigger.Table
-            move.Trigger.Metric
+            (figureName move.Trigger)
             move.Subject
-            move.From.FactId
-            move.To.FactId
+            (side move.From)
+            (side move.To)
 
     [<Literal>]
     let private FiguresPrefix = "moves:"
@@ -392,10 +527,10 @@ module ToleranceTrigger =
             sprintf
                 "%s|%s|%s|%s|%s|%M|%M"
                 move.Trigger.Table
-                move.Trigger.Metric
+                (figureName move.Trigger)
                 move.Subject
-                ((Instant.toDateTime move.From.Period.From).ToString "o")
-                ((Instant.toDateTime move.To.Period.From).ToString "o")
+                ((periodOf (List.head move.From)).ToString "o")
+                ((periodOf (List.head move.To)).ToString "o")
                 move.FromValue
                 move.ToValue)
         |> List.sort
@@ -408,7 +543,7 @@ module ToleranceTrigger =
             Set.ofList (moves |> List.map moveEntry)
             Set.ofList (
                 moves
-                |> List.map (fun move -> "period:" + (Instant.toDateTime move.To.Period.From).ToString "o")
+                |> List.map (fun move -> "period:" + (periodOf (List.head move.To)).ToString "o")
             )
             Set.singleton (figures moves)
         ]
@@ -463,27 +598,90 @@ module ToleranceTrigger =
             | Tolerance.Absolute limit
             | Tolerance.Relative limit when limit < 0m -> sprintf "%s has a negative tolerance" name
             | _ -> ()
+
+            match trigger.Figure with
+            | ToleranceFigure.RollUp level
+            | ToleranceFigure.Ratio(_, Some level) when String.IsNullOrWhiteSpace level ->
+                sprintf "%s names no level" name
+            | ToleranceFigure.Ratio(denominator, _) when String.IsNullOrWhiteSpace denominator ->
+                sprintf "%s names no denominator" name
+            | ToleranceFigure.Ratio(denominator, _) when denominator = trigger.Metric ->
+                sprintf "%s divides metric '%s' by itself" name denominator
+            | _ -> ()
     ]
 
-    /// What `triggers` name that `tables` does not declare, each a sentence. A
-    /// non-scalar column has no figure to compare, so it is refused with them.
-    let undeclared (tables: IFactTableRegistry option) (triggers: ToleranceTrigger list) : string list = [
-        for trigger in triggers do
-            let name = sprintf "the tolerance trigger of run '%s'" trigger.RunKey
+    /// What `triggers` name that `tables` and `registry` do not declare, each a
+    /// sentence. A non-scalar column has no figure to compare, so it is refused with
+    /// them; so is a level that is not above the table's own, and a sum of a metric
+    /// not declared additive.
+    let undeclared
+        (tables: IFactTableRegistry option)
+        (registry: IMetricRegistry option)
+        (triggers: ToleranceTrigger list)
+        : string list =
+        [
+            for trigger in triggers do
+                let name = sprintf "the tolerance trigger of run '%s'" trigger.RunKey
 
-            match tables |> Option.bind (fun registry -> registry.TryGetTable trigger.Table) with
-            | None -> sprintf "%s names table '%s', which no module declares" name trigger.Table
-            | Some table ->
-                match table.Columns |> List.tryFind (fun column -> column.Metric = trigger.Metric) with
-                | None -> sprintf "%s names metric '%s', which table '%s' does not carry" name trigger.Metric table.Id
-                | Some column when column.Shape <> FactTableValueShape.Scalar ->
-                    sprintf
-                        "%s names metric '%s', which table '%s' does not carry as a scalar"
-                        name
-                        trigger.Metric
-                        table.Id
-                | Some _ -> ()
-    ]
+                match tables |> Option.bind (fun registry -> registry.TryGetTable trigger.Table) with
+                | None -> sprintf "%s names table '%s', which no module declares" name trigger.Table
+                | Some table ->
+                    for role, metric in
+                        ("metric", trigger.Metric)
+                        :: (denominatorOf trigger.Figure
+                            |> Option.map (fun d -> "denominator", d)
+                            |> Option.toList) do
+                        match table.Columns |> List.tryFind (fun column -> column.Metric = metric) with
+                        | None -> sprintf "%s names %s '%s', which table '%s' does not carry" name role metric table.Id
+                        | Some column when column.Shape <> FactTableValueShape.Scalar ->
+                            sprintf
+                                "%s names %s '%s', which table '%s' does not carry as a scalar"
+                                name
+                                role
+                                metric
+                                table.Id
+                        | Some _ -> ()
+
+                    match levelOf trigger.Figure, registry with
+                    | None, _ -> ()
+                    | Some level, None ->
+                        sprintf "%s sums to level '%s', and no metric registry is composed to declare it" name level
+                    | Some level, Some metrics ->
+                        match metrics.TryGetSubject table.Hierarchy with
+                        | None ->
+                            sprintf
+                                "%s sums to level '%s' of hierarchy '%s', which no module declares"
+                                name
+                                level
+                                table.Hierarchy
+                        | Some hierarchy ->
+                            let index (label: string) =
+                                hierarchy.Levels |> List.tryFindIndex ((=) label)
+
+                            match index level, index table.Level with
+                            | None, _ ->
+                                sprintf
+                                    "%s names level '%s', which hierarchy '%s' does not have"
+                                    name
+                                    level
+                                    hierarchy.Id
+                            | Some kept, Some own when kept = own ->
+                                sprintf
+                                    "%s names level '%s', the table's own level: its figure cell by cell is ToleranceFigure.Cell"
+                                    name
+                                    level
+                            | Some kept, Some own when kept > own ->
+                                sprintf
+                                    "%s names level '%s', below the table's own level '%s', so nothing is summed to it"
+                                    name
+                                    level
+                                    table.Level
+                            | _ ->
+                                for metric in trigger.Metric :: Option.toList (denominatorOf trigger.Figure) do
+                                    match metrics.TryGetMetric metric |> Option.bind _.RollUp with
+                                    | Some(RollUp.Additive _) -> ()
+                                    | _ -> sprintf "%s sums metric '%s', which is not declared additive" name metric
+        ]
 
     /// `inner`, asking `triggers` when a unit of work that moved one of their tables
     /// completes, under the scope the platform resolved for it. A run is enqueued at
@@ -495,6 +693,7 @@ module ToleranceTrigger =
     let decorate
         (triggers: ToleranceTrigger list)
         (tables: unit -> IFactTableRegistry option)
+        (registry: unit -> IMetricRegistry option)
         (store: unit -> IFactStore option)
         (scheduler: unit -> ToolUp.Platform.Jobs.IJobScheduler option)
         (accessor: unit -> Microsoft.AspNetCore.Http.IHttpContextAccessor option)
@@ -518,42 +717,74 @@ module ToleranceTrigger =
                 refused trigger.RunKey trigger.Table "the table is not declared, so the facts could not be read"
                 return []
             | Some facts, Some table ->
-                match!
-                    facts.Query(
-                        resolved,
-                        {
-                            FactQuery.all with
-                                Metric = Some(MetricRef trigger.Metric)
-                        }
+                let levels =
+                    registry ()
+                    |> Option.bind (fun metrics -> metrics.TryGetSubject table.Hierarchy)
+                    |> Option.map _.Levels
+
+                let said (reason: string) =
+                    logger.Info(
+                        sprintf
+                            "[ToleranceTrigger] run '%s' on table '%s', metric '%s': %s"
+                            trigger.RunKey
+                            trigger.Table
+                            (figureName trigger)
+                            reason
                     )
-                with
-                | Error fault ->
+
+                match levelOf trigger.Figure, levels with
+                | Some level, None ->
                     refused
                         trigger.RunKey
                         trigger.Table
                         (sprintf
-                            "the facts could not be read (%s), so nothing was asked"
-                            (FactStoreError.describe fault))
+                            "no metric registry declares hierarchy '%s', so level '%s' could not be read"
+                            table.Hierarchy
+                            level)
 
                     return []
-                | Ok heads ->
+                | _ ->
+                    let! read' =
+                        trigger.Metric :: Option.toList (denominatorOf trigger.Figure)
+                        |> List.map (fun metric ->
+                            facts.Query(
+                                resolved,
+                                {
+                                    FactQuery.all with
+                                        Metric = Some(MetricRef metric)
+                                }
+                            ))
+                        |> Async.Sequential
+
                     match
-                        heads
-                        |> List.filter (fun fact -> fact.Subject.Hierarchy = table.Hierarchy)
-                        |> read trigger
+                        read'
+                        |> Array.tryPick (function
+                            | Error fault -> Some fault
+                            | Ok _ -> None)
                     with
-                    | ToleranceReading.Compared found -> return found
-                    | ToleranceReading.NothingToCompare reason ->
-                        logger.Info(
-                            sprintf
-                                "[ToleranceTrigger] run '%s' on table '%s', metric '%s': %s"
-                                trigger.RunKey
-                                trigger.Table
-                                trigger.Metric
-                                reason
-                        )
+                    | Some fault ->
+                        refused
+                            trigger.RunKey
+                            trigger.Table
+                            (sprintf
+                                "the facts could not be read (%s), so nothing was asked"
+                                (FactStoreError.describe fault))
 
                         return []
+                    | None ->
+                        match
+                            read'
+                            |> Seq.collect (Result.defaultValue [])
+                            |> Seq.filter (fun fact -> fact.Subject.Hierarchy = table.Hierarchy)
+                            |> List.ofSeq
+                            |> read trigger (Option.defaultValue [] levels)
+                        with
+                        | ToleranceReading.Compared(found, undefined) ->
+                            undefined |> List.iter said
+                            return found
+                        | ToleranceReading.NothingToCompare reason ->
+                            said reason
+                            return []
         }
 
         /// One run's triggers.
