@@ -107,6 +107,12 @@ ToolUp.Facts.BlobFactStoreScale.verdict(System.Int32, System.Int32, System.Int32
 ToolUp.Facts.BlobFactStoreScaleValidator (class)
 ToolUp.Facts.BlobFactStoreScaleValidator..ctor(System.Int32, ToolUp.Platform.BlobStorage+IBlobStorage, Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpList`1[System.String]]], System.Boolean)
 ToolUp.Facts.BlobFactStoreScaleValidator..ctor(System.Int32, ToolUp.Platform.BlobStorage+IBlobStorage, Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpList`1[System.String]]], System.Boolean, System.Int32, System.Int32)
+ToolUp.Facts.BlobModelledFactStore (class)
+ToolUp.Facts.BlobModelledFactStore..ctor(ToolUp.Platform.BlobStorage+IBlobStorage, ToolUp.Platform.IEventStore, Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, System.DateTime])
+ToolUp.Facts.BlobModelledFactStore.Prefix : System.String { get }
+ToolUp.Facts.BlobModelledFactStoreModule (class)
+ToolUp.Facts.BlobModelledFactStoreModule.create(ToolUp.Platform.BlobStorage+IBlobStorage, ToolUp.Platform.IEventStore) : ToolUp.Facts.IModelledFactStore
+ToolUp.Facts.BlobModelledFactStoreModule.createWithClock(ToolUp.Platform.BlobStorage+IBlobStorage, ToolUp.Platform.IEventStore, Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, System.DateTime]) : ToolUp.Facts.IModelledFactStore
 ToolUp.Facts.BoundModelForecasts (class)
 ToolUp.Facts.BoundModelForecasts..ctor(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.ModelForecastLine], ToolUp.Facts.ModelForecastDeps)
 ToolUp.Facts.BoundModelForecasts.Allow : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.ModelForecastLine] { get }
@@ -1799,6 +1805,7 @@ ToolUp.Facts.FactsCompose.withGroundingEnvelopeSeal(ToolUp.Platform.Compose.Comp
 ToolUp.Facts.FactsCompose.withGroundingEnvelopeSeal(ToolUp.Platform.Compose.CompositionProfile, Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, ToolUp.Platform.Compose.GroundingEnvelope]], ToolUp.Platform.Compose.ServerApp) : ToolUp.Platform.Compose.ServerApp  (obsolete)
 ToolUp.Facts.FactsCompose.withMethods(ToolUp.Facts.MethodProfile, ToolUp.Platform.Compose.ServerApp) : ToolUp.Platform.Compose.ServerApp
 ToolUp.Facts.FactsCompose.withMethods(ToolUp.Facts.MethodProfile, ToolUp.Platform.Compose.ServerApp) : ToolUp.Platform.Compose.ServerApp  (obsolete)
+ToolUp.Facts.FactsCompose.withModelledFactStore(ToolUp.Platform.Compose.ServerApp) : ToolUp.Platform.Compose.ServerApp
 ToolUp.Facts.FactsCompose.withNarrativeCalculations(ToolUp.Facts.NarrativeCalculations, ToolUp.Platform.Compose.ServerApp) : ToolUp.Platform.Compose.ServerApp
 ToolUp.Facts.FactsCompose.withNarrativeCalculations(ToolUp.Facts.NarrativeCalculations, ToolUp.Platform.Compose.ServerApp) : ToolUp.Platform.Compose.ServerApp  (obsolete)
 ToolUp.Facts.FactsCompose.withOptions(ToolUp.Facts.FactsComposeOptions, ToolUp.Platform.Compose.ServerApp) : ToolUp.Platform.Compose.ServerApp
@@ -2505,6 +2512,10 @@ ToolUp.Facts.IHeldFactDisclosureGate (interface)
 ToolUp.Facts.IHeldFactDisclosureGate.CheckHeld(ToolUp.Platform.ResolvedScope, System.String, ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface, Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[Fuaran.Facts.Fact]) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpMap`2[System.String, ToolUp.Platform.VectorKnowledgeTypes+FactDisclosureVerdict]]
 ToolUp.Facts.IHeldFactRowDisclosureGate (interface)
 ToolUp.Facts.IHeldFactRowDisclosureGate.CheckHeldRows(ToolUp.Platform.ResolvedScope, System.String, ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface, Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.HeldFactRow]) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpMap`2[System.String, ToolUp.Platform.VectorKnowledgeTypes+FactDisclosureVerdict]]
+ToolUp.Facts.IModelledFactStore (interface)
+ToolUp.Facts.IModelledFactStore.Get(ToolUp.Platform.ResolvedScope, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.FSharpOption`1[Fuaran.Facts.ModelledFact], ToolUp.Facts.FactStoreError]]
+ToolUp.Facts.IModelledFactStore.Publish(ToolUp.Platform.ResolvedScope, Microsoft.FSharp.Collections.FSharpList`1[Fuaran.Facts.ModelledFact]) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Collections.FSharpList`1[Fuaran.Facts.ModelledFact], ToolUp.Facts.FactStoreError]]
+ToolUp.Facts.IModelledFactStore.Query(ToolUp.Platform.ResolvedScope, ToolUp.Facts.ModelledFactQuery) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Collections.FSharpList`1[Fuaran.Facts.ModelledFact], ToolUp.Facts.FactStoreError]]
 ToolUp.Facts.IPlannedAnswerRecorder (interface)
 ToolUp.Facts.IPlannedAnswerRecorder.RecordPlanned(ToolUp.Platform.ResolvedScope, System.String, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[System.Boolean]
 ToolUp.Facts.IViewCitationKind (interface)
@@ -3197,6 +3208,42 @@ ToolUp.Facts.ModelLineSuspensionModule (class)
 ToolUp.Facts.ModelLineSuspensionModule.describe(ToolUp.Facts.ModelLineSuspension) : System.String
 ToolUp.Facts.ModelLineSuspensionModule.policyRef(System.String, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.ModelLineSuspension]) : System.String
 ToolUp.Facts.ModelLineSuspensionModule.warning(System.String, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.ModelLineSuspension]) : System.String
+ToolUp.Facts.ModelledFactEvents (class)
+ToolUp.Facts.ModelledFactEvents.PublishedType : System.String (literal)
+ToolUp.Facts.ModelledFactEvents.SourceModule : System.String (literal)
+ToolUp.Facts.ModelledFactPublish (class)
+ToolUp.Facts.ModelledFactPublish.answer(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.ModelledFactPublish+Prepared], Microsoft.FSharp.Collections.FSharpList`1[Fuaran.Facts.ModelledFact]) : Microsoft.FSharp.Collections.FSharpList`1[Fuaran.Facts.ModelledFact]
+ToolUp.Facts.ModelledFactPublish.audit(ToolUp.Platform.IEventStore, System.String, System.DateTime, Microsoft.FSharp.Collections.FSharpList`1[Fuaran.Facts.ModelledFact], System.Int32) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.Unit]
+ToolUp.Facts.ModelledFactPublish.isId(System.String) : System.Boolean
+ToolUp.Facts.ModelledFactPublish.prepare(Microsoft.FSharp.Collections.FSharpList`1[Fuaran.Facts.ModelledFact]) : Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.ModelledFactPublish+Prepared], ToolUp.Facts.FactStoreError]
+ToolUp.Facts.ModelledFactPublish.read(System.String) : Microsoft.FSharp.Core.FSharpResult`2[Fuaran.Facts.ModelledFact, Fuaran.Facts.Refusal]
+ToolUp.Facts.ModelledFactPublish.reconcile(System.Int32, Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[ToolUp.Facts.ModelledFactPublish+Prepared, Microsoft.FSharp.Core.FSharpOption`1[Fuaran.Facts.ModelledFact]]]) : Microsoft.FSharp.Core.FSharpResult`2[System.Tuple`2[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.ModelledFactPublish+Prepared], Microsoft.FSharp.Collections.FSharpList`1[Fuaran.Facts.ModelledFact]], ToolUp.Facts.FactStoreError]
+ToolUp.Facts.ModelledFactPublish.sameAsStored(ToolUp.Facts.ModelledFactPublish+Prepared, Fuaran.Facts.ModelledFact) : System.Boolean
+ToolUp.Facts.ModelledFactPublish+Prepared (class)
+ToolUp.Facts.ModelledFactPublish+Prepared..ctor(System.Int32, Fuaran.Facts.ModelledFact, System.String)
+ToolUp.Facts.ModelledFactPublish+Prepared.Encoded : System.String { get }
+ToolUp.Facts.ModelledFactPublish+Prepared.Fact : Fuaran.Facts.ModelledFact { get }
+ToolUp.Facts.ModelledFactPublish+Prepared.Position : System.Int32 { get }
+ToolUp.Facts.ModelledFactQuery (class)
+ToolUp.Facts.ModelledFactQuery..ctor(Microsoft.FSharp.Core.FSharpOption`1[Fuaran.Facts.SubjectRef], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.SubjectBranch], Microsoft.FSharp.Core.FSharpOption`1[Fuaran.Facts.MetricRef], Microsoft.FSharp.Core.FSharpOption`1[Fuaran.Facts.TemporalExtent], Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[Fuaran.Facts.ModelRunMode], Microsoft.FSharp.Core.FSharpOption`1[System.DateTime])
+ToolUp.Facts.ModelledFactQuery.AsOf : Microsoft.FSharp.Core.FSharpOption`1[System.DateTime] { get }
+ToolUp.Facts.ModelledFactQuery.DatasetVintageHash : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
+ToolUp.Facts.ModelledFactQuery.Metric : Microsoft.FSharp.Core.FSharpOption`1[Fuaran.Facts.MetricRef] { get }
+ToolUp.Facts.ModelledFactQuery.ModelId : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
+ToolUp.Facts.ModelledFactQuery.ModelVersion : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
+ToolUp.Facts.ModelledFactQuery.PeriodOverlaps : Microsoft.FSharp.Core.FSharpOption`1[Fuaran.Facts.TemporalExtent] { get }
+ToolUp.Facts.ModelledFactQuery.RunMode : Microsoft.FSharp.Core.FSharpOption`1[Fuaran.Facts.ModelRunMode] { get }
+ToolUp.Facts.ModelledFactQuery.Subject : Microsoft.FSharp.Core.FSharpOption`1[Fuaran.Facts.SubjectRef] { get }
+ToolUp.Facts.ModelledFactQuery.SubjectBranch : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.SubjectBranch] { get }
+ToolUp.Facts.ModelledFactQueryModule (class)
+ToolUp.Facts.ModelledFactQueryModule.admits(ToolUp.Facts.ModelledFactQuery) : Microsoft.FSharp.Core.FSharpFunc`2[Fuaran.Facts.ModelledFact, System.Boolean]
+ToolUp.Facts.ModelledFactQueryModule.all : ToolUp.Facts.ModelledFactQuery { get }
+ToolUp.Facts.ModelledFactQueryModule.forVintage(System.String, System.String) : ToolUp.Facts.ModelledFactQuery
+ToolUp.Facts.ModelledFactQueryModule.ordered(Microsoft.FSharp.Collections.FSharpList`1[Fuaran.Facts.ModelledFact]) : Microsoft.FSharp.Collections.FSharpList`1[Fuaran.Facts.ModelledFact]
+ToolUp.Facts.ModelledFactsPublishedEvent (class)
+ToolUp.Facts.ModelledFactsPublishedEvent..ctor(Microsoft.FSharp.Collections.FSharpList`1[System.String], System.Int32)
+ToolUp.Facts.ModelledFactsPublishedEvent.Unchanged : System.Int32 { get }
+ToolUp.Facts.ModelledFactsPublishedEvent.Written : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
 ToolUp.Facts.NarrativeCalculations (class)
 ToolUp.Facts.NarrativeCalculations.Declarations : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.CalculationDeclaration] { get }
 ToolUp.Facts.NarrativeCalculationsModule (class)

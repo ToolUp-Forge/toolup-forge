@@ -116,9 +116,6 @@ module ModelledFactSql =
     let shapeProbe =
         "SELECT count(*) FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = lower(@table) AND column_name = 'modelled_fact_id'"
 
-    /// Whether the named table exists at all.
-    let tableRegclass = "SELECT to_regclass(@table)::text"
-
     /// The stored records under a set of ids.
     let getByIds (table: string) =
         $"SELECT payload FROM {table} WHERE scope = @scope AND modelled_fact_id = ANY(@ids)"
@@ -451,7 +448,7 @@ module PostgresModelledFactStore =
                 )
         }
 
-        let! exists = scalar dataSource ModelledFactSql.tableRegclass options.Table
+        let! exists = scalar dataSource Sql.tableRegclass options.Table
         let absent = isNull exists || exists = box DBNull.Value
 
         if not absent then
