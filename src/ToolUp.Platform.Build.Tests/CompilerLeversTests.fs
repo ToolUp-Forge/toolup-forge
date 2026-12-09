@@ -225,3 +225,134 @@ let tests =
 
             Expect.isEmpty (projectFindings "src/X/X.fsproj" (proj "")) "an ordinary project was reported"
     ]
+// ─── A moved tree sweeps the stale reference assemblies ──────────────
+//
+// F#'s reference-assembly MVID does not always move when the public
+// surface does, and the SDK's CopyRefAssembly skips the obj/**/ref copy
+// on an equal MVID. So after a checkout or a merge, an incremental build
+// can compile a dependant against the old surface (FS0039 on a name that
+// exists). Directory.Solution.targets removes every obj/**/ref folder
+// before a solution build when HEAD differs from the commit the last
+// solution build recorded. These cases run its target for real, over a
+// scratch tree, with the commit given as a property.
+
+let private sweepTarget = "ToolUpSweepStaleRefAssemblies"
+
+let private refDll (root: string) (project: string) (folder: string) =
+    Path.Combine(root, project, "obj", "Debug", "net10.0", folder, project + ".dll")
+
+let private seed (path: string) =
+    Directory.CreateDirectory(Path.GetDirectoryName path) |> ignore
+    File.WriteAllText(path, "")
+
+let private record (root: string) =
+    Path.Combine(root, "obj", "ref-assemblies.head")
+
+/// Run the sweep target over `root` as if the tree were at `head`;
+/// returns the exit code and the combined output.
+let private runSweep (root: string) (head: string) =
+    let probe = Path.Combine(root, "probe.proj")
+
+    let targets =
+        Path.Combine(GateReconcileTests.repoRoot, "Directory.Solution.targets")
+
+    File.WriteAllText(probe, sprintf "<Project><Import Project=\"%s\" /></Project>" targets)
+
+    let psi =
+        Diagnostics.ProcessStartInfo(
+            "dotnet",
+            sprintf
+                "msbuild \"%s\" -t:%s -nologo -nodeReuse:false -v:m \"-p:ToolUpRefSweepRoot=%s/\" -p:ToolUpTreeHead=%s"
+                probe
+                sweepTarget
+                (root.Replace(Path.DirectorySeparatorChar, '/'))
+                head
+        )
+
+    psi.WorkingDirectory <- GateReconcileTests.repoRoot
+    psi.UseShellExecute <- false
+    psi.RedirectStandardOutput <- true
+    psi.RedirectStandardError <- true
+
+    for name in [ "MSBuildExtensionsPath"; "MSBUILD_EXE_PATH"; "MSBuildSDKsPath" ] do
+        psi.Environment.Remove name |> ignore
+
+    use p = Diagnostics.Process.Start psi
+    let stderr = p.StandardError.ReadToEndAsync()
+    let stdout = p.StandardOutput.ReadToEnd()
+    p.WaitForExit()
+    p.ExitCode, stdout + stderr.Result
+
+let private sweepOk (root: string) (head: string) =
+    let exit, output = runSweep root head
+    Expect.equal exit 0 (sprintf "the sweep target failed: %s" output)
+
+[<Tests>]
+let staleRefSweepTests =
+    testList "a moved tree sweeps the stale reference assemblies" [
+        testCase "the solution hook declares the sweep before Build"
+        <| fun () ->
+            let doc =
+                XDocument.Load(Path.Combine(GateReconcileTests.repoRoot, "Directory.Solution.targets"))
+
+            let target =
+                doc.Root.Elements()
+                |> Seq.tryFind (fun e ->
+                    localName e = "Target"
+                    && (e.Attribute(XName.Get "Name") |> Option.ofObj |> Option.map _.Value) = Some sweepTarget)
+
+            Expect.isSome target "Directory.Solution.targets declares no sweep target"
+
+            Expect.equal
+                (target.Value.Attribute(XName.Get "BeforeTargets")
+                 |> Option.ofObj
+                 |> Option.map _.Value)
+                (Some "Build")
+                "the sweep must run before the solution builds"
+
+        testCase "a tree with no record is swept, and the commit is recorded"
+        <| fun () ->
+            use dir = ToolUp.Platform.Testing.TempDir.create "ref-sweep"
+            let root = dir.Path
+            seed (refDll root "A" "ref")
+            seed (refDll root "A" "refint")
+            sweepOk root "1111111"
+            Expect.isFalse (File.Exists(refDll root "A" "ref")) "obj/**/ref survived a tree with no record"
+
+            Expect.isTrue
+                (File.Exists(refDll root "A" "refint"))
+                "the sweep removed refint, which is the build's own output"
+
+            Expect.equal (File.ReadAllText(record root).Trim()) "1111111" "the commit was not recorded"
+
+        testCase "an unmoved tree keeps its reference assemblies"
+        <| fun () ->
+            use dir = ToolUp.Platform.Testing.TempDir.create "ref-sweep"
+            let root = dir.Path
+            sweepOk root "2222222"
+            seed (refDll root "A" "ref")
+            sweepOk root "2222222"
+
+            Expect.isTrue
+                (File.Exists(refDll root "A" "ref"))
+                "an unmoved tree lost obj/**/ref, so every dependant recompiles"
+
+        testCase "a moved tree loses every obj/**/ref folder, and node_modules is left alone"
+        <| fun () ->
+            use dir = ToolUp.Platform.Testing.TempDir.create "ref-sweep"
+            let root = dir.Path
+            sweepOk root "3333333"
+            seed (refDll root "A" "ref")
+            seed (refDll (Path.Combine(root, "src")) "B" "ref")
+            let vendored = Path.Combine(root, "node_modules", "pkg", "obj", "ref", "x.dll")
+            seed vendored
+            sweepOk root "4444444"
+            Expect.isFalse (File.Exists(refDll root "A" "ref")) "a moved tree kept A's obj/**/ref"
+
+            Expect.isFalse
+                (File.Exists(refDll (Path.Combine(root, "src")) "B" "ref"))
+                "a moved tree kept a nested project's obj/**/ref"
+
+            Expect.isTrue (File.Exists vendored) "the sweep reached into node_modules"
+            Expect.equal (File.ReadAllText(record root).Trim()) "4444444" "the new commit was not recorded"
+    ]

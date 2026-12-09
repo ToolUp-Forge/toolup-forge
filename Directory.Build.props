@@ -165,9 +165,13 @@
     against a project, an import or a future SDK turning it off. It is what
     lets an implementation-only edit stop at the edited project: an internal
     edit to ToolUp.Platform.Server recompiles 2 projects, not 129. KNOWN GAP:
-    F#'s reference assembly does not move when a [<Literal>] is added or its
-    value changes, so dependants keep the old value on an INCREMENTAL build.
-    After touching a literal, build its dependants clean (see the doc).
+    F#'s reference-assembly MVID does not always move when the public surface
+    does (an added or changed [<Literal>], an added public interface), and the
+    SDK skips the obj/**/ref copy on an equal MVID, so dependants can compile
+    against the old surface on an INCREMENTAL build. A solution build removes
+    every obj/**/ref folder when HEAD has moved since the last one
+    (Directory.Solution.targets); after an UNCOMMITTED public-surface edit,
+    build its dependants clean (see the doc).
 
     ParallelCompilation is deliberately NOT declared. Measured on this
     machine it made the two serial-bottleneck projects slower, and F# 10.0
