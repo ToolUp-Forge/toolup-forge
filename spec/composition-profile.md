@@ -1,6 +1,6 @@
 # forge composition profile — `server-app-host`
 
-**Profile version 8.3.** forge's evaluator profile of the **App-composition wire specification, format version 1**
+**Profile version 8.4.** forge's evaluator profile of the **App-composition wire specification, format version 1**
 (<https://github.com/Fuaran-Build/fuaran-app-composition-specification>, cited throughout as *core*). Sections §P1–§P8 are **normative** within this profile. §P0 and Appendix P-A
 are not.
 
@@ -47,7 +47,7 @@ Each shape this profile fills in is the core's, cited by its section: the root (
 | | |
 |---|---|
 | Profile identifier | `server-app-host` |
-| Profile version | 8.3 |
+| Profile version | 8.4 |
 | Profile kind | vocabulary (core §8.6) |
 | Core | App-composition wire specification, format version 1 — <https://github.com/Fuaran-Build/fuaran-app-composition-specification> |
 | Core version | 1 |
@@ -644,6 +644,21 @@ uploaded document of the scope the narrative runs in holds those bytes. §P4.98 
 collection, an `uploads` one included, and §P4.99 judges an `uploads` collection's audience exactly as a `files`
 collection's. No node kind, member, token or refusal class is added: a composition valid at 8.2 is valid at 8.3 with
 the same verdict, and one refused at 8.2 only because a narrative read an `uploads` collection is admitted.
+
+**8.3 → 8.4 lets a composition hold a declared fact table as delegate facts, additively.** Until 8.4 a host wrote every
+cell of every declared table as a fact, and a composition could not say otherwise: holding a large table as rows, with
+the fact tier keeping one record per column that points at it, was chosen in an application's root by hand, where no
+composition showed it. 8.4 adds the node kind `delegateFacts` (§P3.25), at most one per composition (§P4.1), whose
+`tables` lists the declared tables a host holds that way, each as a delegated-table object naming it by `table`. An
+element is an object rather than a bare string so that a later setting of one table's is a member added to it,
+additively, not a retype of the list. It is a node of its own and not a member of the fact-table
+object, because that object is the core's (core §5.4) and this profile re-shapes no core member (§P0.1); and it is one
+node for the composition rather than one per unit, because how the fact tier holds a table is the host's choice, not a
+fact about the unit's output, and a table's `id` already names it across the composition (§P4.8). Two rules and their
+classes are added: every entry names a table some unit declares (§P4.113, `delegate-facts-table-undeclared`), and the
+list is one a host can hold (§P4.114, `delegate-facts-malformed`). A composition carrying no `delegateFacts` holds every
+table as before. Every 8.3 composition carries none, so it encodes byte for byte as before and is valid at 8.4 with the
+same verdict and the same meaning.
 
 ## §P2. Token vocabularies
 
@@ -2535,6 +2550,37 @@ fields, the evidence a proposal is drafted from, the runs kept and the longest p
 forge's proposals are approved or declined in the wording admin (`NarrativePromptHandler.withPromptAdmin`), which a
 host composes beside the node and the node does not compose.
 
+### §P3.25 `delegateFacts`
+
+| Member | Type | Presence |
+|---|---|---|
+| `tables` | array of delegated-table objects | REQUIRED (8.4); never empty |
+
+A delegated-table object is `{ "table": string }`, `table` REQUIRED: the `id` a unit declares the table under in
+`factTables` (core §5.4, §P4.113). It is an object and not a bare string so that a later setting of one table's is a
+member added to it, additively, rather than a retype of the list. An element that is not an object is a `value` fault
+and an object carrying no `table` an `absent` one (§P3.0), each refused under the kind's class,
+`delegate-facts-malformed`; a member the object does not list is an unknown member, ignored and never refused (core
+§9.3).
+
+**Delegate facts** (8.4): the declared fact tables a host holds as rows rather than as one fact per cell. A child of
+`appRoot` and a leaf; a composition carries at most one (§P4.1). `tables` names each such table by its `table`, in the
+composition's own order. A composition carrying no
+`delegateFacts` holds every declared table as one fact per cell, exactly as before 8.4, and so does a table the node
+does not name.
+
+**What it obliges.** A host keeps a named table's committed rows itself, and its fact tier holds one record per column
+of the table that points at the table's current run. The unit writes the table exactly as it would write any other, and
+a reader of the fact tier asks for its facts exactly as for any other: a read of a named table's metric is answered from
+the table's rows, and only the rows a read returns become facts, each born with the disclosure its column or its table
+declares and judged at every surface like any other fact. Delegation moves where a table's cells are kept and never what
+may be read: a declaration composes a holding, and it never widens a disclosure, an audience or a grant.
+
+**What it reduces to.** On forge the node reduces to `FactsComposeOptions.DelegateFacts` (`ToolUp.Facts.Server`), the
+`table` of each element of `tables` in order, on the one options record the fact tier is composed with (`FactsCompose.withOptions`). It
+binds each named table to the delegate destination and decorates the composed fact store and table writer, so the
+composition's declared tables are held exactly as an application root naming the same tables in that field holds them.
+
 ## §P4. Composition rules
 
 Each rule names the class it is refused under. All are profile classes (core §9.2) and none is
@@ -2544,7 +2590,7 @@ numbered into the core set.
 
 | Parent | Admissible children |
 |---|---|
-| `appRoot` (root) | `serverConfig`, `dataType`, `moduleRef`, `clientShell`, `portAllocation`, `layoutRef`, `pageRef`, `groundedNarrative`, `referenceData`, `dataDelivery`, `reportTemplate`, `reportProducer`, `subscriptionPrincipal`, `standingSubscription`, `factBrowse`, `theme`, `uiControl`, `datasetModel`, `storedPage`, `knowledgeCollection`, `answerGate`, `forecasts`, `narrativeLearning`, `extensionRef` |
+| `appRoot` (root) | `serverConfig`, `dataType`, `moduleRef`, `clientShell`, `portAllocation`, `layoutRef`, `pageRef`, `groundedNarrative`, `referenceData`, `dataDelivery`, `reportTemplate`, `reportProducer`, `subscriptionPrincipal`, `standingSubscription`, `factBrowse`, `theme`, `uiControl`, `datasetModel`, `storedPage`, `knowledgeCollection`, `answerGate`, `forecasts`, `narrativeLearning`, `delegateFacts`, `extensionRef` |
 | `serverConfig` | `companionSelection`, `connectorRef`, `configKnob` |
 | `companionSelection` whose `slot` is `aiProvider` | `aiFunding` |
 | `companionSelection` whose `slot` is `vectorStore` or `embeddingProvider` | `entityReads` |
@@ -2552,7 +2598,7 @@ numbered into the core set.
 | everything else | none — every other kind is a leaf |
 
 At most one `serverConfig`, at most one `clientShell`, at most one `portAllocation`, at most one
-`factBrowse`, at most one `theme`, at most one `uiControl`, at most one `answerGate`, at most one `forecasts` and at most one `narrativeLearning` per composition, at most one `aiFunding` per `companionSelection`, and at most one `entityReads` per
+`factBrowse`, at most one `theme`, at most one `uiControl`, at most one `answerGate`, at most one `forecasts`, at most one `narrativeLearning` and at most one `delegateFacts` per composition, at most one `aiFunding` per `companionSelection`, and at most one `entityReads` per
 surface.
 
 ### §P4.2 Layers — `layer-duplicate`
@@ -3520,6 +3566,22 @@ so a node carrying only a `window` below 3 is refused too. A window longer than 
 and a threshold above the window could never be met, so either would read as a loop that learns while no class ever
 recurs. A node §P4.111 refuses is not also judged here. Refused once per node.
 
+### §P4.113 A delegated table is a declared one — `delegate-facts-table-undeclared`
+
+The `table` of every element of a `delegateFacts` node's `tables` is the `id` of a fact table some `moduleRef` in the
+composition declares in its `factTables` (core §5.4) (8.4). A table no unit declares has no writer, no definition and no rows for a host to
+hold, so the entry would read as delegating a table the composition does not have; forge refuses to start on it,
+naming the table. Because a declared table stands only over a fact tier (§P4.7), a composition meeting this rule
+composes the tier its delegated tables are held by. A `table` §P4.114 refuses as blank, and an element §P3.0 refuses,
+is not also judged here. Refused once per element, naming its table.
+
+### §P4.114 A delegated list is one a host can hold — `delegate-facts-malformed`
+
+A `delegateFacts` node's `tables` is not empty, and each element's `table` is not blank and is named by no other element
+(8.4). An empty list is "no table is delegated" spelled a second way, which the absent node already says, and a table
+named twice is one choice written twice. An element that is not an object, or carries no `table`, is refused under this
+class too, by §P3.0 (§P3.25). Refused once per node.
+
 ## §P5. Extension
 
 This profile registers no extension declaration of its own. The core registry (core §7.4) applies
@@ -3541,11 +3603,12 @@ the profile by name. It carries every `core` obligation (core §2.1) and additio
 - reads and writes `clientShell`, `layoutRef`, `pageRef`, `groundedNarrative`, `aiFunding`,
   `referenceData`, `dataDelivery`, `entityReads`, `reportTemplate`, `reportProducer`,
   `subscriptionPrincipal`, `standingSubscription`, `factBrowse`, `theme`, `uiControl`, `datasetModel`,
-  `storedPage`, `knowledgeCollection`, `answerGate`, `forecasts` and `narrativeLearning` (§P3), and the `content` member of `layoutRef` and `pageRef` (§P3.18);
-- enforces §P4.1–§P4.3, §P4.5, §P4.7–§P4.55 and §P4.57–§P4.112, builds each project the root declares as §P4.56 obliges,
+  `storedPage`, `knowledgeCollection`, `answerGate`, `forecasts`, `narrativeLearning` and `delegateFacts` (§P3), and the `content` member of `layoutRef` and `pageRef` (§P3.18);
+- enforces §P4.1–§P4.3, §P4.5, §P4.7–§P4.55 and §P4.57–§P4.114, builds each project the root declares as §P4.56 obliges,
   checks an assistant's answers in the mode a declared answer gate names as §P3.22 obliges,
   declares a composition's forecasts and builds their calendar from its dataset as §P3.23 obliges,
   learns from its narratives' refused claims where a learning loop is declared, as §P3.24 obliges,
+  holds each table a `delegateFacts` node names as rows, as §P3.25 obliges,
   serves a page as §P3.3 obliges, a fact browse as §P3.15 obliges and a client shell's home entries and browser history as §P3.1 obliges,
   seeds and serves a stored page and declares its signing-key setting as §P3.20 obliges,
   verifies, ingests and scopes retrieval to each knowledge collection as §P3.21 obliges, gives a narrative the

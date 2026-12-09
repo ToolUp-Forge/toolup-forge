@@ -1,6 +1,6 @@
 {
   "profile": "server-app-host",
-  "profileVersion": "8.3",
+  "profileVersion": "8.4",
   "note": "forge's binding of the profile's registered tokens to its own composable surface. Not part of the wire format and not normative for any other evaluator: a token is a wire spelling, and this file says which forge type, field or builder each one reduces to. It also names the parts of forge's reflected surface the profile deliberately does not register, each with its reason, so a forge release that grows its surface fails the surface check until the profile either registers the addition or says here why it does not.",
   "bases": {
     "serverApp": { "assembly": "ToolUp.Platform.Server", "type": "ToolUp.Platform.Compose.ServerApp" },
@@ -460,6 +460,26 @@
         "member": "compose",
         "since": "profile 7.19; first carried by forge 0.38.0",
         "reducesTo": "The learning loop (profile section P3.24), composed after GroundedNarratives.compose and given the NarrativeLearningPolicy the members make: it wraps the composed grounded run so every run is recorded, and registers the policy the wording admin's proposal panel reads."
+      }
+    ]
+  },
+  "delegateFacts": {
+    "note": "What the member of the node kind of profile section P3.25 reduces to in forge, and the compose step the kind reduces to. The member is not a ServerConfig field, so it is bound here and not under settings. It reduces to one field of the options record the fact tier is composed with, so a composition declaring a table delegated and an application root naming the same table in that field compose the same bindings, store and writer.",
+    "members": {
+      "tables": {
+        "reducesTo": "FactsComposeOptions.DelegateFacts: the table of each delegated-table object the member holds, in order. Each is bound to the delegate destination and the composed IFactStore and IFactTableWriter are decorated, so the named tables are held as rows and every other declared table goes to the writer that was already composed. A composition carrying no delegateFacts node leaves it the empty list, which holds every table as one fact per cell.",
+        "assembly": "ToolUp.Facts.Server",
+        "type": "ToolUp.Facts.FactsComposeOptions",
+        "member": "DelegateFacts"
+      }
+    },
+    "compose": [
+      {
+        "assembly": "ToolUp.Facts.Server",
+        "type": "ToolUp.Facts.FactsCompose",
+        "member": "withOptions",
+        "since": "profile 8.4; first carried by the forge release after 0.48.0",
+        "reducesTo": "The fact tier, composed with one FactsComposeOptions record whose DelegateFacts is the table of each element of the node's tables, beside every other field the composition sets on the tier. An undeclared table refuses the start at the fact-table preflight, naming it (profile section P4.113)."
       }
     ]
   },
