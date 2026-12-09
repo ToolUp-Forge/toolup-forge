@@ -258,8 +258,8 @@ one run for that day:
   cadence, a second `OpenRun` is refused with `FactTableRunInProgress`, naming the open run.
 
 Every writer and decorator honours the options or refuses them with `FactTableRunOptionsRefused`.
-The default writer honours them over any fact store, and the delegate writer honours them over its
-row images (see [attributed rows](#attributed-rows-and-period-slices) below).
+The default writer honours them over any fact store, and the delegate writer honours them over the
+rows it keeps by period (see [attributed rows](#attributed-rows-and-period-slices) below).
 `IFactTableWriterContract.runOptionsTests` and `exclusivityTests` check them on every writer. See [the migration note](../migrations/994-fact-run-inputs-and-periods.md).
 
 **Decision — a concurrent run is refused, not queued.** A queue would have the writer hold a
@@ -343,23 +343,28 @@ ordering, count), and those arrive as a typed `DelegateTableRead`.
 
 **History.**
 
-- An **append-by-run** table keeps every run, so its history is `Exact`. An `AsOf` read is answered
-  from the run that was current at that time. A value from a run that is no longer current is not
-  asserted, because asserting it now would make it the current head of its lineage. It is recorded
-  beside the log as a reconstruction instead, which `Get` and the disclosure gate resolve like any
-  fact.
-- A **replace** table keeps only its latest run, so its history is `Approximate`. An `AsOf` read is
-  **refused**. The population read returns the refusal on its error channel. The point read
-  returns one `Absent` fact whose reason is the refusal, which the gate resolves like any fact.
-  Neither read approximates.
+- An **append-by-run** table keeps every committed row, and a record per commit of the periods it
+  replaced, so its history is `Exact`. An `AsOf` read is answered from the run that was current at
+  that time, with the periods as they stood then: it walks back from the head through the record of
+  each later commit, one read per commit since the time asked. A value from a run that is no longer
+  current is not asserted, because asserting it now would make it the current head of its lineage.
+  It is recorded beside the log as a reconstruction instead, which `Get` and the disclosure gate
+  resolve like any fact.
+- A **replace** table keeps only its latest rows, in storage as in reads: a commit deletes the
+  chunks its head no longer names, and keeps no record of what it replaced. Its history is therefore
+  `Approximate`, and an `AsOf` read is **refused**. The population read returns the refusal on its
+  error channel. The point read returns one `Absent` fact whose reason is the refusal, which the
+  gate resolves like any fact. Neither read approximates.
 
-**Refresh.** A commit advances the delegate records. It then finds the facts quoted from earlier
-runs, using the delegated form of the reactive-recomputation invalidation walk, and re-reads each
-one from the new run. A changed row's
-fact is superseded by its new value, and a removed row's fact is superseded by `Absent`. The read
-path enforces the same rule: before it answers, it mints the current row and retires a removed
-one. So a fact from a run that is no longer current is never served as a current head, even if a
-refresh fails.
+**Refresh.** A commit advances the delegate records, all of them in one batch. It then finds the
+facts quoted from earlier runs, using the delegated form of the reactive-recomputation invalidation
+walk, and re-reads from the new run each one in a period the commit's slice holds (every period, for
+a whole-table run). A quote outside the slice reads a row the commit did not touch, so it is left as
+it is. A changed row's fact is superseded by its new value, and a removed row's fact is superseded
+by `Absent`. A refresh that fails marks the table, and the next commit re-reads every period. The
+read path enforces the same rule: before it answers, it mints the current row and retires the
+removed rows of the periods it read. So a fact from a run that is no longer current is never served
+as a current head, even if a refresh fails.
 
 **Whole-store walks.**
 
@@ -382,26 +387,45 @@ Its posture comes from the class: a surfaceable column is described, and an inte
 column is reported as restricted.
 
 **Writer.** The delegate writer has the default writer's run lifecycle, validation, watermark,
-change summary and single audit record. It keeps one row image per committed run, beside the
-scope's facts under `_delegate-tables/`, and it writes no fact (`FactsWritten = 0`). A table bound
-anywhere else goes to the writer that was already composed.
+change summary and single audit record. It keeps the table's rows by period, beside the scope's
+facts under `_delegate-tables/`, and it writes no fact (`FactsWritten = 0`). A table bound anywhere
+else goes to the writer that was already composed.
+
+**What a commit costs.** A commit writes the rows it delivers into chunks of its own, packed by
+period as the default writer packs its rows, and the table's head names the chunk that keeps each
+period with that period's row count and digest. The head grows with the periods the table holds,
+never with its commits: the watermark digests the whole table from the head's periods, exactly as
+the default writer's does, so a commit reads no other period's rows to digest the table. A commit
+with a period slice reads the head, the chunks of the periods inside its slice, and a tally of the
+table's rows by subject (from which the run's reach counts distinct subjects). It writes its chunk,
+the tally, the head and, for an append-by-run table, the record of what it replaced. Its blob
+operations stay the same however long the table has been delivered to, and its bytes grow only by
+the head's entry for each period held, which the slice-cost law bounds at 1,024 bytes per held
+period (`IFactTableWriterContract.sliceCostTests`). A whole-table run reads and writes the whole
+table. A point read of one subject-period reads the head, the chunk that keeps that period, and what
+that row's writer mints with.
 
 ### Attributed rows and period slices
 
-Every row of a stored image names the run that wrote it. A run's declared inputs, method and
-provenance therefore reach exactly the rows it wrote:
+Every stored row names the run that wrote it, and each chunk carries the runs its rows name. A
+run's declared inputs, method and provenance therefore reach exactly the rows it wrote:
 
-- A run with no slice writes the whole image, and every row in it is its own.
-- A run with a **period slice** replaces exactly the committed rows inside the slice and carries
-  every other row forward, still naming the run that wrote it. A carried row is minted under that
-  run's watermark, inputs, method and provenance, so its fact is the fact its own run minted. A
-  quoted row the slice dropped is withdrawn under the slicing run, and the change summary counts
-  the slice only. A row outside the slice rejects the run, and a slice that would split a committed
-  row refuses it, exactly as the default writer does.
+- A run with no slice writes the whole table, and every row in it is its own.
+- A run with a **period slice** replaces exactly the committed periods inside the slice. Every other
+  period keeps its chunk, and every row in it still names the run that wrote it. A carried row is
+  minted under that run's watermark, inputs, method and provenance, so its fact is the fact its own
+  run minted. A quoted row the slice dropped is withdrawn under the slicing run, and the change
+  summary counts the slice only. A row outside the slice rejects the run, and a slice that would
+  split a committed row refuses it, exactly as the default writer does.
+
+A table stored before rows were kept by period holds a head naming every commit and one whole image
+per commit. It is read as it is, and its next commit carries it over: it reads the current image
+once and keeps its rows in chunks of its own. An append-by-run table keeps the earlier images for
+the `AsOf` reads they answer; a replace table deletes them.
 
 An image stored before rows were attributed (before 0.38.0) holds rows that name no writer. Such an
 image was always written whole by its own run, so its rows are read under that run, unchanged. A
-slice over it is refused by name at `OpenRun`, because carried forward those rows would name no
+slice over it is refused by name at `OpenRun`, because carried over those rows would name no
 writer; a whole-table run is still taken. Record the attribution once:
 
 ```text
