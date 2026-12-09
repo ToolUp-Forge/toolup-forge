@@ -14,7 +14,7 @@
    limitations under the License.
 *)
 
-/// Phase 795 — the taint-label lattice, the labelled transform algebra
+/// The taint-label lattice, the labelled transform algebra
 /// and the derivation walk, modelled in F* and proved noninterfering.
 ///
 /// # The sentence
@@ -24,7 +24,7 @@
 ///
 /// # What this module is
 ///
-/// A hand-written model of what Phase 794 landed, clause for clause. Every
+/// A hand-written model of the shipped taint flow, clause for clause. Every
 /// definition names its F# counterpart in the comment above it, as
 /// `RemotingDecode.fst` and `DisclosureFold.fst` do:
 ///
@@ -33,8 +33,9 @@
 ///   * `AssemblyLabelling.contributedBy` / `label` — the label-generic fold
 ///     over the transform algebra
 ///     (`src/ToolUp.Platform.Server/Server/DatasetAssemblyTypes.fs`).
-///   * `DisclosureTaintConfig.routineClears` — the conjunction's single
-///     decision point (`DisclosureTypes.fs`), and the derivation walk
+///   * `DisclosureTaintConfig.routineClears` — the single decision point of
+///     every declassification, over the party AND the version of the
+///     routine's operation crossed (`DisclosureTypes.fs`), and the derivation walk
 ///     `DisclosureTaint.analyzeWithLineage` builds on it
 ///     (`src/ToolUp.Facts.Server/Server/DisclosureTaint.fs`).
 ///
@@ -102,8 +103,14 @@
 ///     identical.
 ///   * `declassify_only_lowers` — the exception stated as the exception. A
 ///     label lost `p` only through `narrowsTo` under a routine whose
-///     entitlement predicate cleared `p` — and where `p`'s policy names a
-///     party, only through a routine THAT PARTY accepted.
+///     entitlement predicate cleared `p` at the version crossed — where
+///     `p`'s policy names a party, only through a routine THAT PARTY
+///     accepted, and where the routine names versions, only at a known
+///     version it names.
+///   * `unnamed_version_clears_nothing` — a routine that names versions,
+///     crossed at any other version or an unknown one, lowers nothing and
+///     clears nothing. `unnarrowed_is_version_blind` — a routine that names
+///     none decides every policy the same at every version.
 ///   * `conjunction_sound` — an empty inherited-policy set means every
 ///     taint-propagating source that reached the target was dropped
 ///     somewhere on its derivation, and every drop anywhere in that
@@ -135,7 +142,7 @@
 ///
 /// **The model is about the LABEL, not the ordered ref list.** Production
 /// keeps `InheritedPolicyRefs` in nearest-declared-first order so
-/// `InheritedPolicyRef` — the Phase 562 deny ref — is unchanged. Order is
+/// `InheritedPolicyRef` — the deny ref — is unchanged. Order is
 /// a presentation fact about a refusal message; `InheritedLabel` is the set,
 /// and the set is what this module reasons about.
 ///
@@ -329,26 +336,45 @@ let below_is_sub (a b: label) : Lemma (ensures below a b == sub a b) =
   if below a b then (sub_join_left a b; sub_trans a (join a b) b) else ()
 
 (* ───────────────────────────────────────────────────────────────────
-   2. Declassification — `DisclosureTypes.fs`, unchanged by Phase 794.
+   2. Declassification — `DisclosureTypes.fs`.
    ─────────────────────────────────────────────────────────────────── *)
 
 /// F#: `DeclassificationRoutine`, as much of it as the decision reads. The
 /// `OperationId` and the `Rationale` are audit payload; `AcceptingScopes`
-/// is what decides.
-type routine = { accepting_scopes: list string }
+/// (`accepting_scopes`) and `Versions` (`versions`) are what decide.
+type routine = { accepting_scopes: list string; versions: list string }
 
-/// F#: `DisclosureTaintConfig.routineClears`. **Fail-closed.** An unscoped
-/// policy is cleared by any declared routine (Phase 562 — the policy makes
-/// no party claim). A party-scoped policy is cleared ONLY by a routine
-/// whose accepting scopes name that party, so one party's consent can never
-/// lower another party's label.
+/// F#: the version half of `DisclosureTaintConfig.routineClears`. A routine
+/// naming no version clears at every version; one naming versions clears
+/// only at a crossing whose version it names, and never at a crossing whose
+/// version is unknown (`ONone` — production's `DisclosureTaintNode.versionOf`
+/// of a node recording none, or two).
+let version_named (rt: routine) (version: opt string) : bool =
+  match rt.versions with
+  | [] -> true
+  | named ->
+    (match version with
+     | OSome crossed -> mem_of crossed named
+     | ONone -> false)
+
+/// F#: `DisclosureTaintConfig.routineClears`. **Fail-closed, on both
+/// conditions.** At a version the routine names (or at any version, for a
+/// routine naming none), an unscoped policy is cleared (the policy makes no
+/// party claim) and a party-scoped policy is cleared ONLY by a routine whose
+/// accepting scopes name that party, so one party's consent can never lower
+/// another party's label, and an acceptance given for one version of an
+/// operation is never inherited by another.
 ///
 /// `scope_of` is the contributing party the REGISTERED policy declares —
-/// compose-time data, never a caller-supplied claim.
-let routine_clears (scope_of: string -> opt string) (rt: routine) (policy_ref: string) : bool =
-  match scope_of policy_ref with
-  | ONone -> true
-  | OSome party -> mem_of party rt.accepting_scopes
+/// compose-time data, never a caller-supplied claim. `version` is the
+/// version of the routine's operation the crossing is at: the second field
+/// of the declassifier's `Computed` method, as the taint index records it.
+let routine_clears (scope_of: string -> opt string) (rt: routine) (version: opt string) (policy_ref: string)
+  : bool =
+  version_named rt version &&
+  (match scope_of policy_ref with
+   | ONone -> true
+   | OSome party -> mem_of party rt.accepting_scopes)
 
 /// F#: `TaintLabel.narrowsTo` — the ONE operator that lowers a label.
 let rec narrows_to (clears: string -> bool) (l: label) : Tot label (decreases l) =
@@ -377,19 +403,54 @@ let narrows_to_only_lowers (clears: string -> bool) (l: label)
   sub_intro (narrows_to clears l) l (fun r -> narrows_to_characterised clears l r)
 
 /// **`declassify_only_lowers`.** The exception, stated as the exception. If
-/// a label carried `p` and the narrowed label does not, then the routine's
-/// entitlement predicate cleared `p` — and where `p`'s policy names a
-/// party, that party is one the routine's `AcceptingScopes` names. Nothing
-/// else in this module lowers a label: `label_never_falls` below proves the
-/// pipeline fold only ever joins, and `narrows_to` is the only other
-/// operator on labels here at all.
-let declassify_only_lowers (scope_of: string -> opt string) (rt: routine) (l: label) (p: string)
+/// a label carried `p` and the narrowing at version `v` does not, then the
+/// routine's entitlement predicate cleared `p` at `v` — where `p`'s policy
+/// names a party, that party is one the routine's `AcceptingScopes` names,
+/// and where the routine names versions, `v` is known and is one it names.
+/// Nothing else in this module lowers a label: `label_never_falls` below
+/// proves the pipeline fold only ever joins, and `narrows_to` is the only
+/// other operator on labels here at all.
+let declassify_only_lowers (scope_of: string -> opt string) (rt: routine) (v: opt string) (l: label) (p: string)
   : Lemma
-      (requires mem p l /\ ~(mem p (narrows_to (routine_clears scope_of rt) l)))
+      (requires mem p l /\ ~(mem p (narrows_to (routine_clears scope_of rt v) l)))
       (ensures
-        routine_clears scope_of rt p /\
-        (forall (party: string). scope_of p == OSome party ==> mem_of party rt.accepting_scopes)) =
-  narrows_to_characterised (routine_clears scope_of rt) l p
+        routine_clears scope_of rt v p /\
+        (forall (party: string). scope_of p == OSome party ==> mem_of party rt.accepting_scopes) /\
+        (Cons? rt.versions ==> (OSome? v /\ mem_of (OSome?.item v) rt.versions))) =
+  narrows_to_characterised (routine_clears scope_of rt v) l p
+
+/// Every ref of a label survives a narrowing that clears none of them, and
+/// none is cleared.
+let rec narrows_to_nothing (clears: string -> bool) (l: label)
+  : Lemma
+      (requires forall (r: string). ~(clears r))
+      (ensures narrows_to clears l == l /\ cleared_by clears l == [])
+      (decreases l) =
+  match l with
+  | [] -> ()
+  | _ :: rest -> narrows_to_nothing clears rest
+
+/// **`unnamed_version_clears_nothing`.** The narrowing has teeth: a routine
+/// that names versions, crossed at a version it does not name or at an
+/// unknown one, leaves every label exactly as it was and clears nothing, so
+/// production records no crossing there.
+let unnamed_version_clears_nothing (scope_of: string -> opt string) (rt: routine) (v: opt string) (l: label)
+  : Lemma
+      (requires Cons? rt.versions /\ ~(OSome? v /\ mem_of (OSome?.item v) rt.versions))
+      (ensures
+        narrows_to (routine_clears scope_of rt v) l == l /\
+        cleared_by (routine_clears scope_of rt v) l == []) =
+  narrows_to_nothing (routine_clears scope_of rt v) l
+
+/// **`unnarrowed_is_version_blind`.** A routine that names no version
+/// decides every policy the same at every version, unknown included: the
+/// decision a routine made before it could name versions.
+let unnarrowed_is_version_blind
+  (scope_of: string -> opt string) (rt: routine) (v1 v2: opt string) (p: string)
+  : Lemma
+      (requires Nil? rt.versions)
+      (ensures routine_clears scope_of rt v1 p == routine_clears scope_of rt v2 p) =
+  ()
 
 (* ───────────────────────────────────────────────────────────────────
    3. The labelled transform algebra — `Server/DatasetAssemblyTypes.fs`.
@@ -411,7 +472,7 @@ type transform (src: Type0) =
 /// F#: `TransformLabelling<'Label>.LabelOfSource` — the declared part.
 /// Which party a source belongs to is compose-time data, never something
 /// inferred from a frame. `Bottom` and `Join` are not parameters here
-/// because Phase 794's whole point is that there is exactly ONE join in the
+/// because the labelling's whole point is that there is exactly ONE join in the
 /// estate; the model binds them to the lattice above for the same reason.
 type labelling (src: Type0) = src -> label
 
@@ -680,27 +741,34 @@ let flow_noninterference
 /// registered TAINT-PROPAGATING policy the fact mints
 /// (`taintSourcePolicy` — a `Plain` policy and an unregistered ref are not
 /// taint sources at all, so neither is one here); `routine_of` is the
-/// declassification routine its method declares (`declassifierOf`); and
-/// `upstream` is the derivation beneath it.
+/// declassification routine its method declares (`declassifierOf`);
+/// `version_of` is the version of its operation the node records
+/// (`DisclosureTaintNode.versionOf`); and `upstream` is the derivation
+/// beneath it.
 ///
 /// A fact is EITHER a declassifier OR a source, never both — production's
 /// `match` makes the two branches exclusive, and so does `taint_of` below.
 type derivation =
-  | DNode : own: opt string -> routine_of: opt routine -> upstream: list derivation -> derivation
+  | DNode :
+      own: opt string ->
+      routine_of: opt routine ->
+      version_of: opt string ->
+      upstream: list derivation ->
+      derivation
 
 /// F#: `outputTaint` — the taint a fact's output carries. A declassifier
-/// clears only what its accepting scopes entitle it to and everything else
-/// flows on; a non-declassifier adds its own source policy to what it
+/// clears only what it is entitled to at the version its node records and
+/// everything else flows on; a non-declassifier adds its own source policy to what it
 /// inherited.
 ///
 /// Production's `List.distinct` is not modelled: it cannot change which
 /// refs a label contains, and containment is what a label is.
 let rec taint_of (scope_of: string -> opt string) (d: derivation) : Tot label (decreases d) =
   match d with
-  | DNode own rt ups ->
+  | DNode own rt v ups ->
     let inputs = inputs_taint scope_of ups in
     (match rt with
-     | OSome r -> narrows_to (routine_clears scope_of r) inputs
+     | OSome r -> narrows_to (routine_clears scope_of r v) inputs
      | ONone ->
        (match own with
         | OSome s -> s :: inputs
@@ -717,7 +785,7 @@ and inputs_taint (scope_of: string -> opt string) (ds: list derivation) : Tot la
 /// policy is `r`.
 let mints (r: string) (d: derivation) : bool =
   match d with
-  | DNode own rt _ ->
+  | DNode own rt _ _ ->
     (match rt, own with
      | ONone, OSome s -> s = r
      | _, _ -> false)
@@ -727,7 +795,7 @@ let mints (r: string) (d: derivation) : bool =
 /// to have consented to.
 let rec reaches (r: string) (d: derivation) : Tot bool (decreases d) =
   match d with
-  | DNode _ _ ups -> mints r d || reaches_list r ups
+  | DNode _ _ _ ups -> mints r d || reaches_list r ups
 
 and reaches_list (r: string) (ds: list derivation) : Tot bool (decreases ds) =
   match ds with
@@ -735,15 +803,16 @@ and reaches_list (r: string) (ds: list derivation) : Tot bool (decreases ds) =
   | d :: rest -> reaches r d || reaches_list r rest
 
 /// Wherever `r` entered a node and did not leave it, that node carried a
-/// declared routine and the routine was ENTITLED to clear `r`. Stated at
-/// every node of the derivation, not only at the root.
+/// declared routine and the routine was ENTITLED to clear `r` at the version
+/// the node records. Stated at every node of the derivation, not only at the
+/// root.
 let rec drops_are_entitled (scope_of: string -> opt string) (r: string) (d: derivation)
   : Tot bool (decreases d) =
   match d with
-  | DNode _ rt ups ->
+  | DNode _ rt v ups ->
     (if mem r (inputs_taint scope_of ups) && not (mem r (taint_of scope_of d)) then
        (match rt with
-        | OSome rt' -> routine_clears scope_of rt' r
+        | OSome rt' -> routine_clears scope_of rt' v r
         | ONone -> false)
      else true)
     && drops_are_entitled_list scope_of r ups
@@ -758,7 +827,7 @@ and drops_are_entitled_list (scope_of: string -> opt string) (r: string) (ds: li
 let rec drop_occurred (scope_of: string -> opt string) (r: string) (d: derivation)
   : Tot bool (decreases d) =
   match d with
-  | DNode _ _ ups ->
+  | DNode _ _ _ ups ->
     (mem r (inputs_taint scope_of ups) && not (mem r (taint_of scope_of d)))
     || drop_occurred_list scope_of r ups
 
@@ -770,13 +839,13 @@ and drop_occurred_list (scope_of: string -> opt string) (r: string) (ds: list de
 
 /// Unconditional, and the heart of the conjunction: the ONLY way a ref
 /// leaves a derivation is `narrows_to` under a routine `routine_clears`
-/// entitled. A non-declassifier can only add.
+/// entitled at the node's version. A non-declassifier can only add.
 let rec every_drop_is_entitled (scope_of: string -> opt string) (r: string) (d: derivation)
   : Lemma (ensures drops_are_entitled scope_of r d) (decreases d) =
   match d with
-  | DNode own rt ups ->
+  | DNode own rt v ups ->
     (match rt with
-     | OSome rt' -> narrows_to_characterised (routine_clears scope_of rt') (inputs_taint scope_of ups) r
+     | OSome rt' -> narrows_to_characterised (routine_clears scope_of rt' v) (inputs_taint scope_of ups) r
      | ONone -> ());
     every_drop_is_entitled_list scope_of r ups
 
@@ -794,7 +863,7 @@ let rec reached_but_absent_was_dropped (scope_of: string -> opt string) (r: stri
       (ensures drop_occurred scope_of r d)
       (decreases d) =
   match d with
-  | DNode own rt ups ->
+  | DNode own rt _ ups ->
     if mem r (inputs_taint scope_of ups) then ()
     else reached_but_absent_was_dropped_list scope_of r ups
 
@@ -813,7 +882,8 @@ and reached_but_absent_was_dropped_list (scope_of: string -> opt string) (r: str
 /// taint-propagating source that reached the target was DROPPED somewhere
 /// on its derivation, and every drop anywhere in that derivation was made
 /// by a routine entitled to make it — which, for a party-scoped policy, is
-/// a routine that party accepted.
+/// a routine that party accepted, and for a routine that names versions, one
+/// crossed at a version it names.
 ///
 /// So the gate's single condition — "this list is empty" — is exactly "a
 /// path satisfies every contributing party's policy", and one party's
@@ -844,11 +914,13 @@ let conjunction_sound (scope_of: string -> opt string) (r: string) (d: derivatio
    ─────────────────────────────────────────────────────────────────── *)
 
 /// One release a room makes: a pipeline, the declassification routine
-/// applied to its output if any, and the parties that observe the result.
+/// applied to its output if any with the version of its operation the
+/// release is computed at, and the parties that observe the result.
 type release (src: Type0) = {
   rel_base: src;
   rel_transforms: list (transform src);
   rel_routine: opt routine;
+  rel_version: opt string;
   rel_observers: list string;
 }
 
@@ -860,7 +932,7 @@ let release_label (#src: Type0) (scope_of: string -> opt string) (los: labelling
   : label =
   let computed = output_label los rl.rel_base rl.rel_transforms in
   match rl.rel_routine with
-  | OSome rt -> narrows_to (routine_clears scope_of rt) computed
+  | OSome rt -> narrows_to (routine_clears scope_of rt rl.rel_version) computed
   | ONone -> computed
 
 /// One emission: what was released, the label it carries, and who sees it.

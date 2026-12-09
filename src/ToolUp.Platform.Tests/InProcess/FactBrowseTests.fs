@@ -1829,6 +1829,7 @@ let private liveTaints = [
             OperationId = "aggregate-over-k"
             Rationale = "aggregation over at least five members loses individual attribution"
             AcceptingScopes = []
+            Versions = []
         }
     ]
 ]

@@ -16,16 +16,16 @@ open ToolUp.Platform.Infra
 open ToolUp.Platform.Infra.Metrics
 open ToolUp.Platform.Compose
 
-// ─── Phase 679 — the co-signed budget amendment ──────────────────────
+// ─── The co-signed budget amendment ──────────────────────
 //
-// Phase 675 made a declassification ceiling enforceable. It said nothing
+// A declassification ceiling is enforceable. It said nothing
 // about how a ceiling may be RELIEVED, and in the absence of a mechanism
 // the practical answer is that one party edits the declaration and
 // redeploys — a change to what a deployment may disclose, made
 // unilaterally, which is exactly the act the countersignature exists to
 // prevent. This pack asserts the mechanism that closes it.
 //
-// Six properties, each of which was false before this phase:
+// Six properties, each of which would be false without the amendment:
 //
 //   1. **The signature binds to the exact delta.** Two amendments that
 //      differ only in how much they move the ceiling are different
@@ -56,7 +56,7 @@ open ToolUp.Platform.Compose
 
 // ── Real key material ─────────────────────────────────────────────
 //
-// Genuine P-256 keys, as Phase 676's own pack uses. A stub signer
+// Genuine P-256 keys, as the signing pack uses. A stub signer
 // returning "ok" would let every case below pass against a registry
 // checking nothing cryptographic at all, and the claim under test is
 // that a ceiling moves only under a real signature.
@@ -162,7 +162,7 @@ let private countersign (registry: ICountersignatureRegistry) (a: BudgetAmendmen
     do! issue registry partyB subject SubjectApproved
 }
 
-// ── Store + fact builders (the Phase 675 shapes) ──────────────────
+// ── Store + fact builders (the budget pack's shapes) ──────────────────
 
 let private q2: TemporalExtent = {
     From = Instant.ofDateTime (DateTime(2026, 4, 1, 0, 0, 0, DateTimeKind.Utc))
@@ -232,6 +232,7 @@ let private taintCfg =
             OperationId = aggregateOp
             Rationale = "aggregation over >=5 members loses individual attribution"
             AcceptingScopes = []
+            Versions = []
         }
     ]
 

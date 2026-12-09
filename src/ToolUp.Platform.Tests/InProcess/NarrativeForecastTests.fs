@@ -1707,6 +1707,7 @@ let private forecastRoutine (accepting: string list) : DeclassificationRoutine =
     OperationId = NarrativeForecasts.FactOperationId
     Rationale = "a forecast states a projection of its history, never a point of it"
     AcceptingScopes = accepting
+    Versions = []
 }
 
 type private SealedFixture = {
@@ -1837,6 +1838,43 @@ let sealedHistoryTests =
                         "a withheld point is never filled in"
                         "today's wording"
                 | other -> failtestf "must be withheld, got %A" other
+
+                Expect.isEmpty (rowsOf f DisclosureEvents.DeclassifiedType) "nothing crossed"
+        }
+
+        test
+            "a routine narrowed to the declaration's name and version admits; one narrowed to another version withholds" {
+            let narrowedTo (versions: string list) = [
+                {
+                    forecastRoutine [ supplier ] with
+                        Versions = versions
+                }
+            ]
+
+            Expect.equal
+                (ForecastDeclaration.methodVersion trend)
+                "weekly-trend@1"
+                "the version a declared forecast crosses at"
+
+            let admitted = sealedFixture (narrowedTo [ "weekly-trend@1" ])
+
+            match computeSealed admitted with
+            | Ok record -> Expect.equal record.Declassified.Length 4 "every point is cleared at the named version"
+            | Error refusal -> failtestf "must be admitted, got %s" (ForecastRefusal.describe refusal)
+
+            let audited = rowsOf admitted DisclosureEvents.DeclassifiedType
+
+            for row in audited do
+                Expect.stringContains row.Payload "weekly-trend@1" "the audit names the version that crossed"
+
+            for versions in [ [ "weekly-trend@2" ]; [ "other-trend@1" ] ] do
+                let f = sealedFixture (narrowedTo versions)
+
+                match computeSealed f with
+                | Error(PointWithheld(id, policyRef)) ->
+                    Expect.equal id f.History[0].FactId "the first point"
+                    Expect.equal policyRef sealedPolicy "under its own policy"
+                | other -> failtestf "a routine narrowed to %A must clear nothing here, got %A" versions other
 
                 Expect.isEmpty (rowsOf f DisclosureEvents.DeclassifiedType) "nothing crossed"
         }

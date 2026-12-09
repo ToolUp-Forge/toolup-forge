@@ -1031,6 +1031,7 @@ let private forecastRoutine (accepting: string list) : DeclassificationRoutine =
     OperationId = NarrativeForecasts.FactOperationId
     Rationale = "a forecast states a projection of its inputs, never an input"
     AcceptingScopes = accepting
+    Versions = []
 }
 
 let private oneCrossing: DeclassificationBudget = {
@@ -1169,6 +1170,36 @@ let withheldTests =
                 | other -> failtestf "must be withheld, got %A" other
 
                 Expect.isEmpty (auditRows w DisclosureEvents.DeclassifiedType) "nothing crossed"
+
+        testCase "a routine narrowed to the line at its promotion admits; one narrowed to another promotion withholds"
+        <| fun () ->
+            let narrowedTo (versions: string list) = [
+                {
+                    forecastRoutine [ supplier ] with
+                        Versions = versions
+                }
+            ]
+
+            let w, _ = sealedWorld TaintPropagating (narrowedTo [ lineName + "@1" ]) []
+            let tool = compute w [ entry ] lineName 1 |> ok
+
+            Expect.equal
+                (ForecastDeclaration.methodVersion tool.Record.Declaration)
+                (lineName + "@1")
+                "a model-backed forecast crosses at its line and promotion"
+
+            for row in auditRows w DisclosureEvents.DeclassifiedType do
+                Expect.stringContains row.Payload (lineName + "@1") "the audit names the version that crossed"
+
+            let w, inputs = sealedWorld TaintPropagating (narrowedTo [ lineName + "@2" ]) []
+
+            match compute w [ entry ] lineName 1 |> refusalOf with
+            | ModelForecastRefusal.InputWithheld("spend", id, policyRef) ->
+                Expect.equal id inputs[0].FactId "the withheld fact"
+                Expect.equal policyRef sealedPolicy "under its own policy"
+            | other -> failtestf "a routine narrowed to another promotion must clear nothing, got %A" other
+
+            Expect.isEmpty (auditRows w DisclosureEvents.DeclassifiedType) "nothing crossed"
 
         testCase "a Plain policy is refused even with a routine: a forecast keeps the stricter rule"
         <| fun () ->

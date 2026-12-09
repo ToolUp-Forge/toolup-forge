@@ -868,6 +868,14 @@ module ForecastDeclaration =
         : Result<ForecastRecord, ForecastRefusal> =
         recordWith [] declaration series first last horizon asOf inputs history result
 
+    /// The version of the forecast operation a forecast of `declaration` is
+    /// computed at, `<name>@<version>`: the second field of an asserted
+    /// forecast's `Computed` method, and the version a declassification
+    /// routine for the operation is decided at when the forecast reads a
+    /// withheld input. One definition, so the two cannot disagree.
+    let methodVersion (declaration: ForecastDeclaration) : string =
+        sprintf "%s@%d" declaration.Name declaration.Version
+
     /// A reference's parts — declaration name, version, series, range,
     /// horizon, as-of ticks, address — from the id after `fcst:`. `None`
     /// when it is not one.
@@ -2001,7 +2009,15 @@ module NarrativeForecasts =
 
                 let ids = points |> List.map (fun (_, f) -> f.FactId)
 
-                let! judged = DerivedFigure.judgeAt disclosure scope principal surfaces FactOperationId ids
+                let! judged =
+                    DerivedFigure.judgeAt
+                        disclosure
+                        scope
+                        principal
+                        surfaces
+                        FactOperationId
+                        (ForecastDeclaration.methodVersion declaration)
+                        ids
 
                 let byIndex = points |> List.groupBy fst |> Map.ofList
                 let label = ForecastPeriodIndex.label grain
@@ -2058,6 +2074,7 @@ module NarrativeForecasts =
                     scope
                     principal
                     FactOperationId
+                    (ForecastDeclaration.methodVersion record.Declaration)
                     record.Reference
                     record.Series.Metric
                     admitted

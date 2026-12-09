@@ -15,12 +15,12 @@ open ToolUp.Platform.Infra.Metrics
 open ToolUp.Platform.Compose
 open ToolUp.Platform.Tests.KernelFixtures
 
-// ─── Phase 674 — multi-party conjunction + contributor scope ─────────
+// ─── Multi-party conjunction + contributor scope ─────────
 //
-// The Phase 562 walk carried ONE representative policy and let any declared
-// declassification routine clear it. That is correct for one party and
+// A walk that carried ONE representative policy and let any declared
+// declassification routine clear it would be correct for one party and
 // catastrophic for two: party A's routine would clear party B's taint, and
-// A's consent would launder B's data. Phase 674 makes the verdict a
+// A's consent would launder B's data. The verdict is therefore a
 // CONJUNCTION over the contributing parties — every one must be satisfied —
 // with contributor scope attached to the policy (never to the caller) and
 // acceptance attached to the routine.
@@ -31,8 +31,8 @@ open ToolUp.Platform.Tests.KernelFixtures
 //      satisfied along the lineage;
 //   2. one party's declassification never releases another's restriction —
 //      the survivor denies and the refusal names the unsatisfied party;
-//   3. a deployment declaring no contributor scope is byte-for-byte
-//      Phase 562 (GP 11), and emits no new audit row (GP 13).
+//   3. a deployment declaring no contributor scope decides as an unscoped
+//      one always did (GP 11), and emits no new audit row (GP 13).
 //
 // Fail-closed is asserted directly rather than assumed: a routine with no
 // acceptance list, and one naming a party the vocabulary does not declare,
@@ -57,6 +57,7 @@ let private routineAcceptedBy (scopes: string list) : DeclassificationRoutine = 
     OperationId = jointOp
     Rationale = "aggregation over >=5 members loses individual attribution"
     AcceptingScopes = scopes
+    Versions = []
 }
 
 /// The two-party vocabulary, parameterised by which parties accept the
@@ -215,6 +216,34 @@ let conjunctionTests =
                 outcome.UnsatisfiedScopes
                 [ partyB ]
                 "one undeclassified path carrying B is enough to deny, whatever the other path cleared"
+        }
+
+        test "a routine narrowed to versions clears a party only at a named version the party accepted" {
+            let narrowedCfg (accepting: string list) (versions: string list) =
+                DisclosureTaintConfig.ofLists [ scopedPolicy policyA partyA; scopedPolicy policyB partyB ] [
+                    {
+                        routineAcceptedBy accepting with
+                            Versions = versions
+                    }
+                ]
+
+            let both = narrowedCfg [ partyA; partyB ] [ "1" ]
+            let cleared = DisclosureTaint.analyze both jointGraph "J"
+
+            Expect.isEmpty cleared.UnsatisfiedScopes "every party accepted, at the version the joint fact names"
+            Expect.equal cleared.Crossings.Head.OperationVersion (Some "1") "the crossing names the version"
+
+            let wrongVersion =
+                DisclosureTaint.analyze (narrowedCfg [ partyA; partyB ] [ "2" ]) jointGraph "J"
+
+            Expect.equal
+                wrongVersion.UnsatisfiedScopes
+                [ partyA; partyB ]
+                "acceptance at another version clears no party"
+
+            let onlyA = DisclosureTaint.analyze (narrowedCfg [ partyA ] [ "1" ]) jointGraph "J"
+
+            Expect.equal onlyA.UnsatisfiedScopes [ partyB ] "the right version never stands in for B's acceptance"
         }
 
         test "fail-closed: a routine naming an undeclared party clears nothing" {
@@ -461,15 +490,14 @@ let gateTests =
         }
     ]
 
-// ── Phase 794 — the labelled transform algebra over two parties ───
+// ── The labelled transform algebra over two parties ───
 //
-// Phase 674 asked whether the conjunction holds over the lineage the store
-// can SEE. This asks where that lineage comes from. The taint walk's graph
+// The conjunction above holds over the lineage the store can SEE. This asks where that lineage comes from. The taint walk's graph
 // is inferred — a fact's `Evidence.InputHashes` matched against whichever
 // fact published that data-object version as a `Series` — so a derivation
 // routed any other way is invisible, and an invisible upstream carries no
 // taint at all. The transform tree that actually produced the frame knows
-// better, and Phase 794 lets the walk consume it.
+// better, and the walk consumes it.
 //
 // The generated trees below are the property's subject: arbitrary
 // pipelines over two parties' sources, with `Join` the case where a second
@@ -478,7 +506,7 @@ let gateTests =
 // derivations of the same fact rather than the fold against itself. Seeds
 // are printed on failure so any counterexample is reproducible; there is no
 // property-testing dependency in this repository and adding one is a CPM +
-// supply-chain change this phase has no business making.
+// supply-chain change these tests have no business making.
 
 let private sourceOf (datasetId: string) : AssemblySource =
     AssemblySource.DatasetVersion {

@@ -81,6 +81,9 @@ type TaintCrossing = {
     /// The declassifier fact on the path.
     DeclassifierFactId: string
     OperationId: string
+    /// The version of the operation the declassifier was computed by, when
+    /// its node records exactly one.
+    OperationVersion: string option
     Rationale: string
     /// The contributing parties whose taint this crossing
     /// actually cleared (the routine's accepting scopes ∩ what reached it).
@@ -190,14 +193,19 @@ module DisclosureTaint =
     /// **The conjunction.** Taint is carried as the SET of
     /// contributing policies rather than one representative, and a
     /// declassifier clears only the policies its `AcceptingScopes` entitles
-    /// it to (`DisclosureTaintConfig.routineClears`). Two consequences:
+    /// it to, at a version of its operation its `Versions` names
+    /// (`DisclosureTaintConfig.routineClears`, at the version the node
+    /// records). Three consequences:
     ///
     ///  - a routine accepted by party A does **not** clear party B's taint —
     ///    B's restriction survives A's declassification and the target
     ///    denies, so one party's consent can never launder another's data
     ///    (plan D3);
     ///  - the verdict is a conjunction over the contributing parties: every
-    ///    one must be satisfied, and any survivor denies.
+    ///    one must be satisfied, and any survivor denies;
+    ///  - a routine narrowed to versions clears nothing at a fact of another
+    ///    version of its operation, so the taint flows on and no crossing is
+    ///    recorded there.
     ///
     /// Fail-closed throughout: a party-scoped policy is cleared only by an
     /// explicit acceptance, so an absent, unknown or unevaluable acceptance
@@ -248,11 +256,17 @@ module DisclosureTaint =
             | Some party -> contributors.Add party |> ignore
             | None -> ()
 
-        let recordCrossing (factId: string) (routine: DeclassificationRoutine) (cleared: string list) =
+        let recordCrossing
+            (factId: string)
+            (routine: DeclassificationRoutine)
+            (version: string option)
+            (cleared: string list)
+            =
             if not (crossings.ContainsKey factId) then
                 crossings[factId] <- {
                     DeclassifierFactId = factId
                     OperationId = routine.OperationId
+                    OperationVersion = version
                     Rationale = routine.Rationale
                     AcceptedScopes =
                         cleared
@@ -299,16 +313,18 @@ module DisclosureTaint =
 
                             match routineOf config node with
                             | Some routine ->
-                                // A declassifier clears only what its
-                                // accepting scopes entitle it to; anything
+                                // A declassifier clears only what it is
+                                // entitled to at its node's version; anything
                                 // else flows on. The crossing is recorded
                                 // when it actually cleared something.
+                                let version = DisclosureTaintNode.versionOf node
+
                                 let cleared, retained =
                                     inputTaint
-                                    |> List.partition (DisclosureTaintConfig.routineClears config routine)
+                                    |> List.partition (DisclosureTaintConfig.routineClears config routine version)
 
                                 if not (List.isEmpty cleared) then
-                                    recordCrossing factId routine cleared
+                                    recordCrossing factId routine version cleared
 
                                 retained
                             | None ->
@@ -341,15 +357,21 @@ module DisclosureTaint =
             | None, Some computed -> TaintLabel.policyRefs computed
             | None, None -> upstreamOf targetId |> List.collect (outputTaint Set.empty) |> List.distinct
 
+        let targetRoutine =
+            targetNode
+            |> Option.bind (fun node ->
+                routineOf config node
+                |> Option.map (fun routine -> routine, DisclosureTaintNode.versionOf node))
+
         let inheritedPolicyRefs =
-            match targetNode |> Option.bind (routineOf config) with
-            | Some routine ->
+            match targetRoutine with
+            | Some(routine, version) ->
                 let cleared, retained =
                     inputTaint
-                    |> List.partition (DisclosureTaintConfig.routineClears config routine)
+                    |> List.partition (DisclosureTaintConfig.routineClears config routine version)
 
                 if not (List.isEmpty cleared) then
-                    recordCrossing targetId routine cleared
+                    recordCrossing targetId routine version cleared
 
                 retained
             | None -> inputTaint
@@ -409,22 +431,24 @@ module DisclosureTaint =
     /// forecast), over a scope's disclosure-taint index: the figure is the node
     /// `figureId`, carrying no policy of its own, whose evidence names each of
     /// `inputs` as a fact, and whose operation is `operationId` when one is
-    /// given. So the figure is decided exactly as a stored fact computed from
-    /// the same facts by the same operation would be: it inherits what its
+    /// given with the version of it the figure is computed by. So the figure is
+    /// decided exactly as a stored fact computed from the same facts by the
+    /// same operation at the same version would be: it inherits what its
     /// inputs' outputs carry, and a declared routine for the operation clears
-    /// what its accepting scopes entitle it to, recording the crossing.
+    /// what it is entitled to at that version, recording the crossing.
     /// `figureId` must not be a fact id the index holds.
     let analyzeDerived
         (config: DisclosureTaintConfig)
         (index: DisclosureTaintIndex)
         (upstream: string -> string list)
         (figureId: string)
-        (operationId: string option)
+        (operation: (string * string) option)
         (inputs: string list)
         : TaintOutcome =
         let figure: DisclosureTaintNode = {
             Policies = []
-            Operations = Option.toList operationId
+            Operations = operation |> Option.map fst |> Option.toList
+            Versions = operation |> Option.map snd |> Option.toList
             Inputs = inputs |> List.map FactInput.ofFactId
             Produces = []
         }
@@ -516,13 +540,18 @@ module AssemblyTaint =
     let outputLabel (labelOfSource: AssemblySource -> TaintLabel) (spec: DatasetAssemblySpec) : TaintLabel =
         AssemblyLabelling.outputLabelOf (labelling labelOfSource) spec
 
-    /// Declassification of a computed label under a declared routine — the
-    /// one operator that lowers it, entitled exactly as far as
-    /// `DisclosureTaintConfig.routineClears` says. The walk above filters its
-    /// ordered ref list by the same predicate; that the two agree on every
-    /// label is a stated law rather than an assumption.
-    let declassify (config: DisclosureTaintConfig) (routine: DeclassificationRoutine) (label: TaintLabel) : TaintLabel =
-        TaintLabel.narrowsTo (DisclosureTaintConfig.routineClears config routine) label
+    /// Declassification of a computed label under a declared routine crossed
+    /// at `version` of its operation — the one operator that lowers it,
+    /// entitled exactly as far as `DisclosureTaintConfig.routineClears` says.
+    /// The walk above filters its ordered ref list by the same predicate; that
+    /// the two agree on every label is a stated law rather than an assumption.
+    let declassify
+        (config: DisclosureTaintConfig)
+        (routine: DeclassificationRoutine)
+        (version: string option)
+        (label: TaintLabel)
+        : TaintLabel =
+        TaintLabel.narrowsTo (DisclosureTaintConfig.routineClears config routine version) label
 
     /// The computed lineage for facts asserted from labelled assemblies:
     /// each fact takes the output label of the spec that produced it. The
