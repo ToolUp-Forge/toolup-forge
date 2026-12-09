@@ -91,7 +91,8 @@ module RunKind =
 // ─── What a run declares when it is opened ──────────────
 //
 // A run declares, at open, what it was computed from, which part of its
-// subject it replaces and which method produced it. Those declarations are
+// subject it replaces, which method produced it and whether it loads past
+// periods. Those declarations are
 // part of the run's RECORD, so whoever reads the record after the fact (a
 // commit observer, the browse status, the delegate that mints the run's
 // rows) reads them from the record alone, never from a request-scoped
@@ -132,6 +133,10 @@ type RunOptions = {
     Slice: RunSlice option
     /// The method the run declared; `None` declares nothing.
     Method: RunMethod option
+    /// Whether the run loads past periods rather than delivering news: its
+    /// commit is kept as any other and enqueues no triggered run. A record
+    /// written before the member was kept reads as `false`.
+    History: bool
 }
 
 [<RequireQualifiedAccess>]
@@ -143,6 +148,7 @@ module RunOptions =
         RunOptions.Inputs = []
         Slice = None
         Method = None
+        History = false
     }
 
     /// The options as read from a stored record: a record written before

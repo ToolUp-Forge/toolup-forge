@@ -18,6 +18,8 @@ module ToolUp.Platform.Tests.InProcess.DeliveryTriggerTests
 //   6. A publication's principal resolves from a typed binding, a principal
 //      that cannot read the scope is a named refusal, and binding one composes the
 //      narrative publication read for the disclosure reach finding.
+//   7. A run opened as a history load, over either platform writer, fires
+//      nothing, says why, and costs the store what a delivery costs.
 
 open System
 open System.Collections.Concurrent
@@ -208,9 +210,74 @@ type private CompletableResponse() =
             do! callback state |> Async.AwaitTask
     }
 
-/// The real writer, decorated, over one scheduler and a settable request.
-type DeliveryTriggerWorld(behaviour: SchedulerBehaviour option) =
-    let storageBlobs = InMemoryBlobStorage() :> IBlobStorage
+/// The in-memory blob store, counting every operation run against it, the
+/// conditional writes included.
+type DeliveryTriggerStorage() =
+    let inner = InMemoryBlobStorage()
+    let blobs = inner :> IBlobStorage
+    let conditional = inner :> IConditionalBlobStorage
+    let mutable operations = 0
+
+    let counted (work: Async<'T>) = async {
+        Threading.Interlocked.Increment(&operations) |> ignore
+        return! work
+    }
+
+    member _.Operations = operations
+
+    interface IConditionalBlobStorage with
+        member _.DownloadWithETag(container, blobName) =
+            counted (conditional.DownloadWithETag(container, blobName))
+
+        member _.UploadWithETag(container, blobName, content, condition) =
+            counted (conditional.UploadWithETag(container, blobName, content, condition))
+
+    interface IBlobStorage with
+        member _.CanComposeFrom = blobs.CanComposeFrom
+
+        member _.ComposeFrom(container, blobName, sources) =
+            counted (blobs.ComposeFrom(container, blobName, sources))
+
+        member _.Upload(container, blobName, content) =
+            counted (blobs.Upload(container, blobName, content))
+
+        member _.Download(container, blobName) =
+            counted (blobs.Download(container, blobName))
+
+        member _.Delete(container, blobName) =
+            counted (blobs.Delete(container, blobName))
+
+        member _.List(container, prefix) = counted (blobs.List(container, prefix))
+
+        member _.Exists(container, blobName) =
+            counted (blobs.Exists(container, blobName))
+
+        member _.GetMetadata(container, blobName) =
+            counted (blobs.GetMetadata(container, blobName))
+
+        member _.DownloadRange(container, blobName, offset, length) =
+            counted (blobs.DownloadRange(container, blobName, offset, length))
+
+        member _.Erase(container, prefix, policy, dryRun) =
+            counted (blobs.Erase(container, prefix, policy, dryRun))
+
+/// The declared tables, each held as a delegate fact rather than by the default
+/// writer.
+let private delegatedTables: IFactTableRegistry =
+    FactTableRegistry.build
+        ([ Orders; Lines; Unwatched ]
+         |> List.map (fun id -> {
+             FactTableRegistration.Module = "sales"
+             Definition = table id
+         }))
+        ([ Orders; Lines; Unwatched ]
+         |> List.map (fun id -> BindFactTable(id, DelegateFact.Destination)))
+
+/// The real writer, decorated, over one scheduler and a settable request: the
+/// default writer, or the delegated writer when `delegated`.
+type DeliveryTriggerWorld(behaviour: SchedulerBehaviour option, delegated: bool) =
+    let counting = DeliveryTriggerStorage()
+    let storageBlobs = counting :> IBlobStorage
     let events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
     let facts = BlobFactStore.create storageBlobs events
     let logger = DeliveryTriggerLogger()
@@ -224,17 +291,47 @@ type DeliveryTriggerWorld(behaviour: SchedulerBehaviour option) =
                 and set _ = ()
         }
 
+    let mutable ticks = 0
+
+    let clock () =
+        ticks <- ticks + 1
+        DateTime(2026, 10, 1, 0, 0, 0, DateTimeKind.Utc).AddSeconds(float ticks)
+
+    let platformWriter =
+        if delegated then
+            let delegates =
+                match DelegateFacts.resolve delegatedTables (Some registry) [ Orders; Lines; Unwatched ] with
+                | Ok ds -> ds
+                | Error e -> failtestf "resolve: %s" e
+
+            let store =
+                DelegatedFactStore.create facts storageBlobs delegates (Some registry) clock :> IFactStore
+
+            DelegatedFactStore.writer
+                None
+                storageBlobs
+                events
+                delegatedTables
+                (Some registry)
+                delegates
+                (fun () -> Some store)
+                clock
+        else
+            DefaultFactTableWriter.create facts storageBlobs events tables (Some registry)
+
     let writer =
         DeliveryTrigger.decorate
             runsFor
             (fun () -> scheduler |> Option.map (fun s -> s :> IJobScheduler))
             (fun () -> Some accessor)
             logger
-            (DefaultFactTableWriter.create facts storageBlobs events tables (Some registry))
+            platformWriter
 
-    new() = DeliveryTriggerWorld(Some Accepts)
+    new(behaviour: SchedulerBehaviour option) = DeliveryTriggerWorld(behaviour, false)
+    new() = DeliveryTriggerWorld(Some Accepts, false)
 
     member _.Writer = writer
+    member _.StoreOperations = counting.Operations
     member _.Warnings = logger.Warnings
     member _.Fired = scheduler |> Option.map _.Fired |> Option.defaultValue []
     member _.Serve(ctx: HttpContext) = current <- ctx
@@ -443,6 +540,124 @@ let private firingTests =
 
             do! publishDay world days 'e' 99m
             Expect.hasLength world.Fired (days + 1) "and the newest day corrected fires"
+        }
+    ]
+
+// ─── A history load ───────────────────────────────────────────────────
+
+let private loaded (n: int) (input: char) =
+    delivered n input |> FactTableRunOptions.asHistory
+
+let private loadDay (world: DeliveryTriggerWorld) (n: int) (input: char) (revenue: decimal) =
+    onRequest world scopeId (fun scope -> async {
+        let! _ = world.Publish(scope, Orders, Some(loaded n input), [ row n "a1" revenue ])
+        return ()
+    })
+
+let private saidHistory (world: DeliveryTriggerWorld) =
+    world.Warnings
+    |> List.filter (fun w -> w.Contains Daily && w.Contains Orders && w.Contains "history load")
+
+let private historyTests =
+    let writers = [ "the default writer", false; "the delegated writer", true ]
+
+    testList "a history load" [
+
+        for name, delegated in writers do
+            testCaseAsync
+                $"a history loaded in date order enqueues nothing and says why, and the newest day delivered after it fires, over {name}"
+            <| async {
+                let world = DeliveryTriggerWorld(Some Accepts, delegated)
+                let days = 12
+
+                for n in 1..days do
+                    do! loadDay world n "0123456789ab".[n - 1] (decimal n)
+
+                Expect.isEmpty world.Fired "no loaded day enqueued a run"
+                Expect.hasLength (saidHistory world) days "each loaded day says it fired nothing, and why"
+
+                do! publishDay world (days + 1) 'c' (decimal (days + 1))
+
+                match world.Fired with
+                | [ _, newest ] -> Expect.contains (invalidated newest) (periodOf (days + 1)) "over the delivered day"
+                | fired -> failtestf "expected one firing, got %d" fired.Length
+
+                do! publishDay world (days + 1) 'd' 99m
+                Expect.hasLength world.Fired 2 "a re-delivery of the newest day that moved fires"
+
+                do! publishDay world (days + 1) 'e' 99m
+                Expect.hasLength world.Fired 2 "and one that changed nothing does not"
+
+                do! publishDay world 3 'f' 98m
+                Expect.hasLength world.Fired 2 "a loaded day restated afterwards fires nothing, as any earlier day"
+            }
+
+            testCaseAsync $"a history load costs the store what a delivery costs, over {name}"
+            <| async {
+                let history = DeliveryTriggerWorld(Some Accepts, delegated)
+                let delivery = DeliveryTriggerWorld(Some Accepts, delegated)
+
+                do! loadDay history 1 'a' 10m
+                do! publishDay delivery 1 'a' 10m
+
+                Expect.isEmpty history.Fired "the load enqueued nothing"
+                Expect.hasLength delivery.Fired 1 "the delivery enqueued its run"
+
+                Expect.equal
+                    history.StoreOperations
+                    delivery.StoreOperations
+                    "the mark rides the record the trigger already reads: no store operation more or less"
+            }
+
+        testCaseAsync "a correction of the newest day the load brought fires, as a delivery's correction does"
+        <| async {
+            let world = DeliveryTriggerWorld()
+
+            for n in 1..5 do
+                do! loadDay world n "abcde".[n - 1] (decimal n)
+
+            Expect.isEmpty world.Fired "the load fired nothing"
+            do! publishDay world 5 'f' 55m
+
+            match world.Fired with
+            | [ _, correction ] -> Expect.contains (invalidated correction) (periodOf 5) "over the corrected day"
+            | fired -> failtestf "expected one firing, got %d" fired.Length
+        }
+
+        testCaseAsync "a response mixing a loaded day with a delivered newer day fires only over the delivery"
+        <| async {
+            let world = DeliveryTriggerWorld()
+
+            do!
+                onRequest world scopeId (fun scope -> async {
+                    let! _ = world.Publish(scope, Orders, Some(loaded 1 'b'), [ row 1 "a1" 10m ])
+                    let! _ = world.Publish(scope, Lines, Some(delivered 2 'a'), [ row 2 "a1" 3m ])
+                    return ()
+                })
+
+            match world.Fired with
+            | [ _, registration ] ->
+                Expect.contains (invalidated registration) (periodOf 2) "over the delivered day"
+                Expect.isFalse (List.contains (periodOf 1) (invalidated registration)) "never the loaded one"
+            | fired -> failtestf "expected one firing, got %d" fired.Length
+
+            Expect.hasLength (saidHistory world) 1 "the loaded day says why it fired nothing"
+        }
+
+        testCaseAsync
+            "a run with no other option, opened as a history load, fires nothing where it would fire per commit"
+        <| async {
+            let world = DeliveryTriggerWorld()
+
+            do!
+                onRequest world scopeId (fun scope -> async {
+                    let history = FactTableRunOptions.none |> FactTableRunOptions.asHistory
+                    let! _ = world.Publish(scope, Orders, Some history, [ row 1 "a1" 10m ])
+                    return ()
+                })
+
+            Expect.isEmpty world.Fired "nothing fired"
+            Expect.hasLength (saidHistory world) 1 "and the log says why"
         }
     ]
 
@@ -897,6 +1112,7 @@ let private publicationTests =
 let tests =
     testList "Phase 1253 the delivery trigger and the publication principal as combinators" [
         firingTests
+        historyTests
         refusalTests
         unitTests
         compositionTests

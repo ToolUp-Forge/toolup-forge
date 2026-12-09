@@ -137,7 +137,7 @@ through the cadence, not as silence.
 ### The run record and its lifecycle
 
 A run is one record, `FactTableRunRecord`, and everything a run declared when it was opened rides
-it. `OpenRun`'s options (the inputs, the period slice, the method) are kept on the record as
+it. `OpenRun`'s options (the inputs, the period slice, the method, the history mark) are kept on the record as
 `Options : RunOptions`, so `OpenRun`, `Runs` and `Status` all return them and a commit observer
 reads which inputs and period a run published from the record alone:
 
@@ -261,6 +261,31 @@ Every writer and decorator honours the options or refuses them with `FactTableRu
 The default writer honours them over any fact store, and the delegate writer honours them over the
 rows it keeps by period (see [attributed rows](#attributed-rows-and-period-slices) below).
 `IFactTableWriterContract.runOptionsTests` and `exclusivityTests` check them on every writer. See [the migration note](../migrations/994-fact-run-inputs-and-periods.md).
+
+### Loading history
+
+A deployment that loads past periods into a table a trigger watches, a day at a time in date order, makes each
+day the newest the table holds when it arrives, so each would fire as a delivery does. The load is one run per
+period, as a delivery is, opened as a history load:
+
+```fsharp skip=fragment
+let loaded =
+    FactTableRunOptions.none
+    |> FactTableRunOptions.withInputs [ inputHash ]
+    |> FactTableRunOptions.forSlice day
+    |> FactTableRunOptions.asHistory
+
+let! run = writer.OpenRun(scope, "sku-sales", options = loaded)
+```
+
+The writer validates and commits the run exactly as any other, and keeps the mark on its record
+(`RunOptions.History`, `false` on a record written before the mark existed). The delivery trigger and the tolerance
+triggers read the record, enqueue nothing for the commit, and log why. Both platform writers keep the mark the same
+way (`IFactTableWriterContract.runRecordTests`). Load in date order and finish the load before the first ordinary
+delivery: the first delivery after it fires as a new period does, and a delivery of a period older than the newest
+the load brought fires nothing, as a restatement of an earlier period never does. The triggers are
+[grounded-narratives.md](grounded-narratives.md#the-triggers); the upgrade is
+[the migration note](../migrations/1539-history-loads-fire-nothing.md).
 
 **Decision — a concurrent run is refused, not queued.** A queue would have the writer hold a
 producer's call until another run ends. That is state between calls, and a wait no portability rule

@@ -1626,9 +1626,41 @@ let runRecordTests (name: string) (factory: FactTableWriterFactory) =
                 RunMethod.MethodId = "sales.derive"
                 RunMethod.MethodVersion = "v1"
             }
+        RunOptions.History = false
     }
 
     testList $"IFactTableWriter run record carries its options — {name}" [
+
+        test "a run opened as a history load commits as any other, and its record keeps the mark" {
+            let table = dailyTable "sku-daily" FactTableHistoryMode.Replace
+            let f = factory (fun () -> t0) [ table ] registry
+
+            let loaded =
+                FactTableRunOptions.none
+                |> FactTableRunOptions.forSlice (day 1)
+                |> FactTableRunOptions.asHistory
+
+            let opened =
+                ok "open" (f.Writer.OpenRun(TestScope.resolved f.ScopeA, table.Id, options = loaded))
+
+            Expect.isTrue opened.Options.History "OpenRun returns the record with the mark"
+
+            ok "write" (f.Writer.WriteRows(TestScope.resolved f.ScopeA, opened.RunId, [ dayRow 1 "acme" "a1" 10m ]))
+            |> ignore
+
+            let commit =
+                ok "commit" (f.Writer.Commit(TestScope.resolved f.ScopeA, opened.RunId))
+
+            Expect.equal commit.RowCount 1 "committed as any other run"
+
+            let recorded =
+                ok "runs" (f.Writer.Runs(TestScope.resolved f.ScopeA, table.Id))
+                |> List.exactlyOne
+
+            Expect.isTrue recorded.Options.History "a commit observer reads the mark from the record"
+            Expect.isTrue (FactTableRunOptions.ofRun recorded.Options).History "and the fact tier reads it back"
+        }
+
 
         test "OpenRun, Runs and Status return the options the run was opened with, before and after the commit" {
             let table = dailyTable "sku-daily" FactTableHistoryMode.Replace

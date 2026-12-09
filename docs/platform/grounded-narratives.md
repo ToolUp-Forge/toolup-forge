@@ -1266,6 +1266,7 @@ Removed > 0`):
 | A correction of the newest period, one row or many | once, so the report citing it regenerates |
 | The same content again | nothing |
 | A restatement of an earlier period, alone or beside an unchanged newer one | nothing |
+| A run opened as a history load | nothing, and the log says why |
 
 A delivery that declares no inputs is told from the one it corrects by its content, so a correction never
 coalesces onto that job. The table's held periods are read from its committed runs' slices, so a period held
@@ -1274,6 +1275,26 @@ options keeps a per-commit trigger, on the request path only.
 
 Every refusal on the path is logged at Warning with the run key and the table, and none reaches the commit: no
 scheduler composed, a schedule or trigger refused, and a commit with no resolved scope to carry the run.
+
+**Loading history.** Loaded in date order, each past period is the newest the table holds when it arrives, so
+every one would fire as a delivery does, and every tolerance trigger on the table would ask again after it. A
+deployment that loads past periods opens each run as a history load, and the load then enqueues nothing:
+
+```fsharp skip=fragment
+FactTableRunOptions.none
+|> FactTableRunOptions.withInputs [ inputHash ]
+|> FactTableRunOptions.forSlice day
+|> FactTableRunOptions.asHistory
+```
+
+The run commits exactly as any other, and its period counts as held. The delivery trigger fires nothing for its
+commit and logs at Warning, per run the table names, that the run was opened as a history load. A tolerance trigger
+does not ask about a table the unit moved only through history runs, and says so the same way; in a unit that also
+delivered a run unmarked, it asks about that run's table as it always has. The newest period delivered after the
+load fires as any new period does, and so does a correction of the last period the load brought, since the
+correction is not marked. The writer keeps the mark on the run's record (`RunOptions.History`), which the trigger
+already reads, so a history load costs the store what a delivery costs. How the load is written is
+[fact-tables.md](fact-tables.md#loading-history).
 
 **A delivery trigger and a completed-delivery hook count different events.** Use each for what it counts:
 
