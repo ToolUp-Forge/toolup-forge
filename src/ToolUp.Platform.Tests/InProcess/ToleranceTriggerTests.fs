@@ -16,6 +16,9 @@ module ToolUp.Platform.Tests.InProcess.ToleranceTriggerTests
 //   7. An undeclared table or metric refuses at compose.
 //   8. The run a move enqueued is handed the move by its facts, each read as it
 //      stands when the run starts: a superseded fact is named, never handed over.
+//   9. A trigger reads its facts from the periods its delivery touched on, and the
+//      period it compares against, so the history a table holds does not raise the
+//      count; a run that replaced the whole table still reads every period.
 
 open System
 open System.Collections.Concurrent
@@ -183,11 +186,15 @@ let private salesTrigger (figure: ToleranceFigure) (tolerance: Tolerance) : Tole
     Tolerance = tolerance
 }
 
-let private day (n: int) : TemporalExtent = {
-    From = Instant.ofDateTime (DateTime(2026, 9, n, 0, 0, 0, DateTimeKind.Utc))
-    To = Instant.ofDateTime (DateTime(2026, 9, n + 1, 0, 0, 0, DateTimeKind.Utc))
-    Label = Some(sprintf "2026-09-%02d" n)
-}
+/// The `n`th day from 1 September 2026, the first.
+let private day (n: int) : TemporalExtent =
+    let from = DateTime(2026, 9, 1, 0, 0, 0, DateTimeKind.Utc).AddDays(float (n - 1))
+
+    {
+        From = Instant.ofDateTime from
+        To = Instant.ofDateTime (from.AddDays 1.0)
+        Label = Some(from.ToString("yyyy-MM-dd", Globalization.CultureInfo.InvariantCulture))
+    }
 
 let private cell (n: int) (subject: string) (column: string) (value: FactValue) : FactTableRow = {
     Subject = [ subject ]
@@ -218,8 +225,11 @@ type private ToleranceScheduler() =
     let jobs = ConcurrentDictionary<JobId, ResolvedScope * JobRegistration * DateTime>()
     let fired = ConcurrentQueue<ResolvedScope * JobRegistration>()
     let mutable clock = DateTime(2026, 9, 1, 0, 0, 0, DateTimeKind.Utc)
+    let mutable listed = 0
 
     member _.Fired = fired |> List.ofSeq
+    /// How many job definitions every `ListJobs` has returned.
+    member _.Listed = listed
 
     interface IJobScheduler with
         member _.RegisterHandler(_, _) = ()
@@ -244,7 +254,7 @@ type private ToleranceScheduler() =
         member _.Get(_, _) = async { return None }
 
         member _.ListJobs scopeId = async {
-            return [
+            let definitions = [
                 for KeyValue(id, (scope, registration, createdAt)) in jobs do
                     if scope.ScopeId = scopeId then
                         {
@@ -269,6 +279,9 @@ type private ToleranceScheduler() =
                             LastRunWarning = None
                         }
             ]
+
+            Threading.Interlocked.Add(&listed, definitions.Length) |> ignore
+            return definitions
         }
 
         member _.GetRecentRuns(_, _, _) = async { return [] }
@@ -300,19 +313,28 @@ let private faulting (inner: IFactStore) : IFactStore =
         member _.QueryPopulation(scope, query) = inner.QueryPopulation(scope, query)
     }
 
-/// A store that counts the queries asked of it.
+/// A store that counts the queries asked of it and the facts they return.
 type private CountingQueries(inner: IFactStore) =
     let mutable queries = 0
+    let mutable returned = 0
     member _.Queries = queries
+    member _.Returned = returned
 
     interface IFactStore with
         member _.Assert(scope, draft) = inner.Assert(scope, draft)
         member _.AssertBatch(scope, drafts) = inner.AssertBatch(scope, drafts)
         member _.Get(scope, factId) = inner.Get(scope, factId)
 
-        member _.Query(scope, query) =
+        member _.Query(scope, query) = async {
             Threading.Interlocked.Increment(&queries) |> ignore
-            inner.Query(scope, query)
+            let! answer = inner.Query(scope, query)
+
+            match answer with
+            | Ok facts -> Threading.Interlocked.Add(&returned, facts.Length) |> ignore
+            | Error _ -> ()
+
+            return answer
+        }
 
         member _.QueryWithCompetition(scope, query) =
             inner.QueryWithCompetition(scope, query)
@@ -358,15 +380,29 @@ type private World(triggers: ToleranceTrigger list, ?withScheduler: bool, ?store
     member _.Infos = logger.Infos
     member _.Fired = scheduler.Fired
     member _.Queries = asked.Queries
+    member _.Returned = asked.Returned
+    member _.Listed = scheduler.Listed
 
+    /// Publish `rows` as one run of `tableId` replacing the slice of day `n`; or,
+    /// `unsliced`, replacing the whole table.
     member _.Publish
-        (scope: ResolvedScope, tableId: string, n: int, input: char, rows: FactTableRow list, ?history: bool)
-        =
+        (
+            scope: ResolvedScope,
+            tableId: string,
+            n: int,
+            input: char,
+            rows: FactTableRow list,
+            ?history: bool,
+            ?unsliced: bool
+        ) =
         async {
             let options =
                 FactTableRunOptions.none
                 |> FactTableRunOptions.withInputs [ "sha256:" + String(input, 64) ]
-                |> FactTableRunOptions.forSlice (day n)
+                |> if defaultArg unsliced false then
+                       id
+                   else
+                       FactTableRunOptions.forSlice (day n)
                 |> if defaultArg history false then
                        FactTableRunOptions.asHistory
                    else
@@ -1664,6 +1700,265 @@ let private historyTests =
         }
     ]
 
+// ─── What a trigger reads ─────────────────────────────────────────────
+
+/// The sensors the long histories below hold.
+let private sensors = [ "north"; "south"; "east" ]
+
+/// Load `rows` into `tableId` as one history run replacing the whole table: it
+/// asks nothing and reads nothing, so what is counted after it is the delivery's.
+let private loadHistory (world: World) (tableId: string) (rows: FactTableRow list) =
+    let scope = TestScope.resolved scopeId
+    inUnit scope (fun () -> world.Publish(scope, tableId, 1, 'f', rows, history = true, unsliced = true))
+
+/// A world holding `held` days of each sensor's readings, the `n`th day `n`.
+let private holding (held: int) (triggers: ToleranceTrigger list) = async {
+    let world = World triggers
+
+    do!
+        loadHistory world Readings [
+            for n in 1..held do
+                for sensor in sensors -> row n sensor (decimal n)
+        ]
+
+    return world
+}
+
+/// What `delivery` read of the facts: the queries asked, and the facts returned.
+let private reads (world: World) (delivery: Async<unit>) = async {
+    let queries, returned = world.Queries, world.Returned
+    do! delivery
+    return world.Queries - queries, world.Returned - returned
+}
+
+/// The day after `held`, each sensor at `held + 100`: every sensor moves.
+let private dayAfter (world: World) (held: int) =
+    deliver world (held + 1) 'e' [ for sensor in sensors -> sensor, decimal (held + 100) ]
+
+let private readTests =
+    testList "what a trigger reads" [
+
+        testCaseAsync
+            "a trigger over a long history reads the facts of the two periods it compares, however many it holds"
+        <| async {
+            let read (held: int) = async {
+                let! world = holding held [ trigger (Tolerance.Absolute 5m) ]
+                let! read = reads world (dayAfter world held)
+
+                match world.Fired with
+                | [ _, registration ] -> Expect.hasLength (moved registration) sensors.Length "every sensor moved"
+                | fired -> failtestf "expected one firing over %d days, got %d" held fired.Length
+
+                return read
+            }
+
+            let! month = read 30
+            let! year = read 365
+            Expect.equal year month "a year held reads what a month held reads"
+            Expect.equal (snd year) (2 * sensors.Length) "each sensor's fact at the newest day and at the day before"
+        }
+
+        testCaseAsync "a comparison some days back reads that day, not the days between"
+        <| async {
+            let weekBack = {
+                trigger (Tolerance.Absolute 5m) with
+                    Comparison = ToleranceComparison.DaysBefore 7
+            }
+
+            let! world = holding 365 [ weekBack ]
+            let! _, returned = reads world (dayAfter world 365)
+            Expect.equal returned (2 * sensors.Length) "the newest day and the day a week before it"
+
+            match world.Fired with
+            | [ _, registration ] ->
+                Expect.hasLength (moved registration) sensors.Length "every sensor moved against a week before"
+            | fired -> failtestf "expected one firing, got %d" fired.Length
+        }
+
+        testCaseAsync "the previous delivery is found below a gap in days by reads that follow the gap, not the history"
+        <| async {
+            let read (held: int) = async {
+                let! world = holding held [ trigger (Tolerance.Absolute 5m) ]
+                let! read = reads world (deliver world (held + 35) 'e' [ for sensor in sensors -> sensor, 5000m ])
+
+                match world.Fired with
+                | [ _, registration ] ->
+                    Expect.hasLength (moved registration) sensors.Length "every sensor moved against the last day held"
+                | fired -> failtestf "expected one firing over %d days, got %d" held fired.Length
+
+                return read
+            }
+
+            let! shorter = read 100
+            let! longer = read 365
+            Expect.equal longer shorter "the same gap reads the same, whatever lies beneath it"
+            Expect.isLessThanOrEqual (fst longer) 8 "a handful of widening reads, not one per day of the gap"
+        }
+
+        testCaseAsync "a restatement of a day the trigger does not compare enqueues nothing, and reads from that day on"
+        <| async {
+            let! world = holding 365 [ trigger (Tolerance.Absolute 5m) ]
+            do! dayAfter world 365
+            Expect.hasLength world.Fired 1 "the newest day moved"
+
+            let! _, returned = reads world (deliver world 360 'd' [ for sensor in sensors -> sensor, 1000m ])
+            Expect.hasLength world.Fired 1 "the days compared are as they were, so nothing new is said"
+            Expect.equal returned (7 * sensors.Length) "the facts of the restated day and of each day after it"
+        }
+
+        testCaseAsync "a run that replaced the whole table reads every period, as before"
+        <| async {
+            let! world = holding 30 [ trigger (Tolerance.Absolute 5m) ]
+            let scope = TestScope.resolved scopeId
+
+            let! _, returned =
+                reads
+                    world
+                    (inUnit scope (fun () ->
+                        world.Publish(
+                            scope,
+                            Readings,
+                            31,
+                            'c',
+                            [
+                                for n in 1..31 do
+                                    for sensor in sensors -> row n sensor (if n = 31 then 500m else decimal n)
+                            ],
+                            unsliced = true
+                        )))
+
+            Expect.equal returned (31 * sensors.Length) "a whole-table run states every period, so every period is read"
+            Expect.hasLength world.Fired 1 "and the newest still moved"
+        }
+
+        testCaseAsync "a ratio summed to a level reads its two metrics at the two periods, however many it holds"
+        <| async {
+            let read (held: int) = async {
+                let world =
+                    World [
+                        salesTrigger (ToleranceFigure.Ratio(Visits, Some "region")) (Tolerance.Relative 0.1m)
+                    ]
+
+                let siteRows (n: int) (revenue: decimal) = [
+                    for path, values in [ site "north" "leeds" revenue 10m; site "north" "york" revenue 10m ] ->
+                        {
+                            Subject = path
+                            Period = day n
+                            Values = Map.ofList values
+                        }
+                ]
+
+                do!
+                    loadHistory world Sales [
+                        for n in 1..held do
+                            yield! siteRows n 100m
+                    ]
+
+                let! read =
+                    reads
+                        world
+                        (deliverSales world (held + 1) 'e' [
+                            site "north" "leeds" 300m 10m
+                            site "north" "york" 300m 10m
+                        ])
+
+                Expect.hasLength world.Fired 1 (sprintf "the ratio moved over %d days" held)
+                return read
+            }
+
+            let! month = read 30
+            let! year = read 365
+            Expect.equal year month "a year held reads what a month held reads"
+            Expect.equal (snd year) (2 * 2 * 2) "two sites' revenue and visits, at the newest day and the day before"
+        }
+
+        testCaseAsync
+            "a ratio restated across the two days before the newest compares the newest with the later of them"
+        <| async {
+            let world =
+                World [
+                    salesTrigger (ToleranceFigure.Ratio(Visits, Some "region")) (Tolerance.Relative 0.1m)
+                ]
+
+            let scope = TestScope.resolved scopeId
+            let sites (revenue: decimal) = [ site "north" "leeds" revenue 10m; site "north" "york" revenue 10m ]
+
+            let rowsOf (n: int) (revenue: decimal) = [
+                for path, values in sites revenue ->
+                    {
+                        Subject = path
+                        Period = day n
+                        Values = Map.ofList values
+                    }
+            ]
+
+            do!
+                loadHistory world Sales [
+                    for n in 1..30 do
+                        yield! rowsOf n 100m
+                ]
+
+            do! deliverSales world 31 'e' (sites 100m)
+            Expect.isEmpty world.Fired "ten a visit both days"
+
+            let! _, returned =
+                reads
+                    world
+                    (inUnit scope (fun () -> async {
+                        do! world.Publish(scope, Sales, 29, 'd', rowsOf 29 150m)
+                        do! world.Publish(scope, Sales, 30, 'c', rowsOf 30 300m)
+                    }))
+
+            match world.Fired with
+            | [ _, registration ] ->
+                Expect.equal
+                    (moved registration)
+                    [
+                        sprintf
+                            "move:%s:revenue over visits, each summed to region:north:%s->%s"
+                            Sales
+                            (periodMark 30)
+                            (periodMark 31)
+                    ]
+                    "thirty a visit on the day before the newest, ten on the newest"
+            | fired -> failtestf "expected one firing, got %d" fired.Length
+
+            Expect.equal returned (3 * 2 + 2 * 2) "revenue from the restated days on, and visits at the two compared"
+        }
+
+        testCaseAsync "a roll-up over a long history reads the cells of the two periods it sums"
+        <| async {
+            let world =
+                World [ salesTrigger (ToleranceFigure.RollUp "region") (Tolerance.Absolute 5m) ]
+
+            do!
+                loadHistory world Sales [
+                    for n in 1..365 do
+                        for path, values in [ site "north" "leeds" 100m 10m; site "south" "bath" 50m 5m ] ->
+                            {
+                                Subject = path
+                                Period = day n
+                                Values = Map.ofList values
+                            }
+                ]
+
+            let! _, returned =
+                reads world (deliverSales world 366 'e' [ site "north" "leeds" 200m 10m; site "south" "bath" 50m 5m ])
+
+            Expect.equal returned (2 * 2) "each site's revenue at the newest day and the day before"
+
+            match world.Fired with
+            | [ _, registration ] ->
+                Expect.equal
+                    (moved registration)
+                    [
+                        sprintf "move:%s:revenue summed to region:north:%s->%s" Sales (periodMark 365) (periodMark 366)
+                    ]
+                    "north's sum moved; south's did not"
+            | fired -> failtestf "expected one firing, got %d" fired.Length
+        }
+    ]
+
 [<Tests>]
 let tests =
     testList "ToleranceTrigger" [
@@ -1676,4 +1971,5 @@ let tests =
         derivedTests
         compositionTests
         historyTests
+        readTests
     ]

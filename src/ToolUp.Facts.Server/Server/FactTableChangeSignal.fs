@@ -499,6 +499,153 @@ module ToleranceTrigger =
 
                     ToleranceReading.Compared(moves, undefined)
 
+    /// How many times the search below the newest period for the one before it
+    /// doubles its window, which starts at the newest period's length, before it
+    /// reads every earlier period: twelve doublings of a day are eleven years.
+    [<Literal>]
+    let private Widenings = 12
+
+    /// The extent `[from, until)`, in ticks.
+    let private extent (from: int64) (until: int64) : TemporalExtent = {
+        From = Instant.ofTicks from
+        To = Instant.ofTicks until
+        Label = None
+    }
+
+    let private startOf (fact: Fact) : int64 = fact.Period.From.Ticks
+
+    /// The facts `read` asks `trigger`'s question of, through `query`: a metric, and
+    /// the extent its facts' periods overlap (`None` for every period). `touched` is
+    /// where the periods a unit's commits replaced begin, in ticks. The facts from
+    /// there on name the newest period, the comparison period is then read on its
+    /// own, and a ratio's denominator only at those two periods, so the read follows
+    /// what the commits touched, not what the table holds. With no `touched` (a run
+    /// that replaced the whole table), or when nothing from there on states the
+    /// metric, every period is read. `read` comes to the same reading over these
+    /// facts as over every current fact of the metric.
+    let private factsFor
+        (trigger: ToleranceTrigger)
+        (touched: int64 option)
+        (query: string -> TemporalExtent option -> Async<Result<Fact list, FactStoreError>>)
+        : Async<Result<Fact list, FactStoreError>> =
+        let all (reads: Async<Result<Fact list, FactStoreError>> list) = async {
+            let! answers = Async.Sequential reads
+
+            return
+                match
+                    answers
+                    |> Array.tryPick (function
+                        | Error fault -> Some fault
+                        | Ok _ -> None)
+                with
+                | Some fault -> Error fault
+                | None ->
+                    answers
+                    |> Seq.collect (Result.defaultValue [])
+                    |> Seq.distinctBy _.FactId
+                    |> List.ofSeq
+                    |> Ok
+        }
+
+        let denominator = denominatorOf trigger.Figure
+        let numerators = query trigger.Metric
+
+        let everything () =
+            trigger.Metric :: Option.toList denominator
+            |> List.map (fun metric -> query metric None)
+            |> all
+
+        /// The facts of the latest period that starts before `from`, read in windows
+        /// below it that double from `length`; with the latest earlier period's start.
+        let rec below (from: int64) (length: int64) (widening: int) = async {
+            let span =
+                if widening > Widenings || length > (from >>> widening) then
+                    from
+                else
+                    length <<< widening
+
+            let! found = numerators (Some(extent (from - span) from))
+
+            match found with
+            | Ok facts when
+                span < from
+                && not (facts |> List.exists (fun fact -> startOf fact >= from - span))
+                ->
+                return! below from length (widening + 1)
+            | Ok facts ->
+                return
+                    Ok(
+                        facts,
+                        facts
+                        |> List.map startOf
+                        |> List.filter (fun start -> start < from)
+                        |> function
+                            | [] -> None
+                            | starts -> Some(List.max starts)
+                    )
+            | Error fault -> return Error fault
+        }
+
+        match touched with
+        | None -> everything ()
+        | Some from -> async {
+            match! numerators (Some(extent from Instant.maxTicks)) with
+            | Error fault -> return Error fault
+            | Ok since ->
+                match since |> List.map startOf |> List.filter (fun start -> start >= from) with
+                | [] -> return! everything ()
+                | starts ->
+                    let newest = List.max starts
+
+                    let length =
+                        since
+                        |> List.filter (fun fact -> startOf fact = newest)
+                        |> List.map (fun fact -> fact.Period.To.Ticks - newest)
+                        |> List.max
+                        |> max 1L
+
+                    let! compared =
+                        match trigger.Comparison with
+                        | ToleranceComparison.DaysBefore days ->
+                            let at = newest - int64 days * TimeSpan.TicksPerDay
+
+                            if at < 0L then
+                                async.Return(Ok([], None))
+                            elif at >= from then
+                                async.Return(Ok([], Some at))
+                            else
+                                async {
+                                    let! found = numerators (Some(extent at (at + 1L)))
+                                    return found |> Result.map (fun facts -> facts, Some at)
+                                }
+                        | ToleranceComparison.PreviousDelivery ->
+                            match starts |> List.filter (fun start -> start < newest) with
+                            | [] -> below from length 0
+                            | earlier -> async.Return(Ok([], Some(List.max earlier)))
+
+                    match compared with
+                    | Error fault -> return Error fault
+                    | Ok(earlier, at) ->
+                        let divisors =
+                            match denominator with
+                            | None -> []
+                            | Some metric ->
+                                newest :: Option.toList at
+                                |> List.map (fun start -> query metric (Some(extent start (start + 1L))))
+
+                        return! all (async.Return(Ok since) :: async.Return(Ok earlier) :: divisors)
+          }
+
+    /// One commit of a watched table, as a unit of work holds it until it completes.
+    type private Held = {
+        Commit: FactTableCommit
+        /// Whether its run was opened as a history load.
+        History: bool
+        /// Where the slice its run replaced begins, in ticks: `None` when the run
+        /// replaced the whole table, or its record could not be read.
+        From: int64 option
+    }
+
     /// The change-set entry naming a move: what moved, and the two facts that say
     /// so. It carries no figure, because a job's payload is not a disclosure surface.
     let moveEntry (move: ToleranceMove) : string =
@@ -709,8 +856,9 @@ module ToleranceTrigger =
         let triggersOf (table: string) =
             triggers |> List.filter (fun trigger -> trigger.Table = table)
 
-        /// The moves one trigger finds. A refusal is logged here and finds none.
-        let moves (resolved: ResolvedScope) (trigger: ToleranceTrigger) = async {
+        /// The moves one trigger finds, reading from `touched` on (in ticks; `None`
+        /// reads every period). A refusal is logged here and finds none.
+        let moves (resolved: ResolvedScope) (touched: int64 option) (trigger: ToleranceTrigger) = async {
             match store (), tables () |> Option.bind (fun registry -> registry.TryGetTable trigger.Table) with
             | None, _ ->
                 refused trigger.RunKey trigger.Table "no IFactStore is composed, so the facts could not be read"
@@ -746,25 +894,19 @@ module ToleranceTrigger =
 
                     return []
                 | _ ->
-                    let! read' =
-                        trigger.Metric :: Option.toList (denominatorOf trigger.Figure)
-                        |> List.map (fun metric ->
-                            facts.Query(
-                                resolved,
-                                {
-                                    FactQuery.all with
-                                        Metric = Some(MetricRef metric)
-                                }
-                            ))
-                        |> Async.Sequential
+                    let query (metric: string) (overlapping: TemporalExtent option) =
+                        facts.Query(
+                            resolved,
+                            {
+                                FactQuery.all with
+                                    Metric = Some(MetricRef metric)
+                                    SubjectBranch = Some(SubjectBranch.ofHierarchy table.Hierarchy)
+                                    PeriodOverlaps = overlapping
+                            }
+                        )
 
-                    match
-                        read'
-                        |> Array.tryPick (function
-                            | Error fault -> Some fault
-                            | Ok _ -> None)
-                    with
-                    | Some fault ->
+                    match! factsFor trigger touched query with
+                    | Error fault ->
                         refused
                             trigger.RunKey
                             trigger.Table
@@ -773,14 +915,8 @@ module ToleranceTrigger =
                                 (FactStoreError.describe fault))
 
                         return []
-                    | None ->
-                        match
-                            read'
-                            |> Seq.collect (Result.defaultValue [])
-                            |> Seq.filter (fun fact -> fact.Subject.Hierarchy = table.Hierarchy)
-                            |> List.ofSeq
-                            |> read trigger (Option.defaultValue [] levels)
-                        with
+                    | Ok heads ->
+                        match read trigger (Option.defaultValue [] levels) heads with
                         | ToleranceReading.Compared(found, undefined) ->
                             undefined |> List.iter said
                             return found
@@ -789,9 +925,14 @@ module ToleranceTrigger =
                             return []
         }
 
-        /// One run's triggers.
-        let ask (resolved: ResolvedScope) (runKey: string) (asked: ToleranceTrigger list) = async {
-            let! found = asked |> List.map (moves resolved) |> Async.Sequential
+        /// One run's triggers, each reading from where its table was touched. Whether
+        /// the change was already said reads the scope's job list whole: the
+        /// scheduler's contract offers no narrower read.
+        let ask (resolved: ResolvedScope) touched (runKey: string) (asked: ToleranceTrigger list) = async {
+            let! found =
+                asked
+                |> List.map (fun trigger -> moves resolved (touched trigger.Table) trigger)
+                |> Async.Sequential
 
             match List.concat found with
             | [] -> ()
@@ -810,24 +951,39 @@ module ToleranceTrigger =
                         do! enqueue change
         }
 
-        /// A unit's commits, each with whether its run was opened as a history load.
-        let flush (pending: CommitUnit.Pending<FactTableCommit * bool>) (resolved: ResolvedScope) = async {
+        /// A unit's commits, each with what its run's record says.
+        let flush (pending: CommitUnit.Pending<Held>) (resolved: ResolvedScope) = async {
             let mine, foreign = CommitUnit.split pending resolved
 
-            for scopeId, (commit, _) in foreign do
-                let table = commit.Watermark.TableId
+            for scopeId, held in foreign do
+                let table = held.Commit.Watermark.TableId
 
                 for trigger in triggersOf table do
                     refused trigger.RunKey table (CommitUnit.foreignReason resolved scopeId)
 
-            let tablesMoved (history: bool) =
+            let moving (history: bool) =
                 mine
-                |> List.filter (fun (commit, loaded) -> loaded = history && DeliveryTrigger.moved commit)
-                |> List.map (fst >> _.Watermark.TableId)
-                |> Set.ofList
+                |> List.filter (fun held -> held.History = history && DeliveryTrigger.moved held.Commit)
 
-            let movedTables = tablesMoved false
-            let loadedTables = tablesMoved true
+            let tablesOf (commits: Held list) =
+                commits |> List.map _.Commit.Watermark.TableId |> Set.ofList
+
+            let delivered = moving false
+            let movedTables = tablesOf delivered
+            let loadedTables = tablesOf (moving true)
+
+            /// Where the table's delivered commits begin: none when one replaced the
+            /// whole table.
+            let touched (table: string) : int64 option =
+                let froms =
+                    delivered
+                    |> List.filter (fun held -> held.Commit.Watermark.TableId = table)
+                    |> List.map _.From
+
+                if List.isEmpty froms || List.exists Option.isNone froms then
+                    None
+                else
+                    froms |> List.choose id |> List.min |> Some
 
             for trigger in triggers do
                 if loadedTables.Contains trigger.Table && not (movedTables.Contains trigger.Table) then
@@ -840,7 +996,7 @@ module ToleranceTrigger =
                 triggers
                 |> List.filter (fun trigger -> movedTables.Contains trigger.Table)
                 |> List.groupBy _.RunKey do
-                match! Async.Catch(ask resolved runKey asked) with
+                match! Async.Catch(ask resolved touched runKey asked) with
                 | Choice1Of2() -> ()
                 | Choice2Of2 ex -> refused runKey asked.Head.Table (sprintf "asking threw (%s)" ex.Message)
         }
@@ -869,13 +1025,19 @@ module ToleranceTrigger =
                             | Some pending ->
                                 // A commit that moved nothing is never asked about,
                                 // so only one that moved reads its run's record.
-                                let! history = async {
+                                let! history, from = async {
                                     if not (DeliveryTrigger.moved commit) then
-                                        return false
+                                        return false, None
                                     else
                                         match! FactTableRunObservation.observe inner scope table runId with
-                                        | Ok(Some observed) -> return observed.Record.Options.History
-                                        | Ok None -> return false
+                                        | Ok(Some observed) ->
+                                            let options = observed.Record.Options
+
+                                            return
+                                                options.History,
+                                                options.Slice
+                                                |> Option.map (fun slice -> (Instant.ofDateTime slice.From).Ticks)
+                                        | Ok None -> return false, None
                                         | Error error ->
                                             for trigger in watching do
                                                 refused
@@ -885,10 +1047,17 @@ module ToleranceTrigger =
                                                         "its run could not be read (%s), so it is asked about as a delivery"
                                                         (FactTableWriteError.describe error))
 
-                                            return false
+                                            return false, None
                                 }
 
-                                pending.Add(scope.ScopeId, (commit, history))
+                                pending.Add(
+                                    scope.ScopeId,
+                                    {
+                                        Commit = commit
+                                        History = history
+                                        From = from
+                                    }
+                                )
                             | None ->
                                 for trigger in watching do
                                     refused
