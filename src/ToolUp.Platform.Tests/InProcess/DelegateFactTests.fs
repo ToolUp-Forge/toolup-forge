@@ -1606,6 +1606,256 @@ let private commitWith (w: World) (options: FactTableRunOptions) (rows: FactTabl
         | Error e -> Error e
         | Ok _ -> w.Writer.Commit(w.Scope, opened.RunId) |> Async.RunSynchronously
 
+/// Rewrite a delegated table as the layout before rows were kept by period
+/// held it: a head naming every commit, and the whole table's rows as one
+/// image per commit. Called after each commit, it leaves in storage what
+/// that layout's writer left.
+let internal storeInEarlierLayout (storage: IBlobStorage) (scopeId: string) (tableId: string) =
+    let tables = DelegateTableStore(storage)
+
+    let put name value =
+        match FactTableBlobIo.put storage scopeId name value |> Async.RunSynchronously with
+        | Ok() -> ()
+        | Error e -> failtestf "write of %s: %s" name (FactTableWriteError.describe e)
+
+    let head =
+        match tables.PeriodHead(scopeId, tableId) |> Async.RunSynchronously with
+        | Ok(Some head) -> head
+        | other -> failtestf "expected a table kept by period, got %A" other
+
+    let rows =
+        match
+            tables.Written(
+                scopeId,
+                {
+                    Run = head.Current.Run
+                    Image = DelegateImage.Periods head.Periods
+                },
+                None
+            )
+            |> Async.RunSynchronously
+        with
+        | Ok rows -> rows |> Array.map fst |> List.ofArray
+        | Error e -> failtestf "the table's rows: %s" e
+
+    let earlier =
+        match tables.Head(scopeId, tableId) |> Async.RunSynchronously with
+        | Ok head -> head |> Option.map _.Commits |> Option.defaultValue []
+        | Error e -> failtestf "the earlier head: %s" e
+
+    put (tables.RowsName tableId head.Current.Run.Watermark.Sequence) rows
+    put (tables.HeadName tableId) { Commits = earlier @ [ head.Current ] }
+
+    let kept =
+        [ sprintf "%schunks/%s/" tables.Root tableId; tables.CommitsPrefix tableId ]
+        |> List.collect (fun prefix -> storage.List(scopeId, prefix) |> Async.RunSynchronously)
+
+    for name in kept @ [ tables.TallyName tableId; tables.PeriodHeadName tableId ] do
+        storage.Delete(scopeId, name) |> Async.RunSynchronously |> ignore
+
+let private atTime (w: World) (t: DateTime) (path: string list) : Fact list =
+    w.Store.Query(
+        w.Scope,
+        FactQuery.forSubjectMetric { Hierarchy = "products"; Path = path } (MetricRef "revenue")
+        |> FactQuery.asOf t
+    )
+    |> TestScope.ok
+    |> Async.RunSynchronously
+
+let private october: TemporalExtent =
+    period
+        (DateTime(2026, 10, 1, 0, 0, 0, DateTimeKind.Utc))
+        (DateTime(2026, 11, 1, 0, 0, 0, DateTimeKind.Utc))
+        (Some "2026-10")
+
+let private periodLayoutTests =
+    testList "rows kept by period" [
+
+        test
+            "a table stored in the earlier layout is read as it is, and its next commit carries it over (append-by-run)" {
+            let w = delegatedWorld FactTableHistoryMode.AppendByRun
+            let scope = w.Scope.ScopeId
+            let _, first = commit w [ row "acme" "a1" 10m; row "zeta" "z1" 5m ]
+            storeInEarlierLayout w.Storage scope "sku-sales"
+            let _, second = commit w [ row "acme" "a1" 11m; row "zeta" "z1" 5m ]
+            storeInEarlierLayout w.Storage scope "sku-sales"
+
+            let listed prefix =
+                w.Storage.List(scope, "_delegate-tables/" + prefix) |> Async.RunSynchronously
+
+            Expect.hasLength (listed "rows/") 2 "two whole images, as the earlier layout left them"
+            Expect.isEmpty (listed "heads/") "and no head kept by period"
+
+            Expect.equal (point w "revenue" [ "acme"; "a1" ] |> List.map valueOf) [ 11m ] "read as it is"
+
+            Expect.equal
+                (atTime w (first.Watermark.CommittedAt.AddTicks 1L) [ "acme"; "a1" ]
+                 |> List.map valueOf)
+                [ 10m ]
+                "and its history too"
+
+            let third =
+                match
+                    commitWith w (FactTableRunOptions.none |> FactTableRunOptions.forSlice october) [
+                        {
+                            row "acme" "a1" 12m with
+                                Period = october
+                        }
+                    ]
+                with
+                | Ok c -> c
+                | Error e -> failtestf "the slice over the earlier layout: %s" (FactTableWriteError.describe e)
+
+            Expect.equal third.Change.New 1 "the slice's row is new"
+            Expect.equal third.Change.Removed 0 "and it withdraws nothing outside the slice"
+            Expect.hasLength (listed "heads/") 1 "the table is kept by period now"
+            Expect.hasLength (listed "rows/") 2 "and its earlier images stay for the history they answer"
+
+            let a1 = point w "revenue" [ "acme"; "a1" ]
+
+            Expect.equal
+                (a1
+                 |> List.map (fun f -> f.Period, valueOf f)
+                 |> List.sortBy (fun (p, _) -> p.From))
+                [ september, 11m; october, 12m ]
+                "the carried row and the slice's"
+
+            Expect.contains
+                (a1 |> List.find (fun f -> f.Period = september)).Evidence.InputHashes
+                (DelegateFact.token second.Watermark)
+                "the carried row is minted under the run that wrote it"
+
+            Expect.equal (point w "revenue" [ "zeta"; "z1" ] |> List.map valueOf) [ 5m ] "every carried row"
+
+            for t, expected in
+                [
+                    first.Watermark.CommittedAt.AddTicks 1L, [ 10m ]
+                    second.Watermark.CommittedAt.AddTicks 1L, [ 11m ]
+                    third.Watermark.CommittedAt.AddTicks 1L, [ 11m; 12m ]
+                ] do
+                Expect.equal
+                    (atTime w t [ "acme"; "a1" ] |> List.map valueOf |> List.sort)
+                    expected
+                    (sprintf "as of %O" t)
+        }
+
+        test "a replace table stored in the earlier layout keeps only its carried-over rows after its next commit" {
+            let w = delegatedWorld FactTableHistoryMode.Replace
+            let scope = w.Scope.ScopeId
+            commit w [ row "acme" "a1" 10m ] |> ignore
+            storeInEarlierLayout w.Storage scope "sku-sales"
+            commit w [ row "acme" "a1" 11m ] |> ignore
+            storeInEarlierLayout w.Storage scope "sku-sales"
+
+            match
+                commitWith w (FactTableRunOptions.none |> FactTableRunOptions.forSlice october) [
+                    {
+                        row "acme" "a1" 12m with
+                            Period = october
+                    }
+                ]
+            with
+            | Ok _ -> ()
+            | Error e -> failtestf "the slice over the earlier layout: %s" (FactTableWriteError.describe e)
+
+            let listed prefix =
+                w.Storage.List(scope, "_delegate-tables/" + prefix) |> Async.RunSynchronously
+
+            Expect.isEmpty (listed "rows/") "the earlier images are gone"
+            Expect.isEmpty (listed "head/") "and so is the earlier head"
+
+            Expect.equal
+                (point w "revenue" [ "acme"; "a1" ] |> List.map valueOf |> List.sort)
+                [ 11m; 12m ]
+                "the carried row and the slice's"
+        }
+
+        test "an append-by-run table answers AsOf from the periods as they stood, through restatements" {
+            let w = delegatedWorld FactTableHistoryMode.AppendByRun
+
+            let sliceOf (p: TemporalExtent) =
+                FactTableRunOptions.none |> FactTableRunOptions.forSlice p
+
+            let committed (options: FactTableRunOptions) (rows: FactTableRow list) =
+                match commitWith w options rows with
+                | Ok c -> c
+                | Error e -> failtestf "commit: %s" (FactTableWriteError.describe e)
+
+            let first = committed FactTableRunOptions.none [ row "acme" "a1" 10m ]
+
+            let second =
+                committed (sliceOf october) [
+                    {
+                        row "acme" "a1" 20m with
+                            Period = october
+                    }
+                ]
+
+            let third = committed (sliceOf september) [ row "acme" "a1" 11m ]
+            let fourth = committed (sliceOf october) []
+
+            let asOf (c: FactTableCommit) =
+                atTime w (c.Watermark.CommittedAt.AddTicks 1L) [ "acme"; "a1" ]
+                |> List.map (fun f -> f.Period.Label, valueOf f)
+                |> List.sort
+
+            Expect.equal (asOf first) [ Some "2026-09", 10m ] "the first commit"
+            Expect.equal (asOf second) [ Some "2026-09", 10m; Some "2026-10", 20m ] "October added"
+            Expect.equal (asOf third) [ Some "2026-09", 11m; Some "2026-10", 20m ] "September restated"
+            Expect.equal (asOf fourth) [ Some "2026-09", 11m ] "October withdrawn"
+        }
+
+        test "a point read of one period retires only that period's stale quotes" {
+            let w = delegatedWorld FactTableHistoryMode.Replace
+
+            match
+                commitWith w FactTableRunOptions.none [
+                    row "acme" "a1" 10m
+                    {
+                        row "acme" "a1" 20m with
+                            Period = october
+                    }
+                ]
+            with
+            | Ok _ -> ()
+            | Error e -> failtestf "first run: %s" (FactTableWriteError.describe e)
+
+            let inPeriod (p: TemporalExtent) =
+                w.Store.Query(
+                    w.Scope,
+                    {
+                        FactQuery.forSubjectMetric
+                            {
+                                Hierarchy = "products"
+                                Path = [ "acme"; "a1" ]
+                            }
+                            (MetricRef "revenue") with
+                            PeriodOverlaps = Some p
+                    }
+                )
+                |> TestScope.ok
+                |> Async.RunSynchronously
+                |> List.map valueOf
+
+            Expect.equal (inPeriod september) [ 10m ] "September quoted"
+            Expect.equal (inPeriod october) [ 20m ] "October quoted"
+
+            match
+                commitWith w (FactTableRunOptions.none |> FactTableRunOptions.forSlice october) [
+                    {
+                        row "acme" "a1" 21m with
+                            Period = october
+                    }
+                ]
+            with
+            | Ok _ -> ()
+            | Error e -> failtestf "the October slice: %s" (FactTableWriteError.describe e)
+
+            Expect.equal (inPeriod october) [ 21m ] "October read again"
+            Expect.equal (inPeriod september) [ 10m ] "and September's quote still stands, as the table holds it"
+        }
+    ]
+
 let private runOptionsTests =
     testList "run options ride the run record (Phase 1092)" [
 
@@ -1771,6 +2021,7 @@ let private runOptionsTests =
             // Rewrite the stored image in the shape an earlier release left
             // it: no row names its writer.
             let scope = w.Scope.ScopeId
+            storeInEarlierLayout w.Storage scope "sku-sales"
 
             let name =
                 w.Storage.List(scope, "_delegate-tables/rows/")
@@ -1990,6 +2241,7 @@ let tests =
         orphanSweepTests
         boundedCacheTests
         runOptionsTests
+        periodLayoutTests
         taintIndexContractTests
         taintIndexTests
     ]
