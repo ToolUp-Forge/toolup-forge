@@ -9,7 +9,7 @@ layers, companion slots and settings forge composes, registered as found on forg
 
 ## Which profile version this release satisfies
 
-**This release of forge satisfies `server-app-host` 8.3**, the version in `spec/composition-profile.md`, its
+**This release of forge satisfies `server-app-host` 8.4**, the version in `spec/composition-profile.md`, its
 registry and its fixture manifest. The profile is versioned with the surface it describes, so the version a forge
 release satisfies is the one in that release's own `spec/` folder. Pin a profile version, not a forge commit; a
 profile version moves only when its vocabulary does (§P1 of the profile).
@@ -221,6 +221,19 @@ collection's. It reduces to the same `AICompose.withKnowledgeReads`
 ([`docs/migrations/1529-citable-uploads.md`](../migrations/1529-citable-uploads.md)). It adds no member: a composition
 valid at 8.2 keeps its verdict, and one refused at 8.2 only because a narrative read an uploads collection is admitted.
 
+8.4 lets a composition declare a declassification routine (§P3.25, §P2.30, §P4.113–§P4.116): the
+`declassificationRoutine` node, which names an operation from a closed vocabulary, why the operation is safe, the
+contributing parties that accept it and the versions of the operation it clears. Until 8.4 a fact derived from one
+restricted under a `taintPropagating` policy stayed governed by that policy in every composed host, so a composition
+that restricted a forecast's inputs could never release the forecast. A declared routine releases a derived fact, or a
+figure computed and never stored, from what it inherits where it clears every policy inherited: a party-scoped policy
+only when the routine names the party, and only at a version the routine names when it names any. The one operation is `forecast`, the
+forecast operation (`NarrativeForecasts.FactOperationId`), whose version is a declaration's `<name>@<version>`. The
+general pipeline evaluation is not registered: its version is the evaluator's, so a routine for it would clear every
+pipeline a caller composes. The routines reduce, with the declared policies, to one `DisclosureTaintConfig`
+(`DisclosureTaintConfig.ofLists`), each node one `DeclassificationRoutine`. It is additive: a composition that declares
+no routine encodes byte for byte as before and is decided exactly as before, and no `ToolUp.*` package surface moves.
+
 ## How the check works
 
 `CompositionProfileSurfaceTests`, in the Platform test pack that `verify.ps1` runs, is the profile's §P7 gate. It is a
@@ -242,6 +255,7 @@ set of checks, each a pure function that returns the disagreements it finds:
 | Narrative addresses | A vector §P4.23 or §P4.24's `address` clause would refuse that does not say so, a `narrative-page-invalid` vector that meets §P4.23 or also fails the clause, a `narrative-malformed` vector that fails §P4.23, no `narrative-page-invalid` vector selecting by a capture its page cannot carry, no `narrative-malformed` vector failing the clause, or no accepted vectors carrying a narrative that selects its page's narrative by a capture and one published under an address beside no page. Forge executes §P4.23 and the clause over the vectors, as it does the knowledge rules. |
 | Answer gates | A vector §P2.28, §P4.101 or §P4.102 would refuse that does not say so, a vector refused under one of those that meets it or also fails another of the three, an answer-gate vector refused as `token-unregistered` whose mode is registered, any of the three with no vector refused under it or either class not listed by the registry, or no accepted vector carrying a gate that verifies. Forge executes the mode vocabulary and both rules over the vectors, as it does the stored-page rules. |
 | Navigation | A vector §P4.110, or §P4.74's `navigation` clause, would refuse that does not say so, a vector refused under one of them, while carrying a `navigation`, that meets it or also fails the other, either with no vector refused under it, `ui-control-navigation-ungranted` not listed by the registry, or no accepted vector opening a unit from anywhere. Forge executes both rules over the vectors, as it does the answer-gate rules. |
+| Declassification routines | A vector §P2.30 or §P4.113–§P4.116 would refuse that does not say so, a vector refused under one of those that meets it or also fails another, any of the five with no vector refused under it or a class not listed by the registry, or no accepted vector carrying a routine that names both a party and a version. Forge executes the operation vocabulary and the four rules over the vectors, as it does the answer-gate rules, reading a routine's accepting scopes against the contributor scopes of the policies the composition's units declare. |
 | Learning loops | A vector §P4.111 or §P4.112 would refuse that does not say so, a vector refused under one of them that meets it or also fails the other, either with no vector refused under it or not listed by the registry, or no accepted vector carrying a learning loop. Forge executes both rules over the vectors, as it does the answer-gate rules. |
 | Schedule zones | A vector §P4.103, or the zone clauses of §P4.24 and §P4.57, would refuse that does not say so, a `schedule-zone-unknown` vector naming only known zones or whose zone also stands beside no schedule, a vector refused under a zone clause whose zone also fails §P4.103, any of the three kinds with no accepted vector naming a known zone or no vector refused for an unknown one, either clause with no vector placing a zone where it fails, or the class not listed by the registry. Forge executes the rule with its own resolver, `CronExpression.tryScheduleZone`, so a vector's zone is judged as a forge host would judge it at startup. |
 | Facet declaration | A §P8 value no pinned specification vector for this profile demonstrates, or a pinned vector demonstrating a value §P8 does not honour (core §11.3), or a declaration missing an axis or a note (core §11.4). The vectors are the specification's own facet-family vectors, copied to `spec/fixtures/core/` and held to the digests the specification's manifest records at the pinned commit. Whether each vector's content exhibits what it claims is checked by the specification's own suite, where the vectors live. |
@@ -312,6 +326,15 @@ not resolved, because the check runs on the server and does not load the client'
 forge adds fails the check until the profile registers it or says why not. What an absent member means, as the registry
 states it, must be the value `NarrativeLearningPolicy.defaults` holds, and the window's bound the runs those defaults keep.
 The compose step, `NarrativeOffenceLearning.compose`, must resolve, be one §P3.24 names, and take the policy first.
+
+**A declassification routine.** Each member the registry gives `declassificationRoutine` is bound to a field of
+`DeclassificationRoutine`, and every field of that record is a member's, so a field forge adds fails the check until the
+profile registers it. Each operation token is bound to the member of forge's code that holds its operation id, and the
+binding states the id: the check fails when a registered token is bound to nothing, when the member does not exist, or
+when it holds an id other than the one stated. `forecast` is bound to `NarrativeForecasts.FactOperationId`. A fixed
+operation id forge holds that the profile does not register, `PipelineTool.OperationId`, is named in the binding with its
+reason and held to the same check. The builders, `DisclosureTaintConfig.ofLists` and `DisclosureTaintConfig.routineClears`,
+must resolve.
 
 **A knowledge collection.** Every member the registry gives `knowledgeCollection` is bound to a member of
 `KnowledgeCollection` or a case of `KnowledgeCollectionAudience`, each of which must resolve, and so must the compose step

@@ -301,6 +301,7 @@ let private tokenSections = [
     "§P2.29.4 A rounding object's `mode`", "forecasts.declarations.rounding.mode"
     "§P2.29.5 A format object's `kind`", "forecasts.declarations.format.kind"
     "§P2.29.6 A format object's `scale`", "forecasts.declarations.format.scale"
+    "§P2.30 `declassificationRoutine.operation`", "declassificationRoutine.operation"
 ]
 
 let documentFindings (p: Profile) : string list = [
@@ -2984,6 +2985,129 @@ let narrativeLearningFindings (p: Profile) (read: string -> JsonElement) : strin
         "no accepted vector carries a learning loop, so §P3.24 went untested"
 ]
 
+// ── 3n. a declassification routine ───────────────────────────────────
+
+/// The four rules of a declassification routine (§P4.113–§P4.116), in the order the document states them.
+let private routineRules = [
+    "declassification-routine-duplicate"
+    "declassification-routine-rationale-blank"
+    "declassification-routine-malformed"
+    "declassification-routine-scope-undeclared"
+]
+
+/// §P2.30 and §P4.113–§P4.116 over one composition: each rule a routine fails, with the ids of the nodes that fail it. A
+/// member the grammar refuses (absent, or not a string) is the grammar's, and is not judged here.
+let private routineFaults (operations: string list) (doc: JsonElement) : (string * string list) list =
+    let routines = nodesOfKind "declassificationRoutine" doc
+    let idOf = str "id" >> Option.defaultValue "?"
+
+    let declaredScopes =
+        nodesOfKind "moduleRef" doc
+        |> List.collect (elements "disclosurePolicies")
+        |> List.choose (str "contributorScope")
+        |> Set.ofList
+
+    let lists n =
+        [ "acceptingScopes"; "versions" ]
+        |> List.choose (fun name -> stringArray name n)
+
+    let registered, unregistered =
+        routines
+        |> List.filter (str "operation" >> Option.isSome)
+        |> List.partition (str "operation" >> Option.exists (fun o -> List.contains o operations))
+
+    [
+        "token-unregistered", unregistered |> List.map idOf
+        "declassification-routine-duplicate",
+        registered
+        |> List.groupBy (str "operation")
+        |> List.filter (snd >> List.length >> (<) 1)
+        |> List.collect (snd >> List.map idOf)
+        "declassification-routine-rationale-blank",
+        routines
+        |> List.filter (str "rationale" >> Option.exists String.IsNullOrWhiteSpace)
+        |> List.map idOf
+        "declassification-routine-malformed",
+        routines
+        |> List.filter (fun n ->
+            lists n
+            |> List.exists (fun entries ->
+                List.isEmpty entries
+                || entries |> List.exists String.IsNullOrWhiteSpace
+                || List.length (List.distinct entries) <> List.length entries))
+        |> List.map idOf
+        "declassification-routine-scope-undeclared",
+        routines
+        |> List.filter (fun n ->
+            stringArray "acceptingScopes" n
+            |> Option.defaultValue []
+            |> List.exists (fun s -> not (String.IsNullOrWhiteSpace s || declaredScopes.Contains s)))
+        |> List.map idOf
+    ]
+    |> List.filter (snd >> List.isEmpty >> not)
+
+/// The operation vocabulary and the four rules, executed over every vector with `read` supplying each composition, as
+/// the answer gate's are: a vector refused under one must fail it and no other, every other vector must pass them all,
+/// an accepted vector must carry a routine naming both a party and a version, and the registry must list each class.
+let declassificationRoutineFindings (p: Profile) (read: string -> JsonElement) : string list = [
+    let operations =
+        tokensOf p "declassificationRoutine.operation"
+        |> Option.bind (prop "tokens")
+        |> strings
+
+    let mutable carried = 0
+    let refused = Collections.Generic.HashSet<string>()
+
+    if operations.IsEmpty then
+        "the registry declares no declassificationRoutine.operation vocabulary"
+
+    for e in vectorEntries p do
+        let id = str "id" e |> Option.defaultValue "?"
+        let doc = read (str "file" e |> Option.defaultValue "")
+        let routines = nodesOfKind "declassificationRoutine" doc
+        let failed = routineFaults operations doc |> List.map fst
+
+        match str "reject" e with
+        | Some rule when
+            List.contains rule routineRules
+            || rule = "token-unregistered" && not routines.IsEmpty
+            ->
+            refused.Add rule |> ignore
+
+            if routines.IsEmpty then
+                sprintf "%s: refused as %s, and it carries no declassification routine" id rule
+            elif not (List.contains rule failed) then
+                sprintf "%s: refused as %s, and its routines meet that rule" id rule
+
+            for other in failed |> List.filter ((<>) rule) do
+                sprintf "%s: refused as %s, and its routines also fail %s" id rule other
+        | _ ->
+            for rule in failed do
+                sprintf "%s: its routines are refused as %s, and the vector does not say so" id rule
+
+            let accepted = str "kind" e = Some "round-trip" || str "kind" e = Some "accept"
+
+            if
+                accepted
+                && routines
+                   |> List.exists (fun n -> (prop "acceptingScopes" n).IsSome && (prop "versions" n).IsSome)
+            then
+                carried <- carried + 1
+
+    let registered = strings (prop "refusalClasses" p.Registry)
+
+    for rule in "token-unregistered" :: routineRules do
+        if not (refused.Contains rule) then
+            sprintf "no declassification-routine vector is refused as %s, so that rule went untested" rule
+
+    for rule in routineRules do
+        if not (List.contains rule registered) then
+            sprintf "the registry does not list %s, which the document refuses a routine under" rule
+
+    if carried = 0 then
+        "no accepted vector carries a routine naming a party and a version, so §P3.25 went untested"
+]
+
 // ── 3m. a tolerance trigger's derived figure ─────────────────────────
 
 /// §P4.24's derived-figure clauses (8.2) over one composition: each trigger naming a `denominator` or a `level`, held
@@ -4709,6 +4833,117 @@ let surfaceFindings (p: Profile) (surface: Surface) : string list = [
                     policy.Name
 
         yield! composeStepFindings p "narrativeLearning" "§P3.24" learningSteps
+
+    // A declassification routine: every registered member is bound to a field of the routine and every field is a
+    // member's, each operation token is bound to the member of forge's code that holds its operation id and that member
+    // holds the id the binding states, every id named unregistered is one forge holds and carries a reason, and the
+    // builders resolve.
+    let routineBinding = prop "declassificationRoutine" b
+    let routineMembers = routineBinding |> Option.bind (prop "members") |> members
+
+    yield!
+        both
+            "declassificationRoutine members"
+            ("the registry",
+             p.Registry
+             |> prop "nodeKinds"
+             |> Option.bind (prop "declassificationRoutine")
+             |> Option.bind (prop "members")
+             |> memberNames)
+            ("the surface binding", routineMembers |> List.map fst)
+
+    for name, m in routineMembers do
+        yield! resolveTarget (sprintf "declassificationRoutine.%s" name) m
+
+        if (str "reducesTo" m |> Option.defaultValue "").Trim() = "" then
+            sprintf "declassificationRoutine.%s: the binding states nothing it reduces to" name
+
+    match
+        routineMembers
+        |> List.tryHead
+        |> Option.map (fun (_, m) ->
+            resolveType (str "assembly" m |> Option.defaultValue "?") (str "type" m |> Option.defaultValue "?"))
+    with
+    | None -> "declassificationRoutine: the surface binding binds no member to the routine"
+    | Some(Error msg) -> sprintf "declassificationRoutine: %s" msg
+    | Some(Ok routine) ->
+        yield!
+            both
+                "DeclassificationRoutine fields"
+                (routine.Name, FSharpType.GetRecordFields routine |> Array.map _.Name |> List.ofArray)
+                ("the profile's members", routineMembers |> List.choose (snd >> str "member"))
+
+    // The operation id the member a binding names holds: a literal, or a value a module binds.
+    let heldOperationId (target: JsonElement) : Result<string, string> =
+        match
+            resolveType
+                (str "assembly" target |> Option.defaultValue "?")
+                (str "type" target |> Option.defaultValue "?")
+        with
+        | Error msg -> Error msg
+        | Ok t ->
+            let name = str "member" target |> Option.defaultValue "?"
+            let flags = BindingFlags.Public ||| BindingFlags.Static
+
+            let value =
+                match Option.ofObj (t.GetField(name, flags)), Option.ofObj (t.GetProperty(name, flags)) with
+                | Some f, _ when f.IsLiteral -> Some(f.GetRawConstantValue())
+                | Some f, _ -> Some(f.GetValue null)
+                | None, Some property -> Some(property.GetValue null)
+                | None, None -> None
+
+            match value with
+            | Some(:? string as id) -> Ok id
+            | Some _ -> Error(sprintf "%s.%s does not hold a string" t.Name name)
+            | None -> Error(sprintf "%s has no public static member %s" t.Name name)
+
+    let operations = routineBinding |> Option.bind (prop "operations")
+    let boundOperations = operations |> Option.bind (prop "tokens") |> members
+
+    yield!
+        both
+            "declassificationRoutine.operation"
+            ("the registry", registryTokens "declassificationRoutine.operation")
+            ("the surface binding", boundOperations |> List.map fst)
+
+    for token, target in boundOperations do
+        match heldOperationId target, str "operationId" target with
+        | Error msg, _ -> sprintf "declassificationRoutine.operation %s: %s" token msg
+        | Ok _, None -> sprintf "declassificationRoutine.operation %s: the binding states no operation id" token
+        | Ok held, Some stated when held <> stated ->
+            sprintf
+                "declassificationRoutine.operation %s: the binding states %s, and forge's %s holds %s"
+                token
+                stated
+                (str "member" target |> Option.defaultValue "?")
+                held
+        | Ok _, Some _ -> ()
+
+    for operationId, target in operations |> Option.bind (prop "unregistered") |> members do
+        match heldOperationId target with
+        | Error msg -> sprintf "unregistered operation %s: %s" operationId msg
+        | Ok held when held <> operationId ->
+            sprintf
+                "unregistered operation %s: forge's %s holds %s"
+                operationId
+                (str "member" target |> Option.defaultValue "?")
+                held
+        | Ok _ -> ()
+
+        if (str "reason" target |> Option.defaultValue "").Trim() = "" then
+            sprintf "unregistered operation %s: it is named with no reason" operationId
+
+        if
+            boundOperations
+            |> List.exists (snd >> str "operationId" >> (=) (Some operationId))
+        then
+            sprintf "operation %s is both bound to a registered token and named unregistered" operationId
+
+    match routineBinding |> Option.bind (prop "builders") with
+    | Some builders when builders.ValueKind = JsonValueKind.Array && builders.GetArrayLength() > 0 ->
+        for builder in builders.EnumerateArray() do
+            yield! resolveTarget "declassificationRoutine builder" builder
+    | _ -> "declassificationRoutine: the surface binding names no builder"
 ]
 
 // ── the suite ─────────────────────────────────────────────────────────
@@ -4804,6 +5039,12 @@ let tests =
             expectNone (narrativeLearningFindings p (readVector p))
         }
 
+        test
+            "a declassification routine names a registered operation once, says why, and is accepted by declared parties" {
+            let p = load ()
+            expectNone (declassificationRoutineFindings p (readVector p))
+        }
+
         test "every registry member is in §P3.0's grammar, and every vector's members are held to it" {
             let p = load ()
             expectNone (memberGrammarFindings p (readVector p))
@@ -4864,6 +5105,7 @@ let tests =
             let forecastWith = edited forecastFindings
             let navigationWith = edited navigationFindings
             let learningWith = edited narrativeLearningFindings
+            let routineWith = edited declassificationRoutineFindings
             let grammarWith = edited memberGrammarFindings
 
             // The registry, edited as text; every edit must land or the plant proves nothing.
@@ -5402,6 +5644,119 @@ let tests =
                 "a learning compose step brought by a later profile",
                 surfaceFindings
                     (withBinding (fun t -> t.Replace("\"since\": \"profile 7.19;", "\"since\": \"profile 99.0;")))
+                    surface
+                // a declassification-routine vector refused, or accepted, for the wrong reason.
+                "the accepted routine for an operation the profile does not register",
+                routineWith "declassification-routine" "\"operation\":\"forecast\"" "\"operation\":\"Forecast\""
+                "the accepted routine beside a second for its operation",
+                routineWith
+                    "declassification-routine"
+                    "\"id\":\"forecast-routine\",\"children\":[]}"
+                    "\"id\":\"forecast-routine\",\"children\":[]},{\"kind\":\"declassificationRoutine\",\"operation\":\"forecast\",\"rationale\":\"Reviewed.\",\"id\":\"forecast-routine-again\",\"children\":[]}"
+                "the accepted routine with a blank rationale",
+                routineWith
+                    "declassification-routine"
+                    "\"rationale\":\"A linear trend over at least eight weeks of a store's units states no single week's figure.\""
+                    "\"rationale\":\" \""
+                "the accepted routine with a blank version",
+                routineWith "declassification-routine" "\"versions\":[\"units-trend@1\"]" "\"versions\":[\" \"]"
+                "the accepted routine naming its party twice",
+                routineWith
+                    "declassification-routine"
+                    "\"acceptingScopes\":[\"acme\"]"
+                    "\"acceptingScopes\":[\"acme\",\"acme\"]"
+                "the accepted routine with an empty list of versions",
+                routineWith "declassification-routine" "\"versions\":[\"units-trend@1\"]" "\"versions\":[]"
+                "the accepted routine accepted by a party no policy names",
+                routineWith
+                    "declassification-routine"
+                    "\"acceptingScopes\":[\"acme\"]"
+                    "\"acceptingScopes\":[\"partner-c\"]"
+                "the accepted routine with its versions dropped, so no accepted routine names a version",
+                routineWith "declassification-routine" ",\"versions\":[\"units-trend@1\"]" ""
+                "the duplicate vector's second routine for an unregistered operation",
+                routineWith
+                    "reject-declassification-routine-duplicate"
+                    "\"operation\":\"forecast\",\"rationale\":\"A linear trend over at least eight weeks of a store's units states no single week's figure.\",\"acceptingScopes\":[\"acme\"],\"versions\":[\"units-trend@2\"]"
+                    "\"operation\":\"pipeline\",\"rationale\":\"A linear trend over at least eight weeks of a store's units states no single week's figure.\",\"acceptingScopes\":[\"acme\"],\"versions\":[\"units-trend@2\"]"
+                "the rationale-blank vector given a rationale",
+                routineWith
+                    "reject-declassification-routine-rationale-blank"
+                    "\"rationale\":\"   \""
+                    "\"rationale\":\"Reviewed.\""
+                "the malformed vector naming its version once",
+                routineWith
+                    "reject-declassification-routine-malformed"
+                    "\"versions\":[\"units-trend@1\",\"units-trend@1\"]"
+                    "\"versions\":[\"units-trend@1\"]"
+                "the scope-undeclared vector accepted by the declared party",
+                routineWith
+                    "reject-declassification-routine-scope-undeclared"
+                    "\"acceptingScopes\":[\"partner-b\"]"
+                    "\"acceptingScopes\":[\"acme\"]"
+                "the scope-undeclared vector also naming its party twice",
+                routineWith
+                    "reject-declassification-routine-scope-undeclared"
+                    "\"acceptingScopes\":[\"partner-b\"]"
+                    "\"acceptingScopes\":[\"partner-b\",\"partner-b\"]"
+                "the unknown-operation vector given the registered operation",
+                routineWith
+                    "reject-declassification-routine-unknown-operation"
+                    "\"operation\":\"pipeline\""
+                    "\"operation\":\"forecast\""
+                "a routine class dropped from the registry",
+                declassificationRoutineFindings
+                    {
+                        p with
+                            Registry =
+                                JsonDocument
+                                    .Parse(
+                                        p.Registry
+                                            .GetRawText()
+                                            .Replace(
+                                                "\"declassification-routine-scope-undeclared\"",
+                                                "\"planted-class\""
+                                            )
+                                    )
+                                    .RootElement
+                    }
+                    (readVector p)
+                // the routine in the document and not the registry, or bound to what forge does not hold.
+                "a routine the registry does not carry",
+                documentFindings {
+                    p with
+                        Document =
+                            p.Document.Replace("### §P3.25 `declassificationRoutine`", "### §P3.25 `plantedRoutine`")
+                }
+                "an operation token bound to a member forge does not have",
+                surfaceFindings
+                    (withBinding (fun t ->
+                        t.Replace("\"member\": \"FactOperationId\"", "\"member\": \"PlantedOperationId\"")))
+                    surface
+                "an operation token stating an id forge does not hold",
+                surfaceFindings
+                    (withBinding (fun t ->
+                        t.Replace(
+                            "\"operationId\": \"toolup.facts.forecast\"",
+                            "\"operationId\": \"toolup.facts.planted\""
+                        )))
+                    surface
+                "a registered operation the binding does not bind",
+                surfaceFindings
+                    (withBinding (fun t ->
+                        t.Replace("\"forecast\": { \"assembly\"", "\"plantedForecast\": { \"assembly\"")))
+                    surface
+                "a routine field nobody registered",
+                surfaceFindings
+                    (withBinding (fun t -> t.Replace("\"member\": \"Versions\"", "\"member\": \"PlantedVersions\"")))
+                    surface
+                "an unregistered operation forge does not hold",
+                surfaceFindings
+                    (withBinding (fun t -> t.Replace("\"fuaran.compute.pipeline\": {", "\"fuaran.compute.planted\": {")))
+                    surface
+                "a routine builder that is not there",
+                surfaceFindings
+                    (withBinding (fun t -> t.Replace("\"member\": \"ofLists\"", "\"member\": \"plantedOfLists\"")))
                     surface
                 // an address vector refused, or accepted, for the wrong reason.
                 "the accepted narrative selecting by a capture its page lacks",
