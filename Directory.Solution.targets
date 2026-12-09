@@ -1,0 +1,89 @@
+<Project>
+  <!--
+    Solution-build hook: imported by the metaproject of every
+    `dotnet build <solution>` run from this directory, never by a project.
+
+    A STALE REFERENCE ASSEMBLY AFTER THE TREE MOVES. Each project compiles
+    its reference assembly to obj/<cfg>/<tfm>/refint/, and the SDK's
+    CopyRefAssembly step copies it to obj/<cfg>/<tfm>/ref/, which is what
+    the project's dependants compile against. The copy is skipped when the
+    two files carry the same MVID. F#'s reference-assembly MVID does not
+    always move when the public surface does (observed for an added
+    [<Literal>] and for an added public interface), so after a checkout or
+    a merge brings in new public surface, an INCREMENTAL build can leave
+    ref/ holding the old surface while refint/ holds the new one, and a
+    dependant fails with FS0039 on a name that plainly exists.
+
+    THE SWEEP. Before the solution builds, the commit the tree is at
+    (`git rev-parse HEAD`) is compared with the one recorded by the last
+    solution build. When they differ, or nothing is recorded, every
+    obj/**/ref folder under this directory is removed, so each project's
+    CopyRefAssembly copies its current refint/ again, and the commit is
+    recorded. When they match nothing is removed, and an implementation-only
+    edit still recompiles only the edited project. Without git (an exported
+    source tree) the sweep does nothing.
+
+    What it does not cover: an UNCOMMITTED public-surface edit leaves HEAD
+    where it was, so it is not swept. Build the dependants clean once after
+    one (see CLAUDE.md, "Fast iteration"). ToolUpKeepRefAssemblies=true
+    turns the sweep off.
+
+    The record is obj/ref-assemblies.head, beside the build output and
+    ignored by git with the rest of obj/.
+  -->
+  <PropertyGroup>
+    <ToolUpRefSweepRoot Condition="'$(ToolUpRefSweepRoot)' == ''">$(MSBuildThisFileDirectory)</ToolUpRefSweepRoot>
+    <ToolUpRefSweepRecord Condition="'$(ToolUpRefSweepRecord)' == ''">$(ToolUpRefSweepRoot)obj/ref-assemblies.head</ToolUpRefSweepRecord>
+  </PropertyGroup>
+
+  <Target Name="ToolUpSweepStaleRefAssemblies" BeforeTargets="Build" Condition="'$(ToolUpKeepRefAssemblies)' != 'true'">
+    <Exec
+      Condition="'$(ToolUpTreeHead)' == ''"
+      Command="git rev-parse HEAD"
+      WorkingDirectory="$(ToolUpRefSweepRoot)"
+      ConsoleToMSBuild="true"
+      StandardOutputImportance="low"
+      StandardErrorImportance="low"
+      IgnoreExitCode="true"
+      IgnoreStandardErrorWarningFormat="true">
+      <Output TaskParameter="ConsoleOutput" PropertyName="_ToolUpHeadOutput" />
+      <Output TaskParameter="ExitCode" PropertyName="_ToolUpHeadExit" />
+    </Exec>
+    <PropertyGroup>
+      <ToolUpTreeHead Condition="'$(ToolUpTreeHead)' == '' and '$(_ToolUpHeadExit)' == '0'">$(_ToolUpHeadOutput.Trim())</ToolUpTreeHead>
+    </PropertyGroup>
+
+    <ReadLinesFromFile File="$(ToolUpRefSweepRecord)" Condition="'$(ToolUpTreeHead)' != '' and Exists('$(ToolUpRefSweepRecord)')">
+      <Output TaskParameter="Lines" PropertyName="_ToolUpRecordedHead" />
+    </ReadLinesFromFile>
+
+    <PropertyGroup>
+      <_ToolUpTreeMoved>false</_ToolUpTreeMoved>
+      <_ToolUpTreeMoved Condition="'$(ToolUpTreeHead)' != '' and '$(_ToolUpRecordedHead.Trim())' != '$(ToolUpTreeHead)'">true</_ToolUpTreeMoved>
+    </PropertyGroup>
+
+    <ItemGroup Condition="'$(_ToolUpTreeMoved)' == 'true'">
+      <_ToolUpStaleRefFile
+        Include="$(ToolUpRefSweepRoot)**/obj/**/ref/**"
+        Exclude="$(ToolUpRefSweepRoot)**/node_modules/**;$(ToolUpRefSweepRoot).git/**" />
+      <_ToolUpStaleRefDir Include="@(_ToolUpStaleRefFile->'%(RootDir)%(Directory)')" />
+    </ItemGroup>
+
+    <RemoveDuplicates Inputs="@(_ToolUpStaleRefDir)" Condition="'$(_ToolUpTreeMoved)' == 'true'">
+      <Output TaskParameter="Filtered" ItemName="_ToolUpStaleRefDirDistinct" />
+    </RemoveDuplicates>
+    <RemoveDir Directories="@(_ToolUpStaleRefDirDistinct)" Condition="'$(_ToolUpTreeMoved)' == 'true'" />
+    <Message
+      Condition="'$(_ToolUpTreeMoved)' == 'true'"
+      Importance="high"
+      Text="Tree moved to $(ToolUpTreeHead) since the last solution build: removed @(_ToolUpStaleRefDirDistinct->Count()) obj/**/ref folder(s) so no project compiles against a stale reference assembly." />
+
+    <MakeDir Directories="$([System.IO.Path]::GetDirectoryName('$(ToolUpRefSweepRecord)'))" Condition="'$(_ToolUpTreeMoved)' == 'true'" />
+    <WriteLinesToFile
+      Condition="'$(_ToolUpTreeMoved)' == 'true'"
+      File="$(ToolUpRefSweepRecord)"
+      Lines="$(ToolUpTreeHead)"
+      Overwrite="true"
+      WriteOnlyWhenDifferent="true" />
+  </Target>
+</Project>

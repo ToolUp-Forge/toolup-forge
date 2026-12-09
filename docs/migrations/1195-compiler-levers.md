@@ -117,8 +117,11 @@ What this means for you:
 - **After you change or add a `[<Literal>]`, build its dependants clean.** Run `dotnet build ToolUp.Forge.sln
   --no-incremental`, or delete the dependants' `obj/`.
 - CI is not affected, because it builds from a fresh checkout. A local or worktree gate builds incrementally over its
-  existing `obj/`. Such a gate can miss a changed literal, but only when no other edit has forced the dependants to
-  recompile.
+  existing `obj/`, so the gap reaches it whenever a checkout or merge moves the tree. An added public interface was
+  later found to leave the reference assembly's identity unchanged too. The solution build therefore removes every
+  `obj/**/ref` folder when `HEAD` has moved since the last solution build (`Directory.Solution.targets`), so a gate over a
+  moved tree recompiles every dependant once and cannot keep a stale surface or a stale literal. An uncommitted edit does
+  not move `HEAD`; the clean build above still applies to it.
 - Turning reference assemblies off would close the gap. It would also make every Core or Server edit recompile up to
   193 projects, which is 2.3 to 6.9 times slower on the figures above. That trade is the operator's to make. This phase
   holds the setting the tree already had.
