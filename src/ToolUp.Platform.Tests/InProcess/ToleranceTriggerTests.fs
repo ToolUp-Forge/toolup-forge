@@ -300,6 +300,28 @@ let private faulting (inner: IFactStore) : IFactStore =
         member _.QueryPopulation(scope, query) = inner.QueryPopulation(scope, query)
     }
 
+/// A store that counts the queries asked of it.
+type private CountingQueries(inner: IFactStore) =
+    let mutable queries = 0
+    member _.Queries = queries
+
+    interface IFactStore with
+        member _.Assert(scope, draft) = inner.Assert(scope, draft)
+        member _.AssertBatch(scope, drafts) = inner.AssertBatch(scope, drafts)
+        member _.Get(scope, factId) = inner.Get(scope, factId)
+
+        member _.Query(scope, query) =
+            Threading.Interlocked.Increment(&queries) |> ignore
+            inner.Query(scope, query)
+
+        member _.QueryWithCompetition(scope, query) =
+            inner.QueryWithCompetition(scope, query)
+
+        member _.QuerySupersessionChain(scope, factId) =
+            inner.QuerySupersessionChain(scope, factId)
+
+        member _.QueryPopulation(scope, query) = inner.QueryPopulation(scope, query)
+
 /// The real writer, decorated, over one scheduler.
 type private World(triggers: ToleranceTrigger list, ?withScheduler: bool, ?storeFaults: bool) =
     let blobs = InMemoryBlobStorage() :> IBlobStorage
@@ -307,6 +329,7 @@ type private World(triggers: ToleranceTrigger list, ?withScheduler: bool, ?store
     let facts = BlobFactStore.create blobs events
     let logger = ToleranceLogger()
     let scheduler = ToleranceScheduler()
+    let asked = CountingQueries facts
 
     let writer =
         ToleranceTrigger.decorate
@@ -318,7 +341,7 @@ type private World(triggers: ToleranceTrigger list, ?withScheduler: bool, ?store
                     if defaultArg storeFaults false then
                         faulting facts
                     else
-                        facts
+                        asked :> IFactStore
                 ))
             (fun () ->
                 if defaultArg withScheduler true then
@@ -334,28 +357,36 @@ type private World(triggers: ToleranceTrigger list, ?withScheduler: bool, ?store
     member _.Warnings = logger.Warnings
     member _.Infos = logger.Infos
     member _.Fired = scheduler.Fired
+    member _.Queries = asked.Queries
 
-    member _.Publish(scope: ResolvedScope, tableId: string, n: int, input: char, rows: FactTableRow list) = async {
-        let options =
-            FactTableRunOptions.none
-            |> FactTableRunOptions.withInputs [ "sha256:" + String(input, 64) ]
-            |> FactTableRunOptions.forSlice (day n)
+    member _.Publish
+        (scope: ResolvedScope, tableId: string, n: int, input: char, rows: FactTableRow list, ?history: bool)
+        =
+        async {
+            let options =
+                FactTableRunOptions.none
+                |> FactTableRunOptions.withInputs [ "sha256:" + String(input, 64) ]
+                |> FactTableRunOptions.forSlice (day n)
+                |> if defaultArg history false then
+                       FactTableRunOptions.asHistory
+                   else
+                       id
 
-        let! opened = writer.OpenRun(scope, tableId, options = options)
+            let! opened = writer.OpenRun(scope, tableId, options = options)
 
-        let run =
-            match opened with
-            | Ok run -> run
-            | Error e -> failtestf "open: %s" (FactTableWriteError.describe e)
+            let run =
+                match opened with
+                | Ok run -> run
+                | Error e -> failtestf "open: %s" (FactTableWriteError.describe e)
 
-        match! writer.WriteRows(scope, run.RunId, rows) with
-        | Ok _ -> ()
-        | Error e -> failtestf "write: %s" (FactTableWriteError.describe e)
+            match! writer.WriteRows(scope, run.RunId, rows) with
+            | Ok _ -> ()
+            | Error e -> failtestf "write: %s" (FactTableWriteError.describe e)
 
-        match! writer.Commit(scope, run.RunId) with
-        | Ok _ -> ()
-        | Error e -> failtestf "commit: %s" (FactTableWriteError.describe e)
-    }
+            match! writer.Commit(scope, run.RunId) with
+            | Ok _ -> ()
+            | Error e -> failtestf "commit: %s" (FactTableWriteError.describe e)
+        }
 
 let private scopeId = "team-sensors"
 
@@ -1537,6 +1568,102 @@ let private compositionTests =
         }
     ]
 
+// ─── A history load ───────────────────────────────────────────────────
+
+let private historyTests =
+    testList "a history load" [
+
+        testCaseAsync "a history delivered in date order, unmarked, asks after every day that moved"
+        <| async {
+            let world = World [ trigger (Tolerance.Absolute 5m) ]
+            let days = 12
+
+            for n in 1..days do
+                do! deliver world n "0123456789ab".[n - 1] [ "north", decimal (10 * n) ]
+
+            Expect.hasLength world.Fired (days - 1) "each day after the first moved beyond the tolerance"
+        }
+
+        testCaseAsync
+            "a history loaded in date order asks nothing, reads no fact and says why, and the day delivered after it asks"
+        <| async {
+            let world = World [ trigger (Tolerance.Absolute 5m) ]
+            let scope = TestScope.resolved scopeId
+            let days = 12
+
+            for n in 1..days do
+                do!
+                    inUnit scope (fun () ->
+                        world.Publish(
+                            scope,
+                            Readings,
+                            n,
+                            "0123456789ab".[n - 1],
+                            [ row n "north" (decimal (10 * n)) ],
+                            history = true
+                        ))
+
+            Expect.isEmpty world.Fired "no loaded day enqueued a run"
+            Expect.equal world.Queries 0 "and none read the facts"
+
+            Expect.hasLength
+                (world.Warnings
+                 |> List.filter (fun w -> w.Contains Change && w.Contains Readings && w.Contains "history load"))
+                days
+                "each loaded day says why nothing was asked"
+
+            do! deliver world (days + 1) 'c' [ "north", decimal (10 * (days + 1)) ]
+
+            match world.Fired with
+            | [ _, registration ] ->
+                let named = moved registration
+                Expect.hasLength named 1 "the delivered day moved against the last loaded day"
+                Expect.isTrue (namesSubject "north" named.Head) (sprintf "north is named: %s" named.Head)
+            | fired -> failtestf "expected one firing, got %d" fired.Length
+        }
+
+        testCaseAsync "a unit mixing a loaded commit with a delivered one asks only about the delivered table"
+        <| async {
+            let humid = {
+                trigger (Tolerance.Absolute 1m) with
+                    Table = Humidities
+                    Metric = Humidity
+            }
+
+            let world = World [ trigger (Tolerance.Absolute 1m); humid ]
+            let scope = TestScope.resolved scopeId
+
+            let both (n: int) (input: char) (value: decimal) (readingsLoaded: bool) =
+                inUnit scope (fun () -> async {
+                    do! world.Publish(scope, Readings, n, input, [ row n "north" value ], history = readingsLoaded)
+
+                    do!
+                        world.Publish(
+                            scope,
+                            Humidities,
+                            n,
+                            input,
+                            [ cell n "north" Humidity (Scalar(DecimalText.ofDecimal value)) ]
+                        )
+                })
+
+            do! both 1 'a' 10m false
+            do! both 2 'b' 20m true
+
+            match world.Fired with
+            | [ _, registration ] ->
+                let named = moved registration
+                Expect.hasLength named 1 "one move"
+                Expect.stringContains named.Head Humidity "the delivered table's"
+            | fired -> failtestf "expected one firing, got %d" fired.Length
+
+            Expect.exists
+                world.Warnings
+                (fun w -> w.Contains Readings && w.Contains "history load")
+                (sprintf "the loaded table says why it was not asked: %A" world.Warnings)
+        }
+    ]
+
 [<Tests>]
 let tests =
     testList "ToleranceTrigger" [
@@ -1548,4 +1675,5 @@ let tests =
         refusalTests
         derivedTests
         compositionTests
+        historyTests
     ]

@@ -37,6 +37,7 @@ let private options: RunOptions = {
             RunMethod.MethodId = "dailytrade.derive"
             RunMethod.MethodVersion = "v1"
         }
+    RunOptions.History = false
 }
 
 let private opened = FactTableRun.opened "sku-daily" "run-1" 3 t0 7L options
@@ -163,6 +164,32 @@ let private lifecycleTests =
             Expect.equal read.RecordVersion 0 "the record says it predates them"
             Expect.equal read.RunId "run-0" "and the rest reads as written"
             Expect.equal read.Status FactTableRunStatus.Open "including its status"
+        }
+
+        test "a record whose options predate the history mark reads as no history load" {
+            let written =
+                """{"TableId":"sku-daily","RunId":"run-0","SchemaVersion":1,"OpenedAt":"2026-10-01T00:00:00Z","BaseSequence":0,"StagedRows":0,"Status":"Open","Options":{"Inputs":[],"Slice":null,"Method":null},"RecordVersion":2}"""
+
+            let read =
+                JsonSerializer.Deserialize<FactTableRunRecord>(written, jsonOptions)
+                |> FactTableRunRecord.ofStored
+
+            Expect.isFalse read.Options.History "not a history load"
+            Expect.equal read.Options RunOptions.empty "and otherwise the options it wrote"
+        }
+
+        test "a history load's mark round-trips through the stored form" {
+            let loaded =
+                FactTableRun.opened "sku-daily" "run-2" 3 t0 7L { options with History = true }
+
+            let read =
+                JsonSerializer.Deserialize<FactTableRunRecord>(
+                    JsonSerializer.Serialize(loaded, jsonOptions),
+                    jsonOptions
+                )
+                |> FactTableRunRecord.ofStored
+
+            Expect.isTrue read.Options.History "kept on the record"
         }
     ]
 
