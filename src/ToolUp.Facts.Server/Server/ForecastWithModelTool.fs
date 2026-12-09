@@ -601,7 +601,10 @@ module ModelForecasts =
                         | Error refusal -> return Error refusal
                         | Ok(inputs, admitted) ->
                             let withheldHere =
-                                admitted |> List.filter (fst >> (=) answering) |> List.collect snd
+                                admitted
+                                |> List.filter (fst >> (=) answering)
+                                |> List.collect snd
+                                |> List.filter _.InputWithheld
 
                             match
                                 frame entry series targets inputs
@@ -1031,10 +1034,12 @@ module ModelForecasts =
             r.Points
             |> List.map (fun p -> sprintf "%s=%s" p.Period (ForecastDeclaration.fixedText declaration p.Display))
             CertificateAdmission.FitSigmaAttribute, [ ForecastDeclaration.fixedText declaration r.Error ]
-            CertificateAdmission.SupportAttribute, record.Support |> List.map (FitSupport.statement r.Declassified)
+            CertificateAdmission.SupportAttribute,
+            record.Support
+            |> List.map (FitSupport.statement (r.Declassified |> List.filter _.InputWithheld))
             CertificateAdmission.AddressAttribute, [ r.Address ]
-            // Only a forecast over an input its surface withholds names one,
-            // so every other admission keeps its bytes.
+            // Only a forecast a routine admitted names one, so every other
+            // admission keeps its bytes.
             match r.Declassified with
             | [] -> ()
             | inputs -> CertificateAdmission.DeclassifiedAttribute, inputs |> List.map DeclassifiedInput.statement

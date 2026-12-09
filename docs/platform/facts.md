@@ -1573,6 +1573,44 @@ routine clears nothing there until the store re-records the node. On the blob st
 delete the scope's `_disclosuretaint/index.json` and the next read rebuilds it from the
 facts; on Postgres, delete the scope's taint-node rows and the next read re-records them.
 
+### A figure inherits the restriction of an input its surface permits
+
+A `TaintPropagating` policy's `PermitSurfaces` says where a fact classified under it may
+be shown; its mode says that whatever is derived from that fact inherits the policy. A
+fact computed from such an input is therefore withheld at that surface unless a
+routine clears it, and a figure derived from the same input is decided the same way:
+`DisclosureStages.derivedInput` judges every input by what a figure derived from it
+inherits, not only an input the surface withholds.
+
+- An input the surface discloses and that carries no taint and is no
+  `TaintPropagating` source is `Disclosable`, and asks no walk.
+- An input that taints the figure is `Declassified` when the routine declared for the
+  figure's operation clears every policy the figure inherits from it, at the figure's
+  version, through `DisclosureTaintConfig.routineClears`. Otherwise it is `Withheld`
+  under the first policy the figure keeps, so a party that did not accept the routine,
+  or a routine narrowed to another version, refuses it.
+- An input the surface withholds is judged exactly as before.
+
+`DeclassifiedInput.InputWithheld` tells the two admitted kinds apart: `true` for an
+input the surface withholds itself, `false` for one it shows whose taint the routine
+cleared for the figure. Every admitted input, of either kind, is walked by
+`DerivedFigure.record`, so its crossing is budgeted and audited as the stored fact's
+would be. Only an input the surface withholds has its value kept out of what a door
+states about it.
+
+A configuration that cannot taint (`DisclosureTaintConfig.isTaintInert`: no
+`TaintPropagating` policy, no contributor scope, no routine) decides every figure as
+before, writes the same rows and never reads the taint index; a test pins it against
+the id form. The cost of the walk is paid only where an input is disclosed and the gate
+walks taint at all, one index read per judgement, shared with the read.
+
+A gate that does not offer `IDerivedFigureDisclosureGate` is still asked in the id
+form, which decides each input by its own disclosure alone: a permitted input passes
+there with no routine. A decorator over the platform gate keeps this rule only by
+offering the entry and forwarding it. The forecast side:
+[grounded-narratives.md](grounded-narratives.md#a-forecast-over-an-input-its-surface-permits).
+Recipe: [`docs/migrations/1553-forecast-inherits-permitted-taint.md`](../migrations/1553-forecast-inherits-permitted-taint.md).
+
 ## What the fact browse lets a resolver set (Phase 1162)
 
 The browse (`FactBrowseView`, module `FactBrowseLinks.ModuleId`) is the client module every grounded deployment

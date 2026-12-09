@@ -1691,17 +1691,21 @@ let private sealedPolicy = "supplier-terms"
 let private supplier = "supplier-a"
 let private sealedHistory = [ 10.381m; 13.517m; 13.729m; 17.263m ]
 
-let private sealedTaint (routines: DeclassificationRoutine list) =
+/// The supplier's taint-propagating policy, permitted at `surfaces`, with
+/// the routines `routines`.
+let private termsPermitting (surfaces: FactEgressSurface list) (routines: DeclassificationRoutine list) =
     DisclosureTaintConfig.ofLists
         [
             {
                 PolicyRef = sealedPolicy
                 Mode = TaintPropagating
-                PermitSurfaces = []
+                PermitSurfaces = surfaces
                 ContributorScope = Some supplier
             }
         ]
         routines
+
+let private sealedTaint (routines: DeclassificationRoutine list) = termsPermitting [] routines
 
 let private forecastRoutine (accepting: string list) : DeclassificationRoutine = {
     OperationId = NarrativeForecasts.FactOperationId
@@ -1722,7 +1726,7 @@ type private SealedFixture = {
 /// W05 is still a forecast when it is kept.
 let private mondayOfW05 = DateTime(2026, 1, 26, 9, 0, 0, DateTimeKind.Utc)
 
-let private sealedFixture (routines: DeclassificationRoutine list) : SealedFixture =
+let private fixtureUnder (taint: DisclosureTaintConfig) : SealedFixture =
     let events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
 
     let store =
@@ -1743,10 +1747,12 @@ let private sealedFixture (routines: DeclassificationRoutine list) : SealedFixtu
     {
         Store = store
         Events = events
-        Disclosure = FactDisclosureGate.createWithTaint (sealedTaint routines) store events
+        Disclosure = FactDisclosureGate.createWithTaint taint store events
         Scope = scope
         History = history
     }
+
+let private sealedFixture (routines: DeclassificationRoutine list) : SealedFixture = fixtureUnder (sealedTaint routines)
 
 let private computeSealed (f: SealedFixture) =
     NarrativeForecasts.compute
@@ -1941,6 +1947,120 @@ let sealedHistoryTests =
         }
     ]
 
+// ── A forecast over a history its surfaces permit ─────────────────
+//
+// The supplier's policy permits the history at both surfaces the tool judges
+// and taints whatever is derived from it, so the forecast inherits it, as a
+// kept forecast of the same history does: admitted only through a routine the
+// supplier accepted, and otherwise refused naming the policy.
+
+let private permittedFixture (routines: DeclassificationRoutine list) =
+    fixtureUnder (termsPermitting [ FactToolResult; FactNarrativePublication ] routines)
+
+let permittedHistoryTests =
+    testList "a declared forecast over a history its surfaces permit" [
+
+        test "no routine, or one the supplier did not accept, refuses naming the policy and no point's value" {
+            for routines in [ []; [ forecastRoutine [ "supplier-b" ] ] ] do
+                let f = permittedFixture routines
+
+                match computeSealed f with
+                | Error(PointWithheld(id, policyRef) as refusal) ->
+                    Expect.equal id f.History[0].FactId "the first point"
+                    Expect.equal policyRef sealedPolicy "under its policy"
+                    statesNoHistoryValue (ForecastRefusal.describe refusal) "the refusal"
+                | other -> failtestf "must refuse, got %A" other
+
+                Expect.isEmpty (rowsOf f DisclosureEvents.DeclassifiedType) "nothing crossed"
+                Expect.isEmpty (rowsOf f DisclosureEvents.DeniedType) "and no point was denied: each is shown itself"
+        }
+
+        test "the supplier's routine admits it, one crossing per surface, each point cleared and still shown" {
+            let f = permittedFixture [ forecastRoutine [ supplier ] ]
+
+            let record =
+                match computeSealed f with
+                | Ok record -> record
+                | Error refusal -> failtestf "must be admitted, got %s" (ForecastRefusal.describe refusal)
+
+            Expect.equal
+                (record.Declassified |> List.map (fun i -> i.FactId, i.Policies, i.InputWithheld))
+                [ for fact in f.History -> fact.FactId, [ sealedPolicy ], false ]
+                "every point cleared for the forecast, none withheld itself"
+
+            let declassified = rowsOf f DisclosureEvents.DeclassifiedType
+            Expect.equal declassified.Length 2 "one crossing at each surface the tool judged"
+
+            for row in declassified @ rowsOf f DisclosureEvents.AccessedType do
+                statesNoHistoryValue row.Payload "an audit row"
+
+            Expect.equal
+                (CertificateAdmission.attribute
+                    CertificateAdmission.DeclassifiedAttribute
+                    (NarrativeForecasts.admission "summary" record)
+                 |> Option.map List.length)
+                (Some 4)
+                "the admission names each point it cleared"
+        }
+
+        test "a routine narrowed to another version withholds" {
+            let f =
+                permittedFixture [
+                    {
+                        forecastRoutine [ supplier ] with
+                            Versions = [ "weekly-trend@2" ]
+                    }
+                ]
+
+            match computeSealed f with
+            | Error(PointWithheld(id, policyRef)) ->
+                Expect.equal (id, policyRef) (f.History[0].FactId, sealedPolicy) "under its policy"
+            | other -> failtestf "must refuse, got %A" other
+        }
+
+        test "the gate's re-fit admits with the routine and withholds without it, as a kept forecast is" {
+            let f = permittedFixture [ forecastRoutine [ supplier ] ]
+            let record = computeSealed f |> Result.defaultWith (failtestf "%A")
+            let id = record.Reference.Substring(DeclaredForecast.ReferenceKind.Length + 1)
+
+            let unrouted =
+                FactDisclosureGate.createWithTaint
+                    (termsPermitting [ FactToolResult; FactNarrativePublication ] [])
+                    f.Store
+                    f.Events
+
+            for surface in [ FactToolResult; FactNarrativePublication ] do
+                match
+                    NarrativeForecasts.rederive forecasts f.Store f.Disclosure None f.Scope "reader" surface id
+                    |> Async.RunSynchronously
+                with
+                | ForecastHolds again -> Expect.equal again.Address record.Address "the same forecast"
+                | other -> failtestf "must hold at %A, got %A" surface other
+
+                Expect.equal
+                    (NarrativeForecasts.rederive forecasts f.Store unrouted None f.Scope "reader" surface id
+                     |> Async.RunSynchronously)
+                    (ForecastWithheld sealedPolicy)
+                    (sprintf "withheld at %A with no routine" surface)
+
+            let kept =
+                match
+                    ForecastFacts.assertRecord mondayOfW05 f.Store f.Disclosure None f.Scope "analyst" record
+                    |> Async.RunSynchronously
+                with
+                | Ok asserted -> asserted.Facts |> List.map _.FactId
+                | Error reason -> failtestf "the forecast must be kept: %s" reason
+
+            let verdicts =
+                unrouted.Check(f.Scope, "reader", FactToolResult, kept)
+                |> Async.RunSynchronously
+
+            Expect.isTrue
+                (kept |> List.forall (fun id -> verdicts.TryFind id <> Some FactDisclosable))
+                "and the kept forecast is withheld by the same gate"
+        }
+    ]
+
 let tests =
     testList "declared narrative forecasts" [
         declarationTests
@@ -1952,4 +2072,5 @@ let tests =
         signingTests
         rollUpTests
         sealedHistoryTests
+        permittedHistoryTests
     ]

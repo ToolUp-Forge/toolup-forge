@@ -1113,6 +1113,7 @@ let withheldTests =
                             Metric = "spend"
                             Policies = [ sealedPolicy ]
                             Routine = NarrativeForecasts.FactOperationId
+                            InputWithheld = true
                         }
                 ]
                 "each input names the policy cleared and the routine that cleared it"
@@ -1583,6 +1584,7 @@ let withheldSupportTests =
                     Metric = "region"
                     Policies = [ "terms-b"; sealedPolicy ]
                     Routine = NarrativeForecasts.FactOperationId
+                    InputWithheld = true
                 }
             ]
 
@@ -1623,6 +1625,147 @@ let withheldSupportTests =
                 })
                 "spend={north,south}"
                 "another input's levels are"
+    ]
+
+// ── A forecast over an input its surfaces permit ──────────────────────
+//
+// The supplier's policy permits the spend at both surfaces the tool judges,
+// and taints whatever is derived from it. The forecast inherits that: it is
+// admitted only through a routine for the forecast operation the supplier
+// accepted, as a fact computed from the spend would be.
+
+let private permittedTerms: DisclosurePolicy = {
+    sealedTerms TaintPropagating with
+        PermitSurfaces = [ FactToolResult; FactNarrativePublication ]
+}
+
+let private twoCrossings: DeclassificationBudget = {
+    oneCrossing with
+        Charge = CountedCrossings 2
+}
+
+let private permittedWorld (terms: DisclosurePolicy) (routines: DeclassificationRoutine list) budgets =
+    let w =
+        sealedWorldWith terms routines budgets (fun w -> approvedArtifact w 3.0 None)
+
+    let inputs =
+        sealedValues
+        |> List.mapi (fun k value -> spend w (sprintf "2026-%02d" (k + 3)) value (Restricted sealedPolicy))
+
+    w, inputs
+
+let permittedTests =
+    testList "a forecast over an input its surfaces permit" [
+
+        testCase "with no routine, or one the supplier did not accept, it refuses naming the policy and no value"
+        <| fun () ->
+            for routines in [ []; [ forecastRoutine [ "supplier-b" ] ] ] do
+                let w, inputs = permittedWorld permittedTerms routines []
+
+                match compute w [ entry ] lineName 1 |> refusalOf with
+                | ModelForecastRefusal.InputWithheld("spend", id, policyRef) as refusal ->
+                    Expect.equal id inputs[0].FactId "the input the forecast would inherit from"
+                    Expect.equal policyRef sealedPolicy "under its policy"
+                    statesNoSealedValue (ModelForecastRefusal.describe refusal) "the refusal"
+                | other -> failtestf "must refuse, got %A" other
+
+                Expect.isEmpty (auditRows w DisclosureEvents.DeclassifiedType) "nothing crossed"
+                Expect.isEmpty (auditRows w DisclosureEvents.DeniedType) "and no input was denied: each is shown itself"
+
+        testCase "with the supplier's routine it is admitted, one crossing per surface, each charged to the budget"
+        <| fun () ->
+            let w, inputs =
+                permittedWorld permittedTerms [ forecastRoutine [ supplier ] ] [ twoCrossings ]
+
+            let tool = compute w [ entry ] lineName 2 |> ok
+
+            Expect.equal
+                (tool.Record.Declassified
+                 |> List.map (fun i -> i.FactId, i.Policies, i.InputWithheld))
+                [ for fact in inputs -> fact.FactId, [ sealedPolicy ], false ]
+                "each input cleared for the forecast, and shown itself"
+
+            let declassified = auditRows w DisclosureEvents.DeclassifiedType
+            Expect.equal declassified.Length 2 "one crossing at each surface the tool judged"
+
+            for row in declassified do
+                Expect.stringContains row.Payload tool.Record.Reference "the crossing names the forecast"
+                Expect.stringContains row.Payload supplier "and the party that accepted it"
+
+            for row in declassified @ auditRows w DisclosureEvents.AccessedType do
+                statesNoSealedValue row.Payload "an audit row"
+
+            match compute w [ entry ] lineName 2 |> refusalOf with
+            | ModelForecastRefusal.InputWithheld("spend", _, policyRef) ->
+                Expect.equal
+                    policyRef
+                    (DeclassificationBudget.ExhaustedPrefix + NarrativeForecasts.FactOperationId)
+                    "the two crossings were charged, so a second forecast finds the budget spent"
+            | other -> failtestf "must be refused by the budget, got %A" other
+
+        testCase "a routine narrowed to another promotion withholds"
+        <| fun () ->
+            let w, inputs =
+                permittedWorld permittedTerms [
+                    {
+                        forecastRoutine [ supplier ] with
+                            Versions = [ lineName + "@2" ]
+                    }
+                ] []
+
+            match compute w [ entry ] lineName 1 |> refusalOf with
+            | ModelForecastRefusal.InputWithheld("spend", id, policyRef) ->
+                Expect.equal (id, policyRef) (inputs[0].FactId, sealedPolicy) "under its policy"
+            | other -> failtestf "must refuse, got %A" other
+
+        testCase "the gate's re-score admits with the routine and withholds without it"
+        <| fun () ->
+            let w, _ = permittedWorld permittedTerms [ forecastRoutine [ supplier ] ] []
+            let tool = compute w [ entry ] lineName 1 |> ok
+
+            let unrouted =
+                FactDisclosureGate.createWithTaint
+                    (DisclosureTaintConfig.ofLists [ permittedTerms ] [])
+                    w.Store
+                    w.Events
+
+            for surface in [ FactToolResult; FactNarrativePublication ] do
+                match rederive w [ entry ] surface tool.Record.Reference with
+                | ModelForecastHolds again ->
+                    Expect.equal again.Record.Declassified tool.Record.Declassified "cleared as the tool cleared it"
+                | other -> failtestf "must hold at %A, got %A" surface other
+
+                Expect.equal
+                    (ModelForecasts.rederive
+                        (bound w [ entry ])
+                        w.Store
+                        unrouted
+                        w.Scope
+                        "reader"
+                        surface
+                        (tool.Record.Reference.Substring(DeclaredForecast.ReferenceKind.Length + 1))
+                     |> Async.RunSynchronously)
+                    (ModelForecastWithheld sealedPolicy)
+                    (sprintf "withheld at %A with no routine" surface)
+
+            match
+                checkAt
+                    w
+                    (gateOver w [ entry ])
+                    FactToolResult
+                    (stating tool.Record.Points[0].Rendering tool.Record.Reference)
+            with
+            | Grounded _ -> ()
+            | other -> failtestf "must be grounded, got %A" other
+
+        testCase "a Plain policy permitted at the surfaces decides as before: admitted, crossing nothing"
+        <| fun () ->
+            let w, _ =
+                permittedWorld { permittedTerms with Mode = Plain } [ forecastRoutine [ supplier ] ] []
+
+            let tool = compute w [ entry ] lineName 1 |> ok
+            Expect.isEmpty tool.Record.Declassified "nothing to clear"
+            Expect.isEmpty (auditRows w DisclosureEvents.DeclassifiedType) "and nothing crossed"
     ]
 
 let composeTests =
@@ -1681,4 +1824,11 @@ let composeTests =
     ]
 
 let tests =
-    testList "Forecast with model" [ toolTests; gateTests; withheldTests; withheldSupportTests; composeTests ]
+    testList "Forecast with model" [
+        toolTests
+        gateTests
+        withheldTests
+        withheldSupportTests
+        permittedTests
+        composeTests
+    ]
