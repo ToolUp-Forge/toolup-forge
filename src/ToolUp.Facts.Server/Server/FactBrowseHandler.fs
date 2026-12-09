@@ -1583,6 +1583,9 @@ module FactBrowseHandler =
           // writer still reclaims its ended runs' leftovers.
           interface IFactTableOrphanSweep with
               member _.SweepOrphans(scope) = FactTableOrphanSweep.sweep inner scope
+          interface IFactTableRunObservation with
+              member _.Observe(scope, tableId, runId) =
+                  FactTableRunObservation.observe inner scope tableId runId
         }
 
     let private decorateWriter (services: IServiceCollection) : IServiceCollection =
