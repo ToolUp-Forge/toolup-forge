@@ -834,17 +834,41 @@ type internal NarrativeOffenceLearningRun
         | _ -> ()
     }
 
+    let learned request started outcome = async {
+        try
+            do! learn request started outcome
+        with ex ->
+            warn ("narrative learning failed: " + ex.Message)
+
+        return outcome
+    }
+
     interface IGroundedNarrativeRun with
         member _.Run request = async {
             let started = DateTime.UtcNow
             let! outcome = inner.Run request
+            return! learned request started outcome
+        }
 
-            try
-                do! learn request started outcome
-            with ex ->
-                warn ("narrative learning failed: " + ex.Message)
+    /// The inner run's start, recorded as its run is: wrapping a run never
+    /// hides that it ends before reading a fact.
+    interface IGroundedNarrativeStart with
+        member this.Start request = async {
+            match inner with
+            | :? IGroundedNarrativeStart as staged ->
+                let started = DateTime.UtcNow
 
-            return outcome
+                match! staged.Start request with
+                | Error outcome ->
+                    let! outcome = learned request started outcome
+                    return Error outcome
+                | Ok finish ->
+                    return
+                        Ok(fun moves -> async {
+                            let! outcome = finish moves
+                            return! learned { request with Moves = moves } started outcome
+                        })
+            | _ -> return Ok(fun moves -> (this :> IGroundedNarrativeRun).Run { request with Moves = moves })
         }
 
 /// Composition.
