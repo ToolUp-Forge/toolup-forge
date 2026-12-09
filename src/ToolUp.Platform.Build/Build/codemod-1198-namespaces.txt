@@ -1386,6 +1386,7 @@ type ToolUp.Platform IFeatureFlagStore ToolUp.Platform.Config
 type ToolUp.Platform IFieldClassifier ToolUp.Platform.Audit
 type ToolUp.Platform IFlagSource ToolUp.Platform.Config
 type ToolUp.Platform IGroundedNarrativeRun ToolUp.Platform.Compose
+type ToolUp.Platform IGroundedNarrativeStart ToolUp.Platform.Compose
 type ToolUp.Platform IGroundingEnvelopeMutator ToolUp.Platform.Compose
 type ToolUp.Platform IHostedTreeUsageExport ToolUp.Platform.Compose
 type ToolUp.Platform IHostingBaselineEvidence ToolUp.Platform.Compose
