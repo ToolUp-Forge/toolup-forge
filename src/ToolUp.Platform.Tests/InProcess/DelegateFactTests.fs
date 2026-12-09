@@ -34,6 +34,10 @@ module ToolUp.Platform.Tests.InProcess.DelegateFactTests
 //      survive; the sweep reclaims them, reports the counts, is idempotent,
 //      never touches a live run, and runs at the end of every run - for
 //      both the default writer and the delegate one.
+//  11. **Rows kept by period.** A table stored in the earlier layout is
+//      read as it is and carried over by its next commit; an append-by-run
+//      table answers `AsOf` through restatements; a point read of one
+//      period retires only that period's stale quotes.
 
 open System
 open Expecto
