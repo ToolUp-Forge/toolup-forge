@@ -2662,12 +2662,8 @@ type DelegateTableWriter
 
                                                         ()
                                                     | Error _, false ->
-                                                        let! _ =
-                                                            storage.Upload(
-                                                                scopeId,
-                                                                marker,
-                                                                Text.Encoding.UTF8.GetBytes "{}"
-                                                            ) // best-effort-write: a refresh missed and not marked is retried by the read path, which retires stale heads on its own
+                                                        let mark = Text.Encoding.UTF8.GetBytes "{}"
+                                                        let! _ = storage.Upload(scopeId, marker, mark) // best-effort-write: a refresh missed and not marked is retried by the read path, which retires stale heads on its own
 
                                                         ()
                                                     | _ -> ()

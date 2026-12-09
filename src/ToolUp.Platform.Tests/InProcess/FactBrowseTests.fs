@@ -1172,13 +1172,13 @@ let private composedDemoTests =
 
             let! factTierAudit = d.Events.ReadBySource(d.ScopeId, FactEvents.SourceModule)
 
+            // The delegate records, one per declared column, are asserted
+            // as one batch, so they are audited as one batch row.
             Expect.equal
                 (factTierAudit |> List.map _.EventType |> List.sort)
-                (FactTableEvents.RunCommittedType
-                 :: (skuTable.Columns |> List.map (fun _ -> FactEvents.AssertedType))
-                 |> List.sort)
+                ([ FactTableEvents.RunCommittedType; FactEvents.BatchAssertedType ] |> List.sort)
                 (sprintf
-                    "the whole fact-tier audit of the %d-row refresh is the run record plus one delegate record per declared column — bounded by the DECLARATION, never by the population"
+                    "the whole fact-tier audit of the %d-row refresh is the run record plus one batch of delegate records, one per declared column — bounded by the DECLARATION, never by the population"
                     demoPopulationSize)
 
             Expect.equal
