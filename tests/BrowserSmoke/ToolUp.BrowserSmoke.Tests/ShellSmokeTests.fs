@@ -438,10 +438,10 @@ let private scenarios = [
     shellScenario
         "session security opens from the rail, lists this browser's session and asks before signing it out"
         (fun page -> async {
-            // The session registry records a session only for a request that
-            // presents a bearer credential, and the header-auth identity
-            // presents none: from here the page sends one, which the
-            // header-auth provider ignores.
+            // The session registry records a session only for a credential its
+            // provider stamped as accepted, and header auth accepts none: the
+            // sample's development provider stamps a bearer token, so from
+            // here the page sends one.
             do!
                 page.Context.SetExtraHTTPHeadersAsync(dict [ "Authorization", "Bearer browser-smoke-session" ])
                 |> Async.AwaitTask
@@ -458,7 +458,7 @@ let private scenarios = [
                 wait "the session-security tree to list one live session" (fun () -> async {
                     let! buttons = count page signOut
                     let! text = innerTextOf page (node "sessions")
-                    return buttons = 1 && text.Contains "HeaderAuthProvider"
+                    return buttons = 1 && text.Contains "DevIdentityAuthProvider"
                 })
 
             do! page.Locator(signOut).ClickAsync() |> Async.AwaitTask
