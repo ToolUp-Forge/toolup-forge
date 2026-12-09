@@ -1369,6 +1369,16 @@ tolerance, whatever its limit, and zero to zero is no move.
 
 Several triggers may name one run. It is enqueued at most once per unit of work, however many tables they watch.
 
+**What a trigger reads.** A trigger asks the fact store for its metric from where the slices of the unit's delivered
+commits begin, read off the runs' records (`FactTableRunOptions.forSlice`); the newest period is the newest from
+there on. The period it compares against is read on its own: `n` days back as that day, the previous delivery by
+windows below the slice that double from the newest period's length, a dozen at most before every earlier period is
+read. A ratio's denominator is read at the two compared periods only. So the facts a delivery of the newest period
+reads are those of the two periods compared, however many periods the table holds, and a restatement of an earlier
+period reads from that period on. A run with no slice states every period, and its commit reads every period, as does
+one whose slice holds no fact of the metric. The reading is the one the whole history would give. Whether the run
+already says the change still reads the scope's job list whole: `IJobScheduler` offers no narrower read.
+
 The job's change set names each move as `move:<table>:<metric>:<subject>:<from fact>-><to fact>`, with the period it
 was observed at and a digest of the figures. A derived figure's entry names the figure in place of the metric
 (`revenue summed to region`) and each side as `@` and the start of its period, since no one fact states it. It carries no figure itself, because a job's payload is not a disclosure
