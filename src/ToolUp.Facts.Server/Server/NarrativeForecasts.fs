@@ -1946,8 +1946,8 @@ module NarrativeForecasts =
 
     /// The series' points from `first` to `last` in period order (index,
     /// value, the Facts it reads) as the store holds them `asOf` (`None`:
-    /// now), every one present, a single number, and disclosable at every one
-    /// of `surfaces`; with the grain `sourceFor` reads it from, given the
+    /// now), every one present, a single number, and admitted to a forecast at
+    /// every one of `surfaces` (`DerivedFigure.judgeAt`); with the grain `sourceFor` reads it from, given the
     /// Facts over the history: `None`, a point is one Fact of the declared
     /// grain; a finer grain, a point is the sum of the Facts of every finer
     /// period it spans.

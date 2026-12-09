@@ -384,9 +384,10 @@ module ModelForecasts =
             (Ok [])
 
     /// Each input metric's Fact at each period ahead (`targets`), as the store
-    /// holds them `asOf` (`None`: now), every one present, a single number and
-    /// disclosable at every one of `surfaces` or admitted there through the
-    /// declared routine for a forecast's operation, decided at `version` of it
+    /// holds them `asOf` (`None`: now), every one present, a single number and,
+    /// at every one of `surfaces`, disclosable with nothing for the forecast to
+    /// inherit, or admitted there through the declared routine for a
+    /// forecast's operation, decided at `version` of it
     /// (the line and its promotion, as a kept forecast's method names them;
     /// `DerivedFigure.judgeAt`); in input order, then period order, with what
     /// each surface admitted.
