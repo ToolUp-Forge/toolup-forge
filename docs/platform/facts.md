@@ -1573,6 +1573,32 @@ routine clears nothing there until the store re-records the node. On the blob st
 delete the scope's `_disclosuretaint/index.json` and the next read rebuilds it from the
 facts; on Postgres, delete the scope's taint-node rows and the next read re-records them.
 
+### A composition can declare a routine
+
+A host composed by hand registers its routines in code, with its policies, as one `DisclosureTaintConfig`
+(`DisclosureTaintConfig.ofLists`). A host composed from a composition declares them there: forge's composition
+profile, from version 8.5, has a `declassificationRoutine` node
+([`spec/composition-profile.md`](../../spec/composition-profile.md), §P3.26), and a composition may declare one per
+operation. Its members are the record's fields in order:
+
+- `operation`, from a closed vocabulary whose one token is `forecast`, the forecast operation
+  (`NarrativeForecasts.FactOperationId`, `toolup.facts.forecast`). The general pipeline evaluation,
+  `fuaran.compute.pipeline`, is deliberately not in it: its version is the evaluator's, so a routine a composition
+  declared for it would clear every pipeline a caller composes. A deployment that has reviewed its pipelines still
+  registers that routine in code;
+- `rationale`, recorded verbatim on every crossing the routine clears, and never blank;
+- `acceptingScopes`, the contributing parties that accept the routine, each the `contributorScope` of a policy the
+  composition declares;
+- `versions`, the versions it clears, a forecast declaration's `<name>@<version>`. Absent, every version.
+
+**What it clears** is what this section's predicate clears, and nothing more: a fact or figure computed by the declared
+operation, at a version the routine names, is released from each policy it inherits that the routine clears, so a
+party-scoped policy still needs its party in `acceptingScopes`. A forecast over inputs restricted under a
+`taintPropagating` policy is then released where every policy it inherits is cleared, and audited as any crossing is. A
+composition that declares no routine registers none, so its derived facts are decided exactly as before the profile
+moved. The profile refuses a second routine for one operation, a blank rationale, a blank, empty or repeated entry, and
+an accepting scope no declared policy carries (§P4.115–§P4.118).
+
 ### A figure inherits the restriction of an input its surface permits
 
 A `TaintPropagating` policy's `PermitSurfaces` says where a fact classified under it may

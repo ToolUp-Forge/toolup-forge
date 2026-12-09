@@ -1,6 +1,6 @@
 {
   "profile": "server-app-host",
-  "profileVersion": "8.4",
+  "profileVersion": "8.5",
   "note": "forge's binding of the profile's registered tokens to its own composable surface. Not part of the wire format and not normative for any other evaluator: a token is a wire spelling, and this file says which forge type, field or builder each one reduces to. It also names the parts of forge's reflected surface the profile deliberately does not register, each with its reason, so a forge release that grows its surface fails the surface check until the profile either registers the addition or says here why it does not.",
   "bases": {
     "serverApp": { "assembly": "ToolUp.Platform.Server", "type": "ToolUp.Platform.Compose.ServerApp" },
@@ -481,6 +481,53 @@
         "since": "profile 8.4; first carried by the forge release after 0.48.0",
         "reducesTo": "The fact tier, composed with one FactsComposeOptions record whose DelegateFacts is the table of each element of the node's tables, beside every other field the composition sets on the tier. An undeclared table refuses the start at the fact-table preflight, naming it (profile section P4.113)."
       }
+    ]
+  },
+  "declassificationRoutine": {
+    "note": "What each member of the node kind of profile section P3.26 reduces to in forge, the operation id each operation token names and the builder the routines and the declared policies reduce to. Every field of DeclassificationRoutine is a bound member's, so a field forge adds fails the surface check until the profile registers it or says here why it does not. Each operation token is bound to the member of forge's code that holds its operation id, and the id is stated here, so a token bound to no member, or to a member holding another id, fails the check; a fixed operation id forge holds that the profile does not register is named under unregistered with its reason.",
+    "members": {
+      "operation": {
+        "reducesTo": "The routine's OperationId: the operation id the token is bound to under operations, which the gate matches against the first field of a Computed method.",
+        "assembly": "ToolUp.Facts.Core",
+        "type": "ToolUp.Facts.DeclassificationRoutine",
+        "member": "OperationId"
+      },
+      "rationale": {
+        "reducesTo": "The routine's Rationale, recorded verbatim on every crossing the routine clears.",
+        "assembly": "ToolUp.Facts.Core",
+        "type": "ToolUp.Facts.DeclassificationRoutine",
+        "member": "Rationale"
+      },
+      "acceptingScopes": {
+        "reducesTo": "The routine's AcceptingScopes, in order. Absent, the empty list, which clears no party-scoped policy.",
+        "assembly": "ToolUp.Facts.Core",
+        "type": "ToolUp.Facts.DeclassificationRoutine",
+        "member": "AcceptingScopes"
+      },
+      "versions": {
+        "reducesTo": "The routine's Versions, in order, each matched exactly against the second field of a Computed method. Absent, the empty list, which clears every version.",
+        "assembly": "ToolUp.Facts.Core",
+        "type": "ToolUp.Facts.DeclassificationRoutine",
+        "member": "Versions"
+      }
+    },
+    "operations": {
+      "slot": "declassificationRoutine.operation",
+      "tokens": {
+        "forecast": { "assembly": "ToolUp.Facts.Server", "type": "ToolUp.Facts.NarrativeForecastsModule", "member": "FactOperationId", "operationId": "toolup.facts.forecast" }
+      },
+      "unregistered": {
+        "fuaran.compute.pipeline": {
+          "assembly": "ToolUp.Facts.Server",
+          "type": "ToolUp.Facts.PipelineTool",
+          "member": "OperationId",
+          "reason": "The general pipeline evaluation. Its one version is the evaluator package's, which says nothing about what a pipeline computes, so a routine a composition declared for it would clear every pipeline a caller composes, including one that copies a restricted figure unchanged. A deployment that reviews its pipelines registers such a routine in code (profile section P2.30)."
+        }
+      }
+    },
+    "builders": [
+      { "assembly": "ToolUp.Facts.Core", "type": "ToolUp.Facts.DisclosureTaintConfigModule", "member": "ofLists" },
+      { "assembly": "ToolUp.Facts.Core", "type": "ToolUp.Facts.DisclosureTaintConfigModule", "member": "routineClears" }
     ]
   },
   "standingSubscription": {

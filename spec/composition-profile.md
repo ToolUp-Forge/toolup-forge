@@ -1,6 +1,6 @@
 # forge composition profile — `server-app-host`
 
-**Profile version 8.4.** forge's evaluator profile of the **App-composition wire specification, format version 1**
+**Profile version 8.5.** forge's evaluator profile of the **App-composition wire specification, format version 1**
 (<https://github.com/Fuaran-Build/fuaran-app-composition-specification>, cited throughout as *core*). Sections §P1–§P8 are **normative** within this profile. §P0 and Appendix P-A
 are not.
 
@@ -47,7 +47,7 @@ Each shape this profile fills in is the core's, cited by its section: the root (
 | | |
 |---|---|
 | Profile identifier | `server-app-host` |
-| Profile version | 8.4 |
+| Profile version | 8.5 |
 | Profile kind | vocabulary (core §8.6) |
 | Core | App-composition wire specification, format version 1 — <https://github.com/Fuaran-Build/fuaran-app-composition-specification> |
 | Core version | 1 |
@@ -660,6 +660,17 @@ list is one a host can hold (§P4.114, `delegate-facts-malformed`). A compositio
 table as before. Every 8.3 composition carries none, so it encodes byte for byte as before and is valid at 8.4 with the
 same verdict and the same meaning.
 
+**8.4 → 8.5 lets a composition declare a declassification routine, additively.** Until 8.5 a `taintPropagating`
+policy (§P2.16) governed every fact derived from one classified under it with no way out a composition could state, so a
+composition that restricted a forecast's inputs under such a policy could never release the forecast. 8.5 adds the
+`declassificationRoutine` node kind (§P3.26), a child of `appRoot` and a leaf: the operation it declassifies, from the
+closed vocabulary of §P2.30, whose one token is `forecast`; why the operation is safe; the contributing parties that
+accept it; and the versions of the operation it clears. §P3.9 states what a host owes a routine: it registers each with
+the gate beside the declared policies, and a derived fact is released from what it inherits where a declared routine
+clears every policy it inherits. Four refusal classes are added, one per rule (§P4.115–§P4.118). It is additive: every 8.4 composition carries
+no routine, so it encodes byte for byte as before and is valid at 8.5 with the same verdict, and its derived facts are
+decided exactly as they were. The new classes refuse only a composition that carries the new kind.
+
 ## §P2. Token vocabularies
 
 ### §P2.1 `appRoot.base` — **closed**
@@ -1079,7 +1090,7 @@ How a disclosure policy governs facts derived from the facts classified under it
 | Token | The policy |
 |---|---|
 | `plain` | Governs only the facts directly classified under it. |
-| `taintPropagating` | Also governs every fact derived from one classified under it, until a declassification the host recognises clears it. A composition declares no declassification, so under this profile a derived fact stays governed. |
+| `taintPropagating` | Also governs every fact derived from one classified under it, until a declassification routine the composition declares (§P3.26) clears it. A derived fact no declared routine clears stays governed, so in a composition that declares no routine every derived fact does. |
 
 A token outside this set is `token-unregistered`.
 
@@ -1327,6 +1338,22 @@ that grain alone, as it was before 8.1.
 | `thousand` | Thousands. |
 | `million` | Millions. |
 | `billion` | Billions. |
+
+### §P2.30 `declassificationRoutine.operation` — **closed**
+
+The operation a declassification routine (8.5, §P3.26) declares safe to disclose the output of: one a host computes
+itself, from facts, under a version the composition can name.
+
+| Token | The operation |
+|---|---|
+| `forecast` | The forecast operation: every forecast figure a host computes from a series of facts, and every fact kept from one. For a declared forecast (§P3.23) its version is the declaration's `name` and `version` joined by `@`, such as `units-trend@1`. |
+
+A token outside this set is `token-unregistered`. The set is closed because a routine is the one way out of a
+`taintPropagating` policy (§P2.16), and a composition may name only an operation whose version says what it computed.
+An operation a composition or a unit names for itself, such as a defined table's `producingOperation`, is not in it.
+Neither is a host's general evaluation of a pipeline its assistant composes: its one version is the evaluator's, which
+says nothing about what a pipeline computes, so a routine for it would clear every pipeline a caller composes,
+including one that copies a restricted figure unchanged.
 
 ## §P3. Profile-only node kinds
 
@@ -1776,8 +1803,18 @@ disclosed at exactly the surfaces that policy permits and denied at every other.
 reference no unit declares is denied at every surface**: an unrecognised policy never fails open, and a
 host neither refuses the composition for it nor invents a stance for it. A policy's `contributorScope`
 names the contributing party it belongs to, a data-provenance fact a caller can never assert; a host
-carries it unchanged. A host registers no policy for a composition that selects no fact tier, because
-there is no gate for it to govern.
+carries it unchanged.
+
+A host registers every declared `declassificationRoutine` (§P3.26) with the same gate, beside the declared policies. A
+fact derived from one classified under a `taintPropagating` policy inherits that policy, and what it inherits no longer
+withholds it where a declared routine clears every policy it inherits: the routine for the operation that derived it,
+at a version the routine names (any version, when it names none). The routine clears a policy with no
+`contributorScope`, and one with a `contributorScope` only when its `acceptingScopes` names that party, so one party's acceptance never releases
+another's data. The same holds of a figure a host computes from facts and never stores, such as a forecast: it is
+decided as a fact computed from the same facts by the same operation would be. A derived fact no declared routine
+clears stays governed by every policy it inherits, so a composition that declares no routine is decided exactly as it
+was before 8.5. A host registers no policy and no routine for a composition that selects no fact tier, because there
+is no gate for either to govern.
 
 ### §P3.8 `dataDelivery`
 
@@ -2581,6 +2618,48 @@ may be read: a declaration composes a holding, and it never widens a disclosure,
 binds each named table to the delegate destination and decorates the composed fact store and table writer, so the
 composition's declared tables are held exactly as an application root naming the same tables in that field holds them.
 
+### §P3.26 `declassificationRoutine`
+
+| Member | Type | Presence |
+|---|---|---|
+| `operation` | profile token (§P2.30) | REQUIRED (8.5) |
+| `rationale` | string | REQUIRED (8.5) |
+| `acceptingScopes` | array of string | OPTIONAL (8.5); absent when the routine accepts no contributing party; never empty |
+| `versions` | array of string | OPTIONAL (8.5); absent when the routine clears every version; never empty |
+
+**A declassification routine** (8.5): an operation whose output a host may disclose although the facts it was computed
+from are restricted under a `taintPropagating` policy (§P2.16), because the operation is an information-losing
+transform the composition's author has reviewed. A child of `appRoot` and a leaf; a composition may declare any number,
+one per operation (§P4.115). A composition carrying none declassifies nothing: every derived fact stays governed by the
+policies it inherits (§P3.9).
+
+- `operation` is one of §P2.30's tokens.
+- `rationale` says why the operation is safe to disclose the output of. It carries a character other than white space
+  (§P4.116), and a host records it verbatim with every disclosure the routine clears, so the audit trail explains the
+  exemption.
+- `acceptingScopes` names the contributing parties that accept the routine as a declassifier of their own data: each a
+  `contributorScope` a declared disclosure policy carries (§P4.118), none blank and none twice (§P4.117). A policy with a
+  `contributorScope` is cleared only by a routine that names its party here, so an absent member clears no party-scoped
+  policy. A policy with none makes no per-party claim, and any declared routine clears it.
+- `versions` names the versions of the operation the routine clears, each matched exactly against the version a fact or
+  figure was computed at, none blank and none twice (§P4.117). For `forecast` a version is `<name>@<version>` of a
+  declaration (§P2.30). A routine that names versions clears nothing computed at any other version, or at a version the
+  host did not record, so an acceptance given for one declaration is never inherited by a declaration raised or added
+  afterwards. Absent, the routine clears every version, now and later: for `forecast` that includes a forecast a host
+  scores from a model line it admits outside the composition, whose version names the line and its promotion.
+
+**What it obliges** is §P3.9's: a host registers each routine with the gate beside the declared policies, and a
+derived fact, or a figure the host computes and never stores, is released from what it inherits where a declared
+routine for its operation, at its version, clears every policy it inherits.
+
+**What it reduces to.** On forge the routines reduce, with the declared policies, to the one `DisclosureTaintConfig`
+the fact tier's disclosure gate resolves from the application's services, built by `DisclosureTaintConfig.ofLists`
+(`ToolUp.Facts.Core`). Each node is one `DeclassificationRoutine`: its `OperationId` the id its `operation` token is
+bound to (`forecast` to `NarrativeForecasts.FactOperationId`, `toolup.facts.forecast`), and its `Rationale`,
+`AcceptingScopes` and `Versions` the members, an absent list the empty one. Every crossing a routine clears is decided by
+`DisclosureTaintConfig.routineClears` and recorded as a `FactDisclosureDeclassified` row naming the routine's rationale
+and the version it cleared at.
+
 ## §P4. Composition rules
 
 Each rule names the class it is refused under. All are profile classes (core §9.2) and none is
@@ -2590,7 +2669,7 @@ numbered into the core set.
 
 | Parent | Admissible children |
 |---|---|
-| `appRoot` (root) | `serverConfig`, `dataType`, `moduleRef`, `clientShell`, `portAllocation`, `layoutRef`, `pageRef`, `groundedNarrative`, `referenceData`, `dataDelivery`, `reportTemplate`, `reportProducer`, `subscriptionPrincipal`, `standingSubscription`, `factBrowse`, `theme`, `uiControl`, `datasetModel`, `storedPage`, `knowledgeCollection`, `answerGate`, `forecasts`, `narrativeLearning`, `delegateFacts`, `extensionRef` |
+| `appRoot` (root) | `serverConfig`, `dataType`, `moduleRef`, `clientShell`, `portAllocation`, `layoutRef`, `pageRef`, `groundedNarrative`, `referenceData`, `dataDelivery`, `reportTemplate`, `reportProducer`, `subscriptionPrincipal`, `standingSubscription`, `factBrowse`, `theme`, `uiControl`, `datasetModel`, `storedPage`, `knowledgeCollection`, `answerGate`, `forecasts`, `narrativeLearning`, `delegateFacts`, `declassificationRoutine`, `extensionRef` |
 | `serverConfig` | `companionSelection`, `connectorRef`, `configKnob` |
 | `companionSelection` whose `slot` is `aiProvider` | `aiFunding` |
 | `companionSelection` whose `slot` is `vectorStore` or `embeddingProvider` | `entityReads` |
@@ -3582,6 +3661,37 @@ A `delegateFacts` node's `tables` is not empty, and each element's `table` is no
 named twice is one choice written twice. An element that is not an object, or carries no `table`, is refused under this
 class too, by §P3.0 (§P3.25). Refused once per node.
 
+### §P4.115 A routine is declared once per operation — `declassification-routine-duplicate`
+
+No two `declassificationRoutine` nodes name the same `operation` (8.5). A host keeps one routine per operation, so a
+second would silently replace the first, and which acceptance and which versions held would turn on the order the nodes
+were read in. Refused once per repeated operation, naming every node that declares it. A node whose `operation` is
+outside §P2.30 is `token-unregistered` and is not judged here.
+
+### §P4.116 A routine says why its operation is safe — `declassification-routine-rationale-blank`
+
+A routine's `rationale` carries a character other than white space (8.5). A host records it verbatim with every
+disclosure the routine clears, so a blank one would leave the audit trail an exemption with no reason. Refused once per
+node.
+
+### §P4.117 A routine names each party and each version once — `declassification-routine-malformed`
+
+A routine's `acceptingScopes` and `versions`, when present, are each non-empty, and no entry of either is blank or
+written twice (8.5). An empty list says what the absent member says, and a repeated entry says nothing the first did
+not. A blank entry names no party a policy could carry and no version a host could record, so it would read as an
+acceptance that accepts nothing. A fault the grammar refuses in a routine's members (§P3.0) is refused under this class
+too. Refused once per node.
+
+### §P4.118 A routine is accepted only by a party a declared policy names — `declassification-routine-scope-undeclared`
+
+Every entry of a routine's `acceptingScopes` is the `contributorScope` of a disclosure policy some unit declares (8.5,
+§P3.9). Acceptance is a party's consent to have its own restricted data declassified, so a scope no declared policy
+carries names no party whose data the routine could release: a host would read the entry as inert and clear nothing by
+it, and a misspelled party would withhold every figure its author meant to release, with nothing to say why. A blank
+entry is §P4.117's and is not judged here. Refused once per node, naming each undeclared scope. This is not §P4.40's
+undeclared policy reference, which a fact's disclosure may carry and a host denies everywhere: a routine is declared by
+the composition itself, and an acceptance it states is about the policies the same composition declares.
+
 ## §P5. Extension
 
 This profile registers no extension declaration of its own. The core registry (core §7.4) applies
@@ -3603,8 +3713,8 @@ the profile by name. It carries every `core` obligation (core §2.1) and additio
 - reads and writes `clientShell`, `layoutRef`, `pageRef`, `groundedNarrative`, `aiFunding`,
   `referenceData`, `dataDelivery`, `entityReads`, `reportTemplate`, `reportProducer`,
   `subscriptionPrincipal`, `standingSubscription`, `factBrowse`, `theme`, `uiControl`, `datasetModel`,
-  `storedPage`, `knowledgeCollection`, `answerGate`, `forecasts`, `narrativeLearning` and `delegateFacts` (§P3), and the `content` member of `layoutRef` and `pageRef` (§P3.18);
-- enforces §P4.1–§P4.3, §P4.5, §P4.7–§P4.55 and §P4.57–§P4.114, builds each project the root declares as §P4.56 obliges,
+  `storedPage`, `knowledgeCollection`, `answerGate`, `forecasts`, `narrativeLearning`, `delegateFacts` and `declassificationRoutine` (§P3), and the `content` member of `layoutRef` and `pageRef` (§P3.18);
+- enforces §P4.1–§P4.3, §P4.5, §P4.7–§P4.55 and §P4.57–§P4.118, builds each project the root declares as §P4.56 obliges,
   checks an assistant's answers in the mode a declared answer gate names as §P3.22 obliges,
   declares a composition's forecasts and builds their calendar from its dataset as §P3.23 obliges,
   learns from its narratives' refused claims where a learning loop is declared, as §P3.24 obliges,
@@ -3616,7 +3726,7 @@ the profile by name. It carries every `core` obligation (core §2.1) and additio
   applies a declared theme as §P3.16 obliges, inlines and serves declared content as §P3.18 obliges, enforces a
   declared allowlist as §P3.17 obliges, verifies every reference dataset as §P3.6 obliges and every binary template
   body as §P3.11 obliges before it serves, honours each unit's AI exposure and classified fields as §P3.7 obliges, and
-  registers each declared disclosure policy as §P3.9 obliges.
+  registers each declared disclosure policy and declassification routine as §P3.9 obliges.
 
 **A vector that carries its files.** §P4.81 is answered by a reduction, not by the composition, so its vector supplies
 the bytes the composition declares: its manifest entry's `contentRoot` names a directory, relative to the manifest,

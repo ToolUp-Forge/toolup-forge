@@ -99,6 +99,7 @@ let private registeredTests =
         TestDoubleCensusTests.tests
         AffectedLaneTests.tests
         CompilerLeversTests.tests
+        CompilerLeversTests.staleRefSweepTests
         BuildCensusTests.tests
         ServerPartsBaselineTests.tests
         SubsystemNamespacesTests.tests
