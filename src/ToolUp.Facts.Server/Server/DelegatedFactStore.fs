@@ -18,8 +18,8 @@ open ToolUp.Platform.Compose
 // A metric population held as a pointer to a table. Three pieces:
 //
 //   - **the table** — a declared fact table bound to the
-//     delegate destination is held as ROWS, one image per committed run,
-//     rather than written as one fact per cell. `DelegateTableWriter` is the
+//     delegate destination is held as ROWS, kept by period, rather than
+//     written as one fact per cell. `DelegateTableWriter` is the
 //     `IFactTableWriter` that holds it: the same run lifecycle, validation,
 //     watermark, change summary and one audit record as the default writer,
 //     and no fact.
@@ -47,13 +47,27 @@ open ToolUp.Platform.Compose
 // run, as it keeps an imported provenance, and every row minted under the run
 // names it in its evidence — exactly the token the default writer stamps.
 //
-// **Attributed rows and period slices.** Every row of a stored image names
-// the run that wrote it (`DelegateStoredRow.WrittenBy`). A run opened with a
-// period slice replaces exactly the committed rows inside its slice and
-// carries every other row forward still naming its own run, so a carried row
-// is minted under that run's watermark, inputs, method and provenance, never
-// the carrying run's. An image stored before rows were attributed holds rows
-// with no writer; such an image was always written whole by its own run, so
+// **Rows kept by period.** A commit writes the rows it delivers into chunks
+// of its own (`DelegateChunk`, packed by period as the default writer packs
+// its own), and the table's head names, per period the table holds, the
+// chunk that keeps the period's rows (`DelegatePeriodHead`). A run opened
+// with a period slice replaces exactly the committed periods inside its
+// slice: it reads their chunks and nothing else, and every other period
+// keeps the chunk it is in. The head follows the periods the table holds,
+// never its commits; it holds each period's digest because the table's
+// content digest is taken over every period, exactly as the default writer
+// takes it.
+//
+// **Attributed rows.** Every stored row names the run that wrote it
+// (`DelegateStoredRow.WrittenBy`), and a chunk carries those runs, so a row
+// a slice left in place is minted under its own run's watermark, inputs,
+// method and provenance, never a later run's.
+//
+// **Tables stored before rows were kept by period** hold one whole image
+// per commit under a head naming every commit. They are read as they are,
+// and the table's next commit carries them over: it reads the current image
+// once and keeps its carried rows in chunks of its own. Such an image may
+// hold rows with no writer; it was always written whole by its own run, so
 // its rows are read under that run, and a slice over it is refused by name
 // until the `facts-attribute-delegate-rows` operator task records the
 // attribution.
@@ -61,20 +75,22 @@ open ToolUp.Platform.Compose
 // **What the fact tier holds** is the delegate records and exactly what was
 // quoted. A subject nobody asked about has no fact.
 //
-// **Bitemporality.** An append-by-run table keeps every run, so an `AsOf`
-// read is answered from the run that was current then (`Exact`). A value
-// from a run that is no longer current cannot be asserted as an ordinary
-// fact — asserting it now would make it the CURRENT head of its lineage —
-// so such a quote is recorded beside the log as a reconstruction, which
-// `Get` and the disclosure gate resolve like any fact. A replace table keeps
-// only its latest run, so its history is `Approximate` and an `AsOf` read is
+// **Bitemporality.** An append-by-run table keeps every committed row, and
+// a record per commit of the periods it replaced, so an `AsOf` read is
+// answered from the run that was current then (`Exact`). A value from a run
+// that is no longer current cannot be asserted as an ordinary fact —
+// asserting it now would make it the CURRENT head of its lineage — so such
+// a quote is recorded beside the log as a reconstruction, which `Get` and
+// the disclosure gate resolve like any fact. A replace table keeps only its
+// latest rows, in storage as in reads: a commit deletes the chunks its head
+// no longer names. Its history is `Approximate` and an `AsOf` read is
 // refused (GP 9): the population door says so on its error channel, and the
 // point door returns a typed `Absent` fact whose reason is the refusal.
 //
 // **Distributed-ready** under the same terms as the default writer: all
-// state lives in the backing blob store (rule 4); the one in-process cache
-// holds parsed row images keyed by run sequence AND content digest, which
-// are immutable once committed.
+// state lives in the backing blob store (rule 4); the in-process caches
+// hold parsed chunks, and images of the earlier layout, keyed by names and
+// digests that are immutable once committed.
 
 /// One committed run of a delegated table, as the table's head records it.
 type DelegateTableCommit = {
@@ -84,17 +100,19 @@ type DelegateTableCommit = {
     Commit: FactTableCommit
 }
 
-/// A delegated table's head: every committed run, oldest first. The last
-/// is the current run; the rest are what an `AsOf` read of an append-by-run
-/// table answers from.
+/// The head of a delegated table stored before rows were kept by period:
+/// every committed run, oldest first, each with one whole image. The last is
+/// the current run until the table's next commit carries it over; the rest
+/// are what an `AsOf` read of an append-by-run table answers from for the
+/// time before that.
 type DelegateTableHead = {
     /// Committed runs, in commit order.
     Commits: DelegateTableCommit list
 }
 
-/// One row of a delegated table's stored image, with the run that wrote it.
-/// The stored form of the image: a row stored before rows were attributed
-/// reads with `WrittenBy = None` (the member is absent).
+/// One stored row of a delegated table, with the run that wrote it. A row
+/// stored before rows were attributed reads with `WrittenBy = None` (the
+/// member is absent).
 type internal DelegateStoredRow = {
     /// Member ids from the hierarchy root down to the table's level.
     Subject: string list
@@ -129,6 +147,68 @@ module internal DelegateStoredRow =
     /// Whether the row names the run that wrote it. Read through
     /// `Option.isSome`: an absent member deserialises as null, which is `None`.
     let isAttributed (stored: DelegateStoredRow) : bool = Option.isSome stored.WrittenBy
+
+    /// The row's period, as the period layout keys it.
+    let period (stored: DelegateStoredRow) : DateTime * DateTime =
+        Instant.toDateTime stored.Period.From, Instant.toDateTime stored.Period.To
+
+/// The head of a delegated table kept by period: the current commit, and the
+/// chunk that keeps each period's rows.
+type internal DelegatePeriodHead = {
+    /// The table's current commit.
+    Current: DelegateTableCommit
+    /// The committed rows by period, in period order.
+    Periods: FactTablePeriodEntry list
+}
+
+/// Rows one commit keeps, each naming its writer, with every writer's run.
+type internal DelegateChunk = {
+    /// The runs the rows name as their writers.
+    Runs: DelegateRun list
+    /// The rows, in canonical order.
+    Rows: DelegateStoredRow list
+}
+
+/// How many of a table's rows one subject has.
+type internal DelegateSubjectRows = { Subject: string list; Rows: int }
+
+/// The table's rows by subject, as of a commit: what a commit counts the
+/// table's distinct subjects from without reading other periods' rows.
+type internal DelegateSubjectTally = {
+    /// The commit the tally is of.
+    Sequence: int64
+    /// Every subject with a row, and how many.
+    Subjects: DelegateSubjectRows list
+}
+
+/// What one commit of an append-by-run table did to its periods: the
+/// entries it replaced and the entries it wrote. Walking these back from the
+/// head gives the periods as they stood at an earlier commit — all an `AsOf`
+/// read needs besides the run.
+type internal DelegateCommitRecord = {
+    /// The run the commit made current.
+    Run: DelegateRun
+    /// The entries the commit's slice replaced, as they stood before it.
+    Replaced: FactTablePeriodEntry list
+    /// The entries the commit wrote.
+    Written: FactTablePeriodEntry list
+}
+
+/// Where the rows of a committed state of a delegated table are kept.
+[<RequireQualifiedAccess>]
+type internal DelegateImage =
+    /// One whole image, the commit's own (a table stored before rows were
+    /// kept by period).
+    | Whole
+    /// By period: the entries as they stood at the commit.
+    | Periods of FactTablePeriodEntry list
+
+/// A committed state of a delegated table: the run that made it, and where
+/// its rows are kept.
+type internal DelegateTableState = {
+    Run: DelegateRun
+    Image: DelegateImage
+}
 
 /// What a committed run mints its rows with: the provenance it was opened
 /// with, and the inputs and method it
@@ -316,16 +396,18 @@ module DelegateFacts =
                 | Ok xs, Ok ys -> Ok(xs @ ys))
             (Ok [])
 
-/// The table storage — row images per committed run, and the head that
-/// names them. Internal: the only doors onto it are the writer and the
-/// decorator, and the only questions it answers are `DelegateTableRead`s.
+/// The table storage — rows kept by period, and the head that names them;
+/// or, for a table stored before, row images per committed run. Internal:
+/// the only doors onto it are the writer and the decorator, and the only
+/// questions it answers are `DelegateTableRead`s.
 type internal DelegateTableStore(storage: IBlobStorage) =
 
     let root = "_delegate-tables/"
 
-    // Parsed row images, keyed by the run's identity AND its content digest
-    // — immutable once committed, so a cache entry can never go stale. A
-    // handful of entries: the current run of each hot table. Every cache
+    // Parsed row images of tables stored before rows were kept by period,
+    // keyed by the run's identity AND its content digest — immutable once
+    // committed, so a cache entry can never go stale. A handful of entries:
+    // the current run of each hot table. Every cache
     // here is a `BoundedMemoIndex`, so at the cap the oldest entry goes and
     // the rest stay — a ninth table never empties the other eight.
     let CacheCap = 8
@@ -345,9 +427,10 @@ type internal DelegateTableStore(storage: IBlobStorage) =
     let optionsCache =
         BoundedMemoIndex<string * string * int64 * string, FactTableRunOptions>(CacheCap, ignore)
 
-    /// How many row images the row cache holds now — never more than its
-    /// cap, and never emptied by reaching it.
-    member internal _.CachedRowImages = cache.Count
+    // Chunks of tables kept by period, by name: a read of one period reads
+    // one, so more are held than whole images were.
+    let chunkCache =
+        BoundedMemoIndex<string * string * string, DelegateChunk>(8 * CacheCap, ignore)
 
     /// The layout's root, under which the latest-run pointers sit.
     member _.Root = root
@@ -364,8 +447,37 @@ type internal DelegateTableStore(storage: IBlobStorage) =
     member _.ClaimName(tableId: string) = sprintf "%sopen/%s.json" root tableId
     member _.HeadsPrefix = sprintf "%shead/" root
 
+    /// Where the heads of tables kept by period sit.
+    member _.PeriodHeadsPrefix = sprintf "%sheads/" root
+
     member _.RowsName (tableId: string) (sequence: int64) =
         sprintf "%srows/%s/%020d.json" root tableId sequence
+
+    member _.RowsPrefix(tableId: string) = sprintf "%srows/%s/" root tableId
+
+    /// Where the head of a table kept by period sits.
+    member _.PeriodHeadName(tableId: string) = sprintf "%sheads/%s.json" root tableId
+
+    /// Where a chunk of a table kept by period sits.
+    member _.ChunkName (tableId: string) (chunk: string) =
+        sprintf "%schunks/%s/%s.json" root tableId chunk
+
+    /// Where the mark sits that a commit's refresh of the fact tier failed,
+    /// so the next commit refreshes every period.
+    member _.RefreshName(tableId: string) =
+        sprintf "%srefresh/%s.json" root tableId
+
+    /// Where the subject tally of a table kept by period sits.
+    member _.TallyName(tableId: string) =
+        sprintf "%stallies/%s.json" root tableId
+
+    /// Where the commit records of an append-by-run table kept by period sit.
+    member _.CommitsPrefix(tableId: string) = sprintf "%scommits/%s/" root tableId
+
+    /// A commit record's name, by its sequence: a commit retried at a
+    /// sequence a failed one used writes over what that one left.
+    member this.CommitName (tableId: string) (sequence: int64) =
+        sprintf "%s%020d.json" (this.CommitsPrefix tableId) sequence
 
     member _.QuoteName(factId: string) = sprintf "%squotes/%s.json" root factId
 
@@ -388,50 +500,177 @@ type internal DelegateTableStore(storage: IBlobStorage) =
 
     member _.Storage = storage
 
+    /// The head of a table stored before rows were kept by period.
     member this.Head(scopeId: string, tableId: string) : Async<Result<DelegateTableHead option, string>> = async {
         match! FactTableBlobIo.tryGet<DelegateTableHead> storage scopeId (this.HeadName tableId) with
         | Ok head -> return Ok head
         | Error e -> return Error(FactTableWriteError.describe e)
     }
 
-    /// The run current now.
-    member this.Current(scopeId: string, tableId: string) : Async<Result<DelegateTableCommit option, string>> = async {
-        match! this.Head(scopeId, tableId) with
-        | Error e -> return Error e
-        | Ok None -> return Ok None
-        | Ok(Some head) -> return Ok(List.tryLast head.Commits)
-    }
+    /// The head of a table kept by period; `None` for a table that never
+    /// committed, or one stored before rows were kept by period.
+    member this.PeriodHead
+        (scopeId: string, tableId: string)
+        : Async<Result<DelegatePeriodHead option, FactTableWriteError>> =
+        FactTableBlobIo.tryGet<DelegatePeriodHead> storage scopeId (this.PeriodHeadName tableId)
 
-    /// The run that was current at `asOf` — the latest committed at or
-    /// before it.
-    member this.At
-        (scopeId: string, tableId: string, asOf: DateTime)
-        : Async<Result<DelegateTableCommit option, string>> =
+    /// The table's current state, from its head: kept by period, or the last
+    /// commit of a head stored before rows were.
+    member this.State
+        (scopeId: string, tableId: string)
+        : Async<Result<DelegateTableState option, FactTableWriteError>> =
         async {
-            match! this.Head(scopeId, tableId) with
+            match! this.PeriodHead(scopeId, tableId) with
             | Error e -> return Error e
-            | Ok None -> return Ok None
             | Ok(Some head) ->
-                let t = asOf.ToUniversalTime()
-
                 return
                     Ok(
-                        head.Commits
-                        |> List.filter (fun c -> c.Run.Watermark.CommittedAt <= t)
-                        |> List.tryLast
+                        Some {
+                            Run = head.Current.Run
+                            Image = DelegateImage.Periods head.Periods
+                        }
                     )
+            | Ok None ->
+                match! FactTableBlobIo.tryGet<DelegateTableHead> storage scopeId (this.HeadName tableId) with
+                | Error e -> return Error e
+                | Ok head ->
+                    return
+                        Ok(
+                            head
+                            |> Option.bind (fun h -> List.tryLast h.Commits)
+                            |> Option.map (fun c -> {
+                                Run = c.Run
+                                Image = DelegateImage.Whole
+                            })
+                        )
         }
 
-    /// The stored image at `sequence`, read from storage rather than the
-    /// cache: what a commit carries forward and what the attribution task
-    /// rewrites, so neither ever acts on an image read before an attribution
-    /// was recorded. `None` when no image is stored there.
+    /// The table's current commit, whole: what its standing reports.
+    member this.Committed
+        (scopeId: string, tableId: string)
+        : Async<Result<DelegateTableCommit option, FactTableWriteError>> =
+        async {
+            match! this.PeriodHead(scopeId, tableId) with
+            | Error e -> return Error e
+            | Ok(Some head) -> return Ok(Some head.Current)
+            | Ok None ->
+                match! FactTableBlobIo.tryGet<DelegateTableHead> storage scopeId (this.HeadName tableId) with
+                | Error e -> return Error e
+                | Ok head -> return Ok(head |> Option.bind (fun h -> List.tryLast h.Commits))
+        }
+
+    /// The state current now.
+    member this.Current(scopeId: string, tableId: string) : Async<Result<DelegateTableState option, string>> = async {
+        match! this.State(scopeId, tableId) with
+        | Ok state -> return Ok state
+        | Error e -> return Error(FactTableWriteError.describe e)
+    }
+
+    /// The state that was current at `asOf`: the latest commit at or before
+    /// it, with the periods as they stood then. A table kept by period is
+    /// walked back from its head through the record of each later commit; a
+    /// time before its first such commit is answered from the head it was
+    /// carried over from, if any.
+    member this.At
+        (scopeId: string, tableId: string, asOf: DateTime)
+        : Async<Result<DelegateTableState option, string>> =
+        async {
+            let t = asOf.ToUniversalTime()
+
+            let before () = async {
+                match! this.Head(scopeId, tableId) with
+                | Error e -> return Error e
+                | Ok head ->
+                    return
+                        Ok(
+                            head
+                            |> Option.bind (fun h ->
+                                h.Commits
+                                |> List.filter (fun c -> c.Run.Watermark.CommittedAt <= t)
+                                |> List.tryLast)
+                            |> Option.map (fun c -> {
+                                Run = c.Run
+                                Image = DelegateImage.Whole
+                            })
+                        )
+            }
+
+            let record (name: string) = async {
+                match! FactTableBlobIo.tryGet<DelegateCommitRecord> storage scopeId name with
+                | Ok(Some record) -> return Ok record
+                | Ok None -> return Error(sprintf "the commit record '%s' is missing" name)
+                | Error e -> return Error(FactTableWriteError.describe e)
+            }
+
+            match! this.PeriodHead(scopeId, tableId) with
+            | Error e -> return Error(FactTableWriteError.describe e)
+            | Ok None -> return! before ()
+            | Ok(Some head) when head.Current.Run.Watermark.CommittedAt <= t ->
+                return
+                    Ok(
+                        Some {
+                            Run = head.Current.Run
+                            Image = DelegateImage.Periods head.Periods
+                        }
+                    )
+            | Ok(Some head) ->
+                let prefix = this.CommitsPrefix tableId
+                let! names = storage.List(scopeId, prefix)
+
+                // Newest first, and none past the head: a record a failed commit
+                // left is written over by the commit that takes its sequence.
+                let logged =
+                    names
+                    |> List.choose (fun name ->
+                        match Int64.TryParse(name.Substring(prefix.Length).Replace(".json", "")) with
+                        | true, sequence when sequence <= head.Current.Run.Watermark.Sequence -> Some(sequence, name)
+                        | _ -> None)
+                    |> List.sortByDescending fst
+                    |> List.map snd
+
+                // Each later commit undone, newest first, until the one current
+                // at `t`.
+                let rec walk (remaining: string list) (entries: FactTablePeriodEntry list) = async {
+                    match remaining with
+                    | [] -> return! before ()
+                    | name :: rest ->
+                        match! record name with
+                        | Error e -> return Error e
+                        | Ok r when r.Run.Watermark.CommittedAt <= t ->
+                            return
+                                Ok(
+                                    Some {
+                                        Run = r.Run
+                                        Image = DelegateImage.Periods entries
+                                    }
+                                )
+                        | Ok r ->
+                            let written = r.Written |> List.map (fun e -> e.From, e.To) |> Set.ofList
+
+                            let undone =
+                                entries
+                                |> List.filter (fun e -> not (written.Contains(e.From, e.To)))
+                                |> List.append r.Replaced
+                                |> List.sortBy (fun e -> e.From, e.To)
+
+                            return! walk rest undone
+                }
+
+                return! walk logged head.Periods
+        }
+
+    /// The stored image at `sequence` of a table stored before rows were
+    /// kept by period, read from storage rather than the cache: what a commit
+    /// carries over and what the attribution task rewrites, so neither ever
+    /// acts on an image read before an attribution was recorded. `None` when
+    /// no image is stored there.
     member this.StoredImage
         (scopeId: string, tableId: string, sequence: int64)
         : Async<Result<DelegateStoredRow list option, FactTableWriteError>> =
         FactTableBlobIo.tryGet<DelegateStoredRow list> storage scopeId (this.RowsName tableId sequence)
 
-    /// A committed run's stored rows.
+    /// The whole image of a run of a table stored before rows were kept by
+    /// period.
     member this.Rows(scopeId: string, run: DelegateRun) : Async<Result<DelegateStoredRow array, string>> = async {
         let key = scopeId, run.TableId, run.Watermark.Sequence, run.Watermark.ContentDigest
 
@@ -447,77 +686,159 @@ type internal DelegateTableStore(storage: IBlobStorage) =
                 return Ok image
     }
 
-    /// A committed run's rows, each with the run that wrote it and what that
-    /// run mints with. A row with no writer was written by `image`'s own run;
-    /// a row naming a run the table's head does not record is a fault.
-    member this.Attributed
-        (scopeId: string, image: DelegateRun)
-        : Async<Result<(DelegateStoredRow * DelegateRun * DelegateRunMinting) array, string>> =
+    /// A chunk of a table kept by period. A chunk is written once under its
+    /// name and never rewritten, so a cached one never goes stale.
+    member this.Chunk(scopeId: string, tableId: string, chunk: string) : Async<Result<DelegateChunk, string>> = async {
+        let key = scopeId, tableId, chunk
+
+        match chunkCache.TryGet key with
+        | Some held -> return Ok held
+        | None ->
+            match! FactTableBlobIo.tryGet<DelegateChunk> storage scopeId (this.ChunkName tableId chunk) with
+            | Error e -> return Error(FactTableWriteError.describe e)
+            | Ok None -> return Error(sprintf "chunk '%s' of table '%s' is missing" chunk tableId)
+            | Ok(Some held) ->
+                chunkCache.Set(key, held)
+                return Ok held
+    }
+
+    /// The rows the periods of `entries` hold, each chunk read once, in
+    /// canonical order, each with the run that wrote it.
+    member this.PeriodRows
+        (scopeId: string, tableId: string, entries: FactTablePeriodEntry list)
+        : Async<Result<(DelegateStoredRow * DelegateRun) array, string>> =
         async {
-            match! this.Rows(scopeId, image) with
-            | Error e -> return Error e
-            | Ok rows ->
-                let others =
-                    rows
-                    |> Array.choose _.WrittenBy
-                    |> Array.distinct
-                    |> Array.filter (fun runId -> runId <> image.RunId)
+            let rec read (remaining: (string * FactTablePeriodEntry list) list) acc = async {
+                match remaining with
+                | [] -> return Ok(List.rev acc |> Array.concat)
+                | (chunk, named: FactTablePeriodEntry list) :: rest ->
+                    match! this.Chunk(scopeId, tableId, chunk) with
+                    | Error e -> return Error e
+                    | Ok held ->
+                        let wanted = named |> List.map (fun e -> e.From, e.To) |> Set.ofList
+                        let runs = held.Runs |> List.map (fun r -> r.RunId, r) |> Map.ofList
 
-                let! known = async {
-                    if Array.isEmpty others then
-                        return Ok Map.empty
-                    else
-                        match! this.Head(scopeId, image.TableId) with
-                        | Error e -> return Error e
-                        | Ok head ->
-                            let runs =
-                                head
-                                |> Option.map (fun h ->
-                                    h.Commits |> List.map (fun c -> c.Run.RunId, c.Run) |> Map.ofList)
-                                |> Option.defaultValue Map.empty
-
-                            match others |> Array.tryFind (runs.ContainsKey >> not) with
-                            | Some missing ->
-                                return
+                        let rows =
+                            held.Rows
+                            |> List.filter (DelegateStoredRow.period >> wanted.Contains)
+                            |> List.map (fun row ->
+                                match row.WrittenBy |> Option.bind runs.TryFind with
+                                | Some run -> Ok(row, run)
+                                | None ->
                                     Error(
                                         sprintf
-                                            "the rows of run %s name run %s as their writer, which table '%s' has no commit of"
-                                            (DelegateFact.token image.Watermark)
-                                            missing
-                                            image.TableId
-                                    )
-                            | None -> return Ok runs
-                }
+                                            "a row of chunk '%s' of table '%s' names no writer the chunk records"
+                                            chunk
+                                            tableId
+                                    ))
 
-                match known with
+                        match
+                            rows
+                            |> List.tryPick (function
+                                | Error e -> Some e
+                                | Ok _ -> None)
+                        with
+                        | Some e -> return Error e
+                        | None -> return! read rest ((rows |> List.choose Result.toOption |> List.toArray) :: acc)
+            }
+
+            match! read (entries |> List.groupBy _.Chunk) [] with
+            | Error e -> return Error e
+            | Ok rows -> return Ok(rows |> Array.sortBy (fun (r, _) -> r.Subject, r.Period.From, r.Period.To))
+        }
+
+    /// The rows of a committed state whose periods overlap `periods` (every
+    /// row for `None`), in canonical order, each with the run that wrote it.
+    /// A row of a whole image with no writer was written by the image's own
+    /// run; a row naming a run the table's head does not record is a fault.
+    member this.Written
+        (scopeId: string, state: DelegateTableState, periods: TemporalExtent option)
+        : Async<Result<(DelegateStoredRow * DelegateRun) array, string>> =
+        async {
+            let image = state.Run
+
+            match state.Image with
+            | DelegateImage.Periods entries ->
+                let overlapping =
+                    entries
+                    |> List.filter (fun e ->
+                        periods
+                        |> Option.forall (fun p ->
+                            Instant.ofDateTime e.From < p.To && p.From < Instant.ofDateTime e.To))
+
+                return! this.PeriodRows(scopeId, image.TableId, overlapping)
+            | DelegateImage.Whole ->
+                match! this.Rows(scopeId, image) with
                 | Error e -> return Error e
-                | Ok known ->
-                    let writerOf (row: DelegateStoredRow) =
-                        match row.WrittenBy with
-                        | Some runId when runId <> image.RunId -> known[runId]
-                        | _ -> image
+                | Ok rows ->
+                    let others =
+                        rows
+                        |> Array.choose _.WrittenBy
+                        |> Array.distinct
+                        |> Array.filter (fun runId -> runId <> image.RunId)
 
-                    let writers = rows |> Array.map writerOf |> Array.distinctBy _.RunId |> List.ofArray
-
-                    let rec mintings (remaining: DelegateRun list) (acc: Map<string, DelegateRunMinting>) = async {
-                        match remaining with
-                        | [] -> return Ok acc
-                        | run :: rest ->
-                            match! this.Minting(scopeId, run) with
+                    let! known = async {
+                        if Array.isEmpty others then
+                            return Ok Map.empty
+                        else
+                            match! this.Head(scopeId, image.TableId) with
                             | Error e -> return Error e
-                            | Ok minting -> return! mintings rest (Map.add run.RunId minting acc)
+                            | Ok head ->
+                                let runs =
+                                    head
+                                    |> Option.map (fun h ->
+                                        h.Commits |> List.map (fun c -> c.Run.RunId, c.Run) |> Map.ofList)
+                                    |> Option.defaultValue Map.empty
+
+                                match others |> Array.tryFind (runs.ContainsKey >> not) with
+                                | Some missing ->
+                                    return
+                                        Error(
+                                            sprintf
+                                                "the rows of run %s name run %s as their writer, which table '%s' has no commit of"
+                                                (DelegateFact.token image.Watermark)
+                                                missing
+                                                image.TableId
+                                        )
+                                | None -> return Ok runs
                     }
 
-                    match! mintings writers Map.empty with
+                    match known with
                     | Error e -> return Error e
-                    | Ok byRun ->
-                        return
-                            Ok(
-                                rows
-                                |> Array.map (fun row ->
-                                    let run = writerOf row
-                                    row, run, byRun[run.RunId])
-                            )
+                    | Ok known ->
+                        let writerOf (row: DelegateStoredRow) =
+                            match row.WrittenBy with
+                            | Some runId when runId <> image.RunId -> known[runId]
+                            | _ -> image
+
+                        return Ok(rows |> Array.map (fun row -> row, writerOf row))
+        }
+
+    /// The rows of a committed state a read keeps, each with the run that
+    /// wrote it and what that run mints with. Only the writers of the rows
+    /// kept are asked what they mint with.
+    member this.Attributed
+        (scopeId: string, state: DelegateTableState, periods: TemporalExtent option, keep: DelegateStoredRow -> bool)
+        : Async<Result<(DelegateStoredRow * DelegateRun * DelegateRunMinting) array, string>> =
+        async {
+            match! this.Written(scopeId, state, periods) with
+            | Error e -> return Error e
+            | Ok written ->
+                let kept = written |> Array.filter (fst >> keep)
+                let writers = kept |> Array.map snd |> Array.distinctBy _.RunId |> List.ofArray
+
+                let rec mintings (remaining: DelegateRun list) (acc: Map<string, DelegateRunMinting>) = async {
+                    match remaining with
+                    | [] -> return Ok acc
+                    | run :: rest ->
+                        match! this.Minting(scopeId, run) with
+                        | Error e -> return Error e
+                        | Ok minting -> return! mintings rest (Map.add run.RunId minting acc)
+                }
+
+                match! mintings writers Map.empty with
+                | Error e -> return Error e
+                | Ok byRun -> return Ok(kept |> Array.map (fun (row, run) -> row, run, byRun[run.RunId]))
         }
 
     /// The provenance a committed run was opened with: `ComputedRun` when it
@@ -635,12 +956,31 @@ type internal DelegateTableStore(storage: IBlobStorage) =
         (
             scopeId: string,
             delegateFact: DelegateFact,
-            run: DelegateRun,
+            state: DelegateTableState,
             read: DelegateTableRead,
             freshnessOf: PopulationMember -> FactFreshness
         ) : Async<Result<DelegateTableAnswer, string>> =
         async {
-            match! this.Attributed(scopeId, run) with
+            let overlaps (filter: TemporalExtent option) (period: TemporalExtent) =
+                filter |> Option.forall (fun p -> p.From < period.To && period.From < p.To)
+
+            let prefixMatches (prefix: string list option) (path: string list) =
+                prefix
+                |> Option.forall (fun p -> List.length path >= List.length p && List.truncate (List.length p) path = p)
+
+            // The periods the read is over, and the rows it keeps: only those
+            // periods' rows are read.
+            let periods, keep =
+                match read with
+                | DelegateTableRead.Point(subject, periodOverlaps) ->
+                    periodOverlaps,
+                    (fun (r: DelegateStoredRow) -> r.Subject = subject && overlaps periodOverlaps r.Period)
+                | DelegateTableRead.Ranked(prefix, periodOverlaps, _, _, _) ->
+                    periodOverlaps, (fun r -> prefixMatches prefix r.Subject && overlaps periodOverlaps r.Period)
+                | DelegateTableRead.ChildTotals periodOverlaps ->
+                    periodOverlaps, (fun r -> overlaps periodOverlaps r.Period)
+
+            match! this.Attributed(scopeId, state, periods, keep) with
             | Error e -> return Error e
             | Ok attributed ->
                 let column = delegateFact.Query.ValueColumn
@@ -658,28 +998,14 @@ type internal DelegateTableStore(storage: IBlobStorage) =
                         Minting = minting
                     })
 
-                let overlaps (filter: TemporalExtent option) (period: TemporalExtent) =
-                    filter |> Option.forall (fun p -> p.From < period.To && period.From < p.To)
-
-                let where (keep: DelegateStoredRow -> bool) =
-                    attributed |> Array.filter (fun (row, _, _) -> keep row) |> Array.choose cell
+                let cells = attributed |> Array.choose cell
 
                 match read with
-                | DelegateTableRead.Point(subject, periodOverlaps) ->
-                    return
-                        where (fun r -> r.Subject = subject && overlaps periodOverlaps r.Period)
-                        |> Array.toList
-                        |> DelegateTableAnswer.Rows
-                        |> Ok
+                | DelegateTableRead.Point _ -> return cells |> Array.toList |> DelegateTableAnswer.Rows |> Ok
 
-                | DelegateTableRead.Ranked(prefix, periodOverlaps, threshold, direction, topK) ->
-                    let prefixMatches (path: string list) =
-                        prefix
-                        |> Option.forall (fun p ->
-                            List.length path >= List.length p && List.truncate (List.length p) path = p)
-
+                | DelegateTableRead.Ranked(_, _, threshold, direction, topK) ->
                     let matched =
-                        where (fun r -> prefixMatches r.Subject && overlaps periodOverlaps r.Period)
+                        cells
                         |> Array.filter (fun m ->
                             threshold |> Option.forall (fun t -> ValueThreshold.satisfies t m.Row.Value))
                         |> Array.toList
@@ -728,11 +1054,11 @@ type internal DelegateTableStore(storage: IBlobStorage) =
                             )
                         )
 
-                | DelegateTableRead.ChildTotals periodOverlaps ->
+                | DelegateTableRead.ChildTotals _ ->
                     let depth = delegateFact.Query.Level - 1
 
                     return
-                        where (fun r -> overlaps periodOverlaps r.Period)
+                        cells
                         |> Array.map _.Row
                         |> Array.groupBy (fun r -> List.truncate depth r.Subject, r.Period.From, r.Period.To)
                         |> Array.map (fun ((parent, _, _), children) ->
@@ -966,8 +1292,8 @@ type DelegatedFactStore
     let recordsImport (scope: ResolvedScope) (d: DelegateFact) (certificateRef: string) : Async<bool> = async {
         match! tables.Current(scope.ScopeId, d.TableId) |> orFault d with
         | None -> return false
-        | Some commit ->
-            let! lineages = tables.ImportedLineages(scope.ScopeId, commit.Run) |> orFault d
+        | Some state ->
+            let! lineages = tables.ImportedLineages(scope.ScopeId, state.Run) |> orFault d
             return List.contains certificateRef lineages
     }
 
@@ -1032,18 +1358,24 @@ type DelegatedFactStore
     let refusal (delegateFact: DelegateFact) (detail: string) =
         DelegateRefusal.SourceUnavailable(delegateFact.TableId, detail)
 
-    let read (scope: ResolvedScope) (d: DelegateFact) (run: DelegateRun) (r: DelegateTableRead) (at: DateTime) =
+    let read
+        (scope: ResolvedScope)
+        (d: DelegateFact)
+        (state: DelegateTableState)
+        (r: DelegateTableRead)
+        (at: DateTime)
+        =
         let policy = policyOf d.Metric
 
         tables.Read(
             scope.ScopeId,
             d,
-            run,
+            state,
             r,
             (fun m -> Freshness.deriveAt policy (Instant.ofDateTime m.AsOf) true (Instant.ofDateTime at))
         )
 
-    // Mint rows of the CURRENT image as ordinary facts, in order, each under
+    // Mint rows of the CURRENT table as ordinary facts, in order, each under
     // the run that wrote it. A repeated read of an unchanged table re-asserts
     // identical tuples, which the store answers idempotently by content
     // address; a row a slice carried forward re-asserts the fact its own run
@@ -1061,7 +1393,7 @@ type DelegatedFactStore
         return! go rows []
     }
 
-    // Quote rows of an image that is NO LONGER current: the fact minted while
+    // Quote rows of a state that is NO LONGER current: the fact minted while
     // it was current if there is one, else a reconstruction recorded beside
     // the log. Never an ordinary assertion — that would make a past value
     // the current head of its lineage.
@@ -1084,17 +1416,20 @@ type DelegatedFactStore
         return! go rows []
     }
 
-    // The quoted heads of one subject minted from a run that is no longer
-    // current and whose row the current image no longer carries: superseded
-    // by an `Absent` under the current run, so a stale value is never served
-    // as a current head. A row the image carries is live whichever run wrote
-    // it. A table read that fails fails the read: the stale head it was to
-    // retire would otherwise be served as current.
+    // The quoted heads of one subject, in the periods the read was over,
+    // minted from a run that is no longer current and whose row the current
+    // table no longer carries: superseded by an `Absent` under the current
+    // run, so a stale value is never served as a current head. A row the
+    // table carries is live whichever run wrote it; a quote of a period the
+    // read did not read is not judged. A table read that fails fails the
+    // read: the stale head it was to retire would otherwise be served as
+    // current.
     let retireRemoved
         (scope: ResolvedScope)
         (d: DelegateFact)
         (run: DelegateRun)
         (subject: SubjectRef)
+        (periods: TemporalExtent option)
         (live: DelegateMintedRow list)
         =
         async {
@@ -1125,6 +1460,7 @@ type DelegatedFactStore
                 (heads |> List.map (fun f -> d.Method, f)) @ imported
                 |> List.filter (fun (method, f) ->
                     DelegateLineages.isStale d token method f
+                    && periods |> Option.forall (fun p -> p.From < f.Period.To && f.Period.From < p.To)
                     && not (
                         live
                         |> List.exists (fun m -> m.Row.Period.From = f.Period.From && m.Row.Period.To = f.Period.To)
@@ -1198,9 +1534,9 @@ type DelegatedFactStore
         async {
             let subject = query.Subject.Value
 
-            let rowsOf (commit: DelegateTableCommit) at = async {
+            let rowsOf (state: DelegateTableState) at = async {
                 match!
-                    read scope d commit.Run (DelegateTableRead.Point(subject.Path, query.PeriodOverlaps)) at
+                    read scope d state (DelegateTableRead.Point(subject.Path, query.PeriodOverlaps)) at
                     |> orFault d
                 with
                 | DelegateTableAnswer.Rows rows -> return rows
@@ -1213,10 +1549,10 @@ type DelegatedFactStore
             // Never committed: the table holds nothing, and neither does the
             // fact tier for it — the inner store answers (empty).
             | None, None -> return DelegatedPoint.InnerAnswers
-            | None, Some commit ->
-                let! rows = rowsOf commit (now ())
+            | None, Some state ->
+                let! rows = rowsOf state (now ())
                 let! _ = mint scope d rows |> orFault d
-                do! retireRemoved scope d commit.Run subject rows |> orFault d
+                do! retireRemoved scope d state.Run subject query.PeriodOverlaps rows |> orFault d
                 // The minted facts are ordinary heads now, so the inner
                 // store answers with its own selection, history and
                 // competition rules intact.
@@ -1231,9 +1567,10 @@ type DelegatedFactStore
                 | SnapshotFidelity.Exact ->
                     match! tables.At(scope.ScopeId, d.TableId, t) |> orFault d with
                     | None -> return DelegatedPoint.Answered []
-                    | Some commit ->
-                        let isCurrent = current |> Option.exists (fun c -> c.Run.RunId = commit.Run.RunId)
-                        let! rows = rowsOf commit t
+                    | Some state ->
+                        let isCurrent = current |> Option.exists (fun c -> c.Run.RunId = state.Run.RunId)
+
+                        let! rows = rowsOf state t
 
                         let! facts =
                             (if isCurrent then
@@ -1342,7 +1679,7 @@ type DelegatedFactStore
                     match target with
                     | Error refused -> return Error refused
                     | Ok(None, _) -> return Ok empty
-                    | Ok(Some commit, isCurrent) ->
+                    | Ok(Some state, isCurrent) ->
                         let at = q.AsOf |> Option.defaultValue (now ())
 
                         // A read for one imported lineage ranks the rows that
@@ -1354,7 +1691,7 @@ type DelegatedFactStore
                             match imported with
                             | None -> return Ok(Some pathPrefix)
                             | Some certificateRef ->
-                                let! provenance = tables.Provenance(scope.ScopeId, commit.Run) |> orFault d
+                                let! provenance = tables.Provenance(scope.ScopeId, state.Run) |> orFault d
 
                                 return
                                     DelegateLineages.importedPrefix provenance certificateRef pathPrefix
@@ -1374,7 +1711,7 @@ type DelegatedFactStore
                             let pushed =
                                 DelegateTableRead.Ranked(pathPrefix, q.PeriodOverlaps, q.Threshold, direction, k)
 
-                            match! read scope d commit.Run pushed at |> orFault d with
+                            match! read scope d state pushed at |> orFault d with
                             | DelegateTableAnswer.Ranked(rows, stats, truncated) ->
                                 let! facts =
                                     (if isCurrent then
@@ -1427,7 +1764,7 @@ type DelegatedFactStore
         | Some d ->
             match! tables.Current(scopeId, d.TableId) with
             | Error e -> return Error(refusal d e)
-            | Ok commit -> return Ok(commit |> Option.map _.Run)
+            | Ok state -> return Ok(state |> Option.map _.Run)
     }
 
     /// The composed delegate records, as declared.
@@ -1443,7 +1780,7 @@ type DelegatedFactStore
                 match! tables.Current(scopeId, d.TableId) with
                 | Error e -> return Error(refusal d e)
                 | Ok None -> return Ok d
-                | Ok(Some commit) -> return Ok(DelegateFact.advance commit.Run d)
+                | Ok(Some state) -> return Ok(DelegateFact.advance state.Run d)
             })
             |> Async.Sequential
 
@@ -1472,12 +1809,11 @@ type DelegatedFactStore
                 match! tables.Current(scopeId, d.TableId) with
                 | Error e -> return Error(refusal d e)
                 | Ok None -> return Ok []
-                | Ok(Some commit) ->
-
+                | Ok(Some state) ->
                     let! answers =
                         subjects
                         |> List.distinct
-                        |> List.map (fun path -> read scope d commit.Run (DelegateTableRead.Point(path, None)) (now ()))
+                        |> List.map (fun path -> read scope d state (DelegateTableRead.Point(path, None)) (now ()))
                         |> Async.Sequential
 
                     return
@@ -1501,8 +1837,8 @@ type DelegatedFactStore
                 match! tables.Current(scopeId, d.TableId) with
                 | Error e -> return Error(refusal d e)
                 | Ok None -> return Ok []
-                | Ok(Some commit) ->
-                    match! read scope d commit.Run (DelegateTableRead.ChildTotals periodOverlaps) (now ()) with
+                | Ok(Some state) ->
+                    match! read scope d state (DelegateTableRead.ChildTotals periodOverlaps) (now ()) with
                     | Ok(DelegateTableAnswer.Totals totals) -> return Ok totals
                     | Ok _ -> return Ok []
                     | Error e -> return Error(refusal d e)
@@ -1572,18 +1908,18 @@ module internal DelegateRefresh =
         (tables: DelegateTableStore)
         (delegateFact: DelegateFact)
         (scopeId: string)
-        (commit: DelegateTableCommit)
+        (state: DelegateTableState)
         (fact: Fact)
         : Async<Result<FactDraft, string>> =
         async {
-            match! tables.Minting(scopeId, commit.Run) with
+            match! tables.Minting(scopeId, state.Run) with
             | Error e -> return Error e
             | Ok minting ->
                 match!
                     tables.Read(
                         scopeId,
                         delegateFact,
-                        commit.Run,
+                        state,
                         DelegateTableRead.Point(fact.Subject.Path, Some fact.Period),
                         (fun _ -> Fresh)
                     )
@@ -1595,20 +1931,22 @@ module internal DelegateRefresh =
                         |> List.tryFind (fun m ->
                             m.Row.Period.From = fact.Period.From && m.Row.Period.To = fact.Period.To)
                     with
-                    // A row the image carries is minted under the run that
+                    // A row the table carries is minted under the run that
                     // wrote it — for a row a slice carried forward, the fact
                     // that run minted.
                     | Some m -> return Ok(DelegateMint.draft m.Minting delegateFact m.Run (MintedRow m.Row))
-                    | None -> return Ok(DelegateMint.draft minting delegateFact commit.Run (RemovedQuote fact))
-                | Ok _ -> return Ok(DelegateMint.draft minting delegateFact commit.Run (RemovedQuote fact))
+                    | None -> return Ok(DelegateMint.draft minting delegateFact state.Run (RemovedQuote fact))
+                | Ok _ -> return Ok(DelegateMint.draft minting delegateFact state.Run (RemovedQuote fact))
         }
 
-    /// Refresh the delegates of one table after a commit: assert each
-    /// delegate's record for the new run (it supersedes the last), then find
-    /// the quoted heads minted under any other run
-    /// (`FactInvalidation.staleDelegatedHeads` — the delegated form of the
-    /// invalidation walk) and re-assert each from the new run, which
-    /// supersedes it within its own lineage. `store` is the COMPOSED store, so
+    /// Refresh the delegates of one table after a commit, from the state the
+    /// commit left it in: assert every delegate's record for the new run in
+    /// one batch (each supersedes the last), then find the quoted heads minted under any other
+    /// run (`FactInvalidation.staleDelegatedHeads` — the delegated form of the
+    /// invalidation walk) in the periods `slice` holds (every period for
+    /// `None`) and re-assert each from the new run, which supersedes it within
+    /// its own lineage. A quote of a period outside the slice reads a row the
+    /// commit did not touch, so re-asserting it would change nothing. `store` is the COMPOSED store, so
     /// every re-assertion reaches whatever decorates it (the coverage
     /// narrative's trigger among them). Returns the facts it superseded.
     let internal afterCommit
@@ -1616,72 +1954,76 @@ module internal DelegateRefresh =
         (tables: DelegateTableStore)
         (delegates: DelegateFact list)
         (scope: ResolvedScope)
-        (tableId: string)
-        (run: DelegateRun)
+        (state: DelegateTableState)
+        (slice: TemporalExtent option)
         : Async<Result<Fact list, string>> =
         async {
             let scopeId = scope.ScopeId
+            let run = state.Run
+            let tableId = run.TableId
             let token = DelegateFact.token run.Watermark
 
-            match! tables.Current(scopeId, tableId) with
-            | Error e -> return Error e
-            | Ok None -> return Ok []
-            | Ok(Some commit) ->
-                let rec walk (remaining: DelegateFact list) (acc: Fact list) = async {
-                    match remaining with
-                    | [] -> return Ok acc
-                    | d :: rest ->
-                        match! store.Assert(scope, DelegateMint.recordDraft d run) with
-                        | Error e -> return Error(FactStoreError.describe e)
-                        | Ok _ ->
-                            let! own =
-                                FactInvalidation.staleDelegatedHeads store scope d token
-                                |> FactStoreResult.orRaiseAsync
+            let rec walk (remaining: DelegateFact list) (acc: Fact list) = async {
+                match remaining with
+                | [] -> return Ok acc
+                | d :: rest ->
+                    let! own =
+                        FactInvalidation.staleDelegatedHeads store scope d token
+                        |> FactStoreResult.orRaiseAsync
 
-                            // The imported lineages too.
-                            let! imported = async {
-                                match! tables.ImportedLineages(scopeId, commit.Run) with
-                                | Ok(_ :: _ as certificates) ->
-                                    let! heads =
-                                        DelegateLineages.importedHeads
-                                            (fun q -> store.Query(scope, q) |> FactStoreResult.orRaiseAsync)
-                                            d
-                                            certificates
-                                            id
+                    // The imported lineages too.
+                    let! imported = async {
+                        match! tables.ImportedLineages(scopeId, run) with
+                        | Ok(_ :: _ as certificates) ->
+                            let! heads =
+                                DelegateLineages.importedHeads
+                                    (fun q -> store.Query(scope, q) |> FactStoreResult.orRaiseAsync)
+                                    d
+                                    certificates
+                                    id
 
-                                    return
-                                        heads
-                                        |> List.filter (fun (method, f) -> DelegateLineages.isStale d token method f)
-                                        |> List.map snd
-                                | _ -> return []
-                            }
+                            return
+                                heads
+                                |> List.filter (fun (method, f) -> DelegateLineages.isStale d token method f)
+                                |> List.map snd
+                        | _ -> return []
+                    }
 
-                            let stale = own @ imported
+                    let stale =
+                        own @ imported
+                        |> List.filter (fun f ->
+                            slice |> Option.forall (fun p -> p.From < f.Period.To && f.Period.From < p.To))
 
-                            let rec supersede (facts: Fact list) (done': Fact list) = async {
-                                match facts with
-                                | [] -> return Ok done'
-                                | fact :: more ->
-                                    match! recomputed tables d scopeId commit fact with
-                                    | Error e -> return Error e
-                                    | Ok draft ->
-                                        match! store.Assert(scope, draft) with
-                                        | Error e -> return Error(FactStoreError.describe e)
-                                        | Ok _ -> return! supersede more (fact :: done')
-                            }
-
-                            match! supersede stale [] with
+                    let rec supersede (facts: Fact list) (done': Fact list) = async {
+                        match facts with
+                        | [] -> return Ok done'
+                        | fact :: more ->
+                            match! recomputed tables d scopeId state fact with
                             | Error e -> return Error e
-                            | Ok superseded -> return! walk rest (acc @ superseded)
-                }
+                            | Ok draft ->
+                                match! store.Assert(scope, draft) with
+                                | Error e -> return Error(FactStoreError.describe e)
+                                | Ok _ -> return! supersede more (fact :: done')
+                    }
 
-                return! walk (delegates |> List.filter (fun d -> d.TableId = tableId)) []
+                    match! supersede stale [] with
+                    | Error e -> return Error e
+                    | Ok superseded -> return! walk rest (acc @ superseded)
+            }
+
+            let bound = delegates |> List.filter (fun d -> d.TableId = tableId)
+
+            // Every record in one batch, as the default writer asserts a
+            // commit's facts: each metric's projections move once.
+            match! store.AssertBatch(scope, bound |> List.map (fun d -> DelegateMint.recordDraft d run)) with
+            | Error e -> return Error(FactStoreError.describe e)
+            | Ok _ -> return! walk bound []
         }
 
 /// The `IFactTableWriter` that holds a delegated table: the
 /// default writer's run lifecycle — open, stage, validate-all-or-nothing,
-/// swap, watermark, change summary, one audit record — over row images
-/// instead of facts. A table bound anywhere else is handed to `inner`
+/// swap, watermark, change summary, one audit record — over rows kept by
+/// period instead of facts. A table bound anywhere else is handed to `inner`
 /// (the composed writer), so this is the one writer a module resolves.
 ///
 /// A commit then refreshes the table's delegates through the composed store
@@ -1773,25 +2115,42 @@ type DelegateTableWriter
             | _ -> false
     }
 
-    // The runs every table head records as committed: their provenance is
-    // kept, so the sweep reads no record for them — its cost follows the
-    // scope's tables and its leftovers, never its committed history.
+    // The runs the sweep need not read a record for, because their
+    // provenance is kept: every run a head of the earlier layout records, and
+    // each table's current run. Read only when there is kept provenance to
+    // judge, so a scope that keeps none pays nothing for its tables.
     let committedRuns (scopeId: string) = async {
-        let! heads = storage.List(scopeId, tables.HeadsPrefix)
+        let! kept =
+            orphanLayout.ProvenanceRoots
+            |> List.map (fun root -> storage.List(scopeId, root))
+            |> Async.Sequential
 
-        let rec load (remaining: string list) (acc: Set<string>) = async {
-            match remaining with
-            | [] -> return acc
-            | name :: rest ->
-                match! FactTableBlobIo.tryGet<DelegateTableHead> storage scopeId name with
-                | Ok(Some head) -> return! load rest (head.Commits |> List.fold (fun s c -> Set.add c.Run.RunId s) acc)
-                // An unreadable head spares nothing; the sweep then reads
-                // each run's record, which keeps a committed run's anyway.
-                | Ok None
-                | Error _ -> return! load rest acc
-        }
+        if kept |> Array.forall List.isEmpty then
+            return Set.empty
+        else
+            let read (prefix: string) (runsOf: string -> Async<string list>) = async {
+                let! names = storage.List(scopeId, prefix)
+                let! runs = names |> List.map runsOf |> Async.Sequential
+                return runs |> List.concat
+            }
 
-        return! load heads Set.empty
+            // An unreadable head spares nothing; the sweep then reads each
+            // run's record, which keeps a committed run's anyway.
+            let! earlier =
+                read tables.HeadsPrefix (fun name -> async {
+                    match! FactTableBlobIo.tryGet<DelegateTableHead> storage scopeId name with
+                    | Ok(Some head) -> return head.Commits |> List.map _.Run.RunId
+                    | _ -> return []
+                })
+
+            let! current =
+                read tables.PeriodHeadsPrefix (fun name -> async {
+                    match! FactTableBlobIo.tryGet<DelegatePeriodHead> storage scopeId name with
+                    | Ok(Some head) -> return [ head.Current.Run.RunId ]
+                    | _ -> return []
+                })
+
+            return Set.ofList (earlier @ current)
     }
 
     let sweepOrphans (scopeId: string) = async {
@@ -1824,13 +2183,6 @@ type DelegateTableWriter
         return! load (names |> List.sort) []
     }
 
-    let loadHead (scopeId: string) (tableId: string) = async {
-        match! FactTableBlobIo.tryGet<DelegateTableHead> storage scopeId (tables.HeadName tableId) with
-        | Ok(Some head) -> return Ok head
-        | Ok None -> return Ok { Commits = [] }
-        | Error e -> return Error e
-    }
-
     let reject (scopeId: string) (table: FactTableDefinition) (run: OpenFactTableRun) (error: FactTableWriteError) = async {
         let reason = FactTableWriteError.describe error
         let closed = FactTableRun.reject reason run
@@ -1842,43 +2194,6 @@ type DelegateTableWriter
             do! audit scopeId table closed FactTableEvents.RunRejectedType "Rejected" None (Some reason)
             return Error error
     }
-
-    // The reach a run records for the coverage narrative and the walks.
-    let reachOf
-        (table: FactTableDefinition)
-        (runId: string)
-        (watermark: FactTableWatermark)
-        (rows: FactTableRow list)
-        : DelegateRun =
-        {
-            TableId = table.Id
-            RunId = runId
-            Watermark = watermark
-            RowCount = rows.Length
-            SubjectCount = rows |> List.map _.Subject |> List.distinct |> List.length
-            ComparableByColumn =
-                table.Columns
-                |> List.map (fun column ->
-                    column.Metric,
-                    rows
-                    |> List.filter (fun r ->
-                        r.Values
-                        |> Map.tryFind column.Metric
-                        |> Option.bind PopulationValue.comparable
-                        |> Option.isSome)
-                    |> List.length)
-                |> Map.ofList
-            PeriodFrom =
-                if List.isEmpty rows then
-                    None
-                else
-                    Some(rows |> List.map _.Period.From |> List.min |> Instant.toDateTime)
-            PeriodTo =
-                if List.isEmpty rows then
-                    None
-                else
-                    Some(rows |> List.map _.Period.To |> List.max |> Instant.toDateTime)
-        }
 
     let periodText (period: TemporalExtent) =
         sprintf "%s..%s" ((Instant.toDateTime period.From).ToString "o") ((Instant.toDateTime period.To).ToString "o")
@@ -1895,36 +2210,124 @@ type DelegateTableWriter
             (String.concat "/" first.Subject)
             (periodText first.Period)
 
-    // The rows a run opened with `slice` would carry forward from the image
-    // at `sequence` that name no writer — read from storage, never the cache,
-    // so an attribution recorded since the image was cached is seen.
+    // The rows a run opened with `slice` would carry over from the image at
+    // `sequence` that name no writer — read from storage, never the cache, so
+    // an attribution recorded since the image was cached is seen.
     let unattributedCarried (scopeId: string) (tableId: string) (sequence: int64) (slice: TemporalExtent) = async {
-        if sequence = 0L then
-            return Ok []
-        else
-            match! tables.StoredImage(scopeId, tableId, sequence) with
-            | Error e -> return Error e
-            | Ok None -> return Ok []
-            | Ok(Some image) ->
-                return
-                    Ok(
-                        image
-                        |> List.filter (fun r ->
-                            not (FactTableRunOptions.contains slice r.Period.From r.Period.To)
-                            && not (DelegateStoredRow.isAttributed r))
-                    )
+        match! tables.StoredImage(scopeId, tableId, sequence) with
+        | Error e -> return Error e
+        | Ok None -> return Ok []
+        | Ok(Some image) ->
+            return
+                Ok(
+                    image
+                    |> List.filter (fun r ->
+                        not (FactTableRunOptions.contains slice r.Period.From r.Period.To)
+                        && not (DelegateStoredRow.isAttributed r))
+                )
     }
+
+    // How many of `rows` hold a comparable value, by column: the run's reach.
+    let comparableOf (table: FactTableDefinition) (rows: DelegateStoredRow list) : Map<string, int> =
+        table.Columns
+        |> List.map (fun column ->
+            column.Metric,
+            rows
+            |> List.filter (fun r ->
+                r.Values
+                |> Map.tryFind column.Metric
+                |> Option.bind PopulationValue.comparable
+                |> Option.isSome)
+            |> List.length)
+        |> Map.ofList
+
+    // How many rows each subject has.
+    let subjectsOf (rows: DelegateStoredRow list) : Map<string list, int> =
+        rows |> List.countBy _.Subject |> Map.ofList
+
+    // What a commit replaces and carries, from the table's current state: the
+    // rows inside the run's slice (all of them for a whole-table run), the rows
+    // a slice would split, the rows carried into the commit's own chunks (only
+    // from a table stored before rows were kept by period), the periods that
+    // keep their chunks, the periods replaced, and the runs that wrote the
+    // carried rows.
+    let heldBy
+        (scopeId: string)
+        (table: FactTableDefinition)
+        (slice: TemporalExtent option)
+        (current: DelegateTableState option)
+        =
+        async {
+            let inSlice (row: DelegateStoredRow) =
+                slice
+                |> Option.forall (fun s -> FactTableRunOptions.contains s row.Period.From row.Period.To)
+
+            let storageFailure (detail: string) = Error(FactTableStorageFailure detail)
+
+            match current with
+            | None -> return Ok([], [], [], [], [], Map.empty)
+            | Some({
+                       Image = DelegateImage.Periods entries
+                   }) ->
+                let replacing, kept =
+                    entries |> List.partition (FactTablePeriodLayout.inSlice slice)
+
+                match entries |> List.filter (FactTablePeriodLayout.splits slice) with
+                | _ :: _ as split ->
+                    match! tables.PeriodRows(scopeId, table.Id, split) with
+                    | Error e -> return storageFailure e
+                    | Ok rows -> return Ok([], rows |> Array.map fst |> List.ofArray, [], kept, replacing, Map.empty)
+                | [] ->
+                    match! tables.PeriodRows(scopeId, table.Id, replacing) with
+                    | Error e -> return storageFailure e
+                    | Ok rows -> return Ok(rows |> Array.map fst |> List.ofArray, [], [], kept, replacing, Map.empty)
+            | Some({ Image = DelegateImage.Whole } as state) ->
+                // A table stored before rows were kept by period is carried over:
+                // its image, read from storage rather than the cache, so every row
+                // carried keeps the attribution recorded for it.
+                let c = state.Run
+
+                match! tables.StoredImage(scopeId, table.Id, c.Watermark.Sequence) with
+                | Error e -> return Error e
+                // A head names its image: a missing one is never read as an empty
+                // table, which would carry nothing and withdraw nothing.
+                | Ok None ->
+                    return storageFailure (sprintf "the rows of run %s are missing" (DelegateFact.token c.Watermark))
+                | Ok(Some previous) ->
+                    match! tables.Head(scopeId, table.Id) with
+                    | Error e -> return storageFailure e
+                    | Ok head ->
+                        let runs =
+                            head
+                            |> Option.map (fun h -> h.Commits |> List.map (fun c -> c.Run.RunId, c.Run) |> Map.ofList)
+                            |> Option.defaultValue Map.empty
+
+                        let split =
+                            match slice with
+                            | Some s ->
+                                previous
+                                |> List.filter (fun r -> FactTableRunOptions.splits s r.Period.From r.Period.To)
+                            | None -> []
+
+                        return
+                            Ok(
+                                previous |> List.filter inSlice,
+                                split,
+                                previous |> List.filter (inSlice >> not),
+                                [],
+                                [],
+                                runs
+                            )
+        }
 
     let commit (scope: ResolvedScope) (opened: OpenFactTableRun) (table: FactTableDefinition) = async {
         let scopeId = scope.ScopeId
         let run = opened.Record
         let options = FactTableRunOptions.ofRun run.Options
 
-        match! loadHead scopeId table.Id with
+        match! tables.State(scopeId, table.Id) with
         | Error e -> return Error e
-        | Ok head ->
-            let current = List.tryLast head.Commits
-
+        | Ok current ->
             let sequence =
                 current |> Option.map _.Run.Watermark.Sequence |> Option.defaultValue 0L
 
@@ -1943,50 +2346,9 @@ type DelegateTableWriter
                     | _ :: _ as defects ->
                         return! reject scopeId table opened (FactTableRowsRejected(run.RunId, defects))
                     | [] ->
-                        // The image the run replaces, read from storage rather
-                        // than the cache: every row it carries forward keeps
-                        // the attribution recorded for it.
-                        let! previous = async {
-                            match current with
-                            | None -> return Ok []
-                            | Some c ->
-                                match! tables.StoredImage(scopeId, table.Id, c.Run.Watermark.Sequence) with
-                                | Ok(Some image) -> return Ok image
-                                // A head names its image: a missing one is never
-                                // read as an empty table, which would carry
-                                // nothing and withdraw nothing.
-                                | Ok None ->
-                                    return
-                                        Error(
-                                            FactTableStorageFailure(
-                                                sprintf
-                                                    "the rows of run %s are missing"
-                                                    (DelegateFact.token c.Run.Watermark)
-                                            )
-                                        )
-                                | Error e -> return Error e
-                        }
-
-                        match previous with
+                        match! heldBy scopeId table options.Slice current with
                         | Error e -> return Error e
-                        | Ok previous ->
-                            // The rows the run replaces: the whole image, or the
-                            // committed rows inside its slice. Every other row
-                            // is carried forward under the run that wrote it.
-                            let inSlice (row: DelegateStoredRow) =
-                                options.Slice
-                                |> Option.forall (fun slice ->
-                                    FactTableRunOptions.contains slice row.Period.From row.Period.To)
-
-                            let split =
-                                match options.Slice with
-                                | Some slice ->
-                                    previous
-                                    |> List.filter (fun r -> FactTableRunOptions.splits slice r.Period.From r.Period.To)
-                                | None -> []
-
-                            let carried = previous |> List.filter (inSlice >> not)
-
+                        | Ok(replaced, split, carried, kept, replacing, carriedRuns) ->
                             let unattributed = carried |> List.filter (DelegateStoredRow.isAttributed >> not)
 
                             match split, unattributed with
@@ -2009,76 +2371,259 @@ type DelegateTableWriter
                             | [], [] ->
                                 let next = sequence + 1L
                                 let written = FactTableSnapshot.ofRows table next rows
+                                let delivered = rows |> List.map (DelegateStoredRow.written run.RunId)
 
-                                // Canonical order, as the snapshot orders them.
-                                let image =
-                                    carried @ (rows |> List.map (DelegateStoredRow.written run.RunId))
-                                    |> List.sortBy (fun r -> r.Subject, r.Period.From, r.Period.To)
+                                let digestOf (held: DelegateStoredRow list) =
+                                    FactTableSnapshot.periodDigest
+                                        (FactTableSnapshot.ofRows table next (held |> List.map DelegateStoredRow.row))
+                                            .Rows
 
-                                let tableRows = image |> List.map DelegateStoredRow.row
+                                // The commit's own chunks: the run's rows, and
+                                // the rows a carry-over brings with it.
+                                let chunks =
+                                    FactTablePeriodLayout.chunk
+                                        next
+                                        DelegateStoredRow.period
+                                        digestOf
+                                        (carried @ delivered)
 
-                                let replaced =
-                                    current
-                                    |> Option.map (fun c ->
-                                        FactTableSnapshot.ofRows
-                                            table
-                                            c.Run.Watermark.Sequence
-                                            (previous |> List.filter inSlice |> List.map DelegateStoredRow.row))
+                                let writtenPeriods = chunks |> List.collect (fun (_, _, entries) -> entries)
 
-                                let watermark: FactTableWatermark = {
-                                    TableId = table.Id
-                                    Sequence = next
-                                    CommittedAt = now ()
-                                    ContentDigest =
-                                        FactTableSnapshot.digest (FactTableSnapshot.ofRows table next tableRows)
+                                let periods = kept @ writtenPeriods |> List.sortBy (fun e -> e.From, e.To)
+
+                                // The table's subjects after the commit, from
+                                // the tally of the commit before it.
+                                let! before = async {
+                                    match current with
+                                    | Some({
+                                               Image = DelegateImage.Periods entries
+                                           }) ->
+                                        match!
+                                            FactTableBlobIo.tryGet<DelegateSubjectTally>
+                                                storage
+                                                scopeId
+                                                (tables.TallyName table.Id)
+                                        with
+                                        | Error e -> return Error e
+                                        | Ok(Some tally) when tally.Sequence = sequence ->
+                                            return
+                                                Ok(
+                                                    tally.Subjects
+                                                    |> List.map (fun s -> s.Subject, s.Rows)
+                                                    |> Map.ofList
+                                                )
+                                        // A tally a failed commit left, or none:
+                                        // counted again from the rows.
+                                        | Ok _ ->
+                                            match! tables.PeriodRows(scopeId, table.Id, entries) with
+                                            | Error e -> return Error(FactTableStorageFailure e)
+                                            | Ok held -> return Ok(held |> Array.map fst |> List.ofArray |> subjectsOf)
+                                    | _ -> return Ok(subjectsOf (carried @ replaced))
                                 }
 
-                                let result: FactTableCommit = {
-                                    Watermark = watermark
-                                    RowCount = rows.Length
-                                    // The delegate writes no fact: the table IS the
-                                    // population, and only a quote mints one.
-                                    FactsWritten = 0
-                                    Change = FactTableSnapshot.changes table.Hierarchy replaced written
-                                    BatchDigest = BatchAssertReceipt.empty.Digest
-                                }
-
-                                // The reach of the table after the commit: the
-                                // carried rows and the run's.
-                                let reach = reachOf table run.RunId watermark tableRows
-
-                                let committed = FactTableRun.commit result opened
-
-                                // The run's imported lineages are recorded before
-                                // it becomes current, so every walk that reads
-                                // the current run finds them.
-                                let! recorded = async {
-                                    match!
-                                        FactTableRunProvenance.read storage scopeId (tables.ProvenanceName run.RunId)
-                                    with
-                                    | Error e -> return Error e
-                                    | Ok provenance -> return! tables.RecordLineages(scopeId, table.Id, provenance)
-                                }
-
-                                match recorded with
+                                match before with
                                 | Error e -> return Error e
-                                | Ok() ->
-                                    match!
-                                        FactTableBlobIo.put storage scopeId (tables.RowsName table.Id next) image
-                                    with
+                                | Ok before ->
+                                    let subjects =
+                                        let less = subjectsOf replaced
+                                        let more = subjectsOf delivered
+
+                                        Set.union (before |> Map.keys |> Set.ofSeq) (more |> Map.keys |> Set.ofSeq)
+                                        |> Seq.choose (fun subject ->
+                                            let count (m: Map<string list, int>) =
+                                                m |> Map.tryFind subject |> Option.defaultValue 0
+
+                                            match count before - count less + count more with
+                                            | n when n > 0 -> Some { Subject = subject; Rows = n }
+                                            | _ -> None)
+                                        |> List.ofSeq
+
+                                    // The run's reach: the table's after the
+                                    // commit. Its comparable counts move by the
+                                    // rows replaced and delivered; a table
+                                    // carried over is counted whole.
+                                    let comparable =
+                                        match current with
+                                        | Some({ Image = DelegateImage.Periods _ } as state) ->
+                                            let less = comparableOf table replaced
+                                            let more = comparableOf table delivered
+
+                                            table.Columns
+                                            |> List.map (fun column ->
+                                                let count (m: Map<string, int>) =
+                                                    m |> Map.tryFind column.Metric |> Option.defaultValue 0
+
+                                                column.Metric,
+                                                count state.Run.ComparableByColumn - count less + count more)
+                                            |> Map.ofList
+                                        | _ -> comparableOf table (carried @ delivered)
+
+                                    let watermark: FactTableWatermark = {
+                                        TableId = table.Id
+                                        Sequence = next
+                                        CommittedAt = now ()
+                                        ContentDigest = FactTablePeriodLayout.digest table.Id periods
+                                    }
+
+                                    let result: FactTableCommit = {
+                                        Watermark = watermark
+                                        RowCount = rows.Length
+                                        // The delegate writes no fact: the table
+                                        // IS the population, and only a quote
+                                        // mints one.
+                                        FactsWritten = 0
+                                        Change =
+                                            FactTableSnapshot.changes
+                                                table.Hierarchy
+                                                (current
+                                                 |> Option.map (fun c ->
+                                                     FactTableSnapshot.ofRows
+                                                         table
+                                                         c.Run.Watermark.Sequence
+                                                         (replaced |> List.map DelegateStoredRow.row)))
+                                                written
+                                        BatchDigest = BatchAssertReceipt.empty.Digest
+                                    }
+
+                                    let reach: DelegateRun = {
+                                        TableId = table.Id
+                                        RunId = run.RunId
+                                        Watermark = watermark
+                                        RowCount = periods |> List.sumBy _.Rows
+                                        SubjectCount = subjects.Length
+                                        ComparableByColumn = comparable
+                                        PeriodFrom =
+                                            periods
+                                            |> List.tryHead
+                                            |> Option.map (fun _ -> periods |> List.map _.From |> List.min)
+                                        PeriodTo =
+                                            periods
+                                            |> List.tryHead
+                                            |> Option.map (fun _ -> periods |> List.map _.To |> List.max)
+                                    }
+
+                                    let landed = { Run = reach; Commit = result }
+                                    let committed = FactTableRun.commit result opened
+                                    let writers = carriedRuns |> Map.add reach.RunId reach
+
+                                    let appendByRun = table.HistoryMode = FactTableHistoryMode.AppendByRun
+
+                                    // A chunk this commit wrote is read by
+                                    // nothing once the commit has failed.
+                                    let discard () = async {
+                                        for name, _, _ in chunks do
+                                            let! _ = storage.Delete(scopeId, tables.ChunkName table.Id name) // best-effort-write: a chunk no head names is read by nothing
+
+                                            ()
+                                    }
+
+                                    let rec put (writes: (string * string) list) = async {
+                                        match writes with
+                                        | [] -> return Ok()
+                                        | (name, text) :: rest ->
+                                            match! storage.Upload(scopeId, name, Text.Encoding.UTF8.GetBytes text) with
+                                            | Error e ->
+                                                return
+                                                    Error(
+                                                        FactTableStorageFailure(
+                                                            sprintf "write of '%s' failed: %s" name e
+                                                        )
+                                                    )
+                                            | Ok _ -> return! put rest
+                                    }
+
+                                    let blob (value: 'T) = FactTableBlobIo.serialize value
+
+                                    // The chunks, the tally and (an
+                                    // append-by-run table) the commit's record,
+                                    // then the swap: the head moves here, its
+                                    // periods with it, in one write.
+                                    let writes = [
+                                        for name, held, _ in chunks do
+                                            let chunk: DelegateChunk = {
+                                                Runs =
+                                                    held
+                                                    |> List.choose _.WrittenBy
+                                                    |> List.distinct
+                                                    |> List.choose writers.TryFind
+                                                Rows =
+                                                    held |> List.sortBy (fun r -> r.Subject, r.Period.From, r.Period.To)
+                                            }
+
+                                            tables.ChunkName table.Id name, blob chunk
+
+                                        tables.TallyName table.Id, blob { Sequence = next; Subjects = subjects }
+
+                                        if appendByRun then
+                                            let record: DelegateCommitRecord = {
+                                                Run = reach
+                                                Replaced = replacing
+                                                Written = writtenPeriods
+                                            }
+
+                                            tables.CommitName table.Id next, blob record
+
+                                        tables.PeriodHeadName table.Id, blob { Current = landed; Periods = periods }
+                                    ]
+
+                                    // The run's imported lineages are recorded
+                                    // before it becomes current, so every walk
+                                    // that reads the current run finds them.
+                                    let! recorded = async {
+                                        match!
+                                            FactTableRunProvenance.read
+                                                storage
+                                                scopeId
+                                                (tables.ProvenanceName run.RunId)
+                                        with
+                                        | Error e -> return Error e
+                                        | Ok provenance -> return! tables.RecordLineages(scopeId, table.Id, provenance)
+                                    }
+
+                                    match recorded with
                                     | Error e -> return Error e
                                     | Ok() ->
-                                        // The swap: the table's current run moves here.
-                                        let head' = {
-                                            Commits = head.Commits @ [ { Run = reach; Commit = result } ]
-                                        }
-
-                                        match! FactTableBlobIo.put storage scopeId (tables.HeadName table.Id) head' with
-                                        | Error e -> return Error e
+                                        match! put writes with
+                                        | Error e ->
+                                            do! discard ()
+                                            return Error e
                                         | Ok() ->
                                             match! putRecord scopeId committed with
                                             | Error e -> return Error e
                                             | Ok() ->
+                                                // A replace table keeps only what
+                                                // its head names: the chunks of the
+                                                // periods replaced go, and so does a
+                                                // table carried over from the
+                                                // earlier layout. A refused delete
+                                                // leaves bytes nothing reads.
+                                                if not appendByRun then
+                                                    let named = periods |> List.map _.Chunk |> Set.ofList
+
+                                                    let! gone =
+                                                        match current with
+                                                        | Some({
+                                                                   Image = DelegateImage.Periods entries
+                                                               }) ->
+                                                            entries
+                                                            |> List.map _.Chunk
+                                                            |> List.distinct
+                                                            |> List.filter (named.Contains >> not)
+                                                            |> List.map (tables.ChunkName table.Id)
+                                                            |> async.Return
+                                                        | Some _ -> async {
+                                                            let! images =
+                                                                storage.List(scopeId, tables.RowsPrefix table.Id)
+
+                                                            return images @ [ tables.HeadName table.Id ]
+                                                          }
+                                                        | None -> async.Return []
+
+                                                    for name in gone do
+                                                        let! _ = storage.Delete(scopeId, name) // best-effort-write: what the head no longer names is read by nothing
+
+                                                        ()
+
                                                 do! endRun scopeId
 
                                                 do!
@@ -2091,18 +2636,37 @@ type DelegateTableWriter
                                                         (Some result)
                                                         None
 
+                                                // A refresh that failed is
+                                                // retried by the next commit over
+                                                // every period, not only its slice.
                                                 match store () with
                                                 | Some composed ->
-                                                    let! _ =
+                                                    let marker = tables.RefreshName table.Id
+                                                    let! missed = storage.Exists(scopeId, marker)
+
+                                                    let! refreshed =
                                                         DelegateRefresh.afterCommit
                                                             composed
                                                             tables
                                                             delegates
                                                             scope
-                                                            table.Id
-                                                            reach
+                                                            {
+                                                                Run = reach
+                                                                Image = DelegateImage.Periods periods
+                                                            }
+                                                            (if missed then None else options.Slice)
 
-                                                    ()
+                                                    match refreshed, missed with
+                                                    | Ok _, true ->
+                                                        let! _ = storage.Delete(scopeId, marker) // best-effort-write: a marker left standing costs the next commit a whole refresh, never a stale head
+
+                                                        ()
+                                                    | Error _, false ->
+                                                        let mark = Text.Encoding.UTF8.GetBytes "{}"
+                                                        let! _ = storage.Upload(scopeId, marker, mark) // best-effort-write: a refresh missed and not marked is retried by the read path, which retires stale heads on its own
+
+                                                        ()
+                                                    | _ -> ()
                                                 | None -> ()
 
                                                 return Ok result
@@ -2124,31 +2688,25 @@ type DelegateTableWriter
                 match registrations.TryGetTable tableId with
                 | None -> return Error(FactTableUndeclared tableId)
                 | Some table ->
-                    // A delegated table holds ONE row image per committed run,
-                    // and every row of it names the run that wrote it. A run
-                    // with a period slice carries every row outside its slice
-                    // forward under that row's own run, so a slice over an
-                    // image whose rows predate attribution is refused here,
-                    // before the table is held: carried, those rows could
-                    // name no writer.
+                    // Every row a delegated table holds names the run that wrote
+                    // it. A run with a period slice leaves every row outside its
+                    // slice in place under that row's own run, so a slice over
+                    // an image stored before rows were attributed is refused
+                    // here, before the table is held: carried over, those rows
+                    // could name no writer.
                     let! normalised = async {
                         match FactTableRunOptions.normalise (defaultArg options FactTableRunOptions.none) with
                         | Error reason -> return Error(FactTableRunOptionsRefused(table.Id, reason))
                         | Ok({ Slice = Some slice } as o) ->
-                            match! loadHead scopeId tableId with
+                            match! tables.State(scopeId, tableId) with
                             | Error e -> return Error e
-                            | Ok head ->
-                                let sequence =
-                                    head.Commits
-                                    |> List.tryLast
-                                    |> Option.map _.Run.Watermark.Sequence
-                                    |> Option.defaultValue 0L
-
-                                match! unattributedCarried scopeId tableId sequence slice with
+                            | Ok(Some({ Image = DelegateImage.Whole } as state)) ->
+                                match! unattributedCarried scopeId tableId state.Run.Watermark.Sequence slice with
                                 | Error e -> return Error e
                                 | Ok [] -> return Ok o
                                 | Ok unattributed ->
                                     return Error(FactTableRunOptionsRefused(table.Id, unattributedRefusal unattributed))
+                            | Ok _ -> return Ok o
                         | Ok o -> return Ok o
                     }
 
@@ -2171,9 +2729,9 @@ type DelegateTableWriter
                         | Error e -> return Error e
                         | Ok() ->
                             let! opened = async {
-                                match! loadHead scopeId tableId with
+                                match! tables.State(scopeId, tableId) with
                                 | Error e -> return Error e
-                                | Ok head ->
+                                | Ok state ->
                                     // What the run declared rides its record
                                     //, so every row it carries is
                                     // minted under its inputs and method.
@@ -2183,10 +2741,7 @@ type DelegateTableWriter
                                             runId
                                             table.SchemaVersion
                                             openedAt
-                                            (head.Commits
-                                             |> List.tryLast
-                                             |> Option.map _.Run.Watermark.Sequence
-                                             |> Option.defaultValue 0L)
+                                            (state |> Option.map _.Run.Watermark.Sequence |> Option.defaultValue 0L)
                                             (FactTableRunOptions.toRun declared)
 
                                     // The provenance first, as the default writer keeps it:
@@ -2341,7 +2896,7 @@ type DelegateTableWriter
                 match registrations.TryGetTable tableId with
                 | None -> return Error(FactTableUndeclared tableId)
                 | Some table ->
-                    match! loadHead scopeId tableId with
+                    match! tables.Committed(scopeId, tableId) with
                     | Error e -> return Error e
                     | Ok head ->
                         match!
@@ -2356,7 +2911,7 @@ type DelegateTableWriter
                         | Error e -> return Error e
                         | Ok latest ->
                             let at = now ()
-                            let lastCommit = head.Commits |> List.tryLast |> Option.map _.Commit
+                            let lastCommit = head |> Option.map _.Commit
 
                             return
                                 Ok {

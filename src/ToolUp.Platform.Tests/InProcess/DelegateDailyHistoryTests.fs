@@ -903,10 +903,13 @@ type private Measured = {
 type private Year = {
     History: FactTableHistoryMode
     At: Map<int, Measured>
-    /// Bytes held under the row images at the year's end.
+    /// Bytes held at the year's end by what keeps the table's rows: its
+    /// chunks, and any whole images.
     HeldRows: int64
-    /// Bytes of the newest row image.
-    NewestImage: int64
+    /// Bytes of the commit records an `AsOf` read walks, which hold no rows.
+    CommitRecords: int64
+    /// Bytes of the table's current rows, written out once.
+    RowsOnce: int64
 }
 
 let private reportJob (delivery: Delivery) =
@@ -955,11 +958,34 @@ let private yearOf (history: FactTableHistoryMode) (delegated: bool) (days: int)
             deliver w n "a" (rowsOf n 0m) |> ignore
             n <- n + 1
 
+    let once =
+        if delegated then
+            let tables = DelegateTableStore(w.Storage)
+
+            let rows =
+                async {
+                    match! tables.Current(w.Scope.ScopeId, TableId) with
+                    | Ok(Some state) ->
+                        match! tables.Written(w.Scope.ScopeId, state, None) with
+                        | Ok rows -> return rows |> Array.map fst |> List.ofArray
+                        | Error e -> return failtestf "the table's rows: %s" e
+                    | Ok None -> return failtest "the table never committed"
+                    | Error e -> return failtestf "the table's state: %s" e
+                }
+                |> Async.RunSynchronously
+
+            int64 (Encoding.UTF8.GetByteCount(FactTableBlobIo.serialize rows))
+        else
+            0L
+
     {
         History = history
         At = at
-        HeldRows = w.Storage.Held(DelegateRoot + "rows/")
-        NewestImage = w.Storage.Newest(DelegateRoot + "rows/")
+        HeldRows =
+            [ "chunks/"; "rows/" ]
+            |> List.sumBy (fun prefix -> w.Storage.Held(DelegateRoot + prefix))
+        CommitRecords = w.Storage.Held(DelegateRoot + "commits/")
+        RowsOnce = once
     }
 
 /// Each year is built once and shared by every reading of it.
@@ -1050,7 +1076,13 @@ let private recordLines (mode: string) (year: Year) = [
         sprintf "%s day %d series to day %d: %d point(s); first %s" mode n n first.Points (costText first.Cost)
         sprintf "%s day %d series to day %d again: %d point(s); %s" mode n n second.Points (costText second.Cost)
 
-    sprintf "%s row images held at day %d: %d B; the newest image %d B" mode Days year.HeldRows year.NewestImage
+    sprintf
+        "%s rows held at day %d: %d B; the table's rows once %d B; commit records %d B"
+        mode
+        Days
+        year.HeldRows
+        year.RowsOnce
+        year.CommitRecords
 ]
 
 let private defaultLines (year: Year) = [
@@ -1080,8 +1112,18 @@ let private defaultLines (year: Year) = [
 
 // ─── Tests ───────────────────────────────────────────────────────────
 
+/// How many times day 10's operations day 360's may make: none more.
+[<Literal>]
+let private OperationsMultiple = 1
+
+/// How many times the table's rows written once its storage may hold: the
+/// current rows, and the rows replaced since that an `AsOf` read needs.
+[<Literal>]
+let private HeldMultiple = 2L
+
 /// The bytes a day's cost may add for each day the table held in between,
-/// as the default writer's slice-cost law allows.
+/// as the default writer's slice-cost law allows: the table's head names
+/// each period it holds, with that period's digest.
 let private allowance =
     int64 (Late - Early)
     * ToolUp.Platform.Tests.Contracts.IFactTableWriterContract.SliceCostBytesPerHeldPeriod
@@ -1092,25 +1134,36 @@ let private notGrown (what: string) (early: Traffic) (late: Traffic) =
 
     Expect.isLessThanOrEqual late.BytesRead (early.BytesRead + allowance) ("bytes read — " + figures)
     Expect.isLessThanOrEqual late.BytesWritten (early.BytesWritten + allowance) ("bytes written — " + figures)
-    Expect.isLessThanOrEqual late.Operations early.Operations ("operations — " + figures)
+
+    Expect.isLessThanOrEqual
+        late.Operations
+        (OperationsMultiple * early.Operations)
+        (sprintf "operations, within %dx day %d's — %s" OperationsMultiple Early figures)
 
 let private costTests (mode: string) (year: Lazy<Year>) = [
 
-    ptestCase $"a sliced commit costs its slice, not the history the table holds ({mode})"
-    <| fun () ->
+    test $"a sliced commit costs its slice, not the history the table holds ({mode})" {
         let early = year.Force().At[Early].Delivered.Commit
         let late = year.Force().At[Late].Delivered.Commit
         notGrown "the commit under the delegate layout" early.Traffic.Table late.Traffic.Table
         notGrown "the commit in the fact tier" early.Traffic.Tier late.Traffic.Tier
+    }
 
-    ptestCase $"a table holds each committed row once, not once in every later image ({mode})"
-    <| fun () ->
+    test $"a table holds each committed row once, not once in every later image ({mode})" {
         let y = year.Force()
+
+        Expect.isGreaterThan y.RowsOnce 0L "the table's rows were read back"
 
         Expect.isLessThanOrEqual
             y.HeldRows
-            (2L * y.NewestImage)
-            (sprintf "row images held at day %d: %d B; the newest image alone: %d B" Days y.HeldRows y.NewestImage)
+            (HeldMultiple * y.RowsOnce)
+            (sprintf
+                "rows held at day %d: %d B, within %dx the table's rows written once: %d B"
+                Days
+                y.HeldRows
+                HeldMultiple
+                y.RowsOnce)
+    }
 
     test $"a delivery trigger's observation reads the run it observes, not every run of the table ({mode})" {
         let earlyCost, earlyRecords = year.Force().At[Early].Delivered.Observation
@@ -1124,12 +1177,12 @@ let private costTests (mode: string) (year: Lazy<Year>) = [
         notGrown "the observation" earlyCost.Traffic.Table lateCost.Traffic.Table
     }
 
-    ptestCase $"a point read of one day costs the same on day {Late} as on day {Early} ({mode})"
-    <| fun () ->
+    test $"a point read of one day costs the same on day {Late} as on day {Early} ({mode})" {
         let _, early = year.Force().At[Early].Quoted
         let _, late = year.Force().At[Late].Quoted
         notGrown "the point read under the delegate layout" early.Traffic.Table late.Traffic.Table
         notGrown "the point read in the fact tier" early.Traffic.Tier late.Traffic.Tier
+    }
 
     ptestCase $"a triggered narrative job's grounding read costs the same on day {Late} as on day {Early} ({mode})"
     <| fun () ->
@@ -1203,14 +1256,23 @@ let tests =
             for _, year in modes do
                 let y = year.Force()
 
+                // Its chunk, the subject tally, the head, the run record and
+                // the table's standing; an append-by-run table also records
+                // what the commit replaced.
+                let writes, what =
+                    match y.History with
+                    | FactTableHistoryMode.AppendByRun -> 6, "its chunk, its commit record, "
+                    | FactTableHistoryMode.Replace -> 5, "its chunk, "
+
                 for n in [ Early; Late ] do
                     Expect.equal
                         y.At[n].Delivered.Commit.Traffic.Table.Writes
-                        4
+                        writes
                         (sprintf
-                            "%A day %d: the commit wrote its image, the head, the run record and the table's standing"
+                            "%A day %d: the commit wrote %sthe subject tally, the head, the run record and the table's standing"
                             y.History
-                            n)
+                            n
+                            what)
         }
 
         for mode, year in modes do

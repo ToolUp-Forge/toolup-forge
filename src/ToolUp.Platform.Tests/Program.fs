@@ -73,6 +73,10 @@ let private registeredTests =
             "DefaultFactTableWriter"
             "_fact-tables/"
             IFactTableWriterContract.defaultWriterOn
+        IFactTableWriterContract.sliceCostTests
+            "DelegateTableWriter"
+            "_delegate-tables/"
+            IFactTableWriterContract.delegateWriterOn
         IFactTableWriterContract.defaultWriterPeriodLayoutTests
         IFactTableWriterContract.preflightTests
         IFactTableWriterContract.tests

@@ -149,10 +149,11 @@ let private cell (w: DelegatedWorld) (sku: string) (m: int) : Fact =
     |> List.filter (fun f -> f.Period = month m)
     |> List.exactlyOne
 
-/// Rewrite every stored image as an earlier release left it: no row names its
-/// writer.
+/// Rewrite the table as an earlier release left it: one whole image per
+/// commit, no row naming its writer.
 let private forgetAttribution (w: DelegatedWorld) =
     let scope = w.Scope.ScopeId
+    DelegateFactTests.storeInEarlierLayout w.Storage scope table.Id
 
     for name in w.Storage.List(scope, "_delegate-tables/rows/") |> Async.RunSynchronously do
         let image =
@@ -227,9 +228,10 @@ let private attributionTests =
                 october.FactId
                 "the carried row is minted under the run the head named as its writer"
 
+            // The slice carried the table over into rows kept by period, and a
+            // replace table keeps no earlier image.
             let again = attribute w false
-            Expect.isTrue (again.Images |> List.forall (fun i -> i.Unattributed = 0)) "a second run finds nothing"
-            Expect.hasLength again.Images 2 "and examines both images"
+            Expect.isEmpty again.Images "a second run finds no image to attribute"
         }
     ]
 
