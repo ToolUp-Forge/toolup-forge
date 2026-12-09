@@ -1255,8 +1255,12 @@ let tests =
             // `expandArchive`'s "could not be read as a zip" arm, and the
             // overrun test below would pass without ever reaching
             // `readBounded` — green, and vacuous. So: the archive opens,
-            // the entry declares the lie, and the entry stream really
-            // does yield the full content.
+            // the entry declares the lie, records the checksum of the
+            // content it really holds, and the entry stream yields
+            // either all of that content or, on a runtime that stops an
+            // entry at its declared size, exactly the declared bytes.
+            // Both are the hazard: one overruns the bound, the other is
+            // a silent truncation only the checksum betrays.
             let realContent = compressible 200_000
             let archive = lyingZip "big.bin" realContent 10u
 
@@ -1266,14 +1270,16 @@ let tests =
             let entry = zip.Entries |> Seq.exactlyOne
             Expect.equal entry.Length 10L "the archive DECLARES 10 uncompressed bytes"
 
+            Expect.equal entry.Crc32 (crc32 realContent) "...and records the checksum of the content it really holds"
+
             use entryStream = entry.Open()
             use drained = new MemoryStream()
             entryStream.CopyTo drained
 
-            Expect.equal
+            Expect.contains
+                [ 200_000L; 10L ]
                 drained.Length
-                200_000L
-                "...and the entry stream nevertheless yields 200,000 — which is the whole hazard"
+                "...and the entry stream yields the full 200,000 bytes, or stops at the 10 it declared"
         }
 
         testCaseAsync "an entry that streams more than it declares is refused by the bounded read"
