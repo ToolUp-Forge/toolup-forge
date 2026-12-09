@@ -3723,13 +3723,15 @@ let private readVector (p: Profile) (file: string) =
 let reduceDelegateFacts (doc: JsonElement) : string list =
     nodesOfKind "delegateFacts" doc |> List.collect (prop "tables" >> strings)
 
+/// The ids of the fact tables a composition's units declare, in order.
+let private declaredTableIds (doc: JsonElement) : string list =
+    nodesOfKind "moduleRef" doc
+    |> List.collect (elements "factTables")
+    |> List.choose (str "id")
+
 /// §P4.113, as each entry naming a table no unit declares. A blank entry is §P4.114's.
 let private delegateUndeclaredFaults (doc: JsonElement) : string list =
-    let declared =
-        nodesOfKind "moduleRef" doc
-        |> List.collect (elements "factTables")
-        |> List.choose (str "id")
-        |> Set.ofList
+    let declared = Set.ofList (declaredTableIds doc)
 
     reduceDelegateFacts doc
     |> List.filter (fun table -> not (String.IsNullOrWhiteSpace table || declared.Contains table))
@@ -3782,11 +3784,7 @@ let delegateFactsFindings (p: Profile) (read: string -> JsonElement) : string li
 
             let accepted = str "kind" e = Some "round-trip" || str "kind" e = Some "accept"
 
-            let heldAsFacts =
-                nodesOfKind "moduleRef" doc
-                |> List.collect (elements "factTables")
-                |> List.choose (str "id")
-                |> List.except (reduceDelegateFacts doc)
+            let heldAsFacts = declaredTableIds doc |> List.except (reduceDelegateFacts doc)
 
             if accepted && not nodes.IsEmpty && not heldAsFacts.IsEmpty then
                 delegating <- delegating + 1
