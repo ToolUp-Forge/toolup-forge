@@ -1599,6 +1599,33 @@ composition that declares no routine registers none, so its derived facts are de
 moved. The profile refuses a second routine for one operation, a blank rationale, a blank, empty or repeated entry, and
 an accepting scope no declared policy carries (§P4.115–§P4.118).
 
+### A composition can count a routine's crossings
+
+A routine clears; it does not count. A crossing it clears once it clears every time, so a routine with no budget releases
+through it without limit, and the budget gate charges only a routine whose operation a `DeclassificationBudget` names. A
+host composed by hand declares those in code (`DeclassificationBudgetConfig.create`, on
+`FactsComposeOptions.DeclassificationBudgets`). A host composed from a composition declares them on the routine: from
+profile version 8.6 a `declassificationRoutine` may carry a `budget`
+([`spec/composition-profile.md`](../../spec/composition-profile.md), §P3.26):
+
+- `countedCrossings`, the ceiling: how many disclosures through the routine each contributing party may be charged for
+  in one epoch, from 1 (`DeclassificationCharge.CountedCrossings`);
+- `epoch`, when each party's count starts again: `perpetual` (the default, `PerpetualBudget`), `daily` or `monthly`;
+- `withholdCharge`, whether a disclosure the gate denies is charged: `charged` (the default, `WithholdCharged`) or
+  `free`.
+
+Each reduces to `DeclassificationBudget.countedCrossings` with `withEpoch` and `withWithholdCharge`, and the budgets of
+every routine that declares one are gathered into the one `DeclassificationBudgetConfig` the gate reserves and settles
+through: a crossing is reserved before the verdict and settled after, and an exhausted ceiling and an unreadable ledger
+both deny. There is no epsilon charge in the profile: `ChargedEpsilon` needs the noise mechanism a routine draws from,
+and a deployment that has one still declares that budget in code. Nor does the profile state a reservation's lifetime,
+which is the host's (forge's default, fifteen minutes), or the ledger, which the host composes: an
+`InMemoryPrivacyBudgetLedger` counts per process and starts again at a restart, so a deployment that claims the ceiling
+across restarts or replicas composes a durable one, such as `BlobPrivacyBudgetLedger`, and never one that records
+nothing. A routine that declares no budget is decided exactly as before the profile moved. The profile refuses a budget
+whose ceiling is not a count string from 1 (§P4.119), and an epoch or a withhold charge outside its vocabulary
+(`token-unregistered`).
+
 ## What the fact browse lets a resolver set (Phase 1162)
 
 The browse (`FactBrowseView`, module `FactBrowseLinks.ModuleId`) is the client module every grounded deployment

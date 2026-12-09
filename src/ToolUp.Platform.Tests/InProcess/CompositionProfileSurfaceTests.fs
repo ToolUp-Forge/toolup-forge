@@ -302,6 +302,8 @@ let private tokenSections = [
     "§P2.29.5 A format object's `kind`", "forecasts.declarations.format.kind"
     "§P2.29.6 A format object's `scale`", "forecasts.declarations.format.scale"
     "§P2.30 `declassificationRoutine.operation`", "declassificationRoutine.operation"
+    "§P2.31 `declassificationRoutine.budget.epoch`", "declassificationRoutine.budget.epoch"
+    "§P2.32 `declassificationRoutine.budget.withholdCharge`", "declassificationRoutine.budget.withholdCharge"
 ]
 
 let documentFindings (p: Profile) : string list = [
@@ -2987,19 +2989,48 @@ let narrativeLearningFindings (p: Profile) (read: string -> JsonElement) : strin
 
 // ── 3p. a declassification routine ───────────────────────────────────
 
-/// The four rules of a declassification routine (§P4.115–§P4.118), in the order the document states them.
+/// The five rules of a declassification routine (§P4.115–§P4.119), in the order the document states them.
 let private routineRules = [
     "declassification-routine-duplicate"
     "declassification-routine-rationale-blank"
     "declassification-routine-malformed"
     "declassification-routine-scope-undeclared"
+    "declassification-routine-ceiling-invalid"
 ]
 
-/// §P2.30 and §P4.115–§P4.118 over one composition: each rule a routine fails, with the ids of the nodes that fail it. A
-/// member the grammar refuses (absent, or not a string) is the grammar's, and is not judged here.
-let private routineFaults (operations: string list) (doc: JsonElement) : (string * string list) list =
+/// The closed slots a routine's members range over: its operation (§P2.30) and its budget's epoch and withhold charge
+/// (§P2.31, §P2.32), each with the member of the routine, or of its budget, that carries it.
+let private routineSlots = [
+    "declassificationRoutine.operation", "operation"
+    "declassificationRoutine.budget.epoch", "epoch"
+    "declassificationRoutine.budget.withholdCharge", "withholdCharge"
+]
+
+/// A routine's budget, when it carries one as an object.
+let private budgetOf (routine: JsonElement) =
+    prop "budget" routine
+    |> Option.filter (fun b -> b.ValueKind = JsonValueKind.Object)
+
+/// §P2.30–§P2.32 and §P4.115–§P4.119 over one composition, with `tokens` naming each slot's vocabulary: each rule a
+/// routine fails, with the ids of the nodes that fail it. A member the grammar refuses (absent, or not a string) is the
+/// grammar's, and is not judged here, save the budget's ceiling, whose every fault is §P4.119's.
+let private routineFaults (tokens: string -> string list) (doc: JsonElement) : (string * string list) list =
     let routines = nodesOfKind "declassificationRoutine" doc
     let idOf = str "id" >> Option.defaultValue "?"
+    let operations = tokens "declassificationRoutine.operation"
+
+    let outside (routine: JsonElement) =
+        routineSlots
+        |> List.exists (fun (slot, name) ->
+            let holder =
+                if name = "operation" then
+                    Some routine
+                else
+                    budgetOf routine
+
+            holder
+            |> Option.bind (str name)
+            |> Option.exists (fun token -> not (List.contains token (tokens slot))))
 
     let declaredScopes =
         nodesOfKind "moduleRef" doc
@@ -3011,13 +3042,12 @@ let private routineFaults (operations: string list) (doc: JsonElement) : (string
         [ "acceptingScopes"; "versions" ]
         |> List.choose (fun name -> stringArray name n)
 
-    let registered, unregistered =
+    let registered =
         routines
-        |> List.filter (str "operation" >> Option.isSome)
-        |> List.partition (str "operation" >> Option.exists (fun o -> List.contains o operations))
+        |> List.filter (str "operation" >> Option.exists (fun o -> List.contains o operations))
 
     [
-        "token-unregistered", unregistered |> List.map idOf
+        "token-unregistered", routines |> List.filter outside |> List.map idOf
         "declassification-routine-duplicate",
         registered
         |> List.groupBy (str "operation")
@@ -3043,29 +3073,36 @@ let private routineFaults (operations: string list) (doc: JsonElement) : (string
             |> Option.defaultValue []
             |> List.exists (fun s -> not (String.IsNullOrWhiteSpace s || declaredScopes.Contains s)))
         |> List.map idOf
+        "declassification-routine-ceiling-invalid",
+        routines
+        |> List.filter (fun n ->
+            budgetOf n
+            |> Option.exists (str "countedCrossings" >> countString >> Option.forall (fun c -> c < 1)))
+        |> List.map idOf
     ]
     |> List.filter (snd >> List.isEmpty >> not)
 
-/// The operation vocabulary and the four rules, executed over every vector with `read` supplying each composition, as
+/// The three vocabularies and the five rules, executed over every vector with `read` supplying each composition, as
 /// the answer gate's are: a vector refused under one must fail it and no other, every other vector must pass them all,
-/// an accepted vector must carry a routine naming both a party and a version, and the registry must list each class.
+/// an accepted vector must carry a routine naming both a party and a version and one declaring a budget with its
+/// epoch, and the registry must list each class.
 let declassificationRoutineFindings (p: Profile) (read: string -> JsonElement) : string list = [
-    let operations =
-        tokensOf p "declassificationRoutine.operation"
-        |> Option.bind (prop "tokens")
-        |> strings
+    let tokens slot =
+        tokensOf p slot |> Option.bind (prop "tokens") |> strings
 
     let mutable carried = 0
+    let mutable budgeted = 0
     let refused = Collections.Generic.HashSet<string>()
 
-    if operations.IsEmpty then
-        "the registry declares no declassificationRoutine.operation vocabulary"
+    for slot, _ in routineSlots do
+        if (tokens slot).IsEmpty then
+            sprintf "the registry declares no %s vocabulary" slot
 
     for e in vectorEntries p do
         let id = str "id" e |> Option.defaultValue "?"
         let doc = read (str "file" e |> Option.defaultValue "")
         let routines = nodesOfKind "declassificationRoutine" doc
-        let failed = routineFaults operations doc |> List.map fst
+        let failed = routineFaults tokens doc |> List.map fst
 
         match str "reject" e with
         | Some rule when
@@ -3094,6 +3131,13 @@ let declassificationRoutineFindings (p: Profile) (read: string -> JsonElement) :
             then
                 carried <- carried + 1
 
+            if
+                accepted
+                && routines
+                   |> List.exists (budgetOf >> Option.exists (prop "epoch" >> Option.isSome))
+            then
+                budgeted <- budgeted + 1
+
     let registered = strings (prop "refusalClasses" p.Registry)
 
     for rule in "token-unregistered" :: routineRules do
@@ -3106,6 +3150,9 @@ let declassificationRoutineFindings (p: Profile) (read: string -> JsonElement) :
 
     if carried = 0 then
         "no accepted vector carries a routine naming a party and a version, so §P3.26 went untested"
+
+    if budgeted = 0 then
+        "no accepted vector carries a routine declaring a budget with its epoch, so a routine's budget went untested"
 ]
 
 // ── 3m. a tolerance trigger's derived figure ─────────────────────────
@@ -5144,7 +5191,10 @@ let surfaceFindings (p: Profile) (surface: Surface) : string list = [
             both
                 "DeclassificationRoutine fields"
                 (routine.Name, FSharpType.GetRecordFields routine |> Array.map _.Name |> List.ofArray)
-                ("the profile's members", routineMembers |> List.choose (snd >> str "member"))
+                ("the profile's members",
+                 routineMembers
+                 |> List.filter (snd >> str "type" >> (=) (Some(clrName routine)))
+                 |> List.choose (snd >> str "member"))
 
     // The operation id the member a binding names holds: a literal, or a value a module binds.
     let heldOperationId (target: JsonElement) : Result<string, string> =
@@ -5217,6 +5267,142 @@ let surfaceFindings (p: Profile) (surface: Surface) : string list = [
         for builder in builders.EnumerateArray() do
             yield! resolveTarget "declassificationRoutine builder" builder
     | _ -> "declassificationRoutine: the surface binding names no builder"
+
+    // A routine's budget: every member of its shape is bound to a field of forge's budget, and every field is a member's,
+    // the routine's or named unregistered with a reason; the ceiling builds a case of the charge, and every other case
+    // is named unregistered; each epoch and withhold-charge token is bound to a case of its field's union, and every
+    // case is a token's; and the builders resolve.
+    let budgetBinding = routineBinding |> Option.bind (prop "budget")
+    let budgetMembers = budgetBinding |> Option.bind (prop "members") |> members
+
+    yield!
+        both
+            "declassificationRoutine.budget members"
+            ("the registry",
+             p.Registry
+             |> prop "shapes"
+             |> Option.bind (prop "declassificationRoutine.budget")
+             |> memberNames)
+            ("the surface binding", budgetMembers |> List.map fst)
+
+    for name, m in budgetMembers do
+        yield! resolveTarget (sprintf "declassificationRoutine.budget.%s" name) m
+
+        if (str "reducesTo" m |> Option.defaultValue "").Trim() = "" then
+            sprintf "declassificationRoutine.budget.%s: the binding states nothing it reduces to" name
+
+    let reasoned key =
+        budgetBinding
+        |> Option.bind (prop key)
+        |> members
+        |> List.map (fun (name, reason) ->
+            if reason.ValueKind <> JsonValueKind.String || reason.GetString().Trim() = "" then
+                Choice2Of2(sprintf "declassificationRoutine.budget %s %s: it is named with no reason" key name)
+            else
+                Choice1Of2 name)
+
+    let named key =
+        reasoned key
+        |> List.choose (function
+            | Choice1Of2 name -> Some name
+            | Choice2Of2 _ -> None)
+
+    for key in [ "routineFields"; "unregisteredFields"; "unregisteredCases" ] do
+        for fault in reasoned key do
+            match fault with
+            | Choice2Of2 message -> message
+            | Choice1Of2 _ -> ()
+
+    match
+        budgetMembers
+        |> List.tryHead
+        |> Option.map (fun (_, m) ->
+            resolveType (str "assembly" m |> Option.defaultValue "?") (str "type" m |> Option.defaultValue "?"))
+    with
+    | None -> "declassificationRoutine.budget: the surface binding binds no member to the budget"
+    | Some(Error msg) -> sprintf "declassificationRoutine.budget: %s" msg
+    | Some(Ok budget) ->
+        let fields = FSharpType.GetRecordFields budget
+
+        yield!
+            both
+                "DeclassificationBudget fields"
+                (budget.Name, fields |> Array.map _.Name |> List.ofArray)
+                ("the profile's budget members, the routine's fields and those named unregistered",
+                 (budgetMembers |> List.choose (snd >> str "member"))
+                 @ named "routineFields"
+                 @ named "unregisteredFields")
+
+        let fieldType (m: JsonElement) =
+            str "member" m
+            |> Option.bind (fun name -> fields |> Array.tryFind (fun f -> f.Name = name))
+            |> Option.map _.PropertyType
+            |> Option.filter FSharpType.IsUnion
+
+        let casesOf (t: Type) =
+            FSharpType.GetUnionCases t |> Array.map _.Name |> List.ofArray
+
+        // The charge: the member names the case it builds, which holds the ceiling alone, and every other case is
+        // named unregistered.
+        for name, m in budgetMembers |> List.filter (snd >> str "case" >> Option.isSome) do
+            match fieldType m with
+            | None -> sprintf "declassificationRoutine.budget.%s: %s holds no union" name budget.Name
+            | Some union ->
+                let case = str "case" m |> Option.defaultValue "?"
+
+                match FSharpType.GetUnionCases union |> Array.tryFind (fun c -> c.Name = case) with
+                | None -> sprintf "declassificationRoutine.budget.%s: %s has no case %s" name union.Name case
+                | Some c when c.GetFields() |> Array.map _.PropertyType <> [| typeof<int> |] ->
+                    sprintf
+                        "declassificationRoutine.budget.%s: %s.%s does not hold the one count the member states"
+                        name
+                        union.Name
+                        case
+                | Some _ -> ()
+
+                yield!
+                    both
+                        (sprintf "declassificationRoutine.budget.%s cases" name)
+                        (union.Name, casesOf union)
+                        ("the surface binding", case :: named "unregisteredCases")
+
+        // The epoch and the withhold charge: each token is bound to a case of its field's union, and every case is a
+        // token's.
+        for name, m in budgetMembers |> List.filter (snd >> prop "tokens" >> Option.isSome) do
+            let slot = "declassificationRoutine.budget." + name
+            let bound = prop "tokens" m |> members
+
+            yield! both slot ("the registry", registryTokens slot) ("the surface binding", bound |> List.map fst)
+
+            match fieldType m with
+            | None -> sprintf "%s: %s holds no union" slot budget.Name
+            | Some union ->
+                yield!
+                    both
+                        (sprintf "%s cases" slot)
+                        (union.Name, casesOf union)
+                        ("the surface binding's tokens",
+                         bound
+                         |> List.choose (fun (_, case) ->
+                             if case.ValueKind = JsonValueKind.String then
+                                 Some(case.GetString())
+                             else
+                                 None))
+
+        for slot, _ in routineSlots |> List.filter (fst >> (<>) "declassificationRoutine.operation") do
+            if
+                budgetMembers
+                |> List.exists (fun (name, m) ->
+                    "declassificationRoutine.budget." + name = slot && (prop "tokens" m).IsSome)
+                |> not
+            then
+                sprintf "%s: the surface binding binds no token of it" slot
+
+    match budgetBinding |> Option.bind (prop "builders") with
+    | Some builders when builders.ValueKind = JsonValueKind.Array && builders.GetArrayLength() > 0 ->
+        for builder in builders.EnumerateArray() do
+            yield! resolveTarget "declassificationRoutine.budget builder" builder
+    | _ -> "declassificationRoutine.budget: the surface binding names no builder"
 ]
 
 // ── the suite ─────────────────────────────────────────────────────────
@@ -6087,8 +6273,56 @@ let tests =
                     "declassification-routine"
                     "\"acceptingScopes\":[\"acme\"]"
                     "\"acceptingScopes\":[\"partner-c\"]"
-                "the accepted routine with its versions dropped, so no accepted routine names a version",
-                routineWith "declassification-routine" ",\"versions\":[\"units-trend@1\"]" ""
+                "the accepted routines with their versions dropped, so no accepted routine names a version",
+                vectorsWith declassificationRoutineFindings [
+                    "declassification-routine", ",\"versions\":[\"units-trend@1\"]", ""
+                    "declassification-routine-budget", ",\"versions\":[\"units-trend@1\"]", ""
+                ]
+                // a routine's budget refused, or accepted, for the wrong reason.
+                "the accepted budget with a ceiling of no crossing",
+                routineWith
+                    "declassification-routine-budget"
+                    "\"countedCrossings\":\"500\""
+                    "\"countedCrossings\":\"0\""
+                "the accepted budget with a ceiling that is not a count string",
+                routineWith
+                    "declassification-routine-budget"
+                    "\"countedCrossings\":\"500\""
+                    "\"countedCrossings\":\"-5\""
+                "the accepted budget with an epoch outside its vocabulary",
+                routineWith "declassification-routine-budget" "\"epoch\":\"monthly\"" "\"epoch\":\"weekly\""
+                "the accepted budget with a withhold charge outside its vocabulary",
+                routineWith
+                    "declassification-routine-budget"
+                    "\"epoch\":\"monthly\""
+                    "\"epoch\":\"monthly\",\"withholdCharge\":\"never\""
+                "the accepted budget with its epoch dropped, so no accepted budget names an epoch",
+                routineWith "declassification-routine-budget" ",\"epoch\":\"monthly\"" ""
+                "the ceiling vector given a ceiling of one crossing",
+                routineWith
+                    "reject-declassification-routine-ceiling-invalid"
+                    "\"countedCrossings\":\"0\""
+                    "\"countedCrossings\":\"1\""
+                "the ceiling vector also with an epoch outside its vocabulary",
+                routineWith
+                    "reject-declassification-routine-ceiling-invalid"
+                    "\"epoch\":\"monthly\""
+                    "\"epoch\":\"weekly\""
+                "the unknown-epoch vector given a registered epoch",
+                routineWith "reject-declassification-routine-unknown-epoch" "\"epoch\":\"weekly\"" "\"epoch\":\"daily\""
+                "the unknown-withhold-charge vector given a registered charge",
+                routineWith
+                    "reject-declassification-routine-unknown-withhold-charge"
+                    "\"withholdCharge\":\"never\""
+                    "\"withholdCharge\":\"free\""
+                "the ceiling class dropped from the registry",
+                declassificationRoutineFindings
+                    (registryWith "\"declassification-routine-ceiling-invalid\"" "\"planted-class\"")
+                    (readVector p)
+                "an epoch vocabulary dropped from the registry",
+                declassificationRoutineFindings
+                    (registryWith "\"declassificationRoutine.budget.epoch\": {" "\"plantedEpoch\": {")
+                    (readVector p)
                 "the duplicate vector's second routine for an unregistered operation",
                 routineWith
                     "reject-declassification-routine-duplicate"
@@ -6172,6 +6406,60 @@ let tests =
                 "a routine builder that is not there",
                 surfaceFindings
                     (withBinding (fun t -> t.Replace("\"member\": \"ofLists\"", "\"member\": \"plantedOfLists\"")))
+                    surface
+                // a routine's budget in the document and not the registry, or bound to what forge does not hold.
+                "a budget vocabulary the registry does not carry",
+                documentFindings {
+                    p with
+                        Document =
+                            p.Document.Replace(
+                                "### §P2.31 `declassificationRoutine.budget.epoch`",
+                                "### §P2.31 `declassificationRoutine.budget.plantedEpoch`"
+                            )
+                }
+                "an epoch token bound to no case of the epoch",
+                surfaceFindings
+                    (withBinding (fun t ->
+                        t.Replace("\"monthly\": \"MonthlyBudget\"", "\"monthly\": \"PlantedBudget\"")))
+                    surface
+                "a registered epoch token the binding does not bind",
+                surfaceFindings
+                    (withBinding (fun t ->
+                        t.Replace("\"monthly\": \"MonthlyBudget\"", "\"plantedMonthly\": \"MonthlyBudget\"")))
+                    surface
+                "a withhold-charge case no token is bound to",
+                surfaceFindings
+                    (withBinding (fun t -> t.Replace("\"free\": \"WithholdFree\"", "\"free\": \"WithholdCharged\"")))
+                    surface
+                "a budget member the binding does not bind",
+                surfaceFindings
+                    (withBinding (fun t -> t.Replace("\"countedCrossings\": {", "\"plantedCrossings\": {")))
+                    surface
+                "the ceiling bound to a charge case forge does not have",
+                surfaceFindings
+                    (withBinding (fun t ->
+                        t.Replace("\"case\": \"CountedCrossings\"", "\"case\": \"PlantedCrossings\"")))
+                    surface
+                "a charge case nobody named",
+                surfaceFindings
+                    (withBinding (fun t ->
+                        t.Replace("\"ChargedEpsilon\": \"A calibrated", "\"PlantedEpsilon\": \"A calibrated")))
+                    surface
+                "a budget field nobody registered",
+                surfaceFindings
+                    (withBinding (fun t -> t.Replace("\"ReservationTtl\": \"How long", "\"PlantedTtl\": \"How long")))
+                    surface
+                "a budget field named unregistered with no reason",
+                surfaceFindings
+                    (withBinding (fun t ->
+                        t.Replace(
+                            "\"NoiseMechanism\": \"The noise mechanism a routine that randomises draws from, which only a chargeable epsilon needs. The profile offers no epsilon charge and no vocabulary of mechanisms, so the reduction leaves it None, a deterministic routine.\"",
+                            "\"NoiseMechanism\": \" \""
+                        )))
+                    surface
+                "a budget builder that is not there",
+                surfaceFindings
+                    (withBinding (fun t -> t.Replace("\"member\": \"withEpoch\"", "\"member\": \"plantedWithEpoch\"")))
                     surface
                 // an address vector refused, or accepted, for the wrong reason.
                 "the accepted narrative selecting by a capture its page lacks",

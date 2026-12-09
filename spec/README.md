@@ -1,6 +1,6 @@
 # forge composition profile
 
-This folder publishes **forge's composition profile**, `server-app-host` 8.5: the vocabulary a composition carries when
+This folder publishes **forge's composition profile**, `server-app-host` 8.6: the vocabulary a composition carries when
 forge is the evaluator it reduces to. It is a profile of the
 [App-composition wire specification](https://github.com/Fuaran-Build/fuaran-app-composition-specification), format
 version 1, which registers it in its §8.5 and names this folder as its home. forge is the evaluator Fuaran app
@@ -65,6 +65,9 @@ column pointing at them, and only the rows a read returns minted as facts.
 8.5 lets a composition declare a declassification routine: an operation, from a closed vocabulary whose one token is
 `forecast`, whose output a host may disclose although its inputs are restricted under a taint-propagating policy, for
 the parties and the versions the routine names.
+8.6 lets a declassification routine declare its budget: the crossings each contributing party may make through it in
+an epoch, the epoch the count refills on, and whether a denied disclosure is charged. A routine with no budget is not
+counted, as before.
 
 ## Licence
 
