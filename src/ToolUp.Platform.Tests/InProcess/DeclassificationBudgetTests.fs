@@ -14,14 +14,14 @@ open ToolUp.Platform.Infra
 open ToolUp.Platform.Infra.Metrics
 open ToolUp.Platform.Compose
 
-// ─── Phase 675 — declassification budgets at the grounding tier ──────
+// ─── Declassification budgets at the grounding tier ──────
 //
-// Phase 562 declared a declassification routine safe to cross; Phase 674
-// made clearance per-party. Neither counts, and a routine that is safe to
+// A declassification routine is declared safe to cross, and clearance is
+// per-party. Neither counts, and a routine that is safe to
 // cross once is a routine a counterparty may cross a thousand times. This
 // pack asserts the cumulative half.
 //
-// Five properties, each of which was false before this phase:
+// Five properties, each of which would be false without a budget:
 //
 //   1. spend ACCUMULATES across a series of checks against one scope, and
 //      the ceiling then binds — exercised against BOTH shipped ledger
@@ -62,6 +62,7 @@ let private routine (operationId: string) (accepting: string list) : Declassific
     OperationId = operationId
     Rationale = "aggregation over >=5 members loses individual attribution"
     AcceptingScopes = accepting
+    Versions = []
 }
 
 /// A single-party (party-agnostic) vocabulary: one taint-propagating
@@ -462,7 +463,7 @@ let bindingTests =
         // The settlement policy is asserted at the reserve/settle seam
         // rather than through the gate, deliberately. Driving it from the
         // gate would need a derivation that refuses PART-WAY through its
-        // own crossings, which the Phase 562 walk does not produce (it
+        // own crossings, which the taint walk does not produce (it
         // stops at the first declassifier), so a gate-level case would
         // have asserted a path it never took — a green that proves
         // nothing. The seam is where the policy actually lives.
@@ -471,6 +472,7 @@ let bindingTests =
             let crossing: TaintCrossing = {
                 DeclassifierFactId = "D"
                 OperationId = aggregateOp
+                OperationVersion = None
                 Rationale = "aggregation over >=5 members"
                 AcceptedScopes = []
             }

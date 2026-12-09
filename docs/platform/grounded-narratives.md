@@ -444,7 +444,8 @@ column, the series' `subject` among them when the pipeline reads it), and no bou
 forecast reaches past the training periods by its nature. The values are exact, never rounded, and a
 column with no non-missing training value is a fit refusal by name. `forecast_with_model` refuses a value
 outside the support, naming the line, the input, its value and the bound it crossed (`below the minimum 7`,
-`above the maximum 14`, or a level never trained); a value on a bound is served. An artifact in the earlier
+`above the maximum 14`, or a level never trained); a value on a bound is served. For an input its surface
+withholds, the refusal states the direction and not the bound (below). An artifact in the earlier
 format (`fuaran.compute.fit/v1`) declares no support: it still loads and scores through the provider, and
 the tool refuses its line by name, saying it needs a refit. The gate's re-score goes through the same
 check, so a quoted forecast whose inputs have since left the support, or whose line now names an artifact
@@ -465,7 +466,12 @@ withholds is admitted to the score when a declassification routine is declared f
 `toolup.facts.forecast` (`NarrativeForecasts.FactOperationId`, the operation a kept forecast is asserted under),
 and that routine clears every policy a figure derived from the input would inherit, through
 `DisclosureTaintConfig.routineClears` and nothing else: an unscoped policy is cleared by the routine, and a
-party-scoped one only when the routine's `AcceptingScopes` names the party. The rule is one function,
+party-scoped one only when the routine's `AcceptingScopes` names the party. A routine that names
+`Versions` clears only at a version it names: a declared forecast crosses at `<name>@<version>` of its
+declaration, a model-backed forecast at `<line>@<promotion>` (`ForecastDeclaration.methodVersion`), so a
+re-declared method or a new promotion is admitted only once the routine names it ([facts.md, a routine can
+name the versions of its operation it
+clears](facts.md#a-routine-can-name-the-versions-of-its-operation-it-clears)). The rule is one function,
 `DerivedFigure.judgeAt`, which both tools and both re-scores call.
 
 Only an input withheld by taint its own derivation carries, or by its own `TaintPropagating` policy, can be
@@ -486,11 +492,26 @@ input's fact id, metric, the policies cleared and the routine), and so does the 
 admission (`declassified`, one value per input, `<metric> <fact id> cleared <policy>+<policy> by <routine>`).
 No input's value is stated in the answer, a refusal, an audit row or the certificate.
 
+**A withheld input's support states no value.** The support of a model-backed forecast's input is the least and
+greatest value (or the levels) its training vintage held, which for a withheld input are values of a series the
+surface may not disclose. So the support check runs unchanged (a model is never extrapolated, whether or not the
+bound is stated), and only its wording follows the surface: where the answering surface withholds the input and
+the routine admitted it, a refusal names the line, the input and which way it lay outside (below the least
+value, above the greatest, a level never trained, or not of the trained kind) and the policies it is withheld
+under (`FitSupportBreach.Withheld`, worded by `FitSupport.describe`), and neither its value nor the bound. The
+certificate's `support` attribute states, for an input the `declassified` attribute names, only that it lay
+inside and the policies (`spend=inside (withheld under <policy>)`), never its range or its levels. The rule keys
+on what the disclosure gate admitted at that surface and on nothing a caller supplies. The surface is the
+answer's own: the tool answers in the conversation, so an input the conversation may see is refused there with
+its bound and range as before, and the gate's re-score at a publishing surface that withholds it states neither.
+An input the surface may show is stated as it always was.
+
 A forecast kept as facts (`ForecastFacts`) is asserted under the same operation with every input named as a
 `fact:` evidence entry, so the kept fact's own disclosure is the taint walk's, unaided: the routine clears it at
 every door, and a gate declaring no routine withholds it.
 
-Recipe: [`docs/migrations/1535-forecasts-over-withheld-inputs.md`](../migrations/1535-forecasts-over-withheld-inputs.md).
+Recipe: [`docs/migrations/1535-forecasts-over-withheld-inputs.md`](../migrations/1535-forecasts-over-withheld-inputs.md);
+the support of a withheld input: [`docs/migrations/1536-support-over-a-withheld-input.md`](../migrations/1536-support-over-a-withheld-input.md).
 
 ### A model line monitored, and suspended when it stops working
 

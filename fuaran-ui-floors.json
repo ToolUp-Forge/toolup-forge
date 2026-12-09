@@ -1,5 +1,5 @@
 {
-  "release": "0.113.0",
+  "release": "0.113.1",
   "source": "https://api.nuget.org/v3-flatcontainer/",
   "packages": {
     "Fuaran.UI": {
@@ -40,8 +40,8 @@
       "Fuaran.Core.Validator": "0.46.0",
       "Fuaran.Core.Wire": "0.46.0",
       "Fuaran.Program.Bounded": "0.17.0",
-      "Fuaran.UI": "0.113.0",
-      "Fuaran.UI.Renderer.Core": "0.113.0"
+      "Fuaran.UI": "0.113.1",
+      "Fuaran.UI.Renderer.Core": "0.113.1"
     },
     "Fuaran.UI.Renderer": {
       "Fuaran.Compute.ColumnOps": "0.50.1",
@@ -63,12 +63,12 @@
       "Fuaran.Core.Validator": "0.46.0",
       "Fuaran.Core.Wire": "0.46.0",
       "Fuaran.Program.Bounded": "0.17.0",
-      "Fuaran.UI": "0.113.0",
-      "Fuaran.UI.Charts": "0.113.0",
-      "Fuaran.UI.LayoutObserver.Abstractions": "0.113.0",
-      "Fuaran.UI.Ops.Abstractions": "0.113.0",
-      "Fuaran.UI.Renderer.Core": "0.113.0",
-      "Fuaran.UI.Telemetry.Abstractions": "0.113.0"
+      "Fuaran.UI": "0.113.1",
+      "Fuaran.UI.Charts": "0.113.1",
+      "Fuaran.UI.LayoutObserver.Abstractions": "0.113.1",
+      "Fuaran.UI.Ops.Abstractions": "0.113.1",
+      "Fuaran.UI.Renderer.Core": "0.113.1",
+      "Fuaran.UI.Telemetry.Abstractions": "0.113.1"
     },
     "Fuaran.UI.Renderer.Server": {
       "Fuaran.Compute.ColumnOps": "0.50.1",
@@ -90,10 +90,10 @@
       "Fuaran.Core.Validator": "0.46.0",
       "Fuaran.Core.Wire": "0.46.0",
       "Fuaran.Program.Bounded": "0.17.0",
-      "Fuaran.UI": "0.113.0",
-      "Fuaran.UI.Charts": "0.113.0",
-      "Fuaran.UI.OpStream.Abstractions": "0.113.0",
-      "Fuaran.UI.Renderer.Core": "0.113.0"
+      "Fuaran.UI": "0.113.1",
+      "Fuaran.UI.Charts": "0.113.1",
+      "Fuaran.UI.OpStream.Abstractions": "0.113.1",
+      "Fuaran.UI.Renderer.Core": "0.113.1"
     }
   }
 }

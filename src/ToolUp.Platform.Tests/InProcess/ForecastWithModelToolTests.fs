@@ -1031,6 +1031,7 @@ let private forecastRoutine (accepting: string list) : DeclassificationRoutine =
     OperationId = NarrativeForecasts.FactOperationId
     Rationale = "a forecast states a projection of its inputs, never an input"
     AcceptingScopes = accepting
+    Versions = []
 }
 
 let private oneCrossing: DeclassificationBudget = {
@@ -1042,11 +1043,16 @@ let private oneCrossing: DeclassificationBudget = {
     ReservationTtl = TimeSpan.FromMinutes 15.0
 }
 
-/// A world whose gate composes the supplier's policy under `mode`, the
-/// routines `routines` and the budgets `budgets`, with the line promoted and
-/// the planned spend for 2026-03 and 2026-04 asserted under the policy.
-let private sealedWorld (mode: DisclosureMode) (routines: DeclassificationRoutine list) budgets =
-    let taint = DisclosureTaintConfig.ofLists [ sealedTerms mode ] routines
+/// A world whose gate composes `terms`, the routines `routines` and the
+/// budgets `budgets`, with the artifact `trained` fits promoted onto the
+/// line, a day before the clock now reads.
+let private sealedWorldWith
+    (terms: DisclosurePolicy)
+    (routines: DeclassificationRoutine list)
+    budgets
+    (trained: World -> Async<ModelArtifact>)
+    =
+    let taint = DisclosureTaintConfig.ofLists [ terms ] routines
 
     let budgetsOf () =
         match budgets with
@@ -1063,9 +1069,17 @@ let private sealedWorld (mode: DisclosureMode) (routines: DeclassificationRoutin
         worldWith (fun store events ->
             FactDisclosureGate.createConfiguredWithBudgets (Some taint) None (budgetsOf ()) store events)
 
-    let artifact = approvedArtifact w 3.0 None |> Async.RunSynchronously
+    let artifact = trained w |> Async.RunSynchronously
     promote w lineName artifact |> Async.RunSynchronously
     w.Clock.Value <- t0.AddDays 1.0
+    w
+
+/// A world whose gate composes the supplier's policy under `mode`, the
+/// routines `routines` and the budgets `budgets`, with the line promoted and
+/// the planned spend for 2026-03 and 2026-04 asserted under the policy.
+let private sealedWorld (mode: DisclosureMode) (routines: DeclassificationRoutine list) budgets =
+    let w =
+        sealedWorldWith (sealedTerms mode) routines budgets (fun w -> approvedArtifact w 3.0 None)
 
     let inputs =
         sealedValues
@@ -1156,6 +1170,36 @@ let withheldTests =
                 | other -> failtestf "must be withheld, got %A" other
 
                 Expect.isEmpty (auditRows w DisclosureEvents.DeclassifiedType) "nothing crossed"
+
+        testCase "a routine narrowed to the line at its promotion admits; one narrowed to another promotion withholds"
+        <| fun () ->
+            let narrowedTo (versions: string list) = [
+                {
+                    forecastRoutine [ supplier ] with
+                        Versions = versions
+                }
+            ]
+
+            let w, _ = sealedWorld TaintPropagating (narrowedTo [ lineName + "@1" ]) []
+            let tool = compute w [ entry ] lineName 1 |> ok
+
+            Expect.equal
+                (ForecastDeclaration.methodVersion tool.Record.Declaration)
+                (lineName + "@1")
+                "a model-backed forecast crosses at its line and promotion"
+
+            for row in auditRows w DisclosureEvents.DeclassifiedType do
+                Expect.stringContains row.Payload (lineName + "@1") "the audit names the version that crossed"
+
+            let w, inputs = sealedWorld TaintPropagating (narrowedTo [ lineName + "@2" ]) []
+
+            match compute w [ entry ] lineName 1 |> refusalOf with
+            | ModelForecastRefusal.InputWithheld("spend", id, policyRef) ->
+                Expect.equal id inputs[0].FactId "the withheld fact"
+                Expect.equal policyRef sealedPolicy "under its own policy"
+            | other -> failtestf "a routine narrowed to another promotion must clear nothing, got %A" other
+
+            Expect.isEmpty (auditRows w DisclosureEvents.DeclassifiedType) "nothing crossed"
 
         testCase "a Plain policy is refused even with a routine: a forecast keeps the stricter rule"
         <| fun () ->
@@ -1271,6 +1315,316 @@ let withheldTests =
                 statesNoSealedValue issued.CertificateJson "the certificate"
     ]
 
+// ── The support of an input its surface withholds ─────────────────────
+//
+// The support an artifact declares holds the least and greatest training
+// value of each input, which for a withheld input are values of a series the
+// surface may not disclose. Where the answering surface withholds the input
+// and a routine admitted it, a refusal names the input and which way it lay
+// outside, and the certificate states only that it lay inside, with the
+// policy; an input the surface may show is stated as before. The outside
+// values are chosen so that no other figure in any output contains them.
+
+let private belowValue = 6.413m
+let private aboveValue = 15.271m
+
+/// The bounds of the spend the training vintage held.
+let private spendBounds = [ "7"; "14" ]
+
+/// The supplier's policy, taint-propagating, permitted in the conversation
+/// and withheld at every surface that publishes beyond it.
+let private conversationTerms: DisclosurePolicy = {
+    sealedTerms TaintPropagating with
+        PermitSurfaces = [ FactToolResult ]
+}
+
+/// A world under `terms` with the supplier's routine, the line promoted on
+/// the spend-only artifact, and the planned spend for 2026-03 at `value`.
+let private withheldSpendWorld (terms: DisclosurePolicy) (value: decimal) =
+    let w =
+        sealedWorldWith terms [ forecastRoutine [ supplier ] ] [] (fun w -> approvedArtifact w 3.0 None)
+
+    w, spend w "2026-03" value (Restricted sealedPolicy)
+
+let private withheldBreach (direction: FitSupportDirection) =
+    ModelForecastRefusal.OutsideSupport(lineName, FitSupportBreach.Withheld("spend", direction, [ sealedPolicy ]))
+
+let private statesNoBound (text: string) (value: decimal) (what: string) =
+    Expect.isFalse (text.Contains(string value)) (sprintf "%s never states the input's value" what)
+
+    for bound in spendBounds do
+        Expect.isFalse (text.Contains bound) (sprintf "%s never states the bound %s" what bound)
+
+/// A training vintage over a visible price beside the spend, price running
+/// 3 to 8 out of step with the spend.
+let private pricedSchema: DatasetSchema = {
+    Columns = [
+        column "subject" DatasetDType.Categorical DatasetColumnRole.PanelUnit
+        column "period_from" DatasetDType.Timestamp DatasetColumnRole.PanelPeriod
+        column "period_to" DatasetDType.Timestamp DatasetColumnRole.Plain
+        column "spend" DatasetDType.Decimal DatasetColumnRole.Plain
+        column "price" DatasetDType.Decimal DatasetColumnRole.Plain
+        column "units" DatasetDType.Float DatasetColumnRole.Target
+    ]
+}
+
+let private pricedArtifact (w: World) = async {
+    let prices = [ 3; 5; 4; 6; 5; 7; 6; 8 ]
+
+    let training = [
+        for m in 1..8 ->
+            let price = prices[m - 1]
+
+            {
+                Cells = [
+                    DatasetValue.Categorical "north"
+                    DatasetValue.Timestamp(month m)
+                    DatasetValue.Timestamp(month (m + 1))
+                    DatasetValue.Decimal(DatasetDecimal.tryParse (string (m + 6)) |> Option.get)
+                    DatasetValue.Decimal(DatasetDecimal.tryParse (string price) |> Option.get)
+                    DatasetValue.Float(
+                        5.0
+                        + 3.0 * float (m + 6)
+                        + 2.0 * float price
+                        + (if m % 2 = 0 then 0.5 else -0.5)
+                    )
+                ]
+            }
+    ]
+
+    match! w.Datasets.Create(w.Scope.ScopeId, "priced-slice", pricedSchema, training, "u1", Map.empty, Versioned) with
+    | Error e -> return failtestf "vintage failed: %s" (DatasetError.describe e)
+    | Ok version ->
+        let! outcome =
+            fitOver w [ Fit(FitSpec.ols "units" [ "spend", Col "spend"; "price", Col "price" ]) ] {
+                ScopeId = version.ScopeId
+                DatasetId = version.DatasetId
+                Version = version.Version
+            }
+
+        return! approvedFrom w outcome
+}
+
+let private pricedEntry = {
+    entry with
+        Inputs = [ "spend"; "price" ]
+}
+
+/// The price for `label`, visible everywhere.
+let private price (w: World) (label: string) (value: decimal) : Fact =
+    let draft: FactDraft = {
+        Subject = acme
+        Metric = MetricRef "price"
+        Value = KernelFixtures.scalar value
+        Period = monthPeriod label
+        Method = HumanAsserted "planner"
+        Evidence = {
+            ResultRef = None
+            InputHashes = []
+            TriggerRef = None
+        }
+        Confidence = None
+        Disclosure = Surfaceable
+    }
+
+    match w.Store.Assert(w.Scope, draft) |> Async.RunSynchronously with
+    | Ok fact -> fact
+    | Error e -> failtestf "assert failed: %s" (FactStoreError.describe e)
+
+/// The support attribute of the certificate the gate issues at `surface`
+/// over `record`'s first point.
+let private supportCertifiedAt
+    (w: World)
+    (allow: ModelForecastLine list)
+    (surface: FactEgressSurface)
+    (record: ModelForecastRecord)
+    =
+    let gate = gateOver w allow
+    let document = stating record.Record.Points[0].Rendering record.Record.Reference
+
+    let citations =
+        match checkAt w gate surface document with
+        | Grounded citations -> citations
+        | other -> failtestf "must pass first, got %A" other
+
+    match
+        (gate :?> IInstructedNarrativeGroundingGate)
+            .CertifyWith(
+                w.Scope,
+                "reader",
+                surface,
+                "narrative-support",
+                document,
+                GroundingCheckOptions.none,
+                citations
+            )
+        |> Async.RunSynchronously
+    with
+    | Error reason -> failtestf "the certificate must issue: %s" reason
+    | Ok issued ->
+        let sealedCert =
+            JsonSerializer.Deserialize<GroundingCertificate>(issued.CertificateJson, PlatformJson.options)
+
+        match sealedCert.Body.Admissions with
+        | Some [ admission ] ->
+            CertificateAdmission.attribute CertificateAdmission.SupportAttribute admission
+            |> Option.defaultValue []
+        | other -> failtestf "one admission must be sealed, got %A" other
+
+let withheldSupportTests =
+    testList "the support of an input its surface withholds" [
+
+        testCase "a withheld input below or above its support is refused naming the line, the input and the direction"
+        <| fun () ->
+            for value, direction, words in
+                [
+                    belowValue, FitSupportDirection.Below, "below the least value"
+                    aboveValue, FitSupportDirection.Above, "above the greatest value"
+                ] do
+                let w, _ = withheldSpendWorld (sealedTerms TaintPropagating) value
+                let refusal = compute w [ entry ] lineName 1 |> refusalOf
+
+                Expect.equal refusal (withheldBreach direction) "the input, the direction and the policy"
+                let text = ModelForecastRefusal.describe refusal
+
+                Expect.stringContains
+                    text
+                    (sprintf
+                        "model line 'demand' is not forecast outside its training: input 'spend' is %s its training vintage held; it is withheld here under %s"
+                        words
+                        sealedPolicy)
+                    "the wording names the line, the input, the direction and the policy"
+
+                statesNoBound text value "the refusal"
+
+        testCase "the check is unchanged: an input on its bound is served and one past it is never extrapolated"
+        <| fun () ->
+            let w, _ = withheldSpendWorld (sealedTerms TaintPropagating) 14m
+            let record = compute w [ entry ] lineName 1 |> ok
+            Expect.isNonEmpty record.Record.Declassified "served on its bound, admitted through the routine"
+
+            let w, _ = withheldSpendWorld (sealedTerms TaintPropagating) 14.001m
+
+            Expect.equal
+                (compute w [ entry ] lineName 1 |> refusalOf)
+                (withheldBreach FitSupportDirection.Above)
+                "a thousandth past it is refused, the bound unstated"
+
+        testCase "the gate's re-score words the breach as the surface it is asked about may state it"
+        <| fun () ->
+            for terms, conversation in
+                [
+                    sealedTerms TaintPropagating, withheldBreach FitSupportDirection.Above
+                    conversationTerms,
+                    ModelForecastRefusal.OutsideSupport(
+                        lineName,
+                        FitSupportBreach.AboveMaximum("spend", string aboveValue, "14")
+                    )
+                ] do
+                let w, _ = withheldSpendWorld terms 10m
+                let tool = compute w [ entry ] lineName 1 |> ok
+                w.Clock.Value <- t0.AddDays 2.0
+                // The plan for March is revised past the training's greatest spend.
+                spend w "2026-03" aboveValue (Restricted sealedPolicy) |> ignore
+
+                Expect.equal
+                    (rederive w [ entry ] FactToolResult tool.Record.Reference)
+                    (ModelForecastRefused conversation)
+                    "in the conversation, as the conversation may state it"
+
+                match rederive w [ entry ] FactNarrativePublication tool.Record.Reference with
+                | ModelForecastRefused refusal ->
+                    Expect.equal refusal (withheldBreach FitSupportDirection.Above) "withheld where it publishes"
+                    statesNoBound (ModelForecastRefusal.describe refusal) aboveValue "the published refusal"
+                | other -> failtestf "must be refused, got %A" other
+
+        testCase "an input the conversation may see is refused there with its bound, as the tool answers it"
+        <| fun () ->
+            let w, _ = withheldSpendWorld conversationTerms belowValue
+
+            Expect.equal
+                (compute w [ entry ] lineName 1 |> refusalOf)
+                (ModelForecastRefusal.OutsideSupport(
+                    lineName,
+                    FitSupportBreach.BelowMinimum("spend", string belowValue, "7")
+                ))
+                "the conversation's own answer states the bound"
+
+        testCase
+            "the certificate states no range for a withheld input and names its policy; a visible input keeps its range"
+        <| fun () ->
+            let w =
+                sealedWorldWith (sealedTerms TaintPropagating) [ forecastRoutine [ supplier ] ] [] pricedArtifact
+
+            spend w "2026-03" sealedValues[0] (Restricted sealedPolicy) |> ignore
+            price w "2026-03" 5m |> ignore
+            let tool = compute w [ pricedEntry ] lineName 1 |> ok
+
+            Expect.equal
+                (supportCertifiedAt w [ pricedEntry ] FactToolResult tool)
+                [ sprintf "spend=inside (withheld under %s)" sealedPolicy; "price=[3,8]" ]
+                "the withheld spend states it lay inside and its policy, the visible price its range"
+
+        testCase "the certificate where the input is visible keeps its range"
+        <| fun () ->
+            let w, _ = withheldSpendWorld conversationTerms 10m
+            let tool = compute w [ entry ] lineName 1 |> ok
+
+            Expect.equal
+                (supportCertifiedAt w [ entry ] FactToolResult tool)
+                [ "spend=[7,14]" ]
+                "the conversation may see the spend, so its certificate states the range"
+
+        testCase "every direction, a level never trained included, is redacted alike and states no value"
+        <| fun () ->
+            let declassified: DeclassifiedInput list = [
+                {
+                    FactId = "f1"
+                    Metric = "region"
+                    Policies = [ "terms-b"; sealedPolicy ]
+                    Routine = NarrativeForecasts.FactOperationId
+                }
+            ]
+
+            for breach, direction in
+                [
+                    FitSupportBreach.BelowMinimum("region", "61", "73"), FitSupportDirection.Below
+                    FitSupportBreach.AboveMaximum("region", "97", "83"), FitSupportDirection.Above
+                    FitSupportBreach.UnseenLevel("region", "south-east"), FitSupportDirection.UnseenLevel
+                    FitSupportBreach.Incomparable("region", "59"), FitSupportDirection.Incomparable
+                ] do
+                let redacted = FitSupport.redact declassified breach
+
+                Expect.equal
+                    redacted
+                    (FitSupportBreach.Withheld("region", direction, [ sealedPolicy; "terms-b" ]))
+                    "the input, the direction and the policies, sorted"
+
+                let text = FitSupport.describe redacted
+
+                for leaked in [ "61"; "73"; "97"; "83"; "south-east"; "59" ] do
+                    Expect.isFalse (text.Contains leaked) (sprintf "no value and no bound: %s" text)
+
+                Expect.equal (FitSupport.redact [] breach) breach "an input the surface may show is unchanged"
+                Expect.equal (FitSupport.redact declassified redacted) redacted "redacting twice changes nothing"
+
+            Expect.equal
+                (FitSupport.statement declassified {
+                    Input = "region"
+                    Range = FitInputRange.Levels [ "north"; "south" ]
+                })
+                (sprintf "region=inside (withheld under %s+terms-b)" sealedPolicy)
+                "a withheld input's levels are not stated"
+
+            Expect.equal
+                (FitSupport.statement declassified {
+                    Input = "spend"
+                    Range = FitInputRange.Levels [ "north"; "south" ]
+                })
+                "spend={north,south}"
+                "another input's levels are"
+    ]
+
 let composeTests =
     testList "the allowlist on FactsComposeOptions" [
 
@@ -1327,4 +1681,4 @@ let composeTests =
     ]
 
 let tests =
-    testList "Forecast with model" [ toolTests; gateTests; withheldTests; composeTests ]
+    testList "Forecast with model" [ toolTests; gateTests; withheldTests; withheldSupportTests; composeTests ]

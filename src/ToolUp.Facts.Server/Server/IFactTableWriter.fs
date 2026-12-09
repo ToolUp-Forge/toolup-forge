@@ -1343,6 +1343,297 @@ module internal FactTableLatestRun =
                     return runs |> Result.map ofTable
         }
 
+/// The newest period a committed, sliced run of a table stated, kept beside
+/// the table's latest-run pointer, so observing a commit for its triggers costs
+/// a fixed number of reads whatever the length of the run ledger. Shared by
+/// both platform writers, each over its own layout root.
+///
+/// **What it keeps.** The newest period, the run that stated it, and the
+/// newest period any other committed, sliced run stated beside it. A run's
+/// standing is the newest period another run stated: the kept newest, or, for
+/// the run that stated it, the period beside it. So a re-delivery of the newest
+/// period stands on the period the run it re-delivers stated, as the ledger
+/// says. It moves forward only, and is written with a run's committed record.
+///
+/// **A scope written before it existed is indexed once**, by the first read
+/// that finds no index marker, as the latest-run pointer's is: one ledger read
+/// keeps every table's record and writes the marker. A write that fails takes
+/// the marker away, so the next read indexes the scope again rather than answer
+/// from a record that missed a run. A release that predates the record reads
+/// the ledger and never this, so a rollback reads as it did before. A run
+/// committed by a replica of that release during a rolling upgrade is not
+/// taken in until a newer period moves the record past it, within the same
+/// precision as the pointer: no compare-and-swap is assumed of the store.
+module internal FactTableStanding =
+
+    /// A period a run states: half-open `[From, To)` in UTC.
+    type Period = { From: DateTime; To: DateTime }
+
+    /// What a table keeps.
+    type Kept = {
+        /// The newest period a committed, sliced run of the table stated.
+        Newest: Period
+        /// The run that stated it.
+        StatedBy: string
+        /// The newest period any other committed, sliced run stated.
+        Beside: Period option
+    }
+
+    /// The scope's index marker: every table's record is kept.
+    type Marker = { Version: int }
+
+    /// The order `DeliveryTrigger.period` puts periods in, newest last.
+    let private order (p: Period) = p.To, p.From
+
+    let private keptName (root: string) (tableId: string) =
+        sprintf "%sstanding/%s.json" root tableId
+
+    let private markerName (root: string) = sprintf "%sstanding-index.json" root
+
+    /// The period a committed, sliced run stated; `None` for any other run.
+    let stated (run: FactTableRunRecord) : Period option =
+        match run.Status, run.Options.Slice with
+        | FactTableRunStatus.Committed _, Some slice -> Some { From = slice.From; To = slice.To }
+        | _ -> None
+
+    /// `kept` with the period `runId` stated taken in. Taking a run in twice
+    /// changes nothing, and the standings it answers do not depend on the
+    /// order runs are taken in.
+    let merge (runId: string) (stated: Period) (kept: Kept option) : Kept =
+        match kept with
+        | None -> {
+            Newest = stated
+            StatedBy = runId
+            Beside = None
+          }
+        | Some k when k.StatedBy = runId -> k
+        | Some k when order stated > order k.Newest -> {
+            Newest = stated
+            StatedBy = runId
+            Beside = Some k.Newest
+          }
+        | Some k when order stated = order k.Newest -> { k with Beside = Some stated }
+        | Some k ->
+            match k.Beside with
+            | Some beside when order beside >= order stated -> k
+            | _ -> { k with Beside = Some stated }
+
+    /// The standing of `runId`: the newest period another committed, sliced
+    /// run of the table stated, as `(To, From)`.
+    let standingOf (runId: string) (kept: Kept option) : (DateTime * DateTime) option =
+        kept
+        |> Option.bind (fun k -> if k.StatedBy = runId then k.Beside else Some k.Newest)
+        |> Option.map order
+
+    /// Take a run's record in when it is a committed, sliced run's.
+    let record (storage: IBlobStorage) (scopeId: string) (root: string) (run: FactTableRunRecord) : Async<unit> = async {
+        match stated run with
+        | None -> ()
+        | Some period ->
+            let name = keptName root run.TableId
+
+            let! written = async {
+                match! FactTableBlobIo.tryGet<Kept> storage scopeId name with
+                | Error e -> return Error e
+                | Ok kept ->
+                    let merged = merge run.RunId period kept
+
+                    if Some merged = kept then
+                        return Ok()
+                    else
+                        return! FactTableBlobIo.put storage scopeId name merged
+            }
+
+            match written with
+            | Ok() -> ()
+            | Error _ ->
+                let! _ = storage.Delete(scopeId, markerName root) // best-effort-write: with the marker gone the next read indexes the scope from the ledger; left, the record misses this run until a newer period passes it
+                ()
+    }
+
+    /// Index a scope written before the record existed: one ledger read,
+    /// each table's record kept, then the marker, written only once every
+    /// record is. Answers the records it computed.
+    let private index
+        (storage: IBlobStorage)
+        (scopeId: string)
+        (root: string)
+        (recordsPrefix: string)
+        : Async<Result<Map<string, Kept>, FactTableWriteError>> =
+        async {
+            match! FactTableLatestRun.ledger storage scopeId recordsPrefix with
+            | Error e -> return Error e
+            | Ok runs ->
+                let byTable =
+                    runs
+                    |> List.choose (fun run ->
+                        stated run |> Option.map (fun period -> run.TableId, (run.RunId, period)))
+                    |> List.groupBy fst
+                    |> List.map (fun (tableId, stated) -> tableId, List.map snd stated)
+
+                // Each table's record: what it already keeps (a commit since the
+                // upgrade may have written one) with every run the ledger holds.
+                let rec keepAll (remaining: (string * (string * Period) list) list) (acc: (string * Kept) list) = async {
+                    match remaining with
+                    | [] -> return acc
+                    | (tableId, stated) :: rest ->
+                        let! existing = FactTableBlobIo.tryGet<Kept> storage scopeId (keptName root tableId)
+
+                        let kept =
+                            stated
+                            |> List.fold
+                                (fun kept (runId, period) -> Some(merge runId period kept))
+                                (existing |> Result.defaultValue None)
+
+                        match kept with
+                        | Some kept -> return! keepAll rest ((tableId, kept) :: acc)
+                        | None -> return! keepAll rest acc
+                }
+
+                let rec writeAll (remaining: (string * Kept) list) = async {
+                    match remaining with
+                    | [] -> return! FactTableBlobIo.put storage scopeId (markerName root) { Version = 1 }
+                    | (tableId, kept) :: rest ->
+                        match! FactTableBlobIo.put storage scopeId (keptName root tableId) kept with
+                        | Error e -> return Error e
+                        | Ok() -> return! writeAll rest
+                }
+
+                let! kept = keepAll byTable []
+
+                // The read answers from the ledger it read either way; an index
+                // that could not be written (no marker) is attempted again by
+                // the next read that needs it.
+                let! _ = writeAll kept // best-effort-write: the answer is the ledger's; an unwritten index is retried by the next read
+                return Ok(Map.ofList kept)
+        }
+
+    /// What `tableId` keeps: the record, or, in a scope not yet indexed, the
+    /// ledger's answer after indexing it. `None` for a table no committed,
+    /// sliced run has stated a period of.
+    let read
+        (storage: IBlobStorage)
+        (scopeId: string)
+        (root: string)
+        (recordsPrefix: string)
+        (tableId: string)
+        : Async<Result<Kept option, FactTableWriteError>> =
+        async {
+            match! FactTableBlobIo.tryGet<Marker> storage scopeId (markerName root) with
+            | Error e -> return Error e
+            | Ok(Some _) -> return! FactTableBlobIo.tryGet<Kept> storage scopeId (keptName root tableId)
+            | Ok None ->
+                let! indexed = index storage scopeId root recordsPrefix
+                return indexed |> Result.map (Map.tryFind tableId)
+        }
+
+/// A run's record as both platform writers write it, each under its own
+/// layout root.
+module internal FactTableRunRecordWrite =
+
+    /// Write a record that opens or ends a run, with the table's latest-run
+    /// pointer moved to it when it is the newest (`FactTableLatestRun`) and a
+    /// committed, sliced run's period taken into the table's standing
+    /// (`FactTableStanding`). The record is the run and both follow it: failing
+    /// an open or a commit whose record is already durable would misreport it,
+    /// so a pointer write that fails leaves the pointer on an earlier run until
+    /// the table's next record write moves it.
+    let put
+        (storage: IBlobStorage)
+        (scopeId: string)
+        (root: string)
+        (recordName: string -> string)
+        (run: FactTableRunRecord)
+        : Async<Result<unit, FactTableWriteError>> =
+        async {
+            match! FactTableBlobIo.put storage scopeId (recordName run.RunId) run with
+            | Error e -> return Error e
+            | Ok() ->
+                let! _ = FactTableLatestRun.record storage scopeId root run // best-effort-write: the record is durable; a missed pointer write is made good by the table's next record write
+                do! FactTableStanding.record storage scopeId root run
+                return Ok()
+        }
+
+/// What observing a committed run for its triggers reads: the run's own
+/// record, and its standing, the newest period another committed, sliced run
+/// of its table stated, as `(To, From)`.
+type internal FactTableRunObservation = {
+    Record: FactTableRunRecord
+    Standing: (DateTime * DateTime) option
+}
+
+/// The read a writer offers for observing one committed run, narrower than
+/// `Runs`. A writer that keeps its runs implements it; a decorator forwards
+/// it through `FactTableRunObservation.observe`, as it forwards the orphan
+/// sweep.
+type internal IFactTableRunObservation =
+    /// The run `runId` of `tableId` and its standing; `None` when the run is
+    /// not on the table's record.
+    abstract Observe:
+        scope: ResolvedScope * tableId: string * runId: string ->
+            Async<Result<FactTableRunObservation option, FactTableWriteError>>
+
+/// Observing one committed run through a composed writer.
+module internal FactTableRunObservation =
+
+    /// From a table's runs, as `Runs` answers them.
+    let ofRuns (runId: string) (runs: FactTableRunRecord list) : FactTableRunObservation option =
+        runs
+        |> List.tryFind (fun r -> r.RunId = runId)
+        |> Option.map (fun record -> {
+            Record = record
+            Standing =
+                match
+                    runs
+                    |> List.filter (fun r -> r.RunId <> runId)
+                    |> List.choose FactTableStanding.stated
+                with
+                | [] -> None
+                | held -> held |> List.map (fun p -> p.To, p.From) |> List.max |> Some
+        })
+
+    /// `Observe` when the writer implements `IFactTableRunObservation`,
+    /// otherwise the table's runs, read through `Runs`.
+    let observe
+        (writer: IFactTableWriter)
+        (scope: ResolvedScope)
+        (tableId: string)
+        (runId: string)
+        : Async<Result<FactTableRunObservation option, FactTableWriteError>> =
+        match box writer with
+        | :? IFactTableRunObservation as observation -> observation.Observe(scope, tableId, runId)
+        | _ -> async {
+            let! runs = writer.Runs(scope, tableId)
+            return runs |> Result.map (ofRuns runId)
+          }
+
+    /// A platform writer's read: the run's record by its id, never the
+    /// ledger, and the table's kept standing (`FactTableStanding`).
+    let read
+        (storage: IBlobStorage)
+        (scopeId: string)
+        (root: string)
+        (recordsPrefix: string)
+        (recordName: string -> string)
+        (tableId: string)
+        (runId: string)
+        : Async<Result<FactTableRunObservation option, FactTableWriteError>> =
+        async {
+            match! FactTableRunRecordIo.tryGet storage scopeId (recordName runId) with
+            | Error e -> return Error e
+            | Ok(Some record) when record.TableId = tableId ->
+                let! kept = FactTableStanding.read storage scopeId root recordsPrefix tableId
+
+                return
+                    kept
+                    |> Result.map (fun kept ->
+                        Some {
+                            Record = record
+                            Standing = FactTableStanding.standingOf runId kept
+                        })
+            | Ok _ -> return Ok None
+        }
+
 /// Keeping and applying a run's provenance.
 module FactTableRunProvenance =
 
@@ -1764,19 +2055,8 @@ type DefaultFactTableWriter
         | Error e -> return Error e
     }
 
-    // A record that opens or ends a run, written with the table's latest-run
-    // pointer moved to it when it is the newest (`FactTableLatestRun`). The
-    // record is the run and the pointer follows it: failing an open or a
-    // commit whose record is already durable would misreport it, so a
-    // pointer write that fails leaves the pointer on an earlier run until the
-    // table's next record write moves it.
-    let putRecord (scopeId: string) (run: FactTableRunRecord) : Async<Result<unit, FactTableWriteError>> = async {
-        match! FactTableBlobIo.put storage scopeId (recordName run.RunId) run with
-        | Error e -> return Error e
-        | Ok() ->
-            let! _ = FactTableLatestRun.record storage scopeId root run // best-effort-write: the record is durable; a missed pointer write is made good by the table's next record write
-            return Ok()
-    }
+    let putRecord (scopeId: string) (run: FactTableRunRecord) =
+        FactTableRunRecordWrite.put storage scopeId root recordName run
 
     let openRun (scopeId: string) (runId: string) : Async<Result<OpenFactTableRun, FactTableWriteError>> = async {
         match! loadRun scopeId runId with
@@ -2439,6 +2719,15 @@ type DefaultFactTableWriter
             return Ok report
         }
 
+    interface IFactTableRunObservation with
+
+        member _.Observe(scope: ResolvedScope, tableId, runId) = async {
+            match declared tableId with
+            | Error e -> return Error e
+            | Ok table ->
+                return! FactTableRunObservation.read storage scope.ScopeId root recordsPrefix recordName table.Id runId
+        }
+
 /// Construction for the default writer.
 module DefaultFactTableWriter =
 
@@ -2723,8 +3012,9 @@ module DeliveryTrigger =
         let pendingOfUnit = CommitUnit.pendingOfUnit accessor logger flush
 
         /// What a commit means for its runs. Everything the trigger reads is read
-        /// here, on the run's own record: its options, and the newest period an
-        /// earlier run of the table stated.
+        /// here: the run's own record, for its options, and the newest period an
+        /// earlier run of the table stated. A writer that offers the narrower read
+        /// answers both without its run ledger (`FactTableRunObservation`).
         let observe (scope: ResolvedScope) (runId: string) (commit: FactTableCommit) (runs: string list) = async {
             let table = commit.Watermark.TableId
 
@@ -2732,15 +3022,15 @@ module DeliveryTrigger =
                 for runKey in runs do
                     refused runKey table reason
 
-            match! inner.Runs(scope, table) with
+            match! FactTableRunObservation.observe inner scope table runId with
             | Error error ->
                 refusedAll (
                     sprintf "its run could not be read (%s), so nothing fired" (FactTableWriteError.describe error)
                 )
-            | Ok records ->
-                match records |> List.tryFind (fun r -> r.RunId = runId) with
+            | Ok observed ->
+                match observed with
                 | None -> refusedAll (sprintf "run '%s' is not on the table's record, so nothing fired" runId)
-                | Some record ->
+                | Some({ Record = record; Standing = standing }: FactTableRunObservation) ->
                     let options = FactTableRunOptions.ofRun record.Options
 
                     if FactTableRunOptions.isNone options then
@@ -2760,17 +3050,6 @@ module DeliveryTrigger =
                         | None ->
                             refusedAll "the commit is off the request path, so no resolved scope can carry the run"
                     else
-                        let standing =
-                            records
-                            |> List.filter (fun r -> r.RunId <> runId)
-                            |> List.choose (fun r ->
-                                match r.Status, r.Options.Slice with
-                                | FactTableRunStatus.Committed _, Some slice -> Some(slice.To, slice.From)
-                                | _ -> None)
-                            |> function
-                                | [] -> None
-                                | held -> Some(List.max held)
-
                         match pendingOfUnit () with
                         | Some pending ->
                             pending.Add(
@@ -2827,4 +3106,7 @@ module DeliveryTrigger =
             member _.Status(scope, tableId) = inner.Status(scope, tableId)
           interface IFactTableOrphanSweep with
               member _.SweepOrphans(scope) = FactTableOrphanSweep.sweep inner scope
+          interface IFactTableRunObservation with
+              member _.Observe(scope, tableId, runId) =
+                  FactTableRunObservation.observe inner scope tableId runId
         }

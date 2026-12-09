@@ -13,18 +13,18 @@ open ToolUp.Platform.Infra
 open ToolUp.Platform.Infra.Metrics
 open ToolUp.Platform.Compose
 
-// ─── Phase 795 — the proved taint flow as oracle ─────────────────────
+// ─── The proved taint flow as oracle ─────────────────────
 //
-// `proofs/TaintFlow.fst` models what Phase 794 landed — the taint-label
+// `proofs/TaintFlow.fst` models the shipped taint flow — the taint-label
 // lattice, the label-generic fold over the transform algebra,
 // `routineClears`, and the derivation walk the conjunction reads — and
-// proves seven lemmas over them. `proofs/check.ps1` extracts that model
+// proves its lemmas over them. `proofs/check.ps1` extracts that model
 // to F# and byte-compares the result against the committed
 // `proofs/oracle/TaintFlow.fs`, which this pack references and runs.
 //
 // **A proof is about the MODEL, and this pack is the only thing that
 // says the model is about the code.** Every arm below is differential in
-// the shape Phases 787 and 790 established: a value goes through
+// the shape the other proof oracles use: a value goes through
 // production and through the extracted model, and the two must agree.
 //
 // **Two arms measure a RELATIONAL law directly rather than comparing
@@ -64,7 +64,10 @@ let private toModelLabel (label: TaintLabel) : TaintFlow.label = TaintLabel.poli
 /// that list becomes production's own type again.
 let private ofModelLabel (label: TaintFlow.label) : TaintLabel = TaintLabel.ofPolicyRefs label
 
-let private toModelRoutine (routine: DeclassificationRoutine) : TaintFlow.routine = routine.AcceptingScopes
+let private toModelRoutine (routine: DeclassificationRoutine) : TaintFlow.routine = {
+    accepting_scopes = routine.AcceptingScopes
+    versions = routine.Versions
+}
 
 /// The transform DU, case for case. The payload fields of the four
 /// non-`Join` cases are dropped because `AssemblyLabelling.contributedBy`
@@ -146,20 +149,26 @@ let private scopedPolicy (policyRef: string) (party: string) : DisclosurePolicy 
     ContributorScope = Some party
 }
 
-let private routineAcceptedBy (scopes: string list) : DeclassificationRoutine = {
+/// The routine `scopes` accepted, narrowed to `versions` of its operation.
+let private routineAt (scopes: string list) (versions: string list) : DeclassificationRoutine = {
     OperationId = jointOp
     Rationale = "aggregation over >=5 members loses individual attribution"
     AcceptingScopes = scopes
+    Versions = versions
 }
 
-let private twoPartyCfg (accepting: string list) =
+let private routineAcceptedBy (scopes: string list) = routineAt scopes []
+
+let private twoPartyCfgAt (accepting: string list) (versions: string list) =
     DisclosureTaintConfig.ofLists [ scopedPolicy policyA partyA; scopedPolicy policyB partyB ] [
-        routineAcceptedBy accepting
+        routineAt accepting versions
     ]
+
+let private twoPartyCfg (accepting: string list) = twoPartyCfgAt accepting []
 
 /// The same shape with no contributor scope declared — the single-party
 /// deployment, in which any declared routine clears.
-let private unscopedCfg =
+let private unscopedCfgAt (versions: string list) =
     DisclosureTaintConfig.ofLists [
         {
             PolicyRef = policyA
@@ -167,15 +176,22 @@ let private unscopedCfg =
             PermitSurfaces = [ FactRetrieval ]
             ContributorScope = None
         }
-    ] [ routineAcceptedBy [] ]
+    ] [ routineAt [] versions ]
 
+/// The joint routine's operation is crossed at version "1" by `joint` and
+/// `afterMixed`, and at version "2" by `jointAtTwo`, so a routine narrowed
+/// to either clears at one and not the other.
 let private configs = [
     "neither party accepts", twoPartyCfg []
     "only A accepts", twoPartyCfg [ partyA ]
     "only B accepts", twoPartyCfg [ partyB ]
     "both accept", twoPartyCfg [ partyA; partyB ]
     "an undeclared party accepts", twoPartyCfg [ "party-z" ]
-    "unscoped (Phase 562 shape)", unscopedCfg
+    "unscoped", unscopedCfgAt []
+    "both accept, narrowed to version 1", twoPartyCfgAt [ partyA; partyB ] [ "1" ]
+    "both accept, narrowed to version 2", twoPartyCfgAt [ partyA; partyB ] [ "2" ]
+    "only A accepts, narrowed to version 1", twoPartyCfgAt [ partyA ] [ "1" ]
+    "unscoped, narrowed to version 2", unscopedCfgAt [ "2" ]
     "inert", DisclosureTaintConfig.empty
 ]
 
@@ -203,7 +219,7 @@ let private declaredLabels =
 
 let private joinablePool = [| sourceA; sourceB; sourceOpen |]
 
-/// Phase 794.D's generator, reproduced: a pipeline and, beside it, the
+/// The labelling pack's generator, reproduced: a pipeline and, beside it, the
 /// sources it actually reads.
 let private generateTree (seed: int) (length: int) : AssemblySource * AssemblyTransform list =
     let rng = Random(seed)
@@ -381,6 +397,11 @@ let private modelRoutineOf (config: DisclosureTaintConfig) (fact: Fact) : TaintF
     | Some routine -> TaintFlow.OSome(toModelRoutine routine)
     | None -> TaintFlow.ONone
 
+/// The version a crossing at `fact` is decided at, as the walk reads it: from
+/// the fact's taint-index node.
+let private modelVersionOf (fact: Fact) : TaintFlow.opt<string> =
+    toModelOpt (DisclosureTaintNode.versionOf (DisclosureTaintNode.ofFact fact))
+
 /// A fact's derivation, unfolded from the graph. Production memoises and
 /// guards against a cycle; a memo cannot change a value, and the guard is
 /// mirrored here — a revisited id becomes a leaf, whose taint is
@@ -391,6 +412,7 @@ let private modelRoutineOf (config: DisclosureTaintConfig) (fact: Fact) : TaintF
 let private leafDerivation: TaintFlow.derivation = {
     TaintFlow.own = TaintFlow.ONone
     TaintFlow.routine_of = TaintFlow.ONone
+    TaintFlow.version_of = TaintFlow.ONone
     TaintFlow.upstream = []
 }
 
@@ -409,13 +431,14 @@ let rec private toDerivation
         {
             TaintFlow.own = toModelOpt (ownPolicyOf config fact)
             TaintFlow.routine_of = modelRoutineOf config fact
+            TaintFlow.version_of = modelVersionOf fact
             TaintFlow.upstream = graph.UpstreamOf factId |> List.map (toDerivation config graph visiting')
         }
 
 /// The TARGET's derivation. Its own policy is deliberately `ONone`:
 /// `InheritedPolicyRefs` is the taint the target INHERITED, and
 /// production's top-level computation never adds the target's own source
-/// policy to it — the target's own disclosure is the Phase 525 resolver's
+/// policy to it — the target's own disclosure is the policy resolver's
 /// business, not the walk's.
 let private toRootDerivation (config: DisclosureTaintConfig) (graph: FactDerivationGraph) (targetId: string) =
     match graph.Facts.TryFind targetId with
@@ -423,6 +446,7 @@ let private toRootDerivation (config: DisclosureTaintConfig) (graph: FactDerivat
     | Some fact -> {
         TaintFlow.own = TaintFlow.ONone
         TaintFlow.routine_of = modelRoutineOf config fact
+        TaintFlow.version_of = modelVersionOf fact
         TaintFlow.upstream =
             graph.UpstreamOf targetId
             |> List.map (toDerivation config graph (Set.singleton targetId))
@@ -473,6 +497,10 @@ let private rawB =
 
 let private joint =
     mkFact "J" "joint" (Computed(jointOp, "1", "p")) (Series(HostKey "dov-j", None)) Surfaceable [ "dov-a"; "dov-b" ]
+
+/// The same join through the routine's operation at another version of it.
+let private jointAtTwo =
+    mkFact "J2" "joint" (Computed(jointOp, "2", "p")) (Series(HostKey "dov-j2", None)) Surfaceable [ "dov-a"; "dov-b" ]
 
 /// A second hop past the declassifier, so the walk is more than one level
 /// deep and a cleared ref has somewhere to stay cleared.
@@ -531,6 +559,16 @@ let private walks: Walk list = [
         Target = "J"
     }
     {
+        Name = "two-party join through the routine at version 2"
+        Facts = [ rawA; rawB; jointAtTwo ]
+        Target = "J2"
+    }
+    {
+        Name = "both versions of the join, side by side"
+        Facts = [ rawA; rawB; joint; jointAtTwo ]
+        Target = "J2"
+    }
+    {
         Name = "a leaf with no upstream at all"
         Facts = [ rawA ]
         Target = "RA"
@@ -552,6 +590,9 @@ let private releaseOf (pipeline: Pipeline) (routine: DeclassificationRoutine opt
             match routine with
             | Some r -> TaintFlow.OSome(toModelRoutine r)
             | None -> TaintFlow.ONone
+        // Every room's routine names no version, so the version it is
+        // crossed at decides nothing (`unnarrowed_is_version_blind`).
+        rel_version = TaintFlow.ONone
         rel_observers = observers
     }
     : TaintFlow.release<AssemblySource>)
@@ -709,28 +750,37 @@ let tests =
                 found
                 (sprintf "the proved lattice and the shipped one must agree:\n  %s" (String.concat "\n  " found))
 
-        testCase "the extracted entitlement agrees with production over every policy and acceptance set"
+        testCase "the extracted entitlement agrees with production over every policy, acceptance set and version"
         <| fun () ->
             let found = [
                 for configName, config in configs do
                     for accepting in [ []; [ partyA ]; [ partyB ]; [ partyA; partyB ]; [ "party-z" ] ] do
-                        let routine = routineAcceptedBy accepting
+                        for versions in [ []; [ "1" ]; [ "2" ]; [ "1"; "2" ] ] do
+                            let routine = routineAt accepting versions
 
-                        for policyRef in [ policyA; policyB; "unregistered" ] do
-                            let production = DisclosureTaintConfig.routineClears config routine policyRef
+                            for crossed in [ None; Some "1"; Some "2"; Some "3" ] do
+                                for policyRef in [ policyA; policyB; "unregistered" ] do
+                                    let production =
+                                        DisclosureTaintConfig.routineClears config routine crossed policyRef
 
-                            let model =
-                                TaintFlow.routine_clears (scopeOfIn config) (toModelRoutine routine) policyRef
+                                    let model =
+                                        TaintFlow.routine_clears
+                                            (scopeOfIn config)
+                                            (toModelRoutine routine)
+                                            (toModelOpt crossed)
+                                            policyRef
 
-                            if production <> model then
-                                yield
-                                    sprintf
-                                        "%s / accepting %A / %s: production %b, model %b"
-                                        configName
-                                        accepting
-                                        policyRef
-                                        production
-                                        model
+                                    if production <> model then
+                                        yield
+                                            sprintf
+                                                "%s / accepting %A / versions %A / crossed %A / %s: production %b, model %b"
+                                                configName
+                                                accepting
+                                                versions
+                                                crossed
+                                                policyRef
+                                                production
+                                                model
             ]
 
             Expect.isEmpty
@@ -807,6 +857,63 @@ let tests =
                 (sprintf
                     "the proved walk and the shipped one must agree on the inherited label:\n  %s"
                     (String.concat "\n  " found))
+
+        testCase "the differential CATCHES a model blind to the narrowing"
+        <| fun () ->
+            // A model routine that forgets its versions clears at every
+            // version. The walk comparison must see it on the narrowed
+            // fixtures, or they exercise nothing.
+            let blindRoutineOf (config: DisclosureTaintConfig) (fact: Fact) =
+                match DisclosureTaint.declassifierOf config fact with
+                | Some routine -> TaintFlow.OSome(toModelRoutine { routine with Versions = [] })
+                | None -> TaintFlow.ONone
+
+            let rec blindDerivation config (graph: FactDerivationGraph) (visiting: Set<string>) factId =
+                match graph.Facts.TryFind factId with
+                | None -> leafDerivation
+                | Some _ when visiting.Contains factId -> leafDerivation
+                | Some fact ->
+                    let visiting' = Set.add factId visiting
+
+                    {
+                        TaintFlow.own = toModelOpt (ownPolicyOf config fact)
+                        TaintFlow.routine_of = blindRoutineOf config fact
+                        TaintFlow.version_of = modelVersionOf fact
+                        TaintFlow.upstream =
+                            graph.UpstreamOf factId |> List.map (blindDerivation config graph visiting')
+                    }
+
+            let caught = [
+                for configName, config in configs do
+                    for walk in walks do
+                        let graph = DisclosureTaint.buildGraph walk.Facts
+
+                        match graph.Facts.TryFind walk.Target with
+                        | None -> ()
+                        | Some fact ->
+                            let root = {
+                                TaintFlow.own = TaintFlow.ONone
+                                TaintFlow.routine_of = blindRoutineOf config fact
+                                TaintFlow.version_of = modelVersionOf fact
+                                TaintFlow.upstream =
+                                    graph.UpstreamOf walk.Target
+                                    |> List.map (blindDerivation config graph (Set.singleton walk.Target))
+                            }
+
+                            let production = (DisclosureTaint.analyze config graph walk.Target).InheritedLabel
+                            let blind = ofModelLabel (TaintFlow.taint_of (scopeOfIn config) root)
+
+                            if production <> blind then
+                                yield sprintf "%s / %s" configName walk.Name
+            ]
+
+            Expect.isNonEmpty
+                caught
+                "a model that ignores a routine's versions must disagree with production on some narrowed fixture"
+
+            Expect.isTrue
+                (caught |> List.forall (fun case -> case.Contains "narrowed"))
+                (sprintf "and only on a narrowed configuration: %A" caught)
 
         testCase "the conjunction is sound where production reports it clear"
         <| fun () ->

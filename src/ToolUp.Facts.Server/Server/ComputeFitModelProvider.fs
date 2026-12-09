@@ -175,6 +175,19 @@ type FitSupport =
     /// inputs it was trained on, so it declares no support. A refit records one.
     | Undeclared of format: string
 
+/// Which way a value lies outside a declared support, stated without the
+/// value and without the bound.
+[<RequireQualifiedAccess>]
+type FitSupportDirection =
+    /// Below the least the training vintage held.
+    | Below
+    /// Above the greatest the training vintage held.
+    | Above
+    /// A level the training vintage never held.
+    | UnseenLevel
+    /// Not of the kind the training values were.
+    | Incomparable
+
 /// The first value a scored frame holds outside a declared support: input
 /// by input in the support's order, then row by row.
 [<RequireQualifiedAccess>]
@@ -188,6 +201,12 @@ type FitSupportBreach =
     /// The value is not of the kind the training values were (a number where
     /// levels were trained, or the reverse).
     | Incomparable of input: string * value: string
+    /// A breach of an input the answering surface withholds: the input,
+    /// which way it lies outside and the policies it is withheld under, and
+    /// neither its value nor the bound, which are values of a series the
+    /// surface may not disclose. Built by `FitSupport.redact`; the check
+    /// (`FitSupport.breach`) never returns it.
+    | Withheld of input: string * direction: FitSupportDirection * policies: string list
 
 [<RequireQualifiedAccess>]
 [<CompilationRepresentation(CompilationRepresentationFlags.ModuleSuffix)>]
@@ -254,13 +273,27 @@ module FitSupport =
         | DatasetValue.Timestamp t -> t.UtcDateTime.ToString("o", CultureInfo.InvariantCulture)
         | DatasetValue.Null -> "null"
 
+    /// The policies `input` is withheld under where `declassified` names the
+    /// inputs a surface withholds and admitted through a routine: sorted and
+    /// distinct, and empty when the surface may show the input.
+    let private withheldUnder (declassified: DeclassifiedInput list) (input: string) : string list =
+        declassified
+        |> List.filter (fun d -> d.Metric = input)
+        |> List.collect _.Policies
+        |> List.distinct
+        |> List.sort
+
     /// One input's support as a certificate states it:
-    /// `spend=[7,14]`, `region={north,south}` or `period_from=unbounded`.
-    let statement (support: FitInputSupport) : string =
-        match support.Range with
-        | FitInputRange.Numeric(minimum, maximum) -> sprintf "%s=[%s,%s]" support.Input (text minimum) (text maximum)
-        | FitInputRange.Levels levels -> sprintf "%s={%s}" support.Input (String.concat "," levels)
-        | FitInputRange.Unbounded -> sprintf "%s=unbounded" support.Input
+    /// `spend=[7,14]`, `region={north,south}` or `period_from=unbounded`; for
+    /// an input `declassified` names, only that it lay inside and the
+    /// policies it is withheld under, `spend=inside (withheld under terms)`.
+    let statement (declassified: DeclassifiedInput list) (support: FitInputSupport) : string =
+        match withheldUnder declassified support.Input, support.Range with
+        | [], FitInputRange.Numeric(minimum, maximum) ->
+            sprintf "%s=[%s,%s]" support.Input (text minimum) (text maximum)
+        | [], FitInputRange.Levels levels -> sprintf "%s={%s}" support.Input (String.concat "," levels)
+        | [], FitInputRange.Unbounded -> sprintf "%s=unbounded" support.Input
+        | policies, _ -> sprintf "%s=inside (withheld under %s)" support.Input (String.concat "+" policies)
 
     /// The first value of `rows` outside `inputs`, input by input, then row
     /// by row; `None` when every value lies inside. A missing value, and an
@@ -298,6 +331,22 @@ module FitSupport =
                         | Some _, Some _ -> None
                         | _ -> Some(FitSupportBreach.Incomparable(name, text value)))))
 
+    /// `breach` as a surface that withholds the inputs `declassified` names
+    /// may state it: unchanged for an input the surface may show, and
+    /// `Withheld` for one it withholds.
+    let redact (declassified: DeclassifiedInput list) (breach: FitSupportBreach) : FitSupportBreach =
+        let withheld input direction =
+            match withheldUnder declassified input with
+            | [] -> breach
+            | policies -> FitSupportBreach.Withheld(input, direction, policies)
+
+        match breach with
+        | FitSupportBreach.BelowMinimum(input, _, _) -> withheld input FitSupportDirection.Below
+        | FitSupportBreach.AboveMaximum(input, _, _) -> withheld input FitSupportDirection.Above
+        | FitSupportBreach.UnseenLevel(input, _) -> withheld input FitSupportDirection.UnseenLevel
+        | FitSupportBreach.Incomparable(input, _) -> withheld input FitSupportDirection.Incomparable
+        | FitSupportBreach.Withheld _ -> breach
+
     /// One line naming the breach.
     let describe (breach: FitSupportBreach) : string =
         match breach with
@@ -309,6 +358,19 @@ module FitSupport =
             sprintf "input '%s' is '%s', a level its training vintage never held" input level
         | FitSupportBreach.Incomparable(input, value) ->
             sprintf "input '%s' is %s, which is not of the kind its training values were" input value
+        | FitSupportBreach.Withheld(input, direction, policies) ->
+            let where =
+                match direction with
+                | FitSupportDirection.Below -> "below the least value its training vintage held"
+                | FitSupportDirection.Above -> "above the greatest value its training vintage held"
+                | FitSupportDirection.UnseenLevel -> "a level its training vintage never held"
+                | FitSupportDirection.Incomparable -> "not of the kind its training values were"
+
+            sprintf
+                "input '%s' is %s; it is withheld here under %s, so neither its value nor the bound is stated"
+                input
+                where
+                (String.concat ", " policies)
 
 [<RequireQualifiedAccess>]
 [<CompilationRepresentation(CompilationRepresentationFlags.ModuleSuffix)>]
