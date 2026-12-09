@@ -3716,6 +3716,200 @@ let memberGrammarFindings (p: Profile) (read: string -> JsonElement) : string li
 let private readVector (p: Profile) (file: string) =
     readJson (Path.Combine(p.Dir, "fixtures", file))
 
+// ── 3o. delegate facts ───────────────────────────────────────────────
+
+/// What a composition's `delegateFacts` node reduces to (§P3.25): the value of `FactsComposeOptions.DelegateFacts`,
+/// the tables the node lists in order, and the empty list, the field's default, when the composition carries none.
+let reduceDelegateFacts (doc: JsonElement) : string list =
+    nodesOfKind "delegateFacts" doc |> List.collect (prop "tables" >> strings)
+
+/// §P4.113, as each entry naming a table no unit declares. A blank entry is §P4.114's.
+let private delegateUndeclaredFaults (doc: JsonElement) : string list =
+    let declared =
+        nodesOfKind "moduleRef" doc
+        |> List.collect (elements "factTables")
+        |> List.choose (str "id")
+        |> Set.ofList
+
+    reduceDelegateFacts doc
+    |> List.filter (fun table -> not (String.IsNullOrWhiteSpace table || declared.Contains table))
+
+/// §P4.114, as the id of each node whose list is empty, holds a blank entry or names a table twice.
+let private delegateMalformedFaults (doc: JsonElement) : string list = [
+    for n in nodesOfKind "delegateFacts" doc do
+        let tables = strings (prop "tables" n)
+
+        if
+            tables.IsEmpty
+            || List.exists String.IsNullOrWhiteSpace tables
+            || List.distinct tables <> tables
+        then
+            str "id" n |> Option.defaultValue "?"
+]
+
+/// §P4.113 and §P4.114, executed over every vector with `read` supplying each composition: a vector refused under one
+/// must fail it and not the other, every other vector must pass both, an accepted vector must hold one declared table
+/// as delegate facts beside one it does not, and the registry must list each class.
+let delegateFactsFindings (p: Profile) (read: string -> JsonElement) : string list = [
+    let rules = [ "delegate-facts-table-undeclared"; "delegate-facts-malformed" ]
+    let mutable delegating = 0
+    let refused = Collections.Generic.HashSet<string>()
+
+    for e in vectorEntries p do
+        let id = str "id" e |> Option.defaultValue "?"
+        let doc = read (str "file" e |> Option.defaultValue "")
+        let nodes = nodesOfKind "delegateFacts" doc
+
+        let failed =
+            List.zip rules [ delegateUndeclaredFaults doc; delegateMalformedFaults doc ]
+            |> List.filter (snd >> List.isEmpty >> not)
+            |> List.map fst
+
+        match str "reject" e with
+        | Some rule when List.contains rule rules ->
+            refused.Add rule |> ignore
+
+            if nodes.IsEmpty then
+                sprintf "%s: refused as %s, and it carries no delegateFacts" id rule
+            elif not (List.contains rule failed) then
+                sprintf "%s: refused as %s, and its delegateFacts meets that rule" id rule
+
+            for other in failed |> List.filter ((<>) rule) do
+                sprintf "%s: refused as %s, and its delegateFacts also fails %s" id rule other
+        | _ ->
+            for rule in failed do
+                sprintf "%s: its delegateFacts is refused as %s, and the vector does not say so" id rule
+
+            let accepted = str "kind" e = Some "round-trip" || str "kind" e = Some "accept"
+
+            let heldAsFacts =
+                nodesOfKind "moduleRef" doc
+                |> List.collect (elements "factTables")
+                |> List.choose (str "id")
+                |> List.except (reduceDelegateFacts doc)
+
+            if accepted && not nodes.IsEmpty && not heldAsFacts.IsEmpty then
+                delegating <- delegating + 1
+
+    let registered = strings (prop "refusalClasses" p.Registry)
+
+    for rule in rules do
+        if not (refused.Contains rule) then
+            sprintf "no delegate-facts vector is refused as %s, so that rule went untested" rule
+
+        if not (List.contains rule registered) then
+            sprintf "the registry does not list %s, which the document refuses a delegateFacts under" rule
+
+    if delegating = 0 then
+        "no accepted vector holds one declared table as delegate facts beside one it does not, so §P3.25 went untested"
+]
+
+/// The union case of `'T` a profile token names: the case of the same name, its first letter capitalised, as forge
+/// spells every fact-table vocabulary (§P2.6, §P2.8).
+let private tokenCase<'T> (token: string) (args: obj array) : 'T =
+    let case =
+        FSharpType.GetUnionCases typeof<'T>
+        |> Array.find (fun c -> c.Name = string (Char.ToUpperInvariant token[0]) + token.Substring 1)
+
+    FSharpValue.MakeUnion(case, args) :?> 'T
+
+/// The fact tables and subject hierarchies a composition's units declare, as forge's own declarations: one server
+/// module per `moduleRef`, each fact table its `definition` (core §5.4), each token read as the case it names.
+let private declaringModules (doc: JsonElement) : ServerModule list = [
+    let text name (e: JsonElement) = str name e |> Option.defaultValue ""
+    let number name (e: JsonElement) = (prop name e).Value.GetInt64()
+
+    let disclosure (d: JsonElement) =
+        tokenCase<Grounding.FactTableDisclosure> (text "class" d) (str "policy" d |> Option.map box |> Option.toArray)
+
+    for m in nodesOfKind "moduleRef" doc do
+        let tables = [
+            for table in elements "factTables" m do
+                let d = (prop "definition" table).Value
+
+                let columns = [
+                    for c in elements "columns" d do
+                        let column: Grounding.FactTableColumn = {
+                            Metric = text "metric" c
+                            Shape = tokenCase (text "shape" c) [||]
+                            Disclosure = prop "disclosure" c |> Option.map disclosure
+                        }
+
+                        column
+                ]
+
+                let definition: Grounding.FactTableDefinition = {
+                    Id = text "id" table
+                    SchemaVersion = int (number "schemaVersion" d)
+                    Hierarchy = text "hierarchy" d
+                    Level = text "level" d
+                    Columns = columns
+                    PeriodGrain = tokenCase (text "periodGrain" d) [||]
+                    ProducingOperation = text "producingOperation" d
+                    RefreshCadence = TimeSpan.FromSeconds(float (number "refreshCadenceSeconds" d))
+                    HistoryMode = tokenCase (text "historyMode" d) [||]
+                    Disclosure = disclosure (prop "disclosure" d).Value
+                    Requirement = tokenCase (text "requirement" d) [||]
+                }
+
+                definition
+        ]
+
+        let subjects = [
+            for s in elements "subjectDefinitions" m do
+                let subject: Fuaran.Facts.SubjectDefinition = {
+                    Id = text "id" s
+                    Name = text "name" s
+                    Levels = strings (prop "levels" s)
+                    Calendar = str "calendar" s
+                }
+
+                subject
+        ]
+
+        ServerModule.create (text "id" m)
+        |> ServerModule.declareSubjects subjects
+        |> ServerModule.declareFactTables tables
+]
+
+/// The application a composition's fact tier reduces to, with `DelegateFacts` set to `delegated`: its units'
+/// declarations over an enabled fact store, composed by the fact tier's one compose step.
+let private factTierApp (doc: JsonElement) (delegated: string list) : ServerApp =
+    {
+        ServerApp.empty with
+            Config = {
+                ServerConfig.defaults with
+                    Stores = {
+                        ServerConfig.defaults.Stores with
+                            FactStore = FeatureMode.Enabled
+                    }
+            }
+    }
+    |> ServerApp.addModules (declaringModules doc)
+    |> ToolUp.Facts.FactsCompose.withOptions {
+        ToolUp.Facts.FactsComposeOptions.defaults with
+            DelegateFacts = delegated
+    }
+
+/// What an application registers over a composed fact store, by service type in registration order. The store is
+/// registered and never resolved, so only the decoration the application composes is compared.
+let private factTierRegistrations (app: ServerApp) : string list =
+    let services =
+        Microsoft.Extensions.DependencyInjection.ServiceCollection()
+        :> Microsoft.Extensions.DependencyInjection.IServiceCollection
+
+    services.Add(
+        Microsoft.Extensions.DependencyInjection.ServiceDescriptor.Singleton<ToolUp.Facts.IFactStore>(
+            Func<IServiceProvider, ToolUp.Facts.IFactStore>(fun _ -> failwith "registered, never resolved")
+        )
+    )
+
+    match ServerApp.serviceConfig app with
+    | Some configure -> configure services |> ignore
+    | None -> ()
+
+    [ for d in services -> d.ServiceType.FullName ]
+
 // ── 4. §P8 certified against the core's facet-family vectors ─────────
 
 let facetFindings (p: Profile) : string list = [
@@ -4709,6 +4903,68 @@ let surfaceFindings (p: Profile) (surface: Surface) : string list = [
                     policy.Name
 
         yield! composeStepFindings p "narrativeLearning" "§P3.24" learningSteps
+
+    // Delegate facts: the registered member is bound to a field of the facts options holding the list of table ids it
+    // lists, and the compose step resolves, is one §P3.25 names, and takes those options.
+    let delegateBinding = prop "delegateFacts" b
+    let delegateMembers = delegateBinding |> Option.bind (prop "members") |> members
+
+    yield!
+        both
+            "delegateFacts members"
+            ("the registry",
+             p.Registry
+             |> prop "nodeKinds"
+             |> Option.bind (prop "delegateFacts")
+             |> Option.bind (prop "members")
+             |> memberNames)
+            ("the surface binding", delegateMembers |> List.map fst)
+
+    for name, m in delegateMembers do
+        yield! resolveTarget (sprintf "delegateFacts.%s" name) m
+
+        if (str "reducesTo" m |> Option.defaultValue "").Trim() = "" then
+            sprintf "delegateFacts.%s: the binding states nothing it reduces to" name
+
+    match delegateMembers |> List.tryFind (fst >> (=) "tables") |> Option.map snd with
+    | None -> "delegateFacts.tables: the surface binding binds nothing"
+    | Some tables ->
+        match
+            resolveType
+                (str "assembly" tables |> Option.defaultValue "?")
+                (str "type" tables |> Option.defaultValue "?")
+        with
+        | Error msg -> sprintf "delegateFacts.tables: %s" msg
+        | Ok options ->
+            match Option.ofObj (options.GetProperty(str "member" tables |> Option.defaultValue "?")) with
+            | Some field when field.PropertyType <> typeof<string list> ->
+                sprintf
+                    "delegateFacts.tables: %s.%s holds %s, not the table ids the member lists"
+                    options.Name
+                    field.Name
+                    field.PropertyType.Name
+            | _ -> ()
+
+            let delegateSteps = delegateBinding |> Option.bind (prop "compose")
+
+            let delegateStepList =
+                match delegateSteps with
+                | Some steps when steps.ValueKind = JsonValueKind.Array -> List.ofSeq (steps.EnumerateArray())
+                | _ -> []
+
+            if delegateStepList.IsEmpty then
+                "delegateFacts: the surface binding names no compose step"
+
+            for step in delegateStepList do
+                yield! resolveTarget "delegateFacts compose step" step
+
+                if not (stepTakesFirst step options) then
+                    sprintf
+                        "delegateFacts compose step %A: it is not a builder taking %s first"
+                        (str "member" step)
+                        options.Name
+
+            yield! composeStepFindings p "delegateFacts" "§P3.25" delegateSteps
 ]
 
 // ── the suite ─────────────────────────────────────────────────────────
@@ -4804,6 +5060,64 @@ let tests =
             expectNone (narrativeLearningFindings p (readVector p))
         }
 
+        test "a delegated table is one a unit declares, in a list a host can hold" {
+            let p = load ()
+            expectNone (delegateFactsFindings p (readVector p))
+        }
+
+        test "a declared delegated table composes what the coded option composes, and an undeclared one is refused" {
+            let p = load ()
+            let accepted = readVector p "profile-server-app-host/delegate-facts.json"
+            let declared = reduceDelegateFacts accepted
+            Expect.equal declared [ "daily-trade" ] "the node reduces to the one table it lists"
+
+            let viaDocument = factTierApp accepted declared
+            let viaCode = factTierApp accepted [ "daily-trade" ]
+
+            let undelegated =
+                factTierApp accepted (reduceDelegateFacts (JsonDocument.Parse("{}").RootElement))
+
+            Expect.equal viaDocument.FactTableBindings viaCode.FactTableBindings "the same tables are bound"
+
+            Expect.equal
+                viaDocument.FactTableBindings
+                [
+                    Grounding.BindFactTable("daily-trade", ToolUp.Facts.DelegateFact.Destination)
+                ]
+                "the delegated table, and not the default one, is bound to the delegate destination"
+
+            Expect.equal
+                (factTierRegistrations viaDocument)
+                (factTierRegistrations viaCode)
+                "the same store and writer are registered"
+
+            Expect.contains
+                (factTierRegistrations viaDocument)
+                typeof<ToolUp.Facts.IDelegatedFactWalks>.FullName
+                "the composed store is the delegated one"
+
+            Expect.isEmpty undelegated.FactTableBindings "a composition with no node binds no table"
+
+            Expect.isFalse
+                (List.contains typeof<ToolUp.Facts.IDelegatedFactWalks>.FullName (factTierRegistrations undelegated))
+                "and decorates nothing"
+
+            let undeclaredBindings (app: ServerApp) =
+                FactTablePreflight.defects (ServerApp.factTableComposition app)
+                |> List.filter (fun d -> d.RuleCode = FactTablePreflight.UndeclaredBindingRule)
+                |> List.map _.Message
+
+            Expect.isEmpty (undeclaredBindings viaDocument) "every delegated table is declared"
+
+            let refused =
+                readVector p "profile-server-app-host/reject-delegate-facts-table-undeclared.json"
+
+            match undeclaredBindings (factTierApp refused (reduceDelegateFacts refused)) with
+            | [ message ] ->
+                Expect.stringContains message "daily-cost" "the start is refused naming the undeclared table"
+            | other -> failtestf "expected one undeclared-binding defect, got %A" other
+        }
+
         test "every registry member is in §P3.0's grammar, and every vector's members are held to it" {
             let p = load ()
             expectNone (memberGrammarFindings p (readVector p))
@@ -4864,6 +5178,7 @@ let tests =
             let forecastWith = edited forecastFindings
             let navigationWith = edited navigationFindings
             let learningWith = edited narrativeLearningFindings
+            let delegateWith = edited delegateFactsFindings
             let grammarWith = edited memberGrammarFindings
 
             // The registry, edited as text; every edit must land or the plant proves nothing.
@@ -5402,6 +5717,80 @@ let tests =
                 "a learning compose step brought by a later profile",
                 surfaceFindings
                     (withBinding (fun t -> t.Replace("\"since\": \"profile 7.19;", "\"since\": \"profile 99.0;")))
+                    surface
+                // a delegate-facts vector refused, or accepted, for the wrong reason.
+                "the accepted delegated table renamed to one no unit declares",
+                delegateWith "delegate-facts" "\"tables\":[\"daily-trade\"]" "\"tables\":[\"daily-cost\"]"
+                "an accepted list naming its table twice",
+                delegateWith
+                    "delegate-facts"
+                    "\"tables\":[\"daily-trade\"]"
+                    "\"tables\":[\"daily-trade\",\"daily-trade\"]"
+                "an accepted list delegating every declared table, so none is held as facts beside it",
+                delegateWith
+                    "delegate-facts"
+                    "\"tables\":[\"daily-trade\"]"
+                    "\"tables\":[\"daily-trade\",\"daily-margin\"]"
+                "the undeclared vector naming only declared tables",
+                delegateWith "reject-delegate-facts-table-undeclared" "\"daily-cost\"" "\"daily-margin\""
+                "the malformed vector naming each table once",
+                delegateWith
+                    "reject-delegate-facts-malformed"
+                    "[\"daily-trade\",\"daily-trade\"]"
+                    "[\"daily-trade\",\"daily-margin\"]"
+                "a delegate-facts class dropped from the registry",
+                delegateFactsFindings
+                    {
+                        p with
+                            Registry =
+                                JsonDocument
+                                    .Parse(
+                                        p.Registry
+                                            .GetRawText()
+                                            .Replace("\"delegate-facts-table-undeclared\"", "\"planted-class\"")
+                                    )
+                                    .RootElement
+                    }
+                    (readVector p)
+                // delegate facts in the document and not the registry, or reduced to what forge does not have.
+                "a delegate-facts kind the registry does not carry",
+                documentFindings {
+                    p with
+                        Document = p.Document.Replace("### §P3.25 `delegateFacts`", "### §P3.25 `plantedFacts`")
+                }
+                "a delegate-facts member bound to no field",
+                surfaceFindings
+                    (withBinding (fun t -> t.Replace("\"member\": \"DelegateFacts\"", "\"member\": \"PlantedFacts\"")))
+                    surface
+                "a delegate-facts member bound to a field that holds no table ids",
+                surfaceFindings
+                    (withBinding (fun t ->
+                        t.Replace("\"member\": \"DelegateFacts\"", "\"member\": \"FactTableWriter\"")))
+                    surface
+                "a delegate-facts compose step that does not take the facts options",
+                surfaceFindings
+                    (withBinding (fun t ->
+                        t.Replace(
+                            "\"member\": \"withOptions\",
+        \"since\": \"profile 8.4;",
+                            "\"member\": \"withToleranceTriggers\",
+        \"since\": \"profile 8.4;"
+                        )))
+                    surface
+                "a delegate-facts compose step §P3.25 does not name",
+                surfaceFindings
+                    {
+                        p with
+                            Document =
+                                p.Document.Replace(
+                                    "composed with (`FactsCompose.withOptions`)",
+                                    "composed with (`FactsCompose.planted`)"
+                                )
+                    }
+                    surface
+                "a delegate-facts compose step brought by a later profile",
+                surfaceFindings
+                    (withBinding (fun t -> t.Replace("\"since\": \"profile 8.4;", "\"since\": \"profile 99.0;")))
                     surface
                 // an address vector refused, or accepted, for the wrong reason.
                 "the accepted narrative selecting by a capture its page lacks",

@@ -1,6 +1,6 @@
 # forge composition profile
 
-This folder publishes **forge's composition profile**, `server-app-host` 8.3: the vocabulary a composition carries when
+This folder publishes **forge's composition profile**, `server-app-host` 8.4: the vocabulary a composition carries when
 forge is the evaluator it reduces to. It is a profile of the
 [App-composition wire specification](https://github.com/Fuaran-Build/fuaran-app-composition-specification), format
 version 1, which registers it in its §8.5 and names this folder as its home. forge is the evaluator Fuaran app
@@ -60,6 +60,8 @@ periods only, where its series holds no fact at its own grain.
 ratio of two metrics, cell by cell or each summed to a level.
 8.3 lets a grounded narrative cite a passage of a document its users uploaded, pinned by the content hash its upload
 recorded: a narrative may read an `uploads` collection.
+8.4 lets a composition hold a declared fact table as delegate facts: rows the host keeps, with one fact-tier record per
+column pointing at them, and only the rows a read returns minted as facts.
 
 ## Licence
 

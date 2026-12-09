@@ -3,7 +3,7 @@
   "formatVersion": 1,
   "profile": "server-app-host",
   "profileKind": "vocabulary",
-  "profileVersion": "8.3",
+  "profileVersion": "8.4",
   "registry": "../registry.json",
   "conformanceFamilies": [
     "document",
@@ -3278,6 +3278,40 @@
       "reject": "narrative-learning-malformed",
       "detect": "profile",
       "description": "The narrative-learning vector with its window written as a word, eight (section P3.0, section P4.112): a value outside the member's type, a count string, so the vector exhibits the grammar's value fault on a scalar. A narrative is declared, so section P4.111 is met."
+    },
+    {
+      "id": "profile-server-app-host/delegate-facts",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "round-trip",
+      "file": "profile-server-app-host/delegate-facts.json",
+      "sha256": "2bec6c9d89c603de4794755f0911d3bb7219f373d951d7d2664e588964b0270e",
+      "description": "Delegate facts (8.4, section P3.25) over a fact tier: the Trade unit declares two tables, and the composition holds daily-trade as rows while daily-margin, which the node does not name, is held one fact per cell as before. The one entry names a table a unit declares (section P4.113) and the list is non-empty and repeats nothing (section P4.114). Synthetic: no application's composition is copied. An emitter that writes the node as a member of the fact-table object, or writes tables as one string, fails it."
+    },
+    {
+      "id": "profile-server-app-host/reject-delegate-facts-table-undeclared",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-delegate-facts-table-undeclared.json",
+      "sha256": "7710591b8b74cffd64d1a28b2ed6fb63293d22a80fdb5af6820adfd8cc52af17",
+      "reject": "delegate-facts-table-undeclared",
+      "detect": "profile",
+      "description": "The delegate-facts vector delegating daily-cost beside daily-trade (section P4.113): no unit declares daily-cost, so the node delegates a table the composition does not have. The list is non-empty and repeats nothing, so the vector exhibits this class and no other."
+    },
+    {
+      "id": "profile-server-app-host/reject-delegate-facts-malformed",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-delegate-facts-malformed.json",
+      "sha256": "94ff2cdfb5782886aa67091953a410cf258217402bcd05d0cd1e0792e175b41e",
+      "reject": "delegate-facts-malformed",
+      "detect": "profile",
+      "description": "The delegate-facts vector naming daily-trade twice (section P4.114): one choice written twice. The table is one the Trade unit declares, so section P4.113 is met."
     }
   ]
 }
