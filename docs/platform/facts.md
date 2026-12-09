@@ -1577,8 +1577,8 @@ facts; on Postgres, delete the scope's taint-node rows and the next read re-reco
 
 A host composed by hand registers its routines in code, with its policies, as one `DisclosureTaintConfig`
 (`DisclosureTaintConfig.ofLists`). A host composed from a composition declares them there: forge's composition
-profile, from version 8.4, has a `declassificationRoutine` node
-([`spec/composition-profile.md`](../../spec/composition-profile.md), §P3.25), and a composition may declare one per
+profile, from version 8.5, has a `declassificationRoutine` node
+([`spec/composition-profile.md`](../../spec/composition-profile.md), §P3.26), and a composition may declare one per
 operation. Its members are the record's fields in order:
 
 - `operation`, from a closed vocabulary whose one token is `forecast`, the forecast operation
@@ -1597,7 +1597,7 @@ party-scoped policy still needs its party in `acceptingScopes`. A forecast over 
 `taintPropagating` policy is then released where every policy it inherits is cleared, and audited as any crossing is. A
 composition that declares no routine registers none, so its derived facts are decided exactly as before the profile
 moved. The profile refuses a second routine for one operation, a blank rationale, a blank, empty or repeated entry, and
-an accepting scope no declared policy carries (§P4.113–§P4.116).
+an accepting scope no declared policy carries (§P4.115–§P4.118).
 
 ## What the fact browse lets a resolver set (Phase 1162)
 
