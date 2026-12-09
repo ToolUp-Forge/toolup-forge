@@ -729,6 +729,22 @@ below): `GroundedNarrativePublished`,
 `GroundedNarrativeRefused` (naming each offence) or `GroundedNarrativeFailed` (whose outcome field
 also tells `unfunded` and `over-budget` apart).
 
+**What ends a run without a retry.** A triggered run is a job, and a job is attempted again only when
+another attempt could end differently (`GroundedNarrativeOutcome.toJobResult`). These end it once:
+
+- a scope with no AI provider the deployment's funding policy admits (`unfunded`);
+- a reply cut at the run's call budget (`over-budget`), and a refusal by the gate;
+- for the data-arrival job, a store that answers its fact read with a refusal (`FactStoreError.Refused`),
+  named on the job record.
+
+The composed run is started in two steps (`IGroundedNarrativeStart`; narrative learning passes it
+through): first its definition, gate, scope, wording and provider, then the run with its moves. The
+data-arrival job starts it before it reads a fact, so a run that cannot be funded writes its one
+`unfunded` row and reads nothing. A run that does not implement `IGroundedNarrativeStart` is read for
+and run as before. A storage fault (`FactStoreError.StorageFault`) is retried: the store could not be
+reached, a read timed out, or a stored fact did not read as its own content. The store does not yet
+tell that last case from the others, so it is retried too, each attempt naming the fact's blob.
+
 ### Addresses: a narrative for each day
 
 A run can publish each narrative under an address the deployment computes, so a page can serve "the report for the day
