@@ -161,6 +161,7 @@
         <Compile Include="InProcess\ModelPromotionTransferTests.fs" />
         <Compile Include="InProcess\RunJobTests.fs" />
         <Compile Include="InProcess\PostgresFactStoreTests.fs" />
+        <Compile Include="InProcess\ModelledFactStoreTests.fs" />
         <Compile Include="InProcess\TransactionalDispatcherTests.fs" />
         <Compile Include="InProcess\WhatsAppChannelTests.fs" />
         <Compile Include="InProcess\HnswVectorStoreTests.fs" />

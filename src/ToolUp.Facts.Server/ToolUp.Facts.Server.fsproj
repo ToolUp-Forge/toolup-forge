@@ -47,6 +47,11 @@
              indexes differently is unaffected by its presence. -->
         <Compile Include="Server\FactSurface.fs" />
         <Compile Include="Server\BlobFactStore.fs" />
+        <!-- The store of published model outputs, separate from IFactStore by
+             type and by storage. After BlobFactStore.fs, whose bounded blob
+             fan-out the blob store reads through. -->
+        <Compile Include="Server\IModelledFactStore.fs" />
+        <Compile Include="Server\BlobModelledFactStore.fs" />
         <Compile Include="Server\FactStoreEvidenceSource.fs" />
         <Compile Include="Server\DisclosureTaint.fs" />
         <!-- The cumulative half of declassification: a budget declared per
