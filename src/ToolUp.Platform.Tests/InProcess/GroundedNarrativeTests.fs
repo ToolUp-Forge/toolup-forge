@@ -1820,6 +1820,216 @@ let scopedProviderTests =
         }
     ]
 
+// ── E2. A run that cannot succeed ends once, before it reads the store ─
+
+/// `inner`, counting every read the data-arrival job makes through it, with
+/// `query` answering in place of the store's own when it gives an answer.
+type private ReadCounting(inner: IFactStore, query: unit -> Result<Fact list, FactStoreError> option) =
+    let mutable reads = 0
+    member _.Reads = reads
+
+    interface IFactStore with
+        member _.Assert(scope, draft) = inner.Assert(scope, draft)
+        member _.AssertBatch(scope, drafts) = inner.AssertBatch(scope, drafts)
+
+        member _.Get(scope, factId) =
+            Interlocked.Increment &reads |> ignore
+            inner.Get(scope, factId)
+
+        member _.Query(scope, q) =
+            Interlocked.Increment &reads |> ignore
+
+            match query () with
+            | Some answer -> async.Return answer
+            | None -> inner.Query(scope, q)
+
+        member _.QueryWithCompetition(scope, q) =
+            Interlocked.Increment &reads |> ignore
+            inner.QueryWithCompetition(scope, q)
+
+        member _.QuerySupersessionChain(scope, factId) =
+            Interlocked.Increment &reads |> ignore
+            inner.QuerySupersessionChain(scope, factId)
+
+        member _.QueryPopulation(scope, q) =
+            Interlocked.Increment &reads |> ignore
+            inner.QueryPopulation(scope, q)
+
+/// The data-arrival job over `store` and `run`, executed once under `scope`.
+let private jobOver (store: IFactStore) (run: IGroundedNarrativeRun) (scope: ResolvedScope) : JobResult =
+    let registry = GroundedNarrativeRegistry()
+    registry.Register summaryRun |> ignore
+
+    let handler =
+        GroundedNarrativeTrigger.GroundedNarrativeJobHandler(store, Some metrics, registry, run) :> IJobHandler
+
+    handler.Execute {
+        JobId = Guid.NewGuid()
+        ScopeId = scope.ScopeId
+        AccessContext = AccessContexts.forSubject (AuthenticatedUser "_platform")
+        Attempt = 1
+        Trigger = Trigger.Manual
+        Scope = scope
+        TriggerSource = ScheduledManually(UserId "_platform")
+        ScheduledAt = DateTime.UtcNow
+        RunningAt = DateTime.UtcNow
+        Payload = GroundedNarrativeTrigger.payloadFor summaryRun.Key (set [ "sales.rollup" ])
+        DeadLetterDestination = None
+    }
+    |> Async.RunSynchronously
+
+/// A blob store holding one revenue fact, and that fact's id.
+let private storeWithRevenue () =
+    let blobs = InMemoryBlobStorage() :> IBlobStorage
+
+    let store =
+        BlobFactStore.create blobs (InMemoryEventStore.InMemoryEventStore() :> IEventStore)
+
+    let teamId = "team-" + Guid.NewGuid().ToString "N"
+    let fact = assertOk store teamId (assertedDraft "revenue" 1250m Surfaceable)
+    blobs, store, teamId, fact
+
+/// A job's attempts are the scheduler's to count: a `PermanentFailure` is
+/// attempted once and a `TransientFailure` again after its backoff (the
+/// in-process scheduler's retry is settled by "settling the retry question"
+/// in this file). So each case below asserts the job's result, and that is
+/// its number of attempts.
+let fundingFirstTests =
+    testList "Phase 1540 — a narrative run that cannot succeed ends once, before it reads the store" [
+
+        test "a scope with no usable provider: the job reads no fact, ends permanently, and leaves one unfunded row" {
+            let funding = Funding(StrictBYOK, None)
+            let deployment = deployWith funding.FactoryFor citingWriter
+            withRevenueFact deployment
+            let store = ReadCounting(deployment.Store, fun () -> None)
+
+            match jobOver store (deployment.Services.GetRequiredService<IGroundedNarrativeRun>()) deployment.Scope with
+            | PermanentFailure reason -> Expect.stringContains reason "unfunded" "the job record names the cause"
+            | other -> failtestf "expected a permanent failure (one attempt), got %A" other
+
+            Expect.equal store.Reads 0 "the job read no fact before it learned the run cannot be funded"
+            Expect.isEmpty deployment.Model.OfferedTools "the model was never called"
+
+            match narrativeRows deployment with
+            | [ row ] ->
+                Expect.equal row.EventType GroundedNarrativeEvents.FailedType "one failed row"
+                Expect.stringContains row.Payload "unfunded" "whose outcome is unfunded"
+            | rows -> failtestf "expected one audit row, got %d" rows.Length
+        }
+
+        test
+            "a funded scope over a healthy store: the job reads its facts after the provider resolves, once, and publishes" {
+            let funding = Funding(StrictBYOK, None)
+            let deployment = deployWith funding.FactoryFor citingWriter
+            funding.StoreTeamKey(deployment.TeamId, "the-team-own-key")
+            withRevenueFact deployment
+            let store = ReadCounting(deployment.Store, fun () -> None)
+
+            Expect.equal
+                (jobOver store (deployment.Services.GetRequiredService<IGroundedNarrativeRun>()) deployment.Scope)
+                Success
+                "the job runs the narrative and succeeds"
+
+            Expect.isGreaterThan store.Reads 0 "the job still reads the store for its recomputes"
+            Expect.equal funding.KeysUsed [ "the-team-own-key" ] "one provider, built once"
+            Expect.equal (published deployment).Length 1 "and the narrative is published"
+        }
+
+        test "a run that is not started in two steps is asked nothing early, and runs as before" {
+            let _, store, teamId, _ = storeWithRevenue ()
+            let seen = ConcurrentQueue<GroundedNarrativeRequest>()
+            let counting = ReadCounting(store, fun () -> None)
+
+            Expect.equal
+                (jobOver
+                    counting
+                    (stubRun (GroundedNarrativeUnfunded "no key") seen)
+                    (ScopeResolution.ofStorageScope (storageFor teamId)))
+                (PermanentFailure(GroundedNarrativeOutcome.describe (GroundedNarrativeUnfunded "no key")))
+                "the run's own outcome decides"
+
+            Expect.isGreaterThan counting.Reads 0 "read first, as before"
+            Expect.equal seen.Count 1 "and run once"
+        }
+
+        test "a store that refuses the read ends the job once, naming the refusal; the run is not started" {
+            let _, store, teamId, _ = storeWithRevenue ()
+            let seen = ConcurrentQueue<GroundedNarrativeRequest>()
+
+            let refusing =
+                ReadCounting(store, fun () -> Some(Error(Refused "the delegated table cannot serve this read")))
+
+            match
+                jobOver
+                    refusing
+                    (stubRun (GroundedNarrativeFailed "unreached") seen)
+                    (ScopeResolution.ofStorageScope (storageFor teamId))
+            with
+            | PermanentFailure reason ->
+                Expect.stringContains reason "cannot serve this read" "the store's own answer"
+                Expect.stringContains reason summaryRun.Key "naming the run"
+            | other -> failtestf "expected a permanent failure (one attempt), got %A" other
+
+            Expect.isEmpty seen "the run was not started"
+        }
+
+        test "a store that cannot be reached is retried, naming the fault; the run is not started" {
+            let _, store, teamId, _ = storeWithRevenue ()
+            let seen = ConcurrentQueue<GroundedNarrativeRequest>()
+
+            let down =
+                ReadCounting(store, fun () -> Some(Error(StorageFault("query", "the read timed out after 30 s"))))
+
+            match
+                jobOver
+                    down
+                    (stubRun (GroundedNarrativeFailed "unreached") seen)
+                    (ScopeResolution.ofStorageScope (storageFor teamId))
+            with
+            | TransientFailure reason -> Expect.stringContains reason "timed out" "the fault, for the retry record"
+            | other -> failtestf "expected a transient failure (retried), got %A" other
+
+            Expect.isEmpty seen "the run was not started"
+        }
+
+        test
+            "a fact stored under an id its content does not give reaches the job as a storage fault: retried, naming it" {
+            // The store has no typed integrity fault: a fact blob that does not
+            // read as its own fact is a `StorageFault`, as an outage is, so the
+            // job cannot tell it from one and retries it. This case pins that,
+            // and turns red when the store learns to say so.
+            let blobs, store, teamId, fact = storeWithRevenue ()
+            let name = $"_facts/{fact.FactId}.json"
+
+            let text =
+                match blobs.Download(teamId, name) |> Async.RunSynchronously with
+                | Ok bytes -> Text.Encoding.UTF8.GetString bytes
+                | Error e -> failtestf "the fact blob did not download: %s" e
+
+            Expect.stringContains text "1250" "the stored value, to tamper with"
+
+            match
+                blobs.Upload(teamId, name, Text.Encoding.UTF8.GetBytes(text.Replace("1250", "9999")))
+                |> Async.RunSynchronously
+            with
+            | Ok _ -> ()
+            | Error e -> failtestf "the tampered blob did not upload: %s" e
+
+            let seen = ConcurrentQueue<GroundedNarrativeRequest>()
+
+            match
+                jobOver
+                    store
+                    (stubRun (GroundedNarrativeFailed "unreached") seen)
+                    (ScopeResolution.ofStorageScope (storageFor teamId))
+            with
+            | TransientFailure reason -> Expect.stringContains reason fact.FactId "the fault names the fact"
+            | other -> failtestf "expected the integrity fault as a storage fault (retried), got %A" other
+
+            Expect.isEmpty seen "the run was not started"
+        }
+    ]
+
 // ── F. The run's call budget (Phase 1109) ─────────────────────────
 
 /// Wraps a model so its final reply "streams" for `streamFor` of FAKE time:
@@ -4994,6 +5204,7 @@ let tests =
         runTests
         triggerTests
         scopedProviderTests
+        fundingFirstTests
         budgetTests
         wordingTests
         doubleRunTests

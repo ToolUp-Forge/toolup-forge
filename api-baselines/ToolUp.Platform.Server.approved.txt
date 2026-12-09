@@ -3487,6 +3487,8 @@ ToolUp.Platform.Compose.IEvidenceChainEvidence (interface)
 ToolUp.Platform.Compose.IEvidenceChainEvidence.EvidenceChain : Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Platform.EvidenceChain, ToolUp.Platform.EvidenceChainError]]]] { get }
 ToolUp.Platform.Compose.IGroundedNarrativeRun (interface)
 ToolUp.Platform.Compose.IGroundedNarrativeRun.Run(ToolUp.Platform.Compose.GroundedNarrativeRequest) : Microsoft.FSharp.Control.FSharpAsync`1[ToolUp.Platform.Compose.GroundedNarrativeOutcome]
+ToolUp.Platform.Compose.IGroundedNarrativeStart (interface)
+ToolUp.Platform.Compose.IGroundedNarrativeStart.Start(ToolUp.Platform.Compose.GroundedNarrativeRequest) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Compose.GroundedNarrativeMove], Microsoft.FSharp.Control.FSharpAsync`1[ToolUp.Platform.Compose.GroundedNarrativeOutcome]], ToolUp.Platform.Compose.GroundedNarrativeOutcome]]
 ToolUp.Platform.Compose.IGroundingEnvelopeMutator (interface)
 ToolUp.Platform.Compose.IGroundingEnvelopeMutator.Apply(ToolUp.Platform.Compose.GroundingMutationRequest) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Platform.Compose.GroundingMutationRecord, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Compose.GroundingMutationRefusal]]]
 ToolUp.Platform.Compose.IGroundingEnvelopeMutator.Chain : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Compose.GroundingMutationRecord] { get }

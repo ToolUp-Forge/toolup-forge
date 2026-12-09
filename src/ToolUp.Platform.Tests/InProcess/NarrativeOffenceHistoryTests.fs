@@ -759,7 +759,7 @@ let private contractScope =
         Persist = true
     }
 
-/// Both implementations of the seam run its contract pack: the shipped run,
+/// Both implementations of each seam run its contract pack: the shipped run,
 /// and the same run wrapped by the learning loop.
 let private contractTests =
     let deployment = lazy (deploy ())
@@ -774,6 +774,16 @@ let private contractTests =
                 (GroundedNarrativeRunOptions.create []))
         IGroundedNarrativeRunContract.tests "NarrativeOffenceLearning.compose" definition.Key contractScope (fun () ->
             deployment.Force().Services.GetRequiredService<IGroundedNarrativeRun>())
+        IGroundedNarrativeStartContract.tests "GroundedNarratives.create" definition.Key contractScope (fun () ->
+            let services = deployment.Force().Services
+
+            GroundedNarratives.create
+                services
+                (services.GetRequiredService<GroundedNarrativeRegistry>())
+                (GroundedNarrativeRunOptions.create [])
+            :?> IGroundedNarrativeStart)
+        IGroundedNarrativeStartContract.tests "NarrativeOffenceLearning.compose" definition.Key contractScope (fun () ->
+            deployment.Force().Services.GetRequiredService<IGroundedNarrativeRun>() :?> IGroundedNarrativeStart)
     ]
 
 let tests =

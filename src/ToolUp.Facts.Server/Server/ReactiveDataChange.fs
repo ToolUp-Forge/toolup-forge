@@ -729,7 +729,14 @@ module GroundedNarrativeTrigger =
                 | Some runs -> reacts runs
                 | None -> false)
 
-    /// The job: wait out a raced `Eager` recompute, then run.
+    /// What a job's fact reads gave: recomputes to wait for, the moves to run
+    /// with, or the error the store answered with.
+    type private JobRead =
+        | Racing of recomputes: int
+        | Read of moves: GroundedNarrativeMove list
+        | Unreadable of fault: FactStoreError
+
+    /// The job: start the run, wait out a raced `Eager` recompute, then run.
     type GroundedNarrativeJobHandler
         (
             store: IFactStore,
@@ -750,39 +757,71 @@ module GroundedNarrativeTrigger =
                             PermanentFailure
                                 "a grounded narrative job must run under a resolved scope; this one runs anonymous (its scheduler could not re-mint the scope it was scheduled under)"
                     | Some definition ->
-                        let depends = Set.ofList definition.DependsOnMetrics
+                        let request = {
+                            RunKey = definition.Key
+                            Scope = ctx.Scope
+                            Access = None
+                            Trigger = triggerNameOf ctx.Trigger payload.InvalidatedInputs
+                            Moves = []
+                        }
 
-                        let! pending =
-                            FactInvalidation.invalidatedHeads store ctx.Scope (Set.ofList payload.InvalidatedInputs)
-                            |> FactStoreResult.orRaiseAsync
+                        // The run is started before any fact is read, so a run
+                        // that cannot be funded ends here, once, read nothing.
+                        let! started =
+                            match run with
+                            | :? IGroundedNarrativeStart as staged -> staged.Start request
+                            | _ -> async.Return(Ok(fun moves -> run.Run { request with Moves = moves }))
 
-                        let racing =
-                            pending
-                            |> List.filter (fun fact ->
-                                depends.Contains fact.Metric.Value
-                                && FactInvalidation.policyFor metrics fact = RecomputePolicy.Eager)
+                        match started with
+                        | Error outcome -> return GroundedNarrativeOutcome.toJobResult outcome
+                        | Ok finish ->
+                            let depends = Set.ofList definition.DependsOnMetrics
 
-                        if not (List.isEmpty racing) && ctx.Attempt < retryPolicy.MaxAttempts then
-                            return
-                                TransientFailure(
-                                    sprintf
-                                        "waiting for %d fact recompute(s) before running '%s'"
-                                        racing.Length
-                                        definition.Key
-                                )
-                        else
-                            let! moves = movesOf store ctx.Scope payload.InvalidatedInputs
+                            // A storage fault may pass and is retried; an answer
+                            // the store gave (a refusal) is the same answer on the
+                            // next attempt, so it ends the job.
+                            let! read = async {
+                                try
+                                    let! pending =
+                                        FactInvalidation.invalidatedHeads
+                                            store
+                                            ctx.Scope
+                                            (Set.ofList payload.InvalidatedInputs)
+                                        |> FactStoreResult.orRaiseAsync
 
-                            let! outcome =
-                                run.Run {
-                                    RunKey = definition.Key
-                                    Scope = ctx.Scope
-                                    Access = None
-                                    Trigger = triggerNameOf ctx.Trigger payload.InvalidatedInputs
-                                    Moves = moves
-                                }
+                                    let racing =
+                                        pending
+                                        |> List.filter (fun fact ->
+                                            depends.Contains fact.Metric.Value
+                                            && FactInvalidation.policyFor metrics fact = RecomputePolicy.Eager)
 
-                            return GroundedNarrativeOutcome.toJobResult outcome
+                                    if not (List.isEmpty racing) && ctx.Attempt < retryPolicy.MaxAttempts then
+                                        return Racing racing.Length
+                                    else
+                                        let! moves = movesOf store ctx.Scope payload.InvalidatedInputs
+                                        return Read moves
+                                with FactStoreFault fault ->
+                                    return Unreadable fault
+                            }
+
+                            let unreadable =
+                                sprintf "grounded narrative run '%s' could not read its facts: %s" definition.Key
+
+                            match read with
+                            | Unreadable fault when FactStoreError.isFault fault ->
+                                return TransientFailure(unreadable (FactStoreError.describe fault))
+                            | Unreadable fault -> return PermanentFailure(unreadable (FactStoreError.describe fault))
+                            | Racing racing ->
+                                return
+                                    TransientFailure(
+                                        sprintf
+                                            "waiting for %d fact recompute(s) before running '%s'"
+                                            racing
+                                            definition.Key
+                                    )
+                            | Read moves ->
+                                let! outcome = finish moves
+                                return GroundedNarrativeOutcome.toJobResult outcome
             }
 
     /// Register the job handler with the composed scheduler at startup —

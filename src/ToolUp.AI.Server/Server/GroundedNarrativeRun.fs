@@ -2068,134 +2068,170 @@ type GroundedNarrativeRunner
                     | Error why -> return! refuse request wording marks offences rounds (Some why)
         }
 
-    member _.Run(request: GroundedNarrativeRequest) : Async<GroundedNarrativeOutcome> = async {
-        match registry.TryResolve request.RunKey with
-        | None -> return! failed None request (sprintf "no grounded narrative run '%s' is registered" request.RunKey)
-        | Some declared ->
-            match tryService<INarrativeGroundingGate> services with
+    /// The run as far as it goes without reading a fact: the definition, the
+    /// gate, the scope, the wording and the provider. `Error` is the outcome of
+    /// a run that ended there, its audit row written; `Ok` finishes the run
+    /// with the moves it is given.
+    member private this.Start
+        (request: GroundedNarrativeRequest)
+        : Async<Result<GroundedNarrativeMove list -> Async<GroundedNarrativeOutcome>, GroundedNarrativeOutcome>> =
+        let ended (outcome: Async<GroundedNarrativeOutcome>) = async {
+            let! outcome = outcome
+            return Error outcome
+        }
+
+        async {
+            match registry.TryResolve request.RunKey with
             | None ->
                 return!
-                    failed
-                        None
-                        request
-                        "no narrative grounding gate is composed (compose the fact tier); a narrative that cannot be checked is never published"
-            | Some gate ->
-                match request.Scope.Storage with
+                    ended (failed None request (sprintf "no grounded narrative run '%s' is registered" request.RunKey))
+            | Some declared ->
+                match tryService<INarrativeGroundingGate> services with
                 | None ->
                     return!
-                        failed
-                            None
-                            request
-                            "the run was given the anonymous scope; a grounded run reads facts through the request-path fact tools, which need a scope the platform resolved"
-                | Some scope ->
-                    // The wording in force in THIS scope: an
-                    // administrator's saved version, or the declaration.
-                    // Only `Prompt` and section guidance can differ from
-                    // `declared`; the rules come after it in `systemPrompt`.
-                    let! wording = NarrativeWording.resolve (NarrativeWording.storeOf services) scope declared
-                    let definition = wording.Definition
-                    let failed = failed (Some wording)
+                        ended (
+                            failed
+                                None
+                                request
+                                "no narrative grounding gate is composed (compose the fact tier); a narrative that cannot be checked is never published"
+                        )
+                | Some gate ->
+                    match request.Scope.Storage with
+                    | None ->
+                        return!
+                            ended (
+                                failed
+                                    None
+                                    request
+                                    "the run was given the anonymous scope; a grounded run reads facts through the request-path fact tools, which need a scope the platform resolved"
+                            )
+                    | Some scope ->
+                        // The wording in force in THIS scope: an
+                        // administrator's saved version, or the declaration.
+                        // Only `Prompt` and section guidance can differ from
+                        // `declared`; the rules come after it in `systemPrompt`.
+                        let! wording = NarrativeWording.resolve (NarrativeWording.storeOf services) scope declared
 
-                    match! resolveProvider (providerAccess request definition scope) with
-                    | Error(ProviderUnfunded reason) -> return! unfunded (Some wording) request reason
-                    | Error(ProviderUnavailable reason) -> return! failed request reason
-                    | Ok provider ->
-                        let tally = TokenTally provider
+                        match! resolveProvider (providerAccess request wording.Definition scope) with
+                        | Error(ProviderUnfunded reason) -> return! ended (unfunded (Some wording) request reason)
+                        | Error(ProviderUnavailable reason) -> return! ended (failed (Some wording) request reason)
+                        | Ok provider ->
+                            return
+                                Ok(fun moves ->
+                                    this.Funded({ request with Moves = moves }, wording, gate, scope, provider))
+        }
 
-                        // The address is fixed before anything is drafted, so a
-                        // delivery that lands while the model runs cannot move it.
-                        let! address = async {
-                            match definition.Address with
-                            | None -> return Ok None
-                            | Some compute ->
-                                match! withProjectionContext definition request.Scope scope compute with
-                                | Ok a when String.IsNullOrWhiteSpace a -> return Error "the address is blank"
-                                | Ok a -> return Ok(Some a)
-                                | Error reason -> return Error reason
+    member this.Run(request: GroundedNarrativeRequest) : Async<GroundedNarrativeOutcome> = async {
+        match! this.Start request with
+        | Error outcome -> return outcome
+        | Ok finish -> return! finish request.Moves
+    }
+
+    /// A funded run, from its provider on: every fact the run reads, it reads
+    /// from here.
+    member private _.Funded
+        (
+            request: GroundedNarrativeRequest,
+            wording: ResolvedWording,
+            gate: INarrativeGroundingGate,
+            scope: StorageScope,
+            provider: IAIProvider
+        ) : Async<GroundedNarrativeOutcome> =
+        async {
+            let definition = wording.Definition
+            let failed = failed (Some wording)
+
+            let tally = TokenTally provider
+
+            // The address is fixed before anything is drafted, so a
+            // delivery that lands while the model runs cannot move it.
+            let! address = async {
+                match definition.Address with
+                | None -> return Ok None
+                | Some compute ->
+                    match! withProjectionContext definition request.Scope scope compute with
+                    | Ok a when String.IsNullOrWhiteSpace a -> return Error "the address is blank"
+                    | Ok a -> return Ok(Some a)
+                    | Error reason -> return Error reason
+            }
+
+            match address with
+            | Error reason -> return! failed request (sprintf "the run's address failed: %s" reason)
+            | Ok address ->
+                match! withProjectionContext definition request.Scope scope definition.Project with
+                | Error reason -> return! failed request (sprintf "the run's projections failed: %s" reason)
+                | Ok projections ->
+                    match! generate definition request.Moves request.Scope scope (tally :> IAIProvider) with
+                    | Error(GenerationFailed reason) -> return! failed request reason
+                    | Error(GenerationOverBudget reason) -> return! overBudget (Some wording) request reason
+                    | Ok(drafts, conversation) ->
+                        let provenance = {
+                            ModuleId = definition.ModuleId
+                            PageRoute = definition.PageRoute
+                            GeneratedAt = options.Clock()
+                            SettingsKey = sprintf "grounded-narrative:%s" definition.Key
+                            SettingsDisplay = [ "run", definition.Key; "trigger", request.Trigger ]
                         }
 
-                        match address with
-                        | Error reason -> return! failed request (sprintf "the run's address failed: %s" reason)
-                        | Ok address ->
-                            match! withProjectionContext definition request.Scope scope definition.Project with
-                            | Error reason -> return! failed request (sprintf "the run's projections failed: %s" reason)
-                            | Ok projections ->
-                                match! generate definition request.Moves request.Scope scope (tally :> IAIProvider) with
-                                | Error(GenerationFailed reason) -> return! failed request reason
-                                | Error(GenerationOverBudget reason) -> return! overBudget (Some wording) request reason
-                                | Ok(drafts, conversation) ->
-                                    let provenance = {
-                                        ModuleId = definition.ModuleId
-                                        PageRoute = definition.PageRoute
-                                        GeneratedAt = options.Clock()
-                                        SettingsKey = sprintf "grounded-narrative:%s" definition.Key
-                                        SettingsDisplay = [ "run", definition.Key; "trigger", request.Trigger ]
-                                    }
+                        let! requested, projectionRefusals =
+                            if drafts |> List.forall (fun d -> List.isEmpty d.Projections) then
+                                async.Return([], [])
+                            else
+                                withProjectionContext definition request.Scope scope (fun context ->
+                                    resolveRequested gate definition context drafts)
 
-                                    let! requested, projectionRefusals =
-                                        if drafts |> List.forall (fun d -> List.isEmpty d.Projections) then
-                                            async.Return([], [])
-                                        else
-                                            withProjectionContext definition request.Scope scope (fun context ->
-                                                resolveRequested gate definition context drafts)
+                        let marks = {
+                            Conjectures =
+                                drafts
+                                |> List.sumBy (fun d ->
+                                    d.Prose
+                                    |> List.filter (function
+                                        | ProseConjecture _ -> true
+                                        | ProseParagraph _ -> false)
+                                    |> List.length)
+                            Projections = requested |> List.length
+                            ProjectionRefusals = projectionRefusals
+                            Address = address
+                        }
 
-                                    let marks = {
-                                        Conjectures =
-                                            drafts
-                                            |> List.sumBy (fun d ->
-                                                d.Prose
-                                                |> List.filter (function
-                                                    | ProseConjecture _ -> true
-                                                    | ProseParagraph _ -> false)
-                                                |> List.length)
-                                        Projections = requested |> List.length
-                                        ProjectionRefusals = projectionRefusals
-                                        Address = address
-                                    }
+                        match assemble definition drafts projections requested provenance with
+                        | Error reason -> return! failed request reason
+                        | Ok document ->
+                            let draftCheck =
+                                GroundingCheck.run
+                                    gate
+                                    request.Scope
+                                    definition.Principal
+                                    definition.Surface
+                                    (checkOptions wording false)
 
-                                    match assemble definition drafts projections requested provenance with
-                                    | Error reason -> return! failed request reason
-                                    | Ok document ->
-                                        let draftCheck =
-                                            GroundingCheck.run
-                                                gate
-                                                request.Scope
-                                                definition.Principal
-                                                definition.Surface
-                                                (checkOptions wording false)
+                            match! draftCheck document with
+                            | Grounded citations ->
+                                return!
+                                    publish
+                                        request
+                                        wording
+                                        gate
+                                        scope
+                                        document
+                                        marks
+                                        citations
+                                        (GroundedRepairSummary.complete 0)
+                            | Ungrounded offences ->
+                                let! best, verdict, rounds, stop =
+                                    repair request draftCheck definition scope tally document offences conversation
 
-                                        match! draftCheck document with
-                                        | Grounded citations ->
-                                            return!
-                                                publish
-                                                    request
-                                                    wording
-                                                    gate
-                                                    scope
-                                                    document
-                                                    marks
-                                                    citations
-                                                    (GroundedRepairSummary.complete 0)
-                                        | Ungrounded offences ->
-                                            let! best, verdict, rounds, stop =
-                                                repair
-                                                    request
-                                                    draftCheck
-                                                    definition
-                                                    scope
-                                                    tally
-                                                    document
-                                                    offences
-                                                    conversation
-
-                                            return! settle request wording gate scope marks best verdict rounds stop
-    }
+                                return! settle request wording gate scope marks best verdict rounds stop
+        }
 
     /// A run that gives every narrative exactly the composition's tools.
     new(services, registry, options) = GroundedNarrativeRunner(services, registry, options, [])
 
     interface IGroundedNarrativeRun with
         member this.Run request = this.Run request
+
+    interface IGroundedNarrativeStart with
+        member this.Start request = this.Start request
 
 /// Construction and composition (seam:GroundedNarrativeRun's first
 /// implementation).

@@ -1253,6 +1253,23 @@ module GroundedNarrativeOutcome =
 type IGroundedNarrativeRun =
     abstract Run: request: GroundedNarrativeRequest -> Async<GroundedNarrativeOutcome>
 
+/// A run started in two steps, optional beside `IGroundedNarrativeRun`:
+/// first everything a run settles without reading a fact (its definition,
+/// gate and scope, and the AI provider the deployment's funding policy
+/// admits there), then the run itself, given its moves. A trigger that reads
+/// facts to make its request starts the run first, so a run that cannot be
+/// funded ends before any fact is read. A run that does not implement it is
+/// asked nothing early and runs as before.
+type IGroundedNarrativeStart =
+    /// `Error` is the outcome of a run that ended before reading a fact,
+    /// its audit row already written (`GroundedNarrativeUnfunded` when the
+    /// scope holds no provider the funding policy admits). `Ok` finishes the
+    /// run, on the provider just resolved, with the moves it is given; the
+    /// rest of the request is `request`. `Start` then the moves is `Run`.
+    abstract Start:
+        request: GroundedNarrativeRequest ->
+            Async<Result<GroundedNarrativeMove list -> Async<GroundedNarrativeOutcome>, GroundedNarrativeOutcome>>
+
 /// The audit trail's vocabulary for grounded runs. Every run that reaches
 /// the gate records exactly one outcome row (published, refused or failed),
 /// and a repaired run one `RepairRoundType` row per round beside it.
