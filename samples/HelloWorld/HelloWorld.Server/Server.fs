@@ -6,6 +6,8 @@ module HelloWorld.Server
 open System
 open Microsoft.AspNetCore.Http
 open ToolUp.Platform
+open ToolUp.Platform.Auth
+open ToolUp.Platform.Scope
 open ToolUp.Platform.Metrics
 open ToolUp.Platform.Compose.Server
 open ToolUp.Remoting.Server
@@ -178,6 +180,42 @@ let private devIdentitySelected () =
 #endif
 
 #if DEBUG
+/// The development identity's provider: the header identity, which proves
+/// nothing, and a session for a request that also presents a bearer token.
+/// The session registry records a session only for a credential its provider
+/// stamped, and `HeaderAuthProvider` accepts none, so a check that needs the
+/// session-security page to list a session presents a bearer token and this
+/// provider stamps it. It stays unverified, like the provider it wraps.
+type private DevIdentityAuthProvider() =
+    let inner = HeaderAuthProvider.HeaderAuthProvider() :> IAuthProvider
+
+    let stampBearer (ctx: RequestContext) =
+        let http = RequestContext.value ctx :?> HttpContext
+
+        match http.Request.Headers.TryGetValue "Authorization" with
+        | true, values when
+            values.Count > 0
+            && (string values[0]).StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)
+            ->
+            let token = (string values[0]).Substring(7).Trim()
+
+            if token <> "" then
+                AcceptedCredential.stamp
+                    http.Items
+                    (SessionIdentity.accept (CredentialCarrier.Header "Authorization") token)
+        | _ -> ()
+
+    interface IAuthProvider with
+        member _.GetUser ctx =
+            stampBearer ctx
+            inner.GetUser ctx
+
+        member _.ValidateRequest ctx =
+            stampBearer ctx
+            inner.ValidateRequest ctx
+
+        member _.IsCryptographicallyVerified = inner.IsCryptographicallyVerified
+
 /// Under the development identity, one row on each of the jobs and
 /// data-migration admin pages: a scheduled job in the bootstrap team's scope
 /// (it succeeds, once a day, so a check sees it run only when asked) and a
@@ -285,7 +323,7 @@ let main _ =
     let withDevIdentityAuth (app: ServerApp) =
 #if DEBUG
         if devIdentitySelected () then
-            app |> ServerApp.withAuth (HeaderAuthProvider.HeaderAuthProvider())
+            app |> ServerApp.withAuth (DevIdentityAuthProvider())
         else
             app
 #else
