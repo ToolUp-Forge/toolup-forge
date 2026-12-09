@@ -19,9 +19,11 @@
     solution build. When they differ, or nothing is recorded, every
     obj/**/ref folder under this directory is removed, so each project's
     CopyRefAssembly copies its current refint/ again, and the commit is
-    recorded. When they match nothing is removed, and an implementation-only
-    edit still recompiles only the edited project. Without git (an exported
-    source tree) the sweep does nothing.
+    recorded. The copy keeps refint/'s timestamp, so a dependant recompiles
+    only when its reference recompiled since the last copy. When they match
+    nothing is removed: there a re-copy would stamp an implementation-only
+    edit's unchanged reference assembly as new, and every dependant would
+    recompile. Without git (an exported source tree) the sweep does nothing.
 
     What it does not cover: an UNCOMMITTED public-surface edit leaves HEAD
     where it was, so it is not swept. Build the dependants clean once after
