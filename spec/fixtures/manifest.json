@@ -3,7 +3,7 @@
   "formatVersion": 1,
   "profile": "server-app-host",
   "profileKind": "vocabulary",
-  "profileVersion": "8.4",
+  "profileVersion": "8.5",
   "registry": "../registry.json",
   "conformanceFamilies": [
     "document",
@@ -3324,6 +3324,76 @@
       "reject": "delegate-facts-malformed",
       "detect": "profile",
       "description": "The delegate-facts vector whose list holds a delegated-table object, a bare string and an object carrying no table (sections P3.25, P3.0): the string is a value fault and the object without table an absent fault, each refused under the node's class. The misspelt member tabel is an unknown member, which a reader ignores and never refuses (core section 9.3). Every table named is one the Trade unit declares, so section P4.113 is met."
+    },
+    {
+      "id": "profile-server-app-host/declassification-routine",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "round-trip",
+      "file": "profile-server-app-host/declassification-routine.json",
+      "sha256": "d9cfe26ee186ae6b5e26030d4e2a89fd23990e7e8c32b9c8bdfbf9063cb2e4ab",
+      "description": "A declassification routine (8.5, section P3.26) for the forecast operation beside the declared forecast units-trend, over a weekly table restricted under a sealed taintPropagating policy whose contributor scope is acme: the routine names acme as accepting it and clears only version units-trend@1, so a forecast of version 1 is released from the policy it inherits and one of any later version is not. One routine per operation (section P4.115), a rationale stated (section P4.116), each scope and version named once (section P4.117) and the scope one a declared policy carries (section P4.118). Synthetic: no application's composition is copied. An emitter that writes an absent list as an empty one, or moves a member out of section P3.26's order, fails it."
+    },
+    {
+      "id": "profile-server-app-host/reject-declassification-routine-duplicate",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-declassification-routine-duplicate.json",
+      "sha256": "8577a8efa2b6388120aa0c49fc4ed3be19e6b6ab05cebef992f6a3cde17f1187",
+      "reject": "declassification-routine-duplicate",
+      "detect": "profile",
+      "description": "The declassification-routine vector with a second routine for the forecast operation, clearing version units-trend@2 (section P4.115): a host keeps one routine per operation, so one would silently replace the other. Each routine is otherwise well formed, so the vector exhibits this class and no other."
+    },
+    {
+      "id": "profile-server-app-host/reject-declassification-routine-rationale-blank",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-declassification-routine-rationale-blank.json",
+      "sha256": "690110da0d8d39af41f721f4c515f53f6e36154c61c1db2dba6271f8e1fdb2c3",
+      "reject": "declassification-routine-rationale-blank",
+      "detect": "profile",
+      "description": "The declassification-routine vector with a rationale of three spaces (section P4.116): a host records the rationale on every disclosure the routine clears, so the audit trail would carry an exemption with no reason. Its scopes and versions are well formed, so the vector exhibits this class and no other."
+    },
+    {
+      "id": "profile-server-app-host/reject-declassification-routine-malformed",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-declassification-routine-malformed.json",
+      "sha256": "192bb5ce12632f1dc8b3300dcba6883822ab0729b9b49e47629d2f071972863a",
+      "reject": "declassification-routine-malformed",
+      "detect": "profile",
+      "description": "The declassification-routine vector naming the version units-trend@1 twice (section P4.117): a repeated entry says nothing the first did not. Its rationale is stated and its scope is a declared policy's, so the vector exhibits this class and no other."
+    },
+    {
+      "id": "profile-server-app-host/reject-declassification-routine-scope-undeclared",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-declassification-routine-scope-undeclared.json",
+      "sha256": "fa0813f19731dbb18a7ca987c9db80148c117e754ed85831175cf3cbcd27bae2",
+      "reject": "declassification-routine-scope-undeclared",
+      "detect": "profile",
+      "description": "The declassification-routine vector accepted by partner-b, a party no declared policy names (section P4.118): the only declared contributor scope is acme, so the routine would clear nothing by the entry and withhold every forecast its author meant to release. The entry is not blank and named once, so the vector exhibits this class and no other."
+    },
+    {
+      "id": "profile-server-app-host/reject-declassification-routine-unknown-operation",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-declassification-routine-unknown-operation.json",
+      "sha256": "f3075650802bb3c2744355213c56c78d56b8624c9108e38c9866e46d9facf92b",
+      "reject": "token-unregistered",
+      "detect": "profile",
+      "description": "A declassification routine for the operation pipeline, outside section P2.30's closed vocabulary, whose one token is forecast: a routine for a host's general pipeline evaluation would clear every pipeline a caller composes. The vector declares no forecasts node, so it says nothing about a forecast, and every other rule is met, so it exhibits this class and no other."
     }
   ]
 }

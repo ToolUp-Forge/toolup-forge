@@ -510,7 +510,15 @@ a `[<Literal>]` is added or its value changes.** After touching a literal, build
 reference assembly's identity also stays put when an `InternalsVisibleTo` is added, or when a type its surface names
 moves to another assembly.** The copy into `obj/<config>/<tfm>/ref/` is skipped, and a dependant goes on compiling
 against the stale copy. The symptoms are an internal that is "not accessible" or a nonsense type error in a project
-whose source did not change. Build clean once after such a change. `ParallelCompilation` is deliberately unset: measured
+whose source did not change. Build clean once after such a change. **An added public interface is the same gap** (observed
+on a merge that brought one into `ToolUp.Platform.Server`: its dependants failed FS0039 on the new type). So a solution build
+removes every `obj/**/ref` folder when `HEAD` has moved since the last solution build (`Directory.Solution.targets`,
+which records the commit in `obj/ref-assemblies.head`). The copy that restores each folder keeps `refint/`'s timestamp,
+so only the dependants of a project that recompiled since its last copy rebuild: on an unchanged tree a sweep of 259
+folders cost about 2 s. (A moved `HEAD` recompiles every project in any case: the commit is stamped into each
+assembly's informational version.) An unmoved tree is not swept, because there a re-copy would stamp an internal edit's identical
+reference assembly as new and lose the 2-not-129 incremental build. `ToolUpKeepRefAssemblies=true` turns the sweep off. An
+UNCOMMITTED public-surface edit does not move `HEAD`, so it still needs the clean build. `ParallelCompilation` is deliberately unset: measured
 here it slowed both bottleneck projects, and the compiler marks it test-only (FS0075). `ToolUp.Platform.Build.Tests`
 (`CompilerLeversTests.fs`) holds both decisions. The tables and the re-measure rule are in
 [`docs/migrations/1195-compiler-levers.md`](../../docs/migrations/1195-compiler-levers.md).

@@ -6,7 +6,7 @@
     <PackageId>ToolUp.Webhooks.Core</PackageId>
     <Description>Vendor-neutral inbound-webhook verification: scheme-driven HMAC-SHA256 signature verify (Stripe / GitHub / generic), freshness window, dedup + handler contracts. Pure F# — no ASP.NET Core, no vendor SDK.</Description>
     <PackageTags>fsharp;webhooks;hmac;signature;inbound</PackageTags>
-    <Version>0.1.0-alpha</Version>
+    <Version>0.2.0-alpha</Version>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="WebhookError.fs" />
