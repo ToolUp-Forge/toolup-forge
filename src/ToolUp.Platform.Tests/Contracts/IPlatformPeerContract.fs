@@ -119,6 +119,9 @@ type StubScheduler() =
         member _.Get(_scopeId, _jobId) =
             failwith "StubScheduler.Get must not be invoked by the contract pack"
 
+        member _.ListJobsUnderKey(_, _, _) =
+            failwith "StubScheduler.ListJobsUnderKey must not be invoked by the contract pack"
+
         member _.ListJobs(_scopeId) =
             failwith "StubScheduler.ListJobs must not be invoked by the contract pack"
 
@@ -194,6 +197,9 @@ type private RecordingScheduler() =
 
         member _.Get(_scopeId, _jobId) =
             failwith "RecordingScheduler.Get must not be invoked by the contract pack"
+
+        member _.ListJobsUnderKey(_, _, _) =
+            failwith "RecordingScheduler.ListJobsUnderKey must not be invoked by the contract pack"
 
         member _.ListJobs(_scopeId) =
             failwith "RecordingScheduler.ListJobs must not be invoked by the contract pack"

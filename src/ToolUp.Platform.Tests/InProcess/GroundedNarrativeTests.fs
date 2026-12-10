@@ -709,6 +709,8 @@ type private DispatchingScheduler() =
         member _.Disable(_, _) = async { return Ok() }
         member _.Enable(_, _) = async { return Ok() }
         member _.Get(_, _) = async { return None }
+        member _.ListJobsUnderKey(_, _, _) = async { return [] }
+
         member _.ListJobs _ = async { return [] }
         member _.GetRecentRuns(_, _, _) = async { return [] }
 
@@ -2894,6 +2896,8 @@ type private CoalescingScheduler() =
         member _.Disable(_, _) = async { return Ok() }
         member _.Enable(_, _) = async { return Ok() }
         member _.Get(_, _) = async { return None }
+        member _.ListJobsUnderKey(_, _, _) = async { return [] }
+
         member _.ListJobs _ = async { return [] }
         member _.GetRecentRuns(_, _, _) = async { return [] }
 
@@ -2967,6 +2971,10 @@ let doubleRunTests =
                     member _.Disable(s, j) = inner.Disable(s, j)
                     member _.Enable(s, j) = inner.Enable(s, j)
                     member _.Get(s, j) = inner.Get(s, j)
+
+                    member _.ListJobsUnderKey(scopeId, handler, shardKey) =
+                        inner.ListJobsUnderKey(scopeId, handler, shardKey)
+
                     member _.ListJobs s = inner.ListJobs s
                     member _.GetRecentRuns(s, j, n) = inner.GetRecentRuns(s, j, n)
                     member _.TriggerOnce(_, _, _) = async { return Error TriggerError.SchedulerStopping }

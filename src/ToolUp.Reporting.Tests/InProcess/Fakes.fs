@@ -248,6 +248,14 @@ type RecordingScheduler() =
             return jobs.Values |> Seq.filter (fun j -> j.ScopeId = scopeId) |> List.ofSeq
         }
 
+        member this.ListJobsUnderKey(scopeId, handler, shardKey) = async {
+            let! listed = (this :> IJobScheduler).ListJobs scopeId
+
+            return
+                listed
+                |> List.filter (fun j -> j.Handler = handler && j.ShardKey = Some shardKey)
+        }
+
         member _.GetRecentRuns(_, _, _) = async { return [] }
 
         member _.TriggerOnce(_, jobId, byUserId) = async {

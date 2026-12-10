@@ -1507,6 +1507,10 @@ type private FailOnceRunStore(inner: IJobStore) =
     interface IJobStore with
         member _.Save d = inner.Save d
         member _.Get(scope, jobId) = inner.Get(scope, jobId)
+
+        member _.ListJobsUnderKey(scopeId, handler, shardKey) =
+            inner.ListJobsUnderKey(scopeId, handler, shardKey)
+
         member _.ListJobs scope = inner.ListJobs scope
         member _.Update d = inner.Update d
 
@@ -1927,6 +1931,9 @@ type private HidingJobStore(inner: IJobStore) =
                 async.Return None
             else
                 inner.Get(scope, jobId)
+
+        member _.ListJobsUnderKey(scopeId, handler, shardKey) =
+            inner.ListJobsUnderKey(scopeId, handler, shardKey)
 
         member _.ListJobs scope = inner.ListJobs scope
         member _.Update d = inner.Update d
@@ -2781,6 +2788,10 @@ type private SlowLookupStore(inner: IJobStore) =
     interface IJobStore with
         member _.Save d = inner.Save d
         member _.Get(scope, jobId) = inner.Get(scope, jobId)
+
+        member _.ListJobsUnderKey(scopeId, handler, shardKey) =
+            inner.ListJobsUnderKey(scopeId, handler, shardKey)
+
         member _.ListJobs scope = inner.ListJobs scope
         member _.Update d = inner.Update d
 

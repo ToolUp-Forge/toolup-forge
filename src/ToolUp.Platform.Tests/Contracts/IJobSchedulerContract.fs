@@ -541,6 +541,98 @@ let tests (name: string) (factory: unit -> IJobScheduler * string * string) =
             | Some job -> Expect.equal job.ShardKey (Some shared) "Get agrees with ListJobs"
             | None -> failtest "expected the scheduled job"
         }
+
+        // ─── one kind of job under one key ─────────────────────────
+
+        testCaseAsync "ListJobsUnderKey lists the handler's jobs under the key, every state, oldest first"
+        <| async {
+            let scheduler, scopeA, _ = factory ()
+            scheduler.RegisterHandler("restock", nullHandler)
+
+            let keyed key = {
+                mkRegistration scopeA "restock" Manual with
+                    ShardKey = Some key
+            }
+
+            let! first = scheduler.Schedule(keyed "sku-1")
+            let first = jobIdOrFail "Schedule first" first
+            let! second = scheduler.Schedule(keyed "sku-1")
+            let second = jobIdOrFail "Schedule second" second
+
+            match! scheduler.Cancel(scopeA, first) with
+            | Ok() -> ()
+            | Error refusal -> failtestf "cancel: %A" refusal
+
+            let! listed = scheduler.ListJobsUnderKey(scopeA, "restock", "sku-1")
+            Expect.equal (listed |> List.map _.JobId |> Set.ofList) (set [ first; second ]) "both jobs under the key"
+
+            Expect.equal
+                (listed |> List.map _.CreatedAt)
+                (listed |> List.map _.CreatedAt |> List.sort)
+                "in CreatedAt ascending order"
+
+            Expect.equal
+                (listed |> List.find (fun job -> job.JobId = first)).Status
+                JobStatus.Cancelled
+                "a cancelled job is still listed, as ListJobs lists it"
+        }
+
+        testCaseAsync "ListJobsUnderKey answers none for a key no job of the handler is under"
+        <| async {
+            let scheduler, scopeA, _ = factory ()
+            scheduler.RegisterHandler("restock", nullHandler)
+            scheduler.RegisterHandler("reprice", nullHandler)
+
+            let! unkeyed = scheduler.Schedule(mkRegistration scopeA "restock" Manual)
+            jobIdOrFail "Schedule unkeyed" unkeyed |> ignore
+
+            let! otherKind =
+                scheduler.Schedule {
+                    mkRegistration scopeA "reprice" Manual with
+                        ShardKey = Some "sku-1"
+                }
+
+            jobIdOrFail "Schedule another handler" otherKind |> ignore
+
+            let! listed = scheduler.ListJobsUnderKey(scopeA, "restock", "sku-1")
+            Expect.isEmpty listed "no restock job is under sku-1: an unkeyed one, and another handler's, are not"
+        }
+
+        testCaseAsync "ListJobsUnderKey does not list a job of the same handler under another key"
+        <| async {
+            let scheduler, scopeA, _ = factory ()
+            scheduler.RegisterHandler("restock", nullHandler)
+
+            let keyed key = {
+                mkRegistration scopeA "restock" Manual with
+                    ShardKey = Some key
+            }
+
+            let! mine = scheduler.Schedule(keyed "sku-1")
+            let mine = jobIdOrFail "Schedule sku-1" mine
+            let! other = scheduler.Schedule(keyed "sku-10")
+            jobIdOrFail "Schedule sku-10" other |> ignore
+
+            let! listed = scheduler.ListJobsUnderKey(scopeA, "restock", "sku-1")
+            Expect.equal (listed |> List.map _.JobId) [ mine ] "only the job under sku-1"
+        }
+
+        testCaseAsync "ListJobsUnderKey is scope-isolated"
+        <| async {
+            let scheduler, scopeA, scopeB = factory ()
+            scheduler.RegisterHandler("restock", nullHandler)
+
+            let! scheduled =
+                scheduler.Schedule {
+                    mkRegistration scopeA "restock" Manual with
+                        ShardKey = Some "sku-1"
+                }
+
+            jobIdOrFail "Schedule" scheduled |> ignore
+
+            let! listed = scheduler.ListJobsUnderKey(scopeB, "restock", "sku-1")
+            Expect.isEmpty listed "scope B sees no scope A job under the key"
+        }
     ]
 
 /// The rule-4 arm: handlers are stateless between invocations, asserted
@@ -1058,6 +1150,10 @@ type RefusingJobStore(inner: IJobStore) =
                 inner.Update definition
 
         member _.Get(scopeId, jobId) = inner.Get(scopeId, jobId)
+
+        member _.ListJobsUnderKey(scopeId, handler, shardKey) =
+            inner.ListJobsUnderKey(scopeId, handler, shardKey)
+
         member _.ListJobs scopeId = inner.ListJobs scopeId
 
         member _.FindByIdempotencyKey(scopeId, key, ttlSeconds, now) =

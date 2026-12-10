@@ -261,6 +261,10 @@ let private nonReissuing (inner: IJobScheduler) =
         member _.Disable(scopeId, jobId) = inner.Disable(scopeId, jobId)
         member _.Enable(scopeId, jobId) = inner.Enable(scopeId, jobId)
         member _.Get(scopeId, jobId) = inner.Get(scopeId, jobId)
+
+        member _.ListJobsUnderKey(scopeId, handler, shardKey) =
+            inner.ListJobsUnderKey(scopeId, handler, shardKey)
+
         member _.ListJobs scopeId = inner.ListJobs scopeId
 
         member _.GetRecentRuns(scopeId, jobId, count) =

@@ -165,6 +165,14 @@ let tests =
                     member _.Save(_) = async { return Ok() }
                     member _.Get(_, _) = async { return None }
                     member _.ListJobs(scope) = async { return jobs |> List.filter (fun j -> j.ScopeId = scope) }
+
+                    member _.ListJobsUnderKey(scope, handler, shardKey) = async {
+                        return
+                            jobs
+                            |> List.filter (fun j ->
+                                j.ScopeId = scope && j.Handler = handler && j.ShardKey = Some shardKey)
+                    }
+
                     member _.Update(_) = async { return Ok() }
                     member _.FindByIdempotencyKey(_, _, _, _) = async { return None }
                     member _.RecordRun(_) = async { return Ok() }

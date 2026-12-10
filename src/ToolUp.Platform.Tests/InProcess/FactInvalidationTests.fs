@@ -128,6 +128,8 @@ type private RecordingScheduler(?refuseTrigger: TriggerError) =
         member _.Disable(_, _) = async { return Ok() }
         member _.Enable(_, _) = async { return Ok() }
         member _.Get(_, _) = async { return None }
+        member _.ListJobsUnderKey(_, _, _) = async { return [] }
+
         member _.ListJobs _ = async { return [] }
         member _.GetRecentRuns(_, _, _) = async { return [] }
 

@@ -981,8 +981,8 @@ module ToleranceTrigger =
         }
 
         /// One run's triggers, each reading from where its table was touched. Whether
-        /// the change was already said reads the scope's job list whole: the
-        /// scheduler's contract offers no narrower read.
+        /// the change was already said reads the run's own jobs, the narrative
+        /// handler's under the run's key, whatever else the scope holds.
         let ask (resolved: ResolvedScope) touched (runKey: string) (asked: ToleranceTrigger list) = async {
             let! found =
                 asked
@@ -1000,7 +1000,7 @@ module ToleranceTrigger =
                 match scheduler () with
                 | None -> do! enqueue change
                 | Some jobs ->
-                    let! listed = jobs.ListJobs resolved.ScopeId
+                    let! listed = jobs.ListJobsUnderKey(resolved.ScopeId, GroundedNarrativeTrigger.HandlerName, runKey)
 
                     if not (alreadySaid runKey change listed) then
                         do! enqueue change

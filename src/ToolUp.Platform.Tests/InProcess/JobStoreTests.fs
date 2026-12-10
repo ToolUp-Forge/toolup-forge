@@ -216,6 +216,44 @@ let indexTests =
             Expect.equal postFind (Some job.JobId) "idempotency lookup recovers after Rebuild"
         }
 
+        testCaseAsync "Rebuild restores the shard-key index, so a job saved before it existed is found under its key"
+        <| async {
+            use root = TempDir.create "jobstore-tests"
+            let storage = tempStorage root
+            let eventStore = InMemoryEventStore.InMemoryEventStore() :> IEventStore
+            let store = JobStore.BlobJobStore(storage, eventStore)
+            let storeI = store :> IJobStore
+            let scope = uniqueScope ()
+
+            let job = {
+                mkDefinition scope "restock" None with
+                    ShardKey = Some "sku-1"
+            }
+
+            do! JobStoreWrite.orRaise <| storeI.Save job
+
+            let! refs = storage.List("_platform", $"jobs/{scope}/_shard-key/")
+            Expect.hasLength refs 1 "the save indexed the job under its key"
+
+            for r in refs do
+                let! _ = storage.Delete("_platform", r)
+                ()
+
+            let! before = storeI.ListJobsUnderKey(scope, "restock", "sku-1")
+            Expect.isEmpty before "an unindexed job is not found under its key"
+
+            let! consistency = store.IndexConsistencyCheck(scope, 20)
+
+            Expect.equal
+                (consistency |> List.find (fun e -> e.IndexName = "_shard-key")).UnindexedCanonicals
+                1
+                "the consistency check names the unindexed job"
+
+            let! _ = store.Rebuild scope
+            let! after = storeI.ListJobsUnderKey(scope, "restock", "sku-1")
+            Expect.equal (after |> List.map _.JobId) [ job.JobId ] "found under its key after Rebuild"
+        }
+
         testCaseAsync "Rebuild is idempotent"
         <| async {
             use root = TempDir.create "jobstore-tests"
@@ -266,7 +304,7 @@ let indexTests =
 
             let! entries = store.IndexConsistencyCheck(scope, 20)
 
-            Expect.hasLength entries 2 "one entry per index"
+            Expect.hasLength entries 3 "one entry per index"
 
             for e in entries do
                 Expect.equal e.OrphanedIndexEntries 0 $"no orphans in {e.IndexName}"

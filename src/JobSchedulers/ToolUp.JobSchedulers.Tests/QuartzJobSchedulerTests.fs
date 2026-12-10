@@ -131,6 +131,10 @@ type private LaggingFoldStore(inner: IJobStore, lag: TimeSpan) =
         }
 
         member _.Get(scopeId, jobId) = inner.Get(scopeId, jobId)
+
+        member _.ListJobsUnderKey(scopeId, handler, shardKey) =
+            inner.ListJobsUnderKey(scopeId, handler, shardKey)
+
         member _.ListJobs scopeId = inner.ListJobs scopeId
 
         member _.FindByIdempotencyKey(scopeId, key, ttlSeconds, now) =

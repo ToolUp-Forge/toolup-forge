@@ -2002,6 +2002,9 @@ type InProcessJobScheduler internal (deps: SchedulerDeps, options: SchedulerOpti
 
         member _.ListJobs(scopeId) = store.ListJobs scopeId
 
+        member _.ListJobsUnderKey(scopeId, handler, shardKey) =
+            store.ListJobsUnderKey(scopeId, handler, shardKey)
+
         member _.GetRecentRuns(scopeId, jobId, count) =
             store.GetRecentRuns(scopeId, jobId, min count maxRunsPerJob)
 

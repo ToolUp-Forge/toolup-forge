@@ -95,6 +95,19 @@ type IJobStore =
     /// `Disabled` jobs appear. Admin UIs filter as needed.
     abstract ListJobs: scopeId: string -> Async<JobDefinition list>
 
+    /// The jobs in `scopeId` whose `Handler` is `handler` and whose
+    /// `ShardKey` is `Some shardKey`, in `CreatedAt` ascending order. Does
+    /// NOT filter by `Status`. A job with no `ShardKey` is under no key and
+    /// never appears.
+    ///
+    /// **Implementations MUST NOT satisfy this by reading every job in the
+    /// scope:** the answer costs what the key holds, however many jobs of
+    /// other kinds and keys the scope holds. Index on `(Handler, ShardKey)`:
+    /// the blob-backed default keeps a `_shard-key` secondary index that
+    /// `Save` writes, and re-verifies each job it resolves against its
+    /// definition.
+    abstract ListJobsUnderKey: scopeId: string * handler: string * shardKey: string -> Async<JobDefinition list>
+
     /// Mutating overload — replaces the existing record under
     /// `(scopeId, jobId)`. The scheduler uses this on every status
     /// transition (`NextRunAt`, `LastRunAt`, `LastRunStatus`,

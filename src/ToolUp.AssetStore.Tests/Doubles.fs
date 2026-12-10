@@ -150,6 +150,8 @@ type ManualJobScheduler() =
         member _.Disable(_, _) = async.Return(Ok())
         member _.Enable(_, _) = async.Return(Ok())
         member _.Get(_, _) = async.Return None
+        member _.ListJobsUnderKey(_, _, _) = async.Return []
+
         member _.ListJobs _ = async.Return []
         member _.GetRecentRuns(_, _, _) = async.Return []
 

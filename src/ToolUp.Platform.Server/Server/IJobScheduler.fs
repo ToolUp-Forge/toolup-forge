@@ -249,6 +249,14 @@ type IJobScheduler =
     /// ascending. Returns all states including `Cancelled`.
     abstract ListJobs: scopeId: string -> Async<JobDefinition list>
 
+    /// Enumerate the jobs of `handler` scheduled under `shardKey` in the
+    /// scope, ordered by `CreatedAt` ascending, all states including
+    /// `Cancelled`: what a caller asking after one kind of job under one key
+    /// reads, at the cost of what that key holds rather than of every job
+    /// in the scope. A job registered with no `ShardKey` is under no key
+    /// and never listed here.
+    abstract ListJobsUnderKey: scopeId: string * handler: string * shardKey: string -> Async<JobDefinition list>
+
     /// Read the most recent `count` run history rows for a job.
     /// Newest first. Powers the admin UI's per-job history panel.
     abstract GetRecentRuns: scopeId: string * jobId: JobId * count: int -> Async<JobRun list>
