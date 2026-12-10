@@ -605,6 +605,44 @@ services.AddSingleton<ICitableReferenceKind>(calendar)
 The fact tier's gate picks up every registered kind. Give the model a tool to look the references
 up by adding it to the run's tools.
 
+## Published model outputs
+
+A model's published output is a `ModelledFact` in `IModelledFactStore`
+([modelled facts](../migrations/1525-modelled-fact-store.md)), never a Fact. A narrative cites one as
+`mfact:<modelled fact id>`, and only as that:
+
+```fsharp skip=fragment
+InlineSpan.Metric("Modelled revenue", "1.25m", Some(ModelledFactCitation.reference published))
+```
+
+The kind exists when a modelled fact store is composed (`FactsCompose.withModelledFactStore`, or the
+Postgres companion's `withPostgresModelledFactStore`); without one the gate refuses the prefix as a
+kind nobody registered. The gate reads every `mfact:` reference again, as it reads a view figure:
+
+1. **From the modelled fact store, in the caller's scope.** A scope that publishes nothing under the
+   id does not resolve it.
+2. **As its own record.** The id recomputed from the record's members, the model's provenance among
+   them, must be the id cited, so a store that answers another record grounds nothing.
+3. **Through the one disclosure predicate.** The record's own classification is judged at the
+   narrative's surface by the composed disclosure gate's row form. A gate that cannot judge a row is
+   asked by id, which knows no modelled fact and withholds it.
+4. **At its value.** The stated figure is compared at the precision it is stated to, as a Fact's is,
+   so "1.25m" for 1,248,300 passes and "1.3m" is refused as misstated.
+
+A modelled fact is never superseded: a model re-run is a new vintage with an id of its own.
+
+**The two kinds never stand in for each other.** The ids are domain-separated and the stores
+type-separated, so a modelled fact id cited bare (as a Fact) names no Fact, and a Fact id cited as
+`mfact:` names no modelled fact. Each is refused as a reference that does not resolve, and
+`ModelledFactCitation.describe` says how each kind is cited. A narrative may cite both in one
+document: an observed figure by its Fact id, a modelled one by `mfact:`.
+
+**The certificate.** Each cited modelled fact is sealed as an admission of kind `modelled-fact`
+(`ModelledFactCitation.AdmissionKind`), beside the Facts: its subject, metric and period, when it was
+produced, the model's id and version, its specification and dataset-vintage hashes, its provider and
+run mode, its value as rendered, its evidence hashes, and its uncertainty when it states one. Its id
+is not added to the chain's Fact ids, so the chain walks only observed Facts.
+
 ## Knowledge cited for context
 
 A narrative can say *why* a figure moved when the reason is written down: "orders fell at the north

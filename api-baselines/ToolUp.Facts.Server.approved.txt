@@ -2513,6 +2513,8 @@ ToolUp.Facts.IHeldFactDisclosureGate (interface)
 ToolUp.Facts.IHeldFactDisclosureGate.CheckHeld(ToolUp.Platform.ResolvedScope, System.String, ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface, Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[Fuaran.Facts.Fact]) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpMap`2[System.String, ToolUp.Platform.VectorKnowledgeTypes+FactDisclosureVerdict]]
 ToolUp.Facts.IHeldFactRowDisclosureGate (interface)
 ToolUp.Facts.IHeldFactRowDisclosureGate.CheckHeldRows(ToolUp.Platform.ResolvedScope, System.String, ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface, Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.HeldFactRow]) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpMap`2[System.String, ToolUp.Platform.VectorKnowledgeTypes+FactDisclosureVerdict]]
+ToolUp.Facts.IModelledFactCitationKind (interface)
+ToolUp.Facts.IModelledFactCitationKind.Recheck(ToolUp.Platform.ResolvedScope, System.String, ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[ToolUp.Facts.ModelledFactCitationCheck]
 ToolUp.Facts.IModelledFactStore (interface)
 ToolUp.Facts.IModelledFactStore.Get(ToolUp.Platform.ResolvedScope, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.FSharpOption`1[Fuaran.Facts.ModelledFact], ToolUp.Facts.FactStoreError]]
 ToolUp.Facts.IModelledFactStore.Publish(ToolUp.Platform.ResolvedScope, Microsoft.FSharp.Collections.FSharpList`1[Fuaran.Facts.ModelledFact]) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Collections.FSharpList`1[Fuaran.Facts.ModelledFact], ToolUp.Facts.FactStoreError]]
@@ -3209,6 +3211,60 @@ ToolUp.Facts.ModelLineSuspensionModule (class)
 ToolUp.Facts.ModelLineSuspensionModule.describe(ToolUp.Facts.ModelLineSuspension) : System.String
 ToolUp.Facts.ModelLineSuspensionModule.policyRef(System.String, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.ModelLineSuspension]) : System.String
 ToolUp.Facts.ModelLineSuspensionModule.warning(System.String, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.ModelLineSuspension]) : System.String
+ToolUp.Facts.ModelledFactCitation (class)
+ToolUp.Facts.ModelledFactCitation.AdmissionKind : System.String (literal)
+ToolUp.Facts.ModelledFactCitation.DatasetVintageAttribute : System.String (literal)
+ToolUp.Facts.ModelledFactCitation.InputHashesAttribute : System.String (literal)
+ToolUp.Facts.ModelledFactCitation.MetricAttribute : System.String (literal)
+ToolUp.Facts.ModelledFactCitation.ModelAttribute : System.String (literal)
+ToolUp.Facts.ModelledFactCitation.PeriodAttribute : System.String (literal)
+ToolUp.Facts.ModelledFactCitation.ProviderAttribute : System.String (literal)
+ToolUp.Facts.ModelledFactCitation.ReferenceKind : System.String (literal)
+ToolUp.Facts.ModelledFactCitation.RunModeAttribute : System.String (literal)
+ToolUp.Facts.ModelledFactCitation.SpecHashAttribute : System.String (literal)
+ToolUp.Facts.ModelledFactCitation.SubjectAttribute : System.String (literal)
+ToolUp.Facts.ModelledFactCitation.UncertaintyAttribute : System.String (literal)
+ToolUp.Facts.ModelledFactCitation.admission(System.String, System.String, System.String, Fuaran.Facts.ModelledFact) : ToolUp.Facts.CertificateAdmission
+ToolUp.Facts.ModelledFactCitation.describe(ToolUp.Facts.ModelledFactCitationRefusal) : System.String
+ToolUp.Facts.ModelledFactCitation.kind(ToolUp.Facts.IModelledFactStore, ToolUp.Platform.VectorKnowledgeTypes+IFactDisclosureGate) : ToolUp.Facts.IModelledFactCitationKind
+ToolUp.Facts.ModelledFactCitation.recheck(ToolUp.Facts.IModelledFactStore, ToolUp.Platform.VectorKnowledgeTypes+IFactDisclosureGate, ToolUp.Platform.ResolvedScope, System.String, ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[ToolUp.Facts.ModelledFactCitationCheck]
+ToolUp.Facts.ModelledFactCitation.reference(Fuaran.Facts.ModelledFact) : System.String
+ToolUp.Facts.ModelledFactCitationCheck (class)
+ToolUp.Facts.ModelledFactCitationCheck.IsModelledFactCitationHolds : System.Boolean { get }
+ToolUp.Facts.ModelledFactCitationCheck.IsModelledFactCitationRefused : System.Boolean { get }
+ToolUp.Facts.ModelledFactCitationCheck.IsModelledFactCitationWithheld : System.Boolean { get }
+ToolUp.Facts.ModelledFactCitationCheck.Tag : System.Int32 { get }
+ToolUp.Facts.ModelledFactCitationCheck+ModelledFactCitationHolds (class)
+ToolUp.Facts.ModelledFactCitationCheck+ModelledFactCitationHolds.Item : Fuaran.Facts.ModelledFact { get }
+ToolUp.Facts.ModelledFactCitationCheck+ModelledFactCitationRefused (class)
+ToolUp.Facts.ModelledFactCitationCheck+ModelledFactCitationRefused.Item : ToolUp.Facts.ModelledFactCitationRefusal { get }
+ToolUp.Facts.ModelledFactCitationCheck+ModelledFactCitationWithheld (class)
+ToolUp.Facts.ModelledFactCitationCheck+ModelledFactCitationWithheld.policyRef : System.String { get }
+ToolUp.Facts.ModelledFactCitationCheck+Tags (class)
+ToolUp.Facts.ModelledFactCitationCheck+Tags.ModelledFactCitationHolds : System.Int32 (literal)
+ToolUp.Facts.ModelledFactCitationCheck+Tags.ModelledFactCitationRefused : System.Int32 (literal)
+ToolUp.Facts.ModelledFactCitationCheck+Tags.ModelledFactCitationWithheld : System.Int32 (literal)
+ToolUp.Facts.ModelledFactCitationRefusal (class)
+ToolUp.Facts.ModelledFactCitationRefusal.IsMalformedReference : System.Boolean { get }
+ToolUp.Facts.ModelledFactCitationRefusal.IsNotItsOwnRecord : System.Boolean { get }
+ToolUp.Facts.ModelledFactCitationRefusal.IsNotPublished : System.Boolean { get }
+ToolUp.Facts.ModelledFactCitationRefusal.IsReadFailed : System.Boolean { get }
+ToolUp.Facts.ModelledFactCitationRefusal.Tag : System.Int32 { get }
+ToolUp.Facts.ModelledFactCitationRefusal+MalformedReference (class)
+ToolUp.Facts.ModelledFactCitationRefusal+MalformedReference.reference : System.String { get }
+ToolUp.Facts.ModelledFactCitationRefusal+NotItsOwnRecord (class)
+ToolUp.Facts.ModelledFactCitationRefusal+NotItsOwnRecord.modelledFactId : System.String { get }
+ToolUp.Facts.ModelledFactCitationRefusal+NotItsOwnRecord.reason : System.String { get }
+ToolUp.Facts.ModelledFactCitationRefusal+NotPublished (class)
+ToolUp.Facts.ModelledFactCitationRefusal+NotPublished.modelledFactId : System.String { get }
+ToolUp.Facts.ModelledFactCitationRefusal+ReadFailed (class)
+ToolUp.Facts.ModelledFactCitationRefusal+ReadFailed.modelledFactId : System.String { get }
+ToolUp.Facts.ModelledFactCitationRefusal+ReadFailed.reason : System.String { get }
+ToolUp.Facts.ModelledFactCitationRefusal+Tags (class)
+ToolUp.Facts.ModelledFactCitationRefusal+Tags.MalformedReference : System.Int32 (literal)
+ToolUp.Facts.ModelledFactCitationRefusal+Tags.NotItsOwnRecord : System.Int32 (literal)
+ToolUp.Facts.ModelledFactCitationRefusal+Tags.NotPublished : System.Int32 (literal)
+ToolUp.Facts.ModelledFactCitationRefusal+Tags.ReadFailed : System.Int32 (literal)
 ToolUp.Facts.ModelledFactEvents (class)
 ToolUp.Facts.ModelledFactEvents.PublishedType : System.String (literal)
 ToolUp.Facts.ModelledFactEvents.SourceModule : System.String (literal)
