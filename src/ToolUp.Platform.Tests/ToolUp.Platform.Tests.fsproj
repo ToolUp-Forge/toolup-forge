@@ -560,6 +560,7 @@
         <Compile Include="InProcess\FactDeclarationsValidatorTests.fs" />
         <Compile Include="InProcess\DelegateFactTests.fs" />
         <Compile Include="InProcess\DelegateDailyHistoryTests.fs" />
+        <Compile Include="InProcess\ComposedHistoryLoadTests.fs" />
         <Compile Include="InProcess\FactsOperatorTaskTests.fs" />
         <Compile Include="InProcess\TeamOutputVisibilityTests.fs" />
         <Compile Include="InProcess\FactPublicationTests.fs" />

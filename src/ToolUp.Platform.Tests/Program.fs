@@ -702,6 +702,7 @@ let private registeredTests =
         FactDeclarationsValidatorTests.tests
         DelegateFactTests.tests
         DelegateDailyHistoryTests.tests
+        ComposedHistoryLoadTests.tests
         FactsOperatorTaskTests.tests
         TeamOutputVisibilityTests.tests
         FactPublicationTests.tests
