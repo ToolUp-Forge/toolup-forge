@@ -155,6 +155,9 @@ match runs with
 producer opens a run with (`FactTableRunOptions.toRun` / `ofRun` move between the two). A record
 written before the options were kept reads with `Options = RunOptions.empty` and
 `RecordVersion = 0`; a record written now carries `RecordVersion = FactTableRunRecord.CurrentVersion`.
+A run such a release opened kept its options beside its staged rows; the default writer honours them
+at commit and commits the run on a current-version record that carries them, so an observer of that
+commit (a delivery trigger) reads the slice and inputs the commit replaced.
 
 The lifecycle is one pure state machine over the record, `FactTableRun`, and every writer executes
 it rather than restating it:
@@ -222,8 +225,16 @@ no extra wiring:
   forward; a re-delivery of the newest period stands on the period the run it re-delivers stated. A
   scope written by an earlier release needs no migration: the first read that finds no index reads the
   ledger once and keeps every table's records, and a release that predates them reads the ledger as it
-  always did. `Runs` still reads the whole ledger, because it answers every run of the table (the fact
-  browse surface lists them). The delegate writer keeps the same records under its own root.
+  always did. `Runs` still reads the whole ledger, because it answers every run of the table.
+- **A table's run history by its keys:** with every record of a run, the writer also writes the run's
+  key, an empty blob under `run-index/<table>/` whose name carries when the run opened, the committed
+  sequence it opened against, its id and, once it commits, when and at what sequence. The fact browse
+  surface pages a table's runs, lists the days it committed on and reads its standing at a day from
+  one listing of that table's keys and the records the answer names, so a page costs the same reads
+  after fifty runs as after ten, whatever else the scope holds. A scope written by an earlier release
+  is indexed by the first such read, which reads the ledger once, as the latest-run pointer's index
+  does, and within the same precision: a run a replica of an earlier release opens and ends after
+  that is not keyed. The delegate writer keeps the same records under its own root.
 
 ## Portability (GP 12)
 
