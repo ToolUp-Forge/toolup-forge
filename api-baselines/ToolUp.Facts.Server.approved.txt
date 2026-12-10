@@ -3233,10 +3233,12 @@ ToolUp.Facts.ModelledFactCitation.SpecHashAttribute : System.String (literal)
 ToolUp.Facts.ModelledFactCitation.SubjectAttribute : System.String (literal)
 ToolUp.Facts.ModelledFactCitation.UncertaintyAttribute : System.String (literal)
 ToolUp.Facts.ModelledFactCitation.admission(System.String, System.String, System.String, Fuaran.Facts.ModelledFact) : ToolUp.Facts.CertificateAdmission
+ToolUp.Facts.ModelledFactCitation.composed(Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.IModelledFactStore], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.VectorKnowledgeTypes+IFactDisclosureGate], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Grounding.IMetricRegistry]) : ToolUp.Platform.Compose.IScopedCitableReferenceKind
 ToolUp.Facts.ModelledFactCitation.describe(ToolUp.Facts.ModelledFactCitationRefusal) : System.String
 ToolUp.Facts.ModelledFactCitation.kind(ToolUp.Facts.IModelledFactStore, ToolUp.Platform.VectorKnowledgeTypes+IFactDisclosureGate) : ToolUp.Facts.IModelledFactCitationKind
 ToolUp.Facts.ModelledFactCitation.recheck(ToolUp.Facts.IModelledFactStore, ToolUp.Platform.VectorKnowledgeTypes+IFactDisclosureGate, ToolUp.Platform.ResolvedScope, System.String, ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[ToolUp.Facts.ModelledFactCitationCheck]
 ToolUp.Facts.ModelledFactCitation.reference(Fuaran.Facts.ModelledFact) : System.String
+ToolUp.Facts.ModelledFactCitation.resolution(Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Grounding.IMetricRegistry], ToolUp.Facts.ModelledFactCitationCheck) : ToolUp.Platform.Compose.CitableReferenceResolution
 ToolUp.Facts.ModelledFactCitationCheck (class)
 ToolUp.Facts.ModelledFactCitationCheck.IsModelledFactCitationHolds : System.Boolean { get }
 ToolUp.Facts.ModelledFactCitationCheck.IsModelledFactCitationRefused : System.Boolean { get }
@@ -3310,6 +3312,7 @@ ToolUp.Facts.ModelledFactQueryModule.ordered(Microsoft.FSharp.Collections.FSharp
 ToolUp.Facts.ModelledFactQueryTool (class)
 ToolUp.Facts.ModelledFactQueryTool.ListName : System.String (literal)
 ToolUp.Facts.ModelledFactQueryTool.QueryName : System.String (literal)
+ToolUp.Facts.ModelledFactQueryTool.citationKind(System.IServiceProvider) : ToolUp.Platform.Compose.ICitableReferenceKind
 ToolUp.Facts.ModelledFactQueryTool.executeList : Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.AspNetCore.Http.HttpContext, Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Control.FSharpAsync`1[System.String]]] { get }
 ToolUp.Facts.ModelledFactQueryTool.executeQuery : Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.AspNetCore.Http.HttpContext, Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Control.FSharpAsync`1[System.String]]] { get }
 ToolUp.Facts.ModelledFactQueryTool.listDefinition : ToolUp.Platform.AIToolDefinition { get }

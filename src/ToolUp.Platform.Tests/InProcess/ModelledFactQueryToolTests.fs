@@ -490,6 +490,207 @@ let private listTests =
         }
     ]
 
+// ─── The answer gate checks a modelled figure ────────────────────────
+//
+// The answer gate verifies a figure the assistant states against the record
+// the turn's `mfact:` reference names, re-read through the kind the tools'
+// builder registers, in the turn's scope and through the tools' disclosure
+// judgement. A withheld record verifies nothing and puts no rendering in the
+// turn; without the builder no kind is registered.
+
+/// The services a composition builds, over one in-memory blob backend.
+let private servicesOf (app: ServerApp) : ServiceProvider =
+    let services = ServiceCollection()
+
+    services.AddSingleton<IBlobStorage>(InMemoryBlobStorage.InMemoryBlobStorage())
+    |> ignore
+
+    services.AddSingleton<IEventStore>(InMemoryEventStore.InMemoryEventStore())
+    |> ignore
+
+    match ServerApp.serviceConfig app with
+    | Some cfg -> cfg services |> ignore
+    | None -> ()
+
+    services.BuildServiceProvider()
+
+let private factTier =
+    ServerApp.empty
+    |> FactsCompose.withOptions {
+        FactsComposeOptions.defaults with
+            EnableStore = true
+    }
+
+let private mfactKinds (sp: IServiceProvider) =
+    sp.GetServices<ICitableReferenceKind>()
+    |> List.ofSeq
+    |> List.filter (fun k -> k.Kind = ModelledFactCitation.ReferenceKind)
+
+/// The answer gate's verdict on `answer` after `query_modelled_facts` ran in
+/// `scope` over the composed services, read exactly as a chat turn reads it.
+let private verdictOn (sp: IServiceProvider) (scope: ResolvedScope) (answer: string) =
+    let content =
+        ModelledFactQueryTool.queryWith
+            (sp.GetRequiredService<IModelledFactStore>())
+            (sp.GetRequiredService<IFactDisclosureGate>())
+            None
+            scope
+            "reader"
+            revenue
+        |> Async.RunSynchronously
+
+    let references =
+        ToolUp.AI.AnswerVerifier.resolveReferencesIn
+            (sp.GetServices<ICitableReferenceKind>() |> List.ofSeq)
+            scope.ScopeId
+            scope
+            "reader"
+            (ToolUp.AI.AnswerVerifier.toolResultReferences content)
+        |> Async.RunSynchronously
+
+    let turn = {
+        ToolUp.AI.AnswerVerifier.AnswerTurn.ofFacts (ToolUp.AI.AnswerVerifier.toolResultFacts content) with
+            References = references
+            ResultCounts = ToolUp.AI.AnswerVerifier.toolResultCounts content
+    }
+
+    ToolUp.AI.AnswerVerifier.NumericFidelity.verifyTurn answer turn None "Strict"
+
+let private publishInto (sp: IServiceProvider) (scope: ResolvedScope) (records: ModelledFact list) =
+    match
+        sp.GetRequiredService<IModelledFactStore>().Publish(scope, records)
+        |> Async.RunSynchronously
+    with
+    | Ok stored -> stored
+    | Error e -> failtestf "publish failed: %s" (FactStoreError.describe e)
+
+let private answerGateTests =
+    testList "the answer gate" [
+
+        test "Phase 1558 a modelled figure the tool returned verifies under strict, named by its mfact: reference" {
+            let sp =
+                servicesOf (
+                    factTier
+                    |> FactsCompose.withModelledFactStore
+                    |> FactsCompose.withModelledFactTools
+                )
+
+            let scope = TestScope.resolved (newScope ())
+
+            let fact =
+                publishInto sp scope [ modelled "s1" "revenue" 0 1_248_300m shopModel ]
+                |> List.exactlyOne
+
+            let stated = verdictOn sp scope "The model puts revenue at 1,248,300."
+
+            Expect.equal
+                (stated.Numbers |> List.map (fun n -> n.Verdict, n.AdmittedBy))
+                [
+                    ToolUp.AI.NumberVerified, Some(ToolUp.AI.CitableReference(ModelledFactCitation.reference fact))
+                ]
+                "verified against the record its reference names"
+
+            let misstated = verdictOn sp scope "The model puts revenue at 1,300,000."
+            Expect.equal misstated.Verified 0 "a figure the record does not hold is unverified"
+        }
+
+        test "Phase 1558 a withheld record verifies nothing and discloses nothing" {
+            let sp =
+                servicesOf (
+                    factTier
+                    |> FactsCompose.withModelledFactStore
+                    |> FactsCompose.withModelledFactTools
+                )
+
+            let scope = TestScope.resolved (newScope ())
+
+            let restricted =
+                publishInto sp scope [
+                    {
+                        modelled "s1" "revenue" 0 1_248_300m shopModel with
+                            Disclosure = Restricted "board-only"
+                    }
+                ]
+                |> List.exactlyOne
+
+            let resolved =
+                ToolUp.AI.AnswerVerifier.resolveReferencesIn
+                    (sp.GetServices<ICitableReferenceKind>() |> List.ofSeq)
+                    scope.ScopeId
+                    scope
+                    "reader"
+                    [ ModelledFactCitation.reference restricted ]
+                |> Async.RunSynchronously
+
+            Expect.isEmpty resolved "a withheld reference resolves nothing, so no rendering reaches the turn"
+
+            Expect.equal
+                (verdictOn sp scope "The model puts revenue at 1,248,300.").Verified
+                0
+                "and its value admits nothing"
+        }
+
+        test "Phase 1558 a record is resolved only in the turn's own scope" {
+            let sp =
+                servicesOf (
+                    factTier
+                    |> FactsCompose.withModelledFactStore
+                    |> FactsCompose.withModelledFactTools
+                )
+
+            let fact =
+                publishInto sp (TestScope.resolved (newScope ())) [ modelled "s1" "revenue" 0 1_248_300m shopModel ]
+                |> List.exactlyOne
+
+            let elsewhere = TestScope.resolved (newScope ())
+
+            let resolved =
+                ToolUp.AI.AnswerVerifier.resolveReferencesIn
+                    (sp.GetServices<ICitableReferenceKind>() |> List.ofSeq)
+                    elsewhere.ScopeId
+                    elsewhere
+                    "reader"
+                    [ ModelledFactCitation.reference fact ]
+                |> Async.RunSynchronously
+
+            Expect.isEmpty resolved "another scope's record resolves nothing"
+        }
+
+        test "Phase 1558 the kind is registered with the tools, once, and absent without them" {
+            let withStore = factTier |> FactsCompose.withModelledFactStore
+
+            Expect.isEmpty (mfactKinds (servicesOf withStore)) "a modelled fact store alone registers no kind"
+
+            Expect.equal
+                (mfactKinds (
+                    servicesOf (
+                        withStore
+                        |> FactsCompose.withModelledFactTools
+                        |> FactsCompose.withModelledFactTools
+                    )
+                 )
+                 |> List.length)
+                1
+                "the tools' builder registers one, however often composed"
+        }
+
+        test "Phase 1558 without a modelled fact store the registered kind resolves nothing" {
+            let sp = servicesOf (factTier |> FactsCompose.withModelledFactTools)
+            let id = String.replicate 64 "a"
+
+            let resolved =
+                ToolUp.AI.AnswerVerifier.resolveReferencesIn
+                    (sp.GetServices<ICitableReferenceKind>() |> List.ofSeq)
+                    "scope"
+                    (TestScope.resolved (newScope ()))
+                    "reader"
+                    [ ModelledFactCitation.ReferenceKind + ":" + id ]
+                |> Async.RunSynchronously
+
+            Expect.isEmpty resolved "no store, nothing to verify against"
+        }
+    ]
+
 let tests =
     testList "Phase 1527 modelled-fact tools" [
         declarationTests
@@ -497,4 +698,5 @@ let tests =
         provenanceTests
         scopeTests
         listTests
+        answerGateTests
     ]

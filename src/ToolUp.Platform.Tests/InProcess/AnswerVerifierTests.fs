@@ -1197,6 +1197,57 @@ let tests =
                     "only the current reference of a registered kind; a passage, a superseded, an unregistered or a failing kind resolve nothing"
             }
 
+            test
+                "Phase 1558 a kind read only under a resolved scope is asked in the turn's scope at the tool-result surface" {
+                let asked = System.Collections.Concurrent.ConcurrentQueue<string>()
+                let scope = ToolUp.Platform.TestScope.resolved "team-a"
+
+                let scoped =
+                    { new IScopedCitableReferenceKind with
+                        member _.Kind = "ledger"
+
+                        member _.Resolve(_, _, _) = async { return CitableReferenceUnresolved }
+
+                        member _.ResolveIn(s, principal, surface, id) = async {
+                            asked.Enqueue(sprintf "%s %s %A %s" s.ScopeId principal surface id)
+                            return CitableReferenceCurrent([ "£9" ], Some 9m)
+                        }
+                    }
+
+                let plain =
+                    { new ICitableReferenceKind with
+                        member _.Kind = "pricelist"
+
+                        member _.Resolve(scopeId, _, _) = async {
+                            asked.Enqueue("plain " + scopeId)
+                            return CitableReferenceCurrent([ "£4.50" ], Some 4.50m)
+                        }
+                    }
+
+                let kinds = [ scoped :> ICitableReferenceKind; plain ]
+                let references = [ "ledger:q3"; "pricelist:autumn/sku-12" ]
+
+                let resolved =
+                    resolveReferencesIn kinds "scope-id" scope "user" references
+                    |> Async.RunSynchronously
+
+                Expect.equal
+                    (resolved |> List.map _.Reference)
+                    references
+                    "both kinds resolve current, each through its own face"
+
+                Expect.equal
+                    (List.ofSeq asked)
+                    [ sprintf "%s user %A q3" scope.ScopeId FactToolResult; "plain scope-id" ]
+                    "the scoped kind in the resolved scope at the tool-result surface; the plain kind by the scope id"
+
+                Expect.equal
+                    (resolveReferences kinds "scope-id" "user" [ "ledger:q3" ]
+                     |> Async.RunSynchronously)
+                    []
+                    "without the resolved scope the scoped kind answers its plain face, which resolves nothing"
+            }
+
             test "a tool result's subjects, references and table rows are read off it" {
                 let content =
                     """{"ranked":[{"factId":"r1","subject":"site/north","metric":"revenue","rendering":"£1"},{"factId":"r2","subject":"site/south","metric":"revenue","rendering":"£2"}],"reference":"pricelist:autumn/sku-12","note":"plain","tags":["a","b"]}"""

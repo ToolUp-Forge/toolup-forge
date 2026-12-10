@@ -2096,7 +2096,11 @@ module FactsCompose =
     /// without either, each answers its named refusal. They arm only where the
     /// AI companion composes (GP 13), and a deployment that composes a
     /// modelled fact store without this builder gives the assistant no read of
-    /// it (GP 11). Declared once: composing it twice changes nothing.
+    /// it (GP 11). It also registers the `mfact:` reference kind
+    /// (`ModelledFactQueryTool.citationKind`), so the assistant's answer gate
+    /// verifies a modelled figure against the record its reference names;
+    /// without this builder the gate has no such kind. Declared once:
+    /// composing it twice changes nothing.
     ///
     /// ```fsharp skip=fragment
     /// ServerApp.empty
@@ -2112,6 +2116,13 @@ module FactsCompose =
             app
         else
             declareTools ModelledFactQueryTool.tools app
+            |> contribute (fun services ->
+                services.AddSingleton<ICitableReferenceKind>(
+                    Func<IServiceProvider, ICitableReferenceKind>(ModelledFactQueryTool.citationKind)
+                )
+                |> ignore
+
+                services)
 
     // ─── The setters the options record replaced ─────────────────────
     //

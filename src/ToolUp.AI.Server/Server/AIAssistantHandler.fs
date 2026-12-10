@@ -1824,8 +1824,10 @@ let aiAssistantApi
     /// What the answer gate admits a number against in this turn: the
     /// retrieved Facts and those the turn's fact tools returned, the subject
     /// each is about, the citable references any of its tools returned that
-    /// resolved current through the kinds the deployment registered, the
-    /// user's message, and the rows of each table in its tool results.
+    /// resolved current through the kinds the deployment registered (a kind
+    /// read only under a resolved scope in the turn's, the scope its tools
+    /// read in), the user's message, and the rows of each table in its tool
+    /// results.
     let answerTurn
         (turn: TurnRequest)
         (context: TurnContext)
@@ -1837,9 +1839,10 @@ let aiAssistantApi
             let factResults = results |> List.filter snd |> List.map fst
 
             let! references =
-                AnswerVerifier.resolveReferences
+                AnswerVerifier.resolveReferencesIn
                     context.Services.ReferenceKinds
                     scope.ScopeId
+                    (ScopeResolution.forRequest context.Request)
                     userId
                     (contents |> List.collect AnswerVerifier.toolResultReferences)
 

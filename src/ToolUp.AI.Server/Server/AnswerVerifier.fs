@@ -459,16 +459,10 @@ type ScopedReference = {
     Value: decimal option
 }
 
-/// Resolve the references a turn's tools returned through the kinds the
-/// deployment registered (`ICitableReferenceKind`, the registry the narrative
-/// grounding gate reads), keeping each that resolved current: the terms the
-/// narrative gate admits a reference on. A kind nobody registered resolves
-/// nothing, a kind that fails to answer resolves nothing, and a `knowledge:`
-/// passage names a document and never a figure, so it is never kept.
-let resolveReferences
+/// Resolve `references` through `kinds`, asking each registered kind by `ask`.
+let private resolveThrough
+    (ask: ICitableReferenceKind -> string -> Async<CitableReferenceResolution>)
     (kinds: ICitableReferenceKind list)
-    (scopeId: string)
-    (principal: string)
     (references: string list)
     : Async<ScopedReference list> =
     async {
@@ -481,7 +475,7 @@ let resolveReferences
             match byKind.TryFind kind with
             | Some registered when kind <> ToolUp.Platform.Narrative.NarrativeCitation.KnowledgeKind ->
                 try
-                    match! registered.Resolve(scopeId, principal, reference.Substring(i + 1)) with
+                    match! ask registered (reference.Substring(i + 1)) with
                     | CitableReferenceCurrent(renderings, value) ->
                         return
                             Some {
@@ -504,6 +498,41 @@ let resolveReferences
 
         return resolved |> Array.choose id |> List.ofArray
     }
+
+/// Resolve the references a turn's tools returned through the kinds the
+/// deployment registered (`ICitableReferenceKind`, the registry the narrative
+/// grounding gate reads), keeping each that resolved current: the terms the
+/// narrative gate admits a reference on. A kind nobody registered resolves
+/// nothing, a kind that fails to answer resolves nothing, and a `knowledge:`
+/// passage names a document and never a figure, so it is never kept.
+let resolveReferences
+    (kinds: ICitableReferenceKind list)
+    (scopeId: string)
+    (principal: string)
+    (references: string list)
+    : Async<ScopedReference list> =
+    resolveThrough (fun kind id -> kind.Resolve(scopeId, principal, id)) kinds references
+
+/// `resolveReferences` for a turn whose resolved scope is in hand: a kind read
+/// only under a resolved scope (`IScopedCitableReferenceKind`, a published
+/// model output's `mfact:`) is asked in `scope`, judged at the tool-result
+/// surface the turn's tools disclosed its figures on; every other kind is asked
+/// by `scopeId`, exactly as `resolveReferences` asks it. A withheld reference
+/// resolves nothing, so it admits no figure and puts no rendering in the turn.
+let resolveReferencesIn
+    (kinds: ICitableReferenceKind list)
+    (scopeId: string)
+    (scope: ResolvedScope)
+    (principal: string)
+    (references: string list)
+    : Async<ScopedReference list> =
+    resolveThrough
+        (fun kind id ->
+            match kind with
+            | :? IScopedCitableReferenceKind as scoped -> scoped.ResolveIn(scope, principal, FactToolResult, id)
+            | plain -> plain.Resolve(scopeId, principal, id))
+        kinds
+        references
 
 /// Everything the answer gate admits a number against in one chat turn.
 type AnswerTurn = {
