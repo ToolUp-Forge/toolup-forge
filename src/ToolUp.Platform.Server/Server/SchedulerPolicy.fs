@@ -264,9 +264,11 @@ let triggerable (store: IJobStore) (scopeId: string) (jobId: JobId) : Async<Resu
 }
 
 /// The jobs an event written in `scopeId` dispatches: every `Active` job whose
-/// `OnEvent` trigger names `eventType`.
+/// `OnEvent` trigger names `eventType`. The store answers from its index of
+/// on-event jobs; the rule is held here too, so a store that answers more
+/// than it was asked never dispatches a job the event does not trigger.
 let eventTriggered (store: IJobStore) (scopeId: string) (eventType: string) : Async<JobDefinition list> = async {
-    let! jobs = store.ListJobs scopeId
+    let! jobs = store.EventTriggeredJobs(scopeId, eventType)
 
     return
         jobs

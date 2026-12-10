@@ -430,6 +430,7 @@ ToolUp.Platform.Jobs.IJobScopeReissue.ReissueScope(ToolUp.Platform.ResolvedScope
 ToolUp.Platform.Jobs.IJobStore (interface)
 ToolUp.Platform.Jobs.IJobStore.AwaitingExternalRuns(System.String, System.Int32) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.JobRun]]
 ToolUp.Platform.Jobs.IJobStore.DueJobs(System.String, System.DateTime) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.JobDefinition]]
+ToolUp.Platform.Jobs.IJobStore.EventTriggeredJobs(System.String, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.JobDefinition]]
 ToolUp.Platform.Jobs.IJobStore.FindByIdempotencyKey(System.String, System.String, System.Int32, System.DateTime) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpOption`1[System.Guid]]
 ToolUp.Platform.Jobs.IJobStore.Get(System.String, System.Guid) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.JobDefinition]]
 ToolUp.Platform.Jobs.IJobStore.GetRecentRuns(System.String, System.Guid, System.Int32) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.JobRun]]

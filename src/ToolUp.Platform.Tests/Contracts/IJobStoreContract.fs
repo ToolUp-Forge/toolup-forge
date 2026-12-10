@@ -237,6 +237,93 @@ let tests (name: string) (factory: unit -> IJobStore * string * string) =
             Expect.equal (listed |> List.map _.JobId) [ mine.JobId ] "only the job under sku-1"
         }
 
+        testCaseAsync "EventTriggeredJobs returns the Active jobs the event triggers, oldest first"
+        <| async {
+            let store, scopeA, scopeB = factory ()
+
+            let on (scopeId: string) (trigger: Trigger) (minute: int) = {
+                mkRegistration scopeId "restock" with
+                    Trigger = trigger
+                    NextRunAt = None
+                    CreatedAt = DateTime(2026, 9, 1, 9, minute, 0, DateTimeKind.Utc)
+            }
+
+            let newer = on scopeA (OnEvent "shop.sold") 2
+            let older = on scopeA (OnEvent "shop.sold") 1
+            let disabled = on scopeA (OnEvent "shop.sold") 3
+            let otherEvent = on scopeA (OnEvent "shop.restocked") 4
+            let cron = on scopeA (CronTrigger "0 9 * * *") 5
+            let otherScope = on scopeB (OnEvent "shop.sold") 6
+
+            for job in [ newer; older; disabled; otherEvent; cron; otherScope ] do
+                do! JobStoreWrite.orRaise <| store.Save job
+
+            do!
+                JobStoreWrite.orRaise
+                <| store.Update {
+                    disabled with
+                        Status = JobStatus.Disabled
+                }
+
+            let! triggered = store.EventTriggeredJobs(scopeA, "shop.sold")
+
+            Expect.equal
+                (triggered |> List.map _.JobId)
+                [ older.JobId; newer.JobId ]
+                "the two Active jobs on the event, oldest first; not the disabled one, another event's, a cron job's or another scope's"
+        }
+
+        testCaseAsync "EventTriggeredJobs follows a job whose trigger or status an Update changed"
+        <| async {
+            let store, scopeA, _ = factory ()
+
+            let job = {
+                mkRegistration scopeA "restock" with
+                    Trigger = OnEvent "shop.sold"
+                    NextRunAt = None
+            }
+
+            do! JobStoreWrite.orRaise <| store.Save job
+            let! before = store.EventTriggeredJobs(scopeA, "shop.sold")
+            Expect.equal (before |> List.map _.JobId) [ job.JobId ] "triggered as saved"
+
+            let moved = {
+                job with
+                    Trigger = OnEvent "shop.restocked"
+            }
+
+            do! JobStoreWrite.orRaise <| store.Update moved
+            let! old = store.EventTriggeredJobs(scopeA, "shop.sold")
+            let! renamed = store.EventTriggeredJobs(scopeA, "shop.restocked")
+            Expect.isEmpty old "no longer triggered by the event it left"
+            Expect.equal (renamed |> List.map _.JobId) [ job.JobId ] "triggered by the event it moved to"
+
+            do!
+                JobStoreWrite.orRaise
+                <| store.Update {
+                    moved with
+                        Status = JobStatus.Cancelled
+                }
+
+            let! cancelled = store.EventTriggeredJobs(scopeA, "shop.restocked")
+            Expect.isEmpty cancelled "a cancelled job is triggered by nothing"
+
+            do! JobStoreWrite.orRaise <| store.Update { moved with Status = JobStatus.Active }
+
+            let! restored = store.EventTriggeredJobs(scopeA, "shop.restocked")
+            Expect.equal (restored |> List.map _.JobId) [ job.JobId ] "triggered again once Active"
+        }
+
+        testCaseAsync "EventTriggeredJobs returns none for an event no job is triggered by"
+        <| async {
+            let store, scopeA, _ = factory ()
+            let! none = store.EventTriggeredJobs(scopeA, "shop.sold")
+            Expect.isEmpty none "an empty scope"
+            do! JobStoreWrite.orRaise <| store.Save(mkRegistration scopeA "restock")
+            let! still = store.EventTriggeredJobs(scopeA, "shop.sold")
+            Expect.isEmpty still "a scope holding only a cron job"
+        }
+
         testCaseAsync "Update overwrites existing record"
         <| async {
             let store, scopeA, _ = factory ()
@@ -972,6 +1059,57 @@ let restartTests (name: string) (factory: unit -> ReopenableStore) =
             Expect.isEmpty
                 neighbours
                 "GP 4 is not a property of a live instance's filtering — it has to hold over what was persisted"
+        }
+
+        // Two instances open at once are two replicas: each has answered an
+        // event before the other writes, so nothing either learned earlier
+        // may stand in for what the store now holds.
+        testCaseAsync "a job saved through one instance is triggered by the next event looked up through another"
+        <| async {
+            let binding = factory ()
+            let scope = binding.ScopeId
+            let writer, reader = binding.Open(), binding.Open()
+            let! _ = writer.EventTriggeredJobs(scope, "shop.sold")
+            let! before = reader.EventTriggeredJobs(scope, "shop.sold")
+            Expect.isEmpty before "nothing is triggered yet"
+
+            let job = {
+                mkDefinition scope "on-sale" with
+                    Trigger = OnEvent "shop.sold"
+                    NextRunAt = None
+            }
+
+            do! JobStoreWrite.orRaise <| writer.Save job
+            let! after = reader.EventTriggeredJobs(scope, "shop.sold")
+            Expect.equal (after |> List.map _.JobId) [ job.JobId ] "the other instance's next lookup sees the job"
+        }
+
+        testCaseAsync
+            "a job cancelled through one instance is not triggered by the next event looked up through another"
+        <| async {
+            let binding = factory ()
+            let scope = binding.ScopeId
+            let writer, reader = binding.Open(), binding.Open()
+
+            let job = {
+                mkDefinition scope "on-sale" with
+                    Trigger = OnEvent "shop.sold"
+                    NextRunAt = None
+            }
+
+            do! JobStoreWrite.orRaise <| writer.Save job
+            let! before = reader.EventTriggeredJobs(scope, "shop.sold")
+            Expect.equal (before |> List.map _.JobId) [ job.JobId ] "triggered while Active"
+
+            do!
+                JobStoreWrite.orRaise
+                <| writer.Update {
+                    job with
+                        Status = JobStatus.Cancelled
+                }
+
+            let! after = reader.EventTriggeredJobs(scope, "shop.sold")
+            Expect.isEmpty after "the other instance's next lookup no longer sees it"
         }
     ]
 

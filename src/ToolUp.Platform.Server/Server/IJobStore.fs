@@ -108,6 +108,19 @@ type IJobStore =
     /// definition.
     abstract ListJobsUnderKey: scopeId: string * handler: string * shardKey: string -> Async<JobDefinition list>
 
+    /// The `Active` jobs in `scopeId` whose trigger is `OnEvent eventType`, in
+    /// `CreatedAt` ascending order: the jobs an event of that type dispatches.
+    /// The scheduler asks this on every event written.
+    ///
+    /// **Implementations MUST NOT satisfy this by reading every job in the
+    /// scope:** the answer costs what the event triggers, however many jobs
+    /// of other kinds and other event types the scope holds. Index on the
+    /// event type, in the write that saves the definition, so a job saved or
+    /// cancelled through one instance is answered by the next lookup through
+    /// any other: the blob-backed default keeps an `_on-event` secondary
+    /// index and re-verifies each job it resolves against its definition.
+    abstract EventTriggeredJobs: scopeId: string * eventType: string -> Async<JobDefinition list>
+
     /// Mutating overload — replaces the existing record under
     /// `(scopeId, jobId)`. The scheduler uses this on every status
     /// transition (`NextRunAt`, `LastRunAt`, `LastRunStatus`,

@@ -173,6 +173,15 @@ let tests =
                                 j.ScopeId = scope && j.Handler = handler && j.ShardKey = Some shardKey)
                     }
 
+                    member _.EventTriggeredJobs(scope, eventType) = async {
+                        return
+                            jobs
+                            |> List.filter (fun j ->
+                                j.ScopeId = scope
+                                && j.Status = JobStatus.Active
+                                && j.Trigger = OnEvent eventType)
+                    }
+
                     member _.Update(_) = async { return Ok() }
                     member _.FindByIdempotencyKey(_, _, _, _) = async { return None }
                     member _.RecordRun(_) = async { return Ok() }

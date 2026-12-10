@@ -974,7 +974,7 @@ let tests =
                     Expect.equal (runLedgerLists c) 0L (sprintf "%s: request %d listed the run ledger" l.Name (r + 2)))
         }
 
-        ptest "an event costs the scheduler the same job-definition reads late as early (1570)" {
+        test "an event costs the scheduler the same job-definition reads late as early (1570)" {
             eachLoad (fun l -> flat "job definitions read or probed per request" definitionReads l)
         }
 
