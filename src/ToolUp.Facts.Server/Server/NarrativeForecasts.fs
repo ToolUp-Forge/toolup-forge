@@ -380,11 +380,13 @@ type ForecastRecord = {
     /// Lowercase-hex SHA-256 of the canonical tuple.
     Address: string
     Reference: string
-    /// The inputs a surface the forecast was judged at withholds, each
-    /// admitted because the declared declassification routine for the
-    /// forecast's operation (`NarrativeForecasts.FactOperationId`) clears the
-    /// policies it names; empty when every input was disclosable. Not part of
-    /// the address: it is the surfaces' answer, not the forecast's content.
+    /// The inputs whose restriction the forecast would inherit at a surface it
+    /// was judged at, each admitted because the declared declassification
+    /// routine for the forecast's operation (`NarrativeForecasts.FactOperationId`)
+    /// clears the policies it names, and each saying whether that surface
+    /// withholds the input itself; empty when no input taints the forecast.
+    /// Not part of the address: it is the surfaces' answer, not the forecast's
+    /// content.
     Declassified: DeclassifiedInput list
 }
 
@@ -1944,8 +1946,8 @@ module NarrativeForecasts =
 
     /// The series' points from `first` to `last` in period order (index,
     /// value, the Facts it reads) as the store holds them `asOf` (`None`:
-    /// now), every one present, a single number, and disclosable at every one
-    /// of `surfaces`; with the grain `sourceFor` reads it from, given the
+    /// now), every one present, a single number, and admitted to a forecast at
+    /// every one of `surfaces` (`DerivedFigure.judgeAt`); with the grain `sourceFor` reads it from, given the
     /// Facts over the history: `None`, a point is one Fact of the declared
     /// grain; a finer grain, a point is the sum of the Facts of every finer
     /// period it spans.
@@ -2351,7 +2353,7 @@ module NarrativeForecasts =
             match summedFrom record with
             | Some fine -> SourceGrainAttribute, [ ForecastRollUp.name fine ]
             | None -> ()
-            // Only a forecast over an input its surface withholds names one.
+            // Only a forecast a routine admitted names one.
             match record.Declassified with
             | [] -> ()
             | inputs -> CertificateAdmission.DeclassifiedAttribute, inputs |> List.map DeclassifiedInput.statement

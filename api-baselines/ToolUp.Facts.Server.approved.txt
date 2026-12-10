@@ -870,8 +870,9 @@ ToolUp.Facts.DeclassificationHold..ctor(ToolUp.Platform.Compose.BudgetSpend, Too
 ToolUp.Facts.DeclassificationHold.Budget : ToolUp.Facts.DeclassificationBudget { get }
 ToolUp.Facts.DeclassificationHold.Spend : ToolUp.Platform.Compose.BudgetSpend { get }
 ToolUp.Facts.DeclassifiedInput (class)
-ToolUp.Facts.DeclassifiedInput..ctor(System.String, System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String], System.String)
+ToolUp.Facts.DeclassifiedInput..ctor(System.String, System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String], System.String, System.Boolean)
 ToolUp.Facts.DeclassifiedInput.FactId : System.String { get }
+ToolUp.Facts.DeclassifiedInput.InputWithheld : System.Boolean { get }
 ToolUp.Facts.DeclassifiedInput.Metric : System.String { get }
 ToolUp.Facts.DeclassifiedInput.Policies : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
 ToolUp.Facts.DeclassifiedInput.Routine : System.String { get }
