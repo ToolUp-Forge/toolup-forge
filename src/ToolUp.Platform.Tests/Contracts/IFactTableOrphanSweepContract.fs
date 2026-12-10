@@ -206,25 +206,27 @@ let private refusedLeftovers (f: FactTableOrphanSweepFixture) : FactTableRunReco
     |> ignore
 
     f.Storage.Refusing <- false
-    // What the run added while open, less its record, its table's claim and
-    // its table's latest-run pointer, is what an ended run must not keep. The
-    // record is the one blob still named by the run that the run ledger reads;
-    // the claim and the pointer are the table's, kept across runs; every other
-    // blob the run added is a leftover.
+    // What the run added while open, less its record, its key in the table's
+    // run history, its table's claim and its table's latest-run pointer, is
+    // what an ended run must not keep. The record and the key are the blobs
+    // still named by the run that the run ledger reads; the claim and the
+    // pointer are the table's, kept across runs; every other blob the run
+    // added is a leftover.
     let added = Set.difference staged before
 
     let kept =
         added
         |> Set.filter (fun name ->
-            match (f.Storage :> IBlobStorage).Download(f.Scope, name) |> Async.RunSynchronously with
-            | Ok bytes ->
-                let text = Text.Encoding.UTF8.GetString bytes
+            (name.Contains "/run-index/" && name.EndsWith run.RunId)
+            || match (f.Storage :> IBlobStorage).Download(f.Scope, name) |> Async.RunSynchronously with
+               | Ok bytes ->
+                   let text = Text.Encoding.UTF8.GetString bytes
 
-                (text.Contains "\"StagedRows\""
-                 || text.Contains "\"ClaimedAt\""
-                 || text.Contains "\"LatestRunId\"")
-                && text.Contains run.RunId
-            | Error _ -> false)
+                   (text.Contains "\"StagedRows\""
+                    || text.Contains "\"ClaimedAt\""
+                    || text.Contains "\"LatestRunId\"")
+                   && text.Contains run.RunId
+               | Error _ -> false)
 
     run, Set.difference added kept
 

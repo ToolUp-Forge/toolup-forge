@@ -482,20 +482,37 @@ module FactBrowseHandler =
             AsOfDay = None
         }
 
-    /// A table's runs as the writer keeps them. `Ok []` with no writer
-    /// composed.
-    let private runsOf
+    /// A table's run keys as the writer keeps them, newest first: what a run
+    /// listing is ordered, paged and dated by, read without a run record.
+    /// `Ok []` with no writer composed.
+    let private keysOf
         (deps: FactBrowseDeps)
         (scope: ResolvedScope)
         (tableId: string)
-        : Async<Result<FactTableRunRecord list, string>> =
+        : Async<Result<FactTableRunKey list, string>> =
         async {
             match deps.Writer with
             | None -> return Ok []
             | Some writer ->
-                match! writer.Runs(scope, tableId) with
-                | Error e -> return Error(FactTableWriteError.describe e)
-                | Ok runs -> return Ok runs
+                let! keys = FactTableRunObservation.keys writer scope tableId
+                return keys |> Result.mapError FactTableWriteError.describe
+        }
+
+    /// The records of the named runs, read by their ids. `Ok []` with no
+    /// writer composed.
+    let private recordsOf
+        (deps: FactBrowseDeps)
+        (scope: ResolvedScope)
+        (tableId: string)
+        (runIds: string list)
+        : Async<Result<FactTableRunRecord list, string>> =
+        async {
+            match deps.Writer, runIds with
+            | None, _
+            | _, [] -> return Ok []
+            | Some writer, _ ->
+                let! records = FactTableRunObservation.records writer scope tableId runIds
+                return records |> Result.mapError FactTableWriteError.describe
         }
 
     let private committedOf (run: FactTableRunRecord) : FactTableCommit option =
@@ -505,13 +522,13 @@ module FactBrowseHandler =
 
     /// The UTC days a run of `table` committed on, newest first. None for a
     /// `Replace` table, which keeps only its latest run.
-    let private runDaysOf (table: FactTableDefinition) (runs: FactTableRunRecord list) : DateTime list =
+    let private runDaysOf (table: FactTableDefinition) (keys: FactTableRunKey list) : DateTime list =
         match table.HistoryMode with
         | FactTableHistoryMode.Replace -> []
         | _ ->
-            runs
-            |> List.choose committedOf
-            |> List.map (fun c -> FactBrowseApi.dayOf c.Watermark.CommittedAt)
+            keys
+            |> List.choose _.Committed
+            |> List.map (fst >> FactBrowseApi.dayOf)
             |> List.distinct
             |> List.sortDescending
 
@@ -537,27 +554,39 @@ module FactBrowseHandler =
             )
         | _ -> None
 
-    /// A listing row's standing as it stood at `at`: the last run committed
-    /// by then, freshness against the cadence at `at`, and the outcome of
-    /// the last run opened by then.
+    /// The runs a listing row's standing at `at` is read from: the last run
+    /// committed by then, and the last run opened by then.
+    let private standingRunsAt (keys: FactTableRunKey list) (at: DateTime) : string option * string option =
+        let lastCommit =
+            keys
+            |> List.choose (fun k ->
+                k.Committed
+                |> Option.map (fun (committedAt, sequence) -> k, committedAt, sequence))
+            |> List.filter (fun (_, committedAt, _) -> committedAt <= at)
+            |> List.sortBy (fun (_, _, sequence) -> sequence)
+            |> List.tryLast
+            |> Option.map (fun (k, _, _) -> k.RunId)
+
+        let latest =
+            keys
+            |> List.filter (fun k -> k.OpenedAt <= at)
+            |> List.sortBy _.OpenedAt
+            |> List.tryLast
+            |> Option.map _.RunId
+
+        lastCommit, latest
+
+    /// A listing row's standing as it stood at `at`, from the run last
+    /// committed by then and the run last opened by then: freshness against
+    /// the cadence at `at`, and that run's outcome.
     let private standingAt
         (table: FactTableDefinition)
-        (runs: FactTableRunRecord list)
+        (lastCommitted: FactTableRunRecord option)
+        (latest: FactTableRunRecord option)
         (at: DateTime)
         (row: FactTableListing)
         : FactTableListing =
-        let lastCommit =
-            runs
-            |> List.choose committedOf
-            |> List.filter (fun c -> c.Watermark.CommittedAt <= at)
-            |> List.sortBy _.Watermark.Sequence
-            |> List.tryLast
-
-        let latest =
-            runs
-            |> List.filter (fun r -> r.OpenedAt <= at)
-            |> List.sortBy _.OpenedAt
-            |> List.tryLast
+        let lastCommit = lastCommitted |> Option.bind committedOf
 
         let freshness, overdue =
             FactTableFreshness.derive table.RefreshCadence at (lastCommit |> Option.map _.Watermark.CommittedAt)
@@ -591,13 +620,13 @@ module FactBrowseHandler =
             | Ok table ->
                 let! row = listing deps scope table
 
-                match! runsOf deps scope tableId with
+                match! keysOf deps scope tableId with
                 | Error e -> return Error e
-                | Ok runs ->
+                | Ok keys ->
                     return
                         Ok {
                             detailOf deps table row with
-                                RunDays = runDaysOf table runs
+                                RunDays = runDaysOf table keys
                         }
         }
 
@@ -612,26 +641,37 @@ module FactBrowseHandler =
             match declared deps tableId with
             | Error e -> return Error e
             | Ok table ->
-                match! runsOf deps scope tableId with
+                match! keysOf deps scope tableId with
                 | Error e -> return Error e
-                | Ok runs ->
-                    let runDays = runDaysOf table runs
+                | Ok keys ->
+                    let runDays = runDaysOf table keys
 
                     match asOfRefusal table runDays day with
                     | Some refusal -> return Error refusal
                     | None ->
-                        let! row = listing deps scope table
                         let at = FactBrowseApi.closeOfDay day
+                        let lastCommitId, latestId = standingRunsAt keys at
 
-                        return
-                            Ok {
-                                detailOf deps table (standingAt table runs at row) with
-                                    RunDays = runDays
-                                    AsOfDay = Some(FactBrowseApi.dayOf day)
-                            }
+                        match!
+                            recordsOf deps scope tableId (List.choose id [ lastCommitId; latestId ] |> List.distinct)
+                        with
+                        | Error e -> return Error e
+                        | Ok records ->
+                            let named id =
+                                id |> Option.bind (fun id -> records |> List.tryFind (fun r -> r.RunId = id))
+
+                            let! row = listing deps scope table
+
+                            return
+                                Ok {
+                                    detailOf deps table (standingAt table (named lastCommitId) (named latestId) at row) with
+                                        RunDays = runDays
+                                        AsOfDay = Some(FactBrowseApi.dayOf day)
+                                }
         }
 
-    /// One page of a table's run history, most recently opened first.
+    /// One page of a table's run history, most recently opened first. The
+    /// page reads the records it shows and no other.
     let listRuns
         (deps: FactBrowseDeps)
         (scope: ResolvedScope)
@@ -653,23 +693,25 @@ module FactBrowseHandler =
                     TotalRuns = 0
                 }
 
-                match deps.Writer with
-                | None -> return Ok empty
-                | Some writer ->
-                    match! writer.Runs(scope, tableId) with
-                    | Error e -> return Error(FactTableWriteError.describe e)
+                match! keysOf deps scope tableId with
+                | Error e -> return Error e
+                | Ok keys ->
+                    let shown =
+                        keys
+                        |> List.skip (min (List.length keys) (index * size))
+                        |> List.truncate size
+                        |> List.map _.RunId
+
+                    match! recordsOf deps scope tableId shown with
+                    | Error e -> return Error e
                     | Ok runs ->
                         let now = deps.Clock().ToUniversalTime()
 
                         return
                             Ok {
                                 empty with
-                                    TotalRuns = List.length runs
-                                    Runs =
-                                        runs
-                                        |> List.skip (min (List.length runs) (index * size))
-                                        |> List.truncate size
-                                        |> List.map (runView table now)
+                                    TotalRuns = List.length keys
+                                    Runs = runs |> List.map (runView table now)
                             }
         }
 
@@ -958,10 +1000,10 @@ module FactBrowseHandler =
                 match request.AsOfDay with
                 | None -> return! rankedPage deps scope principal table request None
                 | Some day ->
-                    match! runsOf deps scope table.Id with
+                    match! keysOf deps scope table.Id with
                     | Error e -> return Error e
-                    | Ok runs ->
-                        match asOfRefusal table (runDaysOf table runs) day with
+                    | Ok keys ->
+                        match asOfRefusal table (runDaysOf table keys) day with
                         | Some refusal -> return Error refusal
                         | None ->
                             return! rankedPage deps scope principal table request (Some(FactBrowseApi.closeOfDay day))
@@ -1586,6 +1628,12 @@ module FactBrowseHandler =
           interface IFactTableRunObservation with
               member _.Observe(scope, tableId, runId) =
                   FactTableRunObservation.observe inner scope tableId runId
+
+              member _.RunKeys(scope, tableId) =
+                  FactTableRunObservation.keys inner scope tableId
+
+              member _.RunRecords(scope, tableId, runIds) =
+                  FactTableRunObservation.records inner scope tableId runIds
         }
 
     let private decorateWriter (services: IServiceCollection) : IServiceCollection =

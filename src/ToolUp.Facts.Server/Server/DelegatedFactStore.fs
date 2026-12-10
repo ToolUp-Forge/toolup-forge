@@ -2167,6 +2167,20 @@ type DelegateTableWriter
     let passOn (tableId: string) =
         Error(FactTableNotBoundHere(tableId, registrations.DestinationOf tableId, DelegateFact.Destination))
 
+    // A narrower read of a table this writer does not hold: asked of the
+    // writer it is handed to, or refused as `passOn` refuses it.
+    let handedOn
+        (tableId: string)
+        (read: IFactTableWriter -> Async<Result<'T, FactTableWriteError>>)
+        : Async<Result<'T, FactTableWriteError>> =
+        match inner with
+        | Some w -> read w
+        | None -> async {
+            match registrations.TryGetTable tableId with
+            | None -> return Error(FactTableUndeclared tableId)
+            | Some _ -> return passOn tableId
+          }
+
     // A record that opens or ends a run, as the default writer writes one.
     let putRecord (scopeId: string) (run: FactTableRunRecord) =
         FactTableRunRecordWrite.put storage scopeId tables.Root tables.RecordName run
@@ -3051,17 +3065,11 @@ type DelegateTableWriter
 
     interface IFactTableRunObservation with
 
-        // A delegated table's run from this layout; every other table's from
-        // the writer it is handed to, as `Runs` answers it.
+        // A delegated table's run and run history from this layout; every
+        // other table's from the writer it is handed to, as `Runs` answers it.
         member _.Observe(scope: ResolvedScope, tableId, runId) =
             if not (isDelegated tableId) then
-                match inner with
-                | Some w -> FactTableRunObservation.observe w scope tableId runId
-                | None -> async {
-                    match registrations.TryGetTable tableId with
-                    | None -> return Error(FactTableUndeclared tableId)
-                    | Some _ -> return passOn tableId
-                  }
+                handedOn tableId (fun w -> FactTableRunObservation.observe w scope tableId runId)
             else
                 FactTableRunObservation.read
                     storage
@@ -3071,6 +3079,18 @@ type DelegateTableWriter
                     tables.RecordName
                     tableId
                     runId
+
+        member _.RunKeys(scope: ResolvedScope, tableId) =
+            if not (isDelegated tableId) then
+                handedOn tableId (fun w -> FactTableRunObservation.keys w scope tableId)
+            else
+                FactTableRunIndex.keys storage scope.ScopeId tables.Root tables.RecordsPrefix tableId
+
+        member _.RunRecords(scope: ResolvedScope, tableId, runIds) =
+            if not (isDelegated tableId) then
+                handedOn tableId (fun w -> FactTableRunObservation.records w scope tableId runIds)
+            else
+                FactTableRunIndex.records storage scope.ScopeId tables.RecordName tableId runIds
 
 /// Construction for the delegate pieces. The table store is internal, so a
 /// deployment builds the decorator and the writer here, over ONE blob store

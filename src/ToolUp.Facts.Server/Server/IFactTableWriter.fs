@@ -1550,17 +1550,218 @@ module internal FactTableStanding =
                 return indexed |> Result.map (Map.tryFind tableId)
         }
 
+/// What a table's run history is ordered and read by, without the run's
+/// record: its id, when it was opened, the committed sequence it was opened
+/// against, and, for a committed run, when it committed and at what sequence.
+type internal FactTableRunKey = {
+    RunId: string
+    OpenedAt: DateTime
+    BaseSequence: int64
+    /// `(CommittedAt, Sequence)` of a committed run's watermark.
+    Committed: (DateTime * int64) option
+}
+
+/// A table's run history as keys, kept beside the run ledger, so a page of a
+/// table's runs, the days it committed on and its standing at an instant cost
+/// one listing of that table's own keys and a read of each record the answer
+/// names, whatever the length of the scope's run ledger. The ledger names a
+/// record by its run id alone, so without the keys one table's runs are found
+/// only by reading every run record in the scope. Shared by both platform
+/// writers, each over its own layout root.
+///
+/// **A key is an empty blob whose name carries it**: `open/<opened>.<base>.<run>`
+/// for a run's record written open or ended without a commit, and
+/// `committed/<committed at>.<sequence>.<opened>.<base>.<run>` once it commits,
+/// each number in ticks or as a sequence, zero-padded. A writer records a
+/// run's key with every record it writes of the run, so a run an earlier
+/// release opened is keyed by the replica that ends it, and a run read with
+/// both keys reads as committed.
+///
+/// **A scope written before the keys existed is indexed once**, by the first
+/// read that finds no index marker: it reads the ledger once (what every read
+/// of a table's runs cost before), records each run's key and writes the
+/// marker, as the latest-run pointer's index does. From then on the keys are
+/// the history, within the same precision as the pointer: a run whose whole
+/// life a replica of an earlier release wrote after the scope was indexed is
+/// not keyed, since no compare-and-swap is assumed of the store.
+module internal FactTableRunIndex =
+
+    let private prefixOf (root: string) (tableId: string) = sprintf "%srun-index/%s/" root tableId
+
+    let private markerName (root: string) = sprintf "%srun-index.json" root
+
+    /// The scope's index marker: every run's key is recorded.
+    type Marker = { Version: int }
+
+    /// The key a run's record gives.
+    let keyOf (run: FactTableRunRecord) : FactTableRunKey = {
+        RunId = run.RunId
+        OpenedAt = run.OpenedAt
+        BaseSequence = run.BaseSequence
+        Committed =
+            match run.Status with
+            | FactTableRunStatus.Committed c -> Some(c.Watermark.CommittedAt, c.Watermark.Sequence)
+            | _ -> None
+    }
+
+    let private nameOf (root: string) (tableId: string) (key: FactTableRunKey) =
+        let opened = sprintf "%019d.%019d.%s" key.OpenedAt.Ticks key.BaseSequence key.RunId
+
+        match key.Committed with
+        | Some(at, sequence) -> sprintf "%scommitted/%019d.%019d.%s" (prefixOf root tableId) at.Ticks sequence opened
+        | None -> sprintf "%sopen/%s" (prefixOf root tableId) opened
+
+    let private utc (ticks: int64) = DateTime(ticks, DateTimeKind.Utc)
+
+    let private parse (prefix: string) (name: string) : FactTableRunKey option =
+        let numbers (parts: string[]) =
+            parts
+            |> Array.map (fun (part: string) ->
+                match Int64.TryParse part with
+                | true, n when n >= 0L -> Some n
+                | _ -> None)
+
+        let rest = name.Substring prefix.Length
+
+        let opened (fields: string[]) (committed: (DateTime * int64) option) =
+            match numbers fields[0..1] with
+            | [| Some opened; Some baseSequence |] when fields[2] <> "" ->
+                Some {
+                    RunId = fields[2]
+                    OpenedAt = utc opened
+                    BaseSequence = baseSequence
+                    Committed = committed
+                }
+            | _ -> None
+
+        match rest.Split '/' with
+        | [| "open"; entry |] ->
+            match entry.Split '.' with
+            | [| _; _; _ |] as fields -> opened fields None
+            | _ -> None
+        | [| "committed"; entry |] ->
+            match entry.Split '.' with
+            | [| at; sequence; o; b; run |] ->
+                match numbers [| at; sequence |] with
+                | [| Some at; Some sequence |] -> opened [| o; b; run |] (Some(utc at, sequence))
+                | _ -> None
+            | _ -> None
+        | _ -> None
+
+    /// Keys, newest first, in the ledger's order (opened at, then base
+    /// sequence, then run id): the order `Runs` answers in.
+    let newestFirst (keys: FactTableRunKey list) : FactTableRunKey list =
+        keys |> List.sortByDescending (fun k -> k.OpenedAt, k.BaseSequence, k.RunId)
+
+    /// Record `run`'s key. Best effort for the caller: the record is the run.
+    let record
+        (storage: IBlobStorage)
+        (scopeId: string)
+        (root: string)
+        (run: FactTableRunRecord)
+        : Async<Result<unit, FactTableWriteError>> =
+        async {
+            let name = nameOf root run.TableId (keyOf run)
+
+            match! storage.Upload(scopeId, name, [||]) with
+            | Ok _ -> return Ok()
+            | Error e -> return Error(FactTableStorageFailure(sprintf "write of '%s' failed: %s" name e))
+        }
+
+    /// Index a scope written before the keys existed: one ledger read, every
+    /// run's key recorded, then the marker, written only once every key is.
+    /// Answers the ledger it read.
+    let private index
+        (storage: IBlobStorage)
+        (scopeId: string)
+        (root: string)
+        (recordsPrefix: string)
+        : Async<Result<FactTableRunRecord list, FactTableWriteError>> =
+        async {
+            match! FactTableLatestRun.ledger storage scopeId recordsPrefix with
+            | Error e -> return Error e
+            | Ok runs ->
+                let rec recordAll (remaining: FactTableRunRecord list) = async {
+                    match remaining with
+                    | [] -> return! FactTableBlobIo.put storage scopeId (markerName root) { Version = 1 }
+                    | run :: rest ->
+                        match! record storage scopeId root run with
+                        | Error e -> return Error e
+                        | Ok() -> return! recordAll rest
+                }
+
+                let! _ = recordAll runs // best-effort-write: the answer is the ledger's; an index that could not be written (no marker) is attempted again by the next read that needs it
+                return Ok runs
+        }
+
+    /// `tableId`'s run keys, newest first: the keys recorded under it in an
+    /// indexed scope, and, in a scope not yet indexed, the ledger's after
+    /// indexing it. A run keyed both open and committed reads as committed.
+    let keys
+        (storage: IBlobStorage)
+        (scopeId: string)
+        (root: string)
+        (recordsPrefix: string)
+        (tableId: string)
+        : Async<Result<FactTableRunKey list, FactTableWriteError>> =
+        async {
+            match! FactTableBlobIo.tryGet<Marker> storage scopeId (markerName root) with
+            | Error e -> return Error e
+            | Ok(Some _) ->
+                let prefix = prefixOf root tableId
+                let! names = storage.List(scopeId, prefix)
+
+                return
+                    names
+                    |> List.choose (parse prefix)
+                    |> List.groupBy _.RunId
+                    |> List.map (fun (_, keys) ->
+                        keys |> List.tryFind _.Committed.IsSome |> Option.defaultValue (List.head keys))
+                    |> newestFirst
+                    |> Ok
+            | Ok None ->
+                let! runs = index storage scopeId root recordsPrefix
+
+                return
+                    runs
+                    |> Result.map (List.filter (fun r -> r.TableId = tableId) >> List.map keyOf >> newestFirst)
+        }
+
+    /// The records of `runIds` of `tableId`, in the order named, each read by
+    /// its id; a run with no record, or one of another table, is left out.
+    let records
+        (storage: IBlobStorage)
+        (scopeId: string)
+        (recordName: string -> string)
+        (tableId: string)
+        (runIds: string list)
+        : Async<Result<FactTableRunRecord list, FactTableWriteError>> =
+        async {
+            let rec load (remaining: string list) (acc: FactTableRunRecord list) = async {
+                match remaining with
+                | [] -> return Ok(List.rev acc)
+                | runId :: rest ->
+                    match! FactTableRunRecordIo.tryGet storage scopeId (recordName runId) with
+                    | Error e -> return Error e
+                    | Ok(Some run) when run.TableId = tableId -> return! load rest (run :: acc)
+                    | Ok _ -> return! load rest acc
+            }
+
+            return! load runIds []
+        }
+
 /// A run's record as both platform writers write it, each under its own
 /// layout root.
 module internal FactTableRunRecordWrite =
 
     /// Write a record that opens or ends a run, with the table's latest-run
-    /// pointer moved to it when it is the newest (`FactTableLatestRun`) and a
-    /// committed, sliced run's period taken into the table's standing
-    /// (`FactTableStanding`). The record is the run and both follow it: failing
-    /// an open or a commit whose record is already durable would misreport it,
-    /// so a pointer write that fails leaves the pointer on an earlier run until
-    /// the table's next record write moves it.
+    /// pointer moved to it when it is the newest (`FactTableLatestRun`), the
+    /// run's key recorded (`FactTableRunIndex`) and a committed, sliced run's
+    /// period taken into the table's standing (`FactTableStanding`). The record
+    /// is the run and all three follow it: failing an open or a commit whose
+    /// record is already durable would misreport it, so a pointer write that
+    /// fails leaves the pointer on an earlier run until the table's next record
+    /// write moves it.
     let put
         (storage: IBlobStorage)
         (scopeId: string)
@@ -1573,6 +1774,7 @@ module internal FactTableRunRecordWrite =
             | Error e -> return Error e
             | Ok() ->
                 let! _ = FactTableLatestRun.record storage scopeId root run // best-effort-write: the record is durable; a missed pointer write is made good by the table's next record write
+                let! _ = FactTableRunIndex.record storage scopeId root run // best-effort-write: the record is durable; a run's key missed here is written by its next record write
                 do! FactTableStanding.record storage scopeId root run
                 return Ok()
         }
@@ -1585,16 +1787,26 @@ type internal FactTableRunObservation = {
     Standing: (DateTime * DateTime) option
 }
 
-/// The read a writer offers for observing one committed run, narrower than
-/// `Runs`. A writer that keeps its runs implements it; a decorator forwards
-/// it through `FactTableRunObservation.observe`, as it forwards the orphan
-/// sweep.
+/// The reads a writer offers narrower than `Runs`: observing one committed
+/// run, and a table's run history by its keys. A writer that keeps its runs
+/// implements them; a decorator forwards them through
+/// `FactTableRunObservation`, as it forwards the orphan sweep.
 type internal IFactTableRunObservation =
     /// The run `runId` of `tableId` and its standing; `None` when the run is
     /// not on the table's record.
     abstract Observe:
         scope: ResolvedScope * tableId: string * runId: string ->
             Async<Result<FactTableRunObservation option, FactTableWriteError>>
+
+    /// The keys of every run of `tableId`, newest first, in the order `Runs`
+    /// answers in.
+    abstract RunKeys: scope: ResolvedScope * tableId: string -> Async<Result<FactTableRunKey list, FactTableWriteError>>
+
+    /// The records of the named runs of `tableId`, in the order named; a run
+    /// not on the table's record is left out.
+    abstract RunRecords:
+        scope: ResolvedScope * tableId: string * runIds: string list ->
+            Async<Result<FactTableRunRecord list, FactTableWriteError>>
 
 /// Observing one committed run through a composed writer.
 module internal FactTableRunObservation =
@@ -1628,6 +1840,39 @@ module internal FactTableRunObservation =
         | _ -> async {
             let! runs = writer.Runs(scope, tableId)
             return runs |> Result.map (ofRuns runId)
+          }
+
+    /// `RunKeys` when the writer implements `IFactTableRunObservation`,
+    /// otherwise the keys of the table's runs, read through `Runs`.
+    let keys
+        (writer: IFactTableWriter)
+        (scope: ResolvedScope)
+        (tableId: string)
+        : Async<Result<FactTableRunKey list, FactTableWriteError>> =
+        match box writer with
+        | :? IFactTableRunObservation as observation -> observation.RunKeys(scope, tableId)
+        | _ -> async {
+            let! runs = writer.Runs(scope, tableId)
+            return runs |> Result.map (List.map FactTableRunIndex.keyOf)
+          }
+
+    /// `RunRecords` when the writer implements `IFactTableRunObservation`,
+    /// otherwise the named runs among the table's, read through `Runs`.
+    let records
+        (writer: IFactTableWriter)
+        (scope: ResolvedScope)
+        (tableId: string)
+        (runIds: string list)
+        : Async<Result<FactTableRunRecord list, FactTableWriteError>> =
+        match box writer with
+        | :? IFactTableRunObservation as observation -> observation.RunRecords(scope, tableId, runIds)
+        | _ -> async {
+            let! runs = writer.Runs(scope, tableId)
+
+            return
+                runs
+                |> Result.map (fun runs ->
+                    runIds |> List.choose (fun id -> runs |> List.tryFind (fun r -> r.RunId = id)))
           }
 
     /// A platform writer's read: the run's record by its id, never the
@@ -2585,7 +2830,15 @@ type DefaultFactTableWriter
                                                         BatchDigest = receipt.Digest
                                                     }
 
-                                                    let committed = FactTableRun.commit commit opened
+                                                    // Committed with the options the commit
+                                                    // honoured: a run an earlier release opened
+                                                    // kept them beside its rows, and every reader
+                                                    // of the record reads them from it.
+                                                    let committed = {
+                                                        FactTableRun.commit commit opened with
+                                                            Options = FactTableRunOptions.toRun options
+                                                            RecordVersion = FactTableRunRecord.CurrentVersion
+                                                    }
 
                                                     let newHead: FactTableStoredHead = {
                                                         Sequence = next
@@ -2749,6 +3002,18 @@ type DefaultFactTableWriter
             | Error e -> return Error e
             | Ok table ->
                 return! FactTableRunObservation.read storage scope.ScopeId root recordsPrefix recordName table.Id runId
+        }
+
+        member _.RunKeys(scope: ResolvedScope, tableId) = async {
+            match declared tableId with
+            | Error e -> return Error e
+            | Ok table -> return! FactTableRunIndex.keys storage scope.ScopeId root recordsPrefix table.Id
+        }
+
+        member _.RunRecords(scope: ResolvedScope, tableId, runIds) = async {
+            match declared tableId with
+            | Error e -> return Error e
+            | Ok table -> return! FactTableRunIndex.records storage scope.ScopeId recordName table.Id runIds
         }
 
 /// Construction for the default writer.
@@ -3135,4 +3400,10 @@ module DeliveryTrigger =
           interface IFactTableRunObservation with
               member _.Observe(scope, tableId, runId) =
                   FactTableRunObservation.observe inner scope tableId runId
+
+              member _.RunKeys(scope, tableId) =
+                  FactTableRunObservation.keys inner scope tableId
+
+              member _.RunRecords(scope, tableId, runIds) =
+                  FactTableRunObservation.records inner scope tableId runIds
         }

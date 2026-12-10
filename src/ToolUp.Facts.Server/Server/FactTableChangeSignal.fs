@@ -201,6 +201,12 @@ module FactTableChangeSignal =
           interface IFactTableRunObservation with
               member _.Observe(scope, tableId, runId) =
                   FactTableRunObservation.observe inner scope tableId runId
+
+              member _.RunKeys(scope, tableId) =
+                  FactTableRunObservation.keys inner scope tableId
+
+              member _.RunRecords(scope, tableId, runIds) =
+                  FactTableRunObservation.records inner scope tableId runIds
         }
 
     /// The data-change reaction that raises: a landed data object may change
@@ -1134,4 +1140,10 @@ module ToleranceTrigger =
           interface IFactTableRunObservation with
               member _.Observe(scope, tableId, runId) =
                   FactTableRunObservation.observe inner scope tableId runId
+
+              member _.RunKeys(scope, tableId) =
+                  FactTableRunObservation.keys inner scope tableId
+
+              member _.RunRecords(scope, tableId, runIds) =
+                  FactTableRunObservation.records inner scope tableId runIds
         }

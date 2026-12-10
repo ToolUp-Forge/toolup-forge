@@ -2060,6 +2060,12 @@ let private observing (counting: CountingStorage) (watched: string) (inner: IFac
           interface IFactTableRunObservation with
               member _.Observe(scope, tableId, runId) =
                   FactTableRunObservation.observe inner scope tableId runId
+
+              member _.RunKeys(scope, tableId) =
+                  FactTableRunObservation.keys inner scope tableId
+
+              member _.RunRecords(scope, tableId, runIds) =
+                  FactTableRunObservation.records inner scope tableId runIds
         }
 
     let silent =
@@ -2076,6 +2082,15 @@ let private observing (counting: CountingStorage) (watched: string) (inner: IFac
         (fun () -> None)
         silent
         measured
+
+/// A writer over counted storage on a clock the test moves, and the fact
+/// browse reading its runs.
+type private BrowseWorld = {
+    Counting: CountingStorage
+    Now: DateTime ref
+    Fixture: FactTableWriterFixture
+    Deps: FactBrowseHandler.FactBrowseDeps
+}
 
 /// The standing-read pack: `writerOn` builds the writer over a given
 /// storage, and `root` is the layout root its run records sit under.
@@ -2195,6 +2210,138 @@ let latestRunReadTests (name: string) (root: string) (writerOn: IBlobStorage -> 
                 commitDay writer f (Some n) (decimal n) |> ignore
                 counting.Reads, counting.Lists
         ]
+
+    // The fact browse's run reads over the pack's writer: a page of a table's
+    // runs, the days it committed on, and its standing at a day.
+    let logTable =
+        skuTable "sku-log" FactTableHistoryMode.AppendByRun FactTableRequirement.Optional
+
+    let browseWorld () : BrowseWorld =
+        let counting = CountingStorage(InMemoryBlobStorage.InMemoryBlobStorage(), root)
+        let now = ref t0
+        let f = writerOn counting (fun () -> now.Value) [ logTable; tableB ] registry
+        let events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
+
+        let deps: FactBrowseHandler.FactBrowseDeps = {
+            Tables =
+                FactTableRegistry.build [
+                    for t in [ logTable; tableB ] ->
+                        {
+                            FactTableRegistration.Module = "sales"
+                            Definition = t
+                        }
+                ] []
+            Writer = Some f.Writer
+            Store = f.Facts
+            Gate = FactDisclosureGate.held (FactDisclosureGate.create f.Facts events)
+            Registry = Some registry
+            Clock = fun () -> now.Value
+            Views = None
+        }
+
+        {
+            Counting = counting
+            Now = now
+            Fixture = f
+            Deps = deps
+        }
+
+    /// Commit one run of `tableId` a day, on days `first` to `last`.
+    let commitDays (w: BrowseWorld) (tableId: string) (first: int) (last: int) =
+        for n in first..last do
+            w.Now.Value <- t0.AddDays(float n).AddHours 6.0
+
+            runOf w.Fixture.Writer w.Fixture.ScopeA tableId [ [ row "acme" "s1" (decimal n) "core" ] ]
+            |> committed (sprintf "%s day %d" tableId n)
+            |> ignore
+
+    /// What each browse read of the table's runs costs, with what it answers.
+    let browseCosts (w: BrowseWorld) =
+        let scope = TestScope.resolved w.Fixture.ScopeA
+
+        let measured (read: string) (answer: unit -> Result<'T, string>) =
+            w.Counting.Reset()
+
+            match answer () with
+            | Ok _ -> read, w.Counting.Reads, w.Counting.Lists
+            | Error e -> failtestf "%s: %s" read e
+
+        [
+            measured "page of ten" (fun () ->
+                FactBrowseHandler.listRuns w.Deps scope (logTable.Id, 0, 10)
+                |> Async.RunSynchronously)
+            measured "table detail" (fun () ->
+                FactBrowseHandler.getTable w.Deps scope logTable.Id |> Async.RunSynchronously)
+            measured "table as of day 5" (fun () ->
+                FactBrowseHandler.getTableAsOf w.Deps scope (logTable.Id, t0.AddDays 5.0)
+                |> Async.RunSynchronously)
+        ]
+
+    /// The browse's run reads answer exactly what the table's runs say.
+    let expectLedgerAnswers (w: BrowseWorld) =
+        let scope = TestScope.resolved w.Fixture.ScopeA
+        let runs = ok "runs" (w.Fixture.Writer.Runs(scope, logTable.Id))
+
+        let committedOn (run: FactTableRunRecord) =
+            match run.Status with
+            | FactTableRunStatus.Committed c -> Some c
+            | _ -> None
+
+        for page in 0..3 do
+            match
+                FactBrowseHandler.listRuns w.Deps scope (logTable.Id, page, 7)
+                |> Async.RunSynchronously
+            with
+            | Error e -> failtestf "page %d: %s" page e
+            | Ok answer ->
+                Expect.equal answer.TotalRuns runs.Length $"page {page} counts every run"
+
+                Expect.equal
+                    (answer.Runs |> List.map _.RunId)
+                    (runs
+                     |> List.skip (min runs.Length (page * 7))
+                     |> List.truncate 7
+                     |> List.map _.RunId)
+                    $"page {page} shows the runs the ledger orders there"
+
+        let days =
+            runs
+            |> List.choose committedOn
+            |> List.map (fun c -> c.Watermark.CommittedAt.Date)
+            |> List.distinct
+            |> List.sortDescending
+
+        match FactBrowseHandler.getTable w.Deps scope logTable.Id |> Async.RunSynchronously with
+        | Error e -> failtestf "detail: %s" e
+        | Ok detail -> Expect.equal detail.RunDays days "the run days are the days a run committed on"
+
+        for day in [ 1; 4; 9 ] do
+            let at = t0.AddDays(float day)
+
+            match
+                FactBrowseHandler.getTableAsOf w.Deps scope (logTable.Id, at)
+                |> Async.RunSynchronously
+            with
+            | Error e -> failtestf "as of day %d: %s" day e
+            | Ok detail ->
+                let close = at.Date.AddDays 1.0
+
+                let expected =
+                    runs
+                    |> List.choose committedOn
+                    |> List.filter (fun c -> c.Watermark.CommittedAt < close)
+                    |> List.sortBy _.Watermark.Sequence
+                    |> List.tryLast
+
+                Expect.equal
+                    detail.Listing.RunStamp
+                    (expected |> Option.map (fun c -> FactTableWatermark.render c.Watermark))
+                    $"as of day {day}, the run last committed by its close"
+
+                Expect.equal
+                    detail.Listing.LatestRunOutcome
+                    (Some "succeeded")
+                    $"and its latest run's outcome, as of day {day}"
 
     testList $"IFactTableWriter standing reads — {name}" [
         test "a table's standing costs the same reads after one run as after forty, beside a longer ledger" {
@@ -2470,6 +2617,78 @@ let latestRunReadTests (name: string) (root: string) (writerOn: IBlobStorage -> 
             for runId in [ first; second ] do
                 let observed, ledger = observedAndLedger f.Writer f runId
                 Expect.equal observed ledger $"run {runId} stands where the ledger says, the missed period included"
+        }
+
+        test
+            "a page of a table's runs, its run days and its standing at a day cost the same reads after ten runs as after fifty, beside a longer ledger (forge#1559)" {
+            let w = browseWorld ()
+            commitDays w logTable.Id 1 10
+            commitDays w tableB.Id 1 30
+            // The scope's run keys are indexed by its first run read, once.
+            browseCosts w |> ignore
+            let short = browseCosts w
+
+            commitDays w logTable.Id 11 50
+            commitDays w tableB.Id 31 90
+            let long = browseCosts w
+
+            for (read, shortReads, shortLists), (_, longReads, longLists) in List.zip short long do
+                Expect.isGreaterThan shortReads 0 $"the {read} reads the table's runs"
+
+                Expect.equal
+                    longReads
+                    shortReads
+                    $"the {read} reads as much after fifty runs as after ten, beside ninety of another table"
+
+                Expect.equal longLists shortLists $"and lists as often ({read})"
+        }
+
+        test "a page of a table's runs, its run days and its standing at a day answer what its runs do (forge#1559)" {
+            let w = browseWorld ()
+            commitDays w logTable.Id 1 23
+            commitDays w tableB.Id 1 5
+            let scope = TestScope.resolved w.Fixture.ScopeA
+            let opened = ok "open" (w.Fixture.Writer.OpenRun(scope, logTable.Id))
+
+            ok "abandon" (w.Fixture.Writer.Abandon(scope, opened.RunId, "stopped"))
+            |> ignore
+
+            expectLedgerAnswers w
+        }
+
+        test
+            "a scope written before the run keys is indexed by its first run read, once, and answers the same (forge#1559)" {
+            let w = browseWorld ()
+            commitDays w logTable.Id 1 12
+            commitDays w tableB.Id 1 7
+            let storage = w.Counting :> IBlobStorage
+
+            // The scope as an earlier release left it: run records, no keys.
+            let keys =
+                storage.List(w.Fixture.ScopeA, root + "run-index") |> Async.RunSynchronously
+
+            Expect.isNonEmpty keys "the writer keeps its run keys under the root"
+
+            for blob in keys do
+                match storage.Delete(w.Fixture.ScopeA, blob) |> Async.RunSynchronously with
+                | Ok() -> ()
+                | Error e -> failtestf "delete %s: %s" blob e
+
+            let page () =
+                w.Counting.Reset()
+
+                let answer =
+                    FactBrowseHandler.listRuns w.Deps (TestScope.resolved w.Fixture.ScopeA) (logTable.Id, 0, 5)
+                    |> Async.RunSynchronously
+
+                answer, w.Counting.Reads
+
+            let first, firstReads = page ()
+            let again, againReads = page ()
+
+            Expect.equal again first "the next read answers the same"
+            Expect.isLessThan againReads firstReads "through the keys the first read recorded"
+            expectLedgerAnswers w
         }
     ]
 
@@ -2924,6 +3143,52 @@ let defaultWriterPeriodLayoutTests =
             Expect.isFalse
                 (exists storage f.ScopeA (snapshotName table.Id commit.Watermark.Sequence))
                 "its commit finds no snapshot, and is refused naming it"
+        }
+
+        test
+            "a run a release before the kept options opened is committed with the options it honoured, so its observers read them (forge#1559)" {
+            let table = dailyTable "sku-daily" FactTableHistoryMode.AppendByRun
+            let storage = InMemoryBlobStorage.InMemoryBlobStorage() :> IBlobStorage
+            let f = world storage table
+            let scope = TestScope.resolved f.ScopeA
+
+            let options =
+                FactTableRunOptions.none
+                |> FactTableRunOptions.forSlice (day 3)
+                |> FactTableRunOptions.withInputs [ inputHash 'a' ]
+
+            let run = ok "open" (f.Writer.OpenRun(scope, table.Id, options = options))
+
+            // The run as that release left it: a record with no options, and
+            // the options staged beside its rows.
+            ok
+                "an earlier release's record"
+                (FactTableBlobIo.put storage f.ScopeA (sprintf "_fact-tables/runs/%s.json" run.RunId) {
+                    run with
+                        RecordVersion = 0
+                        Options = RunOptions.empty
+                })
+
+            ok
+                "its staged options"
+                (FactTableBlobIo.put storage f.ScopeA (sprintf "_fact-tables/rows/%s/options.json" run.RunId) options)
+
+            ok "write" (f.Writer.WriteRows(scope, run.RunId, [ dayRow 3 "acme" "a1" 3m ]))
+            |> ignore
+
+            ok "commit" (f.Writer.Commit(scope, run.RunId)) |> ignore
+
+            let observed =
+                match ok "observe" (FactTableRunObservation.observe f.Writer scope table.Id run.RunId) with
+                | Some observed -> observed.Record
+                | None -> failtest "the committed run is not observed"
+
+            Expect.equal
+                (FactTableRunOptions.ofRun observed.Options)
+                options
+                "the trigger reads the slice and inputs the commit honoured"
+
+            Expect.equal observed.RecordVersion FactTableRunRecord.CurrentVersion "on a record that keeps them"
         }
     ]
 

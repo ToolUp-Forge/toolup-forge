@@ -444,6 +444,12 @@ type private WriterProbe(inner: IFactTableWriter, storage: CountingStorage, mint
             return result
         }
 
+        member _.RunKeys(scope, tableId) =
+            FactTableRunObservation.keys inner scope tableId
+
+        member _.RunRecords(scope, tableId, runIds) =
+            FactTableRunObservation.records inner scope tableId runIds
+
     interface IFactTableWriter with
         member _.OpenRun(scope, tableId, ?provenance, ?options) =
             inner.OpenRun(scope, tableId, ?provenance = provenance, ?options = options)
@@ -1569,20 +1575,20 @@ let tests =
             for _, year in modes do
                 let y = year.Force()
 
-                // Its chunk, the subject tally, the head, the run record and
-                // the table's standing; an append-by-run table also records
-                // what the commit replaced.
+                // Its chunk, the subject tally, the head, the run record, the
+                // run's key and the table's standing; an append-by-run table
+                // also records what the commit replaced.
                 let writes, what =
                     match y.History with
-                    | FactTableHistoryMode.AppendByRun -> 6, "its chunk, its commit record, "
-                    | FactTableHistoryMode.Replace -> 5, "its chunk, "
+                    | FactTableHistoryMode.AppendByRun -> 7, "its chunk, its commit record, "
+                    | FactTableHistoryMode.Replace -> 6, "its chunk, "
 
                 for n in [ Early; Late ] do
                     Expect.equal
                         y.At[n].Delivered.Commit.Traffic.Table.Writes
                         writes
                         (sprintf
-                            "%A day %d: the commit wrote %sthe subject tally, the head, the run record and the table's standing"
+                            "%A day %d: the commit wrote %sthe subject tally, the head, the run record, the run's key and the table's standing"
                             y.History
                             n
                             what)
