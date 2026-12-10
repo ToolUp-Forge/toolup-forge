@@ -38,6 +38,43 @@ open ToolUp.Platform.Compose
 // the store: no store, no `mfact:` kind, and the gate refuses the prefix as a
 // kind nobody registered.
 
+/// The one disclosure judgement of published model outputs, shared by every
+/// reader that puts a modelled figure in front of someone.
+[<RequireQualifiedAccess>]
+module ModelledFactDisclosure =
+
+    /// The verdict on each of `facts` for `principal` at `surface`, keyed by
+    /// modelled fact id: each record judged by its own classification through
+    /// the row form of `disclosure`. A gate that cannot judge a row is asked
+    /// by id, which knows no modelled fact and withholds it. Read a verdict
+    /// through `FactDisclosureGate.verdictFor`, which withholds an id it
+    /// finds no verdict for.
+    let check
+        (disclosure: IFactDisclosureGate)
+        (scope: ResolvedScope)
+        (principal: string)
+        (surface: FactEgressSurface)
+        (facts: ModelledFact list)
+        : Async<Map<string, FactDisclosureVerdict>> =
+        let ids = facts |> List.map _.ModelledFactId
+
+        match facts, disclosure with
+        | [], _ -> async { return Map.empty }
+        | _, (:? IHeldFactRowDisclosureGate as rows) ->
+            rows.CheckHeldRows(
+                scope,
+                principal,
+                surface,
+                ids,
+                facts
+                |> List.map (fun fact -> {
+                    FactId = fact.ModelledFactId
+                    Metric = fact.Metric.Value
+                    Disclosure = fact.Disclosure
+                })
+            )
+        | _, idForm -> idForm.Check(scope, principal, surface, ids)
+
 /// Why an `mfact:` reference does not resolve. Each case names what to repair.
 [<RequireQualifiedAccess>]
 type ModelledFactCitationRefusal =
@@ -250,23 +287,7 @@ module ModelledFactCitation =
                                 )
                             )
                     | Ok _ ->
-                        let! verdicts =
-                            match disclosure with
-                            | :? IHeldFactRowDisclosureGate as rows ->
-                                rows.CheckHeldRows(
-                                    scope,
-                                    principal,
-                                    surface,
-                                    [ modelledFactId ],
-                                    [
-                                        {
-                                            FactId = modelledFactId
-                                            Metric = fact.Metric.Value
-                                            Disclosure = fact.Disclosure
-                                        }
-                                    ]
-                                )
-                            | idForm -> idForm.Check(scope, principal, surface, [ modelledFactId ])
+                        let! verdicts = ModelledFactDisclosure.check disclosure scope principal surface [ fact ]
 
                         match FactDisclosureGate.verdictFor verdicts modelledFactId with
                         | FactDisclosable -> return ModelledFactCitationHolds fact

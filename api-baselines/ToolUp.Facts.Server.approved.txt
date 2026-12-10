@@ -1807,6 +1807,7 @@ ToolUp.Facts.FactsCompose.withGroundingEnvelopeSeal(ToolUp.Platform.Compose.Comp
 ToolUp.Facts.FactsCompose.withMethods(ToolUp.Facts.MethodProfile, ToolUp.Platform.Compose.ServerApp) : ToolUp.Platform.Compose.ServerApp
 ToolUp.Facts.FactsCompose.withMethods(ToolUp.Facts.MethodProfile, ToolUp.Platform.Compose.ServerApp) : ToolUp.Platform.Compose.ServerApp  (obsolete)
 ToolUp.Facts.FactsCompose.withModelledFactStore(ToolUp.Platform.Compose.ServerApp) : ToolUp.Platform.Compose.ServerApp
+ToolUp.Facts.FactsCompose.withModelledFactTools(ToolUp.Platform.Compose.ServerApp) : ToolUp.Platform.Compose.ServerApp
 ToolUp.Facts.FactsCompose.withNarrativeCalculations(ToolUp.Facts.NarrativeCalculations, ToolUp.Platform.Compose.ServerApp) : ToolUp.Platform.Compose.ServerApp
 ToolUp.Facts.FactsCompose.withNarrativeCalculations(ToolUp.Facts.NarrativeCalculations, ToolUp.Platform.Compose.ServerApp) : ToolUp.Platform.Compose.ServerApp  (obsolete)
 ToolUp.Facts.FactsCompose.withOptions(ToolUp.Facts.FactsComposeOptions, ToolUp.Platform.Compose.ServerApp) : ToolUp.Platform.Compose.ServerApp
@@ -3265,6 +3266,8 @@ ToolUp.Facts.ModelledFactCitationRefusal+Tags.MalformedReference : System.Int32 
 ToolUp.Facts.ModelledFactCitationRefusal+Tags.NotItsOwnRecord : System.Int32 (literal)
 ToolUp.Facts.ModelledFactCitationRefusal+Tags.NotPublished : System.Int32 (literal)
 ToolUp.Facts.ModelledFactCitationRefusal+Tags.ReadFailed : System.Int32 (literal)
+ToolUp.Facts.ModelledFactDisclosure (class)
+ToolUp.Facts.ModelledFactDisclosure.check(ToolUp.Platform.VectorKnowledgeTypes+IFactDisclosureGate, ToolUp.Platform.ResolvedScope, System.String, ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface, Microsoft.FSharp.Collections.FSharpList`1[Fuaran.Facts.ModelledFact]) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpMap`2[System.String, ToolUp.Platform.VectorKnowledgeTypes+FactDisclosureVerdict]]
 ToolUp.Facts.ModelledFactEvents (class)
 ToolUp.Facts.ModelledFactEvents.PublishedType : System.String (literal)
 ToolUp.Facts.ModelledFactEvents.SourceModule : System.String (literal)
@@ -3297,6 +3300,16 @@ ToolUp.Facts.ModelledFactQueryModule.admits(ToolUp.Facts.ModelledFactQuery) : Mi
 ToolUp.Facts.ModelledFactQueryModule.all : ToolUp.Facts.ModelledFactQuery { get }
 ToolUp.Facts.ModelledFactQueryModule.forVintage(System.String, System.String) : ToolUp.Facts.ModelledFactQuery
 ToolUp.Facts.ModelledFactQueryModule.ordered(Microsoft.FSharp.Collections.FSharpList`1[Fuaran.Facts.ModelledFact]) : Microsoft.FSharp.Collections.FSharpList`1[Fuaran.Facts.ModelledFact]
+ToolUp.Facts.ModelledFactQueryTool (class)
+ToolUp.Facts.ModelledFactQueryTool.ListName : System.String (literal)
+ToolUp.Facts.ModelledFactQueryTool.QueryName : System.String (literal)
+ToolUp.Facts.ModelledFactQueryTool.executeList : Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.AspNetCore.Http.HttpContext, Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Control.FSharpAsync`1[System.String]]] { get }
+ToolUp.Facts.ModelledFactQueryTool.executeQuery : Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.AspNetCore.Http.HttpContext, Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Control.FSharpAsync`1[System.String]]] { get }
+ToolUp.Facts.ModelledFactQueryTool.listDefinition : ToolUp.Platform.AIToolDefinition { get }
+ToolUp.Facts.ModelledFactQueryTool.listWith(ToolUp.Facts.IModelledFactStore, ToolUp.Platform.VectorKnowledgeTypes+IFactDisclosureGate, ToolUp.Platform.ResolvedScope, System.String, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[System.String]
+ToolUp.Facts.ModelledFactQueryTool.queryDefinition : ToolUp.Platform.AIToolDefinition { get }
+ToolUp.Facts.ModelledFactQueryTool.queryWith(ToolUp.Facts.IModelledFactStore, ToolUp.Platform.VectorKnowledgeTypes+IFactDisclosureGate, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Grounding.IMetricRegistry], ToolUp.Platform.ResolvedScope, System.String, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[System.String]
+ToolUp.Facts.ModelledFactQueryTool.tools : Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[ToolUp.Platform.AIToolDefinition, Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.AspNetCore.Http.HttpContext, Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Control.FSharpAsync`1[System.String]]]]] { get }
 ToolUp.Facts.ModelledFactsPublishedEvent (class)
 ToolUp.Facts.ModelledFactsPublishedEvent..ctor(Microsoft.FSharp.Collections.FSharpList`1[System.String], System.Int32)
 ToolUp.Facts.ModelledFactsPublishedEvent.Unchanged : System.Int32 { get }

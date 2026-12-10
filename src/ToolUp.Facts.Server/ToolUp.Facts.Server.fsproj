@@ -188,6 +188,11 @@
              the modelled fact store and judged at the narrative's surface.
              After the store and the certificate, before the gate. -->
         <Compile Include="Server\NarrativeModelledFacts.fs" />
+        <!-- The assistant's modelled-fact tools: query_modelled_facts and
+             list_modelled_fact_models over the modelled fact store alone,
+             each record judged as an mfact citation is. After the mfact kind
+             (its reference and disclosure judgement). -->
+        <Compile Include="Server\ModelledFactQueryTool.fs" />
         <!-- The narrative grounding gate: every number in a model-written
              narrative must be a current, disclosable Fact reference stating
              its value. After the certificate files (it certifies a published

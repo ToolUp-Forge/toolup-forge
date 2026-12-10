@@ -594,6 +594,7 @@
         <Compile Include="InProcess\NarrativeForecastTests.fs" />
         <Compile Include="InProcess\NarrativeViewCitationTests.fs" />
         <Compile Include="InProcess\ModelledFactGroundingTests.fs" />
+        <Compile Include="InProcess\ModelledFactQueryToolTests.fs" />
         <Compile Include="InProcess\ForecastAccuracyTests.fs" />
         <Compile Include="InProcess\FactSliceVintageTests.fs" />
         <Compile Include="InProcess\ComputeFitModelProviderTests.fs" />
