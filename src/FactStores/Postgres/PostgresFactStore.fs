@@ -614,10 +614,14 @@ type PostgresFactStore
     static let payloadColumns = "f.payload, f.fact_id"
 
     // A row as the fact its payload holds, or the fault naming the row's id
-    // when the payload does not read as its own fact (`FactIdMigrationRead.fault`).
+    // when the payload does not read as its own fact (`FactIdMigrationRead.fault`)
+    // or is a fact other than the row's (`FactIntegrity.heldUnder`).
     let readRow (payload: string) (factId: string) : Fact =
         match FactStoreCodec.read payload with
-        | Ok f -> f
+        | Ok f ->
+            match FactIntegrity.heldUnder factId f with
+            | Ok held -> held
+            | Error misplaced -> raise (FactStoreFault misplaced)
         | Error found -> raise (FactStoreFault(FactIdMigrationRead.fault "read" factId payload found))
 
     let lineageHashOf (subject: SubjectRef) (metric: MetricRef) (period: TemporalExtent) (method: MethodRef) =
@@ -1704,11 +1708,15 @@ type PostgresFactStore
                                 addText cmd "scope" scopeId
                                 addText cmd "lineage" (lineageHashOf f.Subject f.Metric f.Period f.Method))
 
-                        return
+                        let chain =
                             lineage
                             |> byContentAddress
                             |> List.filter (fun g -> Fact.lineageKey g = key)
                             |> List.sortBy _.AsOf
+
+                        match FactIntegrity.chain chain with
+                        | Ok linked -> return linked
+                        | Error broken -> return raise (FactStoreFault broken)
                 })
 
 /// Construction for `PostgresFactStore`.

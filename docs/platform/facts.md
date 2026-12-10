@@ -209,6 +209,17 @@ read member that meets the fact, and on a write that reads it first; the `IFactS
 (`IFactStoreContract.integrityFaultTests`) holds them to it. Repairing or removing a damaged fact is the
 deployment's decision ([migration note](../migrations/1554-a-typed-integrity-fault.md)).
 
+Three more damages read as the same case, each found by comparing what the read already holds, so none costs a
+read or grows with history ([migration note](../migrations/1557-fact-store-integrity-checks.md)): a stored fact
+whose content is a whole, verifiable fact other than the one its key names (the blob's name, the row's `fact_id`,
+a delegated quote's id), reported as `fact-id-mismatch` naming the key; a supersession chain whose links do not
+join, which `QuerySupersessionChain` holds to the kernel's history law (`History.checkAt`) and reports naming the
+first fact whose link breaks; and a modelled fact the modelled reader refuses or that sits under another record's
+id, which both modelled stores now report as `IntegrityFault` rather than as `StorageFault` text. A link is checked
+only where the read holds both of its facts: a point read answers heads and does not read their predecessors. The
+grounded narrative job ends once on an integrity fault its run raises as `FactStoreFault`, as on one it reads
+itself, and retries a storage fault.
+
 The same holds one seam out: the disclosure gate, the clause planner, the answer planner (one plan path, no
 `PlanScope.Legacy`), the fact resolver, the provenance graph, the table writer, the import door, the narrative
 grounding and certificate seams and the narrative ingestor each take the resolved scope; the recompute path is

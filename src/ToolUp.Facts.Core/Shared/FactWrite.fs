@@ -418,9 +418,11 @@ type FactStoreError =
     /// An answer, typed; never a fault.
     | Refused of reason: string
     /// The store holds a fact it cannot trust: the id it holds it under, and
-    /// the fact reader's refusal of the stored bytes (`FactStoreCodec.read`) —
-    /// content that does not give the id it states, or bytes that are not a
-    /// fact at all. Reading the same bytes again gives the same refusal.
+    /// what was found there — the reader's refusal of the stored bytes
+    /// (content that does not give the id it states, or bytes that are not a
+    /// record of the kind at all), a whole record other than the one its key
+    /// names, or, on a supersession chain, the first fact whose link does not
+    /// name its predecessor. Reading the same bytes again finds the same.
     | IntegrityFault of factId: string * found: Refusal
 
 /// Rendering and classification for `FactStoreError`.

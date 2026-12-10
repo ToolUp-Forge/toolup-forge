@@ -116,9 +116,9 @@ module ModelledFactSql =
     let shapeProbe =
         "SELECT count(*) FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = lower(@table) AND column_name = 'modelled_fact_id'"
 
-    /// The stored records under a set of ids.
+    /// The stored records under a set of ids, each with the id it is held under.
     let getByIds (table: string) =
-        $"SELECT payload FROM {table} WHERE scope = @scope AND modelled_fact_id = ANY(@ids)"
+        $"SELECT payload, modelled_fact_id FROM {table} WHERE scope = @scope AND modelled_fact_id = ANY(@ids)"
 
     /// One record, inserted unless its content address is already stored.
     let insert (table: string) =
@@ -157,7 +157,7 @@ module ModelledFactSql =
 
     /// The read `query` executes: the scope, then every pushed-down clause.
     let select (table: string) (query: ModelledFactQuery) =
-        $"SELECT payload FROM {table} WHERE "
+        $"SELECT payload, modelled_fact_id FROM {table} WHERE "
         + String.concat " AND " ("scope = @scope" :: clauses query)
 
     /// Every statement that touches rows, with every clause a read can carry,
@@ -241,8 +241,10 @@ type PostgresModelledFactStore
         query.AsOf
         |> Option.iter (fun t -> addBigint cmd "as_of" (Instant.ofDateTime t).Ticks)
 
-    // The records a read returned, each verified (kind, rules, id). A row
-    // that does not read is a fault, never a shorter answer.
+    // The records a read returned, each verified (kind, rules, id) and held
+    // to the id its row is keyed by. A row that does not read, or that holds
+    // another record, is the integrity fault naming the row's id — never a
+    // shorter answer.
     let readPayloads (cmd: NpgsqlCommand) : Async<ModelledFact list> = async {
         use! reader = cmd.ExecuteReaderAsync() |> Async.AwaitTask
         let facts = ResizeArray<ModelledFact>()
@@ -251,10 +253,17 @@ type PostgresModelledFactStore
             let! more = reader.ReadAsync() |> Async.AwaitTask
 
             if more then
+                let heldAs = reader.GetString 1
+
                 match ModelledFactPublish.read (reader.GetString 0) with
-                | Ok fact -> facts.Add fact
-                | Error refusal ->
-                    failwithf "a row of %s does not read as a modelled fact: %s" table (Refusal.describe refusal)
+                | Ok fact when String.Equals(fact.ModelledFactId, heldAs, StringComparison.Ordinal) -> facts.Add fact
+                | Ok fact ->
+                    raise (
+                        FactStoreFault(
+                            FactStoreError.IntegrityFault(heldAs, FactIntegrity.misplaced heldAs fact.ModelledFactId)
+                        )
+                    )
+                | Error refusal -> raise (FactStoreFault(FactStoreError.IntegrityFault(heldAs, refusal)))
 
                 return! loop ()
         }
@@ -363,8 +372,9 @@ type PostgresModelledFactStore
                     | Ok(written, matched) ->
                         do! ModelledFactPublish.audit events scopeId (clock ()) written (List.length matched)
                         return Ok(ModelledFactPublish.answer prepared matched)
-                with ex ->
-                    return Error(FactStoreError.StorageFault("publish", ex.Message))
+                with
+                | FactStoreFault fault -> return Error fault
+                | ex -> return Error(FactStoreError.StorageFault("publish", ex.Message))
         }
 
         member _.Get(scope: ResolvedScope, modelledFactId: string) = async {
@@ -374,20 +384,10 @@ type PostgresModelledFactStore
                 try
                     use! conn = dataSource.OpenConnectionAsync().AsTask() |> Async.AwaitTask
                     let! stored = storedUnder conn null scope.ScopeId [ modelledFactId ]
-
-                    match stored with
-                    | [] -> return Ok None
-                    | [ fact ] when fact.ModelledFactId = modelledFactId -> return Ok(Some fact)
-                    | _ ->
-                        return
-                            Error(
-                                FactStoreError.StorageFault(
-                                    "get",
-                                    sprintf "the row of %s under %s holds another record" table modelledFactId
-                                )
-                            )
-                with ex ->
-                    return Error(FactStoreError.StorageFault("get", ex.Message))
+                    return Ok(List.tryHead stored)
+                with
+                | FactStoreFault fault -> return Error fault
+                | ex -> return Error(FactStoreError.StorageFault("get", ex.Message))
         }
 
         member _.Query(scope: ResolvedScope, query: ModelledFactQuery) = async {
@@ -399,8 +399,9 @@ type PostgresModelledFactStore
                 let! rows = readPayloads cmd
                 let admits = ModelledFactQuery.admits query
                 return Ok(rows |> List.filter admits |> ModelledFactQuery.ordered)
-            with ex ->
-                return Error(FactStoreError.StorageFault("query", ex.Message))
+            with
+            | FactStoreFault fault -> return Error fault
+            | ex -> return Error(FactStoreError.StorageFault("query", ex.Message))
         }
 
 /// Construction for `PostgresModelledFactStore`.

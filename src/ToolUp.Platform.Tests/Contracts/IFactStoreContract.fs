@@ -2221,20 +2221,29 @@ let tamper (text: string) : string =
 
     text.Replace(IntegritySeedInput, IntegrityTamperedInput)
 
-/// Write a stored blob over with its tampered text (`tamper`), as a harness
-/// over blob storage damages a fact.
-let damageBlob (storage: ToolUp.Platform.BlobStorage.IBlobStorage) (scope: string) (name: string) : unit =
+/// Write a stored blob over with what `rewrite` makes of its text, as a
+/// harness over blob storage damages a fact.
+let rewriteBlob
+    (storage: ToolUp.Platform.BlobStorage.IBlobStorage)
+    (scope: string)
+    (name: string)
+    (rewrite: string -> string)
+    : unit =
     let text =
         match storage.Download(scope, name) |> Async.RunSynchronously with
         | Ok bytes -> Text.Encoding.UTF8.GetString bytes
         | Error e -> failtestf "the stored blob %s did not download: %s" name e
 
     match
-        storage.Upload(scope, name, Text.Encoding.UTF8.GetBytes(tamper text))
+        storage.Upload(scope, name, Text.Encoding.UTF8.GetBytes(rewrite text))
         |> Async.RunSynchronously
     with
     | Ok _ -> ()
     | Error e -> failtestf "the damaged blob %s did not upload: %s" name e
+
+/// Write a stored blob over with its tampered text (`tamper`).
+let damageBlob (storage: ToolUp.Platform.BlobStorage.IBlobStorage) (scope: string) (name: string) : unit =
+    rewriteBlob storage scope name tamper
 
 /// A store whose stored fact the harness can damage, for the integrity law.
 type FactStoreDamageHarness = {
@@ -2242,24 +2251,37 @@ type FactStoreDamageHarness = {
     DamagedStore: IFactStore
     /// The scope it is written and read in.
     DamagedScope: string
-    /// Write the stored fact with this id over with its `tamper`ed text.
-    Damage: string -> unit
+    /// Write the stored text of the fact with this id over with what the
+    /// function makes of it, under the same key.
+    Rewrite: string -> (string -> string) -> unit
 }
 
+/// The id no fact the integrity law seeds has: a link to it names nothing.
+let private unknownFactId = String('e', 64)
+
 let integrityFaultTests (name: string) (harness: unit -> FactStoreDamageHarness) =
-    let damaged (label: string) (factId: string) (answer: Async<Result<'T, FactStoreError>>) = async {
+    let damagedAs (cls: RefusalClass) (label: string) (factId: string) (answer: Async<Result<'T, FactStoreError>>) = async {
         match! answer with
         | Error(FactStoreError.IntegrityFault(named, found)) ->
             Expect.equal named factId (sprintf "%s: the fault names the damaged fact" label)
-
-            Expect.equal
-                found.Class
-                RefusalClass.FactIdMismatch
-                (sprintf "%s: and says what was found: content that does not give its id" label)
+            Expect.equal found.Class cls (sprintf "%s: and says what was found" label)
         | Error other ->
             failtestf "%s: a damaged fact is an IntegrityFault, got %s" label (FactStoreError.describe other)
         | Ok _ -> failtestf "%s: a read over a damaged fact answered as if it could trust it" label
     }
+
+    let damaged label factId (answer: Async<Result<'T, FactStoreError>>) =
+        damagedAs RefusalClass.FactIdMismatch label factId answer
+
+    // The stored text of a fact, read through the harness's own rewrite.
+    let storedText (h: FactStoreDamageHarness) (factId: string) =
+        let mutable text = ""
+
+        h.Rewrite factId (fun stored ->
+            text <- stored
+            stored)
+
+        text
 
     testList $"IFactStore integrity law — {name}" [
         testCaseAsync "a damaged stored fact answers IntegrityFault naming it, on every read member and on a write"
@@ -2271,7 +2293,7 @@ let integrityFaultTests (name: string) (harness: unit -> FactStoreDamageHarness)
             let scope = TestScope.resolved h.DamagedScope
             let point = FactQuery.forSubjectMetric seeded.Subject seeded.Metric
 
-            h.Damage seeded.FactId
+            h.Rewrite seeded.FactId tamper
 
             do! h.DamagedStore.Get(scope, seeded.FactId) |> damaged "Get" seeded.FactId
             do! h.DamagedStore.Query(scope, point) |> damaged "Query" seeded.FactId
@@ -2291,6 +2313,74 @@ let integrityFaultTests (name: string) (harness: unit -> FactStoreDamageHarness)
             match! h.DamagedStore.Get(scope, beside.FactId) with
             | Ok(Some read) -> Expect.equal read beside "a fact beside the damaged one reads as it did"
             | other -> failtestf "a fact beside the damaged one did not read: %A" other
+        }
+
+        testCaseAsync "a fact stored under another fact's id answers IntegrityFault naming the id it is held under"
+        <| async {
+            let h = harness ()
+            let! kept = assertOk "seed" h.DamagedStore h.DamagedScope (draft "uk" "revenue" "sha256:ab" 100m)
+            let! held = assertOk "seed held" h.DamagedStore h.DamagedScope (draft "fr" "revenue" "sha256:cd" 5m)
+            let scope = TestScope.resolved h.DamagedScope
+            let keptText = storedText h kept.FactId
+
+            // The bytes are a whole, verifiable fact: just not the one the key names.
+            h.Rewrite held.FactId (fun _ -> keptText)
+
+            do! h.DamagedStore.Get(scope, held.FactId) |> damaged "Get" held.FactId
+
+            do!
+                h.DamagedStore.Query(scope, FactQuery.forSubjectMetric held.Subject held.Metric)
+                |> damaged "Query" held.FactId
+
+            do! h.DamagedStore.Query(scope, FactQuery.all) |> damaged "Query (all)" held.FactId
+
+            do!
+                h.DamagedStore.QuerySupersessionChain(scope, held.FactId)
+                |> damaged "QuerySupersessionChain" held.FactId
+
+            match! h.DamagedStore.Get(scope, kept.FactId) with
+            | Ok(Some read) -> Expect.equal read kept "the fact the bytes are still reads under its own id"
+            | other -> failtestf "the fact under its own id did not read: %A" other
+        }
+
+        testCaseAsync
+            "a supersession chain whose link does not name its predecessor answers IntegrityFault naming the fact whose link breaks"
+        <| async {
+            let h = harness ()
+            let! first = assertOk "first" h.DamagedStore h.DamagedScope (draft "uk" "revenue" "sha256:a1" 1m)
+            let! second = assertOk "second" h.DamagedStore h.DamagedScope (draft "uk" "revenue" "sha256:a2" 2m)
+            let! third = assertOk "third" h.DamagedStore h.DamagedScope (draft "uk" "revenue" "sha256:a3" 3m)
+            let scope = TestScope.resolved h.DamagedScope
+
+            Expect.equal third.Supersedes (Some second.FactId) "seeded as one linear lineage"
+
+            let relink (from: string) (into: string) (text: string) =
+                if not (text.Contains from) then
+                    failtestf "the stored fact does not name %s: %s" from text
+
+                text.Replace(from, into)
+
+            // A fork, as two writers that read the same head leave one: the
+            // third supersedes the first, where its lineage's head was the second.
+            h.Rewrite third.FactId (relink second.FactId first.FactId)
+
+            do!
+                h.DamagedStore.QuerySupersessionChain(scope, first.FactId)
+                |> damagedAs RefusalClass.SupersedesNotHead "a fork" third.FactId
+
+            // A link to a fact the lineage does not hold.
+            h.Rewrite third.FactId (relink first.FactId unknownFactId)
+
+            do!
+                h.DamagedStore.QuerySupersessionChain(scope, second.FactId)
+                |> damagedAs RefusalClass.SupersedesUnknown "a link to nothing" third.FactId
+
+            // The link is not in the id, so the fact itself still reads: a point
+            // read answers what is stored, and only the chain names the break.
+            match! h.DamagedStore.Get(scope, third.FactId) with
+            | Ok(Some read) ->
+                Expect.equal read.Supersedes (Some unknownFactId) "the point read answers the stored fact"
+            | other -> failtestf "the relinked fact did not read by id: %A" other
         }
     ]
 

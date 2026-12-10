@@ -37,29 +37,40 @@ type BlobModelledFactStore(storage: IBlobStorage, events: IEventStore, clock: un
     let blobName (modelledFactId: string) = prefix + modelledFactId + ".json"
     let conditional = storage |> tryUnbox<IConditionalBlobStorage>
 
+    let idOf (name: string) =
+        name.Substring(prefix.Length, name.Length - prefix.Length - ".json".Length)
+
     // One record, read and verified: its kind, every rule, its id, and that
     // the id is the one its blob is named by. `Ok None` only when the blob
-    // does not exist; anything else that fails is a fault.
-    let readRecord (scopeId: string) (name: string) : Async<Result<ModelledFact option, string>> = async {
+    // does not exist. A record the reader refuses, or another record than the
+    // one the name holds, is the integrity fault naming the name's id; a
+    // download that fails over a blob the store still holds is a storage fault.
+    let readRecord (operation: string) (scopeId: string) (name: string) = async {
         match! storage.Download(scopeId, name) with
         | Ok bytes ->
             match ModelledFactPublish.read (Encoding.UTF8.GetString bytes) with
             | Ok fact when blobName fact.ModelledFactId = name -> return Ok(Some fact)
-            | Ok fact -> return Error(sprintf "%s holds modelled fact %s" name fact.ModelledFactId)
-            | Error refusal ->
-                return Error(sprintf "%s does not read as a modelled fact: %s" name (Refusal.describe refusal))
+            | Ok fact ->
+                return
+                    Error(
+                        FactStoreError.IntegrityFault(
+                            idOf name,
+                            FactIntegrity.misplaced (idOf name) fact.ModelledFactId
+                        )
+                    )
+            | Error refusal -> return Error(FactStoreError.IntegrityFault(idOf name, refusal))
         | Error reason ->
             let! exists = storage.Exists(scopeId, name)
 
             return
                 if exists then
-                    Error(sprintf "%s could not be read: %s" name reason)
+                    Error(FactStoreError.StorageFault(operation, sprintf "%s could not be read: %s" name reason))
                 else
                     Ok None
     }
 
-    let readAll (scopeId: string) (names: string list) : Async<Result<ModelledFact option list, string>> = async {
-        let! reads = names |> List.map (readRecord scopeId) |> BlobFanOut.run
+    let readAll (operation: string) (scopeId: string) (names: string list) = async {
+        let! reads = names |> List.map (readRecord operation scopeId) |> BlobFanOut.run
 
         return
             match
@@ -82,24 +93,28 @@ type BlobModelledFactStore(storage: IBlobStorage, events: IEventStore, clock: un
 
     // Write one record that was absent when the publish read. `Ok true` when
     // it was written, `Ok false` when an identical record got there first.
-    let write (scopeId: string) (p: ModelledFactPublish.Prepared) : Async<Result<bool, string>> = async {
+    let write (scopeId: string) (p: ModelledFactPublish.Prepared) : Async<Result<bool, FactStoreError>> = async {
         let name = blobName p.Fact.ModelledFactId
         let bytes = Encoding.UTF8.GetBytes p.Encoded
+
+        let fault reason =
+            Error(FactStoreError.StorageFault("publish", reason))
 
         match conditional with
         | Some c ->
             match! c.UploadWithETag(scopeId, name, bytes, IfAbsent) with
             | Ok _ -> return Ok true
-            | Error(ConditionalWriteFailure message) -> return Error(sprintf "%s could not be written: %s" name message)
+            | Error(ConditionalWriteFailure message) ->
+                return fault (sprintf "%s could not be written: %s" name message)
             | Error(ETagMismatch _) ->
-                match! readRecord scopeId name with
+                match! readRecord "publish" scopeId name with
                 | Ok(Some stored) when ModelledFactPublish.sameAsStored p stored -> return Ok false
-                | Ok _ -> return Error(sprintf "a concurrent publish stored a different record at %s" name)
-                | Error fault -> return Error fault
+                | Ok _ -> return fault (sprintf "a concurrent publish stored a different record at %s" name)
+                | Error read -> return Error read
         | None ->
             match! storage.Upload(scopeId, name, bytes) with
             | Ok _ -> return Ok true
-            | Error reason -> return Error(sprintf "%s could not be written: %s" name reason)
+            | Error reason -> return fault (sprintf "%s could not be written: %s" name reason)
     }
 
     /// The blob-name prefix every record lives under, in every scope: a
@@ -115,8 +130,8 @@ type BlobModelledFactStore(storage: IBlobStorage, events: IEventStore, clock: un
             | Error refused -> return Error refused
             | Ok [] -> return Ok []
             | Ok prepared ->
-                match! readAll scopeId (prepared |> List.map (fun p -> blobName p.Fact.ModelledFactId)) with
-                | Error fault -> return Error(FactStoreError.StorageFault("publish", fault))
+                match! readAll "publish" scopeId (prepared |> List.map (fun p -> blobName p.Fact.ModelledFactId)) with
+                | Error fault -> return Error fault
                 | Ok stored ->
                     match ModelledFactPublish.reconcile (List.length facts) (List.zip prepared stored) with
                     | Error refused -> return Error refused
@@ -132,7 +147,7 @@ type BlobModelledFactStore(storage: IBlobStorage, events: IEventStore, clock: un
                         }
 
                         match! writeEach toWrite [] 0 with
-                        | Error fault -> return Error(FactStoreError.StorageFault("publish", fault))
+                        | Error fault -> return Error fault
                         | Ok(written, raced) ->
                             try
                                 do!
@@ -152,17 +167,15 @@ type BlobModelledFactStore(storage: IBlobStorage, events: IEventStore, clock: un
             if not (ModelledFactPublish.isId modelledFactId) then
                 return Ok None
             else
-                match! readRecord scope.ScopeId (blobName modelledFactId) with
-                | Ok fact -> return Ok fact
-                | Error fault -> return Error(FactStoreError.StorageFault("get", fault))
+                return! readRecord "get" scope.ScopeId (blobName modelledFactId)
         }
 
         member _.Query(scope: ResolvedScope, query: ModelledFactQuery) = async {
             try
                 let! names = storage.List(scope.ScopeId, prefix)
 
-                match! readAll scope.ScopeId names with
-                | Error fault -> return Error(FactStoreError.StorageFault("query", fault))
+                match! readAll "query" scope.ScopeId names with
+                | Error fault -> return Error fault
                 | Ok facts ->
                     let admits = ModelledFactQuery.admits query
 

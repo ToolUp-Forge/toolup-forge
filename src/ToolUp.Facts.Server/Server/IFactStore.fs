@@ -194,7 +194,8 @@ type FactWithCompetition = {
 /// **One error.** Every member answers `Result<_, FactStoreError>`. A storage
 /// fault is `Error(StorageFault …)` on a read as on a write — never a shorter
 /// answer, never an absent fact. A stored fact that does not read as its own
-/// fact is `Error(IntegrityFault …)`, naming it. An empty answer is `Ok []` /
+/// fact, or that is a fact other than the one its key names, is
+/// `Error(IntegrityFault …)`, naming the key. An empty answer is `Ok []` /
 /// `Ok None`.
 type IFactStore =
     /// Assert a fact (law L1/L2/L3). Content-addressed: asserting an
@@ -268,7 +269,8 @@ type IFactStore =
     /// The supersession chain a fact belongs to — every fact in its
     /// lineage from the earliest to the latest, ordered by `AsOf`
     /// ascending. A single-fact lineage returns just that fact; an unknown
-    /// id returns the empty list.
+    /// id returns the empty list. A chain whose links do not join is
+    /// `IntegrityFault` (`FactIntegrity.chain`).
     abstract QuerySupersessionChain: scope: ResolvedScope * factId: string -> Async<Result<Fact list, FactStoreError>>
 
     /// The **cross-subject** read: rank one metric across a subject
@@ -324,6 +326,61 @@ module FactStoreResult =
         | FactStoreFault fault -> return Error fault
         | ex -> return Error(FactStoreError.StorageFault(operation, ex.Message))
     }
+
+/// The integrity checks a store makes on what a read already holds, beside
+/// the reader's own verification of each record. Each compares records in
+/// hand and reads nothing more, so none grows with the store's history.
+[<RequireQualifiedAccess>]
+module FactIntegrity =
+
+    /// The refusal of a record held under `heldAs` whose content is the
+    /// record `found`: whole and verifiable, and not the one its key names.
+    let misplaced (heldAs: string) (found: string) : Refusal =
+        Refusal.make
+            RefusalClass.FactIdMismatch
+            "$.id"
+            (sprintf "the record is held under %s and its content is %s" heldAs found)
+
+    /// `fact`, read from under `heldAs`, or the integrity fault naming
+    /// `heldAs` when the content is another fact.
+    let heldUnder (heldAs: string) (fact: Fact) : Result<Fact, FactStoreError> =
+        if String.Equals(fact.FactId, heldAs, StringComparison.Ordinal) then
+            Ok fact
+        else
+            Error(FactStoreError.IntegrityFault(heldAs, misplaced heldAs fact.FactId))
+
+    /// A supersession chain (one lineage's facts, earliest first) held to the
+    /// kernel's history law (`History.checkAt`): the first fact supersedes
+    /// nothing and each later one exactly the fact before it, at a strictly
+    /// later `AsOf`. A chain that breaks it is the integrity fault naming the
+    /// first fact whose link breaks, with the kernel's refusal.
+    let chain (facts: Fact list) : Result<Fact list, FactStoreError> =
+        match History.checkAt "chain" facts with
+        | Ok() -> Ok facts
+        | Error found ->
+            let position =
+                let marker = "chain.facts["
+                let at = found.At
+
+                let close =
+                    if at.StartsWith(marker, StringComparison.Ordinal) then
+                        at.IndexOf(']', marker.Length)
+                    else
+                        -1
+
+                if close > marker.Length then
+                    match Int32.TryParse(at.Substring(marker.Length, close - marker.Length)) with
+                    | true, i when i >= 0 && i < List.length facts -> Some i
+                    | _ -> None
+                else
+                    None
+
+            let named =
+                match position with
+                | Some i -> (List.item i facts).FactId
+                | None -> (List.last facts).FactId
+
+            Error(FactStoreError.IntegrityFault(named, found))
 
 /// Writing a plan's audit rows — the one serialisation every
 /// store executor writes `WritePlan.Audit` through, so a row's type, time

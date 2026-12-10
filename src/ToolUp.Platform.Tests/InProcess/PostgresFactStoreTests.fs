@@ -1715,8 +1715,8 @@ let private liveTests (conn: string) =
                 Population = None
             }
 
-        // The integrity law: a row whose payload is written over so that it
-        // no longer reads as its own fact.
+        // The integrity law: a row whose payload is written over, under the
+        // same fact_id.
         IFactStoreContract.integrityFaultTests "PostgresFactStore"
         <| fun () ->
             let scope = newScope ()
@@ -1724,17 +1724,33 @@ let private liveTests (conn: string) =
             {
                 IFactStoreContract.DamagedStore = store None (fun () -> DateTime.UtcNow)
                 DamagedScope = scope
-                Damage =
-                    fun factId ->
-                        execute (
-                            sprintf
-                                "UPDATE %s SET payload = replace(payload, '%s', '%s') WHERE scope = '%s' AND fact_id = '%s'"
-                                TestTable
-                                IFactStoreContract.IntegritySeedInput
-                                IFactStoreContract.IntegrityTamperedInput
-                                scope
-                                factId
-                        )
+                Rewrite =
+                    fun factId rewrite ->
+                        async {
+                            let bind (cmd: NpgsqlCommand) =
+                                cmd.Parameters.AddWithValue("scope", scope) |> ignore
+                                cmd.Parameters.AddWithValue("id", factId) |> ignore
+
+                            use read =
+                                dataSource.CreateCommand(
+                                    sprintf "SELECT payload FROM %s WHERE scope = @scope AND fact_id = @id" TestTable
+                                )
+
+                            bind read
+                            let! stored = read.ExecuteScalarAsync() |> Async.AwaitTask
+
+                            use write =
+                                dataSource.CreateCommand(
+                                    sprintf
+                                        "UPDATE %s SET payload = @payload WHERE scope = @scope AND fact_id = @id"
+                                        TestTable
+                                )
+
+                            bind write
+                            write.Parameters.AddWithValue("payload", rewrite (string stored)) |> ignore
+                            let! _ = write.ExecuteNonQueryAsync() |> Async.AwaitTask
+                            ()
+                        }
                         |> Async.RunSynchronously
             }
 

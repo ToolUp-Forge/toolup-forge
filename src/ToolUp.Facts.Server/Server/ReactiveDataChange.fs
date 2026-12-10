@@ -765,22 +765,47 @@ module GroundedNarrativeTrigger =
                             Moves = []
                         }
 
+                        // A storage fault may pass and is retried; an answer the
+                        // store gave (a refusal), and a stored fact it cannot
+                        // trust, are the same on the next attempt, so they end
+                        // the job, naming the fact. A fault the run raises from a
+                        // read of its own is judged the same as one read here.
+                        let unreadable (fault: FactStoreError) =
+                            let reason =
+                                sprintf
+                                    "grounded narrative run '%s' could not read its facts: %s"
+                                    definition.Key
+                                    (FactStoreError.describe fault)
+
+                            if FactStoreError.isTransient fault then
+                                TransientFailure reason
+                            else
+                                PermanentFailure reason
+
+                        let guarded (work: Async<'T>) = async {
+                            try
+                                let! value = work
+                                return Ok value
+                            with FactStoreFault fault ->
+                                return Error fault
+                        }
+
                         // The run is started before any fact is read, so a run
                         // that cannot be funded ends here, once, read nothing.
                         let! started =
-                            match run with
-                            | :? IGroundedNarrativeStart as staged -> staged.Start request
-                            | _ -> async.Return(Ok(fun moves -> run.Run { request with Moves = moves }))
+                            guarded (
+                                match run with
+                                | :? IGroundedNarrativeStart as staged -> staged.Start request
+                                | _ -> async.Return(Ok(fun moves -> run.Run { request with Moves = moves }))
+                            )
 
                         match started with
-                        | Error outcome -> return GroundedNarrativeOutcome.toJobResult outcome
-                        | Ok finish ->
-                            // A storage fault may pass and is retried; an answer
-                            // the store gave (a refusal), and a stored fact it
-                            // cannot trust, are the same on the next attempt, so
-                            // they end the job, naming the fact. Only the run's own
-                            // metrics are read for a racing recompute, each on its
-                            // own, so a run that depends on none reads nothing.
+                        | Error fault -> return unreadable fault
+                        | Ok(Error outcome) -> return GroundedNarrativeOutcome.toJobResult outcome
+                        | Ok(Ok finish) ->
+                            // Only the run's own metrics are read for a racing
+                            // recompute, each on its own, so a run that depends on
+                            // none reads nothing.
                             let! read = async {
                                 try
                                     let invalidated = Set.ofList payload.InvalidatedInputs
@@ -814,13 +839,8 @@ module GroundedNarrativeTrigger =
                                     return Unreadable fault
                             }
 
-                            let unreadable =
-                                sprintf "grounded narrative run '%s' could not read its facts: %s" definition.Key
-
                             match read with
-                            | Unreadable fault when FactStoreError.isTransient fault ->
-                                return TransientFailure(unreadable (FactStoreError.describe fault))
-                            | Unreadable fault -> return PermanentFailure(unreadable (FactStoreError.describe fault))
+                            | Unreadable fault -> return unreadable fault
                             | Racing racing ->
                                 return
                                     TransientFailure(
@@ -830,8 +850,9 @@ module GroundedNarrativeTrigger =
                                             definition.Key
                                     )
                             | Read moves ->
-                                let! outcome = finish moves
-                                return GroundedNarrativeOutcome.toJobResult outcome
+                                match! guarded (finish moves) with
+                                | Ok outcome -> return GroundedNarrativeOutcome.toJobResult outcome
+                                | Error fault -> return unreadable fault
             }
 
     /// Register the job handler with the composed scheduler at startup —

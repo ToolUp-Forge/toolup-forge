@@ -1189,6 +1189,13 @@ let private stubRun (outcome: GroundedNarrativeOutcome) (seen: ConcurrentQueue<G
         }
     }
 
+/// A run that reads a fact through a caller with no failure channel, which
+/// raises the store's error as `FactStoreFault`.
+let private raisingRun (error: FactStoreError) =
+    { new IGroundedNarrativeRun with
+        member _.Run _ = async { return raise (FactStoreFault error) }
+    }
+
 let triggerTests =
     testList "Phase 985 D — both triggers reach the run, and neither names a report" [
 
@@ -2027,6 +2034,40 @@ let fundingFirstTests =
             | other -> failtestf "expected a permanent failure (one attempt), got %A" other
 
             Expect.isEmpty seen "the run was not started"
+        }
+
+        test "Phase 1557 - an integrity fault the run raises ends the job once, naming the fact" {
+            let _, store, teamId, fact = storeWithRevenue ()
+
+            let found =
+                Refusal.make RefusalClass.FactIdMismatch "$.id" "the content gives another id"
+
+            match
+                jobOver
+                    store
+                    (raisingRun (IntegrityFault(fact.FactId, found)))
+                    (ScopeResolution.ofStorageScope (storageFor teamId))
+            with
+            | PermanentFailure reason ->
+                Expect.stringContains reason fact.FactId "the job record names the fact"
+                Expect.stringContains reason "fact-id-mismatch" "and what was found"
+                Expect.stringContains reason summaryRun.Key "naming the run"
+            | other -> failtestf "expected a permanent failure (one attempt), got %A" other
+        }
+
+        test "Phase 1557 - a storage fault the run raises is retried, naming the fault" {
+            let _, store, teamId, _ = storeWithRevenue ()
+
+            match
+                jobOver
+                    store
+                    (raisingRun (StorageFault("query", "the read timed out after 30 s")))
+                    (ScopeResolution.ofStorageScope (storageFor teamId))
+            with
+            | TransientFailure reason ->
+                Expect.stringContains reason "timed out" "the fault, for the retry record"
+                Expect.stringContains reason summaryRun.Key "naming the run"
+            | other -> failtestf "expected a transient failure (retried), got %A" other
         }
     ]
 

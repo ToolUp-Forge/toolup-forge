@@ -341,8 +341,9 @@ type FactReadFault =
     /// The storage failed the download of a blob it holds.
     | FactDownloadFailed of blobName: string * reason: string
     /// The blob downloaded but does not read as its own fact: the fact
-    /// reader's refusal (`FactStoreCodec.read`). Raised as the store's
-    /// `IntegrityFault`, never as `FactReadFailed`.
+    /// reader's refusal (`FactStoreCodec.read`), or a fact other than the
+    /// one the blob's name holds (`FactIntegrity.misplaced`). Raised as the
+    /// store's `IntegrityFault`, never as `FactReadFailed`.
     | FactUnparseable of blobName: string * found: Refusal
     /// The blob holds a fact the id migration re-keys: stored under an id
     /// from before the canonical frame (`FactIdMigrationRead.awaitsMigration`).
@@ -535,7 +536,7 @@ type BlobFactStore
 
     // One fact blob, read. `Ok None` only when the blob does not exist —
     // a download that fails over a blob the store still holds, and a blob
-    // that does not read as its own fact, are faults.
+    // that does not read as the fact its name holds, are faults.
     let readBlob (scopeId: string) (name: string) : Async<Result<Fact option, FactReadFault>> = async {
         match! storage.Download(scopeId, name) with
         | Ok bytes ->
@@ -543,7 +544,8 @@ type BlobFactStore
 
             return
                 match FactStoreCodec.read text with
-                | Ok f -> Ok(Some f)
+                | Ok f when String.Equals(f.FactId, factIdOfBlob name, StringComparison.Ordinal) -> Ok(Some f)
+                | Ok f -> Error(FactUnparseable(name, FactIntegrity.misplaced (factIdOfBlob name) f.FactId))
                 | Error found when FactIdMigrationRead.awaitsMigration text -> Error(FactUnmigrated(name, found))
                 | Error found -> Error(FactUnparseable(name, found))
         | Error reason ->
@@ -2442,7 +2444,12 @@ type BlobFactStore
                                     | NotConsulted -> return! loadNames scopeId names
                                 }
 
-                        return facts |> List.filter (fun g -> Fact.lineageKey g = key) |> List.sortBy _.AsOf
+                        let chain =
+                            facts |> List.filter (fun g -> Fact.lineageKey g = key) |> List.sortBy _.AsOf
+
+                        match FactIntegrity.chain chain with
+                        | Ok linked -> return linked
+                        | Error broken -> return raise (FactStoreFault broken)
                 })
 
 /// Construction for `BlobFactStore`.
