@@ -1289,7 +1289,7 @@ ToolUp.Facts.FactReadFault+FactDownloadFailed.blobName : System.String { get }
 ToolUp.Facts.FactReadFault+FactDownloadFailed.reason : System.String { get }
 ToolUp.Facts.FactReadFault+FactUnparseable (class)
 ToolUp.Facts.FactReadFault+FactUnparseable.blobName : System.String { get }
-ToolUp.Facts.FactReadFault+FactUnparseable.reason : System.String { get }
+ToolUp.Facts.FactReadFault+FactUnparseable.found : Fuaran.Facts.Refusal { get }
 ToolUp.Facts.FactReadFault+Tags (class)
 ToolUp.Facts.FactReadFault+Tags.FactDownloadFailed : System.Int32 (literal)
 ToolUp.Facts.FactReadFault+Tags.FactUnparseable : System.Int32 (literal)

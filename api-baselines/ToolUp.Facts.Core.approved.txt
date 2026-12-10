@@ -501,10 +501,14 @@ ToolUp.Facts.FactPublicationTargetModule.defects(ToolUp.Facts.FactPublicationTar
 ToolUp.Facts.FactStoreCodec (class)
 ToolUp.Facts.FactStoreCodec.read(System.String) : Microsoft.FSharp.Core.FSharpResult`2[Fuaran.Facts.Fact, Fuaran.Facts.Refusal]
 ToolUp.Facts.FactStoreError (class)
+ToolUp.Facts.FactStoreError.IsIntegrityFault : System.Boolean { get }
 ToolUp.Facts.FactStoreError.IsMalformedDrafts : System.Boolean { get }
 ToolUp.Facts.FactStoreError.IsRefused : System.Boolean { get }
 ToolUp.Facts.FactStoreError.IsStorageFault : System.Boolean { get }
 ToolUp.Facts.FactStoreError.Tag : System.Int32 { get }
+ToolUp.Facts.FactStoreError+IntegrityFault (class)
+ToolUp.Facts.FactStoreError+IntegrityFault.factId : System.String { get }
+ToolUp.Facts.FactStoreError+IntegrityFault.found : Fuaran.Facts.Refusal { get }
 ToolUp.Facts.FactStoreError+MalformedDrafts (class)
 ToolUp.Facts.FactStoreError+MalformedDrafts.offenders : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.DraftDefect] { get }
 ToolUp.Facts.FactStoreError+MalformedDrafts.total : System.Int32 { get }
@@ -514,12 +518,14 @@ ToolUp.Facts.FactStoreError+StorageFault (class)
 ToolUp.Facts.FactStoreError+StorageFault.operation : System.String { get }
 ToolUp.Facts.FactStoreError+StorageFault.reason : System.String { get }
 ToolUp.Facts.FactStoreError+Tags (class)
+ToolUp.Facts.FactStoreError+Tags.IntegrityFault : System.Int32 (literal)
 ToolUp.Facts.FactStoreError+Tags.MalformedDrafts : System.Int32 (literal)
 ToolUp.Facts.FactStoreError+Tags.Refused : System.Int32 (literal)
 ToolUp.Facts.FactStoreError+Tags.StorageFault : System.Int32 (literal)
 ToolUp.Facts.FactStoreErrorModule (class)
 ToolUp.Facts.FactStoreErrorModule.describe(ToolUp.Facts.FactStoreError) : System.String
 ToolUp.Facts.FactStoreErrorModule.isFault(ToolUp.Facts.FactStoreError) : System.Boolean
+ToolUp.Facts.FactStoreErrorModule.isTransient(ToolUp.Facts.FactStoreError) : System.Boolean
 ToolUp.Facts.FactSupersededEvent (class)
 ToolUp.Facts.FactSupersededEvent..ctor(System.String, System.String, System.String, System.String, System.DateTime)
 ToolUp.Facts.FactSupersededEvent.AsOf : System.DateTime { get }

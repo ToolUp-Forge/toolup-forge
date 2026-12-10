@@ -1992,12 +1992,7 @@ let fundingFirstTests =
             Expect.isEmpty seen "the run was not started"
         }
 
-        test
-            "a fact stored under an id its content does not give reaches the job as a storage fault: retried, naming it" {
-            // The store has no typed integrity fault: a fact blob that does not
-            // read as its own fact is a `StorageFault`, as an outage is, so the
-            // job cannot tell it from one and retries it. This case pins that,
-            // and turns red when the store learns to say so.
+        test "Phase 1554 — a fact stored under an id its content does not give ends the job once, naming the fact" {
             let blobs, store, teamId, fact = storeWithRevenue ()
             let name = $"_facts/{fact.FactId}.json"
 
@@ -2023,8 +2018,11 @@ let fundingFirstTests =
                     (stubRun (GroundedNarrativeFailed "unreached") seen)
                     (ScopeResolution.ofStorageScope (storageFor teamId))
             with
-            | TransientFailure reason -> Expect.stringContains reason fact.FactId "the fault names the fact"
-            | other -> failtestf "expected the integrity fault as a storage fault (retried), got %A" other
+            | PermanentFailure reason ->
+                Expect.stringContains reason fact.FactId "the job record names the fact"
+                Expect.stringContains reason "fact-id-mismatch" "and what was found"
+                Expect.stringContains reason summaryRun.Key "naming the run"
+            | other -> failtestf "expected a permanent failure (one attempt), got %A" other
 
             Expect.isEmpty seen "the run was not started"
         }

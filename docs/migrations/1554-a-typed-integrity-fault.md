@@ -45,6 +45,9 @@ These stay `StorageFault`, because another attempt can end differently or becaus
 
 What no store detects on a read, and this phase does not invent:
 
+- a computed or imported fact whose stored value is written over. Its id covers its subject, metric, period,
+  method and inputs, not its value (a human-asserted fact's id does cover its value), so the bytes still read as
+  that fact.
 - a blob whose content reads as a fact but sits under another fact's name. `BlobFactStore.ExportScope` names it as
   unreadable and `MigrateIds` refuses a scope holding one; the query paths do not compare the two.
 - a Postgres row whose `fact_id` column differs from its payload's id. The column is written as a projection of the

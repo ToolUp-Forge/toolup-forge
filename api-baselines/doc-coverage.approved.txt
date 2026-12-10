@@ -93,7 +93,7 @@ ToolUp.Experiments.Server 5/10
 ToolUp.ExternalCompute.Http 100/144
 ToolUp.FactStores.Postgres 135/225
 ToolUp.Facts.Client 53/123
-ToolUp.Facts.Core 711/1324
+ToolUp.Facts.Core 713/1330
 ToolUp.Facts.Presentation 168/269
 ToolUp.Facts.Presentation.Server 204/369
 ToolUp.Facts.Server 2197/3848

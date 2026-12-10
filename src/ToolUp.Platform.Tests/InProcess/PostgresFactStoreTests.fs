@@ -347,8 +347,9 @@ let private migrationOfflineTests =
                 [ "_facts/garbage.json"; "_facts/misnamed.json" ]
                 "both unusable blobs are named"
 
-            // The query path no longer skips the garbage blob either: a fact
-            // read that fails fails the read, naming the blob.
+            // The query path no longer skips the garbage blob either: a blob
+            // that does not read as a fact fails the read as an integrity
+            // fault, naming the fact its name holds.
             let! listed =
                 (source :> IFactStore)
                     .Query(
@@ -360,13 +361,12 @@ let private migrationOfflineTests =
                     )
 
             match listed with
-            | Error(FactStoreError.StorageFault(_, reason)) ->
-                Expect.stringContains
-                    reason
-                    "fact blob '_facts/garbage.json' does not parse"
-                    "the query names the blob it could not parse"
+            | Error(FactStoreError.IntegrityFault(factId, _)) ->
+                Expect.equal factId "garbage" "the query names the fact the garbage blob holds"
             | Error other ->
-                failtestf "the query failed as something other than a storage fault: %s" (FactStoreError.describe other)
+                failtestf
+                    "the query failed as something other than an integrity fault: %s"
+                    (FactStoreError.describe other)
             | Ok facts -> failtestf "the query answered over a garbage blob with %d facts" facts.Length
         }
 
@@ -1713,6 +1713,29 @@ let private liveTests (conn: string) =
                 Fault = fun () -> execute (sprintf "DROP TABLE %s CASCADE" table) |> Async.RunSynchronously
                 Point = None
                 Population = None
+            }
+
+        // The integrity law: a row whose payload is written over so that it
+        // no longer reads as its own fact.
+        IFactStoreContract.integrityFaultTests "PostgresFactStore"
+        <| fun () ->
+            let scope = newScope ()
+
+            {
+                IFactStoreContract.DamagedStore = store None (fun () -> DateTime.UtcNow)
+                DamagedScope = scope
+                Damage =
+                    fun factId ->
+                        execute (
+                            sprintf
+                                "UPDATE %s SET payload = replace(payload, '%s', '%s') WHERE scope = '%s' AND fact_id = '%s'"
+                                TestTable
+                                IFactStoreContract.IntegritySeedInput
+                                IFactStoreContract.IntegrityTamperedInput
+                                scope
+                                factId
+                        )
+                        |> Async.RunSynchronously
             }
 
         // The disclosure-taint index pack, the one BlobFactStore binds.

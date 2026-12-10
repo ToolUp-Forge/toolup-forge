@@ -108,14 +108,20 @@ module RecomputeJobHandler =
             else
                 match! store.Get(ctx.Scope, payload.factId) with
                 | Error fault ->
+                    // Only a storage fault can pass; a stored fact the store
+                    // cannot trust, or its answer, is the same on every attempt.
+                    let reason =
+                        sprintf
+                            "recompute of fact %s could not read it — %s"
+                            payload.factId
+                            (FactStoreError.describe fault)
+
                     return
                         Error(
-                            RunFailure.Retryable(
-                                sprintf
-                                    "recompute of fact %s could not read it — %s"
-                                    payload.factId
-                                    (FactStoreError.describe fault)
-                            )
+                            if FactStoreError.isTransient fault then
+                                RunFailure.Retryable reason
+                            else
+                                RunFailure.Terminal reason
                         )
                 | Ok None ->
                     // The fact no longer resolves (already superseded /

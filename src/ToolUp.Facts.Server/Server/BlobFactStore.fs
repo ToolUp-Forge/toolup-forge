@@ -340,8 +340,10 @@ type internal FactIndexState =
 type FactReadFault =
     /// The storage failed the download of a blob it holds.
     | FactDownloadFailed of blobName: string * reason: string
-    /// The blob downloaded but does not parse as a fact.
-    | FactUnparseable of blobName: string * reason: string
+    /// The blob downloaded but does not read as its own fact: the fact
+    /// reader's refusal (`FactStoreCodec.read`). Raised as the store's
+    /// `IntegrityFault`, never as `FactReadFailed`.
+    | FactUnparseable of blobName: string * found: Refusal
 
 /// Rendering for `FactReadFault`.
 module FactReadFault =
@@ -350,13 +352,15 @@ module FactReadFault =
     let describe =
         function
         | FactDownloadFailed(name, reason) -> sprintf "fact blob '%s' could not be downloaded: %s" name reason
-        | FactUnparseable(name, reason) -> sprintf "fact blob '%s' does not parse as a fact: %s" name reason
+        | FactUnparseable(name, found) ->
+            sprintf "fact blob '%s' does not read as its own fact: %s" name (Refusal.describe found)
 
-/// A fact read that failed. `BlobFactStore` raises it out of the read that
-/// met the fault — a query, a population page, a supersession chain, a
-/// point read — rather than answering over fewer facts than the scope
-/// holds: a shorter answer is indistinguishable from a true one, a failed
-/// one is not.
+/// A fact read whose download failed. `BlobFactStore` raises it out of the
+/// read that met the fault — a query, a population page, a supersession
+/// chain, a point read — rather than answering over fewer facts than the
+/// scope holds: a shorter answer is indistinguishable from a true one, a
+/// failed one is not. A blob that downloads and does not read as its own
+/// fact is raised as the store's `IntegrityFault` instead.
 exception FactReadFailed of fault: FactReadFault with
     override this.Message = FactReadFault.describe this.fault
 
@@ -521,14 +525,14 @@ type BlobFactStore
 
     // One fact blob, read. `Ok None` only when the blob does not exist —
     // a download that fails over a blob the store still holds, and a blob
-    // that does not parse, are faults.
+    // that does not read as its own fact, are faults.
     let readBlob (scopeId: string) (name: string) : Async<Result<Fact option, FactReadFault>> = async {
         match! storage.Download(scopeId, name) with
         | Ok bytes ->
-            try
-                return Ok(Some(deserialise bytes))
-            with ex ->
-                return Error(FactUnparseable(name, ex.Message))
+            return
+                match FactStoreCodec.read (Encoding.UTF8.GetString bytes) with
+                | Ok f -> Ok(Some f)
+                | Error found -> Error(FactUnparseable(name, found))
         | Error reason ->
             let! exists = storage.Exists(scopeId, name)
 
@@ -540,7 +544,8 @@ type BlobFactStore
     }
 
     // A faulted read fails the operation that made it: counted, logged,
-    // raised. Never a shorter answer.
+    // raised. Never a shorter answer. A blob that does not read as its own
+    // fact is the store's integrity fault, naming the fact its name holds.
     let faulted (scopeId: string) (fault: FactReadFault) : 'T =
         Interlocked.Increment(&readFaults[0]) |> ignore
 
@@ -548,7 +553,10 @@ type BlobFactStore
         |> Option.iter (fun l ->
             l.Error(sprintf "fact read failed in scope %s: %s" scopeId (FactReadFault.describe fault), None))
 
-        raise (FactReadFailed fault)
+        match fault with
+        | FactUnparseable(name, found) ->
+            raise (FactStoreFault(FactStoreError.IntegrityFault(factIdOfBlob name, found)))
+        | FactDownloadFailed _ -> raise (FactReadFailed fault)
 
     // The facts behind the given blob names, in the given order. A blob
     // that no longer exists is absent; one that will not read or parse
@@ -2299,8 +2307,9 @@ type BlobFactStore
                                             (List.length facts + List.length unchanged)
                                     )
                                 )
-            with ex ->
-                return Error(FactStoreError.StorageFault("assert", ex.Message))
+            with
+            | FactStoreFault fault -> return Error fault
+            | ex -> return Error(FactStoreError.StorageFault("assert", ex.Message))
         }
 
         member _.AssertBatch
@@ -2336,8 +2345,9 @@ type BlobFactStore
                             do! maintainSurfaceBatch scopeId scopeInHand plan.Facts
 
                             return Ok plan.Receipt
-                with ex ->
-                    return Error(FactStoreError.StorageFault("batch assert", ex.Message))
+                with
+                | FactStoreFault fault -> return Error fault
+                | ex -> return Error(FactStoreError.StorageFault("batch assert", ex.Message))
             }
 
         member _.Get(scope: ResolvedScope, factId: string) : Async<Result<Fact option, FactStoreError>> =

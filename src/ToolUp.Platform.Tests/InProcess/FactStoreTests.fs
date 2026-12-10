@@ -2640,6 +2640,22 @@ let private rankedCount (r: Result<PopulationResult, FactStoreError>) =
     | Ok population -> population.Ranked.Length
     | Error e -> failtestf "population read refused: %s" (FactStoreError.describe e)
 
+/// Write a stored fact blob over with its tampered text (`IFactStoreContract.tamper`).
+let private damageBlob (storage: IBlobStorage) (scope: string) (factId: string) =
+    let name = factBlob factId
+
+    let text =
+        match storage.Download(scope, name) |> Async.RunSynchronously with
+        | Ok bytes -> Text.Encoding.UTF8.GetString bytes
+        | Error e -> failtestf "the fact blob did not download: %s" e
+
+    match
+        storage.Upload(scope, name, Text.Encoding.UTF8.GetBytes(IFactStoreContract.tamper text))
+        |> Async.RunSynchronously
+    with
+    | Ok _ -> ()
+    | Error e -> failtestf "the damaged blob did not upload: %s" e
+
 let private readFaultTests =
     testList "BlobFactStore read faults" [
 
@@ -2660,6 +2676,16 @@ let private readFaultTests =
                     Fault = storage.Fault
                     Point = None
                     Population = None
+                })
+
+            IFactStoreContract.integrityFaultTests label (fun () ->
+                let storage = InMemoryBlobStorage.InMemoryBlobStorage() :> IBlobStorage
+                let scope = newScope ()
+
+                {
+                    IFactStoreContract.DamagedStore = storeOver storage (steppingClock baseAsOf) surfaces
+                    DamagedScope = scope
+                    Damage = damageBlob storage scope
                 })
 
         testCaseAsync
@@ -2711,7 +2737,8 @@ let private readFaultTests =
                 |> neverShorter "QuerySupersessionChain" 3 List.length
         }
 
-        testCaseAsync "a blob that does not parse fails the read instead of dropping out of it"
+        testCaseAsync
+            "a blob that does not parse fails the read as an integrity fault naming its fact, instead of dropping out of it"
         <| async {
             let storage = InMemoryBlobStorage.InMemoryBlobStorage() :> IBlobStorage
             let store = storeOver storage (steppingClock baseAsOf) FactSurfaceOptions.disabled
@@ -2721,9 +2748,11 @@ let private readFaultTests =
             let! corrupted = storage.Upload(scope, factBlob seeded.Head.FactId, Encoding.UTF8.GetBytes "{ not a fact")
             Expect.isOk corrupted "the corruption was written"
 
-            do!
-                store.Query(TestScope.resolved scope, FactQuery.all)
-                |> neverShorter "Query over a corrupt blob" 3 List.length
+            match! store.Query(TestScope.resolved scope, FactQuery.all) with
+            | Error(FactStoreError.IntegrityFault(factId, found)) ->
+                Expect.equal factId seeded.Head.FactId "the fault names the fact the blob holds"
+                Expect.notEqual found.Class RefusalClass.FactIdMismatch "bytes that are not a fact at all"
+            | other -> failtestf "Query over a corrupt blob: expected an integrity fault, got %A" other
         }
 
         testCaseAsync "the surface never folds its census over a faulted load"

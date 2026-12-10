@@ -484,7 +484,9 @@ the run that committed that sequence, and never guesses one. A second run finds 
 **Read faults.** A delegated table, quote or lineage that cannot be read answers `StorageFault`, on
 the point door as on the population door. It is never answered with fewer facts, and never with a
 refusal fact standing in for the fault. The `IFactStore` contract's read-fault law
-(`IFactStoreContract.readFaultTests`) holds the blob, Postgres and delegated stores to it.
+(`IFactStoreContract.readFaultTests`) holds the blob, Postgres and delegated stores to it. A recorded
+quote that downloads and does not read as its own fact answers `IntegrityFault`, naming it, rather than
+a `StorageFault` a job would retry.
 
 ## A dataset model over the tables
 

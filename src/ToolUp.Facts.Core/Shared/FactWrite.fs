@@ -399,10 +399,11 @@ type DraftDefect = {
 }
 
 /// Why a fact store answered `Error` — the one error every `IFactStore`
-/// member returns. Three kinds, and they never blur: a write refused before
-/// anything was read or written, a storage fault, and a typed refusal to
-/// answer. A storage fault is NEVER reported as absence: a fact the store
-/// could not read is an `Error`, not a shorter answer.
+/// member returns. Four kinds, and they never blur: a write refused before
+/// anything was read or written, a storage fault, a typed refusal to
+/// answer, and a stored fact the store cannot trust. A fault is NEVER
+/// reported as absence: a fact the store could not read is an `Error`, not a
+/// shorter answer.
 type FactStoreError =
     /// A batch with a malformed draft, refused whole before anything was
     /// written: the batch's size and every offender, by position.
@@ -416,6 +417,11 @@ type FactStoreError =
     /// ordering it cannot resolve, a read a delegated table cannot serve.
     /// An answer, typed; never a fault.
     | Refused of reason: string
+    /// The store holds a fact it cannot trust: the id it holds it under, and
+    /// the fact reader's refusal of the stored bytes (`FactStoreCodec.read`) —
+    /// content that does not give the id it states, or bytes that are not a
+    /// fact at all. Reading the same bytes again gives the same refusal.
+    | IntegrityFault of factId: string * found: Refusal
 
 /// Rendering and classification for `FactStoreError`.
 [<RequireQualifiedAccess>]
@@ -452,13 +458,26 @@ module FactStoreError =
                 more
         | StorageFault(operation, reason) -> sprintf "fact store %s failed: %s" operation reason
         | Refused reason -> reason
+        | IntegrityFault(factId, found) ->
+            sprintf "the fact store holds fact %s, which it cannot trust: %s" factId (Refusal.describe found)
 
-    /// `true` for a storage fault — the one kind a retry can change.
+    /// `true` for a fault — what went wrong reading or writing, never an
+    /// answer: a storage fault or an integrity fault.
     let isFault (error: FactStoreError) : bool =
+        match error with
+        | StorageFault _
+        | IntegrityFault _ -> true
+        | MalformedDrafts _
+        | Refused _ -> false
+
+    /// `true` for a storage fault — the one kind a retry can change. An
+    /// integrity fault is read from the same bytes on every attempt.
+    let isTransient (error: FactStoreError) : bool =
         match error with
         | StorageFault _ -> true
         | MalformedDrafts _
-        | Refused _ -> false
+        | Refused _
+        | IntegrityFault _ -> false
 
 /// One draft with its content address and lineage key — what a store needs
 /// to decide which facts and heads to read before the plan is made.

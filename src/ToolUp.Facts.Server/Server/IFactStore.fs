@@ -193,7 +193,9 @@ type FactWithCompetition = {
 ///
 /// **One error.** Every member answers `Result<_, FactStoreError>`. A storage
 /// fault is `Error(StorageFault …)` on a read as on a write — never a shorter
-/// answer, never an absent fact. An empty answer is `Ok []` / `Ok None`.
+/// answer, never an absent fact. A stored fact that does not read as its own
+/// fact is `Error(IntegrityFault …)`, naming it. An empty answer is `Ok []` /
+/// `Ok None`.
 type IFactStore =
     /// Assert a fact (law L1/L2/L3). Content-addressed: asserting an
     /// identical (subject, metric, period, method, inputHashes) returns
@@ -311,7 +313,8 @@ module FactStoreResult =
 
     /// A store executor's read, answered as the interface types it: the
     /// answer, or the fault the read met as `StorageFault` (a fault already
-    /// raised as `FactStoreFault` keeps its own error). A fact the store
+    /// raised as `FactStoreFault`, an integrity fault among them, keeps its
+    /// own error). A fact the store
     /// cannot read is never dropped from an answer.
     let ofRead (operation: string) (read: Async<'T>) : Async<Result<'T, FactStoreError>> = async {
         try
