@@ -13,6 +13,462 @@ same name in one release is reported once, as a signature change. Under this rep
 policy a `breaking` release is a MINOR bump and an `additive` one a PATCH; from 1.0.0 the ordinary table
 applies. Where a release ships a migration note under `docs/migrations/`, it is linked from the section.
 
+## [0.49.0] — 2026-12-09
+
+Migration notes:
+
+- [1214-gate-exceptions-record](docs/migrations/1214-gate-exceptions-record.md)
+- [1284-a-write-gate-states-its-verdict-for-every-subject-kind](docs/migrations/1284-a-write-gate-states-its-verdict-for-every-subject-kind.md)
+- [1289-a-connector-uses-the-hosts-cloud-identity-only-when-the-deployment-says-so](docs/migrations/1289-a-connector-uses-the-hosts-cloud-identity-only-when-the-deployment-says-so.md)
+- [1291-the-graph-scope-guard-refuses-what-it-cannot-rewrite](docs/migrations/1291-the-graph-scope-guard-refuses-what-it-cannot-rewrite.md)
+- [1292-the-github-provider-accepts-only-tokens-issued-to-this-deployment](docs/migrations/1292-the-github-provider-accepts-only-tokens-issued-to-this-deployment.md)
+- [1293-session-revocation-reads-the-credential-the-provider-accepted](docs/migrations/1293-session-revocation-reads-the-credential-the-provider-accepted.md)
+- [1296-a-tier-token-names-its-holder-and-honours-the-epoch](docs/migrations/1296-a-tier-token-names-its-holder-and-honours-the-epoch.md)
+- [1297-an-inbound-webhook-is-claimed-only-once-it-is-handled](docs/migrations/1297-an-inbound-webhook-is-claimed-only-once-it-is-handled.md)
+- [1298-ldap-sign-in-answers-uniformly-and-is-throttled](docs/migrations/1298-ldap-sign-in-answers-uniformly-and-is-throttled.md)
+- [1307-a-booking-is-changed-only-by-its-owner-or-an-admin](docs/migrations/1307-a-booking-is-changed-only-by-its-owner-or-an-admin.md)
+- [1308-offline-replay-asks-each-entity-type-whether-the-caller-may-write-it](docs/migrations/1308-offline-replay-asks-each-entity-type-whether-the-caller-may-write-it.md)
+- [1309-a-report-template-renders-without-reaching-the-network](docs/migrations/1309-a-report-template-renders-without-reaching-the-network.md)
+- [1311-a-population-query-discloses-nothing-about-a-withheld-member](docs/migrations/1311-a-population-query-discloses-nothing-about-a-withheld-member.md)
+- [1316-a-rendered-link-carries-only-a-safe-scheme](docs/migrations/1316-a-rendered-link-carries-only-a-safe-scheme.md)
+- [1317-an-uploaded-office-file-is-bounded-before-it-is-opened](docs/migrations/1317-an-uploaded-office-file-is-bounded-before-it-is-opened.md)
+- [1318-a-media-derivation-ends-on-time-and-reads-only-the-file-it-was-given](docs/migrations/1318-a-media-derivation-ends-on-time-and-reads-only-the-file-it-was-given.md)
+- [1497-forecast-reads-a-finer-grain](docs/migrations/1497-forecast-reads-a-finer-grain.md)
+- [1498-narrative-cites-a-view-figure](docs/migrations/1498-narrative-cites-a-view-figure.md)
+- [1499-a-stored-page-and-its-readers](docs/migrations/1499-a-stored-page-and-its-readers.md)
+- [1524-fuaran-facts-0-4-0](docs/migrations/1524-fuaran-facts-0-4-0.md)
+- [1529-citable-uploads](docs/migrations/1529-citable-uploads.md)
+- [1533-derived-figure-triggers](docs/migrations/1533-derived-figure-triggers.md)
+- [1535-forecasts-over-withheld-inputs](docs/migrations/1535-forecasts-over-withheld-inputs.md)
+- [1536-support-over-a-withheld-input](docs/migrations/1536-support-over-a-withheld-input.md)
+- [1537-routine-version-narrowing](docs/migrations/1537-routine-version-narrowing.md)
+- [1539-history-loads-fire-nothing](docs/migrations/1539-history-loads-fire-nothing.md)
+
+### `core` 0.49.0
+
+_Surface since `v0.48.0`: **breaking** — 18 packages moved; 419 members added, 28 members changed, 5 members removed._
+
+#### Added
+
+- `ToolUp.AI.Server` — 1 member:
+  - `ToolUp.AI.AISettingsHandler.WriteSurface : System.String (literal)`
+- `ToolUp.Facts.Core` — 27 members:
+  - `ToolUp.Facts.DeclassificationRoutine.Versions : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }`
+  - `ToolUp.Facts.DisclosedPopulation (class)`
+  - `ToolUp.Facts.DisclosedPopulation..ctor(ToolUp.Facts.PopulationDisclosure, ToolUp.Facts.PopulationStats, System.Boolean, Microsoft.FSharp.Core.FSharpOption`1[System.String])`
+  - `ToolUp.Facts.DisclosedPopulation.Disclosure : ToolUp.Facts.PopulationDisclosure { get }`
+  - `ToolUp.Facts.DisclosedPopulation.Stats : ToolUp.Facts.PopulationStats { get }`
+  - `ToolUp.Facts.DisclosedPopulation.ValuesWithheld : System.Boolean { get }`
+  - `ToolUp.Facts.DisclosedPopulation.ValuesWithheldReason : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }`
+  - `ToolUp.Facts.DisclosureTaintNode.Versions : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }`
+  - `ToolUp.Facts.DisclosureTaintNodeModule.versionOf(ToolUp.Facts.DisclosureTaintNode) : Microsoft.FSharp.Core.FSharpOption`1[System.String]`
+  - `ToolUp.Facts.FactDisclosureDeclassifiedEvent.OperationVersion : System.String { get }`
+  - `ToolUp.Facts.PopulationDisclosureModule.MagnitudesNotJudgedReason : System.String (literal)`
+  - `ToolUp.Facts.PopulationDisclosureModule.closesValues(ToolUp.Facts.PopulationJudgement) : System.Boolean`
+  - `ToolUp.Facts.PopulationDisclosureModule.disclose(Microsoft.FSharp.Core.FSharpFunc`2[System.String, ToolUp.Platform.VectorKnowledgeTypes+FactDisclosureVerdict], Microsoft.FSharp.Collections.FSharpList`1[Fuaran.Facts.Fact], ToolUp.Facts.PopulationJudgement, ToolUp.Facts.PopulationStats) : ToolUp.Facts.DisclosedPopulation`
+  - `ToolUp.Facts.PopulationDisclosureModule.existenceOnly(ToolUp.Facts.PopulationStats) : ToolUp.Facts.PopulationStats`
+  - `ToolUp.Facts.PopulationDisclosureModule.judge(Microsoft.FSharp.Core.FSharpFunc`2[System.String, ToolUp.Platform.VectorKnowledgeTypes+FactDisclosureVerdict], Microsoft.FSharp.Collections.FSharpList`1[Fuaran.Facts.Fact], System.Boolean) : ToolUp.Facts.PopulationJudgement`
+  - `ToolUp.Facts.PopulationDisclosureModule.ofJudgement(Microsoft.FSharp.Core.FSharpFunc`2[System.String, ToolUp.Platform.VectorKnowledgeTypes+FactDisclosureVerdict], Microsoft.FSharp.Collections.FSharpList`1[Fuaran.Facts.Fact], ToolUp.Facts.PopulationJudgement) : ToolUp.Facts.PopulationDisclosure`
+  - `ToolUp.Facts.PopulationDisclosureModule.valueFilterRefusal(ToolUp.Facts.PopulationJudgement) : System.String`
+  - `ToolUp.Facts.PopulationJudgement (class)`
+  - `ToolUp.Facts.PopulationJudgement+Tags (class)`
+  - `ToolUp.Facts.PopulationJudgement+Tags.BeyondOneRead : System.Int32 (literal)`
+  - … and 7 more — `git diff v0.48.0 v0.49.0 -- api-baselines/ToolUp.Facts.Core.approved.txt`
+- `ToolUp.Facts.Server` — 179 members:
+  - `ToolUp.Facts.CertificateAdmissionModule.DeclassifiedAttribute : System.String (literal)`
+  - `ToolUp.Facts.DeclassifiedInput (class)`
+  - `ToolUp.Facts.DeclassifiedInput..ctor(System.String, System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String], System.String)`
+  - `ToolUp.Facts.DeclassifiedInput.FactId : System.String { get }`
+  - `ToolUp.Facts.DeclassifiedInput.Metric : System.String { get }`
+  - `ToolUp.Facts.DeclassifiedInput.Policies : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }`
+  - `ToolUp.Facts.DeclassifiedInput.Routine : System.String { get }`
+  - `ToolUp.Facts.DeclassifiedInputModule (class)`
+  - `ToolUp.Facts.DeclassifiedInputModule.merge(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.DeclassifiedInput]) : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.DeclassifiedInput]`
+  - `ToolUp.Facts.DeclassifiedInputModule.statement(ToolUp.Facts.DeclassifiedInput) : System.String`
+  - `ToolUp.Facts.DerivedFigure (class)`
+  - `ToolUp.Facts.DerivedFigure.declassified(Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.DeclassifiedInput]]]) : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.DeclassifiedInput]`
+  - `ToolUp.Facts.DerivedFigure.judge(ToolUp.Platform.VectorKnowledgeTypes+IFactDisclosureGate, ToolUp.Platform.ResolvedScope, System.String, ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface, System.String, System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String]) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpFunc`2[System.String, ToolUp.Facts.DerivedInputVerdict]]`
+  - `ToolUp.Facts.DerivedFigure.judgeAt(ToolUp.Platform.VectorKnowledgeTypes+IFactDisclosureGate, ToolUp.Platform.ResolvedScope, System.String, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface], System.String, System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String]) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.DeclassifiedInput]]], System.Tuple`2[System.String, System.String]]]`
+  - `ToolUp.Facts.DerivedFigure.record(ToolUp.Platform.VectorKnowledgeTypes+IFactDisclosureGate, ToolUp.Platform.ResolvedScope, System.String, System.String, System.String, System.String, System.String, Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.DeclassifiedInput]]]) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.Unit, System.Tuple`2[ToolUp.Facts.DeclassifiedInput, System.String]]]`
+  - `ToolUp.Facts.DerivedInputVerdict (class)`
+  - `ToolUp.Facts.DerivedInputVerdict+Declassified (class)`
+  - `ToolUp.Facts.DerivedInputVerdict+Declassified.Item : ToolUp.Facts.DeclassifiedInput { get }`
+  - `ToolUp.Facts.DerivedInputVerdict+Tags (class)`
+  - `ToolUp.Facts.DerivedInputVerdict+Tags.Declassified : System.Int32 (literal)`
+  - … and 159 more — `git diff v0.48.0 v0.49.0 -- api-baselines/ToolUp.Facts.Server.approved.txt`
+- `ToolUp.Forms.Server` — 1 member:
+  - `ToolUp.Forms.FormApiHandler.WriteSurface : System.String (literal)`
+- `ToolUp.Graph.AGE` — 3 members:
+  - `ToolUp.Graph.AGE.AgeScopeGuardException..ctor(System.String, System.String)`
+  - `ToolUp.Graph.AGE.AgeScopeGuardException.Reason : System.String { get }`
+  - `ToolUp.Graph.AGE.CypherToAgeSql.missingParameters(System.String, Microsoft.FSharp.Collections.FSharpSet`1[System.String]) : Microsoft.FSharp.Core.FSharpOption`1[System.String]`
+- `ToolUp.Graph.Core` — 3 members:
+  - `ToolUp.Graph.CypherScopeGuard (class)`
+  - `ToolUp.Graph.CypherScopeGuard.parameters(System.String) : Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Collections.FSharpSet`1[System.String], System.String]`
+  - `ToolUp.Graph.CypherScopeGuard.rewrite(System.String, System.String, System.String) : Microsoft.FSharp.Core.FSharpResult`2[System.String, System.String]`
+- `ToolUp.Graph.Neo4j` — 2 members:
+  - `ToolUp.Graph.Neo4j.CypherScopeGuardException..ctor(System.String, System.String)`
+  - `ToolUp.Graph.Neo4j.CypherScopeGuardException.Reason : System.String { get }`
+- `ToolUp.KnowledgeBase.Core` — 25 members:
+  - `SharedTypes+OriginalContentType (class)`
+  - `SharedTypes+OriginalContentType.Csv : System.String (literal)`
+  - `SharedTypes+OriginalContentType.Docx : System.String (literal)`
+  - `SharedTypes+OriginalContentType.Gif : System.String (literal)`
+  - `SharedTypes+OriginalContentType.Jpeg : System.String (literal)`
+  - `SharedTypes+OriginalContentType.Markdown : System.String (literal)`
+  - `SharedTypes+OriginalContentType.OctetStream : System.String (literal)`
+  - `SharedTypes+OriginalContentType.Pdf : System.String (literal)`
+  - `SharedTypes+OriginalContentType.PlainText : System.String (literal)`
+  - `SharedTypes+OriginalContentType.Png : System.String (literal)`
+  - `SharedTypes+OriginalContentType.Pptx : System.String (literal)`
+  - `SharedTypes+OriginalContentType.Webp : System.String (literal)`
+  - `SharedTypes+OriginalContentType.Xlsx : System.String (literal)`
+  - `SharedTypes+OriginalDisposition (class)`
+  - `SharedTypes+OriginalDisposition+Tags (class)`
+  - `SharedTypes+OriginalDisposition+Tags.Download : System.Int32 (literal)`
+  - `SharedTypes+OriginalDisposition+Tags.Open : System.Int32 (literal)`
+  - `SharedTypes+OriginalDisposition.Download : SharedTypes+OriginalDisposition { get }`
+  - `SharedTypes+OriginalDisposition.IsDownload : System.Boolean { get }`
+  - `SharedTypes+OriginalDisposition.IsOpen : System.Boolean { get }`
+  - … and 5 more — `git diff v0.48.0 v0.49.0 -- api-baselines/ToolUp.KnowledgeBase.Core.approved.txt`
+- `ToolUp.KnowledgeBase.Server` — 14 members:
+  - `ToolUp.KnowledgeBase.Server.KnowledgeCitableReference+KnowledgeCitation.resolveUpload(ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollectionSet, Microsoft.FSharp.Collections.FSharpList`1[SharedTypes+KnowledgeDocument], ToolUp.Platform.AccessContext, System.String) : ToolUp.Platform.Compose.CitableReferenceResolution`
+  - `ToolUp.KnowledgeBase.Server.KnowledgeCitableReference+KnowledgeCitation.uploaded(ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollection, SharedTypes+KnowledgeDocument) : System.Boolean`
+  - `ToolUp.KnowledgeBase.Server.KnowledgeCitableReference+KnowledgeCitation.uploadsIn(ToolUp.Platform.BlobStorage+IBlobStorage, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpList`1[SharedTypes+KnowledgeDocument]]`
+  - `ToolUp.KnowledgeBase.Server.KnowledgeCitableReference+PinnedKnowledgeReference (class)`
+  - `ToolUp.KnowledgeBase.Server.KnowledgeCitableReference+PinnedKnowledgeReference..ctor(ToolUp.KnowledgeBase.Server.KnowledgeCitableReference+KnowledgeReference, System.String)`
+  - `ToolUp.KnowledgeBase.Server.KnowledgeCitableReference+PinnedKnowledgeReference.ContentHash : System.String { get }`
+  - `ToolUp.KnowledgeBase.Server.KnowledgeCitableReference+PinnedKnowledgeReference.Reference : ToolUp.KnowledgeBase.Server.KnowledgeCitableReference+KnowledgeReference { get }`
+  - `ToolUp.KnowledgeBase.Server.KnowledgeCitableReference+PinnedKnowledgeReferenceModule (class)`
+  - `ToolUp.KnowledgeBase.Server.KnowledgeCitableReference+PinnedKnowledgeReferenceModule.cite(ToolUp.KnowledgeBase.Server.KnowledgeCitableReference+PinnedKnowledgeReference) : System.String`
+  - `ToolUp.KnowledgeBase.Server.KnowledgeCitableReference+PinnedKnowledgeReferenceModule.render(ToolUp.KnowledgeBase.Server.KnowledgeCitableReference+PinnedKnowledgeReference) : System.String`
+  - `ToolUp.KnowledgeBase.Server.KnowledgeCitableReference+PinnedKnowledgeReferenceModule.tryParse(System.String) : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.KnowledgeBase.Server.KnowledgeCitableReference+PinnedKnowledgeReference]`
+  - `ToolUp.KnowledgeBase.Server.KnowledgeCitableReference+PinnedKnowledgeReferenceModule.version(System.String, SharedTypes+KnowledgeDocument) : Microsoft.FSharp.Core.FSharpOption`1[System.String]`
+  - `ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollectionModule.hasFiles(ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollection) : System.Boolean`
+  - `ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollectionModule.hasUploads(ToolUp.KnowledgeBase.Server.KnowledgeCollections+KnowledgeCollection) : System.Boolean`
+- `ToolUp.Offline.Server` — 9 members:
+  - `ToolUp.Offline.OfflineSyncHandler+OfflineEntityReplay.Authorize : Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Offline.OfflineSyncHandler+OfflineReplayRequest, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.Unit, System.String]]] { get }`
+  - `ToolUp.Offline.OfflineSyncHandler+OfflineReplayRequest (class)`
+  - `ToolUp.Offline.OfflineSyncHandler+OfflineReplayRequest..ctor(ToolUp.Platform.AccessContext, System.String, System.String, System.String, ToolUp.Offline.MutationOp)`
+  - `ToolUp.Offline.OfflineSyncHandler+OfflineReplayRequest.Access : ToolUp.Platform.AccessContext { get }`
+  - `ToolUp.Offline.OfflineSyncHandler+OfflineReplayRequest.EntityId : System.String { get }`
+  - `ToolUp.Offline.OfflineSyncHandler+OfflineReplayRequest.EntityType : System.String { get }`
+  - `ToolUp.Offline.OfflineSyncHandler+OfflineReplayRequest.Operation : ToolUp.Offline.MutationOp { get }`
+  - `ToolUp.Offline.OfflineSyncHandler+OfflineReplayRequest.ScopeId : System.String { get }`
+  - `ToolUp.Offline.OfflineSyncHandler+OfflineSyncOptionsModule.validate(ToolUp.Offline.OfflineSyncHandler+OfflineSyncOptions) : System.Void`
+- `ToolUp.Platform.Core` — 25 members:
+  - `ToolUp.Platform.Auth+AcceptedCredential (class)`
+  - `ToolUp.Platform.Auth+AcceptedCredential..ctor(System.String, ToolUp.Platform.Auth+CredentialCarrier)`
+  - `ToolUp.Platform.Auth+AcceptedCredential.Carrier : ToolUp.Platform.Auth+CredentialCarrier { get }`
+  - `ToolUp.Platform.Auth+AcceptedCredential.Identity : System.String { get }`
+  - `ToolUp.Platform.Auth+AcceptedCredentialModule (class)`
+  - `ToolUp.Platform.Auth+AcceptedCredentialModule.ItemsKey : System.String (literal)`
+  - `ToolUp.Platform.Auth+AcceptedCredentialModule.ofItems(System.Collections.Generic.IDictionary`2[System.Object, System.Object]) : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Auth+AcceptedCredential]`
+  - `ToolUp.Platform.Auth+AcceptedCredentialModule.stamp(System.Collections.Generic.IDictionary`2[System.Object, System.Object], ToolUp.Platform.Auth+AcceptedCredential) : System.Void`
+  - `ToolUp.Platform.Auth+CredentialCarrier (class)`
+  - `ToolUp.Platform.Auth+CredentialCarrier+Cookie (class)`
+  - `ToolUp.Platform.Auth+CredentialCarrier+Cookie.name : System.String { get }`
+  - `ToolUp.Platform.Auth+CredentialCarrier+Header (class)`
+  - `ToolUp.Platform.Auth+CredentialCarrier+Header.name : System.String { get }`
+  - `ToolUp.Platform.Auth+CredentialCarrier+Tags (class)`
+  - `ToolUp.Platform.Auth+CredentialCarrier+Tags.Cookie : System.Int32 (literal)`
+  - `ToolUp.Platform.Auth+CredentialCarrier+Tags.Header : System.Int32 (literal)`
+  - `ToolUp.Platform.Auth+CredentialCarrier.IsCookie : System.Boolean { get }`
+  - `ToolUp.Platform.Auth+CredentialCarrier.IsHeader : System.Boolean { get }`
+  - `ToolUp.Platform.Auth+CredentialCarrier.Tag : System.Int32 { get }`
+  - `ToolUp.Platform.ConfigKeys+Names.githubClientId : System.String (literal)`
+  - … and 5 more — `git diff v0.48.0 v0.49.0 -- api-baselines/ToolUp.Platform.Core.approved.txt`
+- `ToolUp.Platform.Server` — 6 members:
+  - `ToolUp.Platform.Compose.GroundedNarrativeMoveFact+Derived (class)`
+  - `ToolUp.Platform.Compose.GroundedNarrativeMoveFact+Derived.period : System.DateTime { get }`
+  - `ToolUp.Platform.Compose.GroundedNarrativeMoveFact+Tags.Derived : System.Int32 (literal)`
+  - `ToolUp.Platform.Compose.GroundedNarrativeMoveFact.IsDerived : System.Boolean { get }`
+  - `ToolUp.Platform.Compose.IGroundedNarrativeStart (interface)`
+  - `ToolUp.Platform.Compose.IGroundedNarrativeStart.Start(ToolUp.Platform.Compose.GroundedNarrativeRequest) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Compose.GroundedNarrativeMove], Microsoft.FSharp.Control.FSharpAsync`1[ToolUp.Platform.Compose.GroundedNarrativeOutcome]], ToolUp.Platform.Compose.GroundedNarrativeOutcome]]`
+- `ToolUp.Platform.Server.Config` — 38 members:
+  - `ToolUp.Platform.Config.WriteGate (class)`
+  - `ToolUp.Platform.Config.WriteGate+Refusal (class)`
+  - `ToolUp.Platform.Config.WriteGate+Refusal+InsufficientRole (class)`
+  - `ToolUp.Platform.Config.WriteGate+Refusal+InsufficientRole.Item : ToolUp.Platform.TeamRole { get }`
+  - `ToolUp.Platform.Config.WriteGate+Refusal+PermissionNotDeclared (class)`
+  - `ToolUp.Platform.Config.WriteGate+Refusal+PermissionNotDeclared.surface : System.String { get }`
+  - `ToolUp.Platform.Config.WriteGate+Refusal+Tags (class)`
+  - `ToolUp.Platform.Config.WriteGate+Refusal+Tags.ClaimBearer : System.Int32 (literal)`
+  - `ToolUp.Platform.Config.WriteGate+Refusal+Tags.InsufficientRole : System.Int32 (literal)`
+  - `ToolUp.Platform.Config.WriteGate+Refusal+Tags.NotAMember : System.Int32 (literal)`
+  - `ToolUp.Platform.Config.WriteGate+Refusal+Tags.PermissionNotDeclared : System.Int32 (literal)`
+  - `ToolUp.Platform.Config.WriteGate+Refusal+Tags.PublicationReader : System.Int32 (literal)`
+  - `ToolUp.Platform.Config.WriteGate+Refusal+Tags.TeamsUnavailable : System.Int32 (literal)`
+  - `ToolUp.Platform.Config.WriteGate+Refusal.ClaimBearer : ToolUp.Platform.Config.WriteGate+Refusal { get }`
+  - `ToolUp.Platform.Config.WriteGate+Refusal.IsClaimBearer : System.Boolean { get }`
+  - `ToolUp.Platform.Config.WriteGate+Refusal.IsInsufficientRole : System.Boolean { get }`
+  - `ToolUp.Platform.Config.WriteGate+Refusal.IsNotAMember : System.Boolean { get }`
+  - `ToolUp.Platform.Config.WriteGate+Refusal.IsPermissionNotDeclared : System.Boolean { get }`
+  - `ToolUp.Platform.Config.WriteGate+Refusal.IsPublicationReader : System.Boolean { get }`
+  - `ToolUp.Platform.Config.WriteGate+Refusal.IsTeamsUnavailable : System.Boolean { get }`
+  - … and 18 more — `git diff v0.48.0 v0.49.0 -- api-baselines/ToolUp.Platform.Server.Config.approved.txt`
+- `ToolUp.Platform.Server.Jobs` — 2 members:
+  - `ToolUp.Platform.Jobs.BlobCrdtLimits (class)`
+  - `ToolUp.Platform.Jobs.BlobCrdtLimits.MaxPayloadBytes : System.Int32 (literal)`
+- `ToolUp.Platform.Server.Scope` — 10 members:
+  - `ToolUp.Platform.Scope.SessionIdentity (class)`
+  - `ToolUp.Platform.Scope.SessionIdentity.accept(ToolUp.Platform.Auth+CredentialCarrier, System.String) : ToolUp.Platform.Auth+AcceptedCredential`
+  - `ToolUp.Platform.Scope.SessionIdentity.identityOf(System.String) : System.String`
+  - `ToolUp.Platform.Scope.SessionIdentity.ofAccepted(ToolUp.Platform.Subject, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Auth+AcceptedCredential]) : Microsoft.FSharp.Core.FSharpOption`1[System.String]`
+  - `ToolUp.Platform.Scope.SessionIdentity.ofAcceptedIdentity(System.String, System.String) : System.String`
+  - `ToolUp.Platform.Scope.SessionIdentity.ofAnonymousSession(System.String) : System.String`
+  - `ToolUp.Platform.Scope.SessionIdentity.ofCredential(System.String, System.String) : System.String`
+  - `ToolUp.Platform.Scope.SessionIdentity.ofSubject(ToolUp.Platform.Subject, Microsoft.FSharp.Core.FSharpOption`1[System.String]) : Microsoft.FSharp.Core.FSharpOption`1[System.String]`
+  - `ToolUp.Platform.Scope.TokenAttemptThrottle.Count : System.Int32 { get }`
+  - `ToolUp.Platform.Scope.TokenAttemptThrottle.Prune(System.DateTime) : System.Void`
+- `ToolUp.Scheduling.Core` — 31 members:
+  - `ToolUp.Scheduling.SchedulingApi+SchedulingError (class)`
+  - `ToolUp.Scheduling.SchedulingApi+SchedulingError+BookingFailed (class)`
+  - `ToolUp.Scheduling.SchedulingApi+SchedulingError+BookingFailed.Item : ToolUp.Scheduling.SchedulingTypes+BookingError { get }`
+  - `ToolUp.Scheduling.SchedulingApi+SchedulingError+NotPermitted (class)`
+  - `ToolUp.Scheduling.SchedulingApi+SchedulingError+NotPermitted.reason : System.String { get }`
+  - `ToolUp.Scheduling.SchedulingApi+SchedulingError+Tags (class)`
+  - `ToolUp.Scheduling.SchedulingApi+SchedulingError+Tags.BookingFailed : System.Int32 (literal)`
+  - `ToolUp.Scheduling.SchedulingApi+SchedulingError+Tags.NotPermitted : System.Int32 (literal)`
+  - `ToolUp.Scheduling.SchedulingApi+SchedulingError.IsBookingFailed : System.Boolean { get }`
+  - `ToolUp.Scheduling.SchedulingApi+SchedulingError.IsNotPermitted : System.Boolean { get }`
+  - `ToolUp.Scheduling.SchedulingApi+SchedulingError.Tag : System.Int32 { get }`
+  - `ToolUp.Scheduling.SchedulingApi+SlotSearchLimits (class)`
+  - `ToolUp.Scheduling.SchedulingApi+SlotSearchLimits..ctor(System.Int32, System.Int32)`
+  - `ToolUp.Scheduling.SchedulingApi+SlotSearchLimits.MaxSlots : System.Int32 { get }`
+  - `ToolUp.Scheduling.SchedulingApi+SlotSearchLimits.MaxWindowDays : System.Int32 { get }`
+  - `ToolUp.Scheduling.SchedulingApi+SlotSearchLimitsModule (class)`
+  - `ToolUp.Scheduling.SchedulingApi+SlotSearchLimitsModule.check(ToolUp.Scheduling.SchedulingApi+SlotSearchLimits, ToolUp.Scheduling.SchedulingTypes+DateRange, System.Int32) : Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.Unit, ToolUp.Scheduling.SchedulingApi+SlotSearchRefusal]`
+  - `ToolUp.Scheduling.SchedulingApi+SlotSearchLimitsModule.defaults : ToolUp.Scheduling.SchedulingApi+SlotSearchLimits { get }`
+  - `ToolUp.Scheduling.SchedulingApi+SlotSearchRefusal (class)`
+  - `ToolUp.Scheduling.SchedulingApi+SlotSearchRefusal+Tags (class)`
+  - … and 11 more — `git diff v0.48.0 v0.49.0 -- api-baselines/ToolUp.Scheduling.Core.approved.txt`
+- `ToolUp.Scheduling.Server` — 1 member:
+  - `ToolUp.Scheduling.SchedulingApiHandler.WriteSurface : System.String (literal)`
+- `ToolUp.Tabular` — 42 members:
+  - `ToolUp.Tabular.PackageBounds (class)`
+  - `ToolUp.Tabular.PackageBounds+PackageLimits (class)`
+  - `ToolUp.Tabular.PackageBounds+PackageLimits..ctor(System.Int32, System.Int64, System.Int64, System.Double)`
+  - `ToolUp.Tabular.PackageBounds+PackageLimits.MaxCompressionRatio : System.Double { get }`
+  - `ToolUp.Tabular.PackageBounds+PackageLimits.MaxEntries : System.Int32 { get }`
+  - `ToolUp.Tabular.PackageBounds+PackageLimits.MaxPartBytes : System.Int64 { get }`
+  - `ToolUp.Tabular.PackageBounds+PackageLimits.MaxTotalBytes : System.Int64 { get }`
+  - `ToolUp.Tabular.PackageBounds+PackageLimitsModule (class)`
+  - `ToolUp.Tabular.PackageBounds+PackageLimitsModule.RatioFloorBytes : System.Int64 (literal)`
+  - `ToolUp.Tabular.PackageBounds+PackageLimitsModule.defaults : ToolUp.Tabular.PackageBounds+PackageLimits { get }`
+  - `ToolUp.Tabular.PackageBounds+PackageViolation (class)`
+  - `ToolUp.Tabular.PackageBounds+PackageViolation+PartTooLarge (class)`
+  - `ToolUp.Tabular.PackageBounds+PackageViolation+PartTooLarge.limit : System.Int64 { get }`
+  - `ToolUp.Tabular.PackageBounds+PackageViolation+PartTooLarge.part : System.String { get }`
+  - `ToolUp.Tabular.PackageBounds+PackageViolation+RatioExceeded (class)`
+  - `ToolUp.Tabular.PackageBounds+PackageViolation+RatioExceeded.limit : System.Double { get }`
+  - `ToolUp.Tabular.PackageBounds+PackageViolation+RatioExceeded.packageBytes : System.Int64 { get }`
+  - `ToolUp.Tabular.PackageBounds+PackageViolation+Tags (class)`
+  - `ToolUp.Tabular.PackageBounds+PackageViolation+Tags.PartTooLarge : System.Int32 (literal)`
+  - `ToolUp.Tabular.PackageBounds+PackageViolation+Tags.RatioExceeded : System.Int32 (literal)`
+  - … and 22 more — `git diff v0.48.0 v0.49.0 -- api-baselines/ToolUp.Tabular.approved.txt`
+
+#### Changed
+
+- `ToolUp.Facts.Core` — 4 members:
+  - `ToolUp.Facts.DeclassificationRoutine..ctor` — `ToolUp.Facts.DeclassificationRoutine..ctor(System.String, System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String])` → `ToolUp.Facts.DeclassificationRoutine..ctor(System.String, System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[System.String])`
+  - `ToolUp.Facts.DisclosureTaintConfigModule.routineClears` — `ToolUp.Facts.DisclosureTaintConfigModule.routineClears(ToolUp.Facts.DisclosureTaintConfig, ToolUp.Facts.DeclassificationRoutine, System.String) : System.Boolean` → `ToolUp.Facts.DisclosureTaintConfigModule.routineClears(ToolUp.Facts.DisclosureTaintConfig, ToolUp.Facts.DeclassificationRoutine, Microsoft.FSharp.Core.FSharpOption`1[System.String], System.String) : System.Boolean`
+  - `ToolUp.Facts.DisclosureTaintNode..ctor` — `ToolUp.Facts.DisclosureTaintNode..ctor(Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[System.String])` → `ToolUp.Facts.DisclosureTaintNode..ctor(Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[System.String])`
+  - `ToolUp.Facts.FactDisclosureDeclassifiedEvent..ctor` — `ToolUp.Facts.FactDisclosureDeclassifiedEvent..ctor(System.String, System.String, System.String, System.String, System.String, System.String, System.String, System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[System.String])` → `ToolUp.Facts.FactDisclosureDeclassifiedEvent..ctor(System.String, System.String, System.String, System.String, System.String, System.String, System.String, System.String, System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[System.String])`
+- `ToolUp.Facts.Server` — 12 members:
+  - `ToolUp.Facts.AssemblyTaint.declassify` — `ToolUp.Facts.AssemblyTaint.declassify(ToolUp.Facts.DisclosureTaintConfig, ToolUp.Facts.DeclassificationRoutine, ToolUp.Facts.TaintLabel) : ToolUp.Facts.TaintLabel` → `ToolUp.Facts.AssemblyTaint.declassify(ToolUp.Facts.DisclosureTaintConfig, ToolUp.Facts.DeclassificationRoutine, Microsoft.FSharp.Core.FSharpOption`1[System.String], ToolUp.Facts.TaintLabel) : ToolUp.Facts.TaintLabel`
+  - `ToolUp.Facts.FactTableRunOptions..ctor` — `ToolUp.Facts.FactTableRunOptions..ctor(Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[Fuaran.Facts.TemporalExtent], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.DeclaredMethod])` → `ToolUp.Facts.FactTableRunOptions..ctor(Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[Fuaran.Facts.TemporalExtent], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.DeclaredMethod], System.Boolean)`
+  - `ToolUp.Facts.FitSupportModule.statement` — `ToolUp.Facts.FitSupportModule.statement(ToolUp.Facts.FitInputSupport) : System.String` → `ToolUp.Facts.FitSupportModule.statement(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.DeclassifiedInput], ToolUp.Facts.FitInputSupport) : System.String`
+  - `ToolUp.Facts.ForecastRecord..ctor` — `ToolUp.Facts.ForecastRecord..ctor(ToolUp.Facts.ForecastDeclaration, ToolUp.Facts.ForecastSeries, System.String, System.String, System.Int32, Fuaran.Facts.Instant, Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.ForecastPoint], System.Decimal, System.String, ToolUp.Facts.ForecastFit, System.String, System.String)` → `ToolUp.Facts.ForecastRecord..ctor(ToolUp.Facts.ForecastDeclaration, ToolUp.Facts.ForecastSeries, System.String, System.String, System.Int32, Fuaran.Facts.Instant, Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.ForecastPoint], System.Decimal, System.String, ToolUp.Facts.ForecastFit, System.String, System.String, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.DeclassifiedInput])`
+  - `ToolUp.Facts.TaintCrossing..ctor` — `ToolUp.Facts.TaintCrossing..ctor(System.String, System.String, System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String])` → `ToolUp.Facts.TaintCrossing..ctor(System.String, System.String, Microsoft.FSharp.Core.FSharpOption`1[System.String], System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String])`
+  - `ToolUp.Facts.ToleranceMove..ctor` — `ToolUp.Facts.ToleranceMove..ctor(ToolUp.Facts.ToleranceTrigger, System.String, Fuaran.Facts.Fact, Fuaran.Facts.Fact, System.Decimal, System.Decimal)` → `ToolUp.Facts.ToleranceMove..ctor(ToolUp.Facts.ToleranceTrigger, System.String, Microsoft.FSharp.Collections.FSharpList`1[Fuaran.Facts.Fact], Microsoft.FSharp.Collections.FSharpList`1[Fuaran.Facts.Fact], System.Decimal, System.Decimal)`
+  - `ToolUp.Facts.ToleranceMove.From` — `ToolUp.Facts.ToleranceMove.From : Fuaran.Facts.Fact { get }` → `ToolUp.Facts.ToleranceMove.From : Microsoft.FSharp.Collections.FSharpList`1[Fuaran.Facts.Fact] { get }`
+  - `ToolUp.Facts.ToleranceMove.To` — `ToolUp.Facts.ToleranceMove.To : Fuaran.Facts.Fact { get }` → `ToolUp.Facts.ToleranceMove.To : Microsoft.FSharp.Collections.FSharpList`1[Fuaran.Facts.Fact] { get }`
+  - `ToolUp.Facts.ToleranceTrigger..ctor` — `ToolUp.Facts.ToleranceTrigger..ctor(System.String, System.String, System.String, Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Collections.FSharpList`1[System.String]], ToolUp.Facts.ToleranceComparison, ToolUp.Facts.Tolerance)` → `ToolUp.Facts.ToleranceTrigger..ctor(System.String, System.String, System.String, ToolUp.Facts.ToleranceFigure, Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Collections.FSharpList`1[System.String]], ToolUp.Facts.ToleranceComparison, ToolUp.Facts.Tolerance)`
+  - `ToolUp.Facts.ToleranceTriggerModule.decorate` — `ToolUp.Facts.ToleranceTriggerModule.decorate(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.ToleranceTrigger], Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Grounding.IFactTableRegistry]], Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.IFactStore]], Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Jobs.IJobScheduler]], Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, Microsoft.FSharp.Core.FSharpOption`1[Microsoft.AspNetCore.Http.IHttpContextAccessor]], ToolUp.Platform.ILogger, ToolUp.Facts.IFactTableWriter) : ToolUp.Facts.IFactTableWriter` → `ToolUp.Facts.ToleranceTriggerModule.decorate(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.ToleranceTrigger], Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Grounding.IFactTableRegistry]], Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Grounding.IMetricRegistry]], Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.IFactStore]], Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Jobs.IJobScheduler]], Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, Microsoft.FSharp.Core.FSharpOption`1[Microsoft.AspNetCore.Http.IHttpContextAccessor]], ToolUp.Platform.ILogger, ToolUp.Facts.IFactTableWriter) : ToolUp.Facts.IFactTableWriter`
+  - `ToolUp.Facts.ToleranceTriggerModule.read` — `ToolUp.Facts.ToleranceTriggerModule.read(ToolUp.Facts.ToleranceTrigger, Microsoft.FSharp.Collections.FSharpList`1[Fuaran.Facts.Fact]) : ToolUp.Facts.ToleranceReading` → `ToolUp.Facts.ToleranceTriggerModule.read(ToolUp.Facts.ToleranceTrigger, Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[Fuaran.Facts.Fact]) : ToolUp.Facts.ToleranceReading`
+  - `ToolUp.Facts.ToleranceTriggerModule.undeclared` — `ToolUp.Facts.ToleranceTriggerModule.undeclared(Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Grounding.IFactTableRegistry], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.ToleranceTrigger]) : Microsoft.FSharp.Collections.FSharpList`1[System.String]` → `ToolUp.Facts.ToleranceTriggerModule.undeclared(Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Grounding.IFactTableRegistry], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Grounding.IMetricRegistry], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.ToleranceTrigger]) : Microsoft.FSharp.Collections.FSharpList`1[System.String]`
+- `ToolUp.Offline.Server` — 3 members:
+  - `ToolUp.Offline.OfflineSyncHandler+OfflineEntityReplay..ctor` — `ToolUp.Offline.OfflineSyncHandler+OfflineEntityReplay..ctor(System.String, Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Offline.OfflineSyncHandler+OfflineReplayContext, Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.FSharpOption`1[System.Tuple`2[System.Byte[], System.Int32]], System.String]]]], Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Offline.OfflineSyncHandler+OfflineReplayContext, Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Platform.EntityTypes+EntityPrincipal, Microsoft.FSharp.Core.FSharpFunc`2[System.Int32, Microsoft.FSharp.Core.FSharpFunc`2[System.Byte[], Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[System.Tuple`2[System.Byte[], System.Int32], ToolUp.Offline.OfflineSyncHandler+OfflineReplayError]]]]]])` → `ToolUp.Offline.OfflineSyncHandler+OfflineEntityReplay..ctor(System.String, Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Offline.OfflineSyncHandler+OfflineReplayRequest, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.Unit, System.String]]], Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Offline.OfflineSyncHandler+OfflineReplayContext, Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.FSharpOption`1[System.Tuple`2[System.Byte[], System.Int32]], System.String]]]], Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Offline.OfflineSyncHandler+OfflineReplayContext, Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Platform.EntityTypes+EntityPrincipal, Microsoft.FSharp.Core.FSharpFunc`2[System.Int32, Microsoft.FSharp.Core.FSharpFunc`2[System.Byte[], Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[System.Tuple`2[System.Byte[], System.Int32], ToolUp.Offline.OfflineSyncHandler+OfflineReplayError]]]]]])`
+  - `ToolUp.Offline.OfflineSyncHandler+OfflineEntityReplayModule.ofJson`1` — `ToolUp.Offline.OfflineSyncHandler+OfflineEntityReplayModule.ofJson`1(System.String) : ToolUp.Offline.OfflineSyncHandler+OfflineEntityReplay` → `ToolUp.Offline.OfflineSyncHandler+OfflineEntityReplayModule.ofJson`1(System.String, Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Offline.OfflineSyncHandler+OfflineReplayRequest, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.Unit, System.String]]]) : ToolUp.Offline.OfflineSyncHandler+OfflineEntityReplay`
+  - `ToolUp.Offline.OfflineSyncHandler.offlineSyncApi` — `ToolUp.Offline.OfflineSyncHandler.offlineSyncApi(ToolUp.Platform.Infra.IEntityStore+IEntityStore, ToolUp.Offline.OfflineSyncHandler+OfflineSyncOptions, Microsoft.AspNetCore.Http.HttpContext) : ToolUp.Offline.OfflineSyncApi+IOfflineSyncApi` → `ToolUp.Offline.OfflineSyncHandler.offlineSyncApi(ToolUp.Platform.Infra.IEntityStore+IEntityStore, ToolUp.Offline.OfflineSyncHandler+OfflineSyncOptions) : Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.AspNetCore.Http.HttpContext, ToolUp.Offline.OfflineSyncApi+IOfflineSyncApi]`
+- `ToolUp.Platform.Core` — 1 member:
+  - `ToolUp.Platform.RunOptions..ctor` — `ToolUp.Platform.RunOptions..ctor(Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.RunSlice], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.RunMethod])` → `ToolUp.Platform.RunOptions..ctor(Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.RunSlice], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.RunMethod], System.Boolean)`
+- `ToolUp.Scheduling.Core` — 8 members:
+  - `ToolUp.Scheduling.SchedulingApi+ISchedulingApi..ctor` — `ToolUp.Scheduling.SchedulingApi+ISchedulingApi..ctor(Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Scheduling.SchedulingTypes+BookableResource, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.Unit, ToolUp.Scheduling.SchedulingTypes+BookingError]]], Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Scheduling.SchedulingTypes+BookableResource]]], Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Scheduling.SchedulingTypes+BookableResource]]], Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Scheduling.SchedulingTypes+Booking, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Scheduling.SchedulingTypes+Booking, ToolUp.Scheduling.SchedulingTypes+BookingError]]], Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Scheduling.SchedulingTypes+Booking]]], Microsoft.FSharp.Core.FSharpFunc`2[System.Tuple`2[System.String, System.String], Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.Unit, ToolUp.Scheduling.SchedulingTypes+BookingError]]], Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Scheduling.SchedulingApi+RescheduleRequest, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Scheduling.SchedulingTypes+Booking, ToolUp.Scheduling.SchedulingTypes+BookingError]]], Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.Unit, ToolUp.Scheduling.SchedulingTypes+BookingError]]], Microsoft.FSharp.Core.FSharpFunc`2[System.Tuple`2[System.String, ToolUp.Scheduling.SchedulingTypes+DateRange], Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Scheduling.SchedulingTypes+Booking]]], Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Scheduling.SchedulingTypes+AvailabilityException, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.Unit, ToolUp.Scheduling.SchedulingTypes+BookingError]]], Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.Unit, ToolUp.Scheduling.SchedulingTypes+BookingError]]], Microsoft.FSharp.Core.FSharpFunc`2[System.Tuple`2[System.String, ToolUp.Scheduling.SchedulingTypes+DateRange], Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Scheduling.SchedulingTypes+AvailabilityException]]], Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Scheduling.SchedulingApi+SlotSearchRequest, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Scheduling.SchedulingTypes+TimeSlot]]], Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Scheduling.SchedulingTypes+Booking, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Scheduling.SchedulingTypes+BookingConflict]]], Microsoft.FSharp.Core.FSharpFunc`2[System.Tuple`2[ToolUp.Scheduling.SchedulingTypes+Booking, ToolUp.Scheduling.SchedulingTypes+DateRange], Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Scheduling.SchedulingTypes+Booking]]])` → `ToolUp.Scheduling.SchedulingApi+ISchedulingApi..ctor(Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Scheduling.SchedulingTypes+BookableResource, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.Unit, ToolUp.Scheduling.SchedulingApi+SchedulingError]]], Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Scheduling.SchedulingTypes+BookableResource]]], Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Scheduling.SchedulingTypes+BookableResource]]], Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Scheduling.SchedulingTypes+Booking, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Scheduling.SchedulingTypes+Booking, ToolUp.Scheduling.SchedulingTypes+BookingError]]], Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Scheduling.SchedulingTypes+Booking]]], Microsoft.FSharp.Core.FSharpFunc`2[System.Tuple`2[System.String, System.String], Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.Unit, ToolUp.Scheduling.SchedulingApi+SchedulingError]]], Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Scheduling.SchedulingApi+RescheduleRequest, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Scheduling.SchedulingTypes+Booking, ToolUp.Scheduling.SchedulingApi+SchedulingError]]], Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.Unit, ToolUp.Scheduling.SchedulingApi+SchedulingError]]], Microsoft.FSharp.Core.FSharpFunc`2[System.Tuple`2[System.String, ToolUp.Scheduling.SchedulingTypes+DateRange], Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Scheduling.SchedulingTypes+Booking]]], Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Scheduling.SchedulingTypes+AvailabilityException, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.Unit, ToolUp.Scheduling.SchedulingApi+SchedulingError]]], Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.Unit, ToolUp.Scheduling.SchedulingApi+SchedulingError]]], Microsoft.FSharp.Core.FSharpFunc`2[System.Tuple`2[System.String, ToolUp.Scheduling.SchedulingTypes+DateRange], Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Scheduling.SchedulingTypes+AvailabilityException]]], Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Scheduling.SchedulingApi+SlotSearchRequest, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Scheduling.SchedulingTypes+TimeSlot], ToolUp.Scheduling.SchedulingApi+SlotSearchRefusal]]], Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Scheduling.SchedulingTypes+Booking, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Scheduling.SchedulingTypes+BookingConflict]]], Microsoft.FSharp.Core.FSharpFunc`2[System.Tuple`2[ToolUp.Scheduling.SchedulingTypes+Booking, ToolUp.Scheduling.SchedulingTypes+DateRange], Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Scheduling.SchedulingTypes+Booking]]])`
+  - `ToolUp.Scheduling.SchedulingApi+ISchedulingApi.AddAvailabilityException` — `ToolUp.Scheduling.SchedulingApi+ISchedulingApi.AddAvailabilityException : Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Scheduling.SchedulingTypes+AvailabilityException, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.Unit, ToolUp.Scheduling.SchedulingTypes+BookingError]]] { get }` → `ToolUp.Scheduling.SchedulingApi+ISchedulingApi.AddAvailabilityException : Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Scheduling.SchedulingTypes+AvailabilityException, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.Unit, ToolUp.Scheduling.SchedulingApi+SchedulingError]]] { get }`
+  - `ToolUp.Scheduling.SchedulingApi+ISchedulingApi.Cancel` — `ToolUp.Scheduling.SchedulingApi+ISchedulingApi.Cancel : Microsoft.FSharp.Core.FSharpFunc`2[System.Tuple`2[System.String, System.String], Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.Unit, ToolUp.Scheduling.SchedulingTypes+BookingError]]] { get }` → `ToolUp.Scheduling.SchedulingApi+ISchedulingApi.Cancel : Microsoft.FSharp.Core.FSharpFunc`2[System.Tuple`2[System.String, System.String], Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.Unit, ToolUp.Scheduling.SchedulingApi+SchedulingError]]] { get }`
+  - `ToolUp.Scheduling.SchedulingApi+ISchedulingApi.FindAvailableSlots` — `ToolUp.Scheduling.SchedulingApi+ISchedulingApi.FindAvailableSlots : Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Scheduling.SchedulingApi+SlotSearchRequest, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Scheduling.SchedulingTypes+TimeSlot]]] { get }` → `ToolUp.Scheduling.SchedulingApi+ISchedulingApi.FindAvailableSlots : Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Scheduling.SchedulingApi+SlotSearchRequest, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Scheduling.SchedulingTypes+TimeSlot], ToolUp.Scheduling.SchedulingApi+SlotSearchRefusal]]] { get }`
+  - `ToolUp.Scheduling.SchedulingApi+ISchedulingApi.MarkNoShow` — `ToolUp.Scheduling.SchedulingApi+ISchedulingApi.MarkNoShow : Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.Unit, ToolUp.Scheduling.SchedulingTypes+BookingError]]] { get }` → `ToolUp.Scheduling.SchedulingApi+ISchedulingApi.MarkNoShow : Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.Unit, ToolUp.Scheduling.SchedulingApi+SchedulingError]]] { get }`
+  - `ToolUp.Scheduling.SchedulingApi+ISchedulingApi.RegisterResource` — `ToolUp.Scheduling.SchedulingApi+ISchedulingApi.RegisterResource : Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Scheduling.SchedulingTypes+BookableResource, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.Unit, ToolUp.Scheduling.SchedulingTypes+BookingError]]] { get }` → `ToolUp.Scheduling.SchedulingApi+ISchedulingApi.RegisterResource : Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Scheduling.SchedulingTypes+BookableResource, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.Unit, ToolUp.Scheduling.SchedulingApi+SchedulingError]]] { get }`
+  - `ToolUp.Scheduling.SchedulingApi+ISchedulingApi.RemoveAvailabilityException` — `ToolUp.Scheduling.SchedulingApi+ISchedulingApi.RemoveAvailabilityException : Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.Unit, ToolUp.Scheduling.SchedulingTypes+BookingError]]] { get }` → `ToolUp.Scheduling.SchedulingApi+ISchedulingApi.RemoveAvailabilityException : Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.Unit, ToolUp.Scheduling.SchedulingApi+SchedulingError]]] { get }`
+  - `ToolUp.Scheduling.SchedulingApi+ISchedulingApi.Reschedule` — `ToolUp.Scheduling.SchedulingApi+ISchedulingApi.Reschedule : Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Scheduling.SchedulingApi+RescheduleRequest, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Scheduling.SchedulingTypes+Booking, ToolUp.Scheduling.SchedulingTypes+BookingError]]] { get }` → `ToolUp.Scheduling.SchedulingApi+ISchedulingApi.Reschedule : Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Scheduling.SchedulingApi+RescheduleRequest, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Scheduling.SchedulingTypes+Booking, ToolUp.Scheduling.SchedulingApi+SchedulingError]]] { get }`
+
+#### Removed
+
+- `ToolUp.Facts.Server` — 1 member:
+  - `ToolUp.Facts.ToleranceReading+Compared.Item : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.ToleranceMove] { get }`
+- `ToolUp.Platform.Server.Scope` — 4 members:
+  - `ToolUp.Platform.Scope.SessionRegistry+SessionIdentity (class)`
+  - `ToolUp.Platform.Scope.SessionRegistry+SessionIdentity.ofAnonymousSession(System.String) : System.String`
+  - `ToolUp.Platform.Scope.SessionRegistry+SessionIdentity.ofCredential(System.String, System.String) : System.String`
+  - `ToolUp.Platform.Scope.SessionRegistry+SessionIdentity.ofSubject(ToolUp.Platform.Subject, Microsoft.FSharp.Core.FSharpOption`1[System.String]) : Microsoft.FSharp.Core.FSharpOption`1[System.String]`
+
+### `auth-providers` 0.42.0
+
+_Surface since `v0.48.0`: **breaking** — 2 packages moved; 10 members added, 7 members changed, 0 members removed._
+
+#### Added
+
+- `ToolUp.AuthProviders.GitHub` — 7 members:
+  - `ToolUp.AuthProviders.GitHubApi.checkToken(System.Net.Http.HttpClient, System.String, System.String, System.String, System.String, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.Unit, ToolUp.AuthProviders.GitHubApi+GitHubApiError]]`
+  - `ToolUp.AuthProviders.GitHubAuthConfig+GitHubAuthConfig.ClientId : System.String { get }`
+  - `ToolUp.AuthProviders.GitHubAuthConfig+GitHubAuthConfig.ClientSecretKey : System.String { get }`
+  - `ToolUp.AuthProviders.GitHubAuthConfig+GitHubAuthConfigModule.DefaultClientSecretKey : System.String (literal)`
+  - `ToolUp.AuthProviders.GitHubAuthConfig+GitHubAuthConfigModule.readClientSecret(ToolUp.Platform.Secrets+ISecretStore, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[System.String, System.String]]`
+  - `ToolUp.AuthProviders.GitHubAuthProvider.clientSecretValidator(ToolUp.Platform.Secrets+ISecretStore, ToolUp.AuthProviders.GitHubAuthConfig+GitHubAuthConfig) : ToolUp.Platform.ConfigValidation+IConfigValidator`
+  - `ToolUp.AuthProviders.GitHubAuthValidator.tryFromEnvWithSecretStore(ToolUp.Platform.Secrets+ISecretStore) : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.ConfigValidation+IConfigValidator]`
+- `ToolUp.AuthProviders.LdapActiveDirectory` — 3 members:
+  - `ToolUp.AuthProviders.LdapConfig+LdapConfigModule.MaxFailuresPerSource : System.Int32 (literal)`
+  - `ToolUp.AuthProviders.LdapConfig+LdapConfigModule.MaxFailuresPerUsername : System.Int32 (literal)`
+  - `ToolUp.AuthProviders.LdapConfig+LdapConfigModule.ThrottleWindowSeconds : System.Int32 (literal)`
+
+#### Changed
+
+- `ToolUp.AuthProviders.GitHub` — 7 members:
+  - `ToolUp.AuthProviders.GitHubAuthConfig+GitHubAuthConfig..ctor` — `ToolUp.AuthProviders.GitHubAuthConfig+GitHubAuthConfig..ctor(System.String, ToolUp.Platform.TokenLocation, Microsoft.FSharp.Collections.FSharpList`1[System.String], System.Int32, System.Boolean, System.String)` → `ToolUp.AuthProviders.GitHubAuthConfig+GitHubAuthConfig..ctor(System.String, System.String, System.String, ToolUp.Platform.TokenLocation, Microsoft.FSharp.Collections.FSharpList`1[System.String], System.Int32, System.Boolean, System.String)`
+  - `ToolUp.AuthProviders.GitHubAuthProvider.fromConfig` — `ToolUp.AuthProviders.GitHubAuthProvider.fromConfig(Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.ILogger], ToolUp.AuthProviders.GitHubAuthConfig+GitHubAuthConfig) : ToolUp.Platform.Auth+IAuthProvider` → `ToolUp.AuthProviders.GitHubAuthProvider.fromConfig(Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.ILogger], ToolUp.Platform.Secrets+ISecretStore, ToolUp.AuthProviders.GitHubAuthConfig+GitHubAuthConfig) : ToolUp.Platform.Auth+IAuthProvider`
+  - `ToolUp.AuthProviders.GitHubAuthProvider.fromConfigMetered` — `ToolUp.AuthProviders.GitHubAuthProvider.fromConfigMetered(Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.ILogger], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Infra.Metrics.IMetricsSink], ToolUp.AuthProviders.GitHubAuthConfig+GitHubAuthConfig) : ToolUp.Platform.Auth+IAuthProvider` → `ToolUp.AuthProviders.GitHubAuthProvider.fromConfigMetered(Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.ILogger], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Infra.Metrics.IMetricsSink], ToolUp.Platform.Secrets+ISecretStore, ToolUp.AuthProviders.GitHubAuthConfig+GitHubAuthConfig) : ToolUp.Platform.Auth+IAuthProvider`
+  - `ToolUp.AuthProviders.GitHubAuthProvider.fromConfigWith` — `ToolUp.AuthProviders.GitHubAuthProvider.fromConfigWith(System.Net.Http.HttpClient, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.ILogger], ToolUp.AuthProviders.GitHubAuthConfig+GitHubAuthConfig) : ToolUp.Platform.Auth+IAuthProvider` → `ToolUp.AuthProviders.GitHubAuthProvider.fromConfigWith(System.Net.Http.HttpClient, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.ILogger], ToolUp.Platform.Secrets+ISecretStore, ToolUp.AuthProviders.GitHubAuthConfig+GitHubAuthConfig) : ToolUp.Platform.Auth+IAuthProvider`
+  - `ToolUp.AuthProviders.GitHubAuthProvider.fromConfigWithMetrics` — `ToolUp.AuthProviders.GitHubAuthProvider.fromConfigWithMetrics(System.Net.Http.HttpClient, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.ILogger], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Infra.Metrics.IMetricsSink], ToolUp.AuthProviders.GitHubAuthConfig+GitHubAuthConfig) : ToolUp.Platform.Auth+IAuthProvider` → `ToolUp.AuthProviders.GitHubAuthProvider.fromConfigWithMetrics(System.Net.Http.HttpClient, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.ILogger], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Infra.Metrics.IMetricsSink], ToolUp.Platform.Secrets+ISecretStore, ToolUp.AuthProviders.GitHubAuthConfig+GitHubAuthConfig) : ToolUp.Platform.Auth+IAuthProvider`
+  - `ToolUp.AuthProviders.GitHubAuthProvider.fromEnv` — `ToolUp.AuthProviders.GitHubAuthProvider.fromEnv(Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.ILogger]) : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Auth+IAuthProvider]` → `ToolUp.AuthProviders.GitHubAuthProvider.fromEnv(Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.ILogger], ToolUp.Platform.Secrets+ISecretStore, System.String) : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Auth+IAuthProvider]`
+  - `ToolUp.AuthProviders.GitHubAuthProvider.fromEnvMetered` — `ToolUp.AuthProviders.GitHubAuthProvider.fromEnvMetered(Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.ILogger], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Infra.Metrics.IMetricsSink]) : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Auth+IAuthProvider]` → `ToolUp.AuthProviders.GitHubAuthProvider.fromEnvMetered(Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.ILogger], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Infra.Metrics.IMetricsSink], ToolUp.Platform.Secrets+ISecretStore, System.String) : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Auth+IAuthProvider]`
+
+### `data-sources` 0.41.3
+
+_Surface since `v0.48.0`: **additive** — 6 packages moved; 33 members added, 0 members changed, 0 members removed._
+
+#### Added
+
+- `ToolUp.DataSources.Athena` — 1 member:
+  - `ToolUp.DataSources.Athena.AthenaDataSource.createWithAmbientCredentials(ToolUp.Platform.Secrets+ISecretStore, Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Platform.Infra.DataSourceCallContext, System.Boolean]) : ToolUp.Platform.Infra.IDataSource`
+- `ToolUp.DataSources.BigQuery` — 1 member:
+  - `ToolUp.DataSources.BigQuery.BigQueryDataSource.createWithAmbientCredentials(ToolUp.Platform.Secrets+ISecretStore, Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Platform.Infra.DataSourceCallContext, System.Boolean]) : ToolUp.Platform.Infra.IDataSource`
+- `ToolUp.DataSources.Common` — 26 members:
+  - `ToolUp.DataSources.Common.Csv.ofReaderWithin(ToolUp.DataSources.Common.ResultCap, System.Data.Common.DbDataReader) : Microsoft.FSharp.Control.FSharpAsync`1[System.Byte[]]`
+  - `ToolUp.DataSources.Common.ResultCap (class)`
+  - `ToolUp.DataSources.Common.ResultCap..ctor(System.Int64, System.Int64)`
+  - `ToolUp.DataSources.Common.ResultCap.MaxBytes : System.Int64 { get }`
+  - `ToolUp.DataSources.Common.ResultCap.MaxRows : System.Int64 { get }`
+  - `ToolUp.DataSources.Common.ResultCapExceeded (class)`
+  - `ToolUp.DataSources.Common.ResultCapExceeded..ctor()`
+  - `ToolUp.DataSources.Common.ResultCapExceeded..ctor(ToolUp.DataSources.Common.ResultCapLimit, System.Int64)`
+  - `ToolUp.DataSources.Common.ResultCapExceeded.limit : ToolUp.DataSources.Common.ResultCapLimit { get }`
+  - `ToolUp.DataSources.Common.ResultCapExceeded.maximum : System.Int64 { get }`
+  - `ToolUp.DataSources.Common.ResultCapLimit (class)`
+  - `ToolUp.DataSources.Common.ResultCapLimit+Tags (class)`
+  - `ToolUp.DataSources.Common.ResultCapLimit+Tags.Bytes : System.Int32 (literal)`
+  - `ToolUp.DataSources.Common.ResultCapLimit+Tags.Rows : System.Int32 (literal)`
+  - `ToolUp.DataSources.Common.ResultCapLimit.Bytes : ToolUp.DataSources.Common.ResultCapLimit { get }`
+  - `ToolUp.DataSources.Common.ResultCapLimit.IsBytes : System.Boolean { get }`
+  - `ToolUp.DataSources.Common.ResultCapLimit.IsRows : System.Boolean { get }`
+  - `ToolUp.DataSources.Common.ResultCapLimit.Rows : ToolUp.DataSources.Common.ResultCapLimit { get }`
+  - `ToolUp.DataSources.Common.ResultCapLimit.Tag : System.Int32 { get }`
+  - `ToolUp.DataSources.Common.ResultCapModule (class)`
+  - … and 6 more — `git diff v0.48.0 v0.49.0 -- api-baselines/ToolUp.DataSources.Common.approved.txt`
+- `ToolUp.DataSources.Redshift` — 1 member:
+  - `ToolUp.DataSources.Redshift.RedshiftDataSource.createWithAmbientCredentials(ToolUp.Platform.Secrets+ISecretStore, Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Platform.Infra.DataSourceCallContext, System.Boolean]) : ToolUp.Platform.Infra.IDataSource`
+- `ToolUp.DataSources.Sql` — 3 members:
+  - `ToolUp.DataSources.Sql.SqlDataSource.DefaultMaxCommandTimeoutSeconds : System.Int32 (literal)`
+  - `ToolUp.DataSources.Sql.SqlDataSource.clampCommandTimeout(System.Int32) : System.Int32`
+  - `ToolUp.DataSources.Sql.SqlDataSource.configureMaxCommandTimeout(System.Int32) : System.Void`
+- `ToolUp.DataSources.Synapse` — 1 member:
+  - `ToolUp.DataSources.Synapse.SynapseDataSource.createWithAmbientCredentials(ToolUp.Platform.Secrets+ISecretStore, Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Platform.Infra.DataSourceCallContext, System.Boolean]) : ToolUp.Platform.Infra.IDataSource`
+
+### `media` 0.39.10
+
+_Surface since `v0.48.0`: **additive** — 1 package moved; 28 members added, 0 members changed, 0 members removed._
+
+#### Added
+
+- `ToolUp.Media.FFmpeg` — 28 members:
+  - `ToolUp.Media.FFmpeg.FFmpegMediaProvider+FFmpegLimits (class)`
+  - `ToolUp.Media.FFmpeg.FFmpegMediaProvider+FFmpegLimits..ctor(System.TimeSpan, System.Int32)`
+  - `ToolUp.Media.FFmpeg.FFmpegMediaProvider+FFmpegLimits.Default : ToolUp.Media.FFmpeg.FFmpegMediaProvider+FFmpegLimits { get }`
+  - `ToolUp.Media.FFmpeg.FFmpegMediaProvider+FFmpegLimits.MaxConcurrentDerivations : System.Int32 { get }`
+  - `ToolUp.Media.FFmpeg.FFmpegMediaProvider+FFmpegLimits.RunTimeout : System.TimeSpan { get }`
+  - `ToolUp.Media.FFmpeg.FFmpegMediaProvider+FFmpegRunFailure (class)`
+  - `ToolUp.Media.FFmpeg.FFmpegMediaProvider+FFmpegRunFailure+Exited (class)`
+  - `ToolUp.Media.FFmpeg.FFmpegMediaProvider+FFmpegRunFailure+Exited.exe : System.String { get }`
+  - `ToolUp.Media.FFmpeg.FFmpegMediaProvider+FFmpegRunFailure+Exited.exitCode : System.Int32 { get }`
+  - `ToolUp.Media.FFmpeg.FFmpegMediaProvider+FFmpegRunFailure+Exited.stderrTail : System.String { get }`
+  - `ToolUp.Media.FFmpeg.FFmpegMediaProvider+FFmpegRunFailure+LaunchFailed (class)`
+  - `ToolUp.Media.FFmpeg.FFmpegMediaProvider+FFmpegRunFailure+LaunchFailed.exe : System.String { get }`
+  - `ToolUp.Media.FFmpeg.FFmpegMediaProvider+FFmpegRunFailure+LaunchFailed.reason : System.String { get }`
+  - `ToolUp.Media.FFmpeg.FFmpegMediaProvider+FFmpegRunFailure+Tags (class)`
+  - `ToolUp.Media.FFmpeg.FFmpegMediaProvider+FFmpegRunFailure+Tags.Exited : System.Int32 (literal)`
+  - `ToolUp.Media.FFmpeg.FFmpegMediaProvider+FFmpegRunFailure+Tags.LaunchFailed : System.Int32 (literal)`
+  - `ToolUp.Media.FFmpeg.FFmpegMediaProvider+FFmpegRunFailure+Tags.TimedOut : System.Int32 (literal)`
+  - `ToolUp.Media.FFmpeg.FFmpegMediaProvider+FFmpegRunFailure+TimedOut (class)`
+  - `ToolUp.Media.FFmpeg.FFmpegMediaProvider+FFmpegRunFailure+TimedOut.exe : System.String { get }`
+  - `ToolUp.Media.FFmpeg.FFmpegMediaProvider+FFmpegRunFailure+TimedOut.limit : System.TimeSpan { get }`
+  - … and 8 more — `git diff v0.48.0 v0.49.0 -- api-baselines/ToolUp.Media.FFmpeg.approved.txt`
+
+### `report-renderers` 0.40.0
+
+_Surface since `v0.48.0`: **additive** — 1 package moved; 7 members added, 0 members changed, 0 members removed._
+
+#### Added
+
+- `ToolUp.Reporting.HtmlPdf` — 7 members:
+  - `ToolUp.Reporting.HtmlPdf.HtmlPdfContentPolicy (class)`
+  - `ToolUp.Reporting.HtmlPdf.HtmlPdfContentPolicy..ctor(Microsoft.FSharp.Collections.FSharpList`1[System.String], System.Boolean)`
+  - `ToolUp.Reporting.HtmlPdf.HtmlPdfContentPolicy.AllowedAssetOrigins : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }`
+  - `ToolUp.Reporting.HtmlPdf.HtmlPdfContentPolicy.JavaScriptEnabled : System.Boolean { get }`
+  - `ToolUp.Reporting.HtmlPdf.HtmlPdfContentPolicyModule (class)`
+  - `ToolUp.Reporting.HtmlPdf.HtmlPdfContentPolicyModule.defaults : ToolUp.Reporting.HtmlPdf.HtmlPdfContentPolicy { get }`
+  - `ToolUp.Reporting.HtmlPdf.HtmlPdfReportRenderer.createWithContentPolicy(ToolUp.Reporting.HtmlPdf.HtmlPdfRendererConfig, ToolUp.Reporting.HtmlPdf.HtmlPdfContentPolicy) : ToolUp.Reporting.IReportRenderer`
+
+### `stripe` 0.3.0
+
+_Surface since `v0.48.0`: **breaking** — 2 packages moved; 10 members added, 0 members changed, 1 member removed._
+
+#### Added
+
+- `ToolUp.Stripe.Server` — 2 members:
+  - `ToolUp.Stripe.Server.IWebhookIdempotencyRelease (interface)`
+  - `ToolUp.Stripe.Server.IWebhookIdempotencyRelease.Release(System.String) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.Unit]`
+- `ToolUp.Stripe.TierToken` — 8 members:
+  - `ToolUp.Stripe.TierToken.Cookie.resolveFromRequestForSubject(ToolUp.Stripe.TierToken.CookieConfig, Microsoft.AspNetCore.Http.HttpContext, System.DateTimeOffset, System.Byte[], Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpOption`1[System.Int64]]], System.String) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Stripe.TierToken.Tier]]`
+  - `ToolUp.Stripe.TierToken.Token.validateForSubject(Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpOption`1[System.Int64]]], System.String, System.DateTimeOffset, System.String, System.Byte[]) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Stripe.TierToken.Tier, ToolUp.Stripe.TierToken.ValidateError]]`
+  - `ToolUp.Stripe.TierToken.ValidateError+Tags.SubjectMismatch : System.Int32 (literal)`
+  - `ToolUp.Stripe.TierToken.ValidateError+Tags.UnboundToken : System.Int32 (literal)`
+  - `ToolUp.Stripe.TierToken.ValidateError.IsSubjectMismatch : System.Boolean { get }`
+  - `ToolUp.Stripe.TierToken.ValidateError.IsUnboundToken : System.Boolean { get }`
+  - `ToolUp.Stripe.TierToken.ValidateError.SubjectMismatch : ToolUp.Stripe.TierToken.ValidateError { get }`
+  - `ToolUp.Stripe.TierToken.ValidateError.UnboundToken : ToolUp.Stripe.TierToken.ValidateError { get }`
+
+#### Removed
+
+- `ToolUp.Stripe.TierToken` — 1 member:
+  - `ToolUp.Stripe.TierToken.Cookie.issue(ToolUp.Stripe.TierToken.CookieConfig, Microsoft.AspNetCore.Http.HttpContext, ToolUp.Stripe.TierToken.Tier, System.Int32, System.Byte[]) : Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.Unit, ToolUp.Stripe.TierToken.MintError]`
+
+### `webhooks` 0.2.0-alpha
+
+_Surface since `v0.48.0`: **additive** — 1 package moved; 8 members added, 0 members changed, 0 members removed._
+
+#### Added
+
+- `ToolUp.Webhooks.Core` — 8 members:
+  - `ToolUp.Webhooks.IWebhookDedupStore.Release(System.String, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.Unit]`
+  - `ToolUp.Webhooks.WebhookError+SecretTooShort (class)`
+  - `ToolUp.Webhooks.WebhookError+SecretTooShort.minimumBytes : System.Int32 { get }`
+  - `ToolUp.Webhooks.WebhookError+Tags.SecretTooShort : System.Int32 (literal)`
+  - `ToolUp.Webhooks.WebhookError.IsSecretTooShort : System.Boolean { get }`
+  - `ToolUp.Webhooks.WebhookSchemeModule.validate(ToolUp.Webhooks.WebhookScheme) : Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.Unit, System.String]`
+  - `ToolUp.Webhooks.WebhookVerifier.MinimumSecretBytes : System.Int32 (literal)`
+  - `ToolUp.Webhooks.WebhookVerifier.dedupKey(ToolUp.Webhooks.VerifiedWebhook) : System.String`
+
 ## [0.48.0] — 2026-12-06
 
 Migration notes:
