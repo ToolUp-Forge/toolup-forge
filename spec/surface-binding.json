@@ -1,6 +1,6 @@
 {
   "profile": "server-app-host",
-  "profileVersion": "8.6",
+  "profileVersion": "8.7",
   "note": "forge's binding of the profile's registered tokens to its own composable surface. Not part of the wire format and not normative for any other evaluator: a token is a wire spelling, and this file says which forge type, field or builder each one reduces to. It also names the parts of forge's reflected surface the profile deliberately does not register, each with its reason, so a forge release that grows its surface fails the surface check until the profile either registers the addition or says here why it does not.",
   "bases": {
     "serverApp": { "assembly": "ToolUp.Platform.Server", "type": "ToolUp.Platform.Compose.ServerApp" },
@@ -578,7 +578,35 @@
       { "assembly": "ToolUp.Facts.Core", "type": "ToolUp.Facts.DisclosureTaintConfigModule", "member": "routineClears" }
     ]
   },
-  "standingSubscription": {
+  "modelledFacts": {
+    "note": "What each member of the node kind of profile section P3.27 reduces to in forge, and the compose step the kind reduces to. Neither member is a ServerConfig field, so each is bound here and not under settings. Each backend token reduces to the builder that composes its store, and assistantTools to the builder that declares the tools, so a composition carrying the node and an application root composing the same builders compose the same store and the same tools.",
+    "members": {
+      "backend": {
+        "reducesTo": "The builder that composes the store the token names. blob is FactsCompose.withModelledFactStore alone, the store over the composed IBlobStorage under each scope's _modelled_facts/. postgres is PostgresModelledFactStoreCompose.withPostgresModelledFactStore besides, given the connection string and options the deployment supplies, whose store replaces the blob one in either order. Absent, blob.",
+        "absent": "blob",
+        "tokens": {
+          "blob": { "assembly": "ToolUp.Facts.Server", "type": "ToolUp.Facts.FactsCompose", "member": "withModelledFactStore" },
+          "postgres": { "assembly": "ToolUp.FactStores.Postgres", "type": "ToolUp.FactStores.Postgres.PostgresModelledFactStoreCompose", "member": "withPostgresModelledFactStore" }
+        }
+      },
+      "assistantTools": {
+        "reducesTo": "FactsCompose.withModelledFactTools when the member is true: query_modelled_facts and list_modelled_fact_models declared on ServerApp.AITools beside the fact tools, reading the composed IModelledFactStore and the fact tier's IFactDisclosureGate. Absent or false, nothing is declared and the assistant has no read of the store.",
+        "absent": "false",
+        "assembly": "ToolUp.Facts.Server",
+        "type": "ToolUp.Facts.FactsCompose",
+        "member": "withModelledFactTools"
+      }
+    },
+    "compose": [
+      {
+        "assembly": "ToolUp.Facts.Server",
+        "type": "ToolUp.Facts.FactsCompose",
+        "member": "withModelledFactStore",
+        "since": "profile 8.7; first carried by the forge release after 0.49.0",
+        "reducesTo": "The modelled fact store beside the fact tier, registered only where no IModelledFactStore is registered yet, so a backend's companion store wins in either order. It needs nothing from the fact tier and composes whatever the FactStore setting says."
+      }
+    ]
+  },  "standingSubscription": {
     "timeZone": {
       "reducesTo": "The TimeZone of the StandingReportSubscription the reduction declares: the subscription's job is registered on a ZonedCronTrigger, so its schedule is read on that zone's wall clock, and a zone the host cannot resolve as an IANA id refuses the start with UnknownTimeZone (profile section P4.103). Absent, it is None and the job is the UTC CronTrigger it always was. A subscription's zone is not a ServerConfig setting, so the member is bound here and not under settings.",
       "assembly": "ToolUp.Reporting.Core",

@@ -3,7 +3,7 @@
   "formatVersion": 1,
   "profile": "server-app-host",
   "profileKind": "vocabulary",
-  "profileVersion": "8.6",
+  "profileVersion": "8.7",
   "registry": "../registry.json",
   "conformanceFamilies": [
     "document",
@@ -3440,6 +3440,52 @@
       "reject": "token-unregistered",
       "detect": "profile",
       "description": "A declassification routine whose budget's withhold charge is never, outside section P2.32's closed vocabulary, whose tokens are charged and free. The vector declares no forecasts node, so it says nothing about a forecast; its ceiling is a count string from 1 and every rule of the routine is met, so it exhibits this class and no other."
+    },
+    {
+      "id": "profile-server-app-host/modelled-facts",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "round-trip",
+      "file": "profile-server-app-host/modelled-facts.json",
+      "sha256": "dedede8431aaa3ea3a19c1e40de4af576e13460d89c922303d7560d76e4ccfc1",
+      "description": "A modelledFacts node (8.7, section P3.27) keeping its records in the postgres backend and giving the assistant its tools, over the ai layer, so section P4.120 is met, and over the fact tier the FactStore setting composes, whose disclosure gate judges every record the tools read, so section P4.121 is. Synthetic: no application's composition is copied. An emitter that drops the node's empty children, writes the backend in another case or writes assistantTools as a JSON boolean fails it."
+    },
+    {
+      "id": "profile-server-app-host/reject-modelled-facts-unknown-backend",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-modelled-facts-unknown-backend.json",
+      "sha256": "49a72fa35aa57cf4458e819cf73fdf9256a3d7afa7f74fd7fbe78e759be37e86",
+      "reject": "token-unregistered",
+      "detect": "profile",
+      "description": "The modelled-facts round-trip vector with the backend sqlite, outside section P2.33's closed vocabulary of blob and postgres. The ai layer and the fact tier are composed, so the vector exhibits this class and neither of section P4.120's and section P4.121's."
+    },
+    {
+      "id": "profile-server-app-host/reject-modelled-fact-tools-without-ai",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-modelled-fact-tools-without-ai.json",
+      "sha256": "4e3524747a13cb152a7f8433b416b316d4ade250d39636ee20d213dd10c835ac",
+      "reject": "modelled-fact-tools-without-ai",
+      "detect": "profile",
+      "description": "A modelledFacts node giving the assistant its tools in a composition whose layers carry neither ai nor rag (section P4.120): there is no assistant to give them to. The fact tier is composed and the backend is the default, so the vector exhibits this class and no other. The same node with assistantTools absent stands here."
+    },
+    {
+      "id": "profile-server-app-host/reject-modelled-fact-tools-without-tier",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-modelled-fact-tools-without-tier.json",
+      "sha256": "128f4ea45e1c20a081637d323f173c9d49d5af5969bac435f486e594395c1ea3",
+      "reject": "modelled-fact-tools-without-tier",
+      "detect": "profile",
+      "description": "A modelledFacts node giving the assistant its tools over the ai layer in a composition whose FactStore setting composes no fact tier (section P4.121): there is no disclosure gate to judge the records the tools read. The same node with assistantTools absent, keeping its store alone, stands here."
     }
   ]
 }
