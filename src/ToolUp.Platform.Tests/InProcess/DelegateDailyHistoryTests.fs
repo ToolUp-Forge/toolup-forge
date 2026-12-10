@@ -1560,6 +1560,296 @@ let private forwardingTests = [
         }
 ]
 
+// ─── The orphan sweep at the end of a run ────────────────────────────
+
+/// A blob store that logs every operation under the delegate layout as
+/// (kind, name, names listed), and refuses deletes on demand.
+type private SweepLog(inner: IBlobStorage) =
+    let log = ConcurrentQueue<string * string * int>()
+    let note kind (name: string) listed = log.Enqueue((kind, name, listed))
+
+    /// While true, every `Delete` is refused.
+    member val Refusing = false with get, set
+
+    /// How many operations have been logged; `Since` reads from here on.
+    member _.Mark = log.Count
+
+    /// The operations logged since `mark`.
+    member _.Since(mark: int) = log |> Seq.skip mark |> List.ofSeq
+
+    interface IBlobStorage with
+        member _.CanComposeFrom = false
+
+        member _.ComposeFrom(_, _, _) =
+            ToolUp.Platform.BlobStorage.composeNotSupported "test double"
+
+        member _.Upload(container, blobName, content) =
+            note "write" blobName 0
+            inner.Upload(container, blobName, content)
+
+        member _.Download(container, blobName) =
+            note "read" blobName 0
+            inner.Download(container, blobName)
+
+        member this.Delete(container, blobName) =
+            note "delete" blobName 0
+
+            if this.Refusing then
+                async { return Error(sprintf "refused: %s" blobName) }
+            else
+                inner.Delete(container, blobName)
+
+        member _.List(container, prefix) = async {
+            let! names = inner.List(container, prefix)
+            note "list" prefix names.Length
+            return names
+        }
+
+        member _.Exists(container, blobName) =
+            note "exists" blobName 0
+            inner.Exists(container, blobName)
+
+        member _.GetMetadata(container, blobName) =
+            note "metadata" blobName 0
+            inner.GetMetadata(container, blobName)
+
+        member _.DownloadRange(container, blobName, offset, length) =
+            note "read" blobName 0
+            inner.DownloadRange(container, blobName, offset, length)
+
+        member _.Erase(container, prefix, policy, dryRun) =
+            inner.Erase(container, prefix, policy, dryRun)
+
+/// What a run's end read of the runs before it.
+type private SweepCost = {
+    /// Run records read or probed, the ending run's own excepted.
+    EarlierRecords: int
+    /// Names returned by listings of the kept provenance and methods.
+    KeptNamesListed: int
+}
+
+/// The delegate writer alone over a logging store: the table, in replace
+/// mode, one day committed a run.
+type private SweepWorld = {
+    Log: SweepLog
+    Writer: IFactTableWriter
+    Scope: ResolvedScope
+}
+
+let private sweepWorld () : SweepWorld =
+    let ticks = ref 0
+
+    let clock () =
+        ticks.Value <- ticks.Value + 1
+        DateTime(2027, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddSeconds(float ticks.Value)
+
+    let log = SweepLog(InMemoryBlobStorage())
+    let blobs = log :> IBlobStorage
+    let events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
+    let tables = tablesFor FactTableHistoryMode.Replace DelegateFact.Destination
+
+    let delegates =
+        match DelegateFacts.resolve tables (Some registry) [ TableId ] with
+        | Ok ds -> ds
+        | Error e -> failtestf "resolve: %s" e
+
+    let store =
+        DelegatedFactStore.create
+            (BlobFactStore.createWithRegistryAndClock blobs events (Some registry) clock)
+            blobs
+            delegates
+            (Some registry)
+            clock
+        :> IFactStore
+
+    {
+        Log = log
+        Writer =
+            DelegatedFactStore.writer None blobs events tables (Some registry) delegates (fun () -> Some store) clock
+        Scope = TestScope.resolved ("team-" + Guid.NewGuid().ToString("N"))
+    }
+
+let private sweepMethod = DeclaredMethod.create "shop.load" "v1"
+
+let private sweepOk label (r: Async<Result<'T, FactTableWriteError>>) : 'T =
+    match Async.RunSynchronously r with
+    | Ok v -> v
+    | Error e -> failtestf "%s: %s" label (FactTableWriteError.describe e)
+
+/// Open day `n`'s run, with the method when `declared`, and stage its rows.
+let private openDay (w: SweepWorld) (declared: bool) (n: int) : FactTableRunRecord =
+    let options =
+        FactTableRunOptions.none
+        |> FactTableRunOptions.forSlice (day n)
+        |> fun o ->
+            if declared then
+                FactTableRunOptions.withMethod sweepMethod o
+            else
+                o
+
+    let run =
+        sweepOk (sprintf "open day %d" n) (w.Writer.OpenRun(w.Scope, TableId, options = options))
+
+    sweepOk (sprintf "write day %d" n) (w.Writer.WriteRows(w.Scope, run.RunId, rowsOf n 0m))
+    |> ignore
+
+    run
+
+/// What `ended` cost of the runs before `runId`.
+let private sweepCostOf (w: SweepWorld) (mark: int) (runId: string) : SweepCost =
+    let ops = w.Log.Since mark
+
+    {
+        EarlierRecords =
+            ops
+            |> List.filter (fun (kind, name, _) ->
+                (kind = "read" || kind = "exists")
+                && name.StartsWith(DelegateRoot + "runs/", StringComparison.Ordinal)
+                && not (name.Contains runId))
+            |> List.length
+        KeptNamesListed =
+            ops
+            |> List.filter (fun (kind, name, _) ->
+                kind = "list"
+                && (name.StartsWith(DelegateRoot + "methods/", StringComparison.Ordinal)
+                    || name.StartsWith(DelegateRoot + "provenance/", StringComparison.Ordinal)))
+            |> List.sumBy (fun (_, _, listed) -> listed)
+    }
+
+/// Commit day `n`, and what its end read of the runs before it.
+let private commitDay (w: SweepWorld) (declared: bool) (n: int) : SweepCost =
+    let run = openDay w declared n
+    let mark = w.Log.Mark
+
+    sweepOk (sprintf "commit day %d" n) (w.Writer.Commit(w.Scope, run.RunId))
+    |> ignore
+
+    sweepCostOf w mark run.RunId
+
+/// Abandon day `n`'s run, and what its end read of the runs before it.
+let private abandonDay (w: SweepWorld) (declared: bool) (n: int) : SweepCost =
+    let run = openDay w declared n
+    let mark = w.Log.Mark
+
+    sweepOk (sprintf "abandon day %d" n) (w.Writer.Abandon(w.Scope, run.RunId, "ended"))
+    |> ignore
+
+    sweepCostOf w mark run.RunId
+
+/// The blobs at rest under the delegate layout's `area`.
+let private atRestUnder (w: SweepWorld) (area: string) =
+    (w.Log :> IBlobStorage).List(w.Scope.ScopeId, DelegateRoot + area)
+    |> Async.RunSynchronously
+
+/// The run counts the end of a run is measured after.
+let private sweepCounts = [ 5; 50; 500 ]
+
+/// Commit runs until each count in `sweepCounts` is committed, and measure
+/// the end of the run after each.
+let private sweepCurve (declared: bool) : (int * SweepCost) list =
+    let w = sweepWorld ()
+    let last = List.max sweepCounts
+
+    [
+        for n in 1 .. last + 1 do
+            let cost = commitDay w declared n
+
+            if sweepCounts |> List.contains (n - 1) then
+                yield n - 1, cost
+    ]
+
+let private sweepCurves =
+    lazy
+        [
+            "with a declared method", sweepCurve true
+            "without a method", sweepCurve false
+        ]
+
+let private sweepTests = [
+    test "the record: what a run's end reads of the runs before it, at 5, 50 and 500 committed runs" {
+        for name, curve in sweepCurves.Force() do
+            for committed, cost in curve do
+                printfn
+                    "[DelegateDailyHistory] sweep, %s, after %d committed runs: %d earlier run records read or probed, %d kept names listed"
+                    name
+                    committed
+                    cost.EarlierRecords
+                    cost.KeptNamesListed
+    }
+
+    test "a run's end reads as many earlier run records after 500 committed runs as after 5 (1573)" {
+        for name, curve in sweepCurves.Force() do
+            let first = snd curve.Head
+
+            for committed, cost in curve do
+                Expect.equal cost first (sprintf "%s: the end of a run after %d committed runs" name committed)
+    }
+
+    test "a run whose leftovers the store refused is reclaimed by a later run's end, at the same cost (1573)" {
+        let w = sweepWorld ()
+
+        for n in 1..3 do
+            commitDay w true n |> ignore
+
+        let settled = commitDay w true 4
+        w.Log.Refusing <- true
+        let refused = abandonDay w true 5
+        w.Log.Refusing <- false
+        Expect.isNonEmpty (atRestUnder w "methods/") "the abandoned run's method is at rest"
+
+        Expect.hasLength (atRestUnder w "staged/") 1 "and so is its staged batch"
+
+        let retried = commitDay w true 6
+        let abandoned = (atRestUnder w "runs/").Length
+
+        Expect.isEmpty (atRestUnder w "staged/") "the later run's end reclaimed the staged batch"
+
+        Expect.equal (atRestUnder w "methods/").Length 5 "and the abandoned run's method, keeping every committed run's"
+
+        Expect.equal abandoned 6 "every run's record stays"
+        Expect.equal refused.KeptNamesListed 0 "the refused end listed no kept provenance"
+        Expect.equal retried.KeptNamesListed 0 "nor did the end that reclaimed it"
+
+        Expect.isLessThanOrEqual
+            retried.EarlierRecords
+            (settled.EarlierRecords + 2)
+            "the reclaiming end probed and read the refused run's record and no other earlier run's"
+
+        let after = commitDay w true 7
+        Expect.equal after settled "once reclaimed, a run's end costs what it did before"
+    }
+
+    test "a scope an earlier release wrote is walked once, by the first run's end, and never again (1573)" {
+        let w = sweepWorld ()
+
+        for n in 1..5 do
+            commitDay w true n |> ignore
+
+        // An earlier release's leftovers: an abandoned run's staged batch and
+        // method, which a refused delete left, and no record of the sweep.
+        w.Log.Refusing <- true
+        abandonDay w true 6 |> ignore
+        w.Log.Refusing <- false
+
+        for name in
+            (w.Log :> IBlobStorage).List(w.Scope.ScopeId, DelegateRoot + "sweep")
+            |> Async.RunSynchronously do
+            (w.Log :> IBlobStorage).Delete(w.Scope.ScopeId, name)
+            |> Async.RunSynchronously
+            |> Result.defaultWith (fun e -> failtestf "forget the sweep: %s" e)
+
+        let walked = commitDay w true 7
+        Expect.isGreaterThan walked.KeptNamesListed 0 "the first run's end walked the kept provenance"
+        Expect.isEmpty (atRestUnder w "staged/") "and reclaimed the earlier release's staged batch"
+        Expect.equal (atRestUnder w "methods/").Length 6 "and its method, keeping every committed run's"
+
+        let next = commitDay w true 8
+        Expect.equal next.KeptNamesListed 0 "the next run's end walks nothing"
+        let later = commitDay w true 9
+        Expect.equal later next "and neither does any after it"
+    }
+]
+
 let tests =
     testSequenced
     <| testList "Phase 1542 — a delegated day-grain table over a year of daily deliveries" [
@@ -1598,4 +1888,6 @@ let tests =
             testList mode (costTests mode year @ answerTests mode year)
 
         testList "writer decorators forward the run observation" forwardingTests
+
+        testList "the orphan sweep at the end of a run" sweepTests
     ]

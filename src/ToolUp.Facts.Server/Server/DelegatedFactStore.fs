@@ -196,6 +196,16 @@ type internal DelegateCommitRecord = {
     Written: FactTablePeriodEntry list
 }
 
+/// What the end of a run owes the runs that ended before it: those whose
+/// leftovers a refused delete left at rest, or whose record could not be
+/// read. It grows with what the store refused, never with the runs the scope
+/// committed, and its presence says the scope's leftovers from before it was
+/// kept have been walked.
+type internal DelegateSweepRecord = {
+    /// The ended runs a later end retries.
+    Owed: string list
+}
+
 /// Where the rows of a committed state of a delegated table are kept.
 [<RequireQualifiedAccess>]
 type internal DelegateImage =
@@ -2279,13 +2289,98 @@ type DelegateTableWriter
         return! FactTableOrphanSweep.run storage scopeId orphanLayout spared
     }
 
-    // The end of every run: its terminal record is persisted, so the sweep
-    // reclaims its leftovers and retries any earlier run's the store
-    // refused. What a refused delete leaves stays listed, and the scope's
-    // next run (or a host's `SweepOrphans`) sweeps it again.
-    let endRun (scopeId: string) = async {
-        let! _ = sweepOrphans scopeId
-        ()
+    let sweepName = tables.Root + "sweep.json"
+
+    // Reclaim what an ended run left, and what earlier ends were refused:
+    // the staged rows of every ended run (listed beside the open runs'), and
+    // the provenance and method of an ended run the layout does not keep,
+    // found by name — never by listing what every committed run keeps.
+    // Answers the runs still owed: a refused delete, or a record that could
+    // not be read.
+    let reclaim (scopeId: string) (ended: FactTableRunRecord) (owed: string list) = async {
+        let! staged = storage.List(scopeId, tables.StagedRoot)
+
+        let stagedByRun =
+            staged
+            |> List.choose (fun name ->
+                let rest = name.Substring tables.StagedRoot.Length
+
+                match rest.IndexOf '/' with
+                | slash when slash > 0 -> Some(rest.Substring(0, slash), name)
+                | _ -> None)
+            |> List.groupBy fst
+            |> List.map (fun (runId, names) -> runId, names |> List.map snd)
+            |> Map.ofList
+
+        let present (name: string) = async {
+            let! exists = storage.Exists(scopeId, name)
+            return if exists then Some name else None
+        }
+
+        // Whether the run is still owed after its leftovers' deletes.
+        let settle (runId: string) = async {
+            let! record =
+                if runId = ended.RunId then
+                    async.Return(Ok(Some ended))
+                else
+                    FactTableRunRecordIo.tryGet storage scopeId (tables.RecordName runId)
+
+            match record with
+            | Error _ -> return true
+            | Ok None -> return false
+            | Ok(Some run) ->
+                match run.Status with
+                | FactTableRunStatus.Open -> return false
+                | status ->
+                    let! provenance =
+                        if orphanLayout.KeepsProvenance status then
+                            async.Return [||]
+                        else
+                            [ tables.ProvenanceName runId; tables.MethodName runId ]
+                            |> List.map present
+                            |> Async.Sequential
+
+                    let names =
+                        (stagedByRun.TryFind runId |> Option.defaultValue [])
+                        @ (provenance |> Array.choose id |> List.ofArray)
+
+                    let! deleted =
+                        names
+                        |> List.map (fun name -> storage.Delete(scopeId, name))
+                        |> Async.Sequential
+
+                    return deleted |> Array.exists Result.isError
+        }
+
+        let candidates =
+            ended.RunId :: owed @ (stagedByRun |> Map.keys |> List.ofSeq) |> List.distinct
+
+        let! still = candidates |> List.map settle |> Async.Sequential
+        return List.zip candidates (List.ofArray still) |> List.filter snd |> List.map fst
+    }
+
+    // The end of every run: its terminal record is persisted, so the run's
+    // leftovers are reclaimed, and so are any earlier run's the store refused,
+    // which the sweep record names. Nothing earlier is read unless it is owed,
+    // so the end costs the same after five committed runs as after five
+    // hundred. A scope with no sweep record (one written before it was kept)
+    // is walked whole, once: the record is written when a walk leaves nothing
+    // at rest. A record lost to a concurrent end's write leaves its leftovers
+    // to a host's `SweepOrphans`, which always walks the whole scope.
+    let endRun (scopeId: string) (ended: FactTableRunRecord) = async {
+        match! FactTableBlobIo.tryGet<DelegateSweepRecord> storage scopeId sweepName with
+        | Ok(Some record) ->
+            let! owed = reclaim scopeId ended record.Owed
+
+            if Set.ofList owed <> Set.ofList record.Owed then
+                let! _ = FactTableBlobIo.put storage scopeId sweepName { Owed = owed } // best-effort-write: an unwritten record retries what it named at the next end
+                ()
+        | _ ->
+            let! report = sweepOrphans scopeId
+
+            if List.isEmpty report.Refused && List.isEmpty report.Unreadable then
+                let! _ = FactTableBlobIo.put storage scopeId sweepName { Owed = [] } // best-effort-write: an unwritten record means the next end walks again
+                ()
     }
 
     let stagedRows (scopeId: string) (runId: string) = async {
@@ -2311,7 +2406,7 @@ type DelegateTableWriter
         match! putRecord scopeId closed with
         | Error e -> return Error e
         | Ok() ->
-            do! endRun scopeId
+            do! endRun scopeId closed
             do! audit scopeId table closed FactTableEvents.RunRejectedType "Rejected" None (Some reason)
             return Error error
     }
@@ -2745,7 +2840,7 @@ type DelegateTableWriter
 
                                                         ()
 
-                                                do! endRun scopeId
+                                                do! endRun scopeId committed
 
                                                 do!
                                                     audit
@@ -2967,7 +3062,7 @@ type DelegateTableWriter
                     match! putRecord scopeId closed with
                     | Error e -> return Error e
                     | Ok() ->
-                        do! endRun scopeId
+                        do! endRun scopeId closed
 
                         match registrations.TryGetTable run.TableId with
                         | Some table ->
