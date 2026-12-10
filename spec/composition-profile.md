@@ -1,6 +1,6 @@
 # forge composition profile — `server-app-host`
 
-**Profile version 8.5.** forge's evaluator profile of the **App-composition wire specification, format version 1**
+**Profile version 8.6.** forge's evaluator profile of the **App-composition wire specification, format version 1**
 (<https://github.com/Fuaran-Build/fuaran-app-composition-specification>, cited throughout as *core*). Sections §P1–§P8 are **normative** within this profile. §P0 and Appendix P-A
 are not.
 
@@ -47,7 +47,7 @@ Each shape this profile fills in is the core's, cited by its section: the root (
 | | |
 |---|---|
 | Profile identifier | `server-app-host` |
-| Profile version | 8.5 |
+| Profile version | 8.6 |
 | Profile kind | vocabulary (core §8.6) |
 | Core | App-composition wire specification, format version 1 — <https://github.com/Fuaran-Build/fuaran-app-composition-specification> |
 | Core version | 1 |
@@ -670,6 +670,18 @@ the gate beside the declared policies, and a derived fact is released from what 
 clears every policy it inherits. Four refusal classes are added, one per rule (§P4.115–§P4.118). It is additive: every 8.4 composition carries
 no routine, so it encodes byte for byte as before and is valid at 8.5 with the same verdict, and its derived facts are
 decided exactly as they were. The new classes refuse only a composition that carries the new kind.
+
+**8.5 → 8.6 lets a declassification routine declare its budget, additively.** Until 8.6 a host charged nothing for a
+crossing through a routine a composition declared, because a host charges a crossing only where a budget is declared
+for the routine's operation, and a composition could declare none: a host composed from it released through the routine
+without limit. 8.6 adds the optional `budget` member to `declassificationRoutine` (§P3.26), after `versions`: the
+crossings each contributing party may make through the routine in an epoch, the epoch the count refills on, from the
+closed vocabulary of §P2.31, and whether a denied disclosure is charged, from that of §P2.32. A routine carrying no
+`budget` is decided exactly as at 8.5. §P3.26 states what a host owes a budget: it registers each with the gate's budget
+configuration, reserves a crossing through a budgeted routine before the verdict and settles it after, and denies on an
+exhausted ceiling and on a ledger it cannot read. One rule and its class are added: a budget states a ceiling of at least
+one crossing (§P4.119, `declassification-routine-ceiling-invalid`). It is additive: every 8.5 composition carries no
+`budget`, so it encodes byte for byte as before and is valid at 8.6 with the same verdict and the same meaning.
 
 ## §P2. Token vocabularies
 
@@ -1354,6 +1366,33 @@ An operation a composition or a unit names for itself, such as a defined table's
 Neither is a host's general evaluation of a pipeline its assistant composes: its one version is the evaluator's, which
 says nothing about what a pipeline computes, so a routine for it would clear every pipeline a caller composes,
 including one that copies a restricted figure unchanged.
+
+### §P2.31 `declassificationRoutine.budget.epoch` — **closed**
+
+How often a routine's budget (8.6, §P3.26) refills: the epoch each contributing party's count of crossings is kept for.
+
+| Token | The count is kept |
+|---|---|
+| `perpetual` | Once, and never refilled, so the ceiling bounds every crossing the party makes through the routine. The default. |
+| `daily` | Afresh for each UTC calendar day. |
+| `monthly` | Afresh for each UTC calendar month. |
+
+A token outside this set is `token-unregistered`. A refilling epoch is a weakening a composition chooses knowingly:
+only `perpetual` bounds what a party's data discloses through the routine over the whole deployment, and under the other
+two a patient caller spends the ceiling again in the next epoch.
+
+### §P2.32 `declassificationRoutine.budget.withholdCharge` — **closed**
+
+Whether a disclosure a routine's budget (8.6, §P3.26) reserved for, and the gate then denied, is charged.
+
+| Token | A denied disclosure |
+|---|---|
+| `charged` | Is charged as a released one is. The default. |
+| `free` | Is not charged: its reservation is returned. |
+
+A token outside this set is `token-unregistered`. `charged` is the default because a denial is not silence: it says that
+a party's restriction survived, and a caller that may vary its question and read that answer free of charge has an
+oracle the budget was declared to close. `free` re-opens it, and is a weakening a composition chooses knowingly.
 
 ## §P3. Profile-only node kinds
 
@@ -2626,6 +2665,15 @@ composition's declared tables are held exactly as an application root naming the
 | `rationale` | string | REQUIRED (8.5) |
 | `acceptingScopes` | array of string | OPTIONAL (8.5); absent when the routine accepts no contributing party; never empty |
 | `versions` | array of string | OPTIONAL (8.5); absent when the routine clears every version; never empty |
+| `budget` | budget object | OPTIONAL (8.6); absent when the routine's crossings are not counted |
+
+A budget object is the shape `declassificationRoutine.budget`:
+
+| Member | Type | Presence |
+|---|---|---|
+| `countedCrossings` | count string | REQUIRED; from 1 (§P4.119) |
+| `epoch` | profile token (§P2.31) | OPTIONAL; absent reads `perpetual` |
+| `withholdCharge` | profile token (§P2.32) | OPTIONAL; absent reads `charged` |
 
 **A declassification routine** (8.5): an operation whose output a host may disclose although the facts it was computed
 from are restricted under a `taintPropagating` policy (§P2.16), because the operation is an information-losing
@@ -2647,10 +2695,37 @@ policies it inherits (§P3.9).
   host did not record, so an acceptance given for one declaration is never inherited by a declaration raised or added
   afterwards. Absent, the routine clears every version, now and later: for `forecast` that includes a forecast a host
   scores from a model line it admits outside the composition, whose version names the line and its promotion.
+- `budget` (8.6) counts the crossings the routine clears. `countedCrossings` is the ceiling: how many disclosures
+  through the routine each contributing party may be charged for in one epoch, a count string from 1 (§P4.119). A
+  crossing is charged to each party in `acceptingScopes` whose policy it cleared, or, where it cleared no party-scoped
+  policy, to one bucket standing for the unscoped data, so one party's crossings never spend another's ceiling. `epoch`
+  says when each party's count starts again (§P2.31), and `withholdCharge` whether a disclosure the gate denies after
+  the routine was reserved for is charged (§P2.32). A routine with no `budget` is not counted: its crossings are free,
+  exactly as at 8.5. The budget counts questions asked; it is an accounting control and not a differential-privacy
+  guarantee, so no member states a privacy loss, which only a mechanism drawing calibrated noise could justify.
 
 **What it obliges** is §P3.9's: a host registers each routine with the gate beside the declared policies, and a
 derived fact, or a figure the host computes and never stores, is released from what it inherits where a declared
 routine for its operation, at its version, clears every policy it inherits.
+
+**What a budget obliges** (8.6). A host registers each declared budget, keyed by its routine's operation, with the
+budget configuration of the same gate. Every disclosure whose derivation crosses a budgeted routine reserves one
+crossing against each charged party's count for the current epoch **before** the gate's verdict, and settles the
+reservation **after** it: a released disclosure keeps its charge, and a denied one keeps it or returns it as
+`withholdCharge` says. A disclosure whose reservation would pass a party's ceiling is denied, on exactly the path a
+policy denial takes, and so is one whose crossing the host's ledger cannot account for, because its storage cannot be
+read or written: a ledger that cannot say a crossing is affordable has not shown that it is, and both refusals fail
+closed. A refusal names the routine and never the count, so a caller cannot read its remaining allowance back. A
+reservation a host takes and never settles, because its process stopped between the two, lapses after a period of the
+host's own choosing above zero; the composition does not state it.
+
+**The ledger is the host's.** It is wired outside the composition, as every store is (§P8), and the ceiling bounds
+crossings for as long, and across as many processes, as that ledger remembers them. A host with no durable ledger
+counts in its own process: the ceiling then holds for that process and is counted afresh after a restart and on any
+other replica, a weaker bound the host states and never a free crossing. A host that runs more than one replica, or
+restarts, and claims the ceiling across them accounts through one durable ledger every replica shares. A ledger that
+records nothing, admitting every reservation, does not count, and a host never drops a declared budget, nor accounts it
+through such a ledger, for want of a durable one.
 
 **What it reduces to.** On forge the routines reduce, with the declared policies, to the one `DisclosureTaintConfig`
 the fact tier's disclosure gate resolves from the application's services, built by `DisclosureTaintConfig.ofLists`
@@ -2659,6 +2734,17 @@ bound to (`forecast` to `NarrativeForecasts.FactOperationId`, `toolup.facts.fore
 `AcceptingScopes` and `Versions` the members, an absent list the empty one. Every crossing a routine clears is decided by
 `DisclosureTaintConfig.routineClears` and recorded as a `FactDisclosureDeclassified` row naming the routine's rationale
 and the version it cleared at.
+
+A routine's `budget` reduces to one `DeclassificationBudget` (`ToolUp.Facts.Server`), built by
+`DeclassificationBudget.countedCrossings` from the routine's operation id and `countedCrossings`, then
+`DeclassificationBudget.withEpoch` with the case its `epoch` is bound to (`perpetual` to `PerpetualBudget`, `daily` to
+`DailyBudget`, `monthly` to `MonthlyBudget`) and `DeclassificationBudget.withWithholdCharge` with the case its
+`withholdCharge` is bound to (`charged` to `WithholdCharged`, `free` to `WithholdFree`). The budgets of every routine
+that declares one are gathered, with the host's ledger, by `DeclassificationBudgetConfig.create` into the one
+`DeclassificationBudgetConfig` the fact tier is composed with (`FactsComposeOptions.DeclassificationBudgets`), which
+`DeclassificationBudgetGate` reserves and settles through. A composition in which no routine declares a budget leaves
+that field `None`, and the gate takes no budget path at all. A reservation's lifetime is forge's default,
+`PrivacyBudgetPolicy.DefaultReservationTtlMinutes`, fifteen minutes.
 
 ## §P4. Composition rules
 
@@ -3680,7 +3766,8 @@ A routine's `acceptingScopes` and `versions`, when present, are each non-empty, 
 written twice (8.5). An empty list says what the absent member says, and a repeated entry says nothing the first did
 not. A blank entry names no party a policy could carry and no version a host could record, so it would read as an
 acceptance that accepts nothing. A fault the grammar refuses in a routine's members (§P3.0) is refused under this class
-too. Refused once per node.
+too, a `budget` that is not an object and a fault in its `epoch` or `withholdCharge` included (8.6); a fault in its
+`countedCrossings` is §P4.119's. Refused once per node.
 
 ### §P4.118 A routine is accepted only by a party a declared policy names — `declassification-routine-scope-undeclared`
 
@@ -3691,6 +3778,14 @@ it, and a misspelled party would withhold every figure its author meant to relea
 entry is §P4.117's and is not judged here. Refused once per node, naming each undeclared scope. This is not §P4.40's
 undeclared policy reference, which a fact's disclosure may carry and a host denies everywhere: a routine is declared by
 the composition itself, and an acceptance it states is about the policies the same composition declares.
+
+### §P4.119 A budget admits at least one crossing — `declassification-routine-ceiling-invalid`
+
+A routine's `budget`, when present, carries `countedCrossings`, and it is a count string from 1 (8.6). A ceiling of
+`0` admits no crossing at all: it is a routine that declassifies nothing, written by accident, which the absent routine
+already says, and a host refuses to register it. A budget carrying no ceiling, or a ceiling that is not a count string,
+states no count for a host to keep. A `budget` §P3.0 refuses as a whole is §P4.117's and is not judged here. Refused once
+per node.
 
 ## §P5. Extension
 
@@ -3714,7 +3809,7 @@ the profile by name. It carries every `core` obligation (core §2.1) and additio
   `referenceData`, `dataDelivery`, `entityReads`, `reportTemplate`, `reportProducer`,
   `subscriptionPrincipal`, `standingSubscription`, `factBrowse`, `theme`, `uiControl`, `datasetModel`,
   `storedPage`, `knowledgeCollection`, `answerGate`, `forecasts`, `narrativeLearning`, `delegateFacts` and `declassificationRoutine` (§P3), and the `content` member of `layoutRef` and `pageRef` (§P3.18);
-- enforces §P4.1–§P4.3, §P4.5, §P4.7–§P4.55 and §P4.57–§P4.118, builds each project the root declares as §P4.56 obliges,
+- enforces §P4.1–§P4.3, §P4.5, §P4.7–§P4.55 and §P4.57–§P4.119, builds each project the root declares as §P4.56 obliges,
   checks an assistant's answers in the mode a declared answer gate names as §P3.22 obliges,
   declares a composition's forecasts and builds their calendar from its dataset as §P3.23 obliges,
   learns from its narratives' refused claims where a learning loop is declared, as §P3.24 obliges,
@@ -3726,7 +3821,8 @@ the profile by name. It carries every `core` obligation (core §2.1) and additio
   applies a declared theme as §P3.16 obliges, inlines and serves declared content as §P3.18 obliges, enforces a
   declared allowlist as §P3.17 obliges, verifies every reference dataset as §P3.6 obliges and every binary template
   body as §P3.11 obliges before it serves, honours each unit's AI exposure and classified fields as §P3.7 obliges, and
-  registers each declared disclosure policy and declassification routine as §P3.9 obliges.
+  registers each declared disclosure policy and declassification routine as §P3.9 obliges, and counts
+  each declared routine budget as §P3.26 obliges.
 
 **A vector that carries its files.** §P4.81 is answered by a reduction, not by the composition, so its vector supplies
 the bytes the composition declares: its manifest entry's `contentRoot` names a directory, relative to the manifest,

@@ -3,7 +3,7 @@
   "formatVersion": 1,
   "profile": "server-app-host",
   "profileKind": "vocabulary",
-  "profileVersion": "8.5",
+  "profileVersion": "8.6",
   "registry": "../registry.json",
   "conformanceFamilies": [
     "document",
@@ -3394,6 +3394,52 @@
       "reject": "token-unregistered",
       "detect": "profile",
       "description": "A declassification routine for the operation pipeline, outside section P2.30's closed vocabulary, whose one token is forecast: a routine for a host's general pipeline evaluation would clear every pipeline a caller composes. The vector declares no forecasts node, so it says nothing about a forecast, and every other rule is met, so it exhibits this class and no other."
+    },
+    {
+      "id": "profile-server-app-host/declassification-routine-budget",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "round-trip",
+      "file": "profile-server-app-host/declassification-routine-budget.json",
+      "sha256": "1ee4fd08caf08b84659e2dc216536b2be9301627de0309b232091168bb682d61",
+      "description": "The declassification-routine vector whose routine declares a budget (8.6, section P3.26): at most 500 crossings per contributing party per calendar month (epoch monthly, section P2.31), its withhold charge absent and so charged, the default (section P2.32). The ceiling is a count string from 1 (section P4.119), and every rule of the routine is met. A composition whose routine declares no budget, the declassification-routine vector, is decided as at 8.5. An emitter that writes the default withhold charge, or moves budget or one of its members out of section P3.26's order, fails it."
+    },
+    {
+      "id": "profile-server-app-host/reject-declassification-routine-ceiling-invalid",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-declassification-routine-ceiling-invalid.json",
+      "sha256": "ae5d922ac57f574c14d91dd30adbbab3d1f04a0861b278d518c8c919eb3f1310",
+      "reject": "declassification-routine-ceiling-invalid",
+      "detect": "profile",
+      "description": "The declassification-routine-budget vector with a ceiling of 0 crossings (section P4.119): a budget admitting no crossing is a routine that declassifies nothing, written by accident. Its epoch is registered and every other rule of the routine is met, so the vector exhibits this class and no other."
+    },
+    {
+      "id": "profile-server-app-host/reject-declassification-routine-unknown-epoch",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-declassification-routine-unknown-epoch.json",
+      "sha256": "dedcfd79b3efc5dfe360c84894d5de8247d5a0f1f686066abb5ade3b3c365c3f",
+      "reject": "token-unregistered",
+      "detect": "profile",
+      "description": "A declassification routine whose budget's epoch is weekly, outside section P2.31's closed vocabulary, whose tokens are perpetual, daily and monthly. The vector declares no forecasts node, so it says nothing about a forecast; its ceiling is a count string from 1 and every rule of the routine is met, so it exhibits this class and no other."
+    },
+    {
+      "id": "profile-server-app-host/reject-declassification-routine-unknown-withhold-charge",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-declassification-routine-unknown-withhold-charge.json",
+      "sha256": "27d67c667497be49164ed44e289e2f807146ffcc319e5644d927b92311eb02c7",
+      "reject": "token-unregistered",
+      "detect": "profile",
+      "description": "A declassification routine whose budget's withhold charge is never, outside section P2.32's closed vocabulary, whose tokens are charged and free. The vector declares no forecasts node, so it says nothing about a forecast; its ceiling is a count string from 1 and every rule of the routine is met, so it exhibits this class and no other."
     }
   ]
 }
