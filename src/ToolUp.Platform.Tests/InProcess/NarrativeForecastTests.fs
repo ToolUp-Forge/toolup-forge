@@ -1689,6 +1689,11 @@ let rollUpTests =
 
 let private sealedPolicy = "supplier-terms"
 let private supplier = "supplier-a"
+
+/// The ref a forecast refused for the supplier's taint names: the one the
+/// denial of a kept forecast of the same inputs names, the party that did not
+/// accept.
+let private refusedRef = DisclosureContributorScope.unsatisfiedRef [ supplier ]
 let private sealedHistory = [ 10.381m; 13.517m; 13.729m; 17.263m ]
 
 /// The supplier's taint-propagating policy, permitted at `surfaces`, with
@@ -1837,7 +1842,7 @@ let sealedHistoryTests =
                 match computeSealed f with
                 | Error(PointWithheld(id, policyRef) as refusal) ->
                     Expect.equal id f.History[0].FactId "the first point"
-                    Expect.equal policyRef sealedPolicy "under its own policy"
+                    Expect.equal policyRef refusedRef "under the kept forecast's ref"
 
                     Expect.stringContains
                         (ForecastRefusal.describe refusal)
@@ -1879,7 +1884,7 @@ let sealedHistoryTests =
                 match computeSealed f with
                 | Error(PointWithheld(id, policyRef)) ->
                     Expect.equal id f.History[0].FactId "the first point"
-                    Expect.equal policyRef sealedPolicy "under its own policy"
+                    Expect.equal policyRef refusedRef "under the kept forecast's ref"
                 | other -> failtestf "a routine narrowed to %A must clear nothing here, got %A" versions other
 
                 Expect.isEmpty (rowsOf f DisclosureEvents.DeclassifiedType) "nothing crossed"
@@ -1905,7 +1910,7 @@ let sealedHistoryTests =
                 Expect.equal
                     (NarrativeForecasts.rederive forecasts f.Store unrouted None f.Scope "reader" surface id
                      |> Async.RunSynchronously)
-                    (ForecastWithheld sealedPolicy)
+                    (ForecastWithheld refusedRef)
                     "withheld where the surface's own answer withholds it"
         }
 
@@ -1967,12 +1972,22 @@ let permittedHistoryTests =
                 match computeSealed f with
                 | Error(PointWithheld(id, policyRef) as refusal) ->
                     Expect.equal id f.History[0].FactId "the first point"
-                    Expect.equal policyRef sealedPolicy "under its policy"
+                    Expect.equal policyRef refusedRef "under the kept forecast's ref"
                     statesNoHistoryValue (ForecastRefusal.describe refusal) "the refusal"
                 | other -> failtestf "must refuse, got %A" other
 
                 Expect.isEmpty (rowsOf f DisclosureEvents.DeclassifiedType) "nothing crossed"
-                Expect.isEmpty (rowsOf f DisclosureEvents.DeniedType) "and no point was denied: each is shown itself"
+                let denied = rowsOf f DisclosureEvents.DeniedType
+                Expect.isNonEmpty denied "the refusal is audited, as the kept forecast's denial is"
+
+                for row in denied do
+                    Expect.stringContains
+                        row.Payload
+                        ("\"FactId\":\""
+                         + DisclosureStages.refusedFigure NarrativeForecasts.FactOperationId "")
+                        "naming the refused forecast, never a point: each is shown itself"
+
+                    Expect.stringContains row.Payload refusedRef "and the kept forecast's ref"
         }
 
         test "the supplier's routine admits it, one crossing per surface, each point cleared and still shown" {
@@ -2014,7 +2029,7 @@ let permittedHistoryTests =
 
             match computeSealed f with
             | Error(PointWithheld(id, policyRef)) ->
-                Expect.equal (id, policyRef) (f.History[0].FactId, sealedPolicy) "under its policy"
+                Expect.equal (id, policyRef) (f.History[0].FactId, refusedRef) "under the kept forecast's ref"
             | other -> failtestf "must refuse, got %A" other
         }
 
@@ -2040,7 +2055,7 @@ let permittedHistoryTests =
                 Expect.equal
                     (NarrativeForecasts.rederive forecasts f.Store unrouted None f.Scope "reader" surface id
                      |> Async.RunSynchronously)
-                    (ForecastWithheld sealedPolicy)
+                    (ForecastWithheld refusedRef)
                     (sprintf "withheld at %A with no routine" surface)
 
             let kept =

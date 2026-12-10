@@ -1544,8 +1544,9 @@ at each surface a door names and `DerivedFigure.record` records the release; the
 `forecast` and `forecast_with_model` tools and the grounding gate's re-score of
 each call them, with the operation `toolup.facts.forecast`
 (`NarrativeForecasts.FactOperationId`). A gate that does not implement the entry (a
-deployment's decorator, a test double) is asked in the id form, so it admits
-nothing it would not disclose and is never bypassed. A deployment that declares no
+deployment's decorator, a test double) is asked in the id form and admits no input
+at all ([a gate decorator offers the entry or refuses](#a-refused-figure-is-refused-as-the-stored-fact-is)),
+so it is never bypassed. A deployment that declares no
 routine for the operation sees nothing change. The forecast side of the rule:
 [grounded-narratives.md](grounded-narratives.md#a-forecast-over-an-input-its-surface-withholds).
 
@@ -1623,8 +1624,9 @@ inherits, not only an input the surface withholds.
 - An input that taints the figure is `Declassified` when the routine declared for the
   figure's operation clears every policy the figure inherits from it, at the figure's
   version, through `DisclosureTaintConfig.routineClears`. Otherwise it is `Withheld`
-  under the first policy the figure keeps, so a party that did not accept the routine,
-  or a routine narrowed to another version, refuses it.
+  under the ref the same figure stored as a fact is denied under, so a party that did
+  not accept the routine, or a routine narrowed to another version, refuses it
+  ([a refused figure is refused as the stored fact is](#a-refused-figure-is-refused-as-the-stored-fact-is)).
 - An input the surface withholds is judged exactly as before.
 
 `DeclassifiedInput.InputWithheld` tells the two admitted kinds apart: `true` for an
@@ -1637,15 +1639,50 @@ states about it.
 A configuration that cannot taint (`DisclosureTaintConfig.isTaintInert`: no
 `TaintPropagating` policy, no contributor scope, no routine) decides every figure as
 before, writes the same rows and never reads the taint index; a test pins it against
-the id form. The cost of the walk is paid only where an input is disclosed and the gate
+the verdicts and rows of the gate's own id form. The cost of the walk is paid only where an input is disclosed and the gate
 walks taint at all, one index read per judgement, shared with the read.
 
-A gate that does not offer `IDerivedFigureDisclosureGate` is still asked in the id
-form, which decides each input by its own disclosure alone: a permitted input passes
-there with no routine. A decorator over the platform gate keeps this rule only by
-offering the entry and forwarding it. The forecast side:
+The forecast side:
 [grounded-narratives.md](grounded-narratives.md#a-forecast-over-an-input-its-surface-permits).
 Recipe: [`docs/migrations/1553-forecast-inherits-permitted-taint.md`](../migrations/1553-forecast-inherits-permitted-taint.md).
+
+### A refused figure is refused as the stored fact is
+
+A figure refused because it would inherit a restriction that nothing clears is refused
+under the ref, and with the row, that the denial of the same figure stored as a
+`Computed` fact of its operation and version carries.
+
+- **The ref.** The gate walks the figure once, over every input, as a node of the
+  figure's operation at its version (`DisclosureTaint.analyzeDerived`), and decides it
+  with the stored fact's taint stage (`DisclosureStages.taint`): a party that did not
+  accept the routine is named as the stored fact names it
+  (`DisclosureContributorScope.unsatisfiedRef`, `multi-party-unsatisfied:<party>`),
+  and otherwise the nearest policy the figure keeps. Every input withheld for the taint
+  it passes on to the figure, whether the surface shows it or withholds it, is refused
+  under that ref (`DisclosureStages.derivedInput`'s `figureRef`). An input withheld for
+  anything else (`Internal`, a `Plain` or an unregistered policy, its purpose, its
+  viewer, a budget) is refused under its own ref, as before.
+- **The row.** At each surface where it refuses so, the gate writes one
+  `FactDisclosureDenied` row for the figure, carrying the ref, the contributing parties
+  and the unsatisfied parties the stored fact's denial carries. A refused figure is
+  never computed, so it has no id, and the gate is not told its metric: the row names
+  `derived:<operation>@<version>` (`DisclosureStages.refusedFigure`) in place of a fact
+  id, and an empty metric. An input the surface withholds keeps its own denial row
+  beside it. A released figure's rows name its own reference, as before, and so does
+  the denial a refusing budget writes at its release.
+- **The differential.** A test releases each case as a forecast and as the stored fact,
+  over one store, and compares the verdict, the ref and every denial, crossing and access
+  row about the figure, with the subject's id and the denial's metric masked.
+
+**A gate decorator offers the entry or refuses.** A gate that does not offer
+`IDerivedFigureDisclosureGate` is asked in the id form, which decides each input by its
+own disclosure and cannot see what a figure inherits from an input it discloses. So
+`DerivedFigure.judge` refuses every input such a gate discloses, under
+`DerivedFigure.UnjudgedRef` (`derived-figure-unjudged`), and every input it withholds
+under that gate's own ref: no figure is admitted through it. A decorator over the
+platform gate that is to serve forecasts offers the entry by forwarding both members to
+the gate it wraps; a gate of a deployment's own that judges no taint offers it by
+answering each input with its id form's verdict and recording nothing.
 
 ### A composition can count a routine's crossings
 

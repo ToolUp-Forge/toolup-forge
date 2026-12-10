@@ -522,9 +522,9 @@ type DerivedInputVerdict =
     /// A figure derived from the input would inherit a restriction, and the
     /// declared routine for the figure's operation clears all of it.
     | Declassified of DeclassifiedInput
-    /// Nothing clears the input: the ref the disclosure check names for an
-    /// input the surface withholds, or the policy a figure derived from an
-    /// input it discloses would inherit.
+    /// Nothing clears the input: for an input withheld for the taint it passes
+    /// on, the ref the same figure stored as a fact is denied under; for any
+    /// other, the ref the disclosure check names for it.
     | Withheld of policyRef: string
 
 /// The disclosure gate's entry for a figure the server derives from facts and
@@ -539,14 +539,18 @@ type DerivedInputVerdict =
 /// Only taint can be cleared: an input withheld as `Internal`, under a
 /// `Plain` or an unregistered policy, for its purpose, for its viewer or by a
 /// budget is withheld exactly as the id form withholds it, and an input the
-/// surface discloses that taints nothing is disclosable. A gate that does not
-/// offer this entry is asked in the id form (`DerivedFigure.judge`), so it
-/// admits nothing through a routine and decides each input by its own
-/// disclosure alone; a decorator keeps the rule only by offering the entry.
+/// surface discloses that taints nothing is disclosable. A figure refused for
+/// a restriction it would inherit is refused as the stored fact is denied:
+/// under the same ref, with one denial row. A gate that does not offer this
+/// entry cannot say what a figure inherits, so `DerivedFigure.judge` admits no
+/// input through it; a decorator serves derived figures only by offering the
+/// entry.
 type IDerivedFigureDisclosureGate =
     /// Each id in `factIds` judged as an input of a figure derived by
     /// `operationId` at `version` of it, at `surface`, audited as the id form
-    /// audits it.
+    /// audits it. Where an input is withheld for the taint it passes on, the
+    /// figure's denial is audited too, as the stored fact's is, naming
+    /// `DisclosureStages.refusedFigure` in place of a fact id.
     abstract JudgeInputs:
         scope: ResolvedScope *
         principal: string *
@@ -692,20 +696,27 @@ module DisclosureStages =
     /// from it, at that version, through `DisclosureTaintConfig.routineClears`
     /// alone. A routine that does not name the version clears nothing.
     ///
-    /// An input the surface discloses and that taints nothing is disclosable;
-    /// one that taints the figure and is not cleared is withheld under the
-    /// first policy the figure keeps. An input the surface withholds is
-    /// admitted only when it was withheld by that taint or by its own
-    /// `TaintPropagating` policy, and is otherwise withheld under the read's
-    /// own ref, so an input withheld as `Internal`, under a `Plain` or an
-    /// unregistered policy, for its purpose, for its viewer or by a budget is
-    /// refused exactly as before.
+    /// An input the surface discloses and that taints nothing is disclosable.
+    /// An input the surface withholds is admitted only when it was withheld by
+    /// that taint or by its own `TaintPropagating` policy, and is otherwise
+    /// withheld under the read's own ref, so an input withheld as `Internal`,
+    /// under a `Plain` or an unregistered policy, for its purpose, for its
+    /// viewer or by a budget is refused exactly as before.
+    ///
+    /// An input withheld for the taint it passes on to the figure, whether the
+    /// surface shows it or not, is withheld under `figureRef`: the ref the
+    /// figure derived from every input by the operation at `version` is denied
+    /// under, as the same figure stored as a fact is. Where that is `None`
+    /// (no walk of the figure denies it) the ref is the first policy the
+    /// figure keeps from the input, or the read's own ref for an input the
+    /// surface withholds.
     let derivedInput
         (config: DisclosureTaintConfig)
         (routine: DeclassificationRoutine option)
         (version: string)
         (policies: string list)
         (figureTaint: unit -> TaintLabel)
+        (figureRef: unit -> string option)
         (read: GroundedRead)
         : DerivedInputVerdict =
         let byTaint =
@@ -714,8 +725,12 @@ module DisclosureStages =
         let isSource =
             policies |> List.exists (DisclosureTaintConfig.isTaintPropagating config)
 
+        // Withheld for the taint it passes on: under the figure's own ref.
+        let inherits (otherwise: unit -> string) =
+            DerivedInputVerdict.Withheld(figureRef () |> Option.defaultWith otherwise)
+
         // The input as the figure inherits it: admitted when the routine
-        // clears all of it, else withheld under `withheldRef` of what it keeps.
+        // clears all of it, else withheld for the taint it passes on.
         let judged (inherited: TaintLabel) (withheldRef: TaintLabel -> string) =
             let clears =
                 routine
@@ -734,7 +749,7 @@ module DisclosureStages =
                     Routine = routine.OperationId
                     InputWithheld = read.Verdict <> FactDisclosable
                 }
-            | _ -> DerivedInputVerdict.Withheld(withheldRef kept)
+            | _ -> inherits (fun () -> withheldRef kept)
 
         match read.Verdict with
         | FactDisclosable when not (byTaint || isSource) -> DerivedInputVerdict.Disclosable
@@ -750,10 +765,17 @@ module DisclosureStages =
                 List.contains policyRef policies
                 && DisclosureTaintConfig.isTaintPropagating config policyRef
 
-            if Option.isSome routine && (byTaint || byOwnPolicy) then
-                judged (figureTaint ()) (fun _ -> policyRef)
-            else
-                DerivedInputVerdict.Withheld policyRef
+            match routine with
+            | Some _ when byTaint || byOwnPolicy -> judged (figureTaint ()) (fun _ -> policyRef)
+            | None when byTaint || byOwnPolicy -> inherits (fun () -> policyRef)
+            | _ -> DerivedInputVerdict.Withheld policyRef
+
+    /// What the denial row of a figure derived by `operationId` at `version`
+    /// of it names in place of a fact id, where the gate refuses the figure for
+    /// a restriction it would inherit: `derived:<operation>@<version>`. A
+    /// refused figure is never computed, so it has no id of its own.
+    let refusedFigure (operationId: string) (version: string) : string =
+        sprintf "derived:%s@%s" operationId version
 
     /// The audit rows one read writes: a denial row for a denied fact; for a
     /// disclosed one, a row per declassification crossing on its derivation
@@ -1104,10 +1126,13 @@ type FactDisclosureGate
     // The derived-figure judgement: the read, then each input judged by
     // `DisclosureStages.derivedInput` against the routine declared for
     // `operationId`, at `version` of it. The index is read once for both, and
-    // only where it can matter: when the gate walks taint and some input is
-    // disclosed (it may taint the figure), or when a routine is declared and
-    // something is withheld (it may be cleared). An input that taints nothing
-    // asks no further walk.
+    // only where it can matter: when the gate walks taint (an input may taint
+    // the figure), or when a routine is declared and something is withheld (it
+    // may be cleared). An input that taints nothing asks no further walk. The
+    // figure itself is walked over every input, as a stored fact of the
+    // operation would be, only when an input is withheld for the taint it
+    // passes on: its denial names the ref every such input is withheld under,
+    // and is audited once, naming `DisclosureStages.refusedFigure`.
     let judgeInputs getHead readTaintIndex scopeId scopeTeam principal surface operationId version factIds = async {
         let index = lazy (Async.StartAsTask(readTaintIndex ()))
         let indexOnce () = Async.AwaitTask(index.Force())
@@ -1115,10 +1140,9 @@ type FactDisclosureGate
         let routine = DisclosureTaintConfig.declassifierFor taintConfig operationId
 
         let withheld = reads |> List.exists (fun r -> r.Verdict <> FactDisclosable)
-        let disclosed = reads |> List.exists (fun r -> r.Verdict = FactDisclosable)
 
         let! held =
-            if (walksTaint && disclosed) || (Option.isSome routine && withheld) then
+            if walksTaint || (Option.isSome routine && withheld) then
                 async {
                     let! idx = indexOnce ()
                     return Some(idx, DisclosureTaintIndex.upstream idx)
@@ -1141,7 +1165,40 @@ type FactDisclosureGate
                     .InheritedLabel
             | None -> TaintLabel.bottom
 
-        return
+        // The figure over every input by the operation at `version`, decided
+        // by the stored fact's taint stage: its denial, when it is denied.
+        let subject = DisclosureStages.refusedFigure operationId version
+
+        let denial =
+            lazy
+                (held
+                 |> Option.bind (fun (idx, upstream) ->
+                     let outcome =
+                         DisclosureTaint.analyzeDerived
+                             taintConfig
+                             idx
+                             upstream
+                             subject
+                             (Some(operationId, version))
+                             (reads |> List.map _.FactId)
+
+                     match DisclosureStages.taint (Some(fun _ -> outcome)) subject FactDisclosable with
+                     | FactNotDisclosable denyRef, taint ->
+                         Some(
+                             denyRef,
+                             {
+                                 FactId = subject
+                                 Metric = ""
+                                 Verdict = FactNotDisclosable denyRef
+                                 Taint = taint
+                                 ContributorScopes = outcome.ContributorScopes
+                             }
+                         )
+                     | FactDisclosable, _ -> None))
+
+        let figureRef () = denial.Force() |> Option.map fst
+
+        let verdicts =
             reads
             |> List.map (fun r ->
                 r.FactId,
@@ -1151,8 +1208,20 @@ type FactDisclosureGate
                     version
                     (policiesOf r.FactId)
                     (figureTaint r.FactId)
+                    figureRef
                     r)
             |> Map.ofList
+
+        // Forced only by an input withheld for the taint it passes on.
+        let refused = if denial.IsValueCreated then denial.Value else None
+
+        match refused with
+        | Some(_, denied) ->
+            let claim = purposeConfig |> Option.bind (fun _ -> FactPurposeContext.current ())
+            do! audit scopeId (auditContext surface principal claim) [ denied ]
+        | None -> ()
+
+        return verdicts
     }
 
     // A derived figure released at `surface`: the figure walked as a node
@@ -1439,11 +1508,18 @@ module FactDisclosureGate =
 [<RequireQualifiedAccess>]
 module DerivedFigure =
 
+    /// The ref an input is withheld under when the gate that judged it does
+    /// not offer `IDerivedFigureDisclosureGate` and disclosed it: the id form
+    /// cannot say what a figure inherits from an input, so it admits none.
+    [<Literal>]
+    let UnjudgedRef = "derived-figure-unjudged"
+
     /// Each id's verdict as an input of a figure derived by `operationId` at
-    /// `version` of it, at `surface`. A gate that does not offer the derived-figure entry (a
-    /// deployment's decorator, a test double) is asked in the id form, so it
-    /// admits nothing it would not disclose and is never bypassed. An id the
-    /// gate returned no verdict for is withheld `unknown-fact`.
+    /// `version` of it, at `surface`. A gate that does not offer the
+    /// derived-figure entry (a deployment's decorator, a test double) is asked
+    /// in the id form, so it is never bypassed, and every input it discloses
+    /// is withheld under `UnjudgedRef`: it admits no figure. An id the gate
+    /// returned no verdict for is withheld `unknown-fact`.
     let judge
         (gate: IFactDisclosureGate)
         (scope: ResolvedScope)
@@ -1468,7 +1544,7 @@ module DerivedFigure =
                 return
                     fun factId ->
                         match FactDisclosureGate.verdictFor verdicts factId with
-                        | FactDisclosable -> DerivedInputVerdict.Disclosable
+                        | FactDisclosable -> DerivedInputVerdict.Withheld UnjudgedRef
                         | FactNotDisclosable policyRef -> DerivedInputVerdict.Withheld policyRef
         }
 
