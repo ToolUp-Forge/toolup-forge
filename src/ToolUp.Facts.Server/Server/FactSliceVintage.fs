@@ -728,4 +728,7 @@ module FactSliceVintageJob =
             member _.Status(scope, tableId) = inner.Status(scope, tableId)
           interface IFactTableOrphanSweep with
               member _.SweepOrphans(scope) = FactTableOrphanSweep.sweep inner scope
+          interface IFactTableRunObservation with
+              member _.Observe(scope, tableId, runId) =
+                  FactTableRunObservation.observe inner scope tableId runId
         }

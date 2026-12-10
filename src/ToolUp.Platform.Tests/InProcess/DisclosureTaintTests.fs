@@ -1513,6 +1513,7 @@ let private stageTests =
 type private QueryCountingStore(inner: IFactStore) =
     let gate = obj ()
     let mutable wholeScope = 0
+    let mutable indexReads = 0
 
     let count (query: FactQuery) =
         if query.IncludeSuperseded then
@@ -1520,10 +1521,14 @@ type private QueryCountingStore(inner: IFactStore) =
 
     member _.WholeScopeQueries = lock gate (fun () -> wholeScope)
 
+    /// The taint-index reads forwarded to the inner store.
+    member _.IndexReads = lock gate (fun () -> indexReads)
+
     // A decorator that hides its inner store's index makes the gate list the
     // scope, so this one forwards it, as a production decorator should.
     interface IDisclosureTaintIndexSource with
         member _.ReadTaintIndex(scope: ResolvedScope) =
+            lock gate (fun () -> indexReads <- indexReads + 1)
             (inner :?> IDisclosureTaintIndexSource).ReadTaintIndex scope
 
     interface IFactStore with
@@ -1543,8 +1548,6 @@ type private QueryCountingStore(inner: IFactStore) =
 
         member _.QueryPopulation(scope: ResolvedScope, query) = inner.QueryPopulation(scope, query)
 
-/// A tainted lineage (R restricted `licensed`, D derived from it) in a fresh
-/// scope over a counting blob store, with the gate over a counting fact store.
 // ── A figure derived from facts and never stored (pure) ──────────
 
 let private sealedCfg (routines: DeclassificationRoutine list) =
@@ -1630,6 +1633,7 @@ let private derivedFigureStageTests =
                     Metric = "m"
                     Policies = [ "sealed" ]
                     Routine = forecastOp
+                    InputWithheld = true
                 })
                 "cleared, naming the policy and the routine"
         }
@@ -1701,7 +1705,27 @@ let private derivedFigureStageTests =
                 "the version is necessary, never sufficient"
         }
 
-        test "a disclosed input is disclosable, whatever is declared" {
+        test "a disclosed input that taints nothing is disclosable, whatever is declared, and asks no walk" {
+            let read = {
+                withheldRead "sealed" None with
+                    Verdict = FactDisclosable
+            }
+
+            for config in [ sealedCfg []; sealedCfg [ routineFor [ "party-a" ] ] ] do
+                for policies in [ []; [ "plain-sealed" ]; [ "unregistered" ] ] do
+                    Expect.equal
+                        (DisclosureStages.derivedInput
+                            config
+                            (DisclosureTaintConfig.declassifierFor config forecastOp)
+                            figureVersion
+                            policies
+                            (fun () -> failtest "an input that is no taint source and carries no taint asks no walk")
+                            read)
+                        DerivedInputVerdict.Disclosable
+                        (sprintf "under %A, as before" policies)
+        }
+
+        test "a disclosed taint-propagating input is admitted only through the routine, as the figure inherits it" {
             let read = {
                 withheldRead "sealed" None with
                     Verdict = FactDisclosable
@@ -1709,8 +1733,35 @@ let private derivedFigureStageTests =
 
             Expect.equal
                 (judgeDerived (sealedCfg [ routineFor [ "party-a" ] ]) [ "sealed" ] [ "sealed" ] read)
+                (DerivedInputVerdict.Declassified {
+                    FactId = "F"
+                    Metric = "m"
+                    Policies = [ "sealed" ]
+                    Routine = forecastOp
+                    InputWithheld = false
+                })
+                "cleared for the figure, and still shown itself"
+
+            for config in
+                [
+                    sealedCfg []
+                    sealedCfg [ routineFor [ "party-b" ] ]
+                    sealedCfg [ routineAt [ "party-a" ] [ "trend@1" ] ]
+                ] do
+                Expect.equal
+                    (judgeDerived config [ "sealed" ] [ "sealed" ] read)
+                    (DerivedInputVerdict.Withheld "sealed")
+                    "no routine, one the party did not accept, or one narrowed to another version: withheld under the policy"
+
+            Expect.equal
+                (judgeDerived (sealedCfg [ routineFor [ "party-a" ] ]) [ "sealed" ] [ "sealed"; "sealed-b" ] read)
+                (DerivedInputVerdict.Withheld "sealed-b")
+                "a policy the routine leaves is the one named"
+
+            Expect.equal
+                (judgeDerived (sealedCfg [ routineFor [ "party-a" ] ]) [ "sealed" ] [] read)
                 DerivedInputVerdict.Disclosable
-                "unchanged"
+                "a source whose node passes nothing on (a declassifier of its own) taints nothing"
         }
 
         test "the walk decides the figure as a fact computed from the same input by the same operation" {
@@ -1763,6 +1814,8 @@ let private derivedFigureStageTests =
         }
     ]
 
+/// A tainted lineage (R restricted `licensed`, D derived from it) in a fresh
+/// scope over a counting blob store, with the gate over a counting fact store.
 let private taintedScope () =
     let blobs = FactStoreTests.CountingBlobStorage(InMemoryBlobStorage())
     let events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
@@ -2271,8 +2324,442 @@ let narrowingTests =
         }
     ]
 
+// ── A figure over an input its surface permits ────────────────────
+//
+// A taint-propagating policy taints whatever is derived from a fact classified
+// under it, whatever surfaces it permits that fact at. A figure the server
+// derives and never stores is decided as the same figure stored as a
+// `Computed` fact of the same operation and version: the differential below
+// releases both over one store, at a surface the policies permit, and compares
+// the verdict and every crossing and access row written about the figure.
+// Configurations that cannot taint decide every figure as the id form does.
+
+let private figureId = "fcst:figure/1"
+let private figureSurface = FactToolResult
+
+let private permitting (policyRef: string) (party: string option) : DisclosurePolicy = {
+    PolicyRef = policyRef
+    Mode = TaintPropagating
+    PermitSurfaces = [ figureSurface ]
+    ContributorScope = party
+}
+
+let private budgetNow = DateTimeOffset(2026, 7, 2, 0, 0, 0, TimeSpan.Zero)
+
+let private budgetsOf (declared: DeclassificationBudget list) (ledger: IPrivacyBudgetLedger) =
+    match declared with
+    | [] -> None
+    | _ ->
+        Some(
+            DeclassificationBudgetConfig.create ledger declared
+            |> DeclassificationBudgetConfig.withClock (fun () -> budgetNow)
+        )
+
+/// The figure released as a forecast door releases it: its inputs judged
+/// (`DerivedFigure.judgeAt`), then its release recorded (`DerivedFigure.record`).
+/// `Ok` lists the inputs a routine admitted.
+let private releaseFigure (gate: IFactDisclosureGate) (scope: ResolvedScope) (inputs: string list) = async {
+    match! DerivedFigure.judgeAt gate scope "user-1" [ figureSurface ] forecastOp figureVersion inputs with
+    | Error refusal -> return Error refusal
+    | Ok admitted ->
+        match! DerivedFigure.record gate scope "user-1" forecastOp figureVersion figureId "figure" admitted with
+        | Ok() -> return Ok(DerivedFigure.declassified admitted)
+        | Error(input, policyRef) -> return Error(input.FactId, policyRef)
+}
+
+/// The crossing and access rows among `rows` written about `subject`, with
+/// the subject's id replaced so a figure's rows and a stored fact's compare,
+/// in a stable order (the gate writes one check's rows concurrently).
+let private rowsAbout (subject: string) (rows: (string * string) list) =
+    rows
+    |> List.filter (fun (eventType, payload) ->
+        eventType <> DisclosureEvents.DeniedType
+        && payload.Contains("\"" + subject + "\""))
+    |> List.map (fun (eventType, payload) -> eventType, payload.Replace(subject, "<subject>"))
+    |> List.sort
+
+type private Differential = {
+    /// Each forecast release: the inputs a routine admitted, or the input and
+    /// ref it was refused on.
+    Figure: Result<DeclassifiedInput list, string * string> list
+    FigureRows: (string * string) list
+    /// Each stored fact's check, at the same surface, in the same order.
+    Stored: FactDisclosureVerdict list
+    StoredRows: (string * string) list
+    /// The count of crossings each path committed against `party`'s budget.
+    FigureSpent: decimal
+    StoredSpent: decimal
+}
+
+/// One fixture released `releases` times as a forecast over `inputs` (metric,
+/// classification) and as the same figure stored as a `Computed` fact, each
+/// through its own gate and budget ledger over one store.
+let private differential
+    (config: DisclosureTaintConfig)
+    (budgets: DeclassificationBudget list)
+    (party: string)
+    (inputs: (string * Disclosure) list)
+    (releases: int)
+    =
+    async {
+        let store, events = newStore ()
+        let scope = "team-" + Guid.NewGuid().ToString("N")
+        let resolved = TestScope.resolved scope
+
+        let ids = [
+            for metric, disclosure in inputs ->
+                (assertFact store scope (draftOf metric (Computed("load", "1", "p")) (scalar 5m) disclosure [])).FactId
+        ]
+
+        let spentIn (ledger: IPrivacyBudgetLedger) = async {
+            match budgets with
+            | [] -> return 0m
+            | budget :: _ ->
+                let! remaining = ledger.RemainingBudget(DeclassificationBudget.scopeFor budget party budgetNow, 100m)
+
+                return remaining.EpsilonCommitted
+        }
+
+        let figureLedger =
+            InMemoryPrivacyBudgetLedger(fun () -> budgetNow) :> IPrivacyBudgetLedger
+
+        let figureGate =
+            FactDisclosureGate.createConfiguredWithBudgets
+                (Some config)
+                None
+                (budgetsOf budgets figureLedger)
+                store
+                events
+
+        let! figure =
+            [ for _ in 1..releases -> releaseFigure figureGate resolved ids ]
+            |> Async.Sequential
+
+        let stored =
+            assertFact
+                store
+                scope
+                (draftOf
+                    "figure"
+                    (Computed(forecastOp, figureVersion, "p"))
+                    (scalar 5m)
+                    Surfaceable
+                    (ids |> List.map FactInput.ofFactId))
+
+        let storedLedger =
+            InMemoryPrivacyBudgetLedger(fun () -> budgetNow) :> IPrivacyBudgetLedger
+
+        let storedGate =
+            FactDisclosureGate.createConfiguredWithBudgets
+                (Some config)
+                None
+                (budgetsOf budgets storedLedger)
+                store
+                events
+
+        let! storedVerdicts =
+            [
+                for _ in 1..releases ->
+                    async {
+                        let! verdicts = storedGate.Check(resolved, "user-1", figureSurface, [ stored.FactId ])
+                        return FactDisclosureGate.verdictFor verdicts stored.FactId
+                    }
+            ]
+            |> Async.Sequential
+
+        let! rows = auditRows events scope
+        let! figureSpent = spentIn figureLedger
+        let! storedSpent = spentIn storedLedger
+
+        return {
+            Figure = List.ofArray figure
+            FigureRows = rowsAbout figureId rows
+            Stored = List.ofArray storedVerdicts
+            StoredRows = rowsAbout stored.FactId rows
+            FigureSpent = figureSpent
+            StoredSpent = storedSpent
+        }
+    }
+
+/// The forecast and the stored fact agree on every release's verdict, on
+/// every crossing and access row, and on what they charged.
+let private agrees (what: string) (d: Differential) =
+    Expect.equal
+        (d.Figure |> List.map Result.isOk)
+        (d.Stored |> List.map ((=) FactDisclosable))
+        (sprintf "%s: the forecast is admitted exactly where the stored fact discloses" what)
+
+    Expect.equal d.FigureRows d.StoredRows (sprintf "%s: the same crossing and access rows" what)
+    Expect.equal d.FigureSpent d.StoredSpent (sprintf "%s: the same charge against the budget" what)
+
+let private idFormOf (gate: IFactDisclosureGate) : IFactDisclosureGate =
+    { new IFactDisclosureGate with
+        member _.Check(scope, principal, surface, factIds) =
+            gate.Check(scope, principal, surface, factIds)
+    }
+
+let permittedInputTests =
+    testList "a figure over an input its surface permits" [
+
+        testCaseAsync
+            "a configuration that cannot taint decides every figure, and writes every row, as the id form does"
+        <| async {
+            for config in
+                [
+                    DisclosureTaintConfig.empty
+                    DisclosureTaintConfig.ofLists [
+                        plainPolicy "plain-shown" [ FactToolResult; FactRetrieval ]
+                        plainPolicy "plain-held" [ FactRetrieval ]
+                    ] []
+                ] do
+                let blobs = FactStoreTests.CountingBlobStorage(InMemoryBlobStorage())
+                let events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
+                let counted = QueryCountingStore(BlobFactStore.create blobs events)
+                let store = counted :> IFactStore
+                let scope = "team-" + Guid.NewGuid().ToString("N")
+                let resolved = TestScope.resolved scope
+
+                let ids = [
+                    for metric, disclosure in
+                        [
+                            "open", Surfaceable
+                            "internal", Disclosure.Internal
+                            "shown", Restricted "plain-shown"
+                            "held", Restricted "plain-held"
+                            "unknown", Restricted "unregistered"
+                        ] ->
+                        (assertFact store scope (draftOf metric (Computed("load", "1", "p")) (scalar 5m) disclosure []))
+                            .FactId
+                ]
+
+                let platform = FactDisclosureGate.createWithTaint config store events
+
+                // Every input alone, then all of them, at every surface.
+                let asked = [
+                    for surface in everySurface do
+                        for inputs in ([ ids ] @ (ids |> List.map List.singleton)) -> surface, inputs
+                ]
+
+                let pass (gate: IFactDisclosureGate) = async {
+                    let! before = auditRows events scope
+
+                    let! answers =
+                        asked
+                        |> List.map (fun (surface, inputs) -> async {
+                            match!
+                                DerivedFigure.judgeAt
+                                    gate
+                                    resolved
+                                    "user-1"
+                                    [ surface ]
+                                    forecastOp
+                                    figureVersion
+                                    inputs
+                            with
+                            | Error refusal -> return Error refusal
+                            | Ok admitted ->
+                                let! recorded =
+                                    DerivedFigure.record
+                                        gate
+                                        resolved
+                                        "user-1"
+                                        forecastOp
+                                        figureVersion
+                                        figureId
+                                        "figure"
+                                        admitted
+
+                                return Ok(admitted, Result.isOk recorded)
+                        })
+                        |> Async.Sequential
+
+                    let! after = auditRows events scope
+
+                    // The rows this pass wrote, as a multiset: the store does not
+                    // read them back in the order they were written.
+                    let written =
+                        before
+                        |> List.fold
+                            (fun (rest: (string * string) list) row ->
+                                match List.tryFindIndex ((=) row) rest with
+                                | Some k -> List.removeAt k rest
+                                | None -> rest)
+                            after
+
+                    return List.ofArray answers, List.sort written
+                }
+
+                let! viaEntry = pass platform
+                let! viaIdForm = pass (idFormOf platform)
+
+                Expect.equal (fst viaEntry) (fst viaIdForm) "every figure decided as the id form decides it"
+                Expect.equal (snd viaEntry) (snd viaIdForm) "and every audit row written as it writes them"
+
+                Expect.isTrue
+                    (fst viaEntry |> List.forall (Result.forall (fst >> List.isEmpty)))
+                    "nothing is admitted through a routine"
+
+                Expect.equal counted.IndexReads 0 "the taint index is never read"
+                Expect.equal counted.WholeScopeQueries 0 "nor the scope listed"
+        }
+
+        testCaseAsync
+            "taint: with no routine the forecast refuses as the stored fact is denied; with one both cross once"
+        <| async {
+            for routines in [ []; [ routineFor [] ] ] do
+                let config = DisclosureTaintConfig.ofLists [ permitting "licensed" None ] routines
+                let! d = differential config [] "" [ "raw", Restricted "licensed" ] 1
+                agrees (sprintf "routines %A" routines) d
+
+                match routines, d.Figure with
+                | [], [ Error(_, policyRef) ] -> Expect.equal policyRef "licensed" "the refusal names the policy"
+                | [], other -> failtestf "must refuse, got %A" other
+                | _, [ Ok [ input ] ] ->
+                    Expect.equal
+                        (input.Policies, input.InputWithheld)
+                        ([ "licensed" ], false)
+                        "cleared for the figure, and shown itself"
+
+                    Expect.equal
+                        (d.FigureRows |> List.map fst)
+                        [ DisclosureEvents.DeclassifiedType ]
+                        "one crossing, audited"
+                | _, other -> failtestf "must be admitted, got %A" other
+        }
+
+        testCaseAsync "a Plain policy and an untainted input decide as before: admitted, crossing nothing"
+        <| async {
+            let config =
+                DisclosureTaintConfig.ofLists [ plainPolicy "plain-shown" [ figureSurface ] ] [ routineFor [] ]
+
+            let! d = differential config [] "" [ "plain", Restricted "plain-shown"; "open", Surfaceable ] 1
+
+            agrees "plain and untainted" d
+            Expect.equal d.Figure [ Ok [] ] "admitted, through no routine"
+            Expect.isEmpty d.FigureRows "with no row about the figure"
+        }
+
+        testCaseAsync "multi-party: every contributing party must accept the routine, and its acceptance is audited"
+        <| async {
+            for accepting in [ [ "party-a" ]; [ "party-a"; "party-b" ] ] do
+                let config =
+                    DisclosureTaintConfig.ofLists [
+                        permitting "a-terms" (Some "party-a")
+                        permitting "b-terms" (Some "party-b")
+                    ] [ routineFor accepting ]
+
+                let! d = differential config [] "" [ "a", Restricted "a-terms"; "b", Restricted "b-terms" ] 1
+
+                agrees (sprintf "accepted by %A" accepting) d
+
+                match accepting, d.Figure with
+                | [ _ ], [ Error(_, policyRef) ] ->
+                    Expect.equal policyRef "b-terms" "the party that did not accept is the one named"
+                | [ _ ], other -> failtestf "must refuse, got %A" other
+                | _, [ Ok _ ] ->
+                    Expect.equal
+                        (d.FigureRows |> List.map fst |> List.sort)
+                        ([ DisclosureEvents.DeclassifiedType; DisclosureEvents.AccessedType ]
+                         |> List.sort)
+                        "the crossing, and both parties' data leaving"
+                | _, other -> failtestf "must be admitted, got %A" other
+        }
+
+        testCaseAsync "a routine narrowed to the figure's version admits; one narrowed to another withholds"
+        <| async {
+            for versions, admitted in [ [ figureVersion ], true; [ "trend@1" ], false ] do
+                let config =
+                    DisclosureTaintConfig.ofLists [ permitting "licensed" None ] [ routineAt [] versions ]
+
+                let! d = differential config [] "" [ "raw", Restricted "licensed" ] 1
+                agrees (sprintf "narrowed to %A" versions) d
+                Expect.equal (d.Figure |> List.forall Result.isOk) admitted (sprintf "narrowed to %A" versions)
+        }
+
+        testCaseAsync "beside a withheld input a routine clears, the permitted one is judged too"
+        <| async {
+            let config =
+                DisclosureTaintConfig.ofLists [
+                    permitting "licensed" None
+                    {
+                        permitting "sealed-terms" None with
+                            PermitSurfaces = []
+                    }
+                ] [ routineFor [] ]
+
+            let! d = differential config [] "" [ "sealed", Restricted "sealed-terms"; "raw", Restricted "licensed" ] 1
+
+            agrees "withheld and permitted" d
+
+            match d.Figure with
+            | [ Ok admitted ] ->
+                Expect.equal
+                    (admitted |> List.map (fun i -> i.Metric, i.Policies, i.InputWithheld))
+                    [ "sealed", [ "sealed-terms" ], true; "raw", [ "licensed" ], false ]
+                    "both inputs are cleared for the figure, and only the withheld one is withheld itself"
+            | other -> failtestf "must be admitted, got %A" other
+        }
+
+        testCaseAsync "a budget charges the forecast as it charges the stored fact, and refuses it when spent"
+        <| async {
+            let config =
+                DisclosureTaintConfig.ofLists [ permitting "a-terms" (Some "party-a") ] [ routineFor [ "party-a" ] ]
+
+            let! d =
+                differential
+                    config
+                    [ DeclassificationBudget.countedCrossings forecastOp 2 ]
+                    "party-a"
+                    [ "a", Restricted "a-terms" ]
+                    3
+
+            agrees "a ceiling of two" d
+            Expect.equal (d.Figure |> List.map Result.isOk) [ true; true; false ] "two releases, then refused"
+            Expect.equal d.FigureSpent 2m "two crossings committed"
+
+            match List.last d.Figure with
+            | Error(_, policyRef) ->
+                Expect.equal
+                    policyRef
+                    (DeclassificationBudget.ExhaustedPrefix + forecastOp)
+                    "the refusal names the spent budget"
+            | Ok _ -> failtest "the third release must be refused"
+        }
+
+        testCaseAsync "a refusal names the policy and carries no input value"
+        <| async {
+            let store, events = newStore ()
+            let scope = "team-" + Guid.NewGuid().ToString("N")
+
+            let input =
+                assertFact
+                    store
+                    scope
+                    (draftOf "raw" (Computed("load", "1", "p")) (scalar 7.391m) (Restricted "licensed") [])
+
+            let gate =
+                FactDisclosureGate.createWithTaint
+                    (DisclosureTaintConfig.ofLists [ permitting "licensed" None ] [])
+                    store
+                    events
+
+            match! releaseFigure gate (TestScope.resolved scope) [ input.FactId ] with
+            | Error(factId, policyRef) ->
+                Expect.equal factId input.FactId "naming the input"
+                Expect.equal policyRef "licensed" "and the policy"
+                Expect.isFalse (policyRef.Contains "7.391") "and no value"
+            | Ok _ -> failtest "must refuse"
+
+            let! rows = auditRows events scope
+
+            for _, payload in rows do
+                Expect.isFalse (payload.Contains "7.391") "no audit row carries the value"
+        }
+    ]
+
 let tests =
     testList "Phase 562 taint-propagating disclosure" [
+        permittedInputTests
         reachTests
         derivedFactTests
         indexLawTests

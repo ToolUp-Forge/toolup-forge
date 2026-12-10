@@ -223,7 +223,7 @@ New code cites no phase in a source comment: the phase's recorded outcome is the
 
 ### Fast iteration
 
-Full-sln verification is for end-of-task / pre-commit, not per-edit; build the one fsproj you are changing (`dotnet build src/ToolUp.Forms.Server/ToolUp.Forms.Server.fsproj`). **After touching a `[<Literal>]`, adding an `InternalsVisibleTo`, or moving a type a surface names to another assembly, build its dependants clean once** — the reference assembly does not change and an incremental build keeps the stale copy.
+Full-sln verification is for end-of-task / pre-commit, not per-edit; build the one fsproj you are changing (`dotnet build src/ToolUp.Forms.Server/ToolUp.Forms.Server.fsproj`). **After touching a `[<Literal>]`, adding an `InternalsVisibleTo` or a public interface, or moving a type a surface names to another assembly, build its dependants clean once** — the reference assembly's identity may not change, and an incremental build keeps the stale copy. A solution build removes every `obj/**/ref` folder itself when `HEAD` has moved since the last one (`Directory.Solution.targets`), so this is for an uncommitted edit.
 
 _Full text, with the template gates, the publish flow and the measurements: [Build pipeline](docs/contributing/agent-notes.md#build-pipeline)_
 

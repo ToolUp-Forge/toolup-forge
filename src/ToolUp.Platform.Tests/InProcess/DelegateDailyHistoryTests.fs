@@ -14,15 +14,16 @@ module ToolUp.Platform.Tests.InProcess.DelegateDailyHistoryTests
 //   2. what a delivery trigger's observation reads, and whether it fires as
 //      it does over the default writer;
 //   3. what a tolerance trigger reads to decide, with nothing quoted and with
-//      the comparison period quoted;
-//   4. what a triggered narrative job reads before its run;
+//      the comparison period quoted, and whether it fires as it does over
+//      the default writer;
+//   4. what a triggered narrative job reads before its run, and the move a
+//      tolerance trigger's job is handed;
 //   5. what the series read a chart uses returns, mints and costs.
 //
-// A figure that is flat and right is a passing test that fails if it grows.
-// A figure that grows with the history, or an answer that is wrong, is a
-// pending test whose name states the gap: its body is the assertion the
-// delegated table should meet, and its failure message carries the figures.
-// Costs are counted, never timed.
+// Each answer is compared with the default writer's on the same deliveries,
+// and each cost is a passing test that fails if it grows with the history.
+// The figures every test reads are printed by the record test. Costs are
+// counted, never timed.
 
 open System
 open System.Collections.Concurrent
@@ -473,13 +474,14 @@ type private WriterProbe(inner: IFactTableWriter, storage: CountingStorage, mint
 
         member _.Status(scope, tableId) = inner.Status(scope, tableId)
 
-/// A fact-store decorator recording each `Query` it answers: the heads it
-/// returned, and what answering cost.
+/// A fact-store decorator recording each `Query` it answers: what was asked,
+/// the heads it returned, and what answering cost.
 type private ReadProbe(inner: IFactStore, storage: CountingStorage, mints: MintCounter) =
-    let reads = ConcurrentQueue<Fact list * Measure>()
+    let asked = ConcurrentQueue<FactQuery * Fact list * Measure>()
 
-    member _.Reset() = reads.Clear()
-    member _.Reads = List.ofSeq reads
+    member _.Reset() = asked.Clear()
+    member _.Asked = List.ofSeq asked
+    member _.Reads = asked |> Seq.map (fun (_, heads, cost) -> heads, cost) |> List.ofSeq
 
     interface IFactStore with
         member _.Assert(scope, draft) = inner.Assert(scope, draft)
@@ -490,7 +492,7 @@ type private ReadProbe(inner: IFactStore, storage: CountingStorage, mints: MintC
             let! result, cost = measured storage mints (inner.Query(scope, query))
 
             match result with
-            | Ok heads -> reads.Enqueue((heads, cost))
+            | Ok heads -> asked.Enqueue((query, heads, cost))
             | Error _ -> ()
 
             return result
@@ -630,7 +632,13 @@ let private watchedSales: ToleranceTrigger = {
     Figure = ToleranceFigure.Cell
 }
 
-let private worldOf (history: FactTableHistoryMode) (delegated: bool) : World =
+/// The world, with `between` decorating the table's writer under the
+/// delivery trigger, as a composition's other writer decorators do.
+let private worldWith
+    (between: IFactTableWriter -> IFactTableWriter)
+    (history: FactTableHistoryMode)
+    (delegated: bool)
+    : World =
     let ticks = ref 0
 
     let clock () =
@@ -674,7 +682,7 @@ let private worldOf (history: FactTableHistoryMode) (delegated: bool) : World =
             (fun () -> Some(scheduler :> IJobScheduler))
             (fun () -> None)
             quiet
-            commits
+            (between commits)
 
     {
         Storage = storage
@@ -696,6 +704,8 @@ let private worldOf (history: FactTableHistoryMode) (delegated: bool) : World =
         Tables = tables
         Scope = TestScope.resolved ("team-" + Guid.NewGuid().ToString("N"))
     }
+
+let private worldOf = worldWith id
 
 let private jobContext (scope: ResolvedScope) (payload: string) : JobContext = {
     JobId = Guid.NewGuid()
@@ -721,6 +731,9 @@ type private Delivery = {
     /// The tolerance trigger's read, when it asked: the heads it was handed
     /// to decide on, and what reading them cost.
     Tolerance: (Fact list * Measure) option
+    /// Every read the tolerance trigger made: what it asked, the heads it was
+    /// answered with, and what each cost.
+    ToleranceAsked: (FactQuery * Fact list * Measure) list
     /// The run keys the delivery enqueued, and their jobs.
     Fired: JobRegistration list
     /// The whole delivery: open, write, commit and the unit's completion.
@@ -781,6 +794,7 @@ let private deliver (w: World) (n: int) (variant: string) (rows: FactTableRow li
             match w.ToleranceReads.Reads with
             | [] -> None
             | reads -> Some(List.last reads)
+        ToleranceAsked = w.ToleranceReads.Asked
         Fired = w.Scheduler.Fired |> List.skip before
         Whole = whole
     }
@@ -802,19 +816,26 @@ let private quote (w: World) (n: int) : Async<Fact list> =
 type private NarrativeRead = {
     Heads: int
     Queries: int
-    Moves: int
+    Moves: GroundedNarrativeMove list
     Cost: Measure
 }
+
+/// The narrative runs a delivery and a move enqueue, each grounded on the
+/// shops' sales.
+let private narratives () =
+    let narratives = GroundedNarrativeRegistry()
+
+    for key in [ Report; SalesMove ] do
+        GroundedNarrativeDefinition.create key key "shops" "narrator" key "Say what moved." []
+        |> GroundedNarrativeDefinition.dependingOn [ Sales ]
+        |> narratives.Register
+        |> ignore
+
+    narratives
 
 /// Run the narrative job `registration` names, over a run that records what
 /// it was handed and runs nothing.
 let private narrate (w: World) (registration: JobRegistration) : NarrativeRead =
-    let narratives = GroundedNarrativeRegistry()
-
-    for key in [ Report; SalesMove ] do
-        narratives.Register(GroundedNarrativeDefinition.create key key "shops" "narrator" key "Say what moved." [])
-        |> ignore
-
     let requests = ConcurrentQueue<GroundedNarrativeRequest>()
 
     let run =
@@ -828,7 +849,7 @@ let private narrate (w: World) (registration: JobRegistration) : NarrativeRead =
     let reads = ReadProbe(w.Store, w.Storage, w.Mints)
 
     let handler =
-        GroundedNarrativeTrigger.GroundedNarrativeJobHandler(reads, Some registry, narratives, run) :> IJobHandler
+        GroundedNarrativeTrigger.GroundedNarrativeJobHandler(reads, Some registry, narratives (), run) :> IJobHandler
 
     let _, cost =
         measured w.Storage w.Mints (handler.Execute(jobContext w.Scope registration.Payload))
@@ -837,16 +858,77 @@ let private narrate (w: World) (registration: JobRegistration) : NarrativeRead =
     {
         Heads = reads.Reads |> List.sumBy (fst >> List.length)
         Queries = reads.Reads.Length
-        Moves = requests |> Seq.sumBy _.Moves.Length
+        Moves = requests |> Seq.collect _.Moves |> List.ofSeq
         Cost = cost
     }
 
-/// What the series read a chart uses returned and cost.
-type private SeriesRead = { Points: int; Cost: Measure }
+/// The registry a narrative job reads recompute policies from, with the
+/// shops' sales recomputed eagerly.
+let private eagerSales: IMetricRegistry =
+    MetricRegistry.build [
+        {
+            MetricRegistration.Module = "shops"
+            Definition = {
+                metric Sales Sales "count" "count" "" with
+                    Direction = HigherIsBetter
+                    RecomputePolicy = Some RecomputePolicy.Eager
+            }
+        }
+        {
+            MetricRegistration.Module = "shops"
+            Definition = {
+                metric Visits Visits "count" "count" "" with
+                    Direction = HigherIsBetter
+                    RecomputePolicy = Some RecomputePolicy.Eager
+            }
+        }
+    ] []
 
-/// The watched shop's sales from day 1 to day `n`, through the series read
-/// a chart uses.
-let private series (w: World) (n: int) : SeriesRead =
+/// How many recomputes a report job over `invalidated` waits for, with the
+/// shops' sales recomputed eagerly; beside it, how many the whole-scope
+/// invalidation read finds of the metrics the run depends on, as the job
+/// counted them before it read only those metrics.
+let private racing (w: World) (invalidated: Set<string>) : int * int =
+    let run =
+        { new IGroundedNarrativeRun with
+            member _.Run _ = async { return GroundedNarrativeFailed "measured, not run" }
+        }
+
+    let handler =
+        GroundedNarrativeTrigger.GroundedNarrativeJobHandler(w.Store, Some eagerSales, narratives (), run)
+        :> IJobHandler
+
+    let waited =
+        match
+            handler.Execute(jobContext w.Scope (GroundedNarrativeTrigger.payloadFor Report invalidated))
+            |> Async.RunSynchronously
+        with
+        | TransientFailure reason when reason.StartsWith("waiting for ", StringComparison.Ordinal) ->
+            int (reason.Split(' ').[2])
+        | _ -> 0
+
+    let whole =
+        FactInvalidation.invalidatedHeads w.Store w.Scope invalidated
+        |> TestScope.ok
+        |> Async.RunSynchronously
+        |> List.filter (fun fact ->
+            fact.Metric.Value = Sales
+            && FactInvalidation.policyFor (Some eagerSales) fact = RecomputePolicy.Eager)
+        |> List.length
+
+    waited, whole
+
+/// What the series read a chart uses returned and cost.
+type private SeriesRead = {
+    Points: int
+    /// Each point's day and value, in order.
+    Values: (DateTime * decimal option) list
+    Cost: Measure
+}
+
+/// The watched shop's sales from day `from` to day `n`, through the series
+/// read a chart uses.
+let private series (w: World) (from: int) (n: int) : SeriesRead =
     let deps: FactBrowseHandler.FactBrowseDeps = {
         Tables = w.Tables
         Writer = Some w.Writer
@@ -862,7 +944,7 @@ let private series (w: World) (n: int) : SeriesRead =
         Metric = Sales
         SubjectPrefix = watched
         SubjectLevel = None
-        PeriodFrom = dayStart 1
+        PeriodFrom = dayStart from
         PeriodTo = dayStart (n + 1)
         MaxPoints = FactBrowseApi.MaxSeriesPoints
         View = None
@@ -875,9 +957,10 @@ let private series (w: World) (n: int) : SeriesRead =
     match answer with
     | Ok s -> {
         Points = s.Points.Length
+        Values = s.Points |> List.map (fun p -> p.PeriodFrom, p.Value)
         Cost = cost
       }
-    | Error e -> failtestf "series to day %d: %s" n e
+    | Error e -> failtestf "series from day %d to day %d: %s" from n e
 
 /// Everything measured on one measured day.
 type private Measured = {
@@ -895,8 +978,16 @@ type private Measured = {
     Restated: Delivery
     /// The narrative job the day's delivery enqueued.
     Narrative: NarrativeRead
+    /// The narrative job the watched shop's move enqueued on the day, if it
+    /// moved.
+    MoveNarrative: NarrativeRead option
     /// The series read from day 1 to the day, twice.
     Series: SeriesRead * SeriesRead
+    /// The series read of the ten days to the day, twice.
+    Window: SeriesRead * SeriesRead
+    /// Over the quoted day's own inputs: the recomputes a report job waits
+    /// for, and the whole-scope invalidation read's count of them.
+    Racing: int * int
 }
 
 /// One year of the table, delivered a day at a time.
@@ -925,13 +1016,22 @@ let private measureDay (w: World) (n: int) : Measured =
         | Some job -> narrate w job
         | None -> failtestf "day %d's delivery enqueued no report, so no narrative read was measured" n
 
-    let first = series w n
-    let second = series w n
+    let moveNarrative =
+        delivered.Fired
+        |> List.tryFind (fun job -> runKeyOf job = SalesMove)
+        |> Option.map (narrate w)
+
+    let first = series w 1 n
+    let second = series w 1 n
+    let window = series w (n - 9) n
+    let windowAgain = series w (n - 9) n
     let redelivered = deliver w n "b" (rowsOf n 0m)
     let restated = deliver w (restatedOf n) "c" (rowsOf (restatedOf n) 1m)
 
     let quoted, quoteCost =
         measured w.Storage w.Mints (quote w n) |> Async.RunSynchronously
+
+    let racing = racing w (quoted |> List.collect _.Evidence.InputHashes |> Set.ofList)
 
     let next = deliver w (n + 1) "a" (rowsOf (n + 1) 0m)
 
@@ -942,7 +1042,10 @@ let private measureDay (w: World) (n: int) : Measured =
         Redelivered = redelivered
         Restated = restated
         Narrative = narrative
+        MoveNarrative = moveNarrative
         Series = first, second
+        Window = window, windowAgain
+        Racing = racing
     }
 
 let private yearOf (history: FactTableHistoryMode) (delegated: bool) (days: int) : Year =
@@ -1070,11 +1173,41 @@ let private recordLines (mode: string) (year: Year) = [
             n
             m.Narrative.Queries
             m.Narrative.Heads
-            m.Narrative.Moves
+            m.Narrative.Moves.Length
             (costText m.Narrative.Cost)
+
+        match m.MoveNarrative with
+        | None -> sprintf "%s day %d the watched shop's move enqueued no narrative" mode n
+        | Some read ->
+            sprintf
+                "%s day %d move narrative's reads: %d query, %d head(s), moves %A; %s"
+                mode
+                n
+                read.Queries
+                read.Heads
+                read.Moves
+                (costText read.Cost)
 
         sprintf "%s day %d series to day %d: %d point(s); first %s" mode n n first.Points (costText first.Cost)
         sprintf "%s day %d series to day %d again: %d point(s); %s" mode n n second.Points (costText second.Cost)
+        let window, windowAgain = m.Window
+        sprintf "%s day %d series of days %d-%d: %d point(s); %s" mode n (n - 9) n window.Points (costText window.Cost)
+
+        sprintf
+            "%s day %d series of days %d-%d again: %d point(s); %s"
+            mode
+            n
+            (n - 9)
+            n
+            windowAgain.Points
+            (costText windowAgain.Cost)
+
+        sprintf
+            "%s day %d report job waits for %d recompute(s); the whole-scope read finds %d"
+            mode
+            n
+            (fst m.Racing)
+            (snd m.Racing)
 
     sprintf
         "%s rows held at day %d: %d B; the table's rows once %d B; commit records %d B"
@@ -1108,6 +1241,12 @@ let private defaultLines (year: Year) = [
         (costText m.Narrative.Cost)
 
     sprintf "default writer day %d series to day %d: %d point(s); %s" Early Early first.Points (costText first.Cost)
+
+    sprintf
+        "default writer day %d report job waits for %d recompute(s); the whole-scope read finds %d"
+        Early
+        (fst m.Racing)
+        (snd m.Racing)
 ]
 
 // ─── Tests ───────────────────────────────────────────────────────────
@@ -1184,27 +1323,49 @@ let private costTests (mode: string) (year: Lazy<Year>) = [
         notGrown "the point read in the fact tier" early.Traffic.Tier late.Traffic.Tier
     }
 
-    ptestCase $"a triggered narrative job's grounding read costs the same on day {Late} as on day {Early} ({mode})"
-    <| fun () ->
+    test $"a triggered narrative job's grounding read costs the same on day {Late} as on day {Early} ({mode})" {
         let early = year.Force().At[Early].Narrative.Cost
         let late = year.Force().At[Late].Narrative.Cost
         notGrown "the narrative job's reads in the fact tier" early.Traffic.Tier late.Traffic.Tier
+        notGrown "the narrative job's reads under the delegate layout" early.Traffic.Table late.Traffic.Table
+    }
 
-    test $"a series read mints nothing, and neither it nor a second identical read grows with the days ({mode})" {
+    test
+        $"a series read mints nothing, a second identical read costs no more, and ten days cost the same on day {Late} as on day {Early} ({mode})" {
         for n in [ Early; Late ] do
-            let first, second = year.Force().At[n].Series
-            Expect.equal first.Cost.Minted 0 (sprintf "day %d: the series read minted %d" n first.Cost.Minted)
-            Expect.equal second.Cost.Minted 0 (sprintf "day %d: the second read minted %d" n second.Cost.Minted)
+            let m = year.Force().At[n]
 
-            Expect.isLessThanOrEqual
-                second.Cost.Traffic.Tier.Operations
-                first.Cost.Traffic.Tier.Operations
-                (sprintf "day %d: first %O, second %O" n first.Cost.Traffic.Tier second.Cost.Traffic.Tier)
+            for name, (first, second) in [ "the series from day 1", m.Series; "the series of ten days", m.Window ] do
+                for read in [ first; second ] do
+                    Expect.equal
+                        (read.Cost.Asserts, read.Cost.Minted)
+                        (0, 0)
+                        (sprintf "day %d, %s: asserted %d, minted %d" n name read.Cost.Asserts read.Cost.Minted)
 
-        let early, _ = year.Force().At[Early].Series
-        let late, _ = year.Force().At[Late].Series
-        notGrown "the series read in the fact tier" early.Cost.Traffic.Tier late.Cost.Traffic.Tier
-        notGrown "the series read under the delegate layout" early.Cost.Traffic.Table late.Cost.Traffic.Table
+                Expect.isLessThanOrEqual
+                    second.Cost.Traffic.Tier.Operations
+                    first.Cost.Traffic.Tier.Operations
+                    (sprintf
+                        "day %d, %s, fact tier: first %O, second %O"
+                        n
+                        name
+                        first.Cost.Traffic.Tier
+                        second.Cost.Traffic.Tier)
+
+                Expect.isLessThanOrEqual
+                    second.Cost.Traffic.Table.Operations
+                    first.Cost.Traffic.Table.Operations
+                    (sprintf
+                        "day %d, %s, delegate layout: first %O, second %O"
+                        n
+                        name
+                        first.Cost.Traffic.Table
+                        second.Cost.Traffic.Table)
+
+        let early, _ = year.Force().At[Early].Window
+        let late, _ = year.Force().At[Late].Window
+        notGrown "ten days of the series in the fact tier" early.Cost.Traffic.Tier late.Cost.Traffic.Tier
+        notGrown "ten days of the series under the delegate layout" early.Cost.Traffic.Table late.Cost.Traffic.Table
     }
 ]
 
@@ -1222,23 +1383,167 @@ let private answerTests (mode: string) (year: Lazy<Year>) = [
                 (sprintf "day %d: (newest day, unchanged re-delivery, restatement) over the delegate writer" n)
     }
 
-    ptestCase $"a tolerance trigger finds a move past its tolerance with nothing quoted ({mode})"
-    <| fun () ->
+    test $"a tolerance trigger finds a move past its tolerance with nothing quoted, as over the default writer ({mode})" {
+        let expected = fires SalesMove (defaultYear.Force().At[Early].Delivered)
+        Expect.isTrue expected "over the default writer, the step on the early day fires"
+
         for n in [ Early; Late ] do
             let delivered = year.Force().At[n].Delivered
-            Expect.isTrue (fires SalesMove delivered) (sprintf "day %d: %s" n (toleranceText delivered))
+            Expect.equal (fires SalesMove delivered) expected (sprintf "day %d: %s" n (toleranceText delivered))
+    }
 
-    ptestCase $"a tolerance trigger finds a move past its tolerance with the comparison period quoted ({mode})"
-    <| fun () ->
+    test
+        $"a tolerance trigger finds a move past its tolerance with the comparison period quoted, as over the default writer ({mode})" {
+        let expected = fires SalesMove (defaultYear.Force().At[Early].NextDelivered)
+        Expect.isTrue expected "over the default writer, the step on the day after the early day fires"
+
         for n in [ Early; Late ] do
             let next = year.Force().At[n].NextDelivered
-            Expect.isTrue (fires SalesMove next) (sprintf "day %d, day %d quoted: %s" (n + 1) n (toleranceText next))
 
-    ptestCase $"a series read returns every day the table holds ({mode})"
-    <| fun () ->
+            Expect.equal
+                (fires SalesMove next)
+                expected
+                (sprintf "day %d, day %d quoted: %s" (n + 1) n (toleranceText next))
+    }
+
+    test $"a tolerance trigger's reads store nothing but the facts its move names ({mode})" {
+        let check (label: string) (delivery: Delivery) =
+            let unnamed, named =
+                delivery.ToleranceAsked
+                |> List.partition (fun (query, _, _) -> query.Subject.IsNone)
+
+            for query, heads, cost in unnamed do
+                Expect.equal
+                    (cost.Asserts, cost.Minted)
+                    (0, 0)
+                    (sprintf
+                        "%s: a read naming no subject (period %A) answered %d head(s) and asserted %d, minted %d"
+                        label
+                        query.PeriodOverlaps
+                        heads.Length
+                        cost.Asserts
+                        cost.Minted)
+
+            // A move names the watched shop's figure on each side: at most
+            // those two facts are quoted, one point read each.
+            Expect.isLessThanOrEqual named.Length 2 (sprintf "%s: %d point read(s)" label named.Length)
+
+            for query, _, _ in named do
+                Expect.equal
+                    (query.Subject |> Option.map _.Path)
+                    (Some watched)
+                    (sprintf "%s: a quote names the watched shop" label)
+
+            let minted = named |> List.sumBy (fun (_, _, cost) -> cost.Minted)
+
+            Expect.isLessThanOrEqual
+                minted
+                (if fires SalesMove delivery then 2 else 0)
+                (sprintf "%s: minted %d" label minted)
+
+        for n in [ Early; Late ] do
+            let m = year.Force().At[n]
+            check (sprintf "day %d" n) m.Delivered
+            check (sprintf "day %d, day %d quoted" (n + 1) n) m.NextDelivered
+            check (sprintf "day %d restated" (restatedOf n)) m.Restated
+    }
+
+    test $"a tolerance trigger's narrative job reads its move as over the default writer, storing nothing ({mode})" {
+        let shape (read: NarrativeRead option) =
+            read
+            |> Option.map (fun r ->
+                r.Moves
+                |> List.map (fun move ->
+                    let standing =
+                        function
+                        | GroundedNarrativeMoveFact.Current _ -> "current"
+                        | GroundedNarrativeMoveFact.Restated _ -> "restated"
+                        | GroundedNarrativeMoveFact.Withdrawn _ -> "withdrawn"
+                        | GroundedNarrativeMoveFact.Derived _ -> "derived"
+
+                    move.Metric, move.Subject, standing move.From, standing move.To))
+
+        let expected = shape (defaultYear.Force().At[Early].MoveNarrative)
+
+        Expect.equal
+            expected
+            (Some [ Sales, watchedKey, "current", "current" ])
+            "over the default writer: one move of the watched shop's sales, both facts standing"
+
+        for n in [ Early; Late ] do
+            let read = year.Force().At[n].MoveNarrative
+            Expect.equal (shape read) expected (sprintf "day %d: %A" n read)
+
+            let cost = read.Value.Cost
+
+            Expect.equal
+                (cost.Asserts, cost.Minted)
+                (0, 0)
+                (sprintf "day %d: the job asserted %d, minted %d" n cost.Asserts cost.Minted)
+    }
+
+    test $"a triggered narrative job waits for the recomputes the whole-scope invalidation read finds ({mode})" {
+        let defaultWaited, defaultWhole = defaultYear.Force().At[Early].Racing
+        Expect.isGreaterThan defaultWhole 0 "over the default writer the quoted day's inputs invalidate its sales"
+        Expect.equal defaultWaited defaultWhole "over the default writer"
+
+        for n in [ Early; Late ] do
+            let waited, whole = year.Force().At[n].Racing
+            Expect.isGreaterThan whole 0 (sprintf "day %d: the quoted day's inputs invalidate its quoted sales" n)
+            Expect.equal waited whole (sprintf "day %d: waited for %d, the whole-scope read finds %d" n waited whole)
+    }
+
+    test $"a series read returns every day the table holds, as the default writer does ({mode})" {
+        let expected, _ = defaultYear.Force().At[Early].Series
+        Expect.equal expected.Points Early "over the default writer: every day to the early day"
+
         for n in [ Early; Late ] do
             let first, _ = year.Force().At[n].Series
             Expect.equal first.Points n (sprintf "the watched shop's sales from day 1 to day %d" n)
+
+        let early, _ = year.Force().At[Early].Series
+        Expect.equal early.Values expected.Values "the early day's series, point by point, over the default writer"
+    }
+]
+
+/// A notification channel that delivers nothing.
+let private silent =
+    { new INotificationChannel with
+        member _.Publish(_, _) = async.Return()
+
+        member _.Subscribe(_, _) =
+            async.Return Unchecked.defaultof<NotificationSubscriptionId>
+
+        member _.Unsubscribe _ = async.Return()
+    }
+
+/// The writer decorators a composition may put between the delivery trigger
+/// and the table's writer.
+let private decorators: (string * (IFactTableWriter -> IFactTableWriter)) list = [
+    "the tolerance trigger",
+    ToleranceTrigger.decorate
+        []
+        (fun () -> None)
+        (fun () -> None)
+        (fun () -> None)
+        (fun () -> None)
+        (fun () -> None)
+        quiet
+    "the slice-vintage job", FactSliceVintageJob.decorate [] (fun () -> None) (fun () -> None) quiet
+    "the fact-browse notice", FactBrowseHandler.notifyingWriter silent
+]
+
+let private forwardingTests = [
+    for name, decorate in decorators do
+        test $"a delivery trigger over {name} reads the run it observes, not every run of the table" {
+            let w = worldWith decorate FactTableHistoryMode.AppendByRun true
+
+            for n in 1..2 do
+                deliver w n "a" (rowsOf n 0m) |> ignore
+
+            let _, records = (deliver w 3 "a" (rowsOf 3 0m)).Observation
+            Expect.equal records 1 (sprintf "run records the observation read on the third delivery, through %s" name)
+        }
 ]
 
 let tests =
@@ -1277,4 +1582,6 @@ let tests =
 
         for mode, year in modes do
             testList mode (costTests mode year @ answerTests mode year)
+
+        testList "writer decorators forward the run observation" forwardingTests
     ]

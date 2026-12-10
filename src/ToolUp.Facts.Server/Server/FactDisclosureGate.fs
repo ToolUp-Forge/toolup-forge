@@ -472,10 +472,10 @@ type DisclosureAuditRow =
     | Accessed of FactDisclosureAccessedEvent
 
 /// An input of a figure the server derives from facts without storing it (a
-/// forecast) that the surface withholds, admitted because the declared
-/// declassification routine for the figure's operation clears every policy a
-/// figure derived from it would inherit. Names the input and the policies,
-/// never its value.
+/// forecast) whose restriction the figure would inherit, admitted because the
+/// declared declassification routine for the figure's operation clears every
+/// policy a figure derived from it would inherit. Names the input and the
+/// policies, never its value.
 type DeclassifiedInput = {
     /// The input's fact id.
     FactId: string
@@ -485,6 +485,11 @@ type DeclassifiedInput = {
     Policies: string list
     /// The operation id of the routine that cleared them.
     Routine: string
+    /// Whether the surface withholds the input itself. `false` for an input
+    /// the surface discloses whose policy taints what is derived from it: the
+    /// routine cleared only what the figure inherits, and the input's own value
+    /// may still be stated at the surface.
+    InputWithheld: bool
 }
 
 /// Construction and rendering of `DeclassifiedInput`.
@@ -497,40 +502,47 @@ module DeclassifiedInput =
         sprintf "%s %s cleared %s by %s" input.Metric input.FactId (String.concat "+" input.Policies) input.Routine
 
     /// One entry per input over several surfaces' admissions, in first-seen
-    /// order, each naming every policy any surface cleared for it.
+    /// order, each naming every policy any surface cleared for it, and
+    /// withheld when any surface withheld it.
     let merge (inputs: DeclassifiedInput list) : DeclassifiedInput list =
         inputs
         |> List.groupBy _.FactId
         |> List.map (fun (_, entries) -> {
             List.head entries with
                 Policies = entries |> List.collect _.Policies |> List.distinct |> List.sort
+                InputWithheld = entries |> List.exists _.InputWithheld
         })
 
 /// How the gate judges one input of a figure derived from facts.
 [<RequireQualifiedAccess>]
 type DerivedInputVerdict =
-    /// The surface discloses the input.
+    /// The surface discloses the input, and a figure derived from it inherits
+    /// no restriction.
     | Disclosable
-    /// The surface withholds the input, and the declared routine for the
-    /// figure's operation clears what a figure derived from it would inherit.
+    /// A figure derived from the input would inherit a restriction, and the
+    /// declared routine for the figure's operation clears all of it.
     | Declassified of DeclassifiedInput
-    /// The surface withholds the input and nothing clears it: the ref the
-    /// disclosure check names for it.
+    /// Nothing clears the input: the ref the disclosure check names for an
+    /// input the surface withholds, or the policy a figure derived from an
+    /// input it discloses would inherit.
     | Withheld of policyRef: string
 
 /// The disclosure gate's entry for a figure the server derives from facts and
 /// never stores (a forecast). Such a figure is decided as a stored fact
-/// computed from the same facts by the same operation would be: an input the
-/// surface withholds is admitted when a declared declassification routine for
-/// the operation clears every policy the figure would inherit from it, and the
-/// crossing is then audited and budgeted as a derived fact's disclosure is.
+/// computed from the same facts by the same operation would be: every input
+/// is judged by what the figure would inherit from it, whether or not the
+/// surface discloses the input itself. An input that taints the figure is
+/// admitted only when a declared declassification routine for the operation
+/// clears every policy the figure would inherit from it, and the crossing is
+/// then audited and budgeted as a derived fact's disclosure is.
 ///
-/// Only an input withheld by taint, or by its own `TaintPropagating` policy,
-/// can be admitted; one withheld as `Internal`, under a `Plain` or an
-/// unregistered policy, for its purpose, for its viewer or by a budget is
-/// withheld exactly as the id form withholds it. A gate that does not offer
-/// this entry is asked in the id form (`DerivedFigure.judge`), so it admits
-/// nothing the id form would not disclose.
+/// Only taint can be cleared: an input withheld as `Internal`, under a
+/// `Plain` or an unregistered policy, for its purpose, for its viewer or by a
+/// budget is withheld exactly as the id form withholds it, and an input the
+/// surface discloses that taints nothing is disclosable. A gate that does not
+/// offer this entry is asked in the id form (`DerivedFigure.judge`), so it
+/// admits nothing through a routine and decides each input by its own
+/// disclosure alone; a decorator keeps the rule only by offering the entry.
 type IDerivedFigureDisclosureGate =
     /// Each id in `factIds` judged as an input of a figure derived by
     /// `operationId` at `version` of it, at `surface`, audited as the id form
@@ -672,16 +684,22 @@ module DisclosureStages =
 
     /// The derived-figure stage: `read` judged as an input of a figure
     /// derived by `routine`'s operation at `version` of it (`None`: no routine
-    /// is declared for the operation). A withheld input is admitted only when
-    /// it was withheld by taint its derivation carries or by its own
-    /// `TaintPropagating` policy (one of `policies`, the refs its node
-    /// carries), and when the routine clears every policy `figureTaint` says a
-    /// figure derived from it inherits, at that version, through
-    /// `DisclosureTaintConfig.routineClears` alone. A routine that does not
-    /// name the version clears nothing, so the input is withheld. Anything else is
-    /// withheld under the read's own ref, so an input withheld as `Internal`,
-    /// under a `Plain` or an unregistered policy, for its purpose, for its
-    /// viewer or by a budget is refused exactly as before.
+    /// is declared for the operation), by what `figureTaint` says a figure
+    /// derived from it inherits. Only an input that carries taint or is a
+    /// `TaintPropagating` source (one of `policies`, the refs its node
+    /// carries) can taint the figure, so only such an input asks the walk; it
+    /// is admitted when the routine clears every policy the figure inherits
+    /// from it, at that version, through `DisclosureTaintConfig.routineClears`
+    /// alone. A routine that does not name the version clears nothing.
+    ///
+    /// An input the surface discloses and that taints nothing is disclosable;
+    /// one that taints the figure and is not cleared is withheld under the
+    /// first policy the figure keeps. An input the surface withholds is
+    /// admitted only when it was withheld by that taint or by its own
+    /// `TaintPropagating` policy, and is otherwise withheld under the read's
+    /// own ref, so an input withheld as `Internal`, under a `Plain` or an
+    /// unregistered policy, for its purpose, for its viewer or by a budget is
+    /// refused exactly as before.
     let derivedInput
         (config: DisclosureTaintConfig)
         (routine: DeclassificationRoutine option)
@@ -690,35 +708,52 @@ module DisclosureStages =
         (figureTaint: unit -> TaintLabel)
         (read: GroundedRead)
         : DerivedInputVerdict =
-        match read.Verdict with
-        | FactDisclosable -> DerivedInputVerdict.Disclosable
-        | FactNotDisclosable policyRef ->
-            let byTaint =
-                read.Taint |> Option.exists (fun o -> not (List.isEmpty o.InheritedPolicyRefs))
+        let byTaint =
+            read.Taint |> Option.exists (fun o -> not (List.isEmpty o.InheritedPolicyRefs))
 
+        let isSource =
+            policies |> List.exists (DisclosureTaintConfig.isTaintPropagating config)
+
+        // The input as the figure inherits it: admitted when the routine
+        // clears all of it, else withheld under `withheldRef` of what it keeps.
+        let judged (inherited: TaintLabel) (withheldRef: TaintLabel -> string) =
+            let clears =
+                routine
+                |> Option.map (fun r -> DisclosureTaintConfig.routineClears config r (Some version))
+                |> Option.defaultValue (fun _ -> false)
+
+            let cleared = TaintLabel.clearedBy clears inherited
+            let kept = TaintLabel.narrowsTo clears inherited
+
+            match routine with
+            | Some routine when not (List.isEmpty cleared) && TaintLabel.isBottom kept ->
+                DerivedInputVerdict.Declassified {
+                    FactId = read.FactId
+                    Metric = read.Metric
+                    Policies = cleared
+                    Routine = routine.OperationId
+                    InputWithheld = read.Verdict <> FactDisclosable
+                }
+            | _ -> DerivedInputVerdict.Withheld(withheldRef kept)
+
+        match read.Verdict with
+        | FactDisclosable when not (byTaint || isSource) -> DerivedInputVerdict.Disclosable
+        | FactDisclosable ->
+            let inherited = figureTaint ()
+
+            if TaintLabel.isBottom inherited then
+                DerivedInputVerdict.Disclosable
+            else
+                judged inherited (TaintLabel.policyRefs >> List.head)
+        | FactNotDisclosable policyRef ->
             let byOwnPolicy =
                 List.contains policyRef policies
                 && DisclosureTaintConfig.isTaintPropagating config policyRef
 
-            match routine with
-            | Some routine when byTaint || byOwnPolicy ->
-                let clears = DisclosureTaintConfig.routineClears config routine (Some version)
-                let inherited = figureTaint ()
-                let cleared = TaintLabel.clearedBy clears inherited
-
-                if
-                    not (List.isEmpty cleared)
-                    && TaintLabel.isBottom (TaintLabel.narrowsTo clears inherited)
-                then
-                    DerivedInputVerdict.Declassified {
-                        FactId = read.FactId
-                        Metric = read.Metric
-                        Policies = cleared
-                        Routine = routine.OperationId
-                    }
-                else
-                    DerivedInputVerdict.Withheld policyRef
-            | _ -> DerivedInputVerdict.Withheld policyRef
+            if Option.isSome routine && (byTaint || byOwnPolicy) then
+                judged (figureTaint ()) (fun _ -> policyRef)
+            else
+                DerivedInputVerdict.Withheld policyRef
 
     /// The audit rows one read writes: a denial row for a denied fact; for a
     /// disclosed one, a row per declassification crossing on its derivation
@@ -1066,12 +1101,13 @@ type FactDisclosureGate
         return GroundedRead.verdicts reads
     }
 
-    // The derived-figure judgement: the read, then each withheld input
-    // judged by `DisclosureStages.derivedInput` against the routine declared
-    // for `operationId`, at `version` of it. The index is read once for both,
-    // and only when a routine is declared and something is withheld does the
-    // walk run again for what a figure derived from each withheld input would
-    // inherit.
+    // The derived-figure judgement: the read, then each input judged by
+    // `DisclosureStages.derivedInput` against the routine declared for
+    // `operationId`, at `version` of it. The index is read once for both, and
+    // only where it can matter: when the gate walks taint and some input is
+    // disclosed (it may taint the figure), or when a routine is declared and
+    // something is withheld (it may be cleared). An input that taints nothing
+    // asks no further walk.
     let judgeInputs getHead readTaintIndex scopeId scopeTeam principal surface operationId version factIds = async {
         let index = lazy (Async.StartAsTask(readTaintIndex ()))
         let indexOnce () = Async.AwaitTask(index.Force())
@@ -1079,14 +1115,16 @@ type FactDisclosureGate
         let routine = DisclosureTaintConfig.declassifierFor taintConfig operationId
 
         let withheld = reads |> List.exists (fun r -> r.Verdict <> FactDisclosable)
+        let disclosed = reads |> List.exists (fun r -> r.Verdict = FactDisclosable)
 
         let! held =
-            match routine with
-            | Some _ when withheld -> async {
-                let! idx = indexOnce ()
-                return Some(idx, DisclosureTaintIndex.upstream idx)
-              }
-            | _ -> async.Return None
+            if (walksTaint && disclosed) || (Option.isSome routine && withheld) then
+                async {
+                    let! idx = indexOnce ()
+                    return Some(idx, DisclosureTaintIndex.upstream idx)
+                }
+            else
+                async.Return None
 
         let policiesOf factId =
             held
@@ -1436,10 +1474,11 @@ module DerivedFigure =
 
     /// `factIds` judged as the inputs of a figure derived by `operationId` at
     /// `version` of it, at every one of `surfaces`, in turn. `Error` names the first id, in
-    /// `factIds`' order, that a surface withholds and nothing clears, with the
-    /// ref of the first surface that withheld it. `Ok` lists each surface that
-    /// admitted an input through a routine, with the inputs it admitted; it is
-    /// empty when every surface disclosed every input.
+    /// `factIds`' order, that a surface withholds, or that taints the figure,
+    /// and that nothing clears, with the ref of the first surface that
+    /// withheld it. `Ok` lists each surface that admitted an input through a
+    /// routine, with the inputs it admitted; it is empty when no input taints
+    /// the figure and every surface disclosed every input.
     let judgeAt
         (gate: IFactDisclosureGate)
         (scope: ResolvedScope)
