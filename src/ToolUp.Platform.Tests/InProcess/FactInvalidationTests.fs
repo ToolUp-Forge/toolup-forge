@@ -566,6 +566,59 @@ let tests =
             | other -> failtestf "expected TransientFailure, got %A" other
         }
 
+        testCaseAsync "Phase 1554 — a damaged stored fact ends the recompute once, naming the fact"
+        <| async {
+            let storage =
+                InMemoryBlobStorage.InMemoryBlobStorage() :> ToolUp.Platform.BlobStorage.IBlobStorage
+
+            let store = BlobFactStore.create storage (InMemoryEventStore.InMemoryEventStore())
+
+            let scope = newScope ()
+
+            let! original =
+                store.Assert(TestScope.resolved scope, draftFor "revenue" IFactStoreContract.IntegritySeedInput 100m)
+                |> TestScope.ok
+
+            IFactStoreContract.damageBlob storage scope (sprintf "_facts/%s.json" original.FactId)
+
+            let recomputer =
+                recomputerReturning (fun _ -> Ok(Some(draftFor "revenue" "v2" 120m)))
+
+            let handler = RecomputeJobHandler.create store recomputer noopLogger
+            let! result = handler.Execute(jobCtx scope (RecomputeJobHandler.payloadFor original.FactId))
+
+            match result with
+            | JobResult.PermanentFailure reason ->
+                Expect.stringContains reason original.FactId "the job record names the fact"
+                Expect.stringContains reason "fact-id-mismatch" "and what was found"
+            | other -> failtestf "expected a permanent failure (one attempt), got %A" other
+        }
+
+        testCaseAsync "Phase 1554 — a recompute over a store that cannot be reached is retried"
+        <| async {
+            let storage =
+                IFactStoreContract.FaultableBlobStorage(InMemoryBlobStorage.InMemoryBlobStorage())
+
+            let store =
+                BlobFactStore.create
+                    (storage :> ToolUp.Platform.BlobStorage.IBlobStorage)
+                    (InMemoryEventStore.InMemoryEventStore())
+
+            let scope = newScope ()
+
+            let! original =
+                store.Assert(TestScope.resolved scope, draftFor "revenue" "v1" 100m)
+                |> TestScope.ok
+
+            storage.Fault()
+            let handler = RecomputeJobHandler.create store (NoFactRecomputer()) noopLogger
+            let! result = handler.Execute(jobCtx scope (RecomputeJobHandler.payloadFor original.FactId))
+
+            match result with
+            | JobResult.TransientFailure reason -> Expect.stringContains reason "injected" "the storage's reason"
+            | other -> failtestf "expected a transient failure (retried), got %A" other
+        }
+
         testCaseAsync "handler refuses by name a job that carries no resolver-minted scope"
         <| async {
             let store = newStore ()

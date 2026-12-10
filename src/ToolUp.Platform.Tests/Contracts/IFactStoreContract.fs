@@ -2195,6 +2195,105 @@ let readFaultTests (name: string) (harness: unit -> FactStoreFaultHarness) =
         }
     ]
 
+// ─── The integrity law — a stored fact the store cannot trust ───────
+//
+// A stored fact whose bytes no longer read as its own fact answers
+// `IntegrityFault` naming it, on every read member that reads it and on a
+// write that reads it first — never `StorageFault`, which says a retry may
+// pass, and never absence. The read-fault law above holds the other half: a
+// store that cannot be reached still answers `StorageFault`.
+
+/// The input the integrity law's fact is seeded with, as its stored bytes
+/// carry it, and the input a harness writes over it. An input is in the
+/// fact's id (a computed fact's value is not), so the bytes still decode and
+/// the content no longer gives the id they state.
+[<Literal>]
+let IntegritySeedInput = "sha256:5eed"
+
+[<Literal>]
+let IntegrityTamperedInput = "sha256:dead"
+
+/// A stored fact's text with its seeded input written over, as a harness
+/// damages it.
+let tamper (text: string) : string =
+    if not (text.Contains IntegritySeedInput) then
+        failtestf "the stored fact does not carry the seeded input %s: %s" IntegritySeedInput text
+
+    text.Replace(IntegritySeedInput, IntegrityTamperedInput)
+
+/// Write a stored blob over with its tampered text (`tamper`), as a harness
+/// over blob storage damages a fact.
+let damageBlob (storage: ToolUp.Platform.BlobStorage.IBlobStorage) (scope: string) (name: string) : unit =
+    let text =
+        match storage.Download(scope, name) |> Async.RunSynchronously with
+        | Ok bytes -> Text.Encoding.UTF8.GetString bytes
+        | Error e -> failtestf "the stored blob %s did not download: %s" name e
+
+    match
+        storage.Upload(scope, name, Text.Encoding.UTF8.GetBytes(tamper text))
+        |> Async.RunSynchronously
+    with
+    | Ok _ -> ()
+    | Error e -> failtestf "the damaged blob %s did not upload: %s" name e
+
+/// A store whose stored fact the harness can damage, for the integrity law.
+type FactStoreDamageHarness = {
+    /// The store under test.
+    DamagedStore: IFactStore
+    /// The scope it is written and read in.
+    DamagedScope: string
+    /// Write the stored fact with this id over with its `tamper`ed text.
+    Damage: string -> unit
+}
+
+let integrityFaultTests (name: string) (harness: unit -> FactStoreDamageHarness) =
+    let damaged (label: string) (factId: string) (answer: Async<Result<'T, FactStoreError>>) = async {
+        match! answer with
+        | Error(FactStoreError.IntegrityFault(named, found)) ->
+            Expect.equal named factId (sprintf "%s: the fault names the damaged fact" label)
+
+            Expect.equal
+                found.Class
+                RefusalClass.FactIdMismatch
+                (sprintf "%s: and says what was found: content that does not give its id" label)
+        | Error other ->
+            failtestf "%s: a damaged fact is an IntegrityFault, got %s" label (FactStoreError.describe other)
+        | Ok _ -> failtestf "%s: a read over a damaged fact answered as if it could trust it" label
+    }
+
+    testList $"IFactStore integrity law — {name}" [
+        testCaseAsync "a damaged stored fact answers IntegrityFault naming it, on every read member and on a write"
+        <| async {
+            let h = harness ()
+            let seed = draft "uk" "revenue" IntegritySeedInput 100m
+            let! seeded = assertOk "seed" h.DamagedStore h.DamagedScope seed
+            let! beside = assertOk "seed beside" h.DamagedStore h.DamagedScope (draft "fr" "revenue" "sha256:ab" 5m)
+            let scope = TestScope.resolved h.DamagedScope
+            let point = FactQuery.forSubjectMetric seeded.Subject seeded.Metric
+
+            h.Damage seeded.FactId
+
+            do! h.DamagedStore.Get(scope, seeded.FactId) |> damaged "Get" seeded.FactId
+            do! h.DamagedStore.Query(scope, point) |> damaged "Query" seeded.FactId
+
+            do!
+                h.DamagedStore.QueryWithCompetition(scope, point)
+                |> damaged "QueryWithCompetition" seeded.FactId
+
+            do!
+                h.DamagedStore.QuerySupersessionChain(scope, seeded.FactId)
+                |> damaged "QuerySupersessionChain" seeded.FactId
+
+            do!
+                h.DamagedStore.Assert(scope, seed)
+                |> damaged "Assert (a replay of the damaged fact)" seeded.FactId
+
+            match! h.DamagedStore.Get(scope, beside.FactId) with
+            | Ok(Some read) -> Expect.equal read beside "a fact beside the damaged one reads as it did"
+            | other -> failtestf "a fact beside the damaged one did not read: %A" other
+        }
+    ]
+
 // ─── Differential pack — two implementations, one answer (Phase 888) ─
 //
 // The contract packs above hold one store to the laws. This one holds a

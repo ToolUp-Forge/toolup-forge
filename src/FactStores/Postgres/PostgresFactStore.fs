@@ -436,15 +436,15 @@ LIMIT @k"""
     /// listing (`IncludeSuperseded`).
     let internal historyAt (table: string) (filter: RowFilter) : string =
         let clauses = filterClauses "f" filter
-        $"SELECT f.payload FROM {table} f WHERE f.scope = @scope AND f.as_of_ticks <= @t{clauses}"
+        $"SELECT f.payload, f.fact_id FROM {table} f WHERE f.scope = @scope AND f.as_of_ticks <= @t{clauses}"
 
     /// One fact by content address.
     let getById (table: string) =
-        $"SELECT payload FROM {table} WHERE scope = @scope AND fact_id = @fact_id"
+        $"SELECT payload, fact_id FROM {table} WHERE scope = @scope AND fact_id = @fact_id"
 
     /// Several facts by content address.
     let getByIds (table: string) =
-        $"SELECT payload FROM {table} WHERE scope = @scope AND fact_id = ANY(@ids)"
+        $"SELECT payload, fact_id FROM {table} WHERE scope = @scope AND fact_id = ANY(@ids)"
 
     /// Which of the given content addresses are stored.
     let existing (table: string) =
@@ -452,11 +452,11 @@ LIMIT @k"""
 
     /// The current heads of the given lineages.
     let headsOf (table: string) =
-        $"SELECT payload FROM {table} WHERE scope = @scope AND lineage_hash = ANY(@lineages) AND is_head"
+        $"SELECT payload, fact_id FROM {table} WHERE scope = @scope AND lineage_hash = ANY(@lineages) AND is_head"
 
     /// Every fact of one lineage.
     let lineage (table: string) =
-        $"SELECT payload FROM {table} WHERE scope = @scope AND lineage_hash = @lineage"
+        $"SELECT payload, fact_id FROM {table} WHERE scope = @scope AND lineage_hash = @lineage"
 
     /// Clear the head flag of heads a batch superseded — conditional on
     /// the flag still being set, so a head a concurrent writer already
@@ -490,7 +490,7 @@ LIMIT @k"""
     /// The stored facts of the scope with no node: none once the index is
     /// current, every fact before its first read.
     let internal factsWithoutTaintNode (table: string) =
-        $"SELECT f.payload FROM {table} f WHERE f.scope = @scope AND NOT EXISTS (SELECT 1 FROM {table}_taint t WHERE t.scope = @scope AND t.fact_id = f.fact_id)"
+        $"SELECT f.payload, f.fact_id FROM {table} f WHERE f.scope = @scope AND NOT EXISTS (SELECT 1 FROM {table}_taint t WHERE t.scope = @scope AND t.fact_id = f.fact_id)"
 
     /// Every node of the scope.
     let internal taintNodes (table: string) =
@@ -499,7 +499,7 @@ LIMIT @k"""
     /// Every fact of the scope, whatever its transaction time: the listing
     /// a store without the index table reads per check.
     let internal scopePayloads (table: string) =
-        $"SELECT payload FROM {table} WHERE scope = @scope"
+        $"SELECT payload, fact_id FROM {table} WHERE scope = @scope"
 
     /// The binary COPY every write uses.
     let copyIn (table: string) =
@@ -610,7 +610,15 @@ type PostgresFactStore
 
     let table = options.Table
 
-    let deserialise (payload: string) : Fact = FactRow.deserialise payload
+    // What every payload read selects: the payload, then the row's id.
+    static let payloadColumns = "f.payload, f.fact_id"
+
+    // A row as the fact its payload holds, or the fault naming the row's id
+    // when the payload does not read as its own fact (`FactIdMigrationRead.fault`).
+    let readRow (payload: string) (factId: string) : Fact =
+        match FactStoreCodec.read payload with
+        | Ok f -> f
+        | Error found -> raise (FactStoreFault(FactIdMigrationRead.fault "read" factId payload found))
 
     let lineageHashOf (subject: SubjectRef) (metric: MetricRef) (period: TemporalExtent) (method: MethodRef) =
         FactLineage.digestOf subject metric period method
@@ -695,7 +703,7 @@ type PostgresFactStore
             let! more = reader.ReadAsync() |> Async.AwaitTask
 
             if more then
-                facts.Add(deserialise (reader.GetString 0))
+                facts.Add(readRow (reader.GetString 0) (reader.GetString 1))
                 return! loop ()
         }
 
@@ -809,7 +817,7 @@ type PostgresFactStore
         let t = query.AsOf |> Option.defaultValue (clock().ToUniversalTime())
         let filter = pointFilter query
 
-        let! heads = queryPayloads (Sql.visibleAt table "f.payload" filter) (bindVisible scopeId t filter)
+        let! heads = queryPayloads (Sql.visibleAt table payloadColumns filter) (bindVisible scopeId t filter)
         let heads = byContentAddress heads
 
         let! listing =
@@ -1465,6 +1473,7 @@ type PostgresFactStore
             | Choice1Of2 plan -> return Ok plan
             | Choice2Of2 ex when isRaceLost ex && n < options.MaxWriteAttempts -> return! attempt (n + 1)
             | Choice2Of2(FactWriteCollision reason) -> return Error(FactStoreError.Refused reason)
+            | Choice2Of2(FactStoreFault fault) -> return Error fault
             | Choice2Of2 ex ->
                 let message =
                     match ex with
@@ -1498,7 +1507,7 @@ type PostgresFactStore
             use cmd =
                 command
                     ("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) "
-                     + Sql.visibleAt table "f.payload" filter)
+                     + Sql.visibleAt table payloadColumns filter)
                     conn
                     null
 
@@ -1564,8 +1573,9 @@ type PostgresFactStore
     interface IFactStore with
 
         // The store keys on the resolved scope's shard id and on nothing
-        // else. A read that meets a fault answers `StorageFault` — never a
-        // shorter answer.
+        // else. A read that meets a fault answers `StorageFault`, and a row
+        // whose payload does not read as its own fact `IntegrityFault` — never
+        // a shorter answer.
 
         member _.Assert(scope: ResolvedScope, draft: FactDraft) : Async<Result<Fact, FactStoreError>> = async {
             let scopeId = scope.ScopeId
@@ -1611,8 +1621,9 @@ type PostgresFactStore
                                             (List.length facts + List.length unchanged)
                                     )
                                 )
-            with ex ->
-                return Error(FactStoreError.StorageFault("assert", ex.Message))
+            with
+            | FactStoreFault fault -> return Error fault
+            | ex -> return Error(FactStoreError.StorageFault("assert", ex.Message))
         }
 
         member _.AssertBatch
@@ -1631,8 +1642,9 @@ type PostgresFactStore
                         | Ok plan ->
                             do! FactAudit.write events scopeId plan.Audit
                             return Ok plan.Receipt
-                with ex ->
-                    return Error(FactStoreError.StorageFault("batch assert", ex.Message))
+                with
+                | FactStoreFault fault -> return Error fault
+                | ex -> return Error(FactStoreError.StorageFault("batch assert", ex.Message))
             }
 
         member _.Get(scope: ResolvedScope, factId: string) : Async<Result<Fact option, FactStoreError>> =

@@ -799,15 +799,18 @@ another attempt could end differently (`GroundedNarrativeOutcome.toJobResult`). 
 - a scope with no AI provider the deployment's funding policy admits (`unfunded`);
 - a reply cut at the run's call budget (`over-budget`), and a refusal by the gate;
 - for the data-arrival job, a store that answers its fact read with a refusal (`FactStoreError.Refused`),
-  named on the job record.
+  named on the job record;
+- for the data-arrival job, a stored fact the store cannot trust (`FactStoreError.IntegrityFault`: its
+  bytes do not read as its own fact), the run and the fact's id named on the job record.
 
 The composed run is started in two steps (`IGroundedNarrativeStart`; narrative learning passes it
 through): first its definition, gate, scope, wording and provider, then the run with its moves. The
 data-arrival job starts it before it reads a fact, so a run that cannot be funded writes its one
 `unfunded` row and reads nothing. A run that does not implement `IGroundedNarrativeStart` is read for
 and run as before. A storage fault (`FactStoreError.StorageFault`) is retried: the store could not be
-reached, a read timed out, or a stored fact did not read as its own content. The store does not yet
-tell that last case from the others, so it is retried too, each attempt naming the fact's blob.
+reached, or a read timed out, and another attempt can pass (`FactStoreError.isTransient`). A damaged fact
+is read the same on every attempt, so it ends the job once; repairing it is the deployment's decision
+([migration note](../migrations/1554-a-typed-integrity-fault.md)).
 
 ### Addresses: a narrative for each day
 

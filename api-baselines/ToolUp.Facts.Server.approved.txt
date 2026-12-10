@@ -1077,6 +1077,8 @@ ToolUp.Facts.FactIdMigration.plan(Microsoft.FSharp.Collections.FSharpList`1[Fuar
 ToolUp.Facts.FactIdMigration.render(ToolUp.Facts.FactIdMigrationReport) : System.String
 ToolUp.Facts.FactIdMigration.report(System.String, System.Boolean, System.Int32, Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[Fuaran.Facts.Fact, Fuaran.Facts.Fact]]) : ToolUp.Facts.FactIdMigrationReport
 ToolUp.Facts.FactIdMigrationRead (class)
+ToolUp.Facts.FactIdMigrationRead.awaitsMigration(System.String) : System.Boolean
+ToolUp.Facts.FactIdMigrationRead.fault(System.String, System.String, System.String, Fuaran.Facts.Refusal) : ToolUp.Facts.FactStoreError
 ToolUp.Facts.FactIdMigrationRead.read(System.String) : Microsoft.FSharp.Core.FSharpResult`2[Fuaran.Facts.Fact, Fuaran.Facts.Refusal]
 ToolUp.Facts.FactIdMigrationReport (class)
 ToolUp.Facts.FactIdMigrationReport..ctor(System.String, System.Boolean, System.Int32, System.Int32, System.Int32, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.FactIdChange])
@@ -1288,16 +1290,21 @@ ToolUp.Facts.FactReadFailed.Message : System.String { get }
 ToolUp.Facts.FactReadFailed.fault : ToolUp.Facts.FactReadFault { get }
 ToolUp.Facts.FactReadFault (class)
 ToolUp.Facts.FactReadFault.IsFactDownloadFailed : System.Boolean { get }
+ToolUp.Facts.FactReadFault.IsFactUnmigrated : System.Boolean { get }
 ToolUp.Facts.FactReadFault.IsFactUnparseable : System.Boolean { get }
 ToolUp.Facts.FactReadFault.Tag : System.Int32 { get }
 ToolUp.Facts.FactReadFault+FactDownloadFailed (class)
 ToolUp.Facts.FactReadFault+FactDownloadFailed.blobName : System.String { get }
 ToolUp.Facts.FactReadFault+FactDownloadFailed.reason : System.String { get }
+ToolUp.Facts.FactReadFault+FactUnmigrated (class)
+ToolUp.Facts.FactReadFault+FactUnmigrated.blobName : System.String { get }
+ToolUp.Facts.FactReadFault+FactUnmigrated.found : Fuaran.Facts.Refusal { get }
 ToolUp.Facts.FactReadFault+FactUnparseable (class)
 ToolUp.Facts.FactReadFault+FactUnparseable.blobName : System.String { get }
-ToolUp.Facts.FactReadFault+FactUnparseable.reason : System.String { get }
+ToolUp.Facts.FactReadFault+FactUnparseable.found : Fuaran.Facts.Refusal { get }
 ToolUp.Facts.FactReadFault+Tags (class)
 ToolUp.Facts.FactReadFault+Tags.FactDownloadFailed : System.Int32 (literal)
+ToolUp.Facts.FactReadFault+Tags.FactUnmigrated : System.Int32 (literal)
 ToolUp.Facts.FactReadFault+Tags.FactUnparseable : System.Int32 (literal)
 ToolUp.Facts.FactReadFaultModule (class)
 ToolUp.Facts.FactReadFaultModule.describe(ToolUp.Facts.FactReadFault) : System.String

@@ -776,8 +776,9 @@ module GroundedNarrativeTrigger =
                         | Error outcome -> return GroundedNarrativeOutcome.toJobResult outcome
                         | Ok finish ->
                             // A storage fault may pass and is retried; an answer
-                            // the store gave (a refusal) is the same answer on the
-                            // next attempt, so it ends the job. Only the run's own
+                            // the store gave (a refusal), and a stored fact it
+                            // cannot trust, are the same on the next attempt, so
+                            // they end the job, naming the fact. Only the run's own
                             // metrics are read for a racing recompute, each on its
                             // own, so a run that depends on none reads nothing.
                             let! read = async {
@@ -817,7 +818,7 @@ module GroundedNarrativeTrigger =
                                 sprintf "grounded narrative run '%s' could not read its facts: %s" definition.Key
 
                             match read with
-                            | Unreadable fault when FactStoreError.isFault fault ->
+                            | Unreadable fault when FactStoreError.isTransient fault ->
                                 return TransientFailure(unreadable (FactStoreError.describe fault))
                             | Unreadable fault -> return PermanentFailure(unreadable (FactStoreError.describe fault))
                             | Racing racing ->
