@@ -596,5 +596,71 @@ let inertTests =
         }
     ]
 
+// ── A budget declared over a ledger that records nothing ─────────
+
+/// The preflight findings a fact-tier composition declaring `budgets` makes
+/// about its ledger.
+let private ledgerFindings (budgets: DeclassificationBudgetConfig) : ConfigValidation.ValidationResult list =
+    let app =
+        {
+            ServerApp.empty with
+                Config = {
+                    ServerConfig.defaults with
+                        Stores = {
+                            ServerConfig.defaults.Stores with
+                                FactStore = FeatureMode.Enabled
+                        }
+                }
+        }
+        |> FactsCompose.withOptions {
+            FactsComposeOptions.defaults with
+                DeclassificationBudgets = Some budgets
+        }
+
+    let services =
+        Microsoft.Extensions.DependencyInjection.ServiceCollection()
+        :> Microsoft.Extensions.DependencyInjection.IServiceCollection
+
+    let services =
+        match ServerApp.serviceConfig app with
+        | Some configure -> configure services
+        | None -> services
+
+    services
+    |> Seq.choose (fun d ->
+        match d.ImplementationInstance with
+        | :? ConfigValidation.IConfigValidator as v when v.Name = "fact-declassification-ledger" ->
+            Some(v.Validate() |> Async.RunSynchronously)
+        | _ -> None)
+    |> List.ofSeq
+
+let ledgerTests =
+    let counted = [ DeclassificationBudget.countedCrossings aggregateOp 1 ]
+
+    testList "a budget over a ledger that records nothing" [
+
+        test "is one Warning at composition, naming the ledger" {
+            match ledgerFindings (DeclassificationBudgetConfig.create (NoPrivacyBudgetLedger()) counted) with
+            | [ ConfigValidation.ValidationResult.Warning message ] ->
+                Expect.stringContains message "NoPrivacyBudgetLedger" "the warning names the ledger"
+            | other -> failtestf "expected one Warning, got %A" other
+        }
+
+        test "a recording ledger, or no budget, is no finding" {
+            for name, ledger in ledgers do
+                Expect.isEmpty (ledgerFindings (budgetConfig (ledger ()) counted)) name
+
+            Expect.isEmpty
+                (ledgerFindings (DeclassificationBudgetConfig.create (NoPrivacyBudgetLedger()) []))
+                "nothing declared, nothing to account"
+        }
+    ]
+
 let tests =
-    testList "Phase 675 declassification budgets" [ registrationTests; accumulationTests; bindingTests; inertTests ]
+    testList "Phase 675 declassification budgets" [
+        registrationTests
+        accumulationTests
+        bindingTests
+        inertTests
+        ledgerTests
+    ]
