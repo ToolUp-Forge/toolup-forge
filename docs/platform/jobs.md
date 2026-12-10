@@ -198,7 +198,7 @@ every job in the scope.
   as an event did before, enters the on-event jobs in the index and records the scope as indexed; every event after
   reads the index. No migration step runs and no answer is wrong on the way. While an earlier release is still
   writing beside this one (a rolling upgrade), a job that release saves after the scope was indexed is not in the
-  index: run the store's index rebuild for the scope (`BlobJobStore.Rebuild`, the maintenance API's job-index rebuild)
+  index: run the store's index rebuild for the scope (`BlobJobStore.Rebuild`, `MaintenanceApi.RebuildJobIndexes`)
   once the upgrade is complete, and `IndexConsistencyCheck` reports any such job as unindexed until then.
 - **Release class: breaking.** `IJobStore` gains an abstract member, so a store implemented outside this repository
   adds it. No caller changes. The migration note is

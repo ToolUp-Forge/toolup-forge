@@ -33,4 +33,4 @@ satisfy it by reading every job in the scope.
 `BlobJobStore` needs no migration step. A scope its index has not yet covered is read whole on its first event, its
 on-event jobs are entered in the index, and the scope is recorded as indexed; every later event reads the index. If an
 earlier release keeps writing jobs beside this one during a rolling upgrade, run the job-index rebuild for each scope
-once the upgrade is complete (`BlobJobStore.Rebuild`, the maintenance API's job-index rebuild).
+once the upgrade is complete (`BlobJobStore.Rebuild`, `MaintenanceApi.RebuildJobIndexes`).
