@@ -65,11 +65,6 @@ let private observed (site: string) (metric: string) (week: int) (value: decimal
     Disclosure = Disclosure.Surfaceable
 }
 
-let private faulted (answer: Result<'T, FactStoreError>) =
-    match answer with
-    | Error(FactStoreError.StorageFault _) -> ()
-    | other -> failtestf "expected a storage fault, got %A" other
-
 // ─── The blob store ──────────────────────────────────────────────────
 
 /// `storage` with only `IBlobStorage`: the store's unconditional write path.
@@ -98,6 +93,19 @@ let private blobBound (wrap: IBlobStorage -> IBlobStorage) () : IModelledFactSto
     {
         Store = BlobModelledFactStore.create (wrap (InMemoryBlobStorage.InMemoryBlobStorage())) events
         Events = events
+    }
+
+/// The blob store over a backend the integrity law can write over.
+let private blobDamaged () : IModelledFactStoreContract.ModelledFactDamageHarness =
+    let storage = InMemoryBlobStorage.InMemoryBlobStorage() :> IBlobStorage
+    let scope = newScope ()
+
+    {
+        DamagedStore = BlobModelledFactStore.create storage (InMemoryEventStore.InMemoryEventStore() :> IEventStore)
+        DamagedScope = scope
+        Rewrite =
+            fun id rewrite ->
+                IFactStoreContract.rewriteBlob storage scope (BlobModelledFactStore.Prefix + id + ".json") rewrite
     }
 
 /// Both stores over one blob backend.
@@ -156,7 +164,7 @@ let private separationTests =
                 "the observed census lists no modelled blob"
         }
 
-        testCaseAsync "an observed record planted among modelled ones is a fault, never an answer"
+        testCaseAsync "an observed record planted among modelled ones is an integrity fault, never an answer"
         <| async {
             let storage, facts, modelledStore = sharedBlob ()
             let shard = newScope ()
@@ -167,8 +175,13 @@ let private separationTests =
             | Error e -> failtestf "the observed blob is not where the store keeps it: %s" e
             | Ok bytes ->
                 let! _ = storage.Upload(shard, BlobModelledFactStore.Prefix + asserted.FactId + ".json", bytes)
-                let! query = modelledStore.Query(scope, ModelledFactQuery.all)
-                faulted query
+                // The modelled store reads bytes that are not a modelled fact:
+                // the integrity fault, naming the id the blob's name holds.
+                match! modelledStore.Query(scope, ModelledFactQuery.all) with
+                | Error(FactStoreError.IntegrityFault(id, found)) ->
+                    Expect.equal id asserted.FactId "the fault names the planted blob's id"
+                    Expect.equal found.Class RefusalClass.KindUnknown "a record of another kind"
+                | other -> failtestf "expected an integrity fault, got %A" other
         }
 
         testCaseAsync "a modelled record planted among observed ones is a fault, never an answer"
@@ -337,7 +350,7 @@ let private postgresOfflineTests =
         testCase "a query pushes down every clause it carries, each over its own parameter"
         <| fun _ ->
             let full = ModelledFactSql.select "t" ModelledFactQuery.all
-            Expect.equal full "SELECT payload FROM t WHERE scope = @scope" "the scope alone"
+            Expect.equal full "SELECT payload, modelled_fact_id FROM t WHERE scope = @scope" "the scope alone"
 
             let filtered =
                 ModelledFactSql.select "t" {
@@ -394,6 +407,45 @@ let private liveTests (conn: string) =
     <| testList "Phase 1525 — PostgresModelledFactStore (live)" [
 
         IModelledFactStoreContract.tests "PostgresModelledFactStore" bound
+
+        IModelledFactStoreContract.integrityFaultTests "PostgresModelledFactStore"
+        <| fun () ->
+            let scope = newScope ()
+
+            {
+                DamagedStore = (bound ()).Store
+                DamagedScope = scope
+                Rewrite =
+                    fun id rewrite ->
+                        async {
+                            let bind (cmd: NpgsqlCommand) =
+                                cmd.Parameters.AddWithValue("scope", scope) |> ignore
+                                cmd.Parameters.AddWithValue("id", id) |> ignore
+
+                            use read =
+                                dataSource.CreateCommand(
+                                    sprintf
+                                        "SELECT payload FROM %s WHERE scope = @scope AND modelled_fact_id = @id"
+                                        modelledTable
+                                )
+
+                            bind read
+                            let! stored = read.ExecuteScalarAsync() |> Async.AwaitTask
+
+                            use write =
+                                dataSource.CreateCommand(
+                                    sprintf
+                                        "UPDATE %s SET payload = @payload WHERE scope = @scope AND modelled_fact_id = @id"
+                                        modelledTable
+                                )
+
+                            bind write
+                            write.Parameters.AddWithValue("payload", rewrite (string stored)) |> ignore
+                            let! _ = write.ExecuteNonQueryAsync() |> Async.AwaitTask
+                            ()
+                        }
+                        |> Async.RunSynchronously
+            }
 
         testCaseAsync "the modelled store refuses to start over the observed store's table, leaving it untouched"
         <| async {
@@ -484,6 +536,7 @@ let tests =
     testList "Phase 1525 — IModelledFactStore" [
         IModelledFactStoreContract.tests "BlobModelledFactStore" (blobBound id)
         IModelledFactStoreContract.tests "BlobModelledFactStore, unconditional backend" (blobBound plain)
+        IModelledFactStoreContract.integrityFaultTests "BlobModelledFactStore" blobDamaged
         separationTests
         composeTests
         postgresOfflineTests

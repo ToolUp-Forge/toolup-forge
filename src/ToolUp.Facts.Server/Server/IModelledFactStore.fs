@@ -145,7 +145,9 @@ module ModelledFactQuery =
 ///
 /// Every member answers `Result<_, FactStoreError>`: `Refused` for a publish
 /// the store declines before writing anything, `StorageFault` when storage
-/// fails or holds a record it cannot read. An empty answer is `Ok []` /
+/// fails, and `IntegrityFault` naming the id a record is held under when
+/// that record does not read as a modelled fact or is another record than
+/// the one its id names. An empty answer is `Ok []` /
 /// `Ok None`, never an error, and a fault is never a shorter answer.
 type IModelledFactStore =
     /// Publish model outputs. The whole list is checked before anything is

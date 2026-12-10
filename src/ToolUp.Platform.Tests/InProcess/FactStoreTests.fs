@@ -2669,8 +2669,56 @@ let private readFaultTests =
                 {
                     IFactStoreContract.DamagedStore = storeOver storage (steppingClock baseAsOf) surfaces
                     DamagedScope = scope
-                    Damage = factBlob >> IFactStoreContract.damageBlob storage scope
+                    Rewrite = factBlob >> IFactStoreContract.rewriteBlob storage scope
                 })
+
+        // The delegated decorator answers an inner store's integrity fault
+        // as itself, on every member that passes the read to it.
+        IFactStoreContract.integrityFaultTests "DelegatedFactStore (over BlobFactStore)" (fun () ->
+            let storage = InMemoryBlobStorage.InMemoryBlobStorage() :> IBlobStorage
+            let scope = newScope ()
+            let clock = steppingClock baseAsOf
+            let inner = storeOver storage clock FactSurfaceOptions.disabled
+
+            {
+                IFactStoreContract.DamagedStore = DelegatedFactStore.create inner storage [] None clock :> IFactStore
+                DamagedScope = scope
+                Rewrite = factBlob >> IFactStoreContract.rewriteBlob storage scope
+            })
+
+        // A recorded quote is the delegated store's own stored fact: one
+        // recorded under another fact's id is an IntegrityFault naming it.
+        testCaseAsync "Phase 1557 - a delegated quote that is another fact answers IntegrityFault naming its id"
+        <| async {
+            let storage = InMemoryBlobStorage.InMemoryBlobStorage() :> IBlobStorage
+            let scope = newScope ()
+            let! seeded = seedThree (storeOver storage (steppingClock baseAsOf) FactSurfaceOptions.disabled) scope
+            let kept, held = seeded.[0], seeded.[1]
+            let tables = DelegateTableStore storage
+
+            for fact in [ kept; held ] do
+                match! tables.RecordQuote(scope, fact) with
+                | Ok() -> ()
+                | Error e -> failtestf "the quote was not recorded: %s" e
+
+            let keptText = ref ""
+
+            IFactStoreContract.rewriteBlob storage scope (tables.QuoteName kept.FactId) (fun text ->
+                keptText.Value <- text
+                text)
+
+            IFactStoreContract.rewriteBlob storage scope (tables.QuoteName held.FactId) (fun _ -> keptText.Value)
+
+            match! tables.Quote(scope, held.FactId) with
+            | Error(FactStoreError.IntegrityFault(named, found)) ->
+                Expect.equal named held.FactId "the fault names the id the quote is held under"
+                Expect.equal found.Class RefusalClass.FactIdMismatch "and says what was found"
+            | other -> failtestf "expected an integrity fault, got %A" other
+
+            match! tables.Quote(scope, kept.FactId) with
+            | Ok(Some read) -> Expect.equal read.FactId kept.FactId "the quote under its own id still reads"
+            | other -> failtestf "the quote under its own id did not read: %A" other
+        }
 
         testCaseAsync
             "a failed download fails Query, QueryPopulation and the supersession chain instead of shortening them"

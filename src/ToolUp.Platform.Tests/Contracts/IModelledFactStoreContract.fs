@@ -357,3 +357,91 @@ let tests (name: string) (harness: unit -> ModelledFactStoreHarness) =
             Expect.isEmpty all "not by query"
         }
     ]
+// ─── The integrity law — a stored record the store cannot trust ─────
+//
+// A stored record that the modelled reader refuses, or that reads as a
+// record other than the one its key names, answers `IntegrityFault` naming
+// the id it is held under, on every member that reads it — never
+// `StorageFault`, which says a retry may pass, and never a different record.
+
+/// A store whose stored record the harness can damage.
+type ModelledFactDamageHarness = {
+    DamagedStore: IModelledFactStore
+    DamagedScope: string
+    /// Write the stored text of the record with this id over with what the
+    /// function makes of it, under the same key.
+    Rewrite: string -> (string -> string) -> unit
+}
+
+let integrityFaultTests (name: string) (harness: unit -> ModelledFactDamageHarness) =
+    let ok = TestScope.ok
+
+    let damaged (cls: RefusalClass) (label: string) (id: string) (answer: Async<Result<'T, FactStoreError>>) = async {
+        match! answer with
+        | Error(FactStoreError.IntegrityFault(named, found)) ->
+            Expect.equal named id (sprintf "%s: the fault names the id the record is held under" label)
+            Expect.equal found.Class cls (sprintf "%s: and says what was found" label)
+        | Error other ->
+            failtestf "%s: a damaged record is an IntegrityFault, got %s" label (FactStoreError.describe other)
+        | Ok _ -> failtestf "%s: a read over a damaged record answered as if it could trust it" label
+    }
+
+    let seeded (h: ModelledFactDamageHarness) = async {
+        let kept = modelled "s1" "revenue" 0 10m shopModel
+        let held = modelled "s2" "revenue" 1 20m shopModel
+        let scope = TestScope.resolved h.DamagedScope
+        let! _ = ok (h.DamagedStore.Publish(scope, [ kept; held ]))
+        return scope, kept, held
+    }
+
+    testList (sprintf "IModelledFactStore integrity law — %s" name) [
+
+        testCaseAsync "a record the modelled reader refuses answers IntegrityFault naming it, on every member"
+        <| async {
+            let h = harness ()
+            let! scope, kept, held = seeded h
+
+            h.Rewrite held.ModelledFactId (fun text ->
+                if not (text.Contains "\"revenue\"") then
+                    failtestf "the stored record does not name its metric: %s" text
+
+                text.Replace("\"revenue\"", "\"margin\""))
+
+            do!
+                h.DamagedStore.Get(scope, held.ModelledFactId)
+                |> damaged RefusalClass.FactIdMismatch "Get" held.ModelledFactId
+
+            do!
+                h.DamagedStore.Query(scope, ModelledFactQuery.all)
+                |> damaged RefusalClass.FactIdMismatch "Query" held.ModelledFactId
+
+            do!
+                h.DamagedStore.Publish(scope, [ held ])
+                |> damaged RefusalClass.FactIdMismatch "Publish (a replay over the damaged record)" held.ModelledFactId
+
+            let! read = ok (h.DamagedStore.Get(scope, kept.ModelledFactId))
+            Expect.equal (read |> Option.map encoded) (Some(encoded kept)) "a record beside it reads as it did"
+        }
+
+        testCaseAsync "a record stored under another record's id answers IntegrityFault naming the id it is held under"
+        <| async {
+            let h = harness ()
+            let! scope, kept, held = seeded h
+            h.Rewrite held.ModelledFactId (fun _ -> encoded kept)
+
+            do!
+                h.DamagedStore.Get(scope, held.ModelledFactId)
+                |> damaged RefusalClass.FactIdMismatch "Get" held.ModelledFactId
+
+            do!
+                h.DamagedStore.Query(scope, ModelledFactQuery.all)
+                |> damaged RefusalClass.FactIdMismatch "Query" held.ModelledFactId
+
+            let! read = ok (h.DamagedStore.Get(scope, kept.ModelledFactId))
+
+            Expect.equal
+                (read |> Option.map encoded)
+                (Some(encoded kept))
+                "the record the bytes are reads under its own id"
+        }
+    ]
