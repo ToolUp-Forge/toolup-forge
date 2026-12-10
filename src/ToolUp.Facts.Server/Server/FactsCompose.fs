@@ -326,6 +326,26 @@ type internal ToleranceTriggerGuard(triggers: ToleranceTrigger list, services: I
                     )
         }
 
+/// Warns at startup when declassification budgets are declared over the no-op
+/// `NoPrivacyBudgetLedger`, which reserves every charge and records none, so
+/// no declared ceiling ever binds. A report, never a refusal: declaring the
+/// seam before the policy is a legitimate step. Registered only for such a
+/// composition.
+type internal DeclassificationLedgerGuard(budgets: int) =
+
+    interface ConfigValidation.IConfigValidator with
+        member _.Name = "fact-declassification-ledger"
+        member _.Timeout = ConfigValidation.IConfigValidator.defaultTimeout
+
+        member _.Validate() = async {
+            return
+                ConfigValidation.ValidationResult.Warning(
+                    sprintf
+                        "FactsComposeOptions.DeclassificationBudgets declares %d budget(s) over NoPrivacyBudgetLedger, which records no spend, so no declared ceiling binds and every crossing is admitted. Remedy: build the DeclassificationBudgetConfig over a recording ledger (BlobPrivacyBudgetLedger, or InMemoryPrivacyBudgetLedger for one process)."
+                        budgets
+                )
+        }
+
 /// Warns at startup when withholding surfaces are composed over a disclosure
 /// configuration that cannot withhold at them (`DisclosureReachFinding`). A
 /// report, never a refusal: a plain configuration is a legitimate choice.
@@ -1138,9 +1158,20 @@ module FactsCompose =
     /// combination otherwise. Charges compose sequentially (Dwork & Roth,
     /// Theorem 3.16), and collusion between contributing parties is out of
     /// scope: two parties that share answers are one adversary with two budgets.
+    ///
+    /// Budgets declared over `NoPrivacyBudgetLedger` bind nothing, and the
+    /// preflight says so (`DeclassificationLedgerGuard`).
     let private applyDeclassificationBudgets (config: DeclassificationBudgetConfig) (app: ServerApp) =
         app
-        |> contribute (fun s -> s.AddSingleton<DeclassificationBudgetConfig>(config))
+        |> contribute (fun s ->
+            let s = s.AddSingleton<DeclassificationBudgetConfig>(config)
+
+            match config.Ledger with
+            | :? NoPrivacyBudgetLedger when not (DeclassificationBudgetConfig.isEmpty config) ->
+                s.AddSingleton<ConfigValidation.IConfigValidator>(
+                    DeclassificationLedgerGuard(config.Budgets.Count) :> ConfigValidation.IConfigValidator
+                )
+            | _ -> s)
 
     /// The bound on the fact reads one disclosure check holds in flight.
     let private applyDisclosureFanOut (maxConcurrentReads: int) (app: ServerApp) =
