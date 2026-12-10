@@ -251,6 +251,47 @@ runs this way. Every writer honours the provenance, and every decorator passes i
 `IFactTableWriterContract.provenanceTests` and `IFactTableWriterContract.decoratorTests` check both.
 See [the migration note](../migrations/938-run-provenance-in-the-fact-table-writer.md).
 
+## Decorating a writer
+
+A platform writer offers two capabilities beside `IFactTableWriter`, each found by a type test on the
+writer a caller holds: the orphan sweep (`IFactTableOrphanSweep`), and the narrow run reads a trigger
+observes a commit through and the fact browse pages a table's runs through (one run's record and
+standing, a table's run keys, the named runs' records). A writer that lacks the narrow reads is still
+answered, through `Runs`, which lists the table's whole run ledger and reads every run record, so a
+late commit in a long history costs what the history costs. A decorator stands between the caller and
+the writer, so a decorator that does not carry a capability hides it, and nothing fails.
+
+**Build a decorator on `FactTableWriterDecorator`.** Every member is the decorated writer's until
+overridden, and every capability the decorated writer has is carried, by construction:
+
+```fsharp
+let auditing (audit: string -> unit) (inner: IFactTableWriter) : IFactTableWriter =
+    { new FactTableWriterDecorator(inner) with
+        override _.Commit(scope, runId) = async {
+            let! result = inner.Commit(scope, runId)
+            audit runId
+            return result
+        }
+    }
+    :> IFactTableWriter
+```
+
+Every decorator the platform composes (the change signal, the delivery and tolerance triggers, the
+slice-vintage job, the browse notice) is built this way. The sweep and the narrow reads go to the
+decorated writer, not through the overrides: a decorator that changes what `Runs` or `Status` answers
+changes those members only.
+
+**A decorator written directly over `IFactTableWriter` still works**, and carries no capability: its
+sweep reclaims nothing, and observing its commits reads the run ledger. The first such read logs one
+warning a process for that writer type, naming it, on the platform's console logger. The narrow reads
+are internal to the facts tier, so the base class is the only way a decorator outside it carries them.
+
+The release class is additive: `FactTableWriterDecorator` is new, and no existing signature moved.
+`IFactTableWriterContract.capabilityTests` finds every writer type in the shipped assemblies by a scan
+and fails one that implements `IFactTableWriter` without both capabilities, so a new decorator that
+hides one fails it without a case being added; it also walks each shipped decorator, alone and in the
+order a host composes them, over a writer that has both, and holds every read to the capability.
+
 ## Run inputs, period slices, and one open run per table (Phase 994)
 
 `OpenRun` also takes `FactTableRunOptions`, so a producer that publishes a daily delivery writes

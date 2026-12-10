@@ -1589,13 +1589,8 @@ module FactBrowseHandler =
     /// never fails the commit: the run is already durable, and the notice is
     /// a refresh hint, not a record.
     let notifyingWriter (channel: INotificationChannel) (inner: IFactTableWriter) : IFactTableWriter =
-        { new IFactTableWriter with
-            member _.OpenRun(scope, tableId, ?provenance, ?options) =
-                inner.OpenRun(scope, tableId, ?provenance = provenance, ?options = options)
-
-            member _.WriteRows(scope, runId, rows) = inner.WriteRows(scope, runId, rows)
-
-            member _.Commit(scope: ResolvedScope, runId) = async {
+        { new FactTableWriterDecorator(inner) with
+            override _.Commit(scope: ResolvedScope, runId) = async {
                 let scopeId = scope.ScopeId
                 let! outcome = inner.Commit(scope, runId)
 
@@ -1617,24 +1612,8 @@ module FactBrowseHandler =
 
                 return outcome
             }
-
-            member _.Abandon(scope, runId, reason) = inner.Abandon(scope, runId, reason)
-            member _.Runs(scope, tableId) = inner.Runs(scope, tableId)
-            member _.Status(scope, tableId) = inner.Status(scope, tableId)
-          // The orphan sweep passes through, so the decorated
-          // writer still reclaims its ended runs' leftovers.
-          interface IFactTableOrphanSweep with
-              member _.SweepOrphans(scope) = FactTableOrphanSweep.sweep inner scope
-          interface IFactTableRunObservation with
-              member _.Observe(scope, tableId, runId) =
-                  FactTableRunObservation.observe inner scope tableId runId
-
-              member _.RunKeys(scope, tableId) =
-                  FactTableRunObservation.keys inner scope tableId
-
-              member _.RunRecords(scope, tableId, runIds) =
-                  FactTableRunObservation.records inner scope tableId runIds
         }
+        :> IFactTableWriter
 
     let private decorateWriter (services: IServiceCollection) : IServiceCollection =
         // The inner writer is taken from the descriptor already in the
