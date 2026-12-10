@@ -660,6 +660,52 @@ let private historyTests =
             Expect.contains now.Head.Evidence.InputHashes (DelegateFact.token second.Watermark) "named by its run"
         }
 
+        test "Phase 1554 — a recorded quote that does not read as its own fact is an IntegrityFault naming it" {
+            let w = delegatedWorld FactTableHistoryMode.AppendByRun
+            let _, first = commit w [ row "acme" "a1" 10m ]
+            let _ = commit w [ row "acme" "a1" 30m ]
+            let between = first.Watermark.CommittedAt.AddTicks 1L
+
+            let quoted =
+                w.Store.Query(
+                    w.Scope,
+                    FactQuery.forSubjectMetric
+                        {
+                            Hierarchy = "products"
+                            Path = [ "acme"; "a1" ]
+                        }
+                        (MetricRef "revenue")
+                    |> FactQuery.asOf between
+                )
+                |> TestScope.ok
+                |> Async.RunSynchronously
+                |> List.exactlyOne
+
+            // The reconstruction is recorded beside the log; its subject is
+            // in its id, so writing another over it leaves bytes that decode
+            // and no longer give the id they state.
+            let name = sprintf "_delegate-tables/quotes/%s.json" quoted.FactId
+            let scopeId = w.Scope.ScopeId
+
+            let text =
+                match w.Storage.Download(scopeId, name) |> Async.RunSynchronously with
+                | Ok bytes -> Text.Encoding.UTF8.GetString bytes
+                | Error e -> failtestf "the quote did not download: %s" e
+
+            Expect.stringContains text "\"a1\"" "the quote carries its subject"
+
+            w.Storage.Upload(scopeId, name, Text.Encoding.UTF8.GetBytes(text.Replace("\"a1\"", "\"a9\"")))
+            |> Async.RunSynchronously
+            |> Result.mapError failtest
+            |> ignore
+
+            match w.Store.Get(w.Scope, quoted.FactId) |> Async.RunSynchronously with
+            | Error(FactStoreError.IntegrityFault(factId, found)) ->
+                Expect.equal factId quoted.FactId "the fault names the quoted fact"
+                Expect.equal found.Class RefusalClass.FactIdMismatch "and says what was found"
+            | other -> failtestf "expected an integrity fault, got %A" other
+        }
+
         test "a replace table refuses AsOf on both doors, naming the reason, and never approximates" {
             let w = delegatedWorld FactTableHistoryMode.Replace
             let _, c = commit w [ row "acme" "a1" 10m ]

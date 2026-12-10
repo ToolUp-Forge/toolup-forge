@@ -193,11 +193,21 @@ boundary is a `ScopeKey` (security rule TI-7). Where a caller gets its scope:
 | a job (a recompute, a coherence sweep, a publication) | `JobContext.Scope`, re-minted by the runner from the job's sealed carrier; a job that carries none is refused by name |
 | standing work a deployment declares (a coherence sweep, its health probe, a peer egress route, a publication read) | a declared principal, resolved through the platform's `DeclaredPrincipalResolver` |
 
-`FactStoreError` has three cases that never blur: `MalformedDrafts` (a batch refused before anything was
+`FactStoreError` has four cases that never blur: `MalformedDrafts` (a batch refused before anything was
 written, its offenders by position), `StorageFault` (the store could not read or write — on a read it is an
-`Error`, never an absent fact or a shorter list) and `Refused` (a population ordering the store cannot
-resolve). `FactStoreError.describe` renders each; `FactStoreResult.orRaise` reads an answer where the caller's
+`Error`, never an absent fact or a shorter list), `Refused` (a population ordering the store cannot
+resolve) and `IntegrityFault` (the store holds a fact it cannot trust: the id it holds it under, and the fact
+reader's refusal of the stored bytes — content that does not give the id it states, or bytes that are not a
+fact at all). A fact in a scope the id migration has not yet re-keyed is not one: it is a `StorageFault` naming the
+migration (`FactIdMigrationRead.awaitsMigration`). `FactStoreError.describe` renders each; `FactStoreResult.orRaise` reads an answer where the caller's
 own surface has no failure channel, raising `FactStoreFault` rather than reading a fault as nothing.
+
+Both faults are `FactStoreError.isFault`; only a storage fault is `FactStoreError.isTransient`. Another attempt can
+pass an unreachable store or a timeout, and reads the same refused bytes of a damaged fact, so a job retries the
+first and ends once on the second, naming the fact. The blob, Postgres and delegated stores report it on every
+read member that meets the fact, and on a write that reads it first; the `IFactStore` contract's integrity law
+(`IFactStoreContract.integrityFaultTests`) holds them to it. Repairing or removing a damaged fact is the
+deployment's decision ([migration note](../migrations/1554-a-typed-integrity-fault.md)).
 
 The same holds one seam out: the disclosure gate, the clause planner, the answer planner (one plan path, no
 `PlanScope.Legacy`), the fact resolver, the provenance graph, the table writer, the import door, the narrative

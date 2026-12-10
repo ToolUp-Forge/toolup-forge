@@ -13,7 +13,7 @@ open ToolUp.Platform
 open ToolUp.Platform.Infra
 open ToolUp.Platform.Compose
 
-// ─── IFactStore (Phase 520) ──────────────────────────────────────────
+// ─── IFactStore ──────────────────────────────────────────────────────
 //
 // The server-side, team-scoped surface over the bitemporal fact base.
 // Append-only: `Assert` never mutates — a changed input supersedes the
@@ -35,7 +35,7 @@ open ToolUp.Platform.Compose
 //     at second precision from the store's injected clock; callers must
 //     not assume sub-second `AsOf` ordering.
 //
-// **`AssertBatch` (Phase 704) is held to the same six**, and two of them
+// **`AssertBatch` is held to the same six**, and two of them
 // decided its shape rather than merely permitting it:
 //
 //  - *Rule 3 (retry / failure as data).* A batch that cannot be asserted
@@ -58,7 +58,7 @@ open ToolUp.Platform.Compose
 // strictly-increasing-within-a-lineage rule.
 
 /// A subject branch — every subject instance in one hierarchy, optionally
-/// under a path prefix and at one depth (Phase 1123). The shape
+/// under a path prefix and at one depth. The shape
 /// `PopulationQuery` names its subject set in (`Hierarchy`, `PathPrefix`,
 /// `Level`), and decided by the same predicate, so a fact read and a
 /// population read never disagree on what "under this branch" means.
@@ -100,7 +100,7 @@ module SubjectBranch =
 type FactQuery = {
     /// Restrict to one subject instance.
     Subject: SubjectRef option
-    /// Restrict to the subject instances in one branch (Phase 1123) — the
+    /// Restrict to the subject instances in one branch — the
     /// read of one brand, region or store across its members. AND-combined
     /// with `Subject` like every other clause and never exclusive with it:
     /// the two can always both be named, and a query naming a subject
@@ -115,7 +115,7 @@ type FactQuery = {
     /// picking one among *competing* facts (plan D19: several methods
     /// computing one metric is normal; the store never merges them).
     /// `None` defaults to the metric's registry-declared canonical method
-    /// when one exists (Phase 566 — `Fuaran.Facts.MetricDefinition.CanonicalMethod`);
+    /// when one exists (`Fuaran.Facts.MetricDefinition.CanonicalMethod`);
     /// naming a method here always overrides that default, and a metric
     /// with no declaration surfaces every competing head as before.
     Method: MethodRef option
@@ -164,7 +164,7 @@ module FactQuery =
         fun subject -> (q.Subject |> Option.forall (fun s -> s = subject)) && inBranch subject
 
 /// A queried fact annotated with its derived competition indicator
-/// (Phase 566 / GP 9 — selection is visible, never silent). Derived per
+/// (GP 9 — selection is visible, never silent). Derived per
 /// query from the current heads, never stored on any fact.
 type FactWithCompetition = {
     Fact: Fact
@@ -193,7 +193,9 @@ type FactWithCompetition = {
 ///
 /// **One error.** Every member answers `Result<_, FactStoreError>`. A storage
 /// fault is `Error(StorageFault …)` on a read as on a write — never a shorter
-/// answer, never an absent fact. An empty answer is `Ok []` / `Ok None`.
+/// answer, never an absent fact. A stored fact that does not read as its own
+/// fact is `Error(IntegrityFault …)`, naming it. An empty answer is `Ok []` /
+/// `Ok None`.
 type IFactStore =
     /// Assert a fact (law L1/L2/L3). Content-addressed: asserting an
     /// identical (subject, metric, period, method, inputHashes) returns
@@ -311,7 +313,8 @@ module FactStoreResult =
 
     /// A store executor's read, answered as the interface types it: the
     /// answer, or the fault the read met as `StorageFault` (a fault already
-    /// raised as `FactStoreFault` keeps its own error). A fact the store
+    /// raised as `FactStoreFault`, an integrity fault among them, keeps its
+    /// own error). A fact the store
     /// cannot read is never dropped from an answer.
     let ofRead (operation: string) (read: Async<'T>) : Async<Result<'T, FactStoreError>> = async {
         try
@@ -352,9 +355,9 @@ module FactAudit =
                 }
     }
 
-// ─── Phase 1089 — moving persisted fact ids onto the canonical frame ──
+// ─── Moving persisted fact ids onto the canonical frame ──────────────
 //
-// `Fact.compute` changed recipe once, at Phase 1089: the fields it digests
+// `Fact.compute` changed recipe once: the fields it digests
 // are unchanged, the frame around them is now `CanonicalFrame`. Ids are
 // content addresses, so a store written before the change holds facts
 // whose stored id is no longer what `Fact.computeFor` says it is. They are

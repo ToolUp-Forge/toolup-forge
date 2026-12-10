@@ -1107,10 +1107,12 @@ type internal DelegateTableStore(storage: IBlobStorage) =
         }
 
     /// A reconstruction recorded beside the log, by id. A quote that cannot
-    /// be read is an `Error`, never an absent quote. A quote is a stored
-    /// fact: the specification's encoding, or the legacy saved shape a quote
-    /// recorded before it (`FactStoreCodec.read`).
-    member this.Quote(scopeId: string, factId: string) : Async<Result<Fact option, string>> = async {
+    /// be read is an `Error`, never an absent quote: a download that fails is
+    /// a `StorageFault`, and a quote that does not read as its own fact the
+    /// fault `FactIdMigrationRead.fault` names. A quote is a stored fact: the
+    /// specification's encoding, or the legacy saved shape a quote recorded
+    /// before it (`FactStoreCodec.read`).
+    member this.Quote(scopeId: string, factId: string) : Async<Result<Fact option, FactStoreError>> = async {
         let name = this.QuoteName factId
         let! exists = storage.Exists(scopeId, name)
 
@@ -1119,11 +1121,14 @@ type internal DelegateTableStore(storage: IBlobStorage) =
         else
             match! storage.Download(scopeId, name) with
             | Ok bytes ->
+                let text = Text.Encoding.UTF8.GetString bytes
+
                 return
-                    FactStoreCodec.read (Text.Encoding.UTF8.GetString bytes)
+                    FactStoreCodec.read text
                     |> Result.map Some
-                    |> Result.mapError (fun refusal -> sprintf "'%s' is unreadable: %s" name (Refusal.describe refusal))
-            | Error e -> return Error(sprintf "read of '%s' failed: %s" name e)
+                    |> Result.mapError (FactIdMigrationRead.fault "delegated quote" factId text)
+            | Error e ->
+                return Error(FactStoreError.StorageFault("delegated quote", sprintf "read of '%s' failed: %s" name e))
     }
 
     /// Record a reconstruction beside the log (idempotent by id), in the
@@ -1268,9 +1273,9 @@ type DelegatedFactStore
     let now () = clock().ToUniversalTime()
 
     // The inner store under the read's one scope. A fault the inner store
-    // reports is raised here and answered as `StorageFault` at the
-    // interface (`FactStoreResult.ofRead`), so a delegated read never turns a fault
-    // into a shorter answer.
+    // reports is raised here and answered as itself at the interface
+    // (`FactStoreResult.ofRead`), so a delegated read never turns a fault into
+    // a shorter answer.
     let innerAssert (scope: ResolvedScope) (draft: FactDraft) : Async<Result<Fact, string>> = async {
         let! asserted = inner.Assert(scope, draft)
         return asserted |> Result.mapError FactStoreError.describe
@@ -1845,7 +1850,7 @@ type DelegatedFactStore
             else
                 match! tables.Quote(scope.ScopeId, factId) with
                 | Ok quote -> return quote
-                | Error detail -> return raise (FactStoreFault(FactStoreError.StorageFault("delegated quote", detail)))
+                | Error fault -> return raise (FactStoreFault fault)
     }
 
     let chain (scope: ResolvedScope) (factId: string) : Async<Fact list> = async {

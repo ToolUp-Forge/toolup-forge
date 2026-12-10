@@ -10,9 +10,9 @@ open ToolUp.Platform.Infra
 open ToolUp.Platform.Jobs
 open ToolUp.Platform.Compose
 
-// ─── RecomputeJobHandler (Phase 561 — reactive fact recomputation) ────
+// ─── RecomputeJobHandler (reactive fact recomputation) ────────────────
 //
-// The execution tier of reactive recomputation (task 561.C). The pure
+// The execution tier of reactive recomputation. The pure
 // invalidation derivation lives in `FactInvalidation.fs`; this file turns
 // an invalidated fact into *work*:
 //
@@ -29,7 +29,7 @@ open ToolUp.Platform.Compose
 // key per fact id, so repeated invalidations of one fact coalesce to a
 // single live job; and because a recompute that produces an unchanged
 // value re-asserts an identical (content-addressed) tuple, `Assert` is a
-// no-op — the fact base converges, it does not churn (task 561.D).
+// no-op — the fact base converges, it does not churn.
 //
 // **Stateless handler (GP 12 rule 4).** Everything the handler needs
 // arrives via `JobContext` (`Scope` / `ScopeId`) + the deserialised payload
@@ -59,7 +59,7 @@ type InvalidationOutcome =
     /// `Manual` metric — the changed state is surfaced only; a human or an
     /// explicit trigger drives any recompute.
     | SurfacedOnly of factId: string
-    /// `Eager` metric — scheduling the recompute job failed, or (Phase 1105)
+    /// `Eager` metric — scheduling the recompute job failed, or
     /// it was scheduled and its `TriggerOnce` was refused, so a `Manual`
     /// job that never fires on its own has not started; the error is
     /// carried for diagnostics.
@@ -108,14 +108,20 @@ module RecomputeJobHandler =
             else
                 match! store.Get(ctx.Scope, payload.factId) with
                 | Error fault ->
+                    // Only a storage fault can pass; a stored fact the store
+                    // cannot trust, or its answer, is the same on every attempt.
+                    let reason =
+                        sprintf
+                            "recompute of fact %s could not read it — %s"
+                            payload.factId
+                            (FactStoreError.describe fault)
+
                     return
                         Error(
-                            RunFailure.Retryable(
-                                sprintf
-                                    "recompute of fact %s could not read it — %s"
-                                    payload.factId
-                                    (FactStoreError.describe fault)
-                            )
+                            if FactStoreError.isTransient fault then
+                                RunFailure.Retryable reason
+                            else
+                                RunFailure.Terminal reason
                         )
                 | Ok None ->
                     // The fact no longer resolves (already superseded /
@@ -212,7 +218,7 @@ module RecomputeJobHandler =
                         // Manual-trigger job — fire it now so the recompute
                         // actually runs (invalidation is the trigger). The
                         // scope id here is the job's LOOKUP key, never a
-                        // scope the job runs under. Phase 1105 — a refused
+                        // scope the job runs under. A refused
                         // trigger is not `Enqueued`: the job never fires on
                         // its own, so it is reported as not started (and the
                         // next invalidation of the fact coalesces onto the
@@ -234,7 +240,7 @@ module RecomputeJobHandler =
             return List.rev outcomes
         }
 
-    /// React to a data-object version arrival (task 561.B + 561.C): derive
+    /// React to a data-object version arrival: derive
     /// the invalidation set from the changed object ids (their lineage
     /// descendants included), find the current-head facts whose inputs
     /// changed, and apply each fact's metric `RecomputePolicy` — `Eager`

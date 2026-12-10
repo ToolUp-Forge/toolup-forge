@@ -2662,6 +2662,16 @@ let private readFaultTests =
                     Population = None
                 })
 
+            IFactStoreContract.integrityFaultTests label (fun () ->
+                let storage = InMemoryBlobStorage.InMemoryBlobStorage() :> IBlobStorage
+                let scope = newScope ()
+
+                {
+                    IFactStoreContract.DamagedStore = storeOver storage (steppingClock baseAsOf) surfaces
+                    DamagedScope = scope
+                    Damage = factBlob >> IFactStoreContract.damageBlob storage scope
+                })
+
         testCaseAsync
             "a failed download fails Query, QueryPopulation and the supersession chain instead of shortening them"
         <| async {
@@ -2711,7 +2721,8 @@ let private readFaultTests =
                 |> neverShorter "QuerySupersessionChain" 3 List.length
         }
 
-        testCaseAsync "a blob that does not parse fails the read instead of dropping out of it"
+        testCaseAsync
+            "a blob that does not parse fails the read as an integrity fault naming its fact, instead of dropping out of it"
         <| async {
             let storage = InMemoryBlobStorage.InMemoryBlobStorage() :> IBlobStorage
             let store = storeOver storage (steppingClock baseAsOf) FactSurfaceOptions.disabled
@@ -2721,9 +2732,11 @@ let private readFaultTests =
             let! corrupted = storage.Upload(scope, factBlob seeded.Head.FactId, Encoding.UTF8.GetBytes "{ not a fact")
             Expect.isOk corrupted "the corruption was written"
 
-            do!
-                store.Query(TestScope.resolved scope, FactQuery.all)
-                |> neverShorter "Query over a corrupt blob" 3 List.length
+            match! store.Query(TestScope.resolved scope, FactQuery.all) with
+            | Error(FactStoreError.IntegrityFault(factId, found)) ->
+                Expect.equal factId seeded.Head.FactId "the fault names the fact the blob holds"
+                Expect.notEqual found.Class RefusalClass.FactIdMismatch "bytes that are not a fact at all"
+            | other -> failtestf "Query over a corrupt blob: expected an integrity fault, got %A" other
         }
 
         testCaseAsync "the surface never folds its census over a faulted load"
