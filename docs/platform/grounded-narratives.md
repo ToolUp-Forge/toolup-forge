@@ -522,8 +522,14 @@ permits](facts.md#a-figure-inherits-the-restriction-of-an-input-its-surface-perm
 re-score of each, judge every input by what the forecast would inherit from it:
 
 - with no routine declared for `toolup.facts.forecast`, a party that did not accept it, or a routine narrowed to
-  another version, the forecast is refused naming the input and the policy (`InputWithheld`, `PointWithheld`, or
-  `ModelForecastWithheld` / `ForecastWithheld` on a re-score), and no value;
+  another version, the forecast is refused naming the input and the ref the kept forecast's denial names: the
+  policy, or `multi-party-unsatisfied:<party>` for a party that did not accept (`InputWithheld`, `PointWithheld`,
+  or `ModelForecastWithheld` / `ForecastWithheld` on a re-score), and no value. The gate writes one
+  `FactDisclosureDenied` row per refusing surface, as the kept forecast's denial does; a refused forecast has no
+  `fcst:` reference yet, so the row names `derived:toolup.facts.forecast@<method version>` and no metric ([facts.md,
+  a refused figure is refused as the stored fact
+  is](facts.md#a-refused-figure-is-refused-as-the-stored-fact-is)). The same ref and row follow an input the
+  surface withholds under a party's policy;
 - with a routine that clears the policy, the forecast is admitted, and its release is walked, budgeted and audited
   at each surface as the section above describes: one `FactDisclosureDeclassified` row per crossing naming the
   forecast, and a `FactDisclosureAccessed` row where a party's data left. The input itself was shown, so no denial
@@ -534,6 +540,10 @@ withholds it or not; `DeclassifiedInput.InputWithheld` says which. The support o
 is worded by what the surface does with the input itself: only an input with `InputWithheld` has its bound and
 range kept out of a refusal and out of the certificate's `support` attribute. An input the surface may show is
 stated as it always was, even where the routine cleared it for the forecast.
+
+The refusal keeps its case and wording: `InputWithheld` and `PointWithheld` say the input "is withheld under" the
+ref for an input the surface shows as well, and a case of its own for the inherited restriction is not added. A
+gate decorator that does not offer the derived-figure entry admits no forecast over any input.
 
 A `Plain` policy taints nothing derived, so a forecast over an input it permits is admitted with nothing crossed,
 as before; so is a forecast over inputs with no restriction. Recipe:

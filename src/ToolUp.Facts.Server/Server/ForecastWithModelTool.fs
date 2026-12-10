@@ -30,10 +30,11 @@ open ToolUp.Platform.Compose
 //    fit provider: an artifact of any other provider is refused even when
 //    approved and allowlisted, because the gate could not score it again;
 //  - every input is a Fact of the series' subject at the period ahead, read
-//    through the disclosure gate: an input the caller may not see is
-//    refused, naming the Fact and the policy, never its value, unless the
-//    routine declared for a forecast's operation admits it
-//    (`DerivedFigure.judgeAt`);
+//    through the disclosure gate: an input the caller may not see, or one
+//    whose restriction the forecast would inherit, is refused, naming the
+//    Fact and the ref a kept forecast of the same inputs is denied under,
+//    never its value, unless the routine declared for a forecast's operation
+//    admits it (`DerivedFigure.judgeAt`);
 //  - the model is never extrapolated: every value the score reads must lie
 //    inside the support the artifact declares (`FitSupport`), and an input
 //    outside it is refused, naming the input, the bound it crossed and the
@@ -133,6 +134,9 @@ type ModelForecastRefusal =
     | ExternalProvider of artifactKey: string * provider: string
     | MetricMismatch of line: string * metric: string * declared: string
     | HorizonOverCap of line: string * horizon: int * cap: int
+    /// An input the surface withholds, or whose restriction the forecast
+    /// would inherit, that nothing clears, and the ref the gate refused it
+    /// under. One case and one wording for both.
     | InputWithheld of metric: string * factId: string * policyRef: string
     | InputMissing of metric: string * period: string
     | CompetingInputs of metric: string * period: string * factIds: string list

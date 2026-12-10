@@ -1018,6 +1018,11 @@ let gateTests =
 
 let private sealedPolicy = "supplier-terms"
 let private supplier = "supplier-a"
+
+/// The ref a forecast refused for the supplier's taint names: the one the
+/// denial of a kept forecast of the same inputs names, the party that did not
+/// accept.
+let private refusedRef = DisclosureContributorScope.unsatisfiedRef [ supplier ]
 let private sealedValues = [ 9.137m; 11.719m ]
 
 let private sealedTerms (mode: DisclosureMode) : DisclosurePolicy = {
@@ -1160,7 +1165,7 @@ let withheldTests =
                 match compute w [ entry ] lineName 1 |> refusalOf with
                 | ModelForecastRefusal.InputWithheld("spend", id, policyRef) as refusal ->
                     Expect.equal id inputs[0].FactId "the withheld fact"
-                    Expect.equal policyRef sealedPolicy "under its own policy"
+                    Expect.equal policyRef refusedRef "under the kept forecast's ref"
 
                     Expect.stringContains
                         (ModelForecastRefusal.describe refusal)
@@ -1197,7 +1202,7 @@ let withheldTests =
             match compute w [ entry ] lineName 1 |> refusalOf with
             | ModelForecastRefusal.InputWithheld("spend", id, policyRef) ->
                 Expect.equal id inputs[0].FactId "the withheld fact"
-                Expect.equal policyRef sealedPolicy "under its own policy"
+                Expect.equal policyRef refusedRef "under the kept forecast's ref"
             | other -> failtestf "a routine narrowed to another promotion must clear nothing, got %A" other
 
             Expect.isEmpty (auditRows w DisclosureEvents.DeclassifiedType) "nothing crossed"
@@ -1256,7 +1261,7 @@ let withheldTests =
                         surface
                         (tool.Record.Reference.Substring(DeclaredForecast.ReferenceKind.Length + 1))
                      |> Async.RunSynchronously)
-                    (ModelForecastWithheld sealedPolicy)
+                    (ModelForecastWithheld refusedRef)
                     "withheld where the surface's own answer withholds it"
 
             match
@@ -1665,12 +1670,22 @@ let permittedTests =
                 match compute w [ entry ] lineName 1 |> refusalOf with
                 | ModelForecastRefusal.InputWithheld("spend", id, policyRef) as refusal ->
                     Expect.equal id inputs[0].FactId "the input the forecast would inherit from"
-                    Expect.equal policyRef sealedPolicy "under its policy"
+                    Expect.equal policyRef refusedRef "under the kept forecast's ref"
                     statesNoSealedValue (ModelForecastRefusal.describe refusal) "the refusal"
                 | other -> failtestf "must refuse, got %A" other
 
                 Expect.isEmpty (auditRows w DisclosureEvents.DeclassifiedType) "nothing crossed"
-                Expect.isEmpty (auditRows w DisclosureEvents.DeniedType) "and no input was denied: each is shown itself"
+                let denied = auditRows w DisclosureEvents.DeniedType
+                Expect.isNonEmpty denied "the refusal is audited, as the kept forecast's denial is"
+
+                for row in denied do
+                    Expect.stringContains
+                        row.Payload
+                        ("\"FactId\":\""
+                         + DisclosureStages.refusedFigure NarrativeForecasts.FactOperationId "")
+                        "naming the refused forecast, never an input: each is shown itself"
+
+                    Expect.stringContains row.Payload refusedRef "and the kept forecast's ref"
 
         testCase "with the supplier's routine it is admitted, one crossing per surface, each charged to the budget"
         <| fun () ->
@@ -1715,7 +1730,7 @@ let permittedTests =
 
             match compute w [ entry ] lineName 1 |> refusalOf with
             | ModelForecastRefusal.InputWithheld("spend", id, policyRef) ->
-                Expect.equal (id, policyRef) (inputs[0].FactId, sealedPolicy) "under its policy"
+                Expect.equal (id, policyRef) (inputs[0].FactId, refusedRef) "under the kept forecast's ref"
             | other -> failtestf "must refuse, got %A" other
 
         testCase "the gate's re-score admits with the routine and withholds without it"
@@ -1745,7 +1760,7 @@ let permittedTests =
                         surface
                         (tool.Record.Reference.Substring(DeclaredForecast.ReferenceKind.Length + 1))
                      |> Async.RunSynchronously)
-                    (ModelForecastWithheld sealedPolicy)
+                    (ModelForecastWithheld refusedRef)
                     (sprintf "withheld at %A with no routine" surface)
 
             match
