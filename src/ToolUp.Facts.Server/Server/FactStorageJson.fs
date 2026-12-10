@@ -139,7 +139,8 @@ module internal FactStorageJson =
 /// id migration plans from. A fact stored under an id an earlier identity
 /// rule minted (before the canonical frame) is in the legacy saved shape and
 /// is refused by `FactStoreCodec.read`, which is right for every read but the
-/// one that exists to re-key it. Nothing else may call this.
+/// one that exists to re-key it. Nothing else may call `read`; `fault`
+/// says which fault a verifying read reports for a text it refuses.
 [<RequireQualifiedAccess>]
 module FactIdMigrationRead =
 
@@ -155,3 +156,29 @@ module FactIdMigrationRead =
             with ex ->
                 Error(Refusal.make RefusalClass.ShapeInvalid "$" ex.Message)
         | Error refusal -> Error refusal
+
+    /// Whether a stored text the verifying read refuses is a fact the id
+    /// migration re-keys: one in the legacy saved shape whose stored id is
+    /// not the id `Fact.computeFor` gives it. The scope is unmigrated, not
+    /// damaged: the migration is an operator's step, and a read after it
+    /// answers.
+    let awaitsMigration (text: string) : bool =
+        match read text with
+        | Ok f -> Fact.computeFor f <> f.FactId
+        | Error _ -> false
+
+    /// The fault a store reports for the stored fact `factId` whose text
+    /// the verifying read refuses with `found`: a `StorageFault` naming the
+    /// migration when the fact awaits it (`awaitsMigration`), otherwise an
+    /// `IntegrityFault` naming the fact.
+    let fault (operation: string) (factId: string) (text: string) (found: Refusal) : FactStoreError =
+        if awaitsMigration text then
+            FactStoreError.StorageFault(
+                operation,
+                sprintf
+                    "fact %s is stored under an id from before the canonical frame; the fact id migration re-keys it: %s"
+                    factId
+                    (Refusal.describe found)
+            )
+        else
+            FactStoreError.IntegrityFault(factId, found)

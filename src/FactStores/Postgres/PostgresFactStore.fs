@@ -613,12 +613,12 @@ type PostgresFactStore
     // What every payload read selects: the payload, then the row's id.
     static let payloadColumns = "f.payload, f.fact_id"
 
-    // A row as the fact its payload holds, or the integrity fault naming the
-    // row's id when the payload does not read as its own fact.
+    // A row as the fact its payload holds, or the fault naming the row's id
+    // when the payload does not read as its own fact (`FactIdMigrationRead.fault`).
     let readRow (payload: string) (factId: string) : Fact =
         match FactStoreCodec.read payload with
         | Ok f -> f
-        | Error found -> raise (FactStoreFault(FactStoreError.IntegrityFault(factId, found)))
+        | Error found -> raise (FactStoreFault(FactIdMigrationRead.fault "read" factId payload found))
 
     let lineageHashOf (subject: SubjectRef) (metric: MetricRef) (period: TemporalExtent) (method: MethodRef) =
         FactLineage.digestOf subject metric period method

@@ -186,8 +186,13 @@ let private separationTests =
                     Encoding.UTF8.GetBytes(encoded model')
                 )
 
-            let! query = facts.Query(scope, FactQuery.all)
-            faulted query
+            // The observed store reads bytes that are not a fact at all: the
+            // integrity fault, naming the fact the blob's name holds.
+            match! facts.Query(scope, FactQuery.all) with
+            | Error(FactStoreError.IntegrityFault(factId, found)) ->
+                Expect.equal factId model'.ModelledFactId "the fault names the planted blob's id"
+                Expect.equal found.Class RefusalClass.KindUnknown "a record of another kind"
+            | other -> failtestf "expected an integrity fault, got %A" other
         }
 
         testCaseAsync "a publish audits under its own source module, never the observed trail"

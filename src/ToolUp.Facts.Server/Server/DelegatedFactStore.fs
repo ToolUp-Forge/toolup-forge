@@ -1108,8 +1108,8 @@ type internal DelegateTableStore(storage: IBlobStorage) =
 
     /// A reconstruction recorded beside the log, by id. A quote that cannot
     /// be read is an `Error`, never an absent quote: a download that fails is
-    /// a `StorageFault`, and a quote that does not read as its own fact an
-    /// `IntegrityFault` naming it. A quote is a stored fact: the
+    /// a `StorageFault`, and a quote that does not read as its own fact the
+    /// fault `FactIdMigrationRead.fault` names. A quote is a stored fact: the
     /// specification's encoding, or the legacy saved shape a quote recorded
     /// before it (`FactStoreCodec.read`).
     member this.Quote(scopeId: string, factId: string) : Async<Result<Fact option, FactStoreError>> = async {
@@ -1121,10 +1121,12 @@ type internal DelegateTableStore(storage: IBlobStorage) =
         else
             match! storage.Download(scopeId, name) with
             | Ok bytes ->
+                let text = Text.Encoding.UTF8.GetString bytes
+
                 return
-                    FactStoreCodec.read (Text.Encoding.UTF8.GetString bytes)
+                    FactStoreCodec.read text
                     |> Result.map Some
-                    |> Result.mapError (fun found -> FactStoreError.IntegrityFault(factId, found))
+                    |> Result.mapError (FactIdMigrationRead.fault "delegated quote" factId text)
             | Error e ->
                 return Error(FactStoreError.StorageFault("delegated quote", sprintf "read of '%s' failed: %s" name e))
     }

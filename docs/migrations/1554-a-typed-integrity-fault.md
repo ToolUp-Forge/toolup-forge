@@ -41,7 +41,11 @@ These stay `StorageFault`, because another attempt can end differently or becaus
 - a download or a query that fails over storage that holds the data (an unreachable store, a timeout, a dropped table);
 - a fact the blob census names whose blob no longer exists, met by an idempotent assert;
 - a delegated table that cannot be read (its commit record, a run's rows or a chunk missing or unreadable): the
-  table is not a stored fact and names none.
+  table is not a stored fact and names none;
+- a fact in a scope the fact id migration has not yet re-keyed: the legacy saved shape, under an id from before the
+  canonical frame (`FactIdMigrationRead.awaitsMigration`). The scope is unmigrated, not damaged: a job keeps
+  retrying it, and a read after the migration answers. The blob store reports it as `FactReadFault.FactUnmigrated`.
+  A legacy-shape fact damaged so that its id no longer matches cannot be told from one, and reads the same way.
 
 What no store detects on a read, and this phase does not invent:
 

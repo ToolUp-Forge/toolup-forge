@@ -198,7 +198,8 @@ written, its offenders by position), `StorageFault` (the store could not read or
 `Error`, never an absent fact or a shorter list), `Refused` (a population ordering the store cannot
 resolve) and `IntegrityFault` (the store holds a fact it cannot trust: the id it holds it under, and the fact
 reader's refusal of the stored bytes — content that does not give the id it states, or bytes that are not a
-fact at all). `FactStoreError.describe` renders each; `FactStoreResult.orRaise` reads an answer where the caller's
+fact at all). A fact in a scope the id migration has not yet re-keyed is not one: it is a `StorageFault` naming the
+migration (`FactIdMigrationRead.awaitsMigration`). `FactStoreError.describe` renders each; `FactStoreResult.orRaise` reads an answer where the caller's
 own surface has no failure channel, raising `FactStoreFault` rather than reading a fault as nothing.
 
 Both faults are `FactStoreError.isFault`; only a storage fault is `FactStoreError.isTransient`. Another attempt can

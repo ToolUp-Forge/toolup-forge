@@ -344,6 +344,10 @@ type FactReadFault =
     /// reader's refusal (`FactStoreCodec.read`). Raised as the store's
     /// `IntegrityFault`, never as `FactReadFailed`.
     | FactUnparseable of blobName: string * found: Refusal
+    /// The blob holds a fact the id migration re-keys: stored under an id
+    /// from before the canonical frame (`FactIdMigrationRead.awaitsMigration`).
+    /// The scope is unmigrated, not damaged.
+    | FactUnmigrated of blobName: string * found: Refusal
 
 /// Rendering for `FactReadFault`.
 module FactReadFault =
@@ -354,13 +358,19 @@ module FactReadFault =
         | FactDownloadFailed(name, reason) -> sprintf "fact blob '%s' could not be downloaded: %s" name reason
         | FactUnparseable(name, found) ->
             sprintf "fact blob '%s' does not read as its own fact: %s" name (Refusal.describe found)
+        | FactUnmigrated(name, found) ->
+            sprintf
+                "fact blob '%s' holds a fact under an id from before the canonical frame; the fact id migration re-keys it: %s"
+                name
+                (Refusal.describe found)
 
-/// A fact read whose download failed. `BlobFactStore` raises it out of the
-/// read that met the fault — a query, a population page, a supersession
-/// chain, a point read — rather than answering over fewer facts than the
-/// scope holds: a shorter answer is indistinguishable from a true one, a
-/// failed one is not. A blob that downloads and does not read as its own
-/// fact is raised as the store's `IntegrityFault` instead.
+/// A fact read whose download failed, or whose fact awaits the id
+/// migration. `BlobFactStore` raises it out of the read that met the fault
+/// — a query, a population page, a supersession chain, a point read —
+/// rather than answering over fewer facts than the scope holds: a shorter
+/// answer is indistinguishable from a true one, a failed one is not. A blob
+/// that downloads and does not read as its own fact is raised as the
+/// store's `IntegrityFault` instead.
 exception FactReadFailed of fault: FactReadFault with
     override this.Message = FactReadFault.describe this.fault
 
@@ -529,9 +539,12 @@ type BlobFactStore
     let readBlob (scopeId: string) (name: string) : Async<Result<Fact option, FactReadFault>> = async {
         match! storage.Download(scopeId, name) with
         | Ok bytes ->
+            let text = Encoding.UTF8.GetString bytes
+
             return
-                match FactStoreCodec.read (Encoding.UTF8.GetString bytes) with
+                match FactStoreCodec.read text with
                 | Ok f -> Ok(Some f)
+                | Error found when FactIdMigrationRead.awaitsMigration text -> Error(FactUnmigrated(name, found))
                 | Error found -> Error(FactUnparseable(name, found))
         | Error reason ->
             let! exists = storage.Exists(scopeId, name)
@@ -556,7 +569,8 @@ type BlobFactStore
         match fault with
         | FactUnparseable(name, found) ->
             raise (FactStoreFault(FactStoreError.IntegrityFault(factIdOfBlob name, found)))
-        | FactDownloadFailed _ -> raise (FactReadFailed fault)
+        | FactDownloadFailed _
+        | FactUnmigrated _ -> raise (FactReadFailed fault)
 
     // The facts behind the given blob names, in the given order. A blob
     // that no longer exists is absent; one that will not read or parse
