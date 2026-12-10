@@ -1146,6 +1146,10 @@ ToolUp.Facts.FactIndexOptionsModule (class)
 ToolUp.Facts.FactIndexOptionsModule.always : ToolUp.Facts.FactIndexOptions { get }
 ToolUp.Facts.FactIndexOptionsModule.defaults : ToolUp.Facts.FactIndexOptions { get }
 ToolUp.Facts.FactIndexOptionsModule.disabled : ToolUp.Facts.FactIndexOptions { get }
+ToolUp.Facts.FactIntegrity (class)
+ToolUp.Facts.FactIntegrity.chain(Microsoft.FSharp.Collections.FSharpList`1[Fuaran.Facts.Fact]) : Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Collections.FSharpList`1[Fuaran.Facts.Fact], ToolUp.Facts.FactStoreError]
+ToolUp.Facts.FactIntegrity.heldUnder(System.String, Fuaran.Facts.Fact) : Microsoft.FSharp.Core.FSharpResult`2[Fuaran.Facts.Fact, ToolUp.Facts.FactStoreError]
+ToolUp.Facts.FactIntegrity.misplaced(System.String, System.String) : Fuaran.Facts.Refusal
 ToolUp.Facts.FactInvalidation (class)
 ToolUp.Facts.FactInvalidation.deriveFreshness(Fuaran.Facts.StalenessPolicy, Fuaran.Facts.Fact, System.Boolean, System.Boolean, System.DateTime) : Fuaran.Facts.FactFreshness
 ToolUp.Facts.FactInvalidation.invalidatedHeads(ToolUp.Facts.IFactStore, ToolUp.Platform.ResolvedScope, Microsoft.FSharp.Collections.FSharpSet`1[System.String]) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Collections.FSharpList`1[Fuaran.Facts.Fact], ToolUp.Facts.FactStoreError]]

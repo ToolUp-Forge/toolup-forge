@@ -69,3 +69,10 @@ deployment's decision, as repairing any damaged fact is.
 Nothing to compile against: no case was added. A caller that matched `StorageFault` to catch a misplaced record,
 a broken chain or a refused modelled record now meets `IntegrityFault` for them, and decides retry with
 `FactStoreError.isTransient`, as [Phase 1554](1554-a-typed-integrity-fault.md) describes.
+
+A store of its own can make the same checks through the new `FactIntegrity` module in `ToolUp.Facts.Server`:
+`heldUnder` (a fact read from under an id, or the fault naming it), `misplaced` (the refusal it reports) and
+`chain` (a lineage held to the history law, or the fault naming the first fact whose link breaks). The contract
+packs hold an implementation to them: `IFactStoreContract.integrityFaultTests` and
+`IModelledFactStoreContract.integrityFaultTests`, each over a harness that can write a stored record over
+(`Rewrite`, which replaces the observed pack's `Damage`).
