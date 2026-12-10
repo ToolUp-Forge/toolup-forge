@@ -1524,9 +1524,11 @@ inherit. An input that taints the figure, whether the surface withholds it or pe
 it, is admitted to the figure when a declassification routine is declared for the
 figure's operation and clears every policy the figure would inherit from it, through
 `DisclosureTaintConfig.routineClears` and nothing else (`DisclosureStages.derivedInput`);
-otherwise the figure is withheld under the first policy it keeps (the permitted case:
-[a figure inherits the restriction of an input its surface
-permits](#a-figure-inherits-the-restriction-of-an-input-its-surface-permits)). Of the
+otherwise the figure is withheld under the ref the same figure stored as a fact is
+denied under (the permitted case: [a figure inherits the restriction of an input its
+surface permits](#a-figure-inherits-the-restriction-of-an-input-its-surface-permits);
+the ref and the row: [a refused figure is refused as the stored fact
+is](#a-refused-figure-is-refused-as-the-stored-fact-is)). Of the
 inputs the surface withholds, only one withheld by taint its own derivation carries, or
 by its own `TaintPropagating` policy, can be admitted. One withheld as `Internal`, under a
 `Plain` or an unregistered policy, for its purpose, for its viewer or by a budget
@@ -1541,7 +1543,8 @@ and audited by `DisclosureStages.auditRows`, as a disclosed fact's is: a
 where a contributing party's data left, both naming the figure (a forecast's
 `fcst:` reference) as the disclosed fact. A budget that refuses withholds the
 figure under its own ref. An input the surface withholds still writes its own
-`FactDisclosureDenied` row, as before; one it permits writes none.
+`FactDisclosureDenied` row, as before; one it permits writes none of its own, and a
+figure refused for a restriction it would inherit writes one naming the figure.
 
 **Every door asks through one function.** `DerivedFigure.judgeAt` judges the inputs
 at each surface a door names and `DerivedFigure.record` records the release; the
