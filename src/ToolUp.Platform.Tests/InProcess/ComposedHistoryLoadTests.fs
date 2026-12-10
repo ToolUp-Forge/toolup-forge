@@ -505,8 +505,6 @@ type private Composed = {
     Provider: ServiceProvider
     /// The writer a module resolves.
     Writer: IFactTableWriter
-    Store: IFactStore
-    Tables: IFactTableRegistry
     Scope: ResolvedScope
 }
 
@@ -636,8 +634,6 @@ let private compose
         Tally = tally
         Provider = provider
         Writer = provider.GetRequiredService<IFactTableWriter>()
-        Store = provider.GetRequiredService<IFactStore>()
-        Tables = tableRegistry
         Scope = scope
     }
 
@@ -719,7 +715,6 @@ let private request (c: Composed) (kind: LoadKind) (tables: string list) (shops:
 /// One load: every request's cost, in order.
 type private Load = {
     Name: string
-    Kind: LoadKind
     Delegated: bool
     Requests: Cost list
     Elapsed: TimeSpan
@@ -752,7 +747,6 @@ let private load (kind: LoadKind) (delegated: bool) : Load =
                 (match kind with
                  | History -> "history load"
                  | Deliveries -> "deliveries")
-        Kind = kind
         Delegated = delegated
         Requests = costs
         Elapsed = watch.Elapsed
@@ -926,9 +920,6 @@ let private recordLines (l: Load) = [
 ]
 
 // ─── Tests ───────────────────────────────────────────────────────────
-
-/// Whether a figure grew from the early request to the late one.
-let private grew (pick: Cost -> int64) (l: Load) = pick (late l) > pick (early l)
 
 let private flat (what: string) (pick: Cost -> int64) (l: Load) =
     let a, b = pick (early l), pick (late l)

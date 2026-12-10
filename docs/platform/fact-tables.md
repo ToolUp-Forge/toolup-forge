@@ -499,6 +499,41 @@ refusal fact standing in for the fault. The `IFactStore` contract's read-fault l
 quote that downloads and does not read as its own fact answers `IntegrityFault`, naming it, rather than
 a `StorageFault` a job would retry.
 
+## Reading a deployment's storage transactions
+
+A deployment that loads a table a day at a time pays for each day in blob storage transactions. Read a
+period's count against the number of requests that delivered data in it, not against the days or the
+size of the history: a request commits one run per table for each day it carries. Divide, and the
+figure to watch is the transactions per commit.
+
+**Flat is the healthy shape.** A commit's own work is its rows, the facts or chunks they become, the
+events it writes and the jobs its triggers schedule, and none of that depends on how many earlier
+days the table holds. When the transactions per commit, and the bytes per commit, read the same in
+the third year as in the first month, the cost of the load is the cost of its rows. When they climb
+with the history, read which area of blob names climbs (an area is the leading folders of a name):
+
+- `_fact-tables/head` and `_delegate-tables/head` are a table's head. Its bytes read and written per
+  commit grow with the periods the table holds.
+- `jobs/definitions` is the scheduler's store. Each event a commit writes asks the scheduler which
+  jobs it triggers, and the in-process scheduler answers by reading every stored definition of the
+  scope. A slice-vintage binding stores a job for each commit it sees, so that count grows too.
+- `_delegate-tables/runs` and `_delegate-tables/methods` are a delegated table's run records. When
+  the runs declare a method, ending a run reads the runs the table committed before it.
+- `_facts` and `_factindex` are the blob fact store. Under the default writer it lists both whole on
+  each commit, so the names a listing returns grow with every fact the scope holds, and the fact
+  surface it rewrites (`_factsurface`) grows with the metric's history.
+
+An existence check before a read is a second transaction for one read. The count of them per commit is
+flat, so it doubles a cost without making it grow. A history load
+([above](#loading-history)) fires no trigger, so it schedules no job. A delivery runs the triggers, and
+the tolerance triggers read the facts of the slice delivered, which costs more per commit than a
+history load does but does not grow either.
+
+The measurement is a test pack, `ComposedHistoryLoadTests` in `ToolUp.Platform.Tests`. It composes
+the fact tier as a host does and prints every figure for an early and the last request. Its
+environment variables (`TOOLUP_COMPOSED_HISTORY_DAYS`, `_ROWS`, `_SERIES_DAYS` and `_WRITERS`) size it
+to a deployment's own shape.
+
 ## A dataset model over the tables
 
 A module may say how its fact tables relate and what may be computed over them: a **dataset model**, checked by
