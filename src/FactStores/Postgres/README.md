@@ -241,6 +241,59 @@ period queued on its row, tripling their median assert. So it was not built. The
 index costs about 247 bytes a row and about 8% of bulk-seed throughput, with no
 measurable change per assert. The performance document has the full tables.
 
+## Modelled facts
+
+`PostgresModelledFactStore` is the package's `IModelledFactStore`: published
+model outputs (`Fuaran.Facts.ModelledFact`) kept in a table of their own,
+never the observed store's. No statement of either store names the other's
+table, so an observed read cannot return a modelled row. Construction checks
+that the configured table has a `modelled_fact_id` column, so a store pointed
+at the observed table refuses to start and leaves it untouched.
+
+```fsharp skip=fragment
+app
+|> FactsCompose.withModelledFactStore
+|> PostgresModelledFactStoreCompose.withPostgresModelledFactStore
+    connectionString
+    PostgresModelledFactStoreOptions.defaults
+```
+
+`withPostgresModelledFactStore` replaces the blob-backed store that
+`FactsCompose.withModelledFactStore` registers, whichever is composed first.
+`withPostgresFactStore` backs the observed store only. To keep both kinds in
+Postgres, compose both builders. They may share a database.
+
+The schema (`ModelledFactSql.migration`), for provisioning out of band under
+`SchemaMode = VerifyOnly`:
+
+```sql
+CREATE TABLE IF NOT EXISTS toolup_modelled_facts (
+    scope text NOT NULL,
+    modelled_fact_id text NOT NULL,
+    hierarchy text NOT NULL,
+    path text[] NOT NULL,
+    metric text NOT NULL,
+    period_from_ticks bigint NOT NULL,
+    period_to_ticks bigint NOT NULL,
+    model_id text NOT NULL,
+    model_version text NOT NULL,
+    dataset_vintage_hash text NOT NULL,
+    run_mode text NOT NULL,
+    as_of_ticks bigint NOT NULL,
+    payload text NOT NULL,
+    PRIMARY KEY (scope, modelled_fact_id)
+);
+CREATE INDEX IF NOT EXISTS toolup_modelled_facts_model_idx
+    ON toolup_modelled_facts (scope, model_id, model_version, metric);
+CREATE INDEX IF NOT EXISTS toolup_modelled_facts_subject_idx
+    ON toolup_modelled_facts (scope, metric, hierarchy, period_from_ticks);
+```
+
+The content address is the key. A replayed record is a no-op. A publish is
+one transaction that refuses the whole list when a different record is
+already stored under one of its ids. There is no supersession: a model re-run
+is a new vintage (`ModelVersion`), and a reader chooses it in the query.
+
 ## Migrating from `BlobFactStore`
 
 `FactStoreMigration.migrate` moves a deployment's facts from its

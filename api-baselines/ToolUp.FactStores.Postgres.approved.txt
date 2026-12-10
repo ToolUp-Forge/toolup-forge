@@ -146,6 +146,13 @@ ToolUp.FactStores.Postgres.MigrationSql.saveProgress(System.String) : System.Str
 ToolUp.FactStores.Postgres.MigrationSql.scopeBoundStatements(System.String) : Microsoft.FSharp.Collections.FSharpList`1[System.String]
 ToolUp.FactStores.Postgres.MigrationSql.stage(System.String) : System.String
 ToolUp.FactStores.Postgres.MigrationSql.targetRows(System.String) : System.String
+ToolUp.FactStores.Postgres.ModelledFactSql (class)
+ToolUp.FactStores.Postgres.ModelledFactSql.getByIds(System.String) : System.String
+ToolUp.FactStores.Postgres.ModelledFactSql.insert(System.String) : System.String
+ToolUp.FactStores.Postgres.ModelledFactSql.migration(System.String) : Microsoft.FSharp.Collections.FSharpList`1[System.String]
+ToolUp.FactStores.Postgres.ModelledFactSql.scopeBoundStatements(System.String) : Microsoft.FSharp.Collections.FSharpList`1[System.String]
+ToolUp.FactStores.Postgres.ModelledFactSql.select(System.String, ToolUp.Facts.ModelledFactQuery) : System.String
+ToolUp.FactStores.Postgres.ModelledFactSql.shapeProbe : System.String { get }
 ToolUp.FactStores.Postgres.PostgresFactSchemaMode (class)
 ToolUp.FactStores.Postgres.PostgresFactSchemaMode.AutoMigrate : ToolUp.FactStores.Postgres.PostgresFactSchemaMode { get }
 ToolUp.FactStores.Postgres.PostgresFactSchemaMode.IsAutoMigrate : System.Boolean { get }
@@ -178,6 +185,24 @@ ToolUp.FactStores.Postgres.PostgresFactStoreOptionsModule.MaxTableNameLength : S
 ToolUp.FactStores.Postgres.PostgresFactStoreOptionsModule.defaults : ToolUp.FactStores.Postgres.PostgresFactStoreOptions { get }
 ToolUp.FactStores.Postgres.PostgresFactStoreOptionsModule.isSafeIdentifier(System.String) : System.Boolean
 ToolUp.FactStores.Postgres.PostgresFactStoreOptionsModule.validate(ToolUp.FactStores.Postgres.PostgresFactStoreOptions) : Microsoft.FSharp.Collections.FSharpList`1[System.String]
+ToolUp.FactStores.Postgres.PostgresModelledFactStore (class)
+ToolUp.FactStores.Postgres.PostgresModelledFactStoreCompose (class)
+ToolUp.FactStores.Postgres.PostgresModelledFactStoreCompose.withPostgresModelledFactStore(System.String, ToolUp.FactStores.Postgres.PostgresModelledFactStoreOptions, ToolUp.Platform.Compose.ServerApp) : ToolUp.Platform.Compose.ServerApp
+ToolUp.FactStores.Postgres.PostgresModelledFactStoreException (class)
+ToolUp.FactStores.Postgres.PostgresModelledFactStoreException..ctor()
+ToolUp.FactStores.Postgres.PostgresModelledFactStoreException..ctor(System.String)
+ToolUp.FactStores.Postgres.PostgresModelledFactStoreException.message : System.String { get }
+ToolUp.FactStores.Postgres.PostgresModelledFactStoreModule (class)
+ToolUp.FactStores.Postgres.PostgresModelledFactStoreModule.create(System.String, ToolUp.FactStores.Postgres.PostgresModelledFactStoreOptions, ToolUp.Platform.IEventStore, Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, System.DateTime]) : ToolUp.FactStores.Postgres.PostgresModelledFactStore
+ToolUp.FactStores.Postgres.PostgresModelledFactStoreModule.createWithDataSource(Npgsql.NpgsqlDataSource, ToolUp.FactStores.Postgres.PostgresModelledFactStoreOptions, ToolUp.Platform.IEventStore, Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, System.DateTime]) : ToolUp.FactStores.Postgres.PostgresModelledFactStore
+ToolUp.FactStores.Postgres.PostgresModelledFactStoreOptions (class)
+ToolUp.FactStores.Postgres.PostgresModelledFactStoreOptions..ctor(System.String, ToolUp.FactStores.Postgres.PostgresFactSchemaMode, System.Int32)
+ToolUp.FactStores.Postgres.PostgresModelledFactStoreOptions.CommandTimeoutSeconds : System.Int32 { get }
+ToolUp.FactStores.Postgres.PostgresModelledFactStoreOptions.SchemaMode : ToolUp.FactStores.Postgres.PostgresFactSchemaMode { get }
+ToolUp.FactStores.Postgres.PostgresModelledFactStoreOptions.Table : System.String { get }
+ToolUp.FactStores.Postgres.PostgresModelledFactStoreOptionsModule (class)
+ToolUp.FactStores.Postgres.PostgresModelledFactStoreOptionsModule.defaults : ToolUp.FactStores.Postgres.PostgresModelledFactStoreOptions { get }
+ToolUp.FactStores.Postgres.PostgresModelledFactStoreOptionsModule.validate(ToolUp.FactStores.Postgres.PostgresModelledFactStoreOptions) : Microsoft.FSharp.Collections.FSharpList`1[System.String]
 ToolUp.FactStores.Postgres.ScopeMigrationOutcome (class)
 ToolUp.FactStores.Postgres.ScopeMigrationOutcome.AlreadyVerified : ToolUp.FactStores.Postgres.ScopeMigrationOutcome { get }
 ToolUp.FactStores.Postgres.ScopeMigrationOutcome.IsAlreadyVerified : System.Boolean { get }

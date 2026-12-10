@@ -16,6 +16,10 @@
     <!-- Phase 941 - the migration from BlobFactStore; writes rows through
          PostgresFactStore.fs's row projection, so it compiles after it. -->
     <Compile Include="FactStoreMigration.fs" />
+    <!-- The modelled fact store: published model outputs in a table of
+         their own. After PostgresFactStore.fs, whose schema mode and
+         identifier rule it shares. -->
+    <Compile Include="PostgresModelledFactStore.fs" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\ToolUp.Platform.Core\ToolUp.Platform.Core.fsproj" />

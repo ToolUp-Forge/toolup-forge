@@ -168,6 +168,8 @@ let private registeredTests =
         DataSubjectRequestTests.previewHolderTests
         PostgresFactStoreTests.offlineTests
         PostgresFactStoreTests.tests
+        ModelledFactStoreTests.tests
+        ModelledFactStoreTests.liveListTests
         TransactionalDispatcherTests.tests
         NotificationPreferenceTests.tests
         WhatsAppChannelTests.tests
