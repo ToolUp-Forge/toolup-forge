@@ -294,6 +294,26 @@ module ModelledFactCitation =
                         | FactNotDisclosable policyRef -> return ModelledFactCitationWithheld policyRef
         }
 
+    /// What a re-read `mfact:` reference resolves to for a reader that compares
+    /// figures: a record that holds is current, rendered under `registry`'s
+    /// declaration of its metric as `query_modelled_facts` renders it, with its
+    /// value when it is a scalar; a withheld one names its policy and never its
+    /// value; a refused one resolves nothing.
+    let resolution
+        (registry: Grounding.IMetricRegistry option)
+        (check: ModelledFactCitationCheck)
+        : CitableReferenceResolution =
+        match check with
+        | ModelledFactCitationHolds fact ->
+            let metric = registry |> Option.bind (fun r -> r.TryGetMetric fact.Metric.Value)
+
+            CitableReferenceCurrent(
+                [ FactRendering.renderFor metric fact.Value ],
+                PopulationValue.comparable fact.Value
+            )
+        | ModelledFactCitationWithheld policyRef -> CitableReferenceWithheld policyRef
+        | ModelledFactCitationRefused _ -> CitableReferenceUnresolved
+
     /// The `mfact:` reference kind over `store`, judging every record it
     /// re-reads through `disclosure`. `FactsCompose` adds it to the grounding
     /// gate's kinds whenever an `IModelledFactStore` is composed.
@@ -305,4 +325,30 @@ module ModelledFactCitation =
 
             member _.Recheck(scope, principal, surface, referenceId) =
                 recheck store disclosure scope principal surface referenceId
+        }
+
+    /// The `mfact:` reference kind a reader holding a resolved scope asks (the
+    /// assistant's answer gate), over what a deployment composed: each
+    /// reference re-read by `recheck` in that scope at the surface named, and
+    /// a record that holds rendered under `registry` (`resolution`). The plain
+    /// `Resolve` answers `CitableReferenceUnresolved`. Without a modelled fact
+    /// store or a disclosure gate every reference is unresolved, so it admits
+    /// no figure.
+    let composed
+        (store: IModelledFactStore option)
+        (disclosure: IFactDisclosureGate option)
+        (registry: Grounding.IMetricRegistry option)
+        : IScopedCitableReferenceKind =
+        { new IScopedCitableReferenceKind with
+            member _.Kind = ReferenceKind
+
+            member _.Resolve(_, _, _) = async { return CitableReferenceUnresolved }
+
+            member _.ResolveIn(scope, principal, surface, referenceId) = async {
+                match store, disclosure with
+                | Some store, Some disclosure ->
+                    let! check = recheck store disclosure scope principal surface referenceId
+                    return resolution registry check
+                | _ -> return CitableReferenceUnresolved
+            }
         }

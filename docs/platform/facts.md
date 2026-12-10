@@ -1780,7 +1780,10 @@ verdict, the stream event and the audit row. Facts are the evidence the classes 
 3. **An additive derived total** — a total a fact tool computed from Facts all in scope, for a metric whose `RollUp` is
    `Additive`, within the declared tolerance.
 4. **A registered citable reference** — the value of a `<kind>:<id>` reference a tool returned, resolved current
-   through the deployment's `ICitableReferenceKind`, on the terms the narrative grounding gate applies.
+   through the deployment's `ICitableReferenceKind`, on the terms the narrative grounding gate applies. A kind read
+   only under a resolved scope (`IScopedCitableReferenceKind`) is asked in the turn's scope, at the tool-result
+   surface. A published model output is one: see
+   [A modelled figure in a chat answer](#a-modelled-figure-in-a-chat-answer).
 5. **A declared comparison** — a difference, percentage change, ratio or share re-derived from two Facts in scope with
    the same metric, or from a Fact and an additive total it is an input of, within half a unit in the number's last
    stated place.
@@ -1799,6 +1802,28 @@ repaired and a chat answer is not.
 to; the chat gate checks values, not attributions. A grounded narrative's figure cites a reference that resolves to
 the value it states, which also checks what the figure is attributed to. The classes, their labels and their limits
 are in [`docs/ai/api-reference.md`](../ai/api-reference.md#the-answer-gate-the-numbers-it-admits-by-class).
+
+### A modelled figure in a chat answer
+
+A published model output reaches the assistant through `query_modelled_facts`, which prints each record with its
+`mfact:<id>` reference. The answer gate checks a modelled figure the way a grounded narrative does: it reads the
+record the reference names again, and compares the stated number with it.
+
+- **Where the kind comes from.** `FactsCompose.withModelledFactTools` registers the `mfact:` reference kind
+  (`ModelledFactQueryTool.citationKind`) beside the two tools. A deployment that does not compose the tools has no
+  such kind, and its gate treats a modelled figure as unverified, as before.
+- **How a reference is read.** The kind is read only under a resolved scope (`IScopedCitableReferenceKind`), so the
+  gate asks it in the turn's own scope, not by a scope id. The record comes from the modelled fact store, and must be
+  its own record (its id recomputed from its members, the model's provenance among them). It is judged at the
+  tool-result surface by `ModelledFactDisclosure.check`, the same judgement the tools apply. The value is compared at
+  the precision the answer states it to, against the record's value and its rendering under the metric registry.
+- **A withheld record admits nothing.** A record the reader may not see resolves nothing: no figure is verified by it
+  and no rendering of it enters the turn. A record in another scope, an id that does not resolve, and a composition
+  with no modelled fact store resolve nothing either.
+- **What is not checked.** A modelled figure verifies at any run mode: `frozen`, `extendedPreview`, `refitPreview`
+  and `promoted` are all admitted, and the grounding gate admits them the same way. The tools print the run mode
+  beside the value. The gate verifies values, not attributions, so a modelled figure stated as an observation still
+  verifies.
 
 ## Composition
 

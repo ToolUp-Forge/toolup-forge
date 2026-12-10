@@ -3559,6 +3559,8 @@ ToolUp.Platform.Compose.IRouteEffectEvidence.RouteEffects : Microsoft.FSharp.Cor
 ToolUp.Platform.Compose.IScopeEnumerator (interface)
 ToolUp.Platform.Compose.IScopeEnumerator.ListScopes() : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpList`1[System.String]]
 ToolUp.Platform.Compose.IScopeEnumerator.Name : System.String { get }
+ToolUp.Platform.Compose.IScopedCitableReferenceKind (interface)
+ToolUp.Platform.Compose.IScopedCitableReferenceKind.ResolveIn(ToolUp.Platform.ResolvedScope, System.String, ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[ToolUp.Platform.Compose.CitableReferenceResolution]
 ToolUp.Platform.Compose.ISeamAuthorityEvidence (interface)
 ToolUp.Platform.Compose.ISeamAuthorityEvidence.SeamAuthority : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Compose.SeamAuthorityIntegrity] { get }
 ToolUp.Platform.Compose.ISeamAuthorityGate (interface)

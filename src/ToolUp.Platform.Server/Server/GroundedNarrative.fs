@@ -66,6 +66,25 @@ type ICitableReferenceKind =
     /// `principal`.
     abstract Resolve: scopeId: string * principal: string * referenceId: string -> Async<CitableReferenceResolution>
 
+/// A citable reference kind whose references are read only under a scope the
+/// platform resolved: a store keyed on `ResolvedScope` cannot be read from a
+/// scope id, so such a kind answers the plain `Resolve` with
+/// `CitableReferenceUnresolved`. A reader holding the request's resolved scope
+/// asks this face instead, naming the surface the figure was disclosed on:
+/// the chat answer gate asks it for the references a turn's tools returned, at
+/// the tool-result surface.
+///
+/// GP 12 audit: identity by value (strings and records), async at the
+/// boundary, no callbacks, no state between calls.
+type IScopedCitableReferenceKind =
+    inherit ICitableReferenceKind
+
+    /// Resolve one reference id (the part after the `:`) for `principal` in
+    /// `scope`, judged for disclosure at `surface`.
+    abstract ResolveIn:
+        scope: ResolvedScope * principal: string * surface: FactEgressSurface * referenceId: string ->
+            Async<CitableReferenceResolution>
+
 /// The names an authorised calculation is known by on both
 /// sides of the seam. The fact tier declares the calculations, computes them
 /// (the `calculate` tool) and re-derives every `calc:` reference at its gate;

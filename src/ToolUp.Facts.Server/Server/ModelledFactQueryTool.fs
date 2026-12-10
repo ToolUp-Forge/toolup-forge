@@ -41,6 +41,13 @@ open ToolUp.Platform.VectorKnowledgeTypes
 // where the AI companion composes, and read the modelled fact store and the
 // fact tier's disclosure gate from the request's services: without either,
 // each answers its named refusal.
+//
+// **The answer gate checks what they return.** The same builder registers the
+// `mfact:` reference kind (`citationKind`), so a modelled figure the assistant
+// states is verified against the record its reference names, re-read in the
+// turn's scope through the same disclosure judgement; a withheld record
+// verifies nothing. Without the builder no kind is registered and the gate
+// treats a modelled figure as it did before: unverified.
 
 /// The assistant's tools over published model outputs: `query_modelled_facts`
 /// and `list_modelled_fact_models`. Declared by
@@ -458,6 +465,19 @@ module ModelledFactQueryTool =
     /// The registered `list_modelled_fact_models` executor.
     let executeList: HttpContext -> string -> Async<string> =
         define ListName (fun store gate _ scope principal args -> listWith store gate scope principal args)
+
+    /// The `mfact:` reference kind the assistant's answer gate resolves the
+    /// tools' references through, over the modelled fact store, the fact
+    /// tier's disclosure gate and the metric registry `services` composed:
+    /// the record re-read in the turn's scope, judged at the tool-result
+    /// surface as the tools judge it, and rendered as they render it.
+    /// `FactsCompose.withModelledFactTools` registers it beside the tools.
+    let citationKind (services: IServiceProvider) : ICitableReferenceKind =
+        ModelledFactCitation.composed
+            (ServiceComposition.tryService<IModelledFactStore> services)
+            (ServiceComposition.tryService<IFactDisclosureGate> services)
+            (ServiceComposition.tryService<Grounding.IMetricRegistry> services)
+        :> ICitableReferenceKind
 
     /// Both tools with their executors, as `FactsCompose.withModelledFactTools`
     /// declares them.
