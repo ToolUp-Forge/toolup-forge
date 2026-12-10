@@ -646,13 +646,57 @@ module ToleranceTrigger =
         From: int64 option
     }
 
+    /// The fact a change-set entry names a side of `move` by: the one cell of a
+    /// cell figure. A derived figure's side is named by its period instead.
+    let private namedBy (move: ToleranceMove) (facts: Fact list) : Fact option =
+        match move.Trigger.Figure, facts with
+        | ToleranceFigure.Cell, [ fact ] -> Some fact
+        | _ -> None
+
+    /// Quote each fact `moves` name that `facts` does not hold, through the
+    /// store's point read of its subject, metric, method and period, so the run
+    /// they are enqueued for reads it as it stands. A store answers a read naming
+    /// a branch from where its facts are kept and may hold none of them (a
+    /// delegated table stores only what is quoted); a fact the store holds costs
+    /// one `Get` and is not read again.
+    let private quoteNamed
+        (facts: IFactStore)
+        (scope: ResolvedScope)
+        (moves: ToleranceMove list)
+        : Async<Result<unit, FactStoreError>> =
+        let named =
+            moves
+            |> List.collect (fun move -> [ namedBy move move.From; namedBy move move.To ] |> List.choose id)
+            |> List.distinctBy _.FactId
+
+        let rec quote (remaining: Fact list) = async {
+            match remaining with
+            | [] -> return Ok()
+            | fact :: rest ->
+                match! facts.Get(scope, fact.FactId) with
+                | Error fault -> return Error fault
+                | Ok(Some _) -> return! quote rest
+                | Ok None ->
+                    let point = {
+                        FactQuery.forSubjectMetric fact.Subject fact.Metric with
+                            Method = Some fact.Method
+                            PeriodOverlaps = Some fact.Period
+                    }
+
+                    match! facts.Query(scope, point) with
+                    | Error fault -> return Error fault
+                    | Ok _ -> return! quote rest
+        }
+
+        quote named
+
     /// The change-set entry naming a move: what moved, and the two facts that say
     /// so. It carries no figure, because a job's payload is not a disclosure surface.
     let moveEntry (move: ToleranceMove) : string =
         let side (facts: Fact list) =
-            match move.Trigger.Figure, facts with
-            | ToleranceFigure.Cell, [ fact ] -> fact.FactId
-            | _ -> GroundedNarrativeTrigger.periodMark (periodOf (List.head facts))
+            match namedBy move facts with
+            | Some fact -> fact.FactId
+            | None -> GroundedNarrativeTrigger.periodMark (periodOf (List.head facts))
 
         sprintf
             "%s%s:%s:%s:%s->%s"
@@ -919,7 +963,18 @@ module ToleranceTrigger =
                         match read trigger (Option.defaultValue [] levels) heads with
                         | ToleranceReading.Compared(found, undefined) ->
                             undefined |> List.iter said
-                            return found
+
+                            match! quoteNamed facts resolved found with
+                            | Ok() -> return found
+                            | Error fault ->
+                                refused
+                                    trigger.RunKey
+                                    trigger.Table
+                                    (sprintf
+                                        "the facts a move names could not be quoted (%s), so nothing was asked"
+                                        (FactStoreError.describe fault))
+
+                                return []
                         | ToleranceReading.NothingToCompare reason ->
                             said reason
                             return []
@@ -1076,4 +1131,7 @@ module ToleranceTrigger =
             member _.Status(scope, tableId) = inner.Status(scope, tableId)
           interface IFactTableOrphanSweep with
               member _.SweepOrphans(scope) = FactTableOrphanSweep.sweep inner scope
+          interface IFactTableRunObservation with
+              member _.Observe(scope, tableId, runId) =
+                  FactTableRunObservation.observe inner scope tableId runId
         }

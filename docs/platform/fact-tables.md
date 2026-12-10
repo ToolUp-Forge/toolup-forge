@@ -350,13 +350,24 @@ and the table answers only these questions:
 | point read (`Query`) of a subject at the table's level | `DelegateTableRead.Point` | that subject's rows |
 | population read (`QueryPopulation`) at the table's level, or at no level | `DelegateTableRead.Ranked` | the ranking, at most `PopulationQuery.MaxTopK` rows |
 | coherence totals (see below) | `DelegateTableRead.ChildTotals` | nothing |
+| branch read (`Query` naming a metric and a subject branch, no subject) | the table's rows under the branch | nothing |
 
-Every returned row becomes an ordinary fact. Its evidence names the run by watermark, and the
-watermark is one of its input hashes. For an append-by-run table this is exactly the fact the
-default writer would have written, with the same id. A repeated read of an unchanged table is an
-idempotent re-assertion. The summary statistics describe the whole matched population, and a
-subject that nobody asked about has no fact. A read that names no subject ("every fact for this
-metric") is not a point read. It reaches the underlying store, which holds what was quoted.
+Every row a point or population read returns becomes an ordinary fact. Its evidence names the run
+by watermark, and the watermark is one of its input hashes. For an append-by-run table this is
+exactly the fact the default writer would have written, with the same id. A repeated read of an
+unchanged table is an idempotent re-assertion. The summary statistics describe the whole matched
+population, and a subject that nobody asked about has no fact.
+
+A **branch read** is how a tolerance trigger compares a period with the one before, how a series
+read walks the periods of a chart, and how a slice-vintage read finds what a run stated. It names a
+metric and a subject branch, and no subject. The table answers it from its rows in the periods
+asked, each as the fact its quote would assert, with the same id, and asserts none of them. It costs
+the head and the chunks of those periods, however long the table has been delivered to, and a
+second identical read costs no more than the first. A tolerance trigger then quotes, by point read,
+only the facts a move names, so the narrative it enqueues reads them as standing. A branch read at
+another level, a superseded read, and an `AsOf` read of an `Approximate` table are not delegated.
+Nor is a read naming neither a subject nor a branch ("every fact for this metric"), which is how
+invalidation finds the quoted facts: it reaches the underlying store, which holds what was quoted.
 
 **Reads by an imported method (Phase 964).** A run opened with imported provenance mints the rows
 under each origin's root member as `Imported <certificate>`, and the table records each certificate
