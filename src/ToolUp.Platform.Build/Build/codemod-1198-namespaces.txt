@@ -1468,6 +1468,7 @@ type ToolUp.Platform IRouteEffectEvidence ToolUp.Platform.Compose
 type ToolUp.Platform ISbomSource ToolUp.Platform.Infra
 type ToolUp.Platform IScopeCarrierBinding ToolUp.Platform.Jobs
 type ToolUp.Platform IScopeEnumerator ToolUp.Platform.Compose
+type ToolUp.Platform IScopedCitableReferenceKind ToolUp.Platform.Compose
 type ToolUp.Platform ISeamAuthorityEvidence ToolUp.Platform.Compose
 type ToolUp.Platform ISeamAuthorityGate ToolUp.Platform.Compose
 type ToolUp.Platform ISeedPack ToolUp.Platform.Infra
