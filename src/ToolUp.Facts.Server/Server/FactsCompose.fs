@@ -2086,6 +2086,33 @@ module FactsCompose =
 
             services)
 
+    /// Declare the assistant's modelled-fact tools, `query_modelled_facts` and
+    /// `list_modelled_fact_models` (`ModelledFactQueryTool`), beside the fact
+    /// tools. They read the composed `IModelledFactStore` and nothing from
+    /// `IFactStore`, and judge every record through the fact tier's disclosure
+    /// gate, so compose them with a modelled fact store
+    /// (`withModelledFactStore`, or the Postgres companion's
+    /// `withPostgresModelledFactStore`) and the fact tier (`withOptions`);
+    /// without either, each answers its named refusal. They arm only where the
+    /// AI companion composes (GP 13), and a deployment that composes a
+    /// modelled fact store without this builder gives the assistant no read of
+    /// it (GP 11). Declared once: composing it twice changes nothing.
+    ///
+    /// ```fsharp skip=fragment
+    /// ServerApp.empty
+    /// |> FactsCompose.withOptions FactsComposeOptions.defaults
+    /// |> FactsCompose.withModelledFactStore
+    /// |> FactsCompose.withModelledFactTools
+    /// ```
+    let withModelledFactTools (app: ServerApp) : ServerApp =
+        if
+            app.AITools
+            |> List.exists (fun (definition, _) -> definition.Name = ModelledFactQueryTool.QueryName)
+        then
+            app
+        else
+            declareTools ModelledFactQueryTool.tools app
+
     // ─── The setters the options record replaced ─────────────────────
     //
     // Each composes the one field it names through `withOptions` (the
