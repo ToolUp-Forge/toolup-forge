@@ -579,14 +579,7 @@ let tests =
                 store.Assert(TestScope.resolved scope, draftFor "revenue" IFactStoreContract.IntegritySeedInput 100m)
                 |> TestScope.ok
 
-            let name = sprintf "_facts/%s.json" original.FactId
-
-            match! storage.Download(scope, name) with
-            | Ok bytes ->
-                let damaged = IFactStoreContract.tamper (Text.Encoding.UTF8.GetString bytes)
-                let! _ = storage.Upload(scope, name, Text.Encoding.UTF8.GetBytes damaged)
-                ()
-            | Error e -> failtestf "the fact blob did not download: %s" e
+            IFactStoreContract.damageBlob storage scope (sprintf "_facts/%s.json" original.FactId)
 
             let recomputer =
                 recomputerReturning (fun _ -> Ok(Some(draftFor "revenue" "v2" 120m)))

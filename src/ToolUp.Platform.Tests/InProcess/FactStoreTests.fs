@@ -2640,22 +2640,6 @@ let private rankedCount (r: Result<PopulationResult, FactStoreError>) =
     | Ok population -> population.Ranked.Length
     | Error e -> failtestf "population read refused: %s" (FactStoreError.describe e)
 
-/// Write a stored fact blob over with its tampered text (`IFactStoreContract.tamper`).
-let private damageBlob (storage: IBlobStorage) (scope: string) (factId: string) =
-    let name = factBlob factId
-
-    let text =
-        match storage.Download(scope, name) |> Async.RunSynchronously with
-        | Ok bytes -> Text.Encoding.UTF8.GetString bytes
-        | Error e -> failtestf "the fact blob did not download: %s" e
-
-    match
-        storage.Upload(scope, name, Text.Encoding.UTF8.GetBytes(IFactStoreContract.tamper text))
-        |> Async.RunSynchronously
-    with
-    | Ok _ -> ()
-    | Error e -> failtestf "the damaged blob did not upload: %s" e
-
 let private readFaultTests =
     testList "BlobFactStore read faults" [
 
@@ -2685,7 +2669,7 @@ let private readFaultTests =
                 {
                     IFactStoreContract.DamagedStore = storeOver storage (steppingClock baseAsOf) surfaces
                     DamagedScope = scope
-                    Damage = damageBlob storage scope
+                    Damage = factBlob >> IFactStoreContract.damageBlob storage scope
                 })
 
         testCaseAsync

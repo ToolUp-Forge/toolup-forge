@@ -2221,6 +2221,21 @@ let tamper (text: string) : string =
 
     text.Replace(IntegritySeedInput, IntegrityTamperedInput)
 
+/// Write a stored blob over with its tampered text (`tamper`), as a harness
+/// over blob storage damages a fact.
+let damageBlob (storage: ToolUp.Platform.BlobStorage.IBlobStorage) (scope: string) (name: string) : unit =
+    let text =
+        match storage.Download(scope, name) |> Async.RunSynchronously with
+        | Ok bytes -> Text.Encoding.UTF8.GetString bytes
+        | Error e -> failtestf "the stored blob %s did not download: %s" name e
+
+    match
+        storage.Upload(scope, name, Text.Encoding.UTF8.GetBytes(tamper text))
+        |> Async.RunSynchronously
+    with
+    | Ok _ -> ()
+    | Error e -> failtestf "the damaged blob %s did not upload: %s" name e
+
 /// A store whose stored fact the harness can damage, for the integrity law.
 type FactStoreDamageHarness = {
     /// The store under test.
