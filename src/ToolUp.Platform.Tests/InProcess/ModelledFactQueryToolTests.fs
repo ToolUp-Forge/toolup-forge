@@ -490,8 +490,51 @@ let private listTests =
         }
     ]
 
+let private narrative =
+    GroundedNarrativeDefinition.create
+        "daily"
+        "Daily insights"
+        "trade"
+        "narrator"
+        "Daily insights"
+        "Summarise yesterday's revenue."
+        [
+            {
+                Id = "summary"
+                Heading = "Summary"
+                Guidance = "Revenue, observed and modelled."
+            }
+        ]
+
+let private narrativeTests =
+    testList "a grounded narrative run" [
+
+        test "a run given query_modelled_facts is told to cite a modelled figure as mfact:" {
+            let prompt =
+                ToolUp.AI.GroundedNarrativeRun.systemPrompt narrative [
+                    FactQueryTool.definition.Name
+                    ModelledFactQueryTool.QueryName
+                ]
+
+            Expect.stringContains
+                prompt
+                $"call {ModelledFactQueryTool.QueryName}"
+                "the instruction names the modelled-fact tool"
+
+            Expect.stringContains prompt "|mfact:...]]" "the instruction gives the mfact: citation form"
+        }
+
+        test "a run without query_modelled_facts gets the instruction it had before" {
+            let prompt =
+                ToolUp.AI.GroundedNarrativeRun.systemPrompt narrative [ FactQueryTool.definition.Name ]
+
+            Expect.isFalse (prompt.Contains "mfact:") "no mfact: line without the tool"
+        }
+    ]
+
 let tests =
     testList "Phase 1527 modelled-fact tools" [
+        narrativeTests
         declarationTests
         isolationTests
         provenanceTests

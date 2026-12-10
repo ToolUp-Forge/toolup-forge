@@ -1519,12 +1519,16 @@ policy of its own, whose evidence names each input as a `fact:` entry and whose
 operation is the figure's, so it is decided exactly as a stored fact computed
 from the same facts by the same operation would be.
 
-**The admission rule.** An input the surface withholds is admitted to the
-figure when a declassification routine is declared for the figure's operation and
-clears every policy a figure derived from the input would inherit, through
-`DisclosureTaintConfig.routineClears` and nothing else (`DisclosureStages.derivedInput`).
-Only an input withheld by taint its own derivation carries, or by its own
-`TaintPropagating` policy, can be admitted. One withheld as `Internal`, under a
+**The admission rule.** Every input is judged by what a figure derived from it would
+inherit. An input that taints the figure, whether the surface withholds it or permits
+it, is admitted to the figure when a declassification routine is declared for the
+figure's operation and clears every policy the figure would inherit from it, through
+`DisclosureTaintConfig.routineClears` and nothing else (`DisclosureStages.derivedInput`);
+otherwise the figure is withheld under the first policy it keeps (the permitted case:
+[a figure inherits the restriction of an input its surface
+permits](#a-figure-inherits-the-restriction-of-an-input-its-surface-permits)). Of the
+inputs the surface withholds, only one withheld by taint its own derivation carries, or
+by its own `TaintPropagating` policy, can be admitted. One withheld as `Internal`, under a
 `Plain` or an unregistered policy, for its purpose, for its viewer or by a budget
 is withheld exactly as the id form withholds it: a `Plain` policy taints no derived
 fact, so a fact computed from such an input discloses while a figure read from it
@@ -1536,8 +1540,8 @@ and audited by `DisclosureStages.auditRows`, as a disclosed fact's is: a
 `FactDisclosureDeclassified` row per crossing and a `FactDisclosureAccessed` row
 where a contributing party's data left, both naming the figure (a forecast's
 `fcst:` reference) as the disclosed fact. A budget that refuses withholds the
-figure under its own ref. The input's own `FactDisclosureDenied` row is written as
-before.
+figure under its own ref. An input the surface withholds still writes its own
+`FactDisclosureDenied` row, as before; one it permits writes none.
 
 **Every door asks through one function.** `DerivedFigure.judgeAt` judges the inputs
 at each surface a door names and `DerivedFigure.record` records the release; the
@@ -1707,7 +1711,8 @@ and a deployment that has one still declares that budget in code. Nor does the p
 which is the host's (forge's default, fifteen minutes), or the ledger, which the host composes: an
 `InMemoryPrivacyBudgetLedger` counts per process and starts again at a restart, so a deployment that claims the ceiling
 across restarts or replicas composes a durable one, such as `BlobPrivacyBudgetLedger`, and never one that records
-nothing. A routine that declares no budget is decided exactly as before the profile moved. The profile refuses a budget
+nothing: a budget declared over `NoPrivacyBudgetLedger` binds no ceiling, and the preflight warns once at startup
+(validator `fact-declassification-ledger`). A routine that declares no budget is decided exactly as before the profile moved. The profile refuses a budget
 whose ceiling is not a count string from 1 (§P4.119), and an epoch or a withhold charge outside its vocabulary
 (`token-unregistered`).
 

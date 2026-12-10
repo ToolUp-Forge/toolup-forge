@@ -340,9 +340,8 @@ let assemble
 [<Literal>]
 let MaxRequestedProjections = 8
 
-/// The grounding rules every run's instruction ends with, after the wording
-/// . A
-/// report that breaks one is refused by the gate whatever the wording says.
+/// The grounding rules every run's instruction ends with, after the wording.
+/// A report that breaks one is refused by the gate whatever the wording says.
 let private citationRules: string list = [
     "The report is REFUSED, and never published, if any of these is broken:"
     "- Write every figure as a citation token [[label|value|reference]]: the label in words with no digits, the value exactly as the tool rendered it (or that figure rounded), the reference the fact's id (or kind:id for a declared reference)."
@@ -418,6 +417,19 @@ let knowledgeRule (toolName: string) : string =
         "To say why a figure moved when the reason is written down, call %s with what you are looking for, and cite the passage it returns as [[label|citation|knowledge:...]], with the citation exactly as it was returned. A passage gives context and never a figure: a figure cited to knowledge is refused, and every figure is still cited to its fact."
         toolName
 
+/// The name of the modelled-fact tool a source gives a narrative run, the
+/// fact tier's `query_modelled_facts`.
+[<Literal>]
+let private ModelledFactToolName = "query_modelled_facts"
+
+/// The instruction a run given the modelled-fact tool adds: a model's
+/// published output is cited as `mfact:`, never by a bare id. A run without
+/// the tool gets no such line, so its instruction is unchanged.
+let private modelledFactRule (toolName: string) : string =
+    sprintf
+        "To state a figure a model estimated, call %s and cite the record it returns as [[label|value|mfact:...]], with the reference and the value exactly as they were returned, and say the figure is modelled. An observed figure is cited by its fact's id, never as mfact:, and a modelled one never by a bare id: either is refused."
+        toolName
+
 /// The instruction the model works from: the definition's wording (the
 /// declared one, or an administrator's in its place), then `rulesFor` it.
 let systemPrompt (definition: GroundedNarrativeDefinition) (toolNames: string list) : string =
@@ -454,6 +466,9 @@ let systemPrompt (definition: GroundedNarrativeDefinition) (toolNames: string li
 
     if List.contains KnowledgeToolName toolNames then
         line (knowledgeRule KnowledgeToolName)
+
+    if List.contains ModelledFactToolName toolNames then
+        line (modelledFactRule ModelledFactToolName)
 
     line ""
 
