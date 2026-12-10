@@ -93,6 +93,7 @@
         <Compile Include="Contracts\IModelEvaluationPlanMetricsContract.fs" />
         <Compile Include="Contracts\IExternalComputeDispatcherContract.fs" />
         <Compile Include="Contracts\IFactStoreContract.fs" />
+        <Compile Include="Contracts\IModelledFactStoreContract.fs" />
         <Compile Include="Contracts\IDisclosureTaintIndexSourceContract.fs" />
         <Compile Include="Contracts\IHeldFactDisclosureGateContract.fs" />
         <Compile Include="Contracts\IHeldFactRowDisclosureGateContract.fs" />
