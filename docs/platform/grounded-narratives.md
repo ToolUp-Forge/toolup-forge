@@ -474,8 +474,8 @@ name the versions of its operation it
 clears](facts.md#a-routine-can-name-the-versions-of-its-operation-it-clears)). The rule is one function,
 `DerivedFigure.judgeAt`, which both tools and both re-scores call.
 
-Only an input withheld by taint its own derivation carries, or by its own `TaintPropagating` policy, can be
-admitted. An input withheld as `Internal`, under a `Plain` or an unregistered policy, for the claimed purpose,
+Of the inputs the surface withholds, only one withheld by taint its own derivation carries, or by its own
+`TaintPropagating` policy, can be admitted. An input withheld as `Internal`, under a `Plain` or an unregistered policy, for the claimed purpose,
 for its viewer or by a declassification budget is refused exactly as before, with the same case and wording
 (`InputWithheld`, `PointWithheld`). A `Plain` policy does not taint a derived fact at all, so a fact computed
 from such an input discloses where a forecast from it is still refused: the forecast keeps the stricter rule.
@@ -499,8 +499,8 @@ bound is stated), and only its wording follows the surface: where the answering 
 the routine admitted it, a refusal names the line, the input and which way it lay outside (below the least
 value, above the greatest, a level never trained, or not of the trained kind) and the policies it is withheld
 under (`FitSupportBreach.Withheld`, worded by `FitSupport.describe`), and neither its value nor the bound. The
-certificate's `support` attribute states, for an input the `declassified` attribute names, only that it lay
-inside and the policies (`spend=inside (withheld under <policy>)`), never its range or its levels. The rule keys
+certificate's `support` attribute states, for an input the `declassified` attribute names as withheld
+(`InputWithheld`), only that it lay inside and the policies (`spend=inside (withheld under <policy>)`), never its range or its levels. The rule keys
 on what the disclosure gate admitted at that surface and on nothing a caller supplies. The surface is the
 answer's own: the tool answers in the conversation, so an input the conversation may see is refused there with
 its bound and range as before, and the gate's re-score at a publishing surface that withholds it states neither.
