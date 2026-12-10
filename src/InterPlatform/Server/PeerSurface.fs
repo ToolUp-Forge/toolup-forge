@@ -263,6 +263,7 @@ module PeerSurface =
                 member _.Enable(_, _) = probeUnreachable "Enable"
                 member _.Get(_, _) = probeUnreachable "Get"
                 member _.ListJobs _ = probeUnreachable "ListJobs"
+                member _.ListJobsUnderKey(_, _, _) = probeUnreachable "ListJobsUnderKey"
                 member _.GetRecentRuns(_, _, _) = probeUnreachable "GetRecentRuns"
                 member _.TriggerOnce(_, _, _) = probeUnreachable "TriggerOnce"
                 member _.NotifyEventWritten(_, _, _) = probeUnreachable "NotifyEventWritten"

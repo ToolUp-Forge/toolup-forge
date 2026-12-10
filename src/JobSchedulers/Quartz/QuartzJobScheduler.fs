@@ -281,6 +281,9 @@ type QuartzJobScheduler
 
         member _.ListJobs(scopeId) = jobStore.ListJobs scopeId
 
+        member _.ListJobsUnderKey(scopeId, handler, shardKey) =
+            jobStore.ListJobsUnderKey(scopeId, handler, shardKey)
+
         member _.GetRecentRuns(scopeId, jobId, count) =
             jobStore.GetRecentRuns(scopeId, jobId, min count MaxRunsPerJob)
 

@@ -208,6 +208,9 @@ type private DeferredScheduler() =
         member _.Get(_scopeId, _jobId) =
             failwith "DeferredScheduler.Get must not be invoked"
 
+        member _.ListJobsUnderKey(_, _, _) =
+            failwith "DeferredScheduler.ListJobsUnderKey must not be invoked"
+
         member _.ListJobs(_scopeId) =
             failwith "DeferredScheduler.ListJobs must not be invoked"
 

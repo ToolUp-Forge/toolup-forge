@@ -289,6 +289,9 @@ type QuotaGatedJobScheduler(inner: IJobScheduler, quotaPolicy: ITeamQuotaPolicy)
 
         member _.ListJobs(scopeId) = inner.ListJobs(scopeId)
 
+        member _.ListJobsUnderKey(scopeId, handler, shardKey) =
+            inner.ListJobsUnderKey(scopeId, handler, shardKey)
+
         member _.GetRecentRuns(scopeId, jobId, count) =
             inner.GetRecentRuns(scopeId, jobId, count)
 

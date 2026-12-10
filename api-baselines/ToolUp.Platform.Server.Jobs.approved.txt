@@ -418,6 +418,7 @@ ToolUp.Platform.Jobs.IJobScheduler.Enable(System.String, System.Guid) : Microsof
 ToolUp.Platform.Jobs.IJobScheduler.Get(System.String, System.Guid) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.JobDefinition]]
 ToolUp.Platform.Jobs.IJobScheduler.GetRecentRuns(System.String, System.Guid, System.Int32) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.JobRun]]
 ToolUp.Platform.Jobs.IJobScheduler.ListJobs(System.String) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.JobDefinition]]
+ToolUp.Platform.Jobs.IJobScheduler.ListJobsUnderKey(System.String, System.String, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.JobDefinition]]
 ToolUp.Platform.Jobs.IJobScheduler.NotifyEventWritten(System.String, System.String, System.Guid) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.Unit]
 ToolUp.Platform.Jobs.IJobScheduler.RegisterHandler(System.String, ToolUp.Platform.Jobs.IJobHandler) : System.Void
 ToolUp.Platform.Jobs.IJobScheduler.RegisterHandlerAsync(System.String, ToolUp.Platform.Jobs.IJobHandler) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.Unit, System.String]]
@@ -433,6 +434,7 @@ ToolUp.Platform.Jobs.IJobStore.FindByIdempotencyKey(System.String, System.String
 ToolUp.Platform.Jobs.IJobStore.Get(System.String, System.Guid) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.JobDefinition]]
 ToolUp.Platform.Jobs.IJobStore.GetRecentRuns(System.String, System.Guid, System.Int32) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.JobRun]]
 ToolUp.Platform.Jobs.IJobStore.ListJobs(System.String) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.JobDefinition]]
+ToolUp.Platform.Jobs.IJobStore.ListJobsUnderKey(System.String, System.String, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.JobDefinition]]
 ToolUp.Platform.Jobs.IJobStore.ListScopesWithJobs() : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpList`1[System.String]]
 ToolUp.Platform.Jobs.IJobStore.RecordRun(ToolUp.Platform.JobRun) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.Unit, ToolUp.Platform.Jobs.JobStoreError]]
 ToolUp.Platform.Jobs.IJobStore.Save(ToolUp.Platform.JobDefinition) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.Unit, ToolUp.Platform.Jobs.JobStoreError]]

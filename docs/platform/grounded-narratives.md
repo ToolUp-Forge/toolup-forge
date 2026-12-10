@@ -1460,7 +1460,8 @@ read. A ratio's denominator is read at the two compared periods only. So the fac
 reads are those of the two periods compared, however many periods the table holds, and a restatement of an earlier
 period reads from that period on. A run with no slice states every period, and its commit reads every period, as does
 one whose slice holds no fact of the metric. The reading is the one the whole history would give. Whether the run
-already says the change still reads the scope's job list whole: `IJobScheduler` offers no narrower read.
+already says the change reads the run's own jobs, the narrative handler's under the run's shard key
+(`IJobScheduler.ListJobsUnderKey`), never the scope's job list: ten thousand other jobs in the scope cost what ten do.
 
 The job's change set names each move as `move:<table>:<metric>:<subject>:<from fact>-><to fact>`, with the period it
 was observed at and a digest of the figures. A derived figure's entry names the figure in place of the metric

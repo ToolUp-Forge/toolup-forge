@@ -576,6 +576,14 @@ type private RecordingScheduler() =
             ]
         }
 
+        member this.ListJobsUnderKey(scopeId, handler, shardKey) = async {
+            let! listed = (this :> IJobScheduler).ListJobs scopeId
+
+            return
+                listed
+                |> List.filter (fun j -> j.Handler = handler && j.ShardKey = Some shardKey)
+        }
+
         member _.GetRecentRuns(_, _, _) = async { return [] }
 
         member _.TriggerOnce(_, jobId, _) = async {

@@ -163,6 +163,80 @@ let tests (name: string) (factory: unit -> IJobStore * string * string) =
             | Some _ -> failtest "scope B should not see scope A's job by id"
         }
 
+        testCaseAsync "ListJobsUnderKey returns the handler's jobs under the key, every state, oldest first"
+        <| async {
+            let store, scopeA, _ = factory ()
+
+            let at (minute: int) =
+                DateTime(2026, 9, 1, 9, minute, 0, DateTimeKind.Utc)
+
+            let keyed (handler: string) (key: string option) (minute: int) = {
+                mkRegistration scopeA handler with
+                    ShardKey = key
+                    CreatedAt = at minute
+            }
+
+            let newer = keyed "restock" (Some "sku-1") 2
+            let older = keyed "restock" (Some "sku-1") 1
+
+            for job in [ newer; older ] do
+                do! JobStoreWrite.orRaise <| store.Save job
+
+            do!
+                JobStoreWrite.orRaise
+                <| store.Update {
+                    older with
+                        Status = JobStatus.Cancelled
+                }
+
+            let! listed = store.ListJobsUnderKey(scopeA, "restock", "sku-1")
+
+            Expect.equal (listed |> List.map _.JobId) [ older.JobId; newer.JobId ] "both, oldest first"
+            Expect.equal listed.Head.Status JobStatus.Cancelled "a cancelled job is listed, as ListJobs lists it"
+        }
+
+        testCaseAsync "ListJobsUnderKey returns none for a key no job of the handler is under"
+        <| async {
+            let store, scopeA, scopeB = factory ()
+
+            let keyed (scopeId: string) (handler: string) (key: string option) = {
+                mkRegistration scopeId handler with
+                    ShardKey = key
+            }
+
+            for job in
+                [
+                    keyed scopeA "restock" None
+                    keyed scopeA "reprice" (Some "sku-1")
+                    keyed scopeB "restock" (Some "sku-1")
+                ] do
+                do! JobStoreWrite.orRaise <| store.Save job
+
+            let! listed = store.ListJobsUnderKey(scopeA, "restock", "sku-1")
+
+            Expect.isEmpty
+                listed
+                "an unkeyed job, another handler's under the key, and another scope's are none of them"
+        }
+
+        testCaseAsync "ListJobsUnderKey does not return a job of the same handler under another key"
+        <| async {
+            let store, scopeA, _ = factory ()
+
+            let keyed (key: string) = {
+                mkRegistration scopeA "restock" with
+                    ShardKey = Some key
+            }
+
+            let mine = keyed "sku-1"
+
+            for job in [ mine; keyed "sku-10" ] do
+                do! JobStoreWrite.orRaise <| store.Save job
+
+            let! listed = store.ListJobsUnderKey(scopeA, "restock", "sku-1")
+            Expect.equal (listed |> List.map _.JobId) [ mine.JobId ] "only the job under sku-1"
+        }
+
         testCaseAsync "Update overwrites existing record"
         <| async {
             let store, scopeA, _ = factory ()

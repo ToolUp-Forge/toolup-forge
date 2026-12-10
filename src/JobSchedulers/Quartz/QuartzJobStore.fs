@@ -676,6 +676,9 @@ type QuartzJobStore(inner: IJobStore, scheduler: IScheduler, logger: ILogger) =
 
         member _.ListJobs scopeId = inner.ListJobs scopeId
 
+        member _.ListJobsUnderKey(scopeId, handler, shardKey) =
+            inner.ListJobsUnderKey(scopeId, handler, shardKey)
+
         member _.FindByIdempotencyKey(scopeId, key, ttlSeconds, now) =
             inner.FindByIdempotencyKey(scopeId, key, ttlSeconds, now)
 

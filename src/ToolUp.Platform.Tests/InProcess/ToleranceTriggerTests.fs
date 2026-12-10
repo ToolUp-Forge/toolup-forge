@@ -18,7 +18,8 @@ module ToolUp.Platform.Tests.InProcess.ToleranceTriggerTests
 //      stands when the run starts: a superseded fact is named, never handed over.
 //   9. A trigger reads its facts from the periods its delivery touched on, and the
 //      period it compares against, so the history a table holds does not raise the
-//      count; a run that replaced the whole table still reads every period.
+//      count; a run that replaced the whole table still reads every period. Whether
+//      a change was already said reads the run's own jobs, never the scope's.
 
 open System
 open System.Collections.Concurrent
@@ -219,17 +220,82 @@ type private ToleranceLogger() =
         member _.Error(_, _) = ()
 
 /// A scheduler that honours an idempotency key and lists what it scheduled, as
-/// the platform's does.
+/// the platform's does: the scope's jobs whole, or one handler's under one key.
 type private ToleranceScheduler() =
     let keys = ConcurrentDictionary<string, JobId>()
     let jobs = ConcurrentDictionary<JobId, ResolvedScope * JobRegistration * DateTime>()
     let fired = ConcurrentQueue<ResolvedScope * JobRegistration>()
     let mutable clock = DateTime(2026, 9, 1, 0, 0, 0, DateTimeKind.Utc)
     let mutable listed = 0
+    let mutable underKey = 0
+
+    let definitions (scopeId: string) (keep: JobRegistration -> bool) = [
+        for KeyValue(id, (scope, registration, createdAt)) in jobs do
+            if scope.ScopeId = scopeId && keep registration then
+                {
+                    JobId = id
+                    ScopeId = scopeId
+                    Handler = registration.Handler
+                    Payload = registration.Payload
+                    Trigger = registration.Trigger
+                    Idempotency = registration.Idempotency
+                    RetryPolicy = registration.RetryPolicy
+                    ShardKey = registration.ShardKey
+                    Precision = registration.Precision
+                    Status = JobStatus.Active
+                    CreatedAt = createdAt
+                    CreatedBy = registration.CreatedBy
+                    NextRunAt = None
+                    LastRunAt = None
+                    LastRunStatus = None
+                    LastRunError = None
+                    ConsecutiveFailures = 0
+                    Tags = registration.Tags
+                    LastRunWarning = None
+                }
+    ]
 
     member _.Fired = fired |> List.ofSeq
     /// How many job definitions every `ListJobs` has returned.
     member _.Listed = listed
+    /// How many job definitions every `ListJobsUnderKey` has returned.
+    member _.ReadUnderKey = underKey
+
+    /// Hold `count` jobs no tolerance asked for: a shop's restocks, each under
+    /// its own sku, and every tenth a narrative job of another run.
+    member _.Hold(scope: ResolvedScope, count: int) =
+        for n in 1..count do
+            let other = n % 10 = 0
+
+            jobs[Guid.NewGuid()] <-
+                (scope,
+                 {
+                     ScopeId = scope.ScopeId
+                     Handler =
+                         if other then
+                             GroundedNarrativeTrigger.HandlerName
+                         else
+                             "shop.restock"
+                     Payload =
+                         if other then
+                             GroundedNarrativeTrigger.payloadFor (sprintf "other-run-%d" n) Set.empty
+                         else
+                             "{}"
+                     Trigger = Trigger.Manual
+                     Idempotency = None
+                     RetryPolicy = JobRetryPolicy.defaults
+                     ShardKey =
+                         Some(
+                             if other then
+                                 sprintf "other-run-%d" n
+                             else
+                                 sprintf "sku-%d" n
+                         )
+                     Precision = JobPrecision.Minute
+                     CreatedBy = "shop"
+                     Tags = Map.empty
+                 },
+                 DateTime(2026, 8, 1, 0, 0, 0, DateTimeKind.Utc))
 
     interface IJobScheduler with
         member _.RegisterHandler(_, _) = ()
@@ -254,34 +320,18 @@ type private ToleranceScheduler() =
         member _.Get(_, _) = async { return None }
 
         member _.ListJobs scopeId = async {
-            let definitions = [
-                for KeyValue(id, (scope, registration, createdAt)) in jobs do
-                    if scope.ScopeId = scopeId then
-                        {
-                            JobId = id
-                            ScopeId = scopeId
-                            Handler = registration.Handler
-                            Payload = registration.Payload
-                            Trigger = registration.Trigger
-                            Idempotency = registration.Idempotency
-                            RetryPolicy = registration.RetryPolicy
-                            ShardKey = registration.ShardKey
-                            Precision = registration.Precision
-                            Status = JobStatus.Active
-                            CreatedAt = createdAt
-                            CreatedBy = registration.CreatedBy
-                            NextRunAt = None
-                            LastRunAt = None
-                            LastRunStatus = None
-                            LastRunError = None
-                            ConsecutiveFailures = 0
-                            Tags = registration.Tags
-                            LastRunWarning = None
-                        }
-            ]
+            let all = definitions scopeId (fun _ -> true)
+            Threading.Interlocked.Add(&listed, all.Length) |> ignore
+            return all
+        }
 
-            Threading.Interlocked.Add(&listed, definitions.Length) |> ignore
-            return definitions
+        member _.ListJobsUnderKey(scopeId, handler, shardKey) = async {
+            let held =
+                definitions scopeId (fun registration ->
+                    registration.Handler = handler && registration.ShardKey = Some shardKey)
+
+            Threading.Interlocked.Add(&underKey, held.Length) |> ignore
+            return held
         }
 
         member _.GetRecentRuns(_, _, _) = async { return [] }
@@ -382,6 +432,8 @@ type private World(triggers: ToleranceTrigger list, ?withScheduler: bool, ?store
     member _.Queries = asked.Queries
     member _.Returned = asked.Returned
     member _.Listed = scheduler.Listed
+    member _.ReadUnderKey = scheduler.ReadUnderKey
+    member _.Scheduler = scheduler
 
     /// Publish `rows` as one run of `tableId` replacing the slice of day `n`; or,
     /// `unsliced`, replacing the whole table.
@@ -1956,6 +2008,24 @@ let private readTests =
                     ]
                     "north's sum moved; south's did not"
             | fired -> failtestf "expected one firing, got %d" fired.Length
+        }
+
+        testCaseAsync "whether a change was already said reads the run's own jobs, however many the scope holds"
+        <| async {
+            let asked (held: int) = async {
+                let world = World [ trigger (Tolerance.Absolute 5m) ]
+                world.Scheduler.Hold(TestScope.resolved scopeId, held)
+                do! deliver world 1 'a' [ "north", 10m ]
+                do! deliver world 2 'b' [ "north", 10m ]
+                do! deliver world 3 'c' [ "north", 20m ]
+                do! deliver world 1 'd' [ "north", 11m ]
+                return world.Fired.Length, world.Listed, world.ReadUnderKey
+            }
+
+            let! few = asked 10
+            let! many = asked 10000
+            Expect.equal few (1, 0, 1) "the move fired once; the restatement read the run's one job and no other"
+            Expect.equal many few "ten thousand other jobs, a thousand of them other runs' narratives, read as ten"
         }
     ]
 

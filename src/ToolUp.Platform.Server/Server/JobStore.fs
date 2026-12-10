@@ -18,6 +18,7 @@ open ToolUp.Platform.Infra.SecondaryIndex
 // Secondary indexes:
 //   `jobs/{scopeId}/_idempotency/{sha256(key)}/{jobId:N}.ref` — payload = (jobId, createdAt) JSON
 //   `jobs/{scopeId}/_next-run/{yyyyMMddHHmm}/{jobId:N}.ref`   — empty payload
+//   `jobs/{scopeId}/_shard-key/{sha256(handler, key)}/{jobId:N}.ref` — empty payload
 //
 // Mirrors the `webhooks/` layout (see `WebhookRegistry.fs`) so
 // operators see one consistent shape across `_platform/` subsystems
@@ -27,7 +28,7 @@ open ToolUp.Platform.Infra.SecondaryIndex
 // cheap `List(container, "jobs/{scopeId}/...")` call and cross-scope
 // leakage is structurally impossible — the store never widens the
 // prefix during a scoped operation. The index prefixes
-// (`_idempotency/`, `_next-run/`) live under
+// (`_idempotency/`, `_next-run/`, `_shard-key/`) live under
 // `jobs/{scopeId}/` so the same isolation property holds for them.
 // Cross-scope listing isn't needed (the in-process scheduler ticks
 // per scope).
@@ -49,6 +50,8 @@ let private definitionsPrefix (scopeId: string) = $"jobs/{scopeId}/definitions/"
 let private idempotencyPrefix (scopeId: string) = $"jobs/{scopeId}/_idempotency"
 
 let private nextRunPrefix (scopeId: string) = $"jobs/{scopeId}/_next-run"
+
+let private shardKeyPrefix (scopeId: string) = $"jobs/{scopeId}/_shard-key"
 
 /// The index of runs sitting in `JobRunStatus.AwaitingExternal`.
 /// One flat bucket (`awaiting`) rather than a time bucket: the awaiting
@@ -245,6 +248,34 @@ type BlobJobStore(storage: IBlobStorage, eventStore: IEventStore) =
             ()
     }
 
+    /// The index of a scope's jobs by handler and shard key. The pair is
+    /// written length-prefixed before it is hashed, so no handler and key
+    /// can collide with another pair whose concatenation is the same.
+    let shardKeyIndexFor (scopeId: string) : BlobIndex<string * string, JobId> =
+        BlobIndex.create
+            storage
+            platformContainer
+            (shardKeyPrefix scopeId)
+            (fun (handler: string, shardKey: string) -> hashKey $"{handler.Length}:{handler}{shardKey}")
+            (fun (g: JobId) -> g.ToString "N")
+            (fun s ->
+                match Guid.TryParseExact(s, "N") with
+                | true, g -> Some g
+                | false, _ -> None)
+
+    /// Sync the shard-key index for a definition. Best-effort, like the
+    /// idempotency index: canonical is authoritative, the read re-verifies
+    /// each job it resolves, and `Rebuild` re-writes a missing entry.
+    let writeShardKeyEntry (definition: JobDefinition) =
+        match definition.ShardKey with
+        | None -> async.Return()
+        | Some shardKey -> async {
+            try
+                do! (shardKeyIndexFor definition.ScopeId).Add (definition.Handler, shardKey) definition.JobId None
+            with _ ->
+                ()
+          }
+
     let nextRunIndexFor (scopeId: string) : BlobIndex<string, JobId> =
         BlobIndex.create
             storage
@@ -339,12 +370,13 @@ type BlobJobStore(storage: IBlobStorage, eventStore: IEventStore) =
             match result with
             | Ok _ ->
                 do! writeIdempotencyEntry definition
+                do! writeShardKeyEntry definition
                 do! syncNextRunEntry priorBucket definition
                 return Ok()
             | Error e -> return Error(JobStoreError.WriteFailed(definition.ScopeId, definition.JobId, "definition", e))
     }
 
-    /// Re-write the idempotency and next-run indexes for `scopeId`
+    /// Re-write the idempotency, shard-key and next-run indexes for `scopeId`
     /// from canonical state. Idempotent — safe to re-run; safe to run
     /// concurrently with `Save`. Does NOT delete pre-existing index
     /// entries (vacuum is a separate operation, deferred). Returns
@@ -355,6 +387,7 @@ type BlobJobStore(storage: IBlobStorage, eventStore: IEventStore) =
 
         // Idempotency entries.
         do! defs |> List.map writeIdempotencyEntry |> Async.Parallel |> Async.Ignore
+        do! defs |> List.map writeShardKeyEntry |> Async.Parallel |> Async.Ignore
 
         // Next-run entries — only for Active jobs with NextRunAt set.
         do!
@@ -373,7 +406,7 @@ type BlobJobStore(storage: IBlobStorage, eventStore: IEventStore) =
                 store = "jobs"
                 scope = scopeId
                 entryCount = defs.Length
-                indexes = [ "_idempotency"; "_next-run" ]
+                indexes = [ "_idempotency"; "_shard-key"; "_next-run" ]
             |}
 
         let evt = Events.create scopeId MaintenanceSourceModule "IndexRebuilt" payload
@@ -383,7 +416,7 @@ type BlobJobStore(storage: IBlobStorage, eventStore: IEventStore) =
     }
 
     /// Sample canonical definitions and index entries; verify each
-    /// side resolves to the other for both the idempotency and
+    /// side resolves to the other for the idempotency, shard-key and
     /// next-run indexes. Returns one `IndexConsistencyEntry` per
     /// index. Drift > 0 in any dimension flags a recoverable bug
     /// class — surface in `/dev/inspect` without alerting on every
@@ -391,98 +424,79 @@ type BlobJobStore(storage: IBlobStorage, eventStore: IEventStore) =
     member _.IndexConsistencyCheck(scopeId: string, sampleSize: int) : Async<IndexConsistencyEntry list> = async {
         let! names = storage.List(platformContainer, definitionsPrefix scopeId)
         let! defs = downloadAll<JobDefinition> storage names
-        let knownIds = defs |> List.map _.JobId |> Set.ofList
+        let byId = defs |> List.map (fun d -> d.JobId, d) |> Map.ofList
 
-        // Idempotency: sample definitions with keys.
-        let idemSample =
-            defs
-            |> List.choose (fun d -> d.Idempotency |> Option.map (fun k -> (d, k.Key)))
-            |> List.truncate sampleSize
+        /// One keyed index: the sampled definitions that carry a key, each
+        /// looked up under it, and each sampled key's entries checked to name
+        /// a definition `holds` that key.
+        let keyed
+            (indexName: string)
+            (index: BlobIndex<'K, JobId>)
+            (keyOf: JobDefinition -> 'K option)
+            (holds: JobDefinition -> 'K -> bool)
+            =
+            async {
+                let sample =
+                    defs
+                    |> List.choose (fun d -> keyOf d |> Option.map (fun k -> d, k))
+                    |> List.truncate sampleSize
 
-        let idemIndex = idempotencyIndexFor scopeId
+                let! checks =
+                    sample
+                    |> List.map (fun (def, key) -> async {
+                        let! entries = index.Lookup key
+                        return entries |> List.exists (fun (id, _) -> id = def.JobId)
+                    })
+                    |> Async.Parallel
 
-        let! idemCanonicalChecks =
-            idemSample
-            |> List.map (fun (def, key) -> async {
-                let! entries = idemIndex.Lookup key
-                return entries |> List.exists (fun (id, _) -> id = def.JobId)
-            })
-            |> Async.Parallel
+                let distinctKeys =
+                    sample |> List.map snd |> List.distinct |> List.truncate sampleSize
 
-        let idemUnindexed =
-            idemCanonicalChecks |> Array.filter (fun ok -> not ok) |> Array.length
+                let! entries =
+                    distinctKeys
+                    |> List.map (fun key -> async {
+                        let! found = index.Lookup key
+                        return found |> List.map (fun (id, _) -> key, id)
+                    })
+                    |> Async.Parallel
 
-        let idemConsistent = idemCanonicalChecks |> Array.filter id |> Array.length
+                let orphans =
+                    entries
+                    |> Array.toList
+                    |> List.concat
+                    |> List.filter (fun (key, id) ->
+                        match byId.TryFind id with
+                        | Some d -> not (holds d key)
+                        | None -> true)
+                    |> List.length
 
-        let idemDistinctKeys =
-            idemSample |> List.map snd |> List.distinct |> List.truncate sampleSize
-
-        let! idemIndexEntries = idemDistinctKeys |> List.map (fun k -> idemIndex.Lookup k) |> Async.Parallel
-
-        let idemOrphans =
-            idemIndexEntries
-            |> Array.toList
-            |> List.collect id
-            |> List.filter (fun (id, _) -> not (knownIds.Contains id))
-            |> List.length
-
-        // Next-run: sample Active jobs with NextRunAt set.
-        let nrSample =
-            defs
-            |> List.choose (fun d ->
-                match activeBucket d with
-                | Some b -> Some(d, b)
-                | None -> None)
-            |> List.truncate sampleSize
-
-        let nrIndex = nextRunIndexFor scopeId
-
-        let! nrCanonicalChecks =
-            nrSample
-            |> List.map (fun (def, bucket) -> async {
-                let! entries = nrIndex.Lookup bucket
-                return entries |> List.exists (fun (id, _) -> id = def.JobId)
-            })
-            |> Async.Parallel
-
-        let nrUnindexed =
-            nrCanonicalChecks |> Array.filter (fun ok -> not ok) |> Array.length
-
-        let nrConsistent = nrCanonicalChecks |> Array.filter id |> Array.length
-
-        let nrDistinctBuckets =
-            nrSample |> List.map snd |> List.distinct |> List.truncate sampleSize
-
-        let! nrIndexEntries = nrDistinctBuckets |> List.map (fun b -> nrIndex.Lookup b) |> Async.Parallel
-
-        let nrOrphans =
-            nrIndexEntries
-            |> Array.toList
-            |> List.collect id
-            |> List.filter (fun (id, _) ->
-                match defs |> List.tryFind (fun d -> d.JobId = id) with
-                | Some d -> activeBucket d = None // job is no longer Active or has no NextRunAt
-                | None -> true) // no canonical at all
-            |> List.length
-
-        return [
-            {
-                StoreName = "jobs"
-                IndexName = "_idempotency"
-                SampleSize = idemSample.Length
-                ConsistentEntries = idemConsistent
-                OrphanedIndexEntries = idemOrphans
-                UnindexedCanonicals = idemUnindexed
+                return {
+                    StoreName = "jobs"
+                    IndexName = indexName
+                    SampleSize = sample.Length
+                    ConsistentEntries = checks |> Array.filter id |> Array.length
+                    OrphanedIndexEntries = orphans
+                    UnindexedCanonicals = checks |> Array.filter not |> Array.length
+                }
             }
-            {
-                StoreName = "jobs"
-                IndexName = "_next-run"
-                SampleSize = nrSample.Length
-                ConsistentEntries = nrConsistent
-                OrphanedIndexEntries = nrOrphans
-                UnindexedCanonicals = nrUnindexed
-            }
-        ]
+
+        let! idempotency =
+            keyed "_idempotency" (idempotencyIndexFor scopeId) (fun d -> d.Idempotency |> Option.map _.Key) (fun _ _ ->
+                true)
+
+        let! shardKey =
+            keyed
+                "_shard-key"
+                (shardKeyIndexFor scopeId)
+                (fun d -> d.ShardKey |> Option.map (fun k -> d.Handler, k))
+                (fun d (handler, k) -> d.Handler = handler && d.ShardKey = Some k)
+
+        // Next-run: an entry in another bucket than its job's is the old
+        // bucket of a rescheduled job, which the sync removes; only an entry
+        // whose job is no longer due at all is an orphan.
+        let! nextRun = keyed "_next-run" (nextRunIndexFor scopeId) activeBucket (fun d _ -> activeBucket d <> None)
+
+        return [ idempotency; shardKey; nextRun ]
     }
 
     interface IJobStore with
@@ -499,6 +513,26 @@ type BlobJobStore(storage: IBlobStorage, eventStore: IEventStore) =
             let! names = storage.List(platformContainer, definitionsPrefix scopeId)
             let! defs = downloadAll<JobDefinition> storage names
             return defs |> List.sortBy _.CreatedAt
+        }
+
+        member _.ListJobsUnderKey(scopeId, handler, shardKey) = async {
+            let! entries = (shardKeyIndexFor scopeId).Lookup(handler, shardKey)
+
+            // Resolve canonicals and re-verify the pair: the index is
+            // best-effort, and a definition an `Update` re-keyed leaves a
+            // stale ref behind.
+            let! canonicals =
+                BlobDocuments.readAvailable
+                    definitions
+                    logger.Value
+                    "JobStore"
+                    ScopeKey.platform
+                    (entries |> List.map (fst >> definitionBlob scopeId) |> List.distinct)
+
+            return
+                canonicals
+                |> List.filter (fun d -> d.Handler = handler && d.ShardKey = Some shardKey)
+                |> List.sortBy _.CreatedAt
         }
 
         member _.Update(definition) = saveDefinition definition

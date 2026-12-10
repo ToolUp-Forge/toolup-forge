@@ -26,6 +26,9 @@ type IJobScheduler =
     // Reads. Get returns None for an unknown id rather than throwing.
     abstract Get: scopeId: string * jobId: JobId -> Async<JobDefinition option>
     abstract ListJobs: scopeId: string -> Async<JobDefinition list>
+    // One handler's jobs under one ShardKey, oldest first: costs what the key
+    // holds, not what the scope holds. The store answers it from an index.
+    abstract ListJobsUnderKey: scopeId: string * handler: string * shardKey: string -> Async<JobDefinition list>
     abstract GetRecentRuns: scopeId: string * jobId: JobId * count: int -> Async<JobRun list>
 
     // Fire now, regardless of Trigger. Additive — a cron job stays on its

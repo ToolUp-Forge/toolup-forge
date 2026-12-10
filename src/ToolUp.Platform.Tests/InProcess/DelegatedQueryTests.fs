@@ -159,6 +159,8 @@ type private HeldScheduler() =
         member _.Disable(_, _) = failwith "not used"
         member _.Enable(_, _) = failwith "not used"
         member _.Get(_, _) = failwith "not used"
+        member _.ListJobsUnderKey(_, _, _) = failwith "not used"
+
         member _.ListJobs _ = failwith "not used"
         member _.GetRecentRuns(_, _, _) = failwith "not used"
         member _.NotifyEventWritten(_, _, _) = failwith "not used"
