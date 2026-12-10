@@ -1,6 +1,6 @@
 {
   "profile": "server-app-host",
-  "profileVersion": "8.5",
+  "profileVersion": "8.6",
   "note": "forge's binding of the profile's registered tokens to its own composable surface. Not part of the wire format and not normative for any other evaluator: a token is a wire spelling, and this file says which forge type, field or builder each one reduces to. It also names the parts of forge's reflected surface the profile deliberately does not register, each with its reason, so a forge release that grows its surface fails the surface check until the profile either registers the addition or says here why it does not.",
   "bases": {
     "serverApp": { "assembly": "ToolUp.Platform.Server", "type": "ToolUp.Platform.Compose.ServerApp" },
@@ -484,7 +484,7 @@
     ]
   },
   "declassificationRoutine": {
-    "note": "What each member of the node kind of profile section P3.26 reduces to in forge, the operation id each operation token names and the builder the routines and the declared policies reduce to. Every field of DeclassificationRoutine is a bound member's, so a field forge adds fails the surface check until the profile registers it or says here why it does not. Each operation token is bound to the member of forge's code that holds its operation id, and the id is stated here, so a token bound to no member, or to a member holding another id, fails the check; a fixed operation id forge holds that the profile does not register is named under unregistered with its reason.",
+    "note": "What each member of the node kind of profile section P3.26 reduces to in forge, the operation id each operation token names and the builder the routines and the declared policies reduce to. Every field of DeclassificationRoutine is a bound member's, so a field forge adds fails the surface check until the profile registers it or says here why it does not. Each operation token is bound to the member of forge's code that holds its operation id, and the id is stated here, so a token bound to no member, or to a member holding another id, fails the check; a fixed operation id forge holds that the profile does not register is named under unregistered with its reason. The budget member is not a field of DeclassificationRoutine: it is bound to the field of the fact tier's options its budgets are gathered into, and its own members under budget.",
     "members": {
       "operation": {
         "reducesTo": "The routine's OperationId: the operation id the token is bound to under operations, which the gate matches against the first field of a Computed method.",
@@ -509,7 +509,55 @@
         "assembly": "ToolUp.Facts.Core",
         "type": "ToolUp.Facts.DeclassificationRoutine",
         "member": "Versions"
+      },
+      "budget": {
+        "reducesTo": "One DeclassificationBudget for the routine's operation id, gathered with every other routine's by DeclassificationBudgetConfig.create, with the host's ledger, into FactsComposeOptions.DeclassificationBudgets, which DeclassificationBudgetGate reserves and settles through. A routine with no budget contributes none, and a composition in which no routine declares one leaves the field None. Its own members are bound under budget.",
+        "assembly": "ToolUp.Facts.Server",
+        "type": "ToolUp.Facts.FactsComposeOptions",
+        "member": "DeclassificationBudgets"
       }
+    },
+    "budget": {
+      "note": "What each member of a routine's budget object (profile section P3.26, shape declassificationRoutine.budget) reduces to: a field of forge's DeclassificationBudget. Every field of DeclassificationBudget is a bound member's, the routine's, or named under unregisteredFields with its reason, so a field forge adds fails the surface check until the profile registers it or says here why it does not. The charge member names the case of DeclassificationCharge it builds, and every other case is named under unregisteredCases with its reason. Each token of epoch and withholdCharge is bound to the case of the field's union it reduces to, and every case of each union is a token's, so an unbound token or a case with no token fails the check.",
+      "members": {
+        "countedCrossings": {
+          "reducesTo": "The budget's Charge: CountedCrossings of the ceiling, one unit charged per crossing per contributing party per epoch.",
+          "assembly": "ToolUp.Facts.Server",
+          "type": "ToolUp.Facts.DeclassificationBudget",
+          "member": "Charge",
+          "case": "CountedCrossings"
+        },
+        "epoch": {
+          "reducesTo": "The budget's Epoch, set by DeclassificationBudget.withEpoch with the case the token is bound to. Absent, PerpetualBudget, the default DeclassificationBudget.countedCrossings sets.",
+          "assembly": "ToolUp.Facts.Server",
+          "type": "ToolUp.Facts.DeclassificationBudget",
+          "member": "Epoch",
+          "tokens": { "perpetual": "PerpetualBudget", "daily": "DailyBudget", "monthly": "MonthlyBudget" }
+        },
+        "withholdCharge": {
+          "reducesTo": "The budget's WithholdCharge, set by DeclassificationBudget.withWithholdCharge with the case the token is bound to, which DeclassificationBudgetGate.settle reads for a denied disclosure. Absent, WithholdCharged, the default DeclassificationBudget.countedCrossings sets.",
+          "assembly": "ToolUp.Facts.Server",
+          "type": "ToolUp.Facts.DeclassificationBudget",
+          "member": "WithholdCharge",
+          "tokens": { "charged": "WithholdCharged", "free": "WithholdFree" }
+        }
+      },
+      "routineFields": {
+        "OperationId": "The routine's operation id, the one its operation token is bound to under operations, so a budget always names the routine it is declared on."
+      },
+      "unregisteredFields": {
+        "NoiseMechanism": "The noise mechanism a routine that randomises draws from, which only a chargeable epsilon needs. The profile offers no epsilon charge and no vocabulary of mechanisms, so the reduction leaves it None, a deterministic routine.",
+        "ReservationTtl": "How long a host honours its own open reservation before the ledger reclaims it: a recovery interval of the host's process, not a term of what may be disclosed, so a composition does not state it (profile section P3.26) and the reduction takes forge's default, PrivacyBudgetPolicy.DefaultReservationTtlMinutes."
+      },
+      "unregisteredCases": {
+        "ChargedEpsilon": "A calibrated privacy loss, admissible only on a routine that names the noise mechanism it draws from. The profile has no vocabulary for a mechanism, so a composition cannot state one, and a deterministic routine charged in epsilon would claim a privacy loss nothing bounds (profile section P3.26)."
+      },
+      "builders": [
+        { "assembly": "ToolUp.Facts.Server", "type": "ToolUp.Facts.DeclassificationBudgetModule", "member": "countedCrossings" },
+        { "assembly": "ToolUp.Facts.Server", "type": "ToolUp.Facts.DeclassificationBudgetModule", "member": "withEpoch" },
+        { "assembly": "ToolUp.Facts.Server", "type": "ToolUp.Facts.DeclassificationBudgetModule", "member": "withWithholdCharge" },
+        { "assembly": "ToolUp.Facts.Server", "type": "ToolUp.Facts.DeclassificationBudgetConfigModule", "member": "create" }
+      ]
     },
     "operations": {
       "slot": "declassificationRoutine.operation",

@@ -2033,6 +2033,43 @@ module FactsCompose =
                     |> List.fold (fun app (name, surface) -> addWithholdingSurface name surface app) app
                 |> applyIf options.GroundingEnvelopeSeal applyGroundingEnvelopeSeal
 
+    // ─── The modelled fact store (opt-in) ────────────────────────────
+    //
+    // Published model outputs are kept in a store of their own, never in
+    // `IFactStore`. Nothing composes it unless a root asks, and composing it
+    // registers one lazy singleton and nothing else (GP 13).
+
+    /// Compose an `IModelledFactStore`: the blob store
+    /// (`BlobModelledFactStore`) over the composed `IBlobStorage` and
+    /// `IEventStore`, its records under each scope's `_modelled_facts/`.
+    /// It stands beside the fact tier and needs nothing from it, so it composes
+    /// whatever `ServerConfig.Stores.FactStore` says, before or after
+    /// `withOptions`.
+    ///
+    /// A store registered by a companion (the Postgres companion's
+    /// `withPostgresModelledFactStore`) wins whichever is composed first: this
+    /// registers the blob store only where no `IModelledFactStore` is
+    /// registered yet.
+    ///
+    /// ```fsharp skip=fragment
+    /// ServerApp.empty
+    /// |> ServerApp.withStorage blob
+    /// |> FactsCompose.withOptions FactsComposeOptions.defaults
+    /// |> FactsCompose.withModelledFactStore
+    /// |> ServerApp.run
+    /// ```
+    let withModelledFactStore (app: ServerApp) : ServerApp =
+        app
+        |> contribute (fun services ->
+            services.TryAddSingleton<IModelledFactStore>(
+                Func<IServiceProvider, IModelledFactStore>(fun sp ->
+                    BlobModelledFactStore.create
+                        (sp.GetRequiredService<IBlobStorage>())
+                        (sp.GetRequiredService<IEventStore>()))
+            )
+
+            services)
+
     // ─── The setters the options record replaced ─────────────────────
     //
     // Each composes the one field it names through `withOptions` (the
