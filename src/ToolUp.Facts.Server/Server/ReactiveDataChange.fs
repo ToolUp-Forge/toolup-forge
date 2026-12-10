@@ -775,24 +775,33 @@ module GroundedNarrativeTrigger =
                         match started with
                         | Error outcome -> return GroundedNarrativeOutcome.toJobResult outcome
                         | Ok finish ->
-                            let depends = Set.ofList definition.DependsOnMetrics
-
                             // A storage fault may pass and is retried; an answer
                             // the store gave (a refusal) is the same answer on the
-                            // next attempt, so it ends the job.
+                            // next attempt, so it ends the job. Only the run's own
+                            // metrics are read for a racing recompute, each on its
+                            // own, so a run that depends on none reads nothing.
                             let! read = async {
                                 try
-                                    let! pending =
-                                        FactInvalidation.invalidatedHeads
-                                            store
-                                            ctx.Scope
-                                            (Set.ofList payload.InvalidatedInputs)
-                                        |> FactStoreResult.orRaiseAsync
+                                    let invalidated = Set.ofList payload.InvalidatedInputs
+
+                                    let! heads =
+                                        Set.ofList definition.DependsOnMetrics
+                                        |> Seq.map (fun metric ->
+                                            store.Query(
+                                                ctx.Scope,
+                                                {
+                                                    FactQuery.all with
+                                                        Metric = Some(MetricRef metric)
+                                                }
+                                            )
+                                            |> FactStoreResult.orRaiseAsync)
+                                        |> Async.Sequential
 
                                     let racing =
-                                        pending
+                                        heads
+                                        |> List.concat
                                         |> List.filter (fun fact ->
-                                            depends.Contains fact.Metric.Value
+                                            FactInvalidation.isInvalidated invalidated fact
                                             && FactInvalidation.policyFor metrics fact = RecomputePolicy.Eager)
 
                                     if not (List.isEmpty racing) && ctx.Attempt < retryPolicy.MaxAttempts then

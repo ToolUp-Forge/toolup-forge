@@ -513,6 +513,32 @@ every door, and a gate declaring no routine withholds it.
 Recipe: [`docs/migrations/1535-forecasts-over-withheld-inputs.md`](../migrations/1535-forecasts-over-withheld-inputs.md);
 the support of a withheld input: [`docs/migrations/1536-support-over-a-withheld-input.md`](../migrations/1536-support-over-a-withheld-input.md).
 
+### A forecast over an input its surface permits
+
+A `TaintPropagating` policy may permit its facts at a surface and still taint whatever is derived from them. A
+forecast over such an input inherits that restriction exactly as a kept forecast of the same inputs does ([facts.md,
+a figure inherits the restriction of an input its surface
+permits](facts.md#a-figure-inherits-the-restriction-of-an-input-its-surface-permits)). Both tools, and the gate's
+re-score of each, judge every input by what the forecast would inherit from it:
+
+- with no routine declared for `toolup.facts.forecast`, a party that did not accept it, or a routine narrowed to
+  another version, the forecast is refused naming the input and the policy (`InputWithheld`, `PointWithheld`, or
+  `ModelForecastWithheld` / `ForecastWithheld` on a re-score), and no value;
+- with a routine that clears the policy, the forecast is admitted, and its release is walked, budgeted and audited
+  at each surface as the section above describes: one `FactDisclosureDeclassified` row per crossing naming the
+  forecast, and a `FactDisclosureAccessed` row where a party's data left. The input itself was shown, so no denial
+  row is written for it.
+
+The record and the certificate's `declassified` attribute name every input the routine cleared, whether the surface
+withholds it or not; `DeclassifiedInput.InputWithheld` says which. The support of a model-backed forecast's input
+is worded by what the surface does with the input itself: only an input with `InputWithheld` has its bound and
+range kept out of a refusal and out of the certificate's `support` attribute. An input the surface may show is
+stated as it always was, even where the routine cleared it for the forecast.
+
+A `Plain` policy taints nothing derived, so a forecast over an input it permits is admitted with nothing crossed,
+as before; so is a forecast over inputs with no restriction. Recipe:
+[`docs/migrations/1553-forecast-inherits-permitted-taint.md`](../migrations/1553-forecast-inherits-permitted-taint.md).
+
 ### A model line monitored, and suspended when it stops working
 
 A live model can stop being trustworthy while still producing numbers. A deployment declares a **monitor** per
