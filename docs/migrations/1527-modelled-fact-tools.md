@@ -34,6 +34,6 @@ and `assistantTools` reduce to the builders above. Tools stand only over the `ai
 
 Nothing, unless your assistant should state model outputs. If it should, compose a modelled fact store, call
 `FactsCompose.withModelledFactTools` (or declare `modelledFacts` with `assistantTools` `"true"`), and publish the records.
-A figure the tools return is cited as its `mfact:` reference in a grounded narrative. The assistant's answer gate does
-not yet resolve `mfact:` references, so under `annotate` or `strict` a modelled figure stated in a chat answer is
-reported as unverified.
+A figure the tools return is cited as its `mfact:` reference in a grounded narrative. The same builder registers the
+`mfact:` reference kind, so the assistant's answer gate verifies a modelled figure stated in a chat answer against the
+record its reference names ([facts.md](../platform/facts.md#a-modelled-figure-in-a-chat-answer)).
