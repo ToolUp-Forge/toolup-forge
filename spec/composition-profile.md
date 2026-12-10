@@ -1,6 +1,6 @@
 # forge composition profile — `server-app-host`
 
-**Profile version 8.6.** forge's evaluator profile of the **App-composition wire specification, format version 1**
+**Profile version 8.7.** forge's evaluator profile of the **App-composition wire specification, format version 1**
 (<https://github.com/Fuaran-Build/fuaran-app-composition-specification>, cited throughout as *core*). Sections §P1–§P8 are **normative** within this profile. §P0 and Appendix P-A
 are not.
 
@@ -47,7 +47,7 @@ Each shape this profile fills in is the core's, cited by its section: the root (
 | | |
 |---|---|
 | Profile identifier | `server-app-host` |
-| Profile version | 8.6 |
+| Profile version | 8.7 |
 | Profile kind | vocabulary (core §8.6) |
 | Core | App-composition wire specification, format version 1 — <https://github.com/Fuaran-Build/fuaran-app-composition-specification> |
 | Core version | 1 |
@@ -682,6 +682,19 @@ configuration, reserves a crossing through a budgeted routine before the verdict
 exhausted ceiling and on a ledger it cannot read. One rule and its class are added: a budget states a ceiling of at least
 one crossing (§P4.119, `declassification-routine-ceiling-invalid`). It is additive: every 8.5 composition carries no
 `budget`, so it encodes byte for byte as before and is valid at 8.6 with the same verdict and the same meaning.
+
+**8.6 → 8.7 lets a composition keep published model outputs and give its assistant a read of them, additively.** Until
+8.7 a host could keep a model's published outputs only in a store an application's root composed by hand, where no
+composition showed it, and its assistant had no read of them at all. 8.7 adds the node kind `modelledFacts` (§P3.27), a
+child of `appRoot` and a leaf, at most one per composition (§P4.1): carried, the host keeps a modelled fact store beside
+its fact tier. Its `backend`, from the closed vocabulary of §P2.33, says which store keeps the records, and its
+`assistantTools` whether the host's assistant may read them through tools of their own, never through the tools that
+read observed facts. They are members of a node rather than registered settings (§P2.5), because registering a key
+closes its values, which is a breaking move under the 4.0 rule; a node kind no earlier composition carries is not. Two
+rules and their classes are added, as §P4.101 and §P4.102 hold an answer gate: the tools compose over model inference
+(§P4.120, `modelled-fact-tools-without-ai`) and over a fact tier, whose disclosure gate judges every record they read
+(§P4.121, `modelled-fact-tools-without-tier`). It is additive: every 8.6 composition carries no `modelledFacts`, so it
+encodes byte for byte as before and is valid at 8.7 with the same verdict and the same meaning.
 
 ## §P2. Token vocabularies
 
@@ -1393,6 +1406,18 @@ Whether a disclosure a routine's budget (8.6, §P3.26) reserved for, and the gat
 A token outside this set is `token-unregistered`. `charged` is the default because a denial is not silence: it says that
 a party's restriction survived, and a caller that may vary its question and read that answer free of charge has an
 oracle the budget was declared to close. `free` re-opens it, and is a weakening a composition chooses knowingly.
+
+### §P2.33 `modelledFacts.backend` — **closed**
+
+Which store keeps a composition's published model outputs (8.7, §P3.27).
+
+| Token | The records are kept in |
+|---|---|
+| `blob` | The host's default store over its blob storage, beside and never under the fact tier's records. The default. |
+| `postgres` | A store over a relational database the deployment provides, in a table of its own and never the fact tier's. |
+
+A token outside this set is `token-unregistered`. Where the database is, and how the host reaches it, is deployment
+configuration the composition does not carry, as it is for the fact tier's backend (§P2.5).
 
 ## §P3. Profile-only node kinds
 
@@ -2746,6 +2771,41 @@ that declares one are gathered, with the host's ledger, by `DeclassificationBudg
 that field `None`, and the gate takes no budget path at all. A reservation's lifetime is forge's default,
 `PrivacyBudgetPolicy.DefaultReservationTtlMinutes`, fifteen minutes.
 
+### §P3.27 `modelledFacts`
+
+| Member | Type | Presence |
+|---|---|---|
+| `backend` | profile token (§P2.33) | OPTIONAL (8.7); absent for `blob` |
+| `assistantTools` | boolean string | OPTIONAL (8.7); absent for `"false"` |
+
+**Modelled facts** (8.7): the store a host keeps a model's published outputs in, and whether its assistant may read
+them. A child of `appRoot` and a leaf; a composition carries at most one (§P4.1). A published model output is a
+modelled fact — an estimate a statistical or analytical model produced, carrying the model's provenance and how it ran
+— and never an observed fact: the store keeps none of the fact tier's records and the fact tier none of its. A
+composition carrying no `modelledFacts` keeps no modelled fact store, exactly as before 8.7.
+
+- `backend` is one of §P2.33's tokens: which store keeps the records. Absent, `blob`.
+- `assistantTools` says whether the host's assistant may read the records. `"true"` gives it tools of their own;
+  absent, or `"false"`, it has none, and the records are read only where something else reads them, such as a grounded
+  narrative citing one. Tools stand only over model inference (§P4.120) and a fact tier (§P4.121).
+
+**What it obliges.** A host keeps each published record under its own content address, in the scope it was published
+in, and answers it only in that scope; republishing a stored record changes nothing, and a different record under a
+stored address is refused, never overwritten. Where `assistantTools` is `"true"`, the assistant reads the records
+through tools that read this store and no other, and so never answer an observed fact: each record it is given carries
+the reference a grounded narrative cites it by, its value as rendered, the model's provenance and its run mode, and its
+uncertainty where the model stated one. Every record is judged for its reader, by its own classification, by the fact
+tier's disclosure gate before it is given, and one the gate withholds is given as its id and the restricting policy,
+never its value. The tools also list the models that published, by version and run mode, naming only the metrics their
+reader may see. Neither tool writes anything.
+
+**What it reduces to.** On forge the node reduces to `FactsCompose.withModelledFactStore` (`ToolUp.Facts.Server`), the
+store over the composed blob storage. A `backend` of `postgres` reduces, besides, to
+`PostgresModelledFactStoreCompose.withPostgresModelledFactStore` (`ToolUp.FactStores.Postgres`), whose store replaces
+the blob one in either order, given the connection string the deployment supplies. An `assistantTools` of `"true"`
+reduces to `FactsCompose.withModelledFactTools`, which declares `query_modelled_facts` and `list_modelled_fact_models`
+beside the fact tools; they arm where the model-inference tier composes.
+
 ## §P4. Composition rules
 
 Each rule names the class it is refused under. All are profile classes (core §9.2) and none is
@@ -2755,7 +2815,7 @@ numbered into the core set.
 
 | Parent | Admissible children |
 |---|---|
-| `appRoot` (root) | `serverConfig`, `dataType`, `moduleRef`, `clientShell`, `portAllocation`, `layoutRef`, `pageRef`, `groundedNarrative`, `referenceData`, `dataDelivery`, `reportTemplate`, `reportProducer`, `subscriptionPrincipal`, `standingSubscription`, `factBrowse`, `theme`, `uiControl`, `datasetModel`, `storedPage`, `knowledgeCollection`, `answerGate`, `forecasts`, `narrativeLearning`, `delegateFacts`, `declassificationRoutine`, `extensionRef` |
+| `appRoot` (root) | `serverConfig`, `dataType`, `moduleRef`, `clientShell`, `portAllocation`, `layoutRef`, `pageRef`, `groundedNarrative`, `referenceData`, `dataDelivery`, `reportTemplate`, `reportProducer`, `subscriptionPrincipal`, `standingSubscription`, `factBrowse`, `theme`, `uiControl`, `datasetModel`, `storedPage`, `knowledgeCollection`, `answerGate`, `forecasts`, `narrativeLearning`, `delegateFacts`, `declassificationRoutine`, `modelledFacts`, `extensionRef` |
 | `serverConfig` | `companionSelection`, `connectorRef`, `configKnob` |
 | `companionSelection` whose `slot` is `aiProvider` | `aiFunding` |
 | `companionSelection` whose `slot` is `vectorStore` or `embeddingProvider` | `entityReads` |
@@ -2763,7 +2823,7 @@ numbered into the core set.
 | everything else | none — every other kind is a leaf |
 
 At most one `serverConfig`, at most one `clientShell`, at most one `portAllocation`, at most one
-`factBrowse`, at most one `theme`, at most one `uiControl`, at most one `answerGate`, at most one `forecasts`, at most one `narrativeLearning` and at most one `delegateFacts` per composition, at most one `aiFunding` per `companionSelection`, and at most one `entityReads` per
+`factBrowse`, at most one `theme`, at most one `uiControl`, at most one `answerGate`, at most one `forecasts`, at most one `narrativeLearning`, at most one `delegateFacts` and at most one `modelledFacts` per composition, at most one `aiFunding` per `companionSelection`, and at most one `entityReads` per
 surface.
 
 ### §P4.2 Layers — `layer-duplicate`
@@ -3787,6 +3847,21 @@ already says, and a host refuses to register it. A budget carrying no ceiling, o
 states no count for a host to keep. A `budget` §P3.0 refuses as a whole is §P4.117's and is not judged here. Refused once
 per node.
 
+### §P4.120 Modelled-fact tools compose over model inference — `modelled-fact-tools-without-ai`
+
+A `modelledFacts` node whose `assistantTools` is `"true"` is admissible only in a composition whose `layers` carry `ai`
+or `rag` (8.7). The tools are the assistant's, and a composition with no model-inference tier has no assistant to give
+them to: the member would read as a read the host never offers. A node whose `assistantTools` is absent or `"false"`
+keeps its store and stands without model inference. Refused once, since a composition carries at most one node.
+
+### §P4.121 Modelled-fact tools need a fact tier — `modelled-fact-tools-without-tier`
+
+A `modelledFacts` node whose `assistantTools` is `"true"` is admissible only in a composition whose `FactStore` setting
+(§P2.5) is `EnabledFactStore` (8.7). Every record the tools read is judged for its reader by the fact tier's disclosure
+gate, and without a fact tier there is no gate: the tools would either hand out what no gate judged or withhold
+everything, and neither is what the composition names. The store itself needs no fact tier. A node §P4.120 refuses is
+not also refused here. Refused once.
+
 ## §P5. Extension
 
 This profile registers no extension declaration of its own. The core registry (core §7.4) applies
@@ -3808,12 +3883,13 @@ the profile by name. It carries every `core` obligation (core §2.1) and additio
 - reads and writes `clientShell`, `layoutRef`, `pageRef`, `groundedNarrative`, `aiFunding`,
   `referenceData`, `dataDelivery`, `entityReads`, `reportTemplate`, `reportProducer`,
   `subscriptionPrincipal`, `standingSubscription`, `factBrowse`, `theme`, `uiControl`, `datasetModel`,
-  `storedPage`, `knowledgeCollection`, `answerGate`, `forecasts`, `narrativeLearning`, `delegateFacts` and `declassificationRoutine` (§P3), and the `content` member of `layoutRef` and `pageRef` (§P3.18);
-- enforces §P4.1–§P4.3, §P4.5, §P4.7–§P4.55 and §P4.57–§P4.119, builds each project the root declares as §P4.56 obliges,
+  `storedPage`, `knowledgeCollection`, `answerGate`, `forecasts`, `narrativeLearning`, `delegateFacts`, `declassificationRoutine` and `modelledFacts` (§P3), and the `content` member of `layoutRef` and `pageRef` (§P3.18);
+- enforces §P4.1–§P4.3, §P4.5, §P4.7–§P4.55 and §P4.57–§P4.121, builds each project the root declares as §P4.56 obliges,
   checks an assistant's answers in the mode a declared answer gate names as §P3.22 obliges,
   declares a composition's forecasts and builds their calendar from its dataset as §P3.23 obliges,
   learns from its narratives' refused claims where a learning loop is declared, as §P3.24 obliges,
   holds each table a `delegateFacts` node names as rows, as §P3.25 obliges,
+  keeps published model outputs and gives its assistant their tools where a `modelledFacts` node says so, as §P3.27 obliges,
   serves a page as §P3.3 obliges, a fact browse as §P3.15 obliges and a client shell's home entries and browser history as §P3.1 obliges,
   seeds and serves a stored page and declares its signing-key setting as §P3.20 obliges,
   verifies, ingests and scopes retrieval to each knowledge collection as §P3.21 obliges, gives a narrative the

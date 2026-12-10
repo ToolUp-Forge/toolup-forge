@@ -9,7 +9,7 @@ layers, companion slots and settings forge composes, registered as found on forg
 
 ## Which profile version this release satisfies
 
-**This release of forge satisfies `server-app-host` 8.6**, the version in `spec/composition-profile.md`, its
+**This release of forge satisfies `server-app-host` 8.7**, the version in `spec/composition-profile.md`, its
 registry and its fixture manifest. The profile is versioned with the surface it describes, so the version a forge
 release satisfies is the one in that release's own `spec/` folder. Pin a profile version, not a forge commit; a
 profile version moves only when its vocabulary does (§P1 of the profile).
@@ -270,6 +270,25 @@ a durable one. Each budget reduces to one `DeclassificationBudget` (`Declassific
 profile has no vocabulary for. It is additive: a routine that declares no budget is decided exactly as at 8.5, and no
 `ToolUp.*` package surface moves.
 
+8.7 lets a composition keep published model outputs and give its assistant a read of them (§P3.27, §P2.33, §P4.120,
+§P4.121): the `modelledFacts` node, a leaf of the root and at most one per composition, whose `backend` says which store
+keeps the records (`blob`, the default, or `postgres`) and whose `assistantTools` says whether the assistant may read them
+(absent for `"false"`).
+
+```json
+{ "kind": "modelledFacts", "backend": "postgres", "assistantTools": "true", "id": "modelled-facts", "children": [] }
+```
+
+The node reduces to `FactsCompose.withModelledFactStore`, and a `postgres` backend besides to
+`PostgresModelledFactStoreCompose.withPostgresModelledFactStore`, whose store replaces the blob one in either order.
+`assistantTools` reduces to `FactsCompose.withModelledFactTools`, which declares `query_modelled_facts` and
+`list_modelled_fact_models`: they read the modelled store and never the fact store, so an observed figure never comes back
+from them, and each record they give carries its `mfact:` reference, the model's provenance, its run mode and its
+uncertainty. Every record is judged for its reader by the fact tier's disclosure gate, so the tools stand only over the
+`ai` or `rag` layer and a fact tier. The node is not a registered setting, because registering a setting key closes its
+values, which the profile counts as breaking. It is additive: a composition carrying no `modelledFacts` keeps no modelled
+store and encodes byte for byte as before.
+
 ## How the check works
 
 `CompositionProfileSurfaceTests`, in the Platform test pack that `verify.ps1` runs, is the profile's §P7 gate. It is a
@@ -386,6 +405,12 @@ of `BudgetEpoch` and each `withholdCharge` token to a case of `WithholdCharge`: 
 binding does not bind, on a token bound to no case, and on a case no token is bound to. The builders,
 `DeclassificationBudget.countedCrossings`, `withEpoch`, `withWithholdCharge` and `DeclassificationBudgetConfig.create`,
 must resolve.
+
+**Modelled facts.** Each `backend` token is bound to the builder that composes its store, which must resolve and return
+the application, and the binding's tokens are the registry's; the absent backend must be a registered token.
+`assistantTools` is bound to `FactsCompose.withModelledFactTools` and the compose step to
+`FactsCompose.withModelledFactStore`, each of which must resolve, take the application first and, for the step, be one
+§P3.27 names.
 
 **A knowledge collection.** Every member the registry gives `knowledgeCollection` is bound to a member of
 `KnowledgeCollection` or a case of `KnowledgeCollectionAudience`, each of which must resolve, and so must the compose step

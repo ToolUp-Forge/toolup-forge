@@ -304,6 +304,7 @@ let private tokenSections = [
     "§P2.30 `declassificationRoutine.operation`", "declassificationRoutine.operation"
     "§P2.31 `declassificationRoutine.budget.epoch`", "declassificationRoutine.budget.epoch"
     "§P2.32 `declassificationRoutine.budget.withholdCharge`", "declassificationRoutine.budget.withholdCharge"
+    "§P2.33 `modelledFacts.backend`", "modelledFacts.backend"
 ]
 
 let documentFindings (p: Profile) : string list = [
@@ -2145,6 +2146,102 @@ let answerGateFindings (p: Profile) (read: string -> JsonElement) : string list 
 
     if verifying = 0 then
         "no accepted vector carries an answer gate that verifies, so §P3.22 went untested"
+]
+
+// ── 3i'. modelled facts ──────────────────────────────────────────────
+
+/// Whether a `modelledFacts` node gives the assistant its tools: `assistantTools` written `"true"` (§P3.27).
+let private givesTools (n: JsonElement) = str "assistantTools" n = Some "true"
+
+/// §P2.33, as the id of each `modelledFacts` node whose backend is outside the registry's vocabulary. An
+/// absent backend is the default, and one that is not a string is the core's to refuse.
+let private modelledBackendFaults (backends: string list) (doc: JsonElement) : string list = [
+    for n in nodesOfKind "modelledFacts" doc do
+        match str "backend" n with
+        | Some backend when not (List.contains backend backends) -> str "id" n |> Option.defaultValue "?"
+        | _ -> ()
+]
+
+/// §P4.120, as the id of each node giving tools in a composition with no model-inference layer.
+let private modelledToolsAiFaults (doc: JsonElement) : string list =
+    if modelInferenceComposed doc then
+        []
+    else
+        nodesOfKind "modelledFacts" doc
+        |> List.filter givesTools
+        |> List.map (str "id" >> Option.defaultValue "?")
+
+/// §P4.121, as the id of each node giving tools in a composition with no fact tier. A node §P4.120
+/// refuses is not judged here.
+let private modelledToolsTierFaults (doc: JsonElement) : string list =
+    if factTierComposed doc || not (modelInferenceComposed doc) then
+        []
+    else
+        nodesOfKind "modelledFacts" doc
+        |> List.filter givesTools
+        |> List.map (str "id" >> Option.defaultValue "?")
+
+/// The modelled-facts backend vocabulary and the tools' two rules, executed over every vector with `read`
+/// supplying each composition. A vector refused under one of them must fail it and neither other, every other
+/// vector must pass all three, an accepted vector must carry a node that gives tools, and the registry must
+/// list each class, so a vector accepted or refused for the wrong reason goes red.
+let modelledFactsFindings (p: Profile) (read: string -> JsonElement) : string list = [
+    let backends =
+        tokensOf p "modelledFacts.backend" |> Option.bind (prop "tokens") |> strings
+
+    let rules = [ "modelled-fact-tools-without-ai"; "modelled-fact-tools-without-tier" ]
+    let mutable giving = 0
+    let refused = Collections.Generic.HashSet<string>()
+
+    if backends.IsEmpty then
+        "the registry declares no modelledFacts.backend vocabulary"
+
+    for e in vectorEntries p do
+        let id = str "id" e |> Option.defaultValue "?"
+        let doc = read (str "file" e |> Option.defaultValue "")
+        let nodes = nodesOfKind "modelledFacts" doc
+
+        let failed =
+            [
+                "token-unregistered", modelledBackendFaults backends doc
+                "modelled-fact-tools-without-ai", modelledToolsAiFaults doc
+                "modelled-fact-tools-without-tier", modelledToolsTierFaults doc
+            ]
+            |> List.filter (snd >> List.isEmpty >> not)
+            |> List.map fst
+
+        match str "reject" e with
+        | Some rule when List.contains rule rules || rule = "token-unregistered" && not nodes.IsEmpty ->
+            refused.Add rule |> ignore
+
+            if nodes.IsEmpty then
+                sprintf "%s: refused as %s, and it carries no modelledFacts" id rule
+            elif not (List.contains rule failed) then
+                sprintf "%s: refused as %s, and its modelledFacts meets that rule" id rule
+
+            for other in failed |> List.filter ((<>) rule) do
+                sprintf "%s: refused as %s, and its modelledFacts also fails %s" id rule other
+        | _ ->
+            for rule in failed do
+                sprintf "%s: its modelledFacts is refused as %s, and the vector does not say so" id rule
+
+            let accepted = str "kind" e = Some "round-trip" || str "kind" e = Some "accept"
+
+            if accepted && nodes |> List.exists givesTools then
+                giving <- giving + 1
+
+    let registered = strings (prop "refusalClasses" p.Registry)
+
+    for rule in "token-unregistered" :: rules do
+        if not (refused.Contains rule) then
+            sprintf "no modelled-facts vector is refused as %s, so that rule went untested" rule
+
+    for rule in rules do
+        if not (List.contains rule registered) then
+            sprintf "the registry does not list %s, which the document refuses a modelledFacts under" rule
+
+    if giving = 0 then
+        "no accepted vector carries a modelledFacts that gives its tools, so §P3.27 went untested"
 ]
 
 // ── 3j. a schedule's time zone ───────────────────────────────────────
@@ -5154,6 +5251,84 @@ let surfaceFindings (p: Profile) (surface: Surface) : string list = [
 
             yield! composeStepFindings p "delegateFacts" "§P3.25" delegateSteps
 
+    // Modelled facts: every registered member is bound, each backend token to a builder that composes its store and
+    // the absent backend to a token, the tools to a builder taking the application, and the compose step resolves, is
+    // one §P3.27 names, and takes the application.
+    let modelledBinding = prop "modelledFacts" b
+    let modelledMembers = modelledBinding |> Option.bind (prop "members") |> members
+
+    let returnsApp (e: JsonElement) =
+        match resolveType (str "assembly" e |> Option.defaultValue "?") (str "type" e |> Option.defaultValue "?") with
+        | Ok owner ->
+            owner.GetMethods(BindingFlags.Public ||| BindingFlags.Static)
+            |> Array.exists (fun m -> Some m.Name = str "member" e && m.ReturnType = typeof<ServerApp>)
+        | Error _ -> false
+
+    yield!
+        both
+            "modelledFacts members"
+            ("the registry",
+             p.Registry
+             |> prop "nodeKinds"
+             |> Option.bind (prop "modelledFacts")
+             |> Option.bind (prop "members")
+             |> memberNames)
+            ("the surface binding", modelledMembers |> List.map fst)
+
+    for name, m in modelledMembers do
+        if (str "reducesTo" m |> Option.defaultValue "").Trim() = "" then
+            sprintf "modelledFacts.%s: the binding states nothing it reduces to" name
+
+    match modelledMembers |> List.tryFind (fst >> (=) "backend") |> Option.map snd with
+    | None -> "modelledFacts.backend: the surface binding binds nothing"
+    | Some backend ->
+        let registered =
+            tokensOf p "modelledFacts.backend" |> Option.bind (prop "tokens") |> strings
+
+        let bound = backend |> prop "tokens" |> members
+
+        yield!
+            both "modelledFacts.backend tokens" ("the registry", registered) ("the surface binding", List.map fst bound)
+
+        match str "absent" backend with
+        | Some absent when List.contains absent registered -> ()
+        | absent -> sprintf "modelledFacts.backend: the absent backend %A is not a registered token" absent
+
+        for token, builder in bound do
+            yield! resolveTarget (sprintf "modelledFacts.backend %s" token) builder
+
+            if not (returnsApp builder) then
+                sprintf
+                    "modelledFacts.backend %s: %A is not a builder returning the application"
+                    token
+                    (str "member" builder)
+
+    match modelledMembers |> List.tryFind (fst >> (=) "assistantTools") |> Option.map snd with
+    | None -> "modelledFacts.assistantTools: the surface binding binds nothing"
+    | Some tools ->
+        yield! resolveTarget "modelledFacts.assistantTools" tools
+
+        if not (stepTakesFirst tools typeof<ServerApp>) then
+            sprintf "modelledFacts.assistantTools %A: it is not a builder taking ServerApp first" (str "member" tools)
+
+    let modelledSteps = modelledBinding |> Option.bind (prop "compose")
+
+    let modelledStepList =
+        match modelledSteps with
+        | Some steps when steps.ValueKind = JsonValueKind.Array -> List.ofSeq (steps.EnumerateArray())
+        | _ -> []
+
+    if modelledStepList.IsEmpty then
+        "modelledFacts: the surface binding names no compose step"
+
+    for step in modelledStepList do
+        yield! resolveTarget "modelledFacts compose step" step
+
+        if not (stepTakesFirst step typeof<ServerApp>) then
+            sprintf "modelledFacts compose step %A: it is not a builder taking ServerApp first" (str "member" step)
+
+    yield! composeStepFindings p "modelledFacts" "§P3.27" modelledSteps
+
     // A declassification routine: every registered member is bound to a field of the routine and every field is a
     // member's, each operation token is bound to the member of forge's code that holds its operation id and that member
     // holds the id the binding states, every id named unregistered is one forge holds and carries a reason, and the
@@ -5471,6 +5646,11 @@ let tests =
             let p = load ()
             expectNone (answerGateFindings p (readVector p))
         }
+        test
+            "a modelled-facts node names a registered backend, and gives its tools over model inference and a fact tier" {
+            let p = load ()
+            expectNone (modelledFactsFindings p (readVector p))
+        }
 
         test "a schedule's zone is one the time-zone database names, standing beside a schedule" {
             let p = load ()
@@ -5616,6 +5796,7 @@ let tests =
             let knowledgeWith = vectorWith narrativeKnowledgeFindings
             let addressWith = vectorWith narrativeAddressFindings
             let gateWith = edited answerGateFindings
+            let modelledWith = edited modelledFactsFindings
             let zoneWith = edited scheduleZoneFindings
             let addresseeWith = edited audienceFindings
             let forecastWith = edited forecastFindings
@@ -5805,6 +5986,27 @@ let tests =
                 surfaceFindings
                     (withBinding (fun t -> t.Replace("\"declareWithCalendar\"", "\"plantedDeclare\"")))
                     surface
+                "a modelled-facts tools builder that is not there",
+                surfaceFindings
+                    (withBinding (fun t ->
+                        t.Replace("\"member\": \"withModelledFactTools\"", "\"member\": \"withPlantedTools\"")))
+                    surface
+                "a modelled-facts backend bound to a builder that is not there",
+                surfaceFindings
+                    (withBinding (fun t ->
+                        t.Replace(
+                            "\"member\": \"withPostgresModelledFactStore\"",
+                            "\"member\": \"withPlantedModelledFactStore\""
+                        )))
+                    surface
+                "a modelled-facts backend token the registry does not carry",
+                surfaceFindings
+                    (withBinding (fun t -> t.Replace("\"postgres\": { \"assembly\"", "\"sqlite\": { \"assembly\"")))
+                    surface
+                "a modelled-facts compose step brought by a later profile",
+                surfaceFindings
+                    (withBinding (fun t -> t.Replace("\"since\": \"profile 8.7;", "\"since\": \"profile 99.0;")))
+                    surface
                 "a forecasts compose step brought by a later profile",
                 surfaceFindings
                     (withBinding (fun t -> t.Replace("\"since\": \"profile 7.18;", "\"since\": \"profile 99.0;")))
@@ -5943,6 +6145,34 @@ let tests =
                 gateWith "reject-answer-gate-without-tier" "\"mode\":\"annotate\"" "\"mode\":\"off\""
                 "the without-tier vector also without model inference",
                 gateWith "reject-answer-gate-without-tier" "\"layers\":[\"ai\"]" "\"layers\":[]"
+                "the accepted modelled-facts node without model inference",
+                modelledWith "modelled-facts" "\"layers\":[\"ai\"]" "\"layers\":[]"
+                "the accepted modelled-facts node without a fact tier",
+                modelledWith "modelled-facts" "\"EnabledFactStore\"" "\"NoFactStore\""
+                "an accepted modelled-facts node on a backend the profile does not register",
+                modelledWith "modelled-facts" "\"backend\":\"postgres\"" "\"backend\":\"Postgres\""
+                "the accepted modelled-facts node without its tools, so no accepted node gives them",
+                modelledWith "modelled-facts" "\"assistantTools\":\"true\"" "\"assistantTools\":\"false\""
+                "the unknown-backend vector given a registered backend",
+                modelledWith "reject-modelled-facts-unknown-backend" "\"backend\":\"sqlite\"" "\"backend\":\"blob\""
+                "the without-ai vector's node given the rag layer",
+                modelledWith "reject-modelled-fact-tools-without-ai" "\"layers\":[]" "\"layers\":[\"rag\"]"
+                "the without-tier vector's node keeping its store alone",
+                modelledWith
+                    "reject-modelled-fact-tools-without-tier"
+                    "\"assistantTools\":\"true\""
+                    "\"assistantTools\":\"false\""
+                "the without-tier vector also without model inference",
+                modelledWith "reject-modelled-fact-tools-without-tier" "\"layers\":[\"ai\"]" "\"layers\":[]"
+                "a modelled-facts class dropped from the registry",
+                modelledFactsFindings
+                    (registryWith "\"modelled-fact-tools-without-tier\"" "\"planted-class\"")
+                    (readVector p)
+                "a modelled-facts node the registry does not carry",
+                documentFindings {
+                    p with
+                        Document = p.Document.Replace("### §P3.27 `modelledFacts`", "### §P3.27 `plantedFacts`")
+                }
                 "an answer-gate class dropped from the registry",
                 answerGateFindings
                     {
