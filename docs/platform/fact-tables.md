@@ -262,18 +262,18 @@ late commit in a long history costs what the history costs. A decorator stands b
 the writer, so a decorator that does not carry a capability hides it, and nothing fails.
 
 **Build a decorator on `FactTableWriterDecorator`.** Every member is the decorated writer's until
-overridden, and every capability the decorated writer has is carried, by construction:
+overridden, and every capability the decorated writer has is carried, by construction. Over the
+writer `inner` a host composes:
 
-```fsharp
-let auditing (audit: string -> unit) (inner: IFactTableWriter) : IFactTableWriter =
-    { new FactTableWriterDecorator(inner) with
-        override _.Commit(scope, runId) = async {
-            let! result = inner.Commit(scope, runId)
-            audit runId
-            return result
-        }
+```fsharp skip=fragment
+{ new FactTableWriterDecorator(inner) with
+    override _.Commit(scope, runId) = async {
+        let! result = inner.Commit(scope, runId)
+        // what the decorator adds, after the commit
+        return result
     }
-    :> IFactTableWriter
+}
+:> IFactTableWriter
 ```
 
 Every decorator the platform composes (the change signal, the delivery and tolerance triggers, the
