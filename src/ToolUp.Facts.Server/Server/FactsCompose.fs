@@ -672,14 +672,26 @@ module FactsCompose =
             // `ICitableReferenceKind` the deployment registered, and a
             // `calc:` reference is derived again, and a `fcst:` reference fitted
             // or scored again, against the calculations, forecasts and model
-            // lines the options registered (none, no kind).
+            // lines the options registered (none, no kind). An `mfact:`
+            // reference is read again from the modelled fact store whenever
+            // one is composed, by whichever builder; that kind is the gate's
+            // own, so it is listed last and a registered kind of the same name
+            // never stands in for it.
             .AddSingleton<INarrativeGroundingGate>(
                 Func<IServiceProvider, INarrativeGroundingGate>(fun sp ->
+                    let disclosure = sp.GetRequiredService<IFactDisclosureGate>()
+
+                    let published =
+                        tryService<IModelledFactStore> sp
+                        |> Option.map (fun store ->
+                            ModelledFactCitation.kind store disclosure :> ICitableReferenceKind)
+                        |> Option.toList
+
                     FactNarrativeGroundingGate(
                         sp.GetRequiredService<IFactStore>(),
-                        sp.GetRequiredService<IFactDisclosureGate>(),
+                        disclosure,
                         tryService<Grounding.IMetricRegistry> sp,
-                        sp.GetServices<ICitableReferenceKind>() |> List.ofSeq,
+                        (sp.GetServices<ICitableReferenceKind>() |> List.ofSeq) @ published,
                         sp.GetRequiredService<IGroundingCertificateIssuer>(),
                         NarrativeGrounding.defaultPolicy,
                         tryService<NarrativeCalculations> sp
@@ -2050,6 +2062,10 @@ module FactsCompose =
     /// `withPostgresModelledFactStore`) wins whichever is composed first: this
     /// registers the blob store only where no `IModelledFactStore` is
     /// registered yet.
+    ///
+    /// With a modelled fact store composed, the narrative grounding gate
+    /// admits a published model output cited as `mfact:<id>`
+    /// (`ModelledFactCitation`); without one it refuses the prefix.
     ///
     /// ```fsharp skip=fragment
     /// ServerApp.empty

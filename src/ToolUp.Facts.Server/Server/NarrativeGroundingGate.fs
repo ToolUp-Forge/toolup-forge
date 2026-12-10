@@ -91,6 +91,15 @@ open ToolUp.Platform.Compose
 // its monitoring has suspended (`ModelLineMonitoring`) is withheld at such a
 // surface, the suspension named with its reason and date as the policy; in
 // the conversation it holds only as stated with the warning beside it.
+//
+// **Published model outputs.** A model's published output is a `ModelledFact`,
+// never a Fact, and is cited only as an `mfact:` reference
+// (`ModelledFactCitation`): re-read from the modelled fact store in the
+// caller's scope, checked to be its own record, judged at the surface and
+// compared at its stated precision. The kind exists when a modelled fact store
+// is composed. A modelled fact id cited bare, or a Fact id cited as `mfact:`,
+// resolves to nothing, and the certificate seals each modelled fact it admits
+// with its model's provenance, beside the Facts.
 
 /// What one reference resolved to, as the pure check reads it.
 type GroundingResolution =
@@ -946,16 +955,17 @@ module NarrativeGrounding =
                     [ offence loc claim (MisstatedValue(reference, s, current)) ]
                 | _ -> []
 
-        // An authorised calculation, a declared forecast or a view figure the
-        // document cites is an admission too, and so is a passage cited for
-        // context: the certificate seals each where it is cited, beside the
-        // Facts.
+        // An authorised calculation, a declared forecast, a view figure or a
+        // published model output the document cites is an admission too, and
+        // so is a passage cited for context: the certificate seals each where
+        // it is cited, beside the Facts.
         let calculation (loc: string) (reference: string) : (string * NarrativeCitation) list =
             match referenceKind reference with
             | kind, _ when
                 kind = AuthorisedCalculation.ReferenceKind
                 || kind = DeclaredForecast.ReferenceKind
                 || kind = ViewCitation.ReferenceKind
+                || kind = ModelledFactCitation.ReferenceKind
                 || kind = NarrativeCitation.KnowledgeKind
                   ->
                   [
@@ -1119,6 +1129,17 @@ type FactNarrativeGroundingGate
         viewKind.IsSome
         && fst (NarrativeGrounding.referenceKind reference) = ViewCitation.ReferenceKind
 
+    /// The modelled fact kind, when a modelled fact store is composed.
+    let modelledKind =
+        match kindsByName.TryFind ModelledFactCitation.ReferenceKind with
+        | Some(:? IModelledFactCitationKind as modelled) -> Some modelled
+        | _ -> None
+
+    /// Is `reference` a published model output this gate re-reads?
+    let isModelledFact (reference: string) =
+        modelledKind.IsSome
+        && fst (NarrativeGrounding.referenceKind reference) = ModelledFactCitation.ReferenceKind
+
     /// Is `reference` an authorised calculation this gate derives itself?
     let isCalculation (reference: string) =
         not (NarrativeCalculations.isEmpty calculations)
@@ -1141,18 +1162,25 @@ type FactNarrativeGroundingGate
            | Some(name, _, _, _, _, _, _, _) -> (NarrativeForecasts.tryFind name forecasts).IsNone
            | None -> false
 
-    let currentOf (fact: Fact) : GroundingResolution =
-        let metric = registry |> Option.bind (fun r -> r.TryGetMetric fact.Metric.Value)
-        let rendering = FactRendering.renderFor metric fact.Value
+    /// A value of `metric` as the check reads it, whether a Fact's or a
+    /// published model output's: its rendering, its number, and whether a
+    /// stated `%` reads it as a fraction.
+    let figureOf (metric: MetricRef) (value: FactValue) : string * decimal option * bool =
+        let metric = registry |> Option.bind (fun r -> r.TryGetMetric metric.Value)
+        let rendering = FactRendering.renderFor metric value
 
         let value =
-            match fact.Value with
+            match value with
             | Scalar d -> Some(DecimalText.toDecimal d)
             | _ -> None
 
         let asFraction =
             metric |> Option.exists (fun m -> m.DisplayFormat.Style = DisplayStyle.Percent)
 
+        rendering, value, asFraction
+
+    let currentOf (metric: MetricRef) (value: FactValue) : GroundingResolution =
+        let rendering, value, asFraction = figureOf metric value
         GroundingCurrent([ rendering ], value, asFraction)
 
     /// Each Fact id's resolution, and the subject of each current one.
@@ -1177,7 +1205,7 @@ type FactNarrativeGroundingGate
                             if head.FactId <> id then
                                 return id, GroundingSuperseded(Some head.FactId), None
                             else
-                                return id, currentOf fact, Some(Fact.subjectRendering fact.Subject)
+                                return id, currentOf fact.Metric fact.Value, Some(Fact.subjectRendering fact.Subject)
                         | Some(FactNotDisclosable policyRef) -> return id, GroundingWithheld policyRef, None
                         | None -> return id, GroundingWithheld "unknown-fact", None
                 })
@@ -1287,9 +1315,42 @@ type FactNarrativeGroundingGate
             | ViewCitationRefused _ -> return reference, GroundingUnresolved, None
     }
 
+    /// An `mfact:` reference, re-read from the modelled fact store for
+    /// `principal` at `surface`, and the record with its rendering when it
+    /// holds. A refusal is unresolved, its reason the kind's
+    /// (`ModelledFactCitation.describe`).
+    let resolveModelledFact
+        (scope: ResolvedScope)
+        (principal: string)
+        (surface: FactEgressSurface)
+        (reference: string)
+        =
+        async {
+            match modelledKind with
+            | None -> return reference, GroundingUnregisteredKind ModelledFactCitation.ReferenceKind, None
+            | Some modelled ->
+                let _, id = NarrativeGrounding.referenceKind reference
+                let! check = modelled.Recheck(scope, principal, surface, id)
+
+                match check with
+                | ModelledFactCitationHolds fact ->
+                    let rendering, value, asFraction = figureOf fact.Metric fact.Value
+                    return reference, GroundingCurrent([ rendering ], value, asFraction), Some(fact, rendering)
+                | ModelledFactCitationWithheld policyRef -> return reference, GroundingWithheld policyRef, None
+                | ModelledFactCitationRefused _ -> return reference, GroundingUnresolved, None
+        }
+
+    /// The record of each re-read reference that holds, by reference.
+    let recordsOf (resolved: (string * GroundingResolution * 'record option)[]) : Map<string, 'record> =
+        resolved
+        |> Array.choose (fun (r, _, record) -> record |> Option.map (fun record -> r, record))
+        |> Map.ofArray
+
     /// How every reference `document` cites resolves in `scope` for
-    /// `principal` at `surface`, the subject of each current Fact, and the
-    /// record of each authorised calculation and declared forecast that holds.
+    /// `principal` at `surface`, the subject of each current Fact and
+    /// published model output, and the record of each authorised calculation,
+    /// declared or model-backed forecast, view figure and published model
+    /// output that holds.
     let resolving
         (scope: ResolvedScope)
         (principal: string)
@@ -1307,6 +1368,7 @@ type FactNarrativeGroundingGate
             let forecast, declared = declared |> List.partition isForecast
             let modelled, forecast = forecast |> List.partition isModelForecast
             let viewed, declared = declared |> List.partition isView
+            let published, declared = declared |> List.partition isModelledFact
 
             let! facts, subjects = resolveFacts scope principal surface factIds
 
@@ -1332,6 +1394,11 @@ type FactNarrativeGroundingGate
 
             let! read = viewed |> List.map (resolveView scope principal surface) |> Async.Sequential
 
+            let! reread =
+                published
+                |> List.map (resolveModelledFact scope principal surface)
+                |> Async.Sequential
+
             let resolutions =
                 Map.fold
                     (fun acc k v -> Map.add k v acc)
@@ -1342,34 +1409,33 @@ type FactNarrativeGroundingGate
                             fitted |> Array.map (fun (r, g, _) -> r, g)
                             scored |> Array.map (fun (r, g, _) -> r, g)
                             read |> Array.map (fun (r, g, _) -> r, g)
+                            reread |> Array.map (fun (r, g, _) -> r, g)
                         ]
                     ))
                     facts
 
-            let records =
-                derived
-                |> Array.choose (fun (r, _, record) -> record |> Option.map (fun record -> r, record))
-                |> Map.ofArray
+            let publishedRecords = recordsOf reread
 
-            let forecastRecords =
-                fitted
-                |> Array.choose (fun (r, _, record) -> record |> Option.map (fun record -> r, record))
-                |> Map.ofArray
-
-            let modelRecords =
-                scored
-                |> Array.choose (fun (r, _, record) -> record |> Option.map (fun record -> r, record))
-                |> Map.ofArray
-
-            let viewRecords =
-                read
-                |> Array.choose (fun (r, _, record) -> record |> Option.map (fun record -> r, record))
-                |> Map.ofArray
+            // A published model output is about a subject as a Fact is, so a
+            // key naming it is a key.
+            let subjects =
+                publishedRecords
+                |> Map.fold
+                    (fun acc reference (fact: ModelledFact, _) ->
+                        Map.add reference (Fact.subjectRendering fact.Subject) acc)
+                    subjects
 
             let resolve reference =
                 resolutions.TryFind reference |> Option.defaultValue GroundingUnresolved
 
-            return resolve, subjects.TryFind, records, forecastRecords, modelRecords, viewRecords
+            return
+                resolve,
+                subjects.TryFind,
+                recordsOf derived,
+                recordsOf fitted,
+                recordsOf scored,
+                recordsOf read,
+                publishedRecords
         }
 
     let checkWith
@@ -1380,7 +1446,7 @@ type FactNarrativeGroundingGate
         (options: GroundingCheckOptions)
         =
         async {
-            let! resolve, subjectOf, _, _, _, _ = resolving scope principal surface document
+            let! resolve, subjectOf, _, _, _, _, _ = resolving scope principal surface document
             return NarrativeGrounding.checkWith policy resolve subjectOf options document
         }
 
@@ -1449,7 +1515,7 @@ type FactNarrativeGroundingGate
         // caller's record of the verdict, and a disagreement is refused
         // rather than sealed either way.
         member _.CertifyWith(scope, principal, surface, narrativeId, document, options, citations) = async {
-            let! resolve, subjectOf, records, forecastRecords, modelRecords, viewRecords =
+            let! resolve, subjectOf, records, forecastRecords, modelRecords, viewRecords, publishedRecords =
                 resolving scope principal surface document
 
             match NarrativeGrounding.admissionsWith policy resolve subjectOf options document with
@@ -1467,7 +1533,9 @@ type FactNarrativeGroundingGate
                 // with its method, inputs, as-of, horizon, points and backtest;
                 // a model-backed one, with its line, artifact, as-of and the support
                 // its inputs lay inside; a view figure it read again, with the
-                // view, its arguments, the read, the point and its facts.
+                // view, its arguments, the read, the point and its facts; a
+                // published model output it read again, with what it is about
+                // and its model's provenance.
                 let admissions =
                     admissions
                     |> List.map (fun admission ->
@@ -1484,6 +1552,11 @@ type FactNarrativeGroundingGate
                             match viewRecords.TryFind admission.Reference with
                             | Some record -> ViewCitation.admission admission.Location record
                             | None -> admission
+                        | _ when admission.Kind = ModelledFactCitation.ReferenceKind ->
+                            match publishedRecords.TryFind admission.Reference with
+                            | Some(fact, rendering) ->
+                                ModelledFactCitation.admission admission.Location admission.Reference rendering fact
+                            | None -> admission
                         | _ -> admission)
 
                 let found = admissions |> List.map _.Reference |> set
@@ -1492,6 +1565,7 @@ type FactNarrativeGroundingGate
                     kind = AuthorisedCalculation.ReferenceKind
                     || kind = DeclaredForecast.ReferenceKind
                     || kind = ViewCitation.ReferenceKind
+                    || kind = ModelledFactCitation.ReferenceKind
                     || kind = NarrativeCitation.KnowledgeKind
 
                 let recorded =

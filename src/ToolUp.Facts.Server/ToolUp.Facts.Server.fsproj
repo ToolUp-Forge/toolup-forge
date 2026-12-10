@@ -184,6 +184,10 @@
              resolves a model-backed fcst reference through. After the
              forecasts (it states its forecast as one), before the gate. -->
         <Compile Include="Server\ForecastWithModelTool.fs" />
+        <!-- The mfact reference kind: a published model output re-read from
+             the modelled fact store and judged at the narrative's surface.
+             After the store and the certificate, before the gate. -->
+        <Compile Include="Server\NarrativeModelledFacts.fs" />
         <!-- The narrative grounding gate: every number in a model-written
              narrative must be a current, disclosable Fact reference stating
              its value. After the certificate files (it certifies a published
