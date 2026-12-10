@@ -200,6 +200,7 @@
         "src/ToolUp.Facts.Server/Server/FactBrowseHandler.fs": 1,
         "src/ToolUp.Facts.Server/Server/FactTool.fs": 1,
         "src/ToolUp.Facts.Server/Server/FactsCompose.fs": 2,
+        "src/ToolUp.Facts.Server/Server/ModelledFactQueryTool.fs": 1,
         "src/ToolUp.Forms.Server/Server/FormsCompose.fs": 13,
         "src/ToolUp.Graph.Projection/EntityGraphProjector.fs": 2,
         "src/ToolUp.KnowledgeBase.Server/Server/AICompose.fs": 1,
