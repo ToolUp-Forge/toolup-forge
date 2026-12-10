@@ -4,7 +4,7 @@ open System
 open System.IO
 open Expecto
 // The shipped wire codec + the generated `JobDefinition` decoder, for
-// the Phase 9c.F serialiser round-trip below. Opened BEFORE
+// the serialiser round-trip below. Opened BEFORE
 // `ToolUp.Platform` so the platform's own type names win the
 // last-declaration-wins resolution.
 open ToolUp.Remoting
@@ -26,10 +26,9 @@ open ToolUp.Platform.Jobs
 // ordering, due-job filtering. Cron-parser correctness is exercised
 // separately in `CronExpressionTests` since that module is pure.
 //
-// Phase 9c.F added the assertions Phase 9c deferred "until a second
-// implementation exists" — the `JobRetryPolicy` and `ShardKey`
-// round-trips, and the wire round-trip of a stored `JobDefinition`.
-// The RESTART arm lives in `restartTests` below rather than here,
+// The pack also holds the portability assertions — the
+// `JobRetryPolicy` and `ShardKey` round-trips, and the wire round-trip
+// of a stored `JobDefinition`. The RESTART arm lives in `restartTests` below rather than here,
 // because it needs something `factory` cannot express: a second store
 // instance over the SAME durable substrate.
 
@@ -90,7 +89,7 @@ let tests (name: string) (factory: unit -> IJobStore * string * string) =
         Warning = None
     }
 
-    /// Phase 319 — an `ExternalHandle` with every field distinct, so a
+    /// An `ExternalHandle` with every field distinct, so a
     /// round-trip test can tell a genuinely-preserved handle from one
     /// the converter reconstructed with defaults or field-swapped.
     let mkHandle (scopeId: string) (nativeRef: string) : ExternalHandle = {
@@ -101,7 +100,7 @@ let tests (name: string) (factory: unit -> IJobStore * string * string) =
         SubmittedAt = DateTime(2026, 8, 4, 11, 22, 33, DateTimeKind.Utc)
     }
 
-    /// Phase 319 — a run parked in `AwaitingExternal`: open (no
+    /// A run parked in `AwaitingExternal`: open (no
     /// `CompletedAt`, no `DurationMs`) and carrying its handle, exactly
     /// the shape `JobResult.HandedOff` produces.
     let mkAwaitingRun (job: JobDefinition) attempt (handle: ExternalHandle) : JobRun = {
@@ -508,7 +507,7 @@ let tests (name: string) (factory: unit -> IJobStore * string * string) =
             Expect.isTrue (asSet.Contains scopeB) "scope B listed"
         }
 
-        // ─── Phase 319 — external hand-off persistence ───────────
+        // ─── External hand-off persistence ───────────
         //
         // Two obligations an implementation takes on: round-trip the
         // `ExternalHandle` on a `JobRun`, and answer
@@ -711,13 +710,11 @@ let tests (name: string) (factory: unit -> IJobStore * string * string) =
             Expect.isNone awaiting.Head.ExternalHandle "and it is honestly reported as handle-less"
         }
 
-        // ─── Phase 9c.F — the deferred portability assertions ─────
+        // ─── The portability assertions ─────
         //
-        // Phase 9c wrote `JobRetryPolicy.defaults` and `ShardKey = None`
-        // into `mkRegistration` above and asserted nothing about either,
-        // deferring the assertions "until a second implementation
-        // exists". One does (Phase 9c.E), so these are what that
-        // deferral owed. Each is about a field the SDK itself never
+        // `mkRegistration` above writes `JobRetryPolicy.defaults` and
+        // `ShardKey = None`; these assert that a non-default value of
+        // each survives the store. Each is about a field the SDK itself never
         // reads — which is exactly why a store can drop one and stay
         // green on every other case in this pack.
 
@@ -906,12 +903,9 @@ let tests (name: string) (factory: unit -> IJobStore * string * string) =
 /// whether a write survives the process that made it, and no amount of
 /// asking one live object can answer it.
 ///
-/// This is the half of Phase 9c.A' that outlived its own phase. 9c.A'
-/// proposed a journal on the premise that the shipped default was not
-/// durable; the premise was wrong — `BlobJobStore` writes through
-/// `IBlobStorage` — but the assertion it was going to make was never
-/// written down anywhere, and an unasserted durability claim is the
-/// kind that stays true until it quietly does not.
+/// `BlobJobStore` writes through `IBlobStorage`, so it is durable; this
+/// arm is what asserts it, because an unasserted durability claim is
+/// the kind that stays true until it quietly does not.
 let restartTests (name: string) (factory: unit -> ReopenableStore) =
 
     let mkDefinition (scopeId: string) (handler: string) : JobDefinition = {
