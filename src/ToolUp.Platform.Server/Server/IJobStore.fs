@@ -4,17 +4,17 @@ open ToolUp.Platform
 
 // ─── IJobStore ────────────────────────────────────────────────────
 //
-// Server-side persistence interface for the background-job substrate
-// (Phase 9b). Stores `JobDefinition`s and per-attempt `JobRun`s,
+// Server-side persistence interface for the background-job substrate.
+// Stores `JobDefinition`s and per-attempt `JobRun`s,
 // scoped strictly per `ScopeId` for team isolation (GP 4).
 //
-// **Async at every boundary** (Phase 9c Rule 2). Even the in-process
+// **Async at every boundary** (portability rule 2). Even the in-process
 // blob-backed default reads / writes through `IBlobStorage`'s async
 // surface so a distributed-store companion (Akka.Persistence journal,
 // Orleans grain state, EventGrid + cosmos) drops in without changing
 // any caller. No `unit -> 'T` shortcuts.
 //
-// **Identity by value** (Phase 9c Rule 1). All lookups take `JobId`
+// **Identity by value** (portability rule 1). All lookups take `JobId`
 // (`Guid`) and `ScopeId` (`string`) — never an in-memory handle. A
 // caller that persists a `JobId` to its own store and revives it days
 // later gets the same lookup behaviour from any implementation.
@@ -26,8 +26,8 @@ open ToolUp.Platform
 // mis-scoped lookup fails to find rather than leaking another team's
 // jobs.
 //
-// **Precision is carried on the data, not the store** (Phase 9c Rule
-// 6). `JobDefinition.Precision : JobPrecision` records each job's
+// **Precision is carried on the data, not the store** (portability
+// rule 6). `JobDefinition.Precision : JobPrecision` records each job's
 // declared firing precision; the store persists and returns the
 // value verbatim and does not validate or enforce it. Precision
 // rejection (e.g. `Second` on an in-process scheduler) lives in
@@ -108,6 +108,19 @@ type IJobStore =
     /// definition.
     abstract ListJobsUnderKey: scopeId: string * handler: string * shardKey: string -> Async<JobDefinition list>
 
+    /// The `Active` jobs in `scopeId` whose trigger is `OnEvent eventType`, in
+    /// `CreatedAt` ascending order: the jobs an event of that type dispatches.
+    /// The scheduler asks this on every event written.
+    ///
+    /// **Implementations MUST NOT satisfy this by reading every job in the
+    /// scope:** the answer costs what the event triggers, however many jobs
+    /// of other kinds and other event types the scope holds. Index on the
+    /// event type, in the write that saves the definition, so a job saved or
+    /// cancelled through one instance is answered by the next lookup through
+    /// any other: the blob-backed default keeps an `_on-event` secondary
+    /// index and re-verifies each job it resolves against its definition.
+    abstract EventTriggeredJobs: scopeId: string * eventType: string -> Async<JobDefinition list>
+
     /// Mutating overload — replaces the existing record under
     /// `(scopeId, jobId)`. The scheduler uses this on every status
     /// transition (`NextRunAt`, `LastRunAt`, `LastRunStatus`,
@@ -118,7 +131,7 @@ type IJobStore =
     /// read-modify-write and relies on `InProcessJobScheduler` holding
     /// a per-`JobId` lease on `IDistributedLock` around the cycle,
     /// while distributed implementations rely on
-    /// `IConditionalBlobStorage.UploadWithETag` (Phase 9c follow-up).
+    /// `IConditionalBlobStorage.UploadWithETag`.
     abstract Update: definition: JobDefinition -> Async<Result<unit, JobStoreError>>
 
     /// Idempotency lookup — returns the existing `JobId` if any job
@@ -159,7 +172,7 @@ type IJobStore =
     /// satisfies it.
     abstract DueJobs: scopeId: string * now: System.DateTime -> Async<JobDefinition list>
 
-    /// Phase 319 — every run in `scopeId` currently sitting in
+    /// Every run in `scopeId` currently sitting in
     /// `JobRunStatus.AwaitingExternal`, newest first, capped at `limit`.
     /// The scheduler's reconciliation pass calls this once per scope per
     /// tick, polls each returned run's `ExternalHandle`, and drives it to

@@ -94,6 +94,7 @@ let private registeredTests =
         IFactTableWriterContract.decoratorTests
             "DelegateTableWriter, for a table it does not hold"
             IFactTableWriterContract.delegatePassThrough
+        IFactTableWriterContract.capabilityTests
         IFactTableWriterContract.exclusivityTests "DefaultFactTableWriter" IFactTableWriterContract.defaultWriterFactory
         IFactTableWriterContract.exclusivityTests "DelegateTableWriter" IFactTableWriterContract.delegateWriterFactory
         IFactTableWriterContract.exclusivityTests

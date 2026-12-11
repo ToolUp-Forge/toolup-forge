@@ -1789,8 +1789,8 @@ type internal FactTableRunObservation = {
 
 /// The reads a writer offers narrower than `Runs`: observing one committed
 /// run, and a table's run history by its keys. A writer that keeps its runs
-/// implements them; a decorator forwards them through
-/// `FactTableRunObservation`, as it forwards the orphan sweep.
+/// implements them; a decorator built on `FactTableWriterDecorator` carries
+/// them, as it carries the orphan sweep.
 type internal IFactTableRunObservation =
     /// The run `runId` of `tableId` and its standing; `None` when the run is
     /// not on the table's record.
@@ -1827,6 +1827,29 @@ module internal FactTableRunObservation =
                 | held -> held |> List.map (fun p -> p.To, p.From) |> List.max |> Some
         })
 
+    /// The writer types the fallback below has warned about.
+    let private warned = Collections.Concurrent.ConcurrentDictionary<Type, unit>()
+
+    /// Where the fallback's warning goes: the platform's default console
+    /// logger. The fallback runs inside a decorator's forwarding, below any
+    /// composed logger, and "once a process" is a process-wide fact, so the
+    /// sink is process-wide too. Mutable only so a test can read the warning.
+    let mutable warn: string -> unit =
+        (ToolUp.Platform.Config.ConsoleLogger.ConsoleLogger() :> ILogger).Warn
+
+    /// Reading `writer`'s runs through `Runs`, which lists the table's whole
+    /// run ledger and reads every run record: one warning a process for each
+    /// writer type that hid the narrower read.
+    let private throughLedger (writer: IFactTableWriter) =
+        let hiding = writer.GetType()
+
+        if warned.TryAdd(hiding, ()) then
+            warn (
+                sprintf
+                    "[FactTableRunObservation] the fact-table writer '%s' does not carry the narrow run reads, so observing a commit lists the table's whole run ledger and reads every run record. Build a decorator on FactTableWriterDecorator and it carries them. Logged once per process for this type."
+                    hiding.FullName
+            )
+
     /// `Observe` when the writer implements `IFactTableRunObservation`,
     /// otherwise the table's runs, read through `Runs`.
     let observe
@@ -1838,6 +1861,7 @@ module internal FactTableRunObservation =
         match box writer with
         | :? IFactTableRunObservation as observation -> observation.Observe(scope, tableId, runId)
         | _ -> async {
+            throughLedger writer
             let! runs = writer.Runs(scope, tableId)
             return runs |> Result.map (ofRuns runId)
           }
@@ -1852,6 +1876,7 @@ module internal FactTableRunObservation =
         match box writer with
         | :? IFactTableRunObservation as observation -> observation.RunKeys(scope, tableId)
         | _ -> async {
+            throughLedger writer
             let! runs = writer.Runs(scope, tableId)
             return runs |> Result.map (List.map FactTableRunIndex.keyOf)
           }
@@ -1867,6 +1892,7 @@ module internal FactTableRunObservation =
         match box writer with
         | :? IFactTableRunObservation as observation -> observation.RunRecords(scope, tableId, runIds)
         | _ -> async {
+            throughLedger writer
             let! runs = writer.Runs(scope, tableId)
 
             return
@@ -2054,8 +2080,8 @@ module FactTableOrphanSweepReport =
 ///
 /// Both platform writers implement it and run it over the run's scope at
 /// the end of every run they end (commit, rejection, abandonment), so a
-/// refused delete is retried by the scope's next run. A decorator forwards
-/// it to the writer it decorates.
+/// refused delete is retried by the scope's next run. A decorator built on
+/// `FactTableWriterDecorator` forwards it to the writer it decorates.
 type IFactTableOrphanSweep =
     /// Sweep a scope: delete the staged rows, and the provenance the writer
     /// does not keep, of every run its ledger records as ended, and report
@@ -2212,6 +2238,81 @@ module FactTableOrphanSweep =
 
             return! go candidates FactTableOrphanSweepReport.empty
         }
+
+/// A decorator over a fact-table writer: every member is `inner`'s until
+/// overridden, and every optional capability `inner` has — the orphan sweep
+/// and the narrow run reads a trigger observes a commit through — is carried,
+/// by construction. Write a decorator as an object expression over it that
+/// overrides only what it changes:
+///
+///     { new FactTableWriterDecorator(inner) with
+///         override _.Commit(scope, runId) = async { ... inner.Commit(scope, runId) ... } }
+///
+/// A decorator written directly over `IFactTableWriter` carries none of them:
+/// its sweep reclaims nothing, and observing its commits reads the table's
+/// whole run ledger, with one warning a process naming its type.
+///
+/// The sweep and the run reads go to `inner`, not through the overrides: a
+/// decorator that changes what `Runs` or `Status` answers changes those
+/// members only.
+type FactTableWriterDecorator(inner: IFactTableWriter) =
+
+    /// `inner.OpenRun`, unless overridden. A decorator hands the provenance
+    /// and the options on untouched; an omitted one stays omitted.
+    abstract OpenRun:
+        scope: ResolvedScope * tableId: string * ?provenance: FactTableRunProvenance * ?options: FactTableRunOptions ->
+            Async<Result<FactTableRunRecord, FactTableWriteError>>
+
+    default _.OpenRun(scope, tableId, ?provenance, ?options) =
+        inner.OpenRun(scope, tableId, ?provenance = provenance, ?options = options)
+
+    /// `inner.WriteRows`, unless overridden.
+    abstract WriteRows:
+        scope: ResolvedScope * runId: string * rows: FactTableRow list ->
+            Async<Result<FactTableRunRecord, FactTableWriteError>>
+
+    default _.WriteRows(scope, runId, rows) = inner.WriteRows(scope, runId, rows)
+
+    /// `inner.Commit`, unless overridden.
+    abstract Commit: scope: ResolvedScope * runId: string -> Async<Result<FactTableCommit, FactTableWriteError>>
+    default _.Commit(scope, runId) = inner.Commit(scope, runId)
+
+    /// `inner.Abandon`, unless overridden.
+    abstract Abandon:
+        scope: ResolvedScope * runId: string * reason: string -> Async<Result<FactTableRunRecord, FactTableWriteError>>
+
+    default _.Abandon(scope, runId, reason) = inner.Abandon(scope, runId, reason)
+
+    /// `inner.Runs`, unless overridden.
+    abstract Runs: scope: ResolvedScope * tableId: string -> Async<Result<FactTableRunRecord list, FactTableWriteError>>
+    default _.Runs(scope, tableId) = inner.Runs(scope, tableId)
+
+    /// `inner.Status`, unless overridden.
+    abstract Status: scope: ResolvedScope * tableId: string -> Async<Result<FactTableStatus, FactTableWriteError>>
+    default _.Status(scope, tableId) = inner.Status(scope, tableId)
+
+    interface IFactTableWriter with
+        member this.OpenRun(scope, tableId, ?provenance, ?options) =
+            this.OpenRun(scope, tableId, ?provenance = provenance, ?options = options)
+
+        member this.WriteRows(scope, runId, rows) = this.WriteRows(scope, runId, rows)
+        member this.Commit(scope, runId) = this.Commit(scope, runId)
+        member this.Abandon(scope, runId, reason) = this.Abandon(scope, runId, reason)
+        member this.Runs(scope, tableId) = this.Runs(scope, tableId)
+        member this.Status(scope, tableId) = this.Status(scope, tableId)
+
+    interface IFactTableOrphanSweep with
+        member _.SweepOrphans(scope) = FactTableOrphanSweep.sweep inner scope
+
+    interface IFactTableRunObservation with
+        member _.Observe(scope, tableId, runId) =
+            FactTableRunObservation.observe inner scope tableId runId
+
+        member _.RunKeys(scope, tableId) =
+            FactTableRunObservation.keys inner scope tableId
+
+        member _.RunRecords(scope, tableId, runIds) =
+            FactTableRunObservation.records inner scope tableId runIds
 
 /// The default `IFactTableWriter`, over the composed `IFactStore` — so a
 /// declared table is usable before any dedicated table store is composed,
@@ -3356,13 +3457,8 @@ module DeliveryTrigger =
                                 "the commit is off the request path and outside any delivery, so no resolved scope can carry the run"
         }
 
-        { new IFactTableWriter with
-            member _.OpenRun(scope, tableId, ?provenance, ?options) =
-                inner.OpenRun(scope, tableId, ?provenance = provenance, ?options = options)
-
-            member _.WriteRows(scope, runId, rows) = inner.WriteRows(scope, runId, rows)
-
-            member _.Commit(scope, runId) = async {
+        { new FactTableWriterDecorator(inner) with
+            override _.Commit(scope, runId) = async {
                 let! result = inner.Commit(scope, runId)
 
                 match result with
@@ -3391,19 +3487,5 @@ module DeliveryTrigger =
 
                 return result
             }
-
-            member _.Abandon(scope, runId, reason) = inner.Abandon(scope, runId, reason)
-            member _.Runs(scope, tableId) = inner.Runs(scope, tableId)
-            member _.Status(scope, tableId) = inner.Status(scope, tableId)
-          interface IFactTableOrphanSweep with
-              member _.SweepOrphans(scope) = FactTableOrphanSweep.sweep inner scope
-          interface IFactTableRunObservation with
-              member _.Observe(scope, tableId, runId) =
-                  FactTableRunObservation.observe inner scope tableId runId
-
-              member _.RunKeys(scope, tableId) =
-                  FactTableRunObservation.keys inner scope tableId
-
-              member _.RunRecords(scope, tableId, runIds) =
-                  FactTableRunObservation.records inner scope tableId runIds
         }
+        :> IFactTableWriter

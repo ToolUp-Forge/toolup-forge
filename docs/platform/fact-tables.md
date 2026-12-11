@@ -176,6 +176,12 @@ out, and only for an `Open` record. An ended run is refused there, naming its st
 the one-open-run claim that serialises opens, and the commit's writes stay the executing writer's.
 An orphan sweep reclaims only the leftovers of a run that has ended (`FactTableRun.hasEnded`); an
 open run is never swept, and an open run past its cadence reads `Failed` or `Discarded` by the clock.
+The delegate writer's end of a run reclaims that run's leftovers and those of the runs a sweep record
+names as owed (a delete the store refused, a record it could not read), finding a run's provenance and
+method by name; it does not walk the provenance every committed run keeps. A scope with no sweep record
+is walked whole once, and the record is written when that walk leaves nothing at rest. A host's
+`SweepOrphans` walks the whole scope: it reclaims the provenance or method of a run that stopped
+between its terminal record and its own end, and an owed run a concurrent end's record write dropped.
 
 ### One envelope for every kind of run
 
@@ -250,6 +256,47 @@ lineage. With `ImportedRun`, each origin's rows are written `Imported`; team pub
 runs this way. Every writer honours the provenance, and every decorator passes it through untouched.
 `IFactTableWriterContract.provenanceTests` and `IFactTableWriterContract.decoratorTests` check both.
 See [the migration note](../migrations/938-run-provenance-in-the-fact-table-writer.md).
+
+## Decorating a writer
+
+A platform writer offers two capabilities beside `IFactTableWriter`, each found by a type test on the
+writer a caller holds: the orphan sweep (`IFactTableOrphanSweep`), and the narrow run reads a trigger
+observes a commit through and the fact browse pages a table's runs through (one run's record and
+standing, a table's run keys, the named runs' records). A writer that lacks the narrow reads is still
+answered, through `Runs`, which lists the table's whole run ledger and reads every run record, so a
+late commit in a long history costs what the history costs. A decorator stands between the caller and
+the writer, so a decorator that does not carry a capability hides it, and nothing fails.
+
+**Build a decorator on `FactTableWriterDecorator`.** Every member is the decorated writer's until
+overridden, and every capability the decorated writer has is carried, by construction. Over the
+writer `inner` a host composes:
+
+```fsharp skip=fragment
+{ new FactTableWriterDecorator(inner) with
+    override _.Commit(scope, runId) = async {
+        let! result = inner.Commit(scope, runId)
+        // what the decorator adds, after the commit
+        return result
+    }
+}
+:> IFactTableWriter
+```
+
+Every decorator the platform composes (the change signal, the delivery and tolerance triggers, the
+slice-vintage job, the browse notice) is built this way. The sweep and the narrow reads go to the
+decorated writer, not through the overrides: a decorator that changes what `Runs` or `Status` answers
+changes those members only.
+
+**A decorator written directly over `IFactTableWriter` still works**, and carries no capability: its
+sweep reclaims nothing, and observing its commits reads the run ledger. The first such read logs one
+warning a process for that writer type, naming it, on the platform's console logger. The narrow reads
+are internal to the facts tier, so the base class is the only way a decorator outside it carries them.
+
+The release class is additive: `FactTableWriterDecorator` is new, and no existing signature moved.
+`IFactTableWriterContract.capabilityTests` finds every writer type in the shipped assemblies by a scan
+and fails one that implements `IFactTableWriter` without both capabilities, so a new decorator that
+hides one fails it without a case being added; it also walks each shipped decorator, alone and in the
+order a host composes them, over a writer that has both, and holds every read to the capability.
 
 ## Run inputs, period slices, and one open run per table (Phase 994)
 
@@ -517,8 +564,10 @@ with the history, read which area of blob names climbs (an area is the leading f
 - `jobs/definitions` is the scheduler's store. Each event a commit writes asks the scheduler which
   jobs it triggers, and the in-process scheduler answers by reading every stored definition of the
   scope. A slice-vintage binding stores a job for each commit it sees, so that count grows too.
-- `_delegate-tables/runs` and `_delegate-tables/methods` are a delegated table's run records. When
-  the runs declare a method, ending a run reads the runs the table committed before it.
+- `_delegate-tables/runs` and `_delegate-tables/methods` are a delegated table's run records and the
+  methods its runs declared. Ending a run reads no earlier run's record unless a sweep record
+  (`_delegate-tables/sweep.json`) names it as owed, so the count is flat; a scope an earlier release
+  wrote reads them all once, at its first run's end.
 - `_facts` and `_factindex` are the blob fact store. Under the default writer it lists both whole on
   each commit, so the names a listing returns grow with every fact the scope holds, and the fact
   surface it rewrites (`_factsurface`) grows with the metric's history.

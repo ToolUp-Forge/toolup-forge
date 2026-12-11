@@ -173,13 +173,8 @@ module FactTableChangeSignal =
     /// of its table. Every other member passes straight through, the orphan
     /// sweep included. A raise failure never fails the commit.
     let raisingWriter (signal: IFactTableChangeSignal) (inner: IFactTableWriter) : IFactTableWriter =
-        { new IFactTableWriter with
-            member _.OpenRun(scope, tableId, ?provenance, ?options) =
-                inner.OpenRun(scope, tableId, ?provenance = provenance, ?options = options)
-
-            member _.WriteRows(scope, runId, rows) = inner.WriteRows(scope, runId, rows)
-
-            member _.Commit(scope: ResolvedScope, runId) = async {
+        { new FactTableWriterDecorator(inner) with
+            override _.Commit(scope: ResolvedScope, runId) = async {
                 let! outcome = inner.Commit(scope, runId)
 
                 match outcome with
@@ -192,22 +187,8 @@ module FactTableChangeSignal =
 
                 return outcome
             }
-
-            member _.Abandon(scope, runId, reason) = inner.Abandon(scope, runId, reason)
-            member _.Runs(scope, tableId) = inner.Runs(scope, tableId)
-            member _.Status(scope, tableId) = inner.Status(scope, tableId)
-          interface IFactTableOrphanSweep with
-              member _.SweepOrphans(scope) = FactTableOrphanSweep.sweep inner scope
-          interface IFactTableRunObservation with
-              member _.Observe(scope, tableId, runId) =
-                  FactTableRunObservation.observe inner scope tableId runId
-
-              member _.RunKeys(scope, tableId) =
-                  FactTableRunObservation.keys inner scope tableId
-
-              member _.RunRecords(scope, tableId, runIds) =
-                  FactTableRunObservation.records inner scope tableId runIds
         }
+        :> IFactTableWriter
 
     /// The data-change reaction that raises: a landed data object may change
     /// any table of its scope, so the change names none.
@@ -1064,13 +1045,8 @@ module ToleranceTrigger =
 
         let pendingOfUnit = CommitUnit.pendingOfUnit accessor logger flush
 
-        { new IFactTableWriter with
-            member _.OpenRun(scope, tableId, ?provenance, ?options) =
-                inner.OpenRun(scope, tableId, ?provenance = provenance, ?options = options)
-
-            member _.WriteRows(scope, runId, rows) = inner.WriteRows(scope, runId, rows)
-
-            member _.Commit(scope, runId) = async {
+        { new FactTableWriterDecorator(inner) with
+            override _.Commit(scope, runId) = async {
                 let! result = inner.Commit(scope, runId)
 
                 match result with
@@ -1131,19 +1107,5 @@ module ToleranceTrigger =
 
                 return result
             }
-
-            member _.Abandon(scope, runId, reason) = inner.Abandon(scope, runId, reason)
-            member _.Runs(scope, tableId) = inner.Runs(scope, tableId)
-            member _.Status(scope, tableId) = inner.Status(scope, tableId)
-          interface IFactTableOrphanSweep with
-              member _.SweepOrphans(scope) = FactTableOrphanSweep.sweep inner scope
-          interface IFactTableRunObservation with
-              member _.Observe(scope, tableId, runId) =
-                  FactTableRunObservation.observe inner scope tableId runId
-
-              member _.RunKeys(scope, tableId) =
-                  FactTableRunObservation.keys inner scope tableId
-
-              member _.RunRecords(scope, tableId, runIds) =
-                  FactTableRunObservation.records inner scope tableId runIds
         }
+        :> IFactTableWriter

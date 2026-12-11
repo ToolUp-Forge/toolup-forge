@@ -178,6 +178,32 @@ let myJob = {
 scheduler.Schedule(myJob)
 ```
 
+#### Finding the jobs an event triggers
+
+Every event written asks the scheduler which jobs it triggers, so the answer has to cost the same however many jobs the
+scope holds. A scheduler asks its store `IJobStore.EventTriggeredJobs(scopeId, eventType)`: the `Active` jobs whose
+trigger is `OnEvent eventType`. A store answers it from an index of on-event jobs by event type, never by reading
+every job in the scope.
+
+- **The index moves with the definition.** `BlobJobStore` keeps `jobs/{scopeId}/_on-event/{sha256(eventType)}/` and
+  moves it in the `Save` or `Update` that writes the definition: an `Active` job triggered by an event is entered under
+  its event type, and the entry is taken out when the job leaves `Active` or its trigger changes. Each job the index
+  names is read and re-checked against its definition, so a stale entry is never answered. An event therefore costs
+  one listing and a read for each job it triggers; jobs triggered by other events, cron and manual jobs, and jobs that
+  have run and stayed in the store cost it nothing.
+- **Two replicas.** The index lives in the store, not in a replica. A job saved or cancelled through one replica is in
+  the index when its write returns, and the next event on any replica reads the index, so nothing is stale. The one
+  thing a replica remembers is that a scope's index is complete, which never stops being true.
+- **A store an earlier release wrote** has definitions and no index. The first event of such a scope reads every job,
+  as an event did before, enters the on-event jobs in the index and records the scope as indexed; every event after
+  reads the index. No migration step runs and no answer is wrong on the way. While an earlier release is still
+  writing beside this one (a rolling upgrade), a job that release saves after the scope was indexed is not in the
+  index: run the store's index rebuild for the scope (`BlobJobStore.Rebuild`, `MaintenanceApi.RebuildJobIndexes`)
+  once the upgrade is complete, and `IndexConsistencyCheck` reports any such job as unindexed until then.
+- **Release class: breaking.** `IJobStore` gains an abstract member, so a store implemented outside this repository
+  adds it. No caller changes. The migration note is
+  [`docs/migrations/1570-jobs-an-event-triggers.md`](../migrations/1570-jobs-an-event-triggers.md).
+
 ### `Manual` triggers
 
 `Manual`-triggered jobs sit in the registry without an automatic fire path. Trigger explicitly:

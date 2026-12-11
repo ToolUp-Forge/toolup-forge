@@ -1698,6 +1698,14 @@ ToolUp.Facts.FactTableWriteErrorModule (class)
 ToolUp.Facts.FactTableWriteErrorModule.RenderedDefectCap : System.Int32 (literal)
 ToolUp.Facts.FactTableWriteErrorModule.describe(ToolUp.Facts.FactTableWriteError) : System.String
 ToolUp.Facts.FactTableWriteErrorModule.ofTransition(ToolUp.Platform.Grounding.FactTableRunTransitionError) : ToolUp.Facts.FactTableWriteError
+ToolUp.Facts.FactTableWriterDecorator (class)
+ToolUp.Facts.FactTableWriterDecorator..ctor(ToolUp.Facts.IFactTableWriter)
+ToolUp.Facts.FactTableWriterDecorator.Abandon(ToolUp.Platform.ResolvedScope, System.String, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Platform.Grounding.FactTableRunRecord, ToolUp.Facts.FactTableWriteError]]
+ToolUp.Facts.FactTableWriterDecorator.Commit(ToolUp.Platform.ResolvedScope, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Platform.Grounding.FactTableCommit, ToolUp.Facts.FactTableWriteError]]
+ToolUp.Facts.FactTableWriterDecorator.OpenRun(ToolUp.Platform.ResolvedScope, System.String, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.FactTableRunProvenance], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.FactTableRunOptions]) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Platform.Grounding.FactTableRunRecord, ToolUp.Facts.FactTableWriteError]]
+ToolUp.Facts.FactTableWriterDecorator.Runs(ToolUp.Platform.ResolvedScope, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Grounding.FactTableRunRecord], ToolUp.Facts.FactTableWriteError]]
+ToolUp.Facts.FactTableWriterDecorator.Status(ToolUp.Platform.ResolvedScope, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Platform.Grounding.FactTableStatus, ToolUp.Facts.FactTableWriteError]]
+ToolUp.Facts.FactTableWriterDecorator.WriteRows(ToolUp.Platform.ResolvedScope, System.String, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.FactTableRow]) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Platform.Grounding.FactTableRunRecord, ToolUp.Facts.FactTableWriteError]]
 ToolUp.Facts.FactTablesOptions (class)
 ToolUp.Facts.FactTablesOptions..ctor(System.Int32)
 ToolUp.Facts.FactTablesOptions.MemberCap : System.Int32 { get }
