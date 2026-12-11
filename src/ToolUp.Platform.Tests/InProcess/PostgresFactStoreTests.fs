@@ -2130,21 +2130,35 @@ let private liveTests (conn: string) =
                 let chunk = 20_000
 
                 let diagClock = Diagnostics.Stopwatch.StartNew()
+                use diagStop = new Threading.CancellationTokenSource()
+
+                let watcher = async {
+                    while not diagStop.IsCancellationRequested do
+                        do! Async.Sleep 2_000
+
+                        try
+                            use w =
+                                dataSource.CreateCommand(
+                                    "SELECT string_agg(format('pid=%s state=%s wait=%s/%s age=%s blockers=%s xact=%s q=%s', a.pid, a.state, a.wait_event_type, a.wait_event, round(extract(epoch from now() - a.query_start)::numeric, 1), pg_blocking_pids(a.pid), round(extract(epoch from now() - a.xact_start)::numeric, 1), left(a.query, 90)), ' || ') FROM pg_stat_activity a WHERE a.datname = current_database() AND a.pid <> pg_backend_pid() AND a.state <> 'idle'"
+                                )
+
+                            let! line = w.ExecuteScalarAsync() |> Async.AwaitTask
+                            printfn "DIAG watch %.1f s: %O" diagClock.Elapsed.TotalSeconds line
+
+                            use l =
+                                dataSource.CreateCommand(
+                                    "SELECT string_agg(format('%s %s %s %s granted=%s', l.pid, l.locktype, coalesce(l.relation::regclass::text, ''), l.mode, l.granted), ' | ') FROM pg_locks l WHERE l.locktype IN ('relation','advisory','transactionid') AND l.pid <> pg_backend_pid() AND (NOT l.granted OR l.mode LIKE '%Exclusive%')"
+                                )
+
+                            let! locks = l.ExecuteScalarAsync() |> Async.AwaitTask
+                            printfn "DIAG locks %.1f s: %O" diagClock.Elapsed.TotalSeconds locks
+                        with ex ->
+                            printfn "DIAG watch failed: %s" ex.Message
+                }
+
+                Async.Start(watcher, diagStop.Token)
 
                 for start in 0..chunk .. (ScaleSubjects - 1) do
-                    if start > 0 && start <= 2 * chunk then
-                        use stats =
-                            dataSource.CreateCommand(
-                                "SELECT coalesce(last_analyze::text,'-') || ' / ' || coalesce(last_autoanalyze::text,'-') || ' live=' || n_live_tup || ' reltuples=' || (SELECT reltuples FROM pg_class WHERE relname = @t) FROM pg_stat_user_tables WHERE relname = @t"
-                            )
-
-                        stats.Parameters.AddWithValue("t", TestTable) |> ignore
-                        let! line = stats.ExecuteScalarAsync() |> Async.AwaitTask
-                        printfn "DIAG seed before %d at %.1f s: %O" start diagClock.Elapsed.TotalSeconds line
-                        let ids = [ for _ in 1..50 -> Guid.NewGuid().ToString("N") ]
-                        let! p = explainList dataSource scope (Sql.existing TestTable) "ids" ids
-                        printfn "DIAG existing plan before %d: %s" start (p.Replace("\n", " ").Replace("  ", ""))
-
                     printfn "DIAG chunk %d starts at %.1f s" start diagClock.Elapsed.TotalSeconds
 
                     let drafts = [
