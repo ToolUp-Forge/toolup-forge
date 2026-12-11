@@ -101,6 +101,88 @@ let private deploymentDocuments (storage: IBlobStorage) =
     | Ok documents -> documents
     | Error error -> failwithf "the deployment index did not read: %s" (IndexReadError.describe error)
 
+/// A generic product FAQ in Markdown: two top-level sections, one with a
+/// nested one, and a fenced block whose `#` line is code, not a heading.
+let private faqMarkdown =
+    String.concat "\n" [
+        "# Product FAQ"
+        ""
+        "## Returns"
+        ""
+        "Unopened items may be returned within thirty days of delivery for a full refund."
+        ""
+        "### Damaged items"
+        ""
+        "A damaged item is replaced free of charge when reported within seven days."
+        ""
+        "```"
+        "# not a heading"
+        "```"
+        ""
+        "## Shipping"
+        ""
+        "Standard shipping takes three to five working days."
+        ""
+    ]
+
+/// The declared file as Markdown, a format the default extractors read into chunks.
+let private withMarkdownFaqFile (body: string -> string -> unit) =
+    use dir = TempDir.create "collections"
+    let bytes = Encoding.UTF8.GetBytes faqMarkdown
+    File.WriteAllBytes(Path.Combine(dir.Sub "knowledge", "faq.md"), bytes)
+    body dir.Path (hashOf bytes)
+
+/// Every job on the queue, in the order enqueued.
+let private drainJobs (queue: IngestionQueue) =
+    let source = queue :> IIngestionQueue
+
+    [
+        let mutable next = source.TryDequeue() |> Async.RunSynchronously
+
+        while next.IsSome do
+            yield next.Value.Job
+            next <- source.TryDequeue() |> Async.RunSynchronously
+    ]
+
+/// The chunks a document's extraction enqueued, once it has: nothing drains
+/// the queue here, so a document whose extraction found chunks waits at
+/// `Embedding`, and one whose extraction found none is terminal.
+let private awaitExtraction (storage: IBlobStorage) (docId: string) : KnowledgeDocument =
+    let deadline = DateTime.UtcNow.AddSeconds 30.0
+
+    let current () =
+        deploymentDocuments storage |> List.find (fun d -> d.Id = docId)
+
+    let extracted (doc: KnowledgeDocument) =
+        match doc.Status with
+        | Queued
+        | ExtractingText -> false
+        | _ -> true
+
+    while not (extracted (current ())) && DateTime.UtcNow < deadline do
+        Thread.Sleep 20
+
+    current ()
+
+let private expectChunksEnqueued (doc: KnowledgeDocument) =
+    match doc.Status with
+    | Embedding(_, total) when total > 0 -> ()
+    | Complete n when n > 0 -> ()
+    | other -> failtestf "expected the Markdown extracted to chunks, got %A" other
+
+let private resolveDeps (storage: IBlobStorage) (queue: IngestionQueue) =
+    let services = ServiceCollection()
+    services.AddSingleton<IBlobStorage>(storage) |> ignore
+    services.AddSingleton<INotificationChannel>(noNotifications) |> ignore
+    services.AddSingleton<IngestionQueue>(queue) |> ignore
+    let provider = services.BuildServiceProvider()
+
+    KnowledgeBase.ServerApiDeps.KnowledgeApiDeps.resolveFrom
+        provider
+        ResolvedScope.anonymous
+        (Some KnowledgeCollection.deploymentScope)
+        KnowledgeCollection.IngestingPrincipal
+
 let private caller (roles: string list) : AccessContext = {
     AccessContext.ofSubject ModulePermissions.none (AuthenticatedUser "reader-1") with
         TokenRoles = roles
@@ -292,6 +374,105 @@ let tests =
 
                 let doc = deploymentDocuments storage |> List.exactlyOne
                 Expect.contains doc.Tags "collection-policies" "the document carries its collection's tag")
+        }
+
+        test "a declared Markdown file is extracted into chunks that carry the collection tag" {
+            withMarkdownFaqFile (fun dir hash ->
+                let collections = [
+                    {
+                        policies hash with
+                            Sources = [
+                                KnowledgeCollectionSource.Files [
+                                    {
+                                        Source = "knowledge/faq.md"
+                                        ContentHash = hash
+                                    }
+                                ]
+                            ]
+                    }
+                ]
+
+                let files = KnowledgeCollection.verify dir collections
+                let storage = InMemoryBlobStorage() :> IBlobStorage
+                let queue = IngestionQueue()
+
+                let docId =
+                    match
+                        KnowledgeCollection.ingest (resolveDeps storage queue) files
+                        |> Async.RunSynchronously
+                    with
+                    | [ Ingested("policies", "knowledge/faq.md", docId) ] -> docId
+                    | other -> failtestf "expected the file ingested, got %A" other
+
+                let doc = awaitExtraction storage docId
+
+                expectChunksEnqueued doc
+
+                let jobs = drainJobs queue
+                Expect.hasLength jobs 1 "one ingestion job for the one declared file"
+                let tagKey = KnowledgeTags.metadataKey (KnowledgeCollection.tagOf "policies")
+
+                for chunkId, chunk in (List.exactlyOne jobs).Chunks do
+                    Expect.isTrue
+                        (chunk.Metadata.ContainsKey tagKey)
+                        (sprintf "chunk %s carries the collection tag" chunkId)
+
+                Expect.contains doc.Tags "collection-policies" "the document carries its collection's tag")
+        }
+
+        test
+            "an uploaded Markdown document keeps its heading hierarchy and reaches retrieval through the upload collection" {
+            let storage = InMemoryBlobStorage() :> IBlobStorage
+            let queue = IngestionQueue()
+
+            let doc =
+                KnowledgeBase.ServerApiDocuments.uploadDocumentCore
+                    false
+                    (resolveDeps storage queue)
+                    (Encoding.UTF8.GetBytes faqMarkdown)
+                    "faq.md"
+                |> Async.RunSynchronously
+
+            let finished = awaitExtraction storage doc.Id
+
+            expectChunksEnqueued finished
+
+            let chunks = drainJobs queue |> List.collect _.Chunks |> List.map snd
+            let texts = chunks |> List.map _.Content
+
+            let sectionOf (needle: string) =
+                chunks |> List.find (fun c -> c.Content.Contains needle)
+
+            Expect.stringContains
+                (sectionOf "replaced free of charge").Content
+                "Returns > Damaged items"
+                "a nested section is headed by its path"
+
+            Expect.stringContains
+                (sectionOf "three to five working days").Content
+                "Shipping"
+                "a sibling section is headed by its own heading"
+
+            Expect.isTrue
+                (texts |> List.exists (fun t -> t.Contains "# not a heading"))
+                "a line inside a fenced block is text, not a heading"
+
+            let uploaded =
+                chunks
+                |> List.mapi (fun i c ->
+                    chunk (sprintf "upload:chunk:%d" i) (User "reader-1") (c.Metadata |> Map.toList))
+
+            let admittedFor collections =
+                (KnowledgeCollection.admission collections).Admit (caller [ "analyst" ]) uploaded
+                |> Async.RunSynchronously
+                |> List.length
+
+            Expect.equal
+                (admittedFor [ teamDocuments ])
+                uploaded.Length
+                "an upload collection admits the caller's own Markdown"
+
+            Expect.equal (admittedFor [ policies "" ]) 0 "a files-only declaration does not"
         }
 
         test "a mismatched file refuses the start naming the collection, the path and both hashes" {
