@@ -178,6 +178,18 @@ and the test pack asserts each one binds it.
   locks (a batch touching more than 64 lineages takes the scope's lock
   instead), and a writer that still loses a race rolls back and re-derives.
   Chains stay linear across replicas.
+- **A write's lookups do not depend on the planner's statistics.** The
+  already-stored check, the read of the touched lineages' heads, the clear of
+  the heads a write supersedes and the fetch of facts by content address each
+  take a list, and each probes the primary key or the unique head index once
+  per element of it: the statement's shape fixes that, not the planner's
+  estimate. As a plain `= ANY` filter, a table never analysed (autovacuum off,
+  or a load faster than it) was walked whole per batch: at 191,040 facts held
+  each lookup read 191,040 rows to return none, and a batch write rose from
+  122 to 564 µs a fact, until one `ANALYZE` brought it back to 111. The store
+  issues no `ANALYZE` and needs no maintenance setting. On PostgreSQL 17.12,
+  for a batch of 960 on a table never analysed, each lookup read 2 to 4 pages
+  per id and the clear 7 to 9, at 1,000 facts held and at 100,000 alike.
 - **Batches are all-or-nothing.** A malformed batch is refused before any
   write, naming offenders by position (the `BlobFactStore` message); a
   storage failure rolls the whole batch back.
@@ -456,9 +468,9 @@ assert already do; the rows are written a page at a time.
 ## Testing
 
 The contract packs, the differential against `BlobFactStore`, the audit
-shape, racing writers, the schema modes and the 300,000-subject read run
-against a live database when `TOOLUP_TEST_POSTGRES` holds a connection
-string:
+shape, racing writers, the schema modes, the 300,000-subject read and a
+batch write's lookups on a table never analysed run against a live database
+when `TOOLUP_TEST_POSTGRES` holds a connection string:
 
 ```powershell
 docker run -d --name toolup-pg -e POSTGRES_PASSWORD=<password> -p 5432:5432 postgres:17

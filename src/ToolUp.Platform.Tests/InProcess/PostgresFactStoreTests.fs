@@ -40,8 +40,10 @@ open ToolUp.Platform.Compose
 // base; the audit shape; concurrent writers racing one lineage; the
 // schema modes; the future-dated head; a point read at 300,000
 // subjects, whose touched-row count is read from the executed plan and
-// recorded; and windowed reads, held to their window by the executed plan
-// and to the unbounded read's answer. Unset (the fresh-checkout default) →
+// recorded; windowed reads, held to their window by the executed plan
+// and to the unbounded read's answer; and a batch write's lookups, held by
+// the executed plan to one index probe per id on a table never analysed.
+// Unset (the fresh-checkout default) →
 // one Pending case, never Failed.
 
 let private newScope () = "team-" + Guid.NewGuid().ToString("N")
