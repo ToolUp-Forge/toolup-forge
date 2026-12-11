@@ -201,6 +201,120 @@ type internal DelegateCommitRecord = {
     Written: FactTablePeriodEntry list
 }
 
+/// A run a block's rows name as their writer, with what it mints with: kept
+/// in the block, so a read of the block reads no blob a run.
+type internal DelegateBlockRun = {
+    Run: DelegateRun
+    /// The run's provenance, an imported run's cells narrowed to the block's
+    /// subjects.
+    Provenance: FactTableRunProvenance
+    Inputs: string list
+    Method: DeclaredMethod option
+}
+
+/// A copy of one range of a table's period index, as one committed root
+/// names it: the range's current rows for one bucket of subjects, each naming
+/// its writer, and those writers. Written by `DelegatedFactStore.Compact`,
+/// never by a commit, under a name derived from the range's reference.
+type internal DelegateBlock = {
+    /// The range (`FactTableRangeRef.Key`).
+    Key: int64
+    /// The commit that wrote the range's part (`FactTableRangeRef.Generation`).
+    Generation: int64
+    /// The range's digest, as the root records it.
+    RangeDigest: string
+    /// The bucket of subjects the block holds.
+    Bucket: int
+    /// How many buckets the range's rows are split into.
+    Buckets: int
+    /// The runs the rows name as their writers.
+    Runs: DelegateBlockRun list
+    /// The rows, in canonical order.
+    Rows: DelegateStoredRow list
+}
+
+/// What one call of `DelegatedFactStore.Compact` did in a scope.
+type DelegateCompactionReport = {
+    /// The delegated tables kept in a period index it walked.
+    Tables: int
+    /// The ranges it copied into blocks.
+    Ranges: int
+    /// The blocks it wrote.
+    Written: int
+    /// The blocks it removed, each copying a range no committed root names
+    /// any more.
+    Removed: int
+    /// What it could not copy, each with why. The next call tries again.
+    Skipped: string list
+}
+
+/// How a range's rows are split into blocks, and where each is kept.
+[<RequireQualifiedAccess>]
+module internal DelegateBlocks =
+
+    /// About how many subjects one block holds.
+    [<Literal>]
+    let SubjectsPerBlock = 4
+
+    /// How many buckets a range's rows are split into: about
+    /// `SubjectsPerBlock` subjects each, from the rows a period of the range
+    /// holds. Derived from the range's reference alone, so the call that
+    /// writes the blocks and the read that finds them agree.
+    let buckets (range: FactTableRangeRef) : int =
+        if range.Count <= 0 then
+            1
+        else
+            let perPeriod = (range.RowCount + range.Count - 1) / range.Count
+            max 1 ((perPeriod + SubjectsPerBlock - 1) / SubjectsPerBlock)
+
+    /// The bucket a subject's rows are in: a hash stable across processes.
+    let bucketOf (buckets: int) (subject: string list) : int =
+        if buckets <= 1 then
+            0
+        else
+            let hash =
+                Security.Cryptography.SHA256.HashData(Text.Encoding.UTF8.GetBytes(String.concat "\n" subject))
+
+            int (BitConverter.ToUInt32(hash, 0) % uint32 buckets)
+
+    /// Where a range's block for `bucket` sits under `prefix`.
+    let name (prefix: string) (range: FactTableRangeRef) (bucket: int) : string =
+        sprintf "%s%d/%020d-%d-of-%d.json" prefix range.Key range.Generation bucket (buckets range)
+
+    /// The range and generation a block's name records.
+    let parse (prefix: string) (name: string) : (int64 * int64) option =
+        if not (name.StartsWith(prefix, StringComparison.Ordinal)) then
+            None
+        else
+            match name.Substring(prefix.Length).Split('/') with
+            | [| key; file |] ->
+                match Int64.TryParse key, Int64.TryParse(file.Split('-').[0]) with
+                | (true, key), (true, generation) -> Some(key, generation)
+                | _ -> None
+            | _ -> None
+
+    /// Whether a block is the one `range`'s reference names for `bucket`.
+    let copies (range: FactTableRangeRef) (bucket: int) (block: DelegateBlock) : bool =
+        block.Key = range.Key
+        && block.Generation = range.Generation
+        && block.RangeDigest = range.RangeDigest
+        && block.Bucket = bucket
+        && block.Buckets = buckets range
+
+    /// A run's provenance for a block holding `subjects`: an imported run's
+    /// cells narrowed to them, which leaves what `FactTableRunProvenance.rewrite`
+    /// makes of each of their rows as it was.
+    let narrow (subjects: Set<string list>) (provenance: FactTableRunProvenance) : FactTableRunProvenance =
+        match provenance with
+        | ComputedRun -> ComputedRun
+        | ImportedRun origins ->
+            origins
+            |> List.map (fun o -> {
+                o with
+                    Cells = o.Cells |> List.filter (fun c -> subjects.Contains c.Subject)
+            })
+            |> ImportedRun
+
 /// What the end of a run owes the runs that ended before it: those whose
 /// leftovers a refused delete left at rest, or whose record could not be
 /// read. It grows with what the store refused, never with the runs the scope
@@ -473,6 +587,12 @@ type internal DelegateTableStore(storage: IBlobStorage) =
     let partCache =
         BoundedMemoIndex<string * string * string, FactTablePeriodEntry list>(8 * CacheCap, ignore)
 
+    // Blocks, by name: a name carries the range's generation, so a cached
+    // block never goes stale. A year meets at most seven ranges, so this holds
+    // a year's series of two subjects; a block is at most a few hundred rows.
+    let blockCache =
+        BoundedMemoIndex<string * string, DelegateBlock>(2 * CacheCap, ignore)
+
     let indexPrefix (tableId: string) = sprintf "%sindex/%s/" root tableId
 
     // A commit undone: the entries it wrote go, the entries it replaced
@@ -536,6 +656,9 @@ type internal DelegateTableStore(storage: IBlobStorage) =
 
     /// Where the period index of a table kept by period sits.
     member _.IndexPrefix(tableId: string) = indexPrefix tableId
+
+    /// Where the blocks of a table kept in a period index sit.
+    member _.BlocksPrefix(tableId: string) = sprintf "%sblocks/%s/" root tableId
 
     /// Where the mark sits that a commit's refresh of the fact tier failed,
     /// so the next commit refreshes every period.
@@ -849,22 +972,59 @@ type internal DelegateTableStore(storage: IBlobStorage) =
             match! this.IndexRoot(scopeId, tableId, image.Root, image.Digest) with
             | Error e -> return Error e
             | Ok held ->
-                let ranges =
-                    held.Ranges
-                    |> List.filter (fun r -> FactTablePeriodIndex.meets periods r.Earliest r.Latest)
+                return!
+                    this.RangeEntries(
+                        scopeId,
+                        tableId,
+                        held.Ranges
+                        |> List.filter (fun r -> FactTablePeriodIndex.meets periods r.Earliest r.Latest),
+                        image.Undone,
+                        periods
+                    )
+        }
 
-                match! FactTablePeriodIndex.readParts (fun r -> this.IndexPart(scopeId, tableId, r)) ranges with
-                | Error e -> return Error e
-                | Ok entries ->
-                    return
-                        Ok(
-                            image.Undone
-                            |> List.fold undo entries
-                            |> List.filter (fun e ->
-                                periods
-                                |> Option.forall (fun p ->
-                                    Instant.ofDateTime e.From < p.To && p.From < Instant.ofDateTime e.To))
-                        )
+    /// The periods of `ranges` that overlap `periods` (every period for
+    /// `None`), the commits `undone` undone.
+    member this.RangeEntries
+        (
+            scopeId: string,
+            tableId: string,
+            ranges: FactTableRangeRef list,
+            undone: DelegateCommitRecord list,
+            periods: TemporalExtent option
+        ) : Async<Result<FactTablePeriodEntry list, FactTableWriteError>> =
+        async {
+            match! FactTablePeriodIndex.readParts (fun r -> this.IndexPart(scopeId, tableId, r)) ranges with
+            | Error e -> return Error e
+            | Ok entries ->
+                return
+                    Ok(
+                        undone
+                        |> List.fold undo entries
+                        |> List.filter (fun e ->
+                            periods
+                            |> Option.forall (fun p ->
+                                Instant.ofDateTime e.From < p.To && p.From < Instant.ofDateTime e.To))
+                    )
+        }
+
+    /// The block `range`'s reference names for `bucket`; `None` when there is
+    /// none, or what is there copies another state of the range.
+    member this.Block
+        (scopeId: string, tableId: string, range: FactTableRangeRef, bucket: int)
+        : Async<Result<DelegateBlock option, string>> =
+        async {
+            let name = DelegateBlocks.name (this.BlocksPrefix tableId) range bucket
+
+            match blockCache.TryGet((scopeId, name)) with
+            | Some held -> return Ok(Some held)
+            | None ->
+                match! FactTableBlobIo.tryGet<DelegateBlock> storage scopeId name with
+                | Error e -> return Error(FactTableWriteError.describe e)
+                | Ok(Some held) when DelegateBlocks.copies range bucket held ->
+                    blockCache.Set((scopeId, name), held)
+                    return Ok(Some held)
+                | Ok _ -> return Ok None
         }
 
     /// Keep what a commit wrote of its index, so the reads after it do not
@@ -1002,37 +1162,165 @@ type internal DelegateTableStore(storage: IBlobStorage) =
         async {
             match! this.Written(scopeId, state, periods) with
             | Error e -> return Error e
-            | Ok written ->
-                let kept = written |> Array.filter (fst >> keep)
-                let writers = kept |> Array.map snd |> Array.distinctBy _.RunId |> List.ofArray
+            | Ok written -> return! this.Minted(scopeId, written |> Array.filter (fst >> keep))
+        }
 
-                let rec mintings (remaining: DelegateRun list) (acc: Map<string, DelegateRunMinting>) = async {
-                    match remaining with
-                    | [] -> return Ok acc
-                    | run :: rest ->
-                        match! this.Minting(scopeId, run) with
-                        | Error e -> return Error e
-                        | Ok minting -> return! mintings rest (Map.add run.RunId minting acc)
-                }
+    /// Rows with the runs that wrote them, each with what its run mints with:
+    /// each distinct writer asked once.
+    member this.Minted
+        (scopeId: string, kept: (DelegateStoredRow * DelegateRun) array)
+        : Async<Result<(DelegateStoredRow * DelegateRun * DelegateRunMinting) array, string>> =
+        async {
+            let writers = kept |> Array.map snd |> Array.distinctBy _.RunId |> List.ofArray
 
-                match! mintings writers Map.empty with
-                | Error e -> return Error e
-                | Ok byRun -> return Ok(kept |> Array.map (fun (row, run) -> row, run, byRun[run.RunId]))
+            let rec mintings (remaining: DelegateRun list) (acc: Map<string, DelegateRunMinting>) = async {
+                match remaining with
+                | [] -> return Ok acc
+                | run :: rest ->
+                    match! this.Minting(scopeId, run) with
+                    | Error e -> return Error e
+                    | Ok minting -> return! mintings rest (Map.add run.RunId minting acc)
+            }
+
+            match! mintings writers Map.empty with
+            | Error e -> return Error e
+            | Ok byRun -> return Ok(kept |> Array.map (fun (row, run) -> row, run, byRun[run.RunId]))
+        }
+
+    /// One subject's rows of a committed state a read keeps, as `Attributed`
+    /// answers them. Over the current state of a table kept in a period
+    /// index, a range kept in blocks is read from the subject's block, which
+    /// carries its rows' writers and what they mint with; every other range,
+    /// and every other state, is read as `Attributed` reads it.
+    member this.SubjectAttributed
+        (
+            scopeId: string,
+            state: DelegateTableState,
+            periods: TemporalExtent option,
+            subject: string list,
+            keep: DelegateStoredRow -> bool
+        ) : Async<Result<(DelegateStoredRow * DelegateRun * DelegateRunMinting) array, string>> =
+        async {
+            match state.Image with
+            | DelegateImage.Indexed indexed when List.isEmpty indexed.Undone ->
+                let tableId = state.Run.TableId
+
+                match! this.IndexRoot(scopeId, tableId, indexed.Root, indexed.Digest) with
+                | Error e -> return Error(FactTableWriteError.describe e)
+                | Ok held ->
+                    let ranges =
+                        held.Ranges
+                        |> List.filter (fun r -> FactTablePeriodIndex.meets periods r.Earliest r.Latest)
+
+                    let tryBlock (range: FactTableRangeRef) = async {
+                        let bucket = DelegateBlocks.bucketOf (DelegateBlocks.buckets range) subject
+                        let! block = this.Block(scopeId, tableId, range, bucket)
+                        return range, block
+                    }
+
+                    let! tried = Async.Parallel(List.map tryBlock ranges, FactTablePeriodLayout.ReadParallelism)
+
+                    match
+                        tried
+                        |> Array.tryPick (function
+                            | _, Error e -> Some e
+                            | _ -> None)
+                    with
+                    | Some e -> return Error e
+                    | None ->
+                        let blocks = tried |> Array.choose (snd >> Result.toOption >> Option.flatten)
+
+                        let unblocked =
+                            tried
+                            |> Array.filter (snd >> Result.toOption >> Option.flatten >> Option.isNone)
+                            |> Array.map fst
+                            |> List.ofArray
+
+                        let overlaps (row: DelegateStoredRow) =
+                            periods
+                            |> Option.forall (fun p -> p.From < row.Period.To && row.Period.From < p.To)
+
+                        let fromBlocks =
+                            blocks
+                            |> Array.collect (fun block ->
+                                let runs = block.Runs |> List.map (fun r -> r.Run.RunId, r) |> Map.ofList
+
+                                block.Rows
+                                |> List.filter (fun row -> overlaps row && keep row)
+                                |> List.map (fun row ->
+                                    match row.WrittenBy |> Option.bind runs.TryFind with
+                                    | Some writer ->
+                                        Ok(
+                                            row,
+                                            writer.Run,
+                                            {
+                                                Provenance = writer.Provenance
+                                                Inputs = writer.Inputs
+                                                Method = writer.Method
+                                            }
+                                        )
+                                    | None ->
+                                        Error(
+                                            sprintf
+                                                "a row of block %d/%d of table '%s' names no writer the block records"
+                                                block.Key
+                                                block.Generation
+                                                tableId
+                                        ))
+                                |> Array.ofList)
+
+                        match
+                            fromBlocks
+                            |> Array.tryPick (function
+                                | Error e -> Some e
+                                | Ok _ -> None)
+                        with
+                        | Some e -> return Error e
+                        | None ->
+                            let! rest = async {
+                                if List.isEmpty unblocked then
+                                    return Ok [||]
+                                else
+                                    match! this.RangeEntries(scopeId, tableId, unblocked, [], periods) with
+                                    | Error e -> return Error(FactTableWriteError.describe e)
+                                    | Ok entries ->
+                                        match! this.PeriodRows(scopeId, tableId, entries) with
+                                        | Error e -> return Error e
+                                        | Ok written ->
+                                            return! this.Minted(scopeId, written |> Array.filter (fst >> keep))
+                            }
+
+                            match rest with
+                            | Error e -> return Error e
+                            | Ok rest ->
+                                return
+                                    Ok(
+                                        Array.append (fromBlocks |> Array.choose Result.toOption) rest
+                                        |> Array.sortBy (fun (r, _, _) -> r.Subject, r.Period.From, r.Period.To)
+                                    )
+            | _ -> return! this.Attributed(scopeId, state, periods, keep)
         }
 
     /// The delegate's column in the rows of a committed state a read keeps,
     /// each cell with the run that wrote it and what that run mints with. A
-    /// row with no value in the column has no cell.
+    /// row with no value in the column has no cell. A read of one `subject`
+    /// at the table's level reads the blocks that hold it.
     member this.Cells
         (
             scopeId: string,
             delegateFact: DelegateFact,
             state: DelegateTableState,
             periods: TemporalExtent option,
+            subject: string list option,
             keep: DelegateStoredRow -> bool
         ) : Async<Result<DelegateMintedRow array, string>> =
         async {
-            match! this.Attributed(scopeId, state, periods, keep) with
+            let! attributed =
+                match subject with
+                | Some subject -> this.SubjectAttributed(scopeId, state, periods, subject, keep)
+                | None -> this.Attributed(scopeId, state, periods, keep)
+
+            match attributed with
             | Error e -> return Error e
             | Ok attributed ->
                 let column = delegateFact.Query.ValueColumn
@@ -1163,6 +1451,167 @@ type internal DelegateTableStore(storage: IBlobStorage) =
                         return! FactTableBlobIo.put storage scopeId (this.LineagesName tableId) (known @ added)
         }
 
+    /// Copy the current ranges of a table kept in a period index into blocks,
+    /// and remove the blocks no committed root names any more. Reads what a
+    /// read of the table reads today and writes nothing a commit reads, so a
+    /// commit's cost is unchanged, a call that stops part-way leaves the
+    /// table reading as it was, and two calls at once write the same bytes
+    /// under the same names. A table with no period index is not walked.
+    member this.Compact(scopeId: string, tableId: string) : Async<Result<DelegateCompactionReport, string>> = async {
+        let none = {
+            Tables = 0
+            Ranges = 0
+            Written = 0
+            Removed = 0
+            Skipped = []
+        }
+
+        match! this.PeriodHead(scopeId, tableId) with
+        | Error e -> return Error(FactTableWriteError.describe e)
+        | Ok None -> return Ok none
+        | Ok(Some { Index = None }) -> return Ok none
+        | Ok(Some({ Index = Some index } as head)) ->
+            match! this.IndexRoot(scopeId, tableId, index, head.Current.Run.Watermark.ContentDigest) with
+            | Error e -> return Error(FactTableWriteError.describe e)
+            | Ok held ->
+                let prefix = this.BlocksPrefix tableId
+                let! listed = storage.List(scopeId, prefix)
+                let present = Set.ofList listed
+
+                // One range's missing blocks, from its part, its chunks and its
+                // writers' mintings: the number written, or why none were.
+                let copy (range: FactTableRangeRef) (missing: int list) = async {
+                    match! this.IndexPart(scopeId, tableId, range) with
+                    | Error e -> return Error(FactTableWriteError.describe e)
+                    | Ok entries ->
+                        match! this.PeriodRows(scopeId, tableId, entries) with
+                        | Error e -> return Error e
+                        | Ok written ->
+                            let counted =
+                                written |> Array.countBy (fst >> DelegateStoredRow.period) |> Map.ofArray
+
+                            match
+                                entries
+                                |> List.tryFind (fun e ->
+                                    counted.TryFind(e.From, e.To) |> Option.defaultValue 0 <> e.Rows)
+                            with
+                            | Some e ->
+                                return
+                                    Error(
+                                        sprintf
+                                            "period %s holds rows other than the %d its index records"
+                                            (FactTablePeriodLayout.periodText e)
+                                            e.Rows
+                                    )
+                            | None ->
+                                match! this.Minted(scopeId, written) with
+                                | Error e -> return Error e
+                                | Ok minted ->
+                                    let buckets = DelegateBlocks.buckets range
+
+                                    let rec put (remaining: int list) (count: int) = async {
+                                        match remaining with
+                                        | [] -> return Ok count
+                                        | bucket :: rest ->
+                                            let rows =
+                                                minted
+                                                |> Array.filter (fun (row, _, _) ->
+                                                    DelegateBlocks.bucketOf buckets row.Subject = bucket)
+
+                                            let subjects =
+                                                rows |> Array.map (fun (row, _, _) -> row.Subject) |> Set.ofArray
+
+                                            let block: DelegateBlock = {
+                                                Key = range.Key
+                                                Generation = range.Generation
+                                                RangeDigest = range.RangeDigest
+                                                Bucket = bucket
+                                                Buckets = buckets
+                                                Runs =
+                                                    rows
+                                                    |> Array.distinctBy (fun (_, run, _) -> run.RunId)
+                                                    |> Array.map (fun (_, run, minting) -> {
+                                                        Run = run
+                                                        Provenance = DelegateBlocks.narrow subjects minting.Provenance
+                                                        Inputs = minting.Inputs
+                                                        Method = minting.Method
+                                                    })
+                                                    |> List.ofArray
+                                                Rows = rows |> Array.map (fun (row, _, _) -> row) |> List.ofArray
+                                            }
+
+                                            match!
+                                                FactTableBlobIo.put
+                                                    storage
+                                                    scopeId
+                                                    (DelegateBlocks.name prefix range bucket)
+                                                    block
+                                            with
+                                            | Error e -> return Error(FactTableWriteError.describe e)
+                                            | Ok() -> return! put rest (count + 1)
+                                    }
+
+                                    return! put missing 0
+                }
+
+                let rec walk (remaining: FactTableRangeRef list) (report: DelegateCompactionReport) = async {
+                    match remaining with
+                    | [] -> return report
+                    | range :: rest ->
+                        let missing =
+                            [ 0 .. DelegateBlocks.buckets range - 1 ]
+                            |> List.filter (fun b -> not (present.Contains(DelegateBlocks.name prefix range b)))
+
+                        if List.isEmpty missing then
+                            return! walk rest report
+                        else
+                            match! copy range missing with
+                            | Ok written ->
+                                return!
+                                    walk rest {
+                                        report with
+                                            Ranges = report.Ranges + 1
+                                            Written = report.Written + written
+                                    }
+                            | Error e ->
+                                return!
+                                    walk rest {
+                                        report with
+                                            Skipped =
+                                                report.Skipped
+                                                @ [ sprintf "table '%s', range %d: %s" tableId range.Key e ]
+                                    }
+                }
+
+                let! copied = walk held.Ranges { none with Tables = 1 }
+
+                // A block at or below the head's commit that is not its range's
+                // current generation copies a state no reader of this head or
+                // a later one is sent to; one above it was written by a call
+                // that read a later head, and is left for that head's calls.
+                let current = held.Ranges |> List.map (fun r -> r.Key, r.Generation) |> Map.ofList
+
+                let stale =
+                    listed
+                    |> List.filter (fun name ->
+                        match DelegateBlocks.parse prefix name with
+                        | Some(key, generation) ->
+                            generation <= head.Current.Run.Watermark.Sequence
+                            && current.TryFind key <> Some generation
+                        | None -> false)
+
+                let! removed =
+                    stale
+                    |> List.map (fun name -> storage.Delete(scopeId, name))
+                    |> Async.Sequential
+
+                return
+                    Ok {
+                        copied with
+                            Removed = removed |> Array.filter Result.isOk |> Array.length
+                    }
+    }
+
     /// Answer one typed read over a run's rows. The ONLY question the table
     /// is ever asked — so nothing a caller supplies can become a query.
     member this.Read
@@ -1193,7 +1642,7 @@ type internal DelegateTableStore(storage: IBlobStorage) =
                 | DelegateTableRead.ChildTotals periodOverlaps ->
                     periodOverlaps, (fun r -> overlaps periodOverlaps r.Period)
 
-            match! this.Cells(scopeId, delegateFact, state, periods, keep) with
+            match! this.Cells(scopeId, delegateFact, state, periods, None, keep) with
             | Error e -> return Error e
             | Ok cells ->
                 match read with
@@ -1838,7 +2287,16 @@ type DelegatedFactStore
                     && query.PeriodOverlaps
                        |> Option.forall (fun p -> p.From < row.Period.To && row.Period.From < p.To)
 
-                let! cells = tables.Cells(scope.ScopeId, d, state, query.PeriodOverlaps, keep) |> orFault d
+                // A branch naming one subject at the table's level reads the
+                // blocks that hold it.
+                let subject =
+                    query.SubjectBranch
+                    |> Option.bind _.PathPrefix
+                    |> Option.filter (fun p -> List.length p = d.Query.Level)
+
+                let! cells =
+                    tables.Cells(scope.ScopeId, d, state, query.PeriodOverlaps, subject, keep)
+                    |> orFault d
 
                 return
                     cells
@@ -2049,6 +2507,51 @@ type DelegatedFactStore
 
     /// The composed delegate records, as declared.
     member _.Delegates = delegates
+
+    /// The maintenance call that makes a series read of a delegated table
+    /// cost a few blobs a range rather than a few a period: each current range
+    /// of every delegated table of `scope` is copied, with what its rows'
+    /// writers mint with, into blocks by subject, and the blocks of ranges
+    /// since rewritten are removed. A read of one subject reads its block
+    /// where it is current and reads as before where it is not, so a table
+    /// the call never passed over reads as it always did. No commit reads or
+    /// writes a block, and a call that stops part-way leaves every table
+    /// reading as it was. A host calls it after a load, or on a schedule.
+    member _.Compact(scope: ResolvedScope) : Async<DelegateCompactionReport> = async {
+        let tableIds = delegates |> List.map _.TableId |> List.distinct
+
+        let! each =
+            tableIds
+            |> List.map (fun tableId -> async {
+                match! tables.Compact(scope.ScopeId, tableId) |> Async.Catch with
+                | Choice1Of2(Ok report) -> return report
+                | Choice1Of2(Error e) ->
+                    return {
+                        Tables = 0
+                        Ranges = 0
+                        Written = 0
+                        Removed = 0
+                        Skipped = [ sprintf "table '%s': %s" tableId e ]
+                    }
+                | Choice2Of2 ex ->
+                    return {
+                        Tables = 0
+                        Ranges = 0
+                        Written = 0
+                        Removed = 0
+                        Skipped = [ sprintf "table '%s': %s" tableId ex.Message ]
+                    }
+            })
+            |> Async.Sequential
+
+        return {
+            Tables = each |> Array.sumBy _.Tables
+            Ranges = each |> Array.sumBy _.Ranges
+            Written = each |> Array.sumBy _.Written
+            Removed = each |> Array.sumBy _.Removed
+            Skipped = each |> Array.toList |> List.collect _.Skipped
+        }
+    }
 
     /// The delegate records advanced to their tables' current runs in a
     /// scope — the records as the fact tier holds them. A delegate whose
