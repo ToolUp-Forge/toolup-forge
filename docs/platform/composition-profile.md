@@ -299,7 +299,8 @@ argument vectors for the application's own entry point. Nothing a composition ca
 So that each check can state what it prints, `--print-config` and `--validate-config` take a `--json` modifier beside
 them, which prints the same answer as one JSON document on stdout instead of the text report, with the same exit code.
 The text forms are unchanged. Start-up log lines a composition root writes before the mode runs still precede the
-document on stdout; set `TOOLUP_LOG_FORMAT=json` or read the last JSON document printed.
+document on stdout: the document is indented, and begins at the first line that is exactly `{` and runs to the end
+of stdout. It is ASCII throughout, every other character escaped.
 
 ```powershell
 dotnet MyApp.Server.dll --print-config --json            # kind effectiveConfiguration; exits 0
