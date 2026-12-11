@@ -2159,6 +2159,35 @@ let private liveTests (conn: string) =
                 Async.Start(watcher, diagStop.Token)
 
                 for start in 0..chunk .. (ScaleSubjects - 1) do
+                    if start = chunk then
+                        for n in [ 50; 20_000 ] do
+                            use! c = dataSource.OpenConnectionAsync().AsTask() |> Async.AwaitTask
+                            use e = new NpgsqlCommand("EXPLAIN " + Sql.existing TestTable, c)
+                            e.Parameters.AddWithValue("scope", scope) |> ignore
+
+                            e.Parameters.Add(
+                                NpgsqlParameter(
+                                    "ids",
+                                    NpgsqlTypes.NpgsqlDbType.Array ||| NpgsqlTypes.NpgsqlDbType.Text,
+                                    Value = [| for _ in 1..n -> Guid.NewGuid().ToString("N") |]
+                                )
+                            )
+                            |> ignore
+
+                            use! r = e.ExecuteReaderAsync() |> Async.AwaitTask
+
+                            while r.Read() do
+                                printfn "DIAG plan %d ids: %s" n (r.GetString 0)
+
+                        use s =
+                            dataSource.CreateCommand(
+                                "SELECT format('reltuples=%s relpages=%s live=%s analyzed=%s/%s', c.reltuples, c.relpages, t.n_live_tup, t.last_analyze, t.last_autoanalyze) FROM pg_class c JOIN pg_stat_user_tables t ON t.relid = c.oid WHERE c.relname = @t"
+                            )
+
+                        s.Parameters.AddWithValue("t", TestTable) |> ignore
+                        let! line = s.ExecuteScalarAsync() |> Async.AwaitTask
+                        printfn "DIAG stats: %O" line
+
                     printfn "DIAG chunk %d starts at %.1f s" start diagClock.Elapsed.TotalSeconds
 
                     let drafts = [
