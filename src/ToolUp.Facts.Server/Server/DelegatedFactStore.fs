@@ -3356,7 +3356,18 @@ type DelegateTableWriter
             | name :: rest ->
                 match! FactTableBlobIo.tryGet<FactTableRow list> storage scopeId name with
                 | Ok(Some rows) -> return! load rest (rows :: acc)
-                | Ok None -> return! load rest acc
+                // Listed, so staged: a batch that reads as absent is a read that
+                // failed, never a batch to leave out of the commit.
+                | Ok None ->
+                    return
+                        Error(
+                            FactTableStorageFailure(
+                                sprintf
+                                    "the staged rows '%s' of run %s were listed but could not be read; commit the run again"
+                                    name
+                                    runId
+                            )
+                        )
                 | Error e -> return Error e
         }
 
