@@ -1511,6 +1511,9 @@ type private FailOnceRunStore(inner: IJobStore) =
         member _.ListJobsUnderKey(scopeId, handler, shardKey) =
             inner.ListJobsUnderKey(scopeId, handler, shardKey)
 
+        member _.EventTriggeredJobs(scopeId, eventType) =
+            inner.EventTriggeredJobs(scopeId, eventType)
+
         member _.ListJobs scope = inner.ListJobs scope
         member _.Update d = inner.Update d
 
@@ -1934,6 +1937,9 @@ type private HidingJobStore(inner: IJobStore) =
 
         member _.ListJobsUnderKey(scopeId, handler, shardKey) =
             inner.ListJobsUnderKey(scopeId, handler, shardKey)
+
+        member _.EventTriggeredJobs(scopeId, eventType) =
+            inner.EventTriggeredJobs(scopeId, eventType)
 
         member _.ListJobs scope = inner.ListJobs scope
         member _.Update d = inner.Update d
@@ -2792,6 +2798,9 @@ type private SlowLookupStore(inner: IJobStore) =
         member _.ListJobsUnderKey(scopeId, handler, shardKey) =
             inner.ListJobsUnderKey(scopeId, handler, shardKey)
 
+        member _.EventTriggeredJobs(scopeId, eventType) =
+            inner.EventTriggeredJobs(scopeId, eventType)
+
         member _.ListJobs scope = inner.ListJobs scope
         member _.Update d = inner.Update d
 
@@ -2988,6 +2997,237 @@ let private handOffContractTests =
             Close = fun () -> (fixture :> IDisposable).Dispose()
         })
 
+// ─── The event lookup ────────────────────────────────────────────
+
+/// A blob storage counting the operations that pass through it.
+type private CountingStorage(inner: IBlobStorage) =
+    let mutable operations = 0
+
+    let counted (call: 'T) : 'T =
+        Threading.Interlocked.Increment(&operations) |> ignore
+        call
+
+    /// Every operation so far.
+    member _.Operations = Threading.Volatile.Read(&operations)
+
+    interface IBlobStorage with
+        member _.CanComposeFrom = inner.CanComposeFrom
+
+        member _.ComposeFrom(container, blobName, parts) =
+            counted (inner.ComposeFrom(container, blobName, parts))
+
+        member _.Upload(container, blobName, content) =
+            counted (inner.Upload(container, blobName, content))
+
+        member _.Download(container, blobName) =
+            counted (inner.Download(container, blobName))
+
+        member _.Delete(container, blobName) =
+            counted (inner.Delete(container, blobName))
+
+        member _.List(container, prefix) = counted (inner.List(container, prefix))
+
+        member _.Exists(container, blobName) =
+            counted (inner.Exists(container, blobName))
+
+        member _.GetMetadata(container, blobName) =
+            counted (inner.GetMetadata(container, blobName))
+
+        member _.DownloadRange(container, blobName, offset, length) =
+            counted (inner.DownloadRange(container, blobName, offset, length))
+
+        member _.Erase(container, prefix, policy, dryRun) =
+            counted (inner.Erase(container, prefix, policy, dryRun))
+
+/// The event the lookup tests write, and the two jobs a scope holds for it.
+[<Literal>]
+let private Restocked = "shop.restocked"
+
+/// `held` stored jobs of one scope: two triggered by `Restocked`, and the
+/// rest cron jobs, manual jobs and jobs triggered by events no test writes.
+let private heldJobs (scopeId: string) (held: int) : JobDefinition list = [
+    for i in 1..held ->
+        {
+            JobId = Guid.NewGuid()
+            ScopeId = scopeId
+            Handler = "shop.job"
+            Payload = sprintf "{\"n\":%d}" i
+            Trigger =
+                if i <= 2 then OnEvent Restocked
+                elif i % 3 = 0 then CronTrigger "0 6 * * *"
+                elif i % 3 = 1 then Manual
+                else OnEvent(sprintf "shop.sold-%d" i)
+            Idempotency = None
+            RetryPolicy = JobRetryPolicy.defaults
+            ShardKey = None
+            Precision = Minute
+            Status = Active
+            CreatedAt = DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddMinutes(float i)
+            CreatedBy = "shop"
+            NextRunAt = None
+            LastRunAt = None
+            LastRunStatus = None
+            LastRunError = None
+            ConsecutiveFailures = 0
+            Tags = Map.empty
+            LastRunWarning = None
+        }
+]
+
+/// A store and a scheduler over `storage`, as one replica of a host has them.
+let private replicaOver (storage: IBlobStorage) : IJobStore * JobScheduler.InProcessJobScheduler =
+    let eventStore = InMemoryEventStore.InMemoryEventStore() :> IEventStore
+    let store = JobStore.create storage eventStore
+
+    store,
+    JobScheduler.create
+        ({
+            Store = store
+            EventStore = eventStore
+            NotificationChannel = silentChannel
+            Config = ServerConfig.defaults
+            Logger = Logger.silent
+            ActivitySink = (NoOpActivitySink() :> IActivitySink)
+        }
+        : JobScheduler.SchedulerDeps)
+        JobScheduler.SchedulerOptions.defaults
+
+let private lookupScope () =
+    "shop-" + Guid.NewGuid().ToString("N").Substring(0, 8)
+
+let private restocked (scheduler: JobScheduler.InProcessJobScheduler) (scope: string) =
+    (scheduler :> IJobScheduler).NotifyEventWritten(scope, Restocked, Guid.NewGuid())
+    |> Async.RunSynchronously
+
+/// The storage operations one `Restocked` event costs a stopped scheduler
+/// (it looks its jobs up and dispatches nothing) over a scope holding
+/// `held` jobs, once the scope has seen an event, and the jobs the store
+/// answers for the event.
+let private eventCost (held: int) : int * int =
+    let counting = CountingStorage(InMemoryBlobStorage.InMemoryBlobStorage())
+    let store, scheduler = replicaOver counting
+    stopScheduler scheduler
+    let scope = lookupScope ()
+
+    for job in heldJobs scope held do
+        store.Save job |> Async.RunSynchronously |> Result.defaultWith (failtestf "%A")
+
+    restocked scheduler scope
+    let before = counting.Operations
+    restocked scheduler scope
+    let cost = counting.Operations - before
+    let triggered = store.EventTriggeredJobs(scope, Restocked) |> Async.RunSynchronously
+    cost, triggered.Length
+
+/// A handler counting its runs.
+type private CountingHandler() =
+    let mutable runs = 0
+
+    member _.Runs = Threading.Volatile.Read(&runs)
+
+    interface IJobHandler with
+        member _.Execute _ = async {
+            Threading.Interlocked.Increment(&runs) |> ignore
+            return JobResult.Success
+        }
+
+let private onRestocked (scope: string) : JobRegistration = {
+    ScopeId = scope
+    Handler = "shop.restock-report"
+    Payload = ""
+    Trigger = OnEvent Restocked
+    Idempotency = None
+    RetryPolicy = JobRetryPolicy.defaults
+    ShardKey = None
+    Precision = Minute
+    CreatedBy = "shop"
+    Tags = Map.empty
+}
+
+let private eventLookupTests =
+    testList "InProcessJobScheduler — the event lookup" [
+        test "an event costs the scheduler the same storage operations with ten jobs as with ten thousand" {
+            let few, many = eventCost 10, eventCost 10000
+            printfn "[EventLookup] storage operations per event: 10 jobs %A, 10000 jobs %A" few many
+            Expect.equal (snd few) 2 "the event's two jobs are found among ten"
+            Expect.equal many few "ten thousand jobs cost an event what ten do, and the same two are found"
+        }
+
+        test "a job saved through one replica fires on the next event written through another" {
+            let storage = InMemoryBlobStorage.InMemoryBlobStorage() :> IBlobStorage
+            let _, writer = replicaOver storage
+            let _, reader = replicaOver storage
+            let handler = CountingHandler()
+            (reader :> IJobScheduler).RegisterHandler("shop.restock-report", handler)
+            (writer :> IJobScheduler).RegisterHandler("shop.restock-report", handler)
+            let scope = lookupScope ()
+
+            try
+                // The reader has answered an event before the job exists.
+                restocked reader scope
+                Expect.equal handler.Runs 0 "nothing is triggered yet"
+
+                match (writer :> IJobScheduler).Schedule(onRestocked scope) |> Async.RunSynchronously with
+                | Ok(Scheduled _) -> ()
+                | other -> failtestf "expected a scheduled job, got %A" other
+
+                restocked reader scope
+                Expect.isTrue (waitFor (fun () -> handler.Runs = 1)) "the other replica's next event fired the job"
+            finally
+                stopScheduler writer
+                stopScheduler reader
+        }
+
+        test "a store an earlier release wrote, with no on-event index, fires its jobs with no migration step" {
+            let storage = InMemoryBlobStorage.InMemoryBlobStorage() :> IBlobStorage
+            let scope = lookupScope ()
+            let earlier, _ = replicaOver storage
+
+            for job in heldJobs scope 30 do
+                earlier.Save job
+                |> Async.RunSynchronously
+                |> Result.defaultWith (failtestf "%A")
+
+            // What an earlier release left: the definitions, and no on-event
+            // index or marker.
+            let indexBlobs =
+                storage.List("_platform", $"jobs/{scope}/_on-event") |> Async.RunSynchronously
+
+            Expect.isNonEmpty indexBlobs "this release indexed the jobs as it saved them"
+
+            for name in indexBlobs do
+                storage.Delete("_platform", name) |> Async.RunSynchronously |> ignore
+
+            let counting = CountingStorage(storage)
+            let _, upgraded = replicaOver counting
+            let handler = CountingHandler()
+            (upgraded :> IJobScheduler).RegisterHandler("shop.job", handler)
+
+            restocked upgraded scope
+            Expect.isTrue (waitFor (fun () -> handler.Runs = 2)) "the first event fired both jobs the store held"
+            stopScheduler upgraded
+
+            let cost (replica: JobScheduler.InProcessJobScheduler) =
+                let before = counting.Operations
+                restocked replica scope
+                counting.Operations - before
+
+            let indexed = cost upgraded
+            let _, other = replicaOver counting
+            stopScheduler other
+            let first, later = cost other, cost other
+            let written, _ = eventCost 10
+
+            Expect.equal
+                indexed
+                written
+                "after its first event the scope costs an event what a scope this release wrote does"
+
+            Expect.equal later indexed "another replica reads the same index"
+            Expect.equal first (later + 1) "another replica asks once whether the scope is indexed"
+        }
+    ]
+
 let tests =
     let factory () =
         let scheduler = buildScheduler (TempDir.forRun "jobsched-tests") :> IJobScheduler
@@ -3037,4 +3277,5 @@ let tests =
         zonedTests
         sharedLockTests
         idempotencyClaimTests
+        eventLookupTests
     ]

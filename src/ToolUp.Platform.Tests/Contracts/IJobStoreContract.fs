@@ -4,7 +4,7 @@ open System
 open System.IO
 open Expecto
 // The shipped wire codec + the generated `JobDefinition` decoder, for
-// the Phase 9c.F serialiser round-trip below. Opened BEFORE
+// the serialiser round-trip below. Opened BEFORE
 // `ToolUp.Platform` so the platform's own type names win the
 // last-declaration-wins resolution.
 open ToolUp.Remoting
@@ -26,10 +26,9 @@ open ToolUp.Platform.Jobs
 // ordering, due-job filtering. Cron-parser correctness is exercised
 // separately in `CronExpressionTests` since that module is pure.
 //
-// Phase 9c.F added the assertions Phase 9c deferred "until a second
-// implementation exists" — the `JobRetryPolicy` and `ShardKey`
-// round-trips, and the wire round-trip of a stored `JobDefinition`.
-// The RESTART arm lives in `restartTests` below rather than here,
+// The pack also holds the portability assertions — the
+// `JobRetryPolicy` and `ShardKey` round-trips, and the wire round-trip
+// of a stored `JobDefinition`. The RESTART arm lives in `restartTests` below rather than here,
 // because it needs something `factory` cannot express: a second store
 // instance over the SAME durable substrate.
 
@@ -90,7 +89,7 @@ let tests (name: string) (factory: unit -> IJobStore * string * string) =
         Warning = None
     }
 
-    /// Phase 319 — an `ExternalHandle` with every field distinct, so a
+    /// An `ExternalHandle` with every field distinct, so a
     /// round-trip test can tell a genuinely-preserved handle from one
     /// the converter reconstructed with defaults or field-swapped.
     let mkHandle (scopeId: string) (nativeRef: string) : ExternalHandle = {
@@ -101,7 +100,7 @@ let tests (name: string) (factory: unit -> IJobStore * string * string) =
         SubmittedAt = DateTime(2026, 8, 4, 11, 22, 33, DateTimeKind.Utc)
     }
 
-    /// Phase 319 — a run parked in `AwaitingExternal`: open (no
+    /// A run parked in `AwaitingExternal`: open (no
     /// `CompletedAt`, no `DurationMs`) and carrying its handle, exactly
     /// the shape `JobResult.HandedOff` produces.
     let mkAwaitingRun (job: JobDefinition) attempt (handle: ExternalHandle) : JobRun = {
@@ -235,6 +234,93 @@ let tests (name: string) (factory: unit -> IJobStore * string * string) =
 
             let! listed = store.ListJobsUnderKey(scopeA, "restock", "sku-1")
             Expect.equal (listed |> List.map _.JobId) [ mine.JobId ] "only the job under sku-1"
+        }
+
+        testCaseAsync "EventTriggeredJobs returns the Active jobs the event triggers, oldest first"
+        <| async {
+            let store, scopeA, scopeB = factory ()
+
+            let on (scopeId: string) (trigger: Trigger) (minute: int) = {
+                mkRegistration scopeId "restock" with
+                    Trigger = trigger
+                    NextRunAt = None
+                    CreatedAt = DateTime(2026, 9, 1, 9, minute, 0, DateTimeKind.Utc)
+            }
+
+            let newer = on scopeA (OnEvent "shop.sold") 2
+            let older = on scopeA (OnEvent "shop.sold") 1
+            let disabled = on scopeA (OnEvent "shop.sold") 3
+            let otherEvent = on scopeA (OnEvent "shop.restocked") 4
+            let cron = on scopeA (CronTrigger "0 9 * * *") 5
+            let otherScope = on scopeB (OnEvent "shop.sold") 6
+
+            for job in [ newer; older; disabled; otherEvent; cron; otherScope ] do
+                do! JobStoreWrite.orRaise <| store.Save job
+
+            do!
+                JobStoreWrite.orRaise
+                <| store.Update {
+                    disabled with
+                        Status = JobStatus.Disabled
+                }
+
+            let! triggered = store.EventTriggeredJobs(scopeA, "shop.sold")
+
+            Expect.equal
+                (triggered |> List.map _.JobId)
+                [ older.JobId; newer.JobId ]
+                "the two Active jobs on the event, oldest first; not the disabled one, another event's, a cron job's or another scope's"
+        }
+
+        testCaseAsync "EventTriggeredJobs follows a job whose trigger or status an Update changed"
+        <| async {
+            let store, scopeA, _ = factory ()
+
+            let job = {
+                mkRegistration scopeA "restock" with
+                    Trigger = OnEvent "shop.sold"
+                    NextRunAt = None
+            }
+
+            do! JobStoreWrite.orRaise <| store.Save job
+            let! before = store.EventTriggeredJobs(scopeA, "shop.sold")
+            Expect.equal (before |> List.map _.JobId) [ job.JobId ] "triggered as saved"
+
+            let moved = {
+                job with
+                    Trigger = OnEvent "shop.restocked"
+            }
+
+            do! JobStoreWrite.orRaise <| store.Update moved
+            let! old = store.EventTriggeredJobs(scopeA, "shop.sold")
+            let! renamed = store.EventTriggeredJobs(scopeA, "shop.restocked")
+            Expect.isEmpty old "no longer triggered by the event it left"
+            Expect.equal (renamed |> List.map _.JobId) [ job.JobId ] "triggered by the event it moved to"
+
+            do!
+                JobStoreWrite.orRaise
+                <| store.Update {
+                    moved with
+                        Status = JobStatus.Cancelled
+                }
+
+            let! cancelled = store.EventTriggeredJobs(scopeA, "shop.restocked")
+            Expect.isEmpty cancelled "a cancelled job is triggered by nothing"
+
+            do! JobStoreWrite.orRaise <| store.Update { moved with Status = JobStatus.Active }
+
+            let! restored = store.EventTriggeredJobs(scopeA, "shop.restocked")
+            Expect.equal (restored |> List.map _.JobId) [ job.JobId ] "triggered again once Active"
+        }
+
+        testCaseAsync "EventTriggeredJobs returns none for an event no job is triggered by"
+        <| async {
+            let store, scopeA, _ = factory ()
+            let! none = store.EventTriggeredJobs(scopeA, "shop.sold")
+            Expect.isEmpty none "an empty scope"
+            do! JobStoreWrite.orRaise <| store.Save(mkRegistration scopeA "restock")
+            let! still = store.EventTriggeredJobs(scopeA, "shop.sold")
+            Expect.isEmpty still "a scope holding only a cron job"
         }
 
         testCaseAsync "Update overwrites existing record"
@@ -421,7 +507,7 @@ let tests (name: string) (factory: unit -> IJobStore * string * string) =
             Expect.isTrue (asSet.Contains scopeB) "scope B listed"
         }
 
-        // ─── Phase 319 — external hand-off persistence ───────────
+        // ─── External hand-off persistence ───────────
         //
         // Two obligations an implementation takes on: round-trip the
         // `ExternalHandle` on a `JobRun`, and answer
@@ -624,13 +710,11 @@ let tests (name: string) (factory: unit -> IJobStore * string * string) =
             Expect.isNone awaiting.Head.ExternalHandle "and it is honestly reported as handle-less"
         }
 
-        // ─── Phase 9c.F — the deferred portability assertions ─────
+        // ─── The portability assertions ─────
         //
-        // Phase 9c wrote `JobRetryPolicy.defaults` and `ShardKey = None`
-        // into `mkRegistration` above and asserted nothing about either,
-        // deferring the assertions "until a second implementation
-        // exists". One does (Phase 9c.E), so these are what that
-        // deferral owed. Each is about a field the SDK itself never
+        // `mkRegistration` above writes `JobRetryPolicy.defaults` and
+        // `ShardKey = None`; these assert that a non-default value of
+        // each survives the store. Each is about a field the SDK itself never
         // reads — which is exactly why a store can drop one and stay
         // green on every other case in this pack.
 
@@ -819,12 +903,9 @@ let tests (name: string) (factory: unit -> IJobStore * string * string) =
 /// whether a write survives the process that made it, and no amount of
 /// asking one live object can answer it.
 ///
-/// This is the half of Phase 9c.A' that outlived its own phase. 9c.A'
-/// proposed a journal on the premise that the shipped default was not
-/// durable; the premise was wrong — `BlobJobStore` writes through
-/// `IBlobStorage` — but the assertion it was going to make was never
-/// written down anywhere, and an unasserted durability claim is the
-/// kind that stays true until it quietly does not.
+/// `BlobJobStore` writes through `IBlobStorage`, so it is durable; this
+/// arm is what asserts it, because an unasserted durability claim is
+/// the kind that stays true until it quietly does not.
 let restartTests (name: string) (factory: unit -> ReopenableStore) =
 
     let mkDefinition (scopeId: string) (handler: string) : JobDefinition = {
@@ -972,6 +1053,57 @@ let restartTests (name: string) (factory: unit -> ReopenableStore) =
             Expect.isEmpty
                 neighbours
                 "GP 4 is not a property of a live instance's filtering — it has to hold over what was persisted"
+        }
+
+        // Two instances open at once are two replicas: each has answered an
+        // event before the other writes, so nothing either learned earlier
+        // may stand in for what the store now holds.
+        testCaseAsync "a job saved through one instance is triggered by the next event looked up through another"
+        <| async {
+            let binding = factory ()
+            let scope = binding.ScopeId
+            let writer, reader = binding.Open(), binding.Open()
+            let! _ = writer.EventTriggeredJobs(scope, "shop.sold")
+            let! before = reader.EventTriggeredJobs(scope, "shop.sold")
+            Expect.isEmpty before "nothing is triggered yet"
+
+            let job = {
+                mkDefinition scope "on-sale" with
+                    Trigger = OnEvent "shop.sold"
+                    NextRunAt = None
+            }
+
+            do! JobStoreWrite.orRaise <| writer.Save job
+            let! after = reader.EventTriggeredJobs(scope, "shop.sold")
+            Expect.equal (after |> List.map _.JobId) [ job.JobId ] "the other instance's next lookup sees the job"
+        }
+
+        testCaseAsync
+            "a job cancelled through one instance is not triggered by the next event looked up through another"
+        <| async {
+            let binding = factory ()
+            let scope = binding.ScopeId
+            let writer, reader = binding.Open(), binding.Open()
+
+            let job = {
+                mkDefinition scope "on-sale" with
+                    Trigger = OnEvent "shop.sold"
+                    NextRunAt = None
+            }
+
+            do! JobStoreWrite.orRaise <| writer.Save job
+            let! before = reader.EventTriggeredJobs(scope, "shop.sold")
+            Expect.equal (before |> List.map _.JobId) [ job.JobId ] "triggered while Active"
+
+            do!
+                JobStoreWrite.orRaise
+                <| writer.Update {
+                    job with
+                        Status = JobStatus.Cancelled
+                }
+
+            let! after = reader.EventTriggeredJobs(scope, "shop.sold")
+            Expect.isEmpty after "the other instance's next lookup no longer sees it"
         }
     ]
 

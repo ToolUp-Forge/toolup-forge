@@ -1154,6 +1154,9 @@ type RefusingJobStore(inner: IJobStore) =
         member _.ListJobsUnderKey(scopeId, handler, shardKey) =
             inner.ListJobsUnderKey(scopeId, handler, shardKey)
 
+        member _.EventTriggeredJobs(scopeId, eventType) =
+            inner.EventTriggeredJobs(scopeId, eventType)
+
         member _.ListJobs scopeId = inner.ListJobs scopeId
 
         member _.FindByIdempotencyKey(scopeId, key, ttlSeconds, now) =

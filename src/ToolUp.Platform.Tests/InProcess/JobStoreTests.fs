@@ -304,7 +304,7 @@ let indexTests =
 
             let! entries = store.IndexConsistencyCheck(scope, 20)
 
-            Expect.hasLength entries 3 "one entry per index"
+            Expect.hasLength entries 4 "one entry per index"
 
             for e in entries do
                 Expect.equal e.OrphanedIndexEntries 0 $"no orphans in {e.IndexName}"

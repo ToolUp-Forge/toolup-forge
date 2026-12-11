@@ -19,6 +19,9 @@ open ToolUp.Platform.Infra.SecondaryIndex
 //   `jobs/{scopeId}/_idempotency/{sha256(key)}/{jobId:N}.ref` — payload = (jobId, createdAt) JSON
 //   `jobs/{scopeId}/_next-run/{yyyyMMddHHmm}/{jobId:N}.ref`   — empty payload
 //   `jobs/{scopeId}/_shard-key/{sha256(handler, key)}/{jobId:N}.ref` — empty payload
+//   `jobs/{scopeId}/_on-event/{sha256(eventType)}/{jobId:N}.ref` — empty payload
+// Marker: `jobs/{scopeId}/_on-event-indexed` — the scope's on-event index is
+// complete (a scope an earlier release wrote has none until its first event).
 //
 // Mirrors the `webhooks/` layout (see `WebhookRegistry.fs`) so
 // operators see one consistent shape across `_platform/` subsystems
@@ -28,7 +31,7 @@ open ToolUp.Platform.Infra.SecondaryIndex
 // cheap `List(container, "jobs/{scopeId}/...")` call and cross-scope
 // leakage is structurally impossible — the store never widens the
 // prefix during a scoped operation. The index prefixes
-// (`_idempotency/`, `_next-run/`, `_shard-key/`) live under
+// (`_idempotency/`, `_next-run/`, `_shard-key/`, `_on-event/`) live under
 // `jobs/{scopeId}/` so the same isolation property holds for them.
 // Cross-scope listing isn't needed (the in-process scheduler ticks
 // per scope).
@@ -52,6 +55,15 @@ let private idempotencyPrefix (scopeId: string) = $"jobs/{scopeId}/_idempotency"
 let private nextRunPrefix (scopeId: string) = $"jobs/{scopeId}/_next-run"
 
 let private shardKeyPrefix (scopeId: string) = $"jobs/{scopeId}/_shard-key"
+
+let private onEventPrefix (scopeId: string) = $"jobs/{scopeId}/_on-event"
+
+/// The marker's name, the last segment of its blob.
+[<Literal>]
+let private OnEventIndexedMarker = "_on-event-indexed"
+
+let private onEventIndexedBlob (scopeId: string) =
+    $"jobs/{scopeId}/{OnEventIndexedMarker}"
 
 /// The index of runs sitting in `JobRunStatus.AwaitingExternal`.
 /// One flat bucket (`awaiting`) rather than a time bucket: the awaiting
@@ -80,6 +92,14 @@ let internal hashKey (key: string) =
     use sha = SHA256.Create()
     let bytes = sha.ComputeHash(Encoding.UTF8.GetBytes key)
     Convert.ToHexString(bytes).ToLowerInvariant()
+
+/// An index entry's value segment: a job or run id, as its 32-digit hex form.
+let private parseId (segment: string) : Guid option =
+    match Guid.TryParseExact(segment, "N") with
+    | true, g -> Some g
+    | false, _ -> None
+
+let private idSegment (g: Guid) = g.ToString "N"
 
 // ─── JSON ────────────────────────────────────────────────────────
 //
@@ -174,6 +194,11 @@ let private downloadAll<'T> (storage: IBlobStorage) (blobNames: string list) : A
 /// prefix for the keyed segment and filters by TTL — no full scan
 /// of definitions. Drift surfaces in `IndexConsistencyCheck` and is
 /// recoverable via `Rebuild`.
+///
+/// **On-event index.** `Save` and `Update` enter an `Active` job triggered
+/// by an event under its event type, and take the entry out when the job
+/// leaves `Active` or its trigger changes, so `EventTriggeredJobs` reads
+/// what an event triggers and nothing else.
 type BlobJobStore(storage: IBlobStorage, eventStore: IEventStore) =
 
     let definitions =
@@ -184,31 +209,35 @@ type BlobJobStore(storage: IBlobStorage, eventStore: IEventStore) =
     let definitionPath (scopeId: string) (jobId: JobId) =
         DocPath.ofString (definitionBlob scopeId jobId)
 
+    /// Every definition of a scope, oldest first.
+    let listJobs (scopeId: string) = async {
+        let! names = storage.List(platformContainer, definitionsPrefix scopeId)
+        let! defs = downloadAll<JobDefinition> storage names
+        return defs |> List.sortBy _.CreatedAt
+    }
+
+    /// The definitions an index's entries name, re-verified by `holds` (the
+    /// index is best-effort, so an entry can outlive the key it was written
+    /// under), oldest first.
+    let resolve (scopeId: string) (entries: (JobId * byte[] option) list) (holds: JobDefinition -> bool) = async {
+        let! canonicals =
+            BlobDocuments.readAvailable
+                definitions
+                logger.Value
+                "JobStore"
+                ScopeKey.platform
+                (entries |> List.map (fst >> definitionBlob scopeId) |> List.distinct)
+
+        return canonicals |> List.filter holds |> List.sortBy _.CreatedAt
+    }
+
     let idempotencyIndexFor (scopeId: string) : BlobIndex<string, JobId> =
-        BlobIndex.create
-            storage
-            platformContainer
-            (idempotencyPrefix scopeId)
-            hashKey
-            (fun (g: JobId) -> g.ToString "N")
-            (fun s ->
-                match Guid.TryParseExact(s, "N") with
-                | true, g -> Some g
-                | false, _ -> None)
+        BlobIndex.create storage platformContainer (idempotencyPrefix scopeId) hashKey idSegment parseId
 
     /// The awaiting-external index for a scope. Keyed by the
     /// single `AwaitingExternalBucket`; values are `RunId`s.
     let awaitingExternalIndexFor (scopeId: string) : BlobIndex<string, Guid> =
-        BlobIndex.create
-            storage
-            platformContainer
-            (awaitingExternalPrefix scopeId)
-            id
-            (fun (g: Guid) -> g.ToString "N")
-            (fun s ->
-                match Guid.TryParseExact(s, "N") with
-                | true, g -> Some g
-                | false, _ -> None)
+        BlobIndex.create storage platformContainer (awaitingExternalPrefix scopeId) id idSegment parseId
 
     /// Keep the awaiting-external index in step with a run
     /// row's status. Called on every `RecordRun`, so the index tracks
@@ -257,11 +286,8 @@ type BlobJobStore(storage: IBlobStorage, eventStore: IEventStore) =
             platformContainer
             (shardKeyPrefix scopeId)
             (fun (handler: string, shardKey: string) -> hashKey $"{handler.Length}:{handler}{shardKey}")
-            (fun (g: JobId) -> g.ToString "N")
-            (fun s ->
-                match Guid.TryParseExact(s, "N") with
-                | true, g -> Some g
-                | false, _ -> None)
+            idSegment
+            parseId
 
     /// Sync the shard-key index for a definition. Best-effort, like the
     /// idempotency index: canonical is authoritative, the read re-verifies
@@ -276,17 +302,76 @@ type BlobJobStore(storage: IBlobStorage, eventStore: IEventStore) =
                 ()
           }
 
+    /// The index of a scope's `Active` on-event jobs by event type.
+    let onEventIndexFor (scopeId: string) : BlobIndex<string, JobId> =
+        BlobIndex.create storage platformContainer (onEventPrefix scopeId) hashKey idSegment parseId
+
+    /// The event type a definition is entered under: its trigger's, while it
+    /// is `Active`.
+    let onEventKey (definition: JobDefinition) : string option =
+        match definition.Status, definition.Trigger with
+        | Active, OnEvent eventType -> Some eventType
+        | _ -> None
+
+    /// Move the on-event index from `prior`'s entry to `definition`'s. The
+    /// entry is re-written when it stands, which heals one a failed write
+    /// left out. Best-effort, like the other index syncs: the read
+    /// re-verifies each job it resolves, and `Rebuild` re-writes a missing
+    /// entry.
+    let syncOnEventEntry (prior: JobDefinition option) (definition: JobDefinition) = async {
+        let index = onEventIndexFor definition.ScopeId
+        let next = onEventKey definition
+
+        try
+            match prior |> Option.bind onEventKey with
+            | Some was when Some was <> next -> do! index.Remove was definition.JobId
+            | _ -> ()
+
+            match next with
+            | Some eventType -> do! index.Add eventType definition.JobId None
+            | None -> ()
+        with _ ->
+            ()
+    }
+
+    /// The scopes this instance has seen recorded as indexed. A scope's
+    /// index, once complete, stays complete (every `Save` enters its own
+    /// job), so a scope is asked about once per instance.
+    let indexedScopes = Collections.Concurrent.ConcurrentDictionary<string, unit>()
+
+    /// Is the scope's on-event index complete? It is not for a scope an
+    /// earlier release wrote, until its first lookup enters those jobs.
+    let onEventIndexed (scopeId: string) = async {
+        if indexedScopes.ContainsKey scopeId then
+            return true
+        else
+            let! recorded = storage.Exists(platformContainer, onEventIndexedBlob scopeId)
+
+            if recorded then
+                indexedScopes[scopeId] <- ()
+
+            return recorded
+    }
+
+    /// Enter every on-event job of `defs` (the scope's definitions) and, when
+    /// every entry was written, record the scope as indexed. A job saved
+    /// meanwhile enters itself, and one cancelled meanwhile leaves an entry
+    /// the read re-verifies away.
+    let indexOnEvent (scopeId: string) (defs: JobDefinition list) = async {
+        let entries =
+            defs
+            |> List.choose (fun d -> onEventKey d |> Option.map (fun e -> e, d.JobId, None))
+
+        let! written = (onEventIndexFor scopeId).Rebuild(fun () -> async.Return(Seq.ofList entries))
+
+        if written = entries.Length then
+            match! storage.Upload(platformContainer, onEventIndexedBlob scopeId, Array.empty) with
+            | Ok _ -> indexedScopes[scopeId] <- ()
+            | Error _ -> ()
+    }
+
     let nextRunIndexFor (scopeId: string) : BlobIndex<string, JobId> =
-        BlobIndex.create
-            storage
-            platformContainer
-            (nextRunPrefix scopeId)
-            id
-            (fun (g: JobId) -> g.ToString "N")
-            (fun s ->
-                match Guid.TryParseExact(s, "N") with
-                | true, g -> Some g
-                | false, _ -> None)
+        BlobIndex.create storage platformContainer (nextRunPrefix scopeId) id idSegment parseId
 
     /// Sync the idempotency index for a definition. Best-effort —
     /// canonical is authoritative; drift is recoverable.
@@ -372,18 +457,19 @@ type BlobJobStore(storage: IBlobStorage, eventStore: IEventStore) =
                 do! writeIdempotencyEntry definition
                 do! writeShardKeyEntry definition
                 do! syncNextRunEntry priorBucket definition
+                do! syncOnEventEntry prior definition
                 return Ok()
             | Error e -> return Error(JobStoreError.WriteFailed(definition.ScopeId, definition.JobId, "definition", e))
     }
 
-    /// Re-write the idempotency, shard-key and next-run indexes for `scopeId`
-    /// from canonical state. Idempotent — safe to re-run; safe to run
+    /// Re-write the idempotency, shard-key, next-run and on-event indexes for
+    /// `scopeId` from canonical state, and record the on-event index as
+    /// complete. Idempotent — safe to re-run; safe to run
     /// concurrently with `Save`. Does NOT delete pre-existing index
     /// entries (vacuum is a separate operation, deferred). Returns
     /// the count of definitions processed.
     member this.Rebuild(scopeId: string) : Async<int> = async {
-        let! names = storage.List(platformContainer, definitionsPrefix scopeId)
-        let! defs = downloadAll<JobDefinition> storage names
+        let! defs = listJobs scopeId
 
         // Idempotency entries.
         do! defs |> List.map writeIdempotencyEntry |> Async.Parallel |> Async.Ignore
@@ -401,12 +487,14 @@ type BlobJobStore(storage: IBlobStorage, eventStore: IEventStore) =
             |> Async.Parallel
             |> Async.Ignore
 
+        do! indexOnEvent scopeId defs
+
         let payload =
             Json.serializeString {|
                 store = "jobs"
                 scope = scopeId
                 entryCount = defs.Length
-                indexes = [ "_idempotency"; "_shard-key"; "_next-run" ]
+                indexes = [ "_idempotency"; "_shard-key"; "_next-run"; "_on-event" ]
             |}
 
         let evt = Events.create scopeId MaintenanceSourceModule "IndexRebuilt" payload
@@ -416,14 +504,13 @@ type BlobJobStore(storage: IBlobStorage, eventStore: IEventStore) =
     }
 
     /// Sample canonical definitions and index entries; verify each
-    /// side resolves to the other for the idempotency, shard-key and
-    /// next-run indexes. Returns one `IndexConsistencyEntry` per
+    /// side resolves to the other for the idempotency, shard-key, next-run
+    /// and on-event indexes. Returns one `IndexConsistencyEntry` per
     /// index. Drift > 0 in any dimension flags a recoverable bug
     /// class — surface in `/dev/inspect` without alerting on every
     /// transient miss.
     member _.IndexConsistencyCheck(scopeId: string, sampleSize: int) : Async<IndexConsistencyEntry list> = async {
-        let! names = storage.List(platformContainer, definitionsPrefix scopeId)
-        let! defs = downloadAll<JobDefinition> storage names
+        let! defs = listJobs scopeId
         let byId = defs |> List.map (fun d -> d.JobId, d) |> Map.ofList
 
         /// One keyed index: the sampled definitions that carry a key, each
@@ -496,7 +583,10 @@ type BlobJobStore(storage: IBlobStorage, eventStore: IEventStore) =
         // whose job is no longer due at all is an orphan.
         let! nextRun = keyed "_next-run" (nextRunIndexFor scopeId) activeBucket (fun d _ -> activeBucket d <> None)
 
-        return [ idempotency; shardKey; nextRun ]
+        let! onEvent =
+            keyed "_on-event" (onEventIndexFor scopeId) onEventKey (fun d eventType -> onEventKey d = Some eventType)
+
+        return [ idempotency; shardKey; nextRun; onEvent ]
     }
 
     interface IJobStore with
@@ -509,30 +599,28 @@ type BlobJobStore(storage: IBlobStorage, eventStore: IEventStore) =
             return DocumentUnavailable.orRaise read
         }
 
-        member _.ListJobs(scopeId) = async {
-            let! names = storage.List(platformContainer, definitionsPrefix scopeId)
-            let! defs = downloadAll<JobDefinition> storage names
-            return defs |> List.sortBy _.CreatedAt
-        }
+        member _.ListJobs(scopeId) = listJobs scopeId
 
         member _.ListJobsUnderKey(scopeId, handler, shardKey) = async {
             let! entries = (shardKeyIndexFor scopeId).Lookup(handler, shardKey)
 
-            // Resolve canonicals and re-verify the pair: the index is
-            // best-effort, and a definition an `Update` re-keyed leaves a
-            // stale ref behind.
-            let! canonicals =
-                BlobDocuments.readAvailable
-                    definitions
-                    logger.Value
-                    "JobStore"
-                    ScopeKey.platform
-                    (entries |> List.map (fst >> definitionBlob scopeId) |> List.distinct)
+            // A definition an `Update` re-keyed leaves a stale ref behind.
+            return! resolve scopeId entries (fun d -> d.Handler = handler && d.ShardKey = Some shardKey)
+        }
 
-            return
-                canonicals
-                |> List.filter (fun d -> d.Handler = handler && d.ShardKey = Some shardKey)
-                |> List.sortBy _.CreatedAt
+        member _.EventTriggeredJobs(scopeId, eventType) = async {
+            let triggered (d: JobDefinition) = onEventKey d = Some eventType
+
+            match! onEventIndexed scopeId with
+            | true ->
+                let! entries = (onEventIndexFor scopeId).Lookup eventType
+                return! resolve scopeId entries triggered
+            | false ->
+                // A scope an earlier release wrote: read it whole once, as
+                // every event did then, and index it for every event after.
+                let! defs = listJobs scopeId
+                do! indexOnEvent scopeId defs
+                return defs |> List.filter triggered
         }
 
         member _.Update(definition) = saveDefinition definition
@@ -728,7 +816,7 @@ type BlobJobStore(storage: IBlobStorage, eventStore: IEventStore) =
                 |> List.choose (fun name ->
                     let parts = name.Split([| '/'; '\\' |])
 
-                    if parts.Length >= 3 && parts[1] <> "" then
+                    if parts.Length >= 3 && parts[1] <> "" && parts[2] <> OnEventIndexedMarker then
                         Some parts[1]
                     else
                         None)
