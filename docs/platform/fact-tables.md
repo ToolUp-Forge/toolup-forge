@@ -181,7 +181,10 @@ names as owed (a delete the store refused, a record it could not read), finding 
 method by name; it does not walk the provenance every committed run keeps. A scope with no sweep record
 is walked whole once, and the record is written when that walk leaves nothing at rest. A host's
 `SweepOrphans` walks the whole scope: it reclaims the provenance or method of a run that stopped
-between its terminal record and its own end, and an owed run a concurrent end's record write dropped.
+between its terminal record and its own end. On a store with conditional writes, two ends that change
+the sweep record at once both keep what they changed: the later write is made over the record the
+earlier left. On a store without them, an owed run a concurrent end's record write dropped is left to
+`SweepOrphans`.
 
 ### One envelope for every kind of run
 
@@ -603,8 +606,60 @@ its next commit.
 before it swaps the head, and deletes nothing before the swap. A commit that fails, or a process
 that stops, between writing its index and swapping its head leaves the head naming the old root,
 whose parts are all still there: the table reads at its old state, and the retried run writes over
-what the failed one left. Two writers are decided exactly as before, by the run's claim and the
-commit's second read of the head.
+what the failed one left. Two writers are decided by the run's claim, the commit's second read of the
+head, and, on a store with conditional writes, the commit's intent and its guarded head write
+([below](#two-writers-on-one-delegated-table)).
+
+### Two writers on one delegated table
+
+Two replicas of a host can commit to one table at once: the claim keeps a second run out only while
+the first is within the table's cadence, and on a store without conditional writes only within its
+read-then-write precision. Two such commits are made over the same head, and each would write its
+chunks, its index and (an append-by-run table) its commit record under the same sequence. On a store
+with conditional writes (`IConditionalBlobStorage`) the delegate writer decides them so that the table
+keeps one head, the winner's, and nothing the loser wrote is read:
+
+- **The commit's sequence is held before anything is written under it.** After its rows validate,
+  a commit reads the table's intent blob (`_delegate-tables/committing/<table>.json`) with its etag and
+  writes its own over it: the run and the sequence it will write under. The sequence is the one after
+  the head's, unless the intent names a later one. A sequence a failed commit released is taken
+  again. One held by a run still committing (open and within the cadence), or by a run that has
+  committed since this commit read the head, refuses this commit. One held by a run that holds the
+  table no more (ended, or past its cadence) is passed over: the commit writes under the sequence after
+  it, so a commit that outlived its run never writes under the same names as the one after it.
+- **The head write is guarded** by the etag the commit read the head at (create-only for a table's first
+  head). Of two commits over one head, exactly one moves it.
+- **The loser is refused with `FactTableCommitConflict`**, naming the sequence it opened against and
+  the one that won, and its run ends `Rejected`. It deletes what it wrote before it answers. A
+  sequence a commit passed over is deleted by the commit that landed after it, once its head has moved,
+  and an append-by-run table's commit records name the commit each was made over, so a record left
+  under a sequence no commit landed at is never read as history.
+- **The tally, the run's record, the fact tier's refresh and the deletes of retired blobs follow the
+  head**: only the commit whose head landed writes them. The table's lineages (the certificates its
+  imported runs carry) are recorded with a guarded read-modify-write, so two imports at once keep both.
+
+Sequences are therefore contiguous except after a commit that stopped part-way or was passed over: a
+watermark names its own commit, and nothing reads the gap.
+
+**Decision — the loser is refused, not retried on the new head.** The run's validation, the rows it
+replaces and its change summary were computed against the head it opened on. Retried on another head,
+it would land a change summary the producer never saw. The refusal is data the producer acts on, as the
+default writer's stale-commit refusal is: open a run on the new head and deliver again.
+
+The guard costs a commit one read and one write of the intent, about 75 bytes each, and adds nothing
+to its other reads and writes. The commit's second read of the head is kept: it supplies the etag the
+head write is made over.
+
+**A store without conditional writes.** Azure Blob Storage, Amazon S3, Google Cloud Storage and the
+local file store implement `IConditionalBlobStorage`, and the encrypting and resilient decorators
+forward it. `LocalFileStorage`'s guard holds within one instance of the store: two processes over one
+directory are not guarded against each other. A store that implements only `IBlobStorage` (a custom
+store, the testing fake) keeps the read-then-write path: the commit's second read refuses a commit
+whose head has moved, but two commits between one read and the other's write can both land, and the
+later head wins over chunks the other may have written. On such a store, run one committing writer
+per table: one replica commits, or commits to a table are serialised outside the store. A decorator
+that forwards `IConditionalBlobStorage` over a store that lacks it refuses every guarded write, and a
+run's open (its claim) is refused there before any commit.
 
 ### Blocks: a series read of a delegated table
 
@@ -623,7 +678,9 @@ range's current rows for a bucket of about four subjects (a stable hash of the s
 call and the read agree), each row naming its writer, and each writer with the provenance, inputs and
 method it mints with. Its name carries the generation of the range's part, so a block is written once,
 two calls write the same bytes under the same name, and a block of a range committed into since is
-never read: its name no longer matches. The call reports the ranges it copied, the blocks it wrote and
+never read: its name no longer matches. The call copies only the parts the committed root names, and
+two commits never write a part under one name ([above](#two-writers-on-one-delegated-table)), so a block
+is never copied from a part a losing commit wrote. The call reports the ranges it copied, the blocks it wrote and
 removed, and what it skipped.
 
 A read of one subject at the table's level (a series) over the current state reads, for each range its
@@ -685,6 +742,8 @@ with the history, read which area of blob names climbs (an area is the leading f
   methods its runs declared. Ending a run reads no earlier run's record unless a sweep record
   (`_delegate-tables/sweep.json`) names it as owed, so the count is flat; a scope an earlier release
   wrote reads them all once, at its first run's end.
+- `_delegate-tables/committing` is a delegated table's commit intent: one read and one write a
+  commit, of about 75 bytes each, on a store with conditional writes; nothing on one without.
 - `_delegate-tables/blocks` is written by the [maintenance call](#blocks-a-series-read-of-a-delegated-table)
   alone, never by a commit; a commit's count there is zero.
 - `_facts` and `_factindex` are the blob fact store. Under the default writer it lists both whole on
@@ -700,7 +759,8 @@ one, so a head that cannot be read refuses the run rather than reading as a tabl
 table's lineages before any import) and the delegate writer's refresh marker. A run's claim is read the
 same way, with no probe on a store with conditional writes: the claim it then writes is create-only.
 A run reads its table's head when it opens and again when it commits. The second read is kept: it is
-what detects a run that outlived its claim. The head it reads is small and the same size whatever
+what detects a run that outlived its claim, and the delegate writer's guarded head write is made over
+it. The head it reads is small and the same size whatever
 the table holds, so the second read costs a few hundred bytes. A history load
 ([above](#loading-history)) fires no trigger, so it schedules no job. A delivery runs the triggers, and
 the tolerance triggers read the facts of the slice delivered, which costs more per commit than a
