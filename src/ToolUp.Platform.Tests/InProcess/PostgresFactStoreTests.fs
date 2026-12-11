@@ -2613,17 +2613,67 @@ let private liveTests (conn: string) =
                         }
                     )
 
-                // The longest period is an index condition only where the
-                // bound asks for it (any index may answer this small table).
-                Expect.stringContains
-                    plan
-                    "period_to_ticks - period_from_ticks"
-                    "the bounded read asks for the metric's longest period"
+                let query = {
+                    FactQuery.forSubjectMetric (subject "u1") (MetricRef "mixed") with
+                        PeriodOverlaps = Some(days 100 30)
+                }
+
+                // What holds whichever way the server shapes the plan (on a
+                // table this small, PostgreSQL 16 aggregates the span index's
+                // rows where 17 reads one): the longest period is looked up
+                // from the span index, and the read's range is closed at both
+                // ends by it.
+                let lookupAndBound (plan: string) =
+                    use doc = JsonDocument.Parse plan
+                    let mutable lookup = false
+                    let conditions = ResizeArray<string>()
+
+                    let rec walk (inInitPlan: bool) (node: JsonElement) =
+                        let initPlan =
+                            inInitPlan
+                            || (match node.TryGetProperty "Subplan Name" with
+                                | true, name -> name.GetString().StartsWith "InitPlan"
+                                | _ -> false)
+
+                        match node.TryGetProperty "Index Name" with
+                        | true, index when initPlan && index.GetString() = table + "_span_idx" -> lookup <- true
+                        | _ -> ()
+
+                        for name in [ "Index Cond"; "Filter" ] do
+                            match node.TryGetProperty name with
+                            | true, condition -> conditions.Add(condition.GetString())
+                            | _ -> ()
+
+                        match node.TryGetProperty "Plans" with
+                        | true, plans ->
+                            for child in plans.EnumerateArray() do
+                                walk initPlan child
+                        | _ -> ()
+
+                    for entry in doc.RootElement.EnumerateArray() do
+                        walk false (entry.GetProperty "Plan")
+
+                    let closes (bound: string) =
+                        conditions |> Seq.exists (fun c -> c.Contains bound)
+
+                    lookup, closes "period_from_ticks > (" && closes "period_to_ticks < ("
+
+                let! plan = bounded.ExplainQuery(scope, query)
+                let lookup, closed = lookupAndBound plan
+                Expect.isTrue lookup "the bounded read looks up the metric's longest period in the span index"
+                Expect.isTrue closed "and closes the read's range at both ends by it"
 
                 let! withBound = answers bounded
 
                 do! execute (sprintf "DROP INDEX %s_span_idx" table)
                 let unbounded, _ = traced (fun () -> over VerifyOnly)
+
+                // The falsifier: without the index neither holds.
+                let! unboundedPlan = unbounded.ExplainQuery(scope, query)
+                let unboundedLookup, unboundedClosed = lookupAndBound unboundedPlan
+                Expect.isFalse unboundedLookup "without the index no longest period is looked up"
+                Expect.isFalse unboundedClosed "and the read's range is not closed by one"
+
                 let! withoutBound = answers unbounded
 
                 let nonEmpty = withBound |> List.filter (fun a -> a <> "[]") |> List.length
