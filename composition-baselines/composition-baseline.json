@@ -470,6 +470,10 @@
       "Value": "(unset)"
     },
     {
+      "Name": "TOOLUP_GROUNDING_CERTIFICATE_SIGNING_KEY",
+      "Value": "(unset)"
+    },
+    {
       "Name": "TOOLUP_HEALTH_STATE_TRACKING",
       "Value": "false"
     },
