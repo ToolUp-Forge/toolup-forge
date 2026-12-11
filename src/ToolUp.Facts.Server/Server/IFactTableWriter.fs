@@ -866,8 +866,9 @@ module internal FactTableBlobIo =
     /// blob that is there. `IBlobStorage.Download` answers a missing blob and
     /// a failed read with the same untyped `Error`, so only a download that
     /// fails pays a second call, the existence probe that tells them apart.
-    /// A blob the store still holds is a failure, never absent; one created
-    /// between the two calls is a failure too, so the race fails closed.
+    /// A blob the probe finds may have been created between the two calls, so
+    /// it is downloaded once more; when that download fails too the read is a
+    /// failure, never absent.
     let tryDownload
         (storage: IBlobStorage)
         (scopeId: string)
@@ -876,11 +877,13 @@ module internal FactTableBlobIo =
         async {
             match! storage.Download(scopeId, name) with
             | Ok bytes -> return Ok(Some bytes)
-            | Error e ->
+            | Error _ ->
                 let! exists = storage.Exists(scopeId, name)
 
                 if exists then
-                    return Error(FactTableStorageFailure(sprintf "read of '%s' failed: %s" name e))
+                    match! storage.Download(scopeId, name) with
+                    | Ok bytes -> return Ok(Some bytes)
+                    | Error e -> return Error(FactTableStorageFailure(sprintf "read of '%s' failed: %s" name e))
                 else
                     return Ok None
         }

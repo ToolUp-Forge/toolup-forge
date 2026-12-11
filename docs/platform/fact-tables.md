@@ -574,8 +574,9 @@ with the history, read which area of blob names climbs (an area is the leading f
 
 Both writers read a blob by downloading it, so a blob that is there costs one transaction. `IBlobStorage`
 answers a missing blob and a failed download with the same `Error`, so only a download that fails is
-followed by an existence check: a blob still there is a storage failure, never an absent one, so a head
-that cannot be read refuses the run rather than reading as a table with nothing committed. The
+followed by an existence check. A blob the check finds may have been created between the two calls, so it
+is downloaded once more, and a blob still there that cannot be read is a storage failure, never an absent
+one, so a head that cannot be read refuses the run rather than reading as a table with nothing committed. The
 `exists` count per commit is therefore the reads that found nothing (a computed run's provenance, a
 table's lineages before any import) and the delegate writer's refresh marker. A run's claim is read the
 same way, with no probe on a store with conditional writes: the claim it then writes is create-only.

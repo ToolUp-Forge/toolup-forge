@@ -3152,6 +3152,67 @@ type private ReadLog(inner: IBlobStorage, prefix: string) =
         member _.Erase(container, erasePrefix, policy, dryRun) =
             inner.Erase(container, erasePrefix, policy, dryRun)
 
+/// An `IBlobStorage` decorator over which the first `misses` downloads of
+/// `name` answer the store's own not-found error while the blob is there
+/// afterwards: each takes the blob away, downloads, and puts it back, the shape
+/// of a blob created between a download that missed it and the probe after.
+/// Every download and existence probe of `name` is logged, in order.
+type private CreatedBetween(inner: IBlobStorage, name: string, misses: int) =
+    let gate = obj ()
+    let calls = ResizeArray<string>()
+    let mutable remaining = misses
+
+    let note (kind: string) = lock gate (fun () -> calls.Add kind)
+
+    member _.Calls = lock gate (fun () -> List.ofSeq calls)
+
+    interface IBlobStorage with
+        member _.CanComposeFrom = inner.CanComposeFrom
+
+        member _.ComposeFrom(container, blobName, parts) =
+            inner.ComposeFrom(container, blobName, parts)
+
+        member _.Upload(container, blobName, content) =
+            inner.Upload(container, blobName, content)
+
+        member _.Download(container, blobName) = async {
+            if blobName <> name then
+                return! inner.Download(container, blobName)
+            else
+                note "download"
+
+                if remaining > 0 then
+                    remaining <- remaining - 1
+
+                    match! inner.Download(container, blobName) with
+                    | Ok bytes ->
+                        let! _ = inner.Delete(container, blobName)
+                        let! missed = inner.Download(container, blobName)
+                        let! _ = inner.Upload(container, blobName, bytes)
+                        return missed
+                    | Error e -> return Error e
+                else
+                    return! inner.Download(container, blobName)
+        }
+
+        member _.Delete(container, blobName) = inner.Delete(container, blobName)
+        member _.List(container, listPrefix) = inner.List(container, listPrefix)
+
+        member _.Exists(container, blobName) = async {
+            if blobName = name then
+                note "exists"
+
+            return! inner.Exists(container, blobName)
+        }
+
+        member _.GetMetadata(container, blobName) = inner.GetMetadata(container, blobName)
+
+        member _.DownloadRange(container, blobName, offset, length) =
+            inner.DownloadRange(container, blobName, offset, length)
+
+        member _.Erase(container, erasePrefix, policy, dryRun) =
+            inner.Erase(container, erasePrefix, policy, dryRun)
+
 let defaultWriterPeriodLayoutTests =
     let headName (tableId: string) = $"_fact-tables/head/{tableId}.json"
 
@@ -3531,6 +3592,45 @@ let defaultWriterPeriodLayoutTests =
                 | "exists", Some("missed", _) -> ()
                 | "exists", _ -> failtestf "'%s' was probed without a download that failed" name
                 | _ -> ()
+        }
+
+        test
+            "a blob created between a download that missed it and the probe is read, and a second miss is a failure, never absent" {
+            let scope = "scope-a"
+            let name = "_fact-tables/runs/created-between.json"
+            let bytes = Text.Encoding.UTF8.GetBytes "{}"
+
+            let over (misses: int) =
+                let inner = InMemoryBlobStorage.InMemoryBlobStorage() :> IBlobStorage
+
+                match inner.Upload(scope, name, bytes) |> Async.RunSynchronously with
+                | Ok _ -> ()
+                | Error e -> failtestf "seed: %s" e
+
+                let storage = CreatedBetween(inner, name, misses)
+
+                let read =
+                    FactTableBlobIo.tryDownload (storage :> IBlobStorage) scope name
+                    |> Async.RunSynchronously
+
+                read, storage.Calls
+
+            let read, calls = over 1
+
+            match read with
+            | Ok(Some got) -> Expect.equal got bytes "the blob created in between is read"
+            | Ok None -> failtest "a blob that is there was read as absent"
+            | Error e -> failtestf "a blob that is there failed the read: %s" (FactTableWriteError.describe e)
+
+            Expect.equal calls [ "download"; "exists"; "download" ] "in three calls: download, probe, download"
+
+            let read, calls = over 2
+
+            match read with
+            | Error(FactTableStorageFailure _) -> ()
+            | other -> failtestf "a second miss over a blob that is there must fail the read, got %A" other
+
+            Expect.equal calls [ "download"; "exists"; "download" ] "and it downloads once more, no further"
         }
 
         test "a head that cannot be read fails the run: it is never read as a table with no head" {
