@@ -2832,7 +2832,18 @@ let private exploreOne (minting: EtagMinting) (seed: int) : Explored =
 
     // The recovery, unscheduled and with no faults: the late writes settle,
     // every run left open is abandoned, a new run commits, and the sweep runs.
+    // Half the schedules commit the new run first, over whatever head the
+    // schedule left, before any end has settled the run that head names.
     x.SettleLate()
+    let commitFirst = x.Chance 0.5
+
+    x.Note(
+        if commitFirst then
+            "recovery: a new run commits, then the open runs are ended"
+        else
+            "recovery: the open runs are ended, then a new run commits"
+    )
+
     now.Value <- now.Value.AddDays 10.0
     let healer, _ = worldOf ()
     let opened = [ a; b ] @ Option.toList e.Value
@@ -2847,14 +2858,20 @@ let private exploreOne (minting: EtagMinting) (seed: int) : Explored =
         | :? IFactTableOrphanSweep as sweep -> sweep.SweepOrphans scope |> Async.RunSynchronously |> ignore
         | _ -> ()
 
-    attempt "recovery" ends
-
     let r = ref None
 
-    attempt "I4: the table takes a commit after recovery" (fun () ->
-        let run = staged healer 3 40m
-        r.Value <- Some run
-        ok "commit after recovery" (healer.Writer.Commit(scope, run)) |> ignore)
+    let commit () =
+        attempt "I4: the table takes a commit after recovery" (fun () ->
+            let run = staged healer 3 40m
+            r.Value <- Some run
+            ok "commit after recovery" (healer.Writer.Commit(scope, run)) |> ignore)
+
+    if commitFirst then
+        commit ()
+        attempt "recovery" ends
+    else
+        attempt "recovery" ends
+        commit ()
 
     attempt "I1 after recovery" (fun () ->
         let current = headRun ()
