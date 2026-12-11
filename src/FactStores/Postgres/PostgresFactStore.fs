@@ -284,8 +284,16 @@ module Sql =
         $"CREATE INDEX IF NOT EXISTS {table}_txtime_idx ON {table} (scope, as_of_ticks)"
         // The longest period of a metric, one index row away: the bound that
         // closes a windowed read's range at both ends. Built concurrently, so
-        // a populated table keeps taking writes while it builds.
-        $"CREATE INDEX CONCURRENTLY IF NOT EXISTS {spanIndex table} ON {table} (scope, metric, (period_to_ticks - period_from_ticks))"
+        // a populated table keeps taking writes while it builds. It leads
+        // with the metric, never the scope: B-tree deduplication makes it far
+        // smaller than the primary key, so where the planner reckons a scope
+        // it has no statistics for at a row or so, an index on (scope, ...)
+        // this small wins a probe by id and walks the whole scope per id
+        // (20,000 ids took 42 s at 20,000 facts on PostgreSQL 16). The
+        // definition that led with the scope is dropped first, so a table
+        // that has it gains this one.
+        $"""DO $$ BEGIN IF EXISTS (SELECT 1 FROM pg_index i JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = i.indkey[0] WHERE i.indexrelid = to_regclass('{spanIndex table}') AND a.attname = 'scope') THEN EXECUTE 'DROP INDEX {spanIndex table}'; END IF; END $$"""
+        $"CREATE INDEX CONCURRENTLY IF NOT EXISTS {spanIndex table} ON {table} (metric, scope, (period_to_ticks - period_from_ticks))"
         // The disclosure-taint index: one node per stored fact, written in
         // the transaction that writes the fact.
         $"CREATE TABLE IF NOT EXISTS {table}_taint (scope text NOT NULL, fact_id text NOT NULL, node text NOT NULL, PRIMARY KEY (scope, fact_id))"

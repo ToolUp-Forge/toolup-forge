@@ -2954,6 +2954,133 @@ let private liveTests (conn: string) =
                 Expect.isTrue valid "the span index was built and is valid"
                 do! execute (sprintf "DROP TABLE IF EXISTS %s CASCADE" table)
             }
+
+            testCaseAsync
+                "the span index leads with the metric, and a start-up replaces the earlier definition that led with the scope"
+            <| async {
+                let table = TestTable + "_spandef"
+                do! execute (sprintf "DROP TABLE IF EXISTS %s CASCADE" table)
+                let options = { liveOptions with Table = table }
+
+                let build () =
+                    PostgresFactStore.createWithDataSource dataSource options (events ()) None (fun () ->
+                        DateTime.UtcNow)
+                    :> IDisposable
+
+                let definition () = async {
+                    use cmd = dataSource.CreateCommand "SELECT pg_get_indexdef(to_regclass(@index))"
+                    cmd.Parameters.AddWithValue("index", table + "_span_idx") |> ignore
+                    let! found = cmd.ExecuteScalarAsync() |> Async.AwaitTask
+                    return string found
+                }
+
+                let leadsWith (column: string) (indexDef: string) =
+                    indexDef.Contains(sprintf "USING btree (%s," column)
+
+                (build ()).Dispose()
+                let! built = definition ()
+
+                Expect.isTrue
+                    (leadsWith "metric" built)
+                    (sprintf "a new table's span index leads with the metric: %s" built)
+
+                do! execute (sprintf "DROP INDEX %s_span_idx" table)
+
+                do!
+                    execute (
+                        sprintf
+                            "CREATE INDEX %s_span_idx ON %s (scope, metric, (period_to_ticks - period_from_ticks))"
+                            table
+                            table
+                    )
+
+                (build ()).Dispose()
+                let! replaced = definition ()
+
+                Expect.isTrue
+                    (leadsWith "metric" replaced)
+                    (sprintf "the earlier definition is replaced at start-up: %s" replaced)
+
+                do! execute (sprintf "DROP TABLE IF EXISTS %s CASCADE" table)
+            }
+
+            testCaseAsync
+                "a write's lookups by id in a scope the statistics have not seen probe the primary key or the head index"
+            <| async {
+                let table = TestTable + "_unseen"
+                do! execute (sprintf "DROP TABLE IF EXISTS %s CASCADE" table)
+
+                use _ =
+                    PostgresFactStore.createWithDataSource
+                        dataSource
+                        { liveOptions with Table = table }
+                        (events ())
+                        None
+                        (fun () -> DateTime.UtcNow)
+
+                do! execute (sprintf "ALTER TABLE %s SET (autovacuum_enabled = false)" table)
+
+                // Rows in the table's own shape, written in SQL: the plan of
+                // the lookups is under test, not the write.
+                let load (scopeOf: string) (count: int) = async {
+                    use cmd =
+                        dataSource.CreateCommand(
+                            sprintf
+                                "INSERT INTO %s (scope, fact_id, hierarchy, path, metric, period_from_ticks, period_to_ticks, method_identity, lineage_hash, as_of_ticks, as_of, supersedes, is_head, magnitude, payload) SELECT %s, md5('f' || i), 'geography', ARRAY['s' || i], 'load', i, i + 864000000000, 'rollup', md5('l' || %s || i), i, now(), NULL, true, i, '{}' FROM generate_series(1, @count) i"
+                                table
+                                scopeOf
+                                scopeOf
+                        )
+
+                    cmd.Parameters.AddWithValue("count", count) |> ignore
+                    let! _ = cmd.ExecuteNonQueryAsync() |> Async.AwaitTask
+                    return ()
+                }
+
+                // The statistics are gathered while the table holds many
+                // small scopes, and the scope under test is written after.
+                do! load "'team-' || (i % 300)" 3_000
+                do! execute (sprintf "ANALYZE %s" table)
+                let scope = "unseen-" + Guid.NewGuid().ToString("N").Substring(0, 12)
+                do! load (sprintf "'%s'" scope) 20_000
+
+                let ids = [ for _ in 1..200 -> Guid.NewGuid().ToString("N") ]
+                let explain = explainList dataSource scope
+                let probes = set [ table + "_pkey"; table + "_head_idx" ]
+
+                for statement, sql, name in
+                    [
+                        "already-stored check", Sql.existing table, "ids"
+                        "fetch by id", Sql.getByIds table, "ids"
+                        "heads of lineages", Sql.headsOf table, "lineages"
+                    ] do
+                    let! plan = explain sql name ids
+                    let indexes = scanNodes plan |> List.map snd |> List.filter (fun i -> i <> "")
+                    let rows, sequential = touchedRows plan
+
+                    printfn
+                        "Unseen scope: the %s for %d ids examined %d rows; indexes %A"
+                        statement
+                        ids.Length
+                        rows
+                        indexes
+
+                    Expect.isFalse sequential (statement + ": no sequential scan")
+                    Expect.isNonEmpty indexes (statement + ": an index answers it")
+
+                    Expect.all
+                        indexes
+                        probes.Contains
+                        (statement
+                         + ": the primary key or the head index answers it, not an index the scope leads")
+
+                    Expect.isLessThanOrEqual
+                        rows
+                        (int64 (2 * ids.Length))
+                        (statement + ": a bounded number of rows per id")
+
+                do! execute (sprintf "DROP TABLE IF EXISTS %s CASCADE" table)
+            }
         ]
     ]
 

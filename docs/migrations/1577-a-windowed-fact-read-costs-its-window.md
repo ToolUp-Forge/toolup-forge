@@ -42,8 +42,13 @@ the overlap test admits passes both bounds, so the answer cannot move: the bound
 answers `L` with one index row:
 
 ```sql
-CREATE INDEX CONCURRENTLY IF NOT EXISTS <table>_span_idx ON <table> (scope, metric, (period_to_ticks - period_from_ticks));
+CREATE INDEX CONCURRENTLY IF NOT EXISTS <table>_span_idx ON <table> (metric, scope, (period_to_ticks - period_from_ticks));
 ```
+
+It leads with the metric, not the scope. Deduplication makes it far smaller than the primary key, so led by the
+scope it could win a probe by id wherever the planner has no statistics for the scope, and walk the scope per id. A
+table that holds the earlier definition, `(scope, metric, ...)`, has it dropped and rebuilt by `AutoMigrate`; under
+`VerifyOnly`, drop it and build this one.
 
 The first bound closes the point index's range from below; the second closes the population index's from above.
 

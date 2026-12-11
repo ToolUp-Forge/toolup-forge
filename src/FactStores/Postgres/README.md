@@ -86,7 +86,7 @@ CREATE INDEX IF NOT EXISTS toolup_facts_population_idx ON toolup_facts (scope, m
 DROP INDEX IF EXISTS toolup_facts_pop_idx;
 CREATE INDEX IF NOT EXISTS toolup_facts_succ_idx ON toolup_facts (scope, supersedes) WHERE supersedes IS NOT NULL;
 CREATE INDEX IF NOT EXISTS toolup_facts_txtime_idx ON toolup_facts (scope, as_of_ticks);
-CREATE INDEX CONCURRENTLY IF NOT EXISTS toolup_facts_span_idx ON toolup_facts (scope, metric, (period_to_ticks - period_from_ticks));
+CREATE INDEX CONCURRENTLY IF NOT EXISTS toolup_facts_span_idx ON toolup_facts (metric, scope, (period_to_ticks - period_from_ticks));
 CREATE TABLE IF NOT EXISTS toolup_facts_taint (scope text NOT NULL, fact_id text NOT NULL, node text NOT NULL, PRIMARY KEY (scope, fact_id));
 ```
 
@@ -162,6 +162,12 @@ table any release wrote reads correctly.
 - **It costs a write nothing measurable** and the table 0.4% (1.2 MB over
   175,200 rows, because B-tree deduplication stores each scope, metric and
   period length once; 7.1 MB if every period's length were distinct).
+- **It leads with the metric, never the scope.** Being that small, an index
+  led by the scope won a probe by id wherever the planner had no statistics
+  for the scope and reckoned it a row or so: on PostgreSQL 16 a write's
+  already-stored check of 20,000 ids walked the scope's 20,000 rows once per
+  id, 42 s, where the primary key answers in milliseconds. `AutoMigrate` drops
+  the earlier definition, `(scope, metric, ...)`, and builds this one.
 
 `payload` is the fact exactly as `BlobFactStore` serialises it; every other
 column is a projection of that payload, written in the same row. Valid and
