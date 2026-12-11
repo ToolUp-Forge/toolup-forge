@@ -1940,6 +1940,310 @@ let delegatePassThrough (inner: IFactTableWriter) : IFactTableWriter =
         (fun () -> None)
         (fun () -> t0)
 
+// ─── A decorator carries every capability of the writer it decorates ──
+//
+// The optional capabilities a writer offers beside `IFactTableWriter`: the
+// orphan sweep, and the narrow run reads a trigger observes a commit
+// through. A decorator that hides one costs nothing visible: its sweep
+// reclaims nothing, and observing its commits reads the whole run ledger.
+// So every shipped writer type is found by a scan and held to carrying both,
+// and every shipped decorator is walked, alone and in the order a host
+// composes them, over a writer that has both.
+
+let private silent =
+    { new ILogger with
+        member _.Debug _ = ()
+        member _.Info _ = ()
+        member _.Warn _ = ()
+        member _.Error(_, _) = ()
+    }
+
+/// The capability interfaces a decorator must carry.
+let private capabilities = [ typeof<IFactTableOrphanSweep>; typeof<IFactTableRunObservation> ]
+
+/// A writer with every capability, counting the calls each one takes and
+/// the calls to `Runs`, the read a missing capability falls back to.
+type private CapableWriter() =
+    let calls = Collections.Concurrent.ConcurrentDictionary<string, int>()
+
+    let call (name: string) =
+        calls.AddOrUpdate(name, 1, fun _ n -> n + 1) |> ignore
+
+    let unused () =
+        async.Return(Error(FactTableStorageFailure "the capable writer answers its capabilities only"))
+
+    member _.Calls(name: string) =
+        match calls.TryGetValue name with
+        | true, n -> n
+        | false, _ -> 0
+
+    member _.Reset() = calls.Clear()
+
+    interface IFactTableWriter with
+        member _.OpenRun(_, _, ?provenance, ?options) =
+            ignore (provenance, options)
+            unused ()
+
+        member _.WriteRows(_, _, _) = unused ()
+        member _.Commit(_, _) = unused ()
+        member _.Abandon(_, _, _) = unused ()
+
+        member _.Runs(_, _) =
+            call "Runs"
+            async.Return(Ok [])
+
+        member _.Status(_, _) = unused ()
+
+    interface IFactTableOrphanSweep with
+        member _.SweepOrphans _ =
+            call "SweepOrphans"
+            async.Return(Ok FactTableOrphanSweepReport.empty)
+
+    interface IFactTableRunObservation with
+        member _.Observe(_, _, _) =
+            call "Observe"
+            async.Return(Ok None)
+
+        member _.RunKeys(_, _) =
+            call "RunKeys"
+            async.Return(Ok [])
+
+        member _.RunRecords(_, _, _) =
+            call "RunRecords"
+            async.Return(Ok [])
+
+/// A decorator written directly over `IFactTableWriter`, as a host might
+/// write one: it carries no capability of the writer it decorates.
+let private hiding (inner: IFactTableWriter) : IFactTableWriter =
+    { new IFactTableWriter with
+        member _.OpenRun(scope, tableId, ?provenance, ?options) =
+            inner.OpenRun(scope, tableId, ?provenance = provenance, ?options = options)
+
+        member _.WriteRows(scope, runId, rows) = inner.WriteRows(scope, runId, rows)
+        member _.Commit(scope, runId) = inner.Commit(scope, runId)
+        member _.Abandon(scope, runId, reason) = inner.Abandon(scope, runId, reason)
+        member _.Runs(scope, tableId) = inner.Runs(scope, tableId)
+        member _.Status(scope, tableId) = inner.Status(scope, tableId)
+    }
+
+/// Every shipped decorator over a writer, in the order a host composes them:
+/// `FactsCompose.withOptions` puts the change signal over the default writer,
+/// then the delegate writer, the delivery trigger, the tolerance triggers and
+/// the slice vintages, and the host's `FactBrowseHandler.withFactBrowse` puts
+/// the browse notice outermost. The base decorator heads the list alone.
+let private shippedDecorators: (string * (IFactTableWriter -> IFactTableWriter)) list = [
+    "the base decorator", (fun inner -> FactTableWriterDecorator(inner) :> IFactTableWriter)
+    "the change-signal decorator",
+    FactTableChangeSignal.raisingWriter (FactTableChangeSignal.create None (fun () -> false))
+    "the delegate writer handing a table on", delegatePassThrough
+    "the delivery trigger", DeliveryTrigger.decorate (fun _ -> [ "narrative" ]) (fun () -> None) (fun () -> None) silent
+    "the tolerance trigger",
+    ToleranceTrigger.decorate
+        []
+        (fun () -> None)
+        (fun () -> None)
+        (fun () -> None)
+        (fun () -> None)
+        (fun () -> None)
+        silent
+    "the slice-vintage job", FactSliceVintageJob.decorate [] (fun () -> None) (fun () -> None) silent
+    "the browse notice", notifying
+]
+
+/// The types of an assembly, as many as load.
+let private typesOf (assembly: Reflection.Assembly) : Type list =
+    try
+        List.ofArray (assembly.GetTypes())
+    with :? Reflection.ReflectionTypeLoadException as e ->
+        e.Types |> Array.filter (isNull >> not) |> List.ofArray
+
+/// Every shipped `ToolUp.*` assembly beside this pack that is, or builds on,
+/// the facts tier: a test assembly is not shipped.
+let private shippedAssemblies () : Reflection.Assembly list =
+    let facts = typeof<IFactTableWriter>.Assembly
+    let factsName = facts.GetName().Name
+
+    [
+        for path in IO.Directory.GetFiles(AppContext.BaseDirectory, "ToolUp.*.dll") do
+            let name = Reflection.AssemblyName.GetAssemblyName path
+
+            if not (name.Name.Contains "Test") then
+                match
+                    (try
+                        Some(Reflection.Assembly.Load name)
+                     with _ ->
+                         None)
+                with
+                | Some assembly when
+                    assembly = facts
+                    || assembly.GetReferencedAssemblies() |> Array.exists (fun r -> r.Name = factsName)
+                    ->
+                    assembly
+                | _ -> ()
+    ]
+
+/// The writer types in `assemblies` and, for each that lacks one, the
+/// capabilities it lacks.
+let private writerTypes (assemblies: Reflection.Assembly list) : (Type * string list) list = [
+    for assembly in assemblies do
+        for t in typesOf assembly do
+            if t.IsClass && not t.IsAbstract && typeof<IFactTableWriter>.IsAssignableFrom t then
+                t,
+                [
+                    for c in capabilities do
+                        if not (c.IsAssignableFrom t) then
+                            c.Name
+                ]
+]
+
+/// What a capable writer took through `writer`: observing a run, its table's
+/// run keys and records, and a sweep. Every one should reach the capability,
+/// and none the ledger.
+let private reached (capable: CapableWriter) (writer: IFactTableWriter) =
+    let scope = TestScope.resolved "scope"
+    capable.Reset()
+
+    ok "observe" (FactTableRunObservation.observe writer scope "sku-sales" "run-1")
+    |> ignore
+
+    ok "keys" (FactTableRunObservation.keys writer scope "sku-sales") |> ignore
+
+    ok "records" (FactTableRunObservation.records writer scope "sku-sales" [ "run-1" ])
+    |> ignore
+
+    ok "sweep" (FactTableOrphanSweep.sweep writer scope) |> ignore
+
+    [ "Observe"; "RunKeys"; "RunRecords"; "SweepOrphans"; "Runs" ]
+    |> List.map (fun name -> name, capable.Calls name)
+
+let private everyCapability = [ "Observe", 1; "RunKeys", 1; "RunRecords", 1; "SweepOrphans", 1; "Runs", 0 ]
+
+/// A writer decorator cannot drop a capability.
+let capabilityTests =
+    testList "IFactTableWriter decorators carry every capability" [
+
+        test "every shipped writer type carries the sweep and the narrow run reads" {
+            let found = writerTypes (shippedAssemblies ())
+            let names = found |> List.map (fst >> _.FullName)
+
+            for expected in [ typeof<DefaultFactTableWriter>; typeof<FactTableWriterDecorator> ] do
+                Expect.contains names expected.FullName $"the scan finds {expected.Name}"
+
+            for t, missing in found do
+                Expect.isEmpty missing $"{t.FullName} implements IFactTableWriter without {missing}"
+        }
+
+        test "the scan finds a decorator written directly over the writer" {
+            let hider = (hiding (CapableWriter())).GetType()
+
+            let found =
+                writerTypes [ typeof<CapableWriter>.Assembly ]
+                |> List.tryFind (fun (t, _) -> t = hider)
+
+            Expect.equal
+                (found |> Option.map snd)
+                (Some [ "IFactTableOrphanSweep"; "IFactTableRunObservation" ])
+                "the scan names both capabilities it hides"
+        }
+
+        test "each shipped decorator alone hands every capability to the writer it decorates" {
+            for name, decorate in shippedDecorators do
+                let capable = CapableWriter()
+                let writer = decorate capable
+
+                for c in capabilities do
+                    Expect.isTrue (c.IsInstanceOfType writer) $"{name} implements {c.Name}"
+
+                Expect.equal
+                    (reached capable writer)
+                    everyCapability
+                    $"{name} reaches each capability, never the ledger"
+        }
+
+        test "the decorators composed in a host's order hand every capability to the writer beneath" {
+            let capable = CapableWriter()
+
+            let writer =
+                shippedDecorators
+                |> List.fold (fun (w: IFactTableWriter) (_, decorate) -> decorate w) (capable :> IFactTableWriter)
+
+            for c in capabilities do
+                Expect.isTrue (c.IsInstanceOfType writer) $"the composed writer implements {c.Name}"
+
+            Expect.equal (reached capable writer) everyCapability "the chain reaches each capability, never the ledger"
+        }
+
+        test "every shipped decorator built on the base is walked" {
+            let walked =
+                shippedDecorators
+                |> List.map (fun (_, decorate) -> (decorate (CapableWriter())).GetType())
+
+            for t, _ in writerTypes (shippedAssemblies ()) do
+                if t.IsSubclassOf typeof<FactTableWriterDecorator> then
+                    Expect.isTrue (List.contains t walked) $"{t.FullName} is a shipped decorator the walk does not take"
+        }
+
+        test "a writer that hides the narrow run reads is warned about once a process, by its type" {
+            let said = Collections.Concurrent.ConcurrentQueue<string>()
+            let prior = FactTableRunObservation.warn
+            FactTableRunObservation.warn <- said.Enqueue
+
+            try
+                let capable = CapableWriter()
+                let inner = capable :> IFactTableWriter
+
+                // A host's own decorator, of a type nothing else reads through.
+                let host =
+                    { new IFactTableWriter with
+                        member _.OpenRun(scope, tableId, ?provenance, ?options) =
+                            inner.OpenRun(scope, tableId, ?provenance = provenance, ?options = options)
+
+                        member _.WriteRows(scope, runId, rows) = inner.WriteRows(scope, runId, rows)
+                        member _.Commit(scope, runId) = inner.Commit(scope, runId)
+                        member _.Abandon(scope, runId, reason) = inner.Abandon(scope, runId, reason)
+                        member _.Runs(scope, tableId) = inner.Runs(scope, tableId)
+                        member _.Status(scope, tableId) = inner.Status(scope, tableId)
+                    }
+
+                // Under a platform decorator, as a host composes its own.
+                let composed =
+                    FactTableChangeSignal.raisingWriter (FactTableChangeSignal.create None (fun () -> false)) host
+
+                for _ in 1..2 do
+                    reached capable composed |> ignore
+
+                Expect.equal said.Count 1 "one warning, however often it is read"
+                Expect.stringContains (Seq.head said) (host.GetType().FullName) "naming the type that hid it"
+                Expect.equal (capable.Calls "Runs") 3 "and the reads went through the ledger"
+
+                let other =
+                    { new FactTableWriterDecorator(capable) with
+                        override _.Commit(scope, runId) = inner.Commit(scope, runId)
+                    }
+
+                reached capable other |> ignore
+                Expect.equal said.Count 1 "a decorator on the base hides nothing, and is not warned about"
+
+                let another =
+                    { new IFactTableWriter with
+                        member _.OpenRun(scope, tableId, ?provenance, ?options) =
+                            host.OpenRun(scope, tableId, ?provenance = provenance, ?options = options)
+
+                        member _.WriteRows(scope, runId, rows) = host.WriteRows(scope, runId, rows)
+                        member _.Commit(scope, runId) = host.Commit(scope, runId)
+                        member _.Abandon(scope, runId, reason) = host.Abandon(scope, runId, reason)
+                        member _.Runs(scope, tableId) = host.Runs(scope, tableId)
+                        member _.Status(scope, tableId) = host.Status(scope, tableId)
+                    }
+
+                reached capable another |> ignore
+                Expect.equal said.Count 2 "another hiding type is warned about on its own"
+                Expect.stringContains (Seq.last said) (another.GetType().FullName) "by its own name"
+            finally
+                FactTableRunObservation.warn <- prior
+        }
+    ]
+
 // ─── A table's standing costs a fixed number of reads ────────────────
 //
 // `Status` reaches a table's latest run through its latest-run pointer, so
@@ -2042,39 +2346,14 @@ type private CountingStorage(inner: IBlobStorage, prefix: string) =
 /// request are composed, so nothing fires; the observation still reads.
 let private observing (counting: CountingStorage) (watched: string) (inner: IFactTableWriter) : IFactTableWriter =
     let measured =
-        { new IFactTableWriter with
-            member _.OpenRun(scope, tableId, ?provenance, ?options) =
-                inner.OpenRun(scope, tableId, ?provenance = provenance, ?options = options)
-
-            member _.WriteRows(scope, runId, rows) = inner.WriteRows(scope, runId, rows)
-
-            member _.Commit(scope, runId) = async {
+        { new FactTableWriterDecorator(inner) with
+            override _.Commit(scope, runId) = async {
                 let! result = inner.Commit(scope, runId)
                 counting.Reset()
                 return result
             }
-
-            member _.Abandon(scope, runId, reason) = inner.Abandon(scope, runId, reason)
-            member _.Runs(scope, tableId) = inner.Runs(scope, tableId)
-            member _.Status(scope, tableId) = inner.Status(scope, tableId)
-          interface IFactTableRunObservation with
-              member _.Observe(scope, tableId, runId) =
-                  FactTableRunObservation.observe inner scope tableId runId
-
-              member _.RunKeys(scope, tableId) =
-                  FactTableRunObservation.keys inner scope tableId
-
-              member _.RunRecords(scope, tableId, runIds) =
-                  FactTableRunObservation.records inner scope tableId runIds
         }
-
-    let silent =
-        { new ILogger with
-            member _.Debug _ = ()
-            member _.Info _ = ()
-            member _.Warn _ = ()
-            member _.Error(_, _) = ()
-        }
+        :> IFactTableWriter
 
     DeliveryTrigger.decorate
         (fun tableId -> if tableId = watched then [ "narrative" ] else [])
@@ -2182,20 +2461,6 @@ let latestRunReadTests (name: string) (root: string) (writerOn: IBlobStorage -> 
             |> FactTableRunObservation.ofRuns runId
 
         observed, ledger
-
-    /// `inner` with every member passed through and no narrower read: a
-    /// writer the observation knows nothing more of than `Runs`.
-    let runsOnly (inner: IFactTableWriter) : IFactTableWriter =
-        { new IFactTableWriter with
-            member _.OpenRun(scope, tableId, ?provenance, ?options) =
-                inner.OpenRun(scope, tableId, ?provenance = provenance, ?options = options)
-
-            member _.WriteRows(scope, runId, rows) = inner.WriteRows(scope, runId, rows)
-            member _.Commit(scope, runId) = inner.Commit(scope, runId)
-            member _.Abandon(scope, runId, reason) = inner.Abandon(scope, runId, reason)
-            member _.Runs(scope, tableId) = inner.Runs(scope, tableId)
-            member _.Status(scope, tableId) = inner.Status(scope, tableId)
-        }
 
     /// The reads observing each of `days` consecutive daily commits made, ten
     /// runs of `tableB` landing before each: `shape` composes what sits
@@ -2463,7 +2728,7 @@ let latestRunReadTests (name: string) (root: string) (writerOn: IBlobStorage -> 
         }
 
         test "a writer without the narrower read is observed through its runs, as before" {
-            let costs = observationCosts runsOnly 12
+            let costs = observationCosts hiding 12
             let early, _ = costs[2]
             let late, lateLists = costs[11]
 
@@ -2472,7 +2737,7 @@ let latestRunReadTests (name: string) (root: string) (writerOn: IBlobStorage -> 
 
             let _, f = observedWorld ()
             let runId = commitDay f.Writer f (Some 1) 1m
-            let observed, ledger = observedAndLedger (runsOnly f.Writer) f runId
+            let observed, ledger = observedAndLedger (hiding f.Writer) f runId
 
             Expect.isSome observed "the run is observed"
             Expect.equal observed ledger "as its runs say"
