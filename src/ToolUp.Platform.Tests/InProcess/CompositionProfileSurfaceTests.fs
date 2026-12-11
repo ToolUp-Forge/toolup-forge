@@ -49,7 +49,11 @@ open ToolUp.Platform.Compose
 //   6. the registry against forge's reflected composable surface, through
 //      the binding: every registered token reduces to something forge has,
 //      and every reflected slot, setting and setting value is registered
-//      or named as deliberately unregistered.
+//      or named as deliberately unregistered;
+//   7. the environment profile (§P9) against its data, the data against
+//      the configuration keys the host reads and the values it refuses at
+//      start, its checks against the flags the host declares, and its
+//      selectors against the vectors that do and do not select them.
 
 let private specDir =
     lazy
@@ -5580,7 +5584,393 @@ let surfaceFindings (p: Profile) (surface: Surface) : string list = [
     | _ -> "declassificationRoutine.budget: the surface binding names no builder"
 ]
 
+// ── 7. the environment profile (§P9) ─────────────────────────────────
+
+/// The environment profile's data, `spec/environment-profile.json`.
+let private environmentData (p: Profile) =
+    readJson (Path.Combine(p.Dir, "environment-profile.json"))
+
+let private entries (name: string) (data: JsonElement) =
+    prop name data
+    |> Option.map (_.EnumerateArray() >> List.ofSeq)
+    |> Option.defaultValue []
+
+/// The rows of the first table under `heading`, each split into its cells, the header and rule rows dropped.
+let private tableRowsUnder (doc: string) (heading: string) : string list list =
+    match sectionOf doc heading with
+    | None -> []
+    | Some section ->
+        section.Split('\n')
+        |> Array.skipWhile (fun l -> not (l.StartsWith "|"))
+        |> Array.takeWhile _.StartsWith("|")
+        |> Array.skip 2
+        |> Array.map (fun row ->
+            Regex.Split(row.Trim().Trim('|'), @"(?<!\\)\|")
+            |> Array.map (fun c -> c.Trim().Replace("\\|", "|"))
+            |> List.ofArray)
+        |> List.ofArray
+
+/// Every backticked token in a table cell, in order.
+let private ticked (cell: string) = [ for m in Regex.Matches(cell, "`([^`]+)`") -> m.Groups[1].Value ]
+
+/// The keys a running host reads: every registered key but the build and test tooling's.
+let private hostKeys () =
+    ConfigKeys.keys
+    |> List.filter (fun k -> k.Category <> ConfigKeys.ToolingCategory)
+
+/// The tokens a key's value is closed over when the host refuses every other value at start, or `None`.
+let private refusedOutside (k: ConfigKeys.ConfigKey) : string list option =
+    match k.Kind with
+    | ConfigKeys.ConfigKeyKind.BoolKey(ConfigKeys.Direction.Protective, _) ->
+        Some(Set.toList ConfigKeys.trueTokens @ Set.toList ConfigKeys.falseTokens)
+    | ConfigKeys.ConfigKeyKind.EnumKey(choices, ConfigKeys.Direction.Protective, _) -> Some choices
+    | _ -> None
+
+/// One token as a pattern admitting it in any letter case: the form §P9.2 states a rule in.
+let private anyCase (token: string) =
+    token
+    |> Seq.map (fun c ->
+        if Char.IsLetter c then
+            sprintf "[%c%c]" (Char.ToUpperInvariant c) (Char.ToLowerInvariant c)
+        elif "\\.^$*+?()[]{}|".Contains c then
+            "\\" + string c
+        else
+            string c)
+    |> String.concat ""
+
+let private rulePattern (setting: JsonElement) =
+    prop "rule" setting |> Option.bind (str "pattern")
+
+let private secretSlot (setting: JsonElement) =
+    prop "secret" setting |> Option.bind (str "slot")
+
+/// The data's header against the profile, and §P9's tables against the data.
+let environmentDocumentFindings (p: Profile) (data: JsonElement) : string list = [
+    for key, expected in
+        [
+            "kind", "environmentProfile"
+            "formatVersion", "0.1"
+            "profile", "server-app-host"
+        ] do
+        if str key data <> Some expected then
+            sprintf "the environment profile's %s is %A, not %s" key (str key data) expected
+
+    if str "profileVersion" data <> str "profileVersion" p.Registry then
+        sprintf
+            "the environment profile states version %A, the registry %A"
+            (str "profileVersion" data)
+            (str "profileVersion" p.Registry)
+
+    let settings = entries "settings" data
+
+    let rows =
+        tableRowsUnder p.Document "### §P9.2 Settings"
+        |> List.choose (fun cells ->
+            match cells with
+            | [ name; slot; rule; form ] -> Some(ticked name |> List.tryHead, slot, ticked rule, form)
+            | _ -> None)
+
+    if rows.IsEmpty then
+        "§P9.2 holds no settings table"
+
+    if List.map (fun (n, _, _, _) -> n) rows <> List.map (str "name") settings then
+        "§P9.2's settings table and the data's settings are not the same names in the same order"
+
+    for (name, slot, tokens, form), setting in
+        List.zip (List.truncate settings.Length rows) (List.truncate rows.Length settings) do
+        let name = defaultArg name "?"
+
+        if str "form" setting <> Some form then
+            sprintf "%s: §P9.2's form differs from the data's" name
+
+        if (ticked slot |> List.tryHead) <> secretSlot setting then
+            sprintf "%s: §P9.2 gives the secret slot %s, the data %A" name slot (secretSlot setting)
+
+        let expected =
+            if tokens.IsEmpty then
+                None
+            else
+                Some(tokens |> List.map anyCase |> String.concat "|")
+
+        if rulePattern setting <> expected then
+            sprintf "%s: §P9.2's rule %A is not the data's %A" name tokens (rulePattern setting)
+
+    // Demands: selector, kind, and every setting the table says carries it is one the data states and names.
+    let demands = entries "demands" data
+    let demandRows = tableRowsUnder p.Document "### §P9.3 Dependencies"
+    let names = settings |> List.choose (str "name") |> Set.ofList
+
+    let selectorsOf (d: JsonElement) = strings (prop "when" d)
+
+    if demandRows.Length <> demands.Length then
+        sprintf "§P9.3 lists %d dependencies, the data %d demands" demandRows.Length demands.Length
+
+    for row, d in List.zip (List.truncate demands.Length demandRows) (List.truncate demandRows.Length demands) do
+        match row with
+        | [ selector; kind; carriedBy ] ->
+            if ticked selector <> selectorsOf d then
+                sprintf "§P9.3 %s: the data's demand is selected by %A" selector (selectorsOf d)
+
+            if ticked kind |> List.tryHead <> str "kind" d then
+                sprintf "§P9.3 %s: kind %s, the data's %A" selector kind (str "kind" d)
+
+            for carrier in ticked carriedBy do
+                if not (names.Contains carrier) then
+                    sprintf "§P9.3 %s: %s carries it, and is no setting of the data" selector carrier
+
+                if not ((str "purpose" d |> Option.defaultValue "").Contains carrier) then
+                    sprintf "§P9.3 %s: the data's purpose does not name %s" selector carrier
+        | _ -> sprintf "§P9.3: a row of %d cells" row.Length
+
+    // Checks: id, argument vector, print format and exit codes.
+    let checks = entries "checks" data
+    let checkRows = tableRowsUnder p.Document "### §P9.4 The host's checks"
+
+    if checkRows.Length <> checks.Length then
+        sprintf "§P9.4 lists %d checks, the data %d" checkRows.Length checks.Length
+
+    for row, c in List.zip (List.truncate checks.Length checkRows) (List.truncate checkRows.Length checks) do
+        match row with
+        | [ id; args; format; exits ] ->
+            let id = ticked id |> List.tryHead |> Option.defaultValue "?"
+
+            if Some id <> str "id" c then
+                sprintf "§P9.4 %s: the data's check in its place is %A" id (str "id" c)
+
+            if ticked args <> strings (prop "args" c) then
+                sprintf "§P9.4 %s: arguments %s, the data's %A" id args (strings (prop "args" c))
+
+            if ticked format |> List.tryHead <> (prop "prints" c |> Option.bind (str "format")) then
+                sprintf "§P9.4 %s: prints %s, not the data's format" id format
+
+            let stated = [
+                for x in entries "exits" c ->
+                    sprintf "%d %s" (x.GetProperty("code").GetInt32()) (str "means" x |> Option.defaultValue "?")
+            ]
+
+            if exits.Split(", ") |> List.ofArray <> stated then
+                sprintf "§P9.4 %s: exit codes %s, the data's %A" id exits stated
+        | _ -> sprintf "§P9.4: a row of %d cells" row.Length
+
+    // Postures: the configuration profiles the host ships, and what each requires.
+    let postureRows = tableRowsUnder p.Document "### §P9.6 Postures"
+
+    let stated =
+        postureRows
+        |> List.choose (fun cells ->
+            match cells with
+            | name :: _ :: requires :: _ -> ticked name |> List.tryHead |> Option.map (fun n -> n, ticked requires)
+            | _ -> None)
+
+    let shipped = [ for prof in ConfigKeys.builtInProfiles -> prof.Name, prof.Requires ]
+
+    if stated <> shipped then
+        sprintf "§P9.6 states the configuration profiles %A, the host ships %A" stated shipped
+]
+
+/// The data's settings against the host's registry of configuration keys.
+let environmentSettingFindings (data: JsonElement) (keys: ConfigKeys.ConfigKey list) : string list = [
+    let settings = entries "settings" data
+    let stated = settings |> List.choose (str "name")
+
+    for name in stated |> List.countBy id |> List.filter (snd >> (<) 1) |> List.map fst do
+        sprintf "the environment profile states %s twice" name
+
+    yield! both "setting" ("the environment profile", stated) ("the host's keys", keys |> List.map _.EnvVar)
+
+    let byName = keys |> List.map (fun k -> k.EnvVar, k) |> Map.ofList
+
+    for setting in settings do
+        let name = str "name" setting |> Option.defaultValue "?"
+
+        match byName.TryFind name with
+        | None -> ()
+        | Some k ->
+            if str "form" setting <> Some k.Description then
+                sprintf "%s: the data's form is not the key's description" name
+
+            if (secretSlot setting).IsSome <> k.IsSecret then
+                sprintf "%s: the data says secret %b, the registry %b" name (secretSlot setting).IsSome k.IsSecret
+
+            match refusedOutside k, rulePattern setting with
+            | Some _, None ->
+                sprintf "%s: the host refuses a value outside its tokens, and the data states no rule" name
+            | None, Some _ -> sprintf "%s: the data states a rule for a value the host does not refuse" name
+            | _ -> ()
+]
+
+/// A value no token set of the host admits.
+[<Literal>]
+let private UnrecognisedValue = "not-a-recognised-value"
+
+/// Each rule against the host: the rule admits every token the host accepts and refuses a value the host refuses at
+/// start. `hostRefuses name value` answers whether the host refuses to start with `name` set to `value`.
+let environmentRuleFindings
+    (data: JsonElement)
+    (keys: ConfigKeys.ConfigKey list)
+    (hostRefuses: string -> string -> bool)
+    : string list =
+    [
+        let byName = keys |> List.map (fun k -> k.EnvVar, k) |> Map.ofList
+
+        for setting in entries "settings" data do
+            let name = str "name" setting |> Option.defaultValue "?"
+
+            match rulePattern setting, byName.TryFind name |> Option.bind refusedOutside with
+            | Some pattern, Some tokens ->
+                let admits (value: string) =
+                    Regex.IsMatch(value, "^(?:" + pattern + ")$", RegexOptions.CultureInvariant)
+
+                for token in tokens do
+                    for spelling in [ token; token.ToUpperInvariant() ] do
+                        if not (admits spelling) then
+                            sprintf "%s: the rule refuses %s, which the host accepts" name spelling
+
+                        if hostRefuses name spelling then
+                            sprintf "%s: the host refuses %s, which the rule admits" name spelling
+
+                if admits UnrecognisedValue then
+                    sprintf "%s: the rule admits %s" name UnrecognisedValue
+
+                if not (hostRefuses name UnrecognisedValue) then
+                    sprintf "%s: the host starts with %s, which the rule refuses" name UnrecognisedValue
+            | _ -> ()
+    ]
+
+/// The host's start-up flags: every literal `StartupModes` declares whose value is a flag.
+let private declaredFlags () : Set<string> =
+    typeof<StartupModes.StartupMode>.DeclaringType.GetFields(BindingFlags.Public ||| BindingFlags.Static)
+    |> Array.filter (fun f -> f.IsLiteral && f.FieldType = typeof<string>)
+    |> Array.map (fun f -> f.GetRawConstantValue() :?> string)
+    |> Array.filter _.StartsWith("--")
+    |> Set.ofArray
+
+/// Each check's argument vector against the host: every flag is one `StartupModes` declares, the first selects a
+/// start-up mode, and every other argument is the value of the flag before it.
+let environmentCheckFindings (data: JsonElement) (flags: Set<string>) : string list = [
+    for c in entries "checks" data do
+        let id = str "id" c |> Option.defaultValue "?"
+        let args = strings (prop "args" c)
+
+        match args with
+        | [] -> sprintf "%s: no arguments" id
+        | first :: _ ->
+            if StartupModes.detect ("app" :: args) = StartupModes.NormalBoot then
+                sprintf "%s: %A selects no start-up mode, so the host would start rather than answer" id args
+
+            if not (first.StartsWith "--") then
+                sprintf "%s: the first argument %s is not a flag" id first
+
+            for previous, arg in List.pairwise ("" :: args) do
+                if arg.StartsWith "--" then
+                    if not (flags.Contains arg) then
+                        sprintf "%s: %s is no flag the host declares" id arg
+                elif previous <> StartupModes.DescribeSectionFlag then
+                    sprintf "%s: %s follows %s, which takes no value" id arg previous
+
+        let codes = entries "exits" c |> List.map _.GetProperty("code").GetInt32()
+
+        if not (List.contains 0 codes) then
+            sprintf "%s: no exit code 0" id
+]
+
+/// Whether a selector of §P9.1 is selected by a composition.
+let private selects (doc: JsonElement) (selector: string) =
+    match selector.Split(':', 2) with
+    | [| "slot"; token |] ->
+        nodesOfKind "companionSelection" doc
+        |> List.exists (fun n -> str "slot" n = Some token)
+    | [| "knob"; setting |] ->
+        match setting.Split('=', 2) with
+        | [| key; value |] ->
+            nodesOfKind "configKnob" doc
+            |> List.exists (fun n -> str "key" n = Some key && str "value" n = Some value)
+        | _ -> false
+    | _ -> false
+
+/// The selectors against the vectors: every selector is a form of §P9.1 naming a registered slot or setting, the
+/// every-demand vector selects each of them and the no-demand vector none.
+let environmentSelectorFindings (p: Profile) (data: JsonElement) : string list = [
+    let slots =
+        strings (tokensOf p "companionSelection.slot" |> Option.bind (prop "tokens"))
+        |> Set.ofList
+
+    let knobs =
+        tokensOf p "configKnob.key"
+        |> Option.bind (prop "registered")
+        |> members
+        |> List.map (fun (key, entry) -> key, strings (prop "values" entry))
+        |> Map.ofList
+
+    let selectors =
+        [ "settings"; "demands" ]
+        |> List.collect (fun member' -> entries member' data |> List.collect (fun e -> strings (prop "when" e)))
+        |> List.distinct
+
+    for selector in selectors do
+        match selector.Split(':', 2) with
+        | [| "slot"; token |] when slots.Contains token -> ()
+        | [| "knob"; setting |] ->
+            match setting.Split('=', 2) with
+            | [| key; value |] when knobs.TryFind key |> Option.exists (List.contains value) -> ()
+            | _ -> sprintf "selector %s names no registered setting and value (§P2.5)" selector
+        | _ -> sprintf "selector %s is no form §P9.1 defines, over a registered token" selector
+
+    let every =
+        readJson (Path.Combine(p.Dir, "fixtures", "profile-server-app-host", "environment-every-demand.json"))
+
+    let none =
+        readJson (Path.Combine(p.Dir, "fixtures", "profile-server-app-host", "environment-no-demand.json"))
+
+    for selector in selectors do
+        if not (selects every selector) then
+            sprintf "environment-every-demand does not select %s" selector
+
+        if selects none selector then
+            sprintf "environment-no-demand selects %s" selector
+
+    if selectors.IsEmpty then
+        "the environment profile names no selector"
+]
+
 // ── the suite ─────────────────────────────────────────────────────────
+
+/// Whether the host refuses to start with `name` set to `value`. Two readers resolve the host's settings at start: the
+/// server configuration, read with every other variable as the process holds it, and the auth provider, read in an
+/// authenticated deployment (`TOOLUP_AUTH_MODE=oidc` with an issuer), where the OIDC settings are read. A refusal is
+/// one that names the setting.
+let private hostRefuses (name: string) (value: string) : bool =
+    let withVariables (pairs: (string * string) list) (read: unit -> unit) =
+        let priors =
+            pairs |> List.map (fun (n, _) -> n, Environment.GetEnvironmentVariable n)
+
+        try
+            for n, v in pairs do
+                Environment.SetEnvironmentVariable(n, v)
+
+            try
+                read ()
+                false
+            with ex ->
+                ex.Message.Contains name
+        finally
+            for n, v in priors do
+                Environment.SetEnvironmentVariable(n, v)
+
+    let oidcStub: ToolUp.Platform.Scope.AuthProvider.OidcAuthBuilder =
+        fun _ _ -> HeaderAuthProvider.HeaderAuthProvider() :> ToolUp.Platform.Auth.IAuthProvider
+
+    let authenticated = [
+        ConfigKeys.Names.authMode, "oidc"
+        ConfigKeys.Names.oidcIssuer, "https://issuer.example.test"
+    ]
+
+    withVariables [ name, value ] (fun () ->
+        ServerConfig.fromEnv ToolUp.Platform.Testing.Logger.silent ServerConfigOverrides.empty
+        |> ignore)
+    || withVariables (authenticated @ [ name, value ]) (fun () ->
+        ToolUp.Platform.Scope.AuthProvider.fromEnv ToolUp.Platform.Testing.Logger.silent oidcStub
+        |> ignore)
 
 let private expectNone (findings: string list) =
     if not findings.IsEmpty then
@@ -5593,6 +5983,28 @@ let tests =
         }
 
         test "the document's tables and the registry say the same things" { expectNone (documentFindings (load ())) }
+
+        test "§P9's tables and the environment profile's data say the same things" {
+            let p = load ()
+            expectNone (environmentDocumentFindings p (environmentData p))
+        }
+
+        test "the environment profile states every key the host reads, and no other, as the registry declares it" {
+            expectNone (environmentSettingFindings (environmentData (load ())) (hostKeys ()))
+        }
+
+        test "every rule in the environment profile is one the host enforces at start" {
+            expectNone (environmentRuleFindings (environmentData (load ())) (hostKeys ()) hostRefuses)
+        }
+
+        test "every check in the environment profile names flags the host declares" {
+            expectNone (environmentCheckFindings (environmentData (load ())) (declaredFlags ()))
+        }
+
+        test "every selector in the environment profile is selected by the every-demand vector and by no other" {
+            let p = load ()
+            expectNone (environmentSelectorFindings p (environmentData p))
+        }
 
         test "a tolerance trigger's derived figure names what its table declares, above its level, summing what adds" {
             let p = load ()
@@ -5829,6 +6241,8 @@ let tests =
                             Manifest = JsonDocument.Parse(manifest.Replace(from, into)).RootElement
                     }
                     (readVector p)
+
+            let environment = environmentData p
 
             let knowledgeVector = "grounded-narrative-knowledge"
 
@@ -7074,6 +7488,42 @@ let tests =
                                 )
                                 .RootElement
                 }
+                // §P9: prose and data apart, a key the data omits, a rule the host does not enforce, a flag the host
+                // does not declare, and a selector no vector selects.
+                "§P9 and its data apart",
+                environmentDocumentFindings
+                    {
+                        p with
+                            Document =
+                                p.Document.Replace(
+                                    "| `--validate-config` | `text` | 0 pass, 1 fail |",
+                                    "| `--validate-config` | `text` | 0 pass |"
+                                )
+                    }
+                    environment
+                "a key the environment profile omits",
+                environmentSettingFindings
+                    environment
+                    (hostKeys ()
+                     @ [
+                         {
+                             (List.head (hostKeys ())) with
+                                 EnvVar = "TOOLUP_PLANTED_KEY"
+                         }
+                     ])
+                "a rule the host does not enforce", environmentRuleFindings environment (hostKeys ()) (fun _ _ -> false)
+                "a flag the host does not declare",
+                environmentCheckFindings environment (declaredFlags () |> Set.remove StartupModes.JsonFlag)
+                "a selector the every-demand vector does not select",
+                environmentSelectorFindings
+                    p
+                    (JsonDocument
+                        .Parse(
+                            File
+                                .ReadAllText(Path.Combine(p.Dir, "environment-profile.json"))
+                                .Replace("\"when\":[\"slot:dataSource\"]", "\"when\":[\"slot:vectorStore\"]")
+                        )
+                        .RootElement)
             ]
 
             for what, findings in planted do

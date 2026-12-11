@@ -9,7 +9,7 @@ layers, companion slots and settings forge composes, registered as found on forg
 
 ## Which profile version this release satisfies
 
-**This release of forge satisfies `server-app-host` 8.7**, the version in `spec/composition-profile.md`, its
+**This release of forge satisfies `server-app-host` 8.8**, the version in `spec/composition-profile.md`, its
 registry and its fixture manifest. The profile is versioned with the surface it describes, so the version a forge
 release satisfies is the one in that release's own `spec/` folder. Pin a profile version, not a forge commit; a
 profile version moves only when its vocabulary does (§P1 of the profile).
@@ -289,6 +289,34 @@ uncertainty. Every record is judged for its reader by the fact tier's disclosure
 values, which the profile counts as breaking. It is additive: a composition carrying no `modelledFacts` keeps no modelled
 store and encodes byte for byte as before.
 
+8.8 publishes the profile's environment profile (§P9): what a deployment of a forge host must be given, and how the host
+is asked whether it has it. It is written in the environment-contract format the specification publishes, and its data is
+`spec/environment-profile.json`: every setting the host reads, with its form, its rule (for a setting whose value is one
+of a closed set of tokens the host refuses to start without) and whether it is a secret, named by its slot and never by
+a value; the dependency each companion slot or setting selection demands, by kind; and the checks the host answers, as
+argument vectors for the application's own entry point. Nothing a composition carries changes.
+
+So that each check can state what it prints, `--print-config` and `--validate-config` take a `--json` modifier beside
+them, which prints the same answer as one JSON document on stdout instead of the text report, with the same exit code.
+The text forms are unchanged. Start-up log lines a composition root writes before the mode runs still precede the
+document on stdout: the document is indented, and begins at the first line that is exactly `{` and runs to the end
+of stdout. It is ASCII throughout, every other character escaped.
+
+```powershell
+dotnet MyApp.Server.dll --print-config --json            # kind effectiveConfiguration; exits 0
+dotnet MyApp.Server.dll --print-config --diff --json     # only the settings some layer supplied
+dotnet MyApp.Server.dll --validate-config --json         # kind configValidation; exits 0 pass, 1 fail
+```
+
+`--print-config --json` prints `{"kind":"effectiveConfiguration","diffOnly":…,"manifest":…,"profile":…,"settings":[…]}`:
+`manifest` (`path`, `sha256`) and `profile` (`name`, `selectedBy`) are null when none is loaded, and each setting carries
+`name`, `category`, `secret`, `set`, `source` (`env`, `manifest`, `profile:<name>` or `default`) and, for a setting
+that is not a secret only, `value`. **A secret carries no `value` member at all, set or not.** `--validate-config --json`
+prints `{"kind":"configValidation","outcome":"pass"|"fail","counts":{"ok","warning","error"},"validators":[…],"profile":…}`,
+each validator with `name`, `status` (`ok`, `warning` or `error`), `message` (null for `ok`) and `elapsedMs`, sorted by
+name; under `--json` the run logs no line per validator. `--verify-deployment` already had a structured form,
+`--describe --describe-section verification-report`, which the profile names as its own check.
+
 ## How the check works
 
 `CompositionProfileSurfaceTests`, in the Platform test pack that `verify.ps1` runs, is the profile's §P7 gate. It is a
@@ -296,7 +324,7 @@ set of checks, each a pure function that returns the disagreements it finds:
 
 | Check | What fails it |
 |---|---|
-| Fixtures | A vector that does not hash to the digest `spec/fixtures/manifest.json` records, a vector file the manifest does not list, or a profile version that differs between the document's header, its §P1 table, the registry, the manifest and the surface binding. |
+| Fixtures | A vector that does not hash to the digest `spec/fixtures/manifest.json` records, a vector file the manifest does not list, or a profile version that differs between the document's header, its §P1 table, the registry, the manifest and the surface binding. The environment profile's data is held to the registry's version by its own check. |
 | Document and registry | A token, argument-taking case, citation-bearing view, registered setting, value grammar, profile-only node kind, member of a node kind (in order), member of a named shape, inline form, serve prefix, refusal class or facet value that one rendering states and the other does not. Both directions. |
 | Member grammar | A registry member whose `type` or `presence` is not a form §P3.0 admits, a form, condition or fault one of the document's grammar tables and the registry states and the other does not, a refusal class or rule a member names that the profile does not register, a shape no member holds, an accepted vector whose members a form refuses, a vector a form refuses as a class other than its own, a member a round-trip vector carries that its node kind does not list, or a way of breaking a form (a wrong scalar, a value out of bounds, a token outside its vocabulary, an empty list, a missing or unfit member, a `oneOf` broken) that no vector is refused for. |
 | Setting grammars | A vector that must be accepted carrying a registered setting its grammar does not admit, a `knob-value-unregistered` vector carrying none, or a grammar no vector refuses under. |
@@ -316,6 +344,7 @@ set of checks, each a pure function that returns the disagreements it finds:
 | Schedule zones | A vector §P4.103, or the zone clauses of §P4.24 and §P4.57, would refuse that does not say so, a `schedule-zone-unknown` vector naming only known zones or whose zone also stands beside no schedule, a vector refused under a zone clause whose zone also fails §P4.103, any of the three kinds with no accepted vector naming a known zone or no vector refused for an unknown one, either clause with no vector placing a zone where it fails, or the class not listed by the registry. Forge executes the rule with its own resolver, `CronExpression.tryScheduleZone`, so a vector's zone is judged as a forge host would judge it at startup. |
 | Facet declaration | A §P8 value no pinned specification vector for this profile demonstrates, or a pinned vector demonstrating a value §P8 does not honour (core §11.3), or a declaration missing an axis or a note (core §11.4). The vectors are the specification's own facet-family vectors, copied to `spec/fixtures/core/` and held to the digests the specification's manifest records at the pinned commit. Whether each vector's content exhibits what it claims is checked by the specification's own suite, where the vectors live. |
 | Root bases | A duplicated `appRoot.base` token, or a pinned `vocabulary-unresolved` vector whose root names a base this profile registers (it would then resolve, and falsify nothing). The specification checks base ownership only where a vocabulary registry is published, which is here. |
+| Environment profile | §P9's settings, dependency, check or posture table disagreeing with `spec/environment-profile.json`; the data's profile, format or version wrong; a configuration key the host reads that the data omits, or an entry naming one it does not read, or whose form or secret differs from the registry's; a rule missing where the host refuses a value outside a token set, or stated where it does not; a token a rule refuses that the host accepts, or a value it admits that the host refuses, judged by the host's own readers (`ServerConfig.fromEnv`, and `AuthProvider.fromEnv` in an authenticated deployment); a check argument that is no flag `StartupModes` declares or selects no start-up mode; or a selector of no §P9.1 form, or one the `environment-every-demand` vector does not select or the `environment-no-demand` vector does. |
 | Composable surface | See below. |
 
 ### The surface check

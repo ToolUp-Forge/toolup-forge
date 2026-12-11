@@ -1697,6 +1697,8 @@ ToolUp.Platform.Compose.ConfigValidatorAggregator.classify(ToolUp.Platform.Confi
 ToolUp.Platform.Compose.ConfigValidatorAggregator.validate(Microsoft.Extensions.DependencyInjection.IServiceCollection, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.ILogger], System.Boolean) : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Compose.ConfigValidatorAggregator+ValidatorOutcome]
 ToolUp.Platform.Compose.ConfigValidatorAggregator+ConfigPreflightFailedException (class)
 ToolUp.Platform.Compose.ConfigValidatorAggregator+ConfigPreflightFailedException..ctor(System.String)
+ToolUp.Platform.Compose.ConfigValidatorAggregator+ConfigPreflightFailedException..ctor(System.String, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Compose.ConfigValidatorAggregator+ValidatorOutcome])
+ToolUp.Platform.Compose.ConfigValidatorAggregator+ConfigPreflightFailedException.Outcomes : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Compose.ConfigValidatorAggregator+ValidatorOutcome] { get }
 ToolUp.Platform.Compose.ConfigValidatorAggregator+IPreflightSnapshot (interface)
 ToolUp.Platform.Compose.ConfigValidatorAggregator+IPreflightSnapshot.LastRun : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Compose.ConfigValidatorAggregator+ValidatorOutcome] { get }
 ToolUp.Platform.Compose.ConfigValidatorAggregator+PreflightSnapshot (class)
@@ -5233,6 +5235,7 @@ ToolUp.Platform.Compose.StartupModes.DescribeOutFlag : System.String (literal)
 ToolUp.Platform.Compose.StartupModes.DescribePanelFlag : System.String (literal)
 ToolUp.Platform.Compose.StartupModes.DescribeSectionFlag : System.String (literal)
 ToolUp.Platform.Compose.StartupModes.DiffFlag : System.String (literal)
+ToolUp.Platform.Compose.StartupModes.JsonFlag : System.String (literal)
 ToolUp.Platform.Compose.StartupModes.OperatorTaskFlag : System.String (literal)
 ToolUp.Platform.Compose.StartupModes.OperatorTaskOutFlag : System.String (literal)
 ToolUp.Platform.Compose.StartupModes.PrintConfigFlag : System.String (literal)
@@ -5246,13 +5249,17 @@ ToolUp.Platform.Compose.StartupModes.detect(System.Collections.Generic.IEnumerab
 ToolUp.Platform.Compose.StartupModes.diffRequested(System.Collections.Generic.IEnumerable`1[System.String]) : System.Boolean
 ToolUp.Platform.Compose.StartupModes.effectiveEntry(ToolUp.Platform.ConfigKeys+ConfigKeyDescriptor) : System.Tuple`2[System.String, ToolUp.Platform.Config.ConfigResolution+ConfigSource]
 ToolUp.Platform.Compose.StartupModes.effectiveValue(ToolUp.Platform.ConfigKeys+ConfigKeyDescriptor) : System.String
+ToolUp.Platform.Compose.StartupModes.jsonRequested(System.Collections.Generic.IEnumerable`1[System.String]) : System.Boolean
 ToolUp.Platform.Compose.StartupModes.operatorTask(System.Collections.Generic.IEnumerable`1[System.String]) : Microsoft.FSharp.Core.FSharpOption`1[System.Tuple`2[System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String]]]
 ToolUp.Platform.Compose.StartupModes.operatorTaskOut(System.Collections.Generic.IEnumerable`1[System.String]) : Microsoft.FSharp.Core.FSharpOption`1[System.String]
 ToolUp.Platform.Compose.StartupModes.printConfigReport(ToolUp.Platform.ILogger, System.Boolean, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.ConfigKeys+ConfigKeyDescriptor]) : System.Void
 ToolUp.Platform.Compose.StartupModes.printEffectiveConfig(ToolUp.Platform.ILogger, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.ConfigKeys+ConfigKeyDescriptor]) : System.Void
+ToolUp.Platform.Compose.StartupModes.printJson(System.String) : System.Void
 ToolUp.Platform.Compose.StartupModes.printValidationSummary(ToolUp.Platform.ILogger, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Compose.ConfigValidatorAggregator+ValidatorOutcome]) : System.Void
 ToolUp.Platform.Compose.StartupModes.renderConfigReport(System.Boolean, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.ConfigKeys+ConfigKeyDescriptor]) : System.String
+ToolUp.Platform.Compose.StartupModes.renderConfigReportJson(System.Boolean, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.ConfigKeys+ConfigKeyDescriptor]) : System.String
 ToolUp.Platform.Compose.StartupModes.renderEffectiveConfig(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.ConfigKeys+ConfigKeyDescriptor]) : System.String
+ToolUp.Platform.Compose.StartupModes.renderValidationJson(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Compose.ConfigValidatorAggregator+ValidatorOutcome]) : System.String
 ToolUp.Platform.Compose.StartupModes.renderValidationSummary(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Compose.ConfigValidatorAggregator+ValidatorOutcome]) : System.String
 ToolUp.Platform.Compose.StartupModes+DescribeRenderer (class)
 ToolUp.Platform.Compose.StartupModes+DescribeRenderer..ctor(Microsoft.FSharp.Core.FSharpFunc`2[System.IServiceProvider, Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[System.Tuple`2[System.String, System.Int32], System.String]]]]])

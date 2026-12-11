@@ -3,7 +3,7 @@
   "formatVersion": 1,
   "profile": "server-app-host",
   "profileKind": "vocabulary",
-  "profileVersion": "8.7",
+  "profileVersion": "8.8",
   "registry": "../registry.json",
   "conformanceFamilies": [
     "document",
@@ -3486,6 +3486,26 @@
       "reject": "modelled-fact-tools-without-tier",
       "detect": "profile",
       "description": "A modelledFacts node giving the assistant its tools over the ai layer in a composition whose FactStore setting composes no fact tier (section P4.121): there is no disclosure gate to judge the records the tools read. The same node with assistantTools absent, keeping its store alone, stands here."
+    },
+    {
+      "id": "profile-server-app-host/environment-every-demand",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "round-trip",
+      "file": "profile-server-app-host/environment-every-demand.json",
+      "sha256": "620c8f3d2ef5805f5464c5c1834c0bd0c06ac9638a5ac77c5edacc0e0d7e9da5",
+      "description": "A composition that selects every selector the environment profile's demands name (section P9.1): a blob storage, a notification channel, a secret store and a data source companion, and the fact tier on its relational backend. A contract resolved for it from environment-profile.json carries all five demands."
+    },
+    {
+      "id": "profile-server-app-host/environment-no-demand",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "round-trip",
+      "file": "profile-server-app-host/environment-no-demand.json",
+      "sha256": "91b984480ac9009e65d985aac00fee870392b553c1c0e4323fd8efd5c5eb744a",
+      "description": "A composition that selects companions and a fact tier and none of the environment profile's selectors (section P9.1): a job scheduler, an audit sink, and the fact tier on its default blob backend. A contract resolved for it from environment-profile.json carries no demand, and still carries every setting, since no setting is selected."
     }
   ]
 }

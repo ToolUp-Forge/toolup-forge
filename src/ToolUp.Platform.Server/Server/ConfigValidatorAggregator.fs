@@ -8,7 +8,7 @@ open ToolUp.Platform
 open ToolUp.Platform.ConfigValidation
 open ToolUp.Platform.Config
 
-// ─── Phase 9m aggregator + snapshot ──────────────────────────────────
+// ─── Config validator aggregator + snapshot ──────────────────────────
 //
 // Walks the `IServiceCollection` for every `AddSingleton<IConfigValidator>(instance)`
 // registration, runs each in parallel with a per-validator timeout
@@ -23,7 +23,7 @@ open ToolUp.Platform.Config
 //   * `ISecurityClassValidator` — auth / secret / CSRF /
 //     cross-instance-auth-state guards. Bypassing one is an
 //     identity-spoofing or unauthenticated-access hole.
-//   * `IStructuralClassValidator` (Phase 585) — in-process identity /
+//   * `IStructuralClassValidator` — in-process identity /
 //     integrity invariants over the composed surface (duplicate component
 //     ids, companion-slot legality, orphaned tool references). They cost
 //     microseconds and touch nothing external, so they were never what
@@ -80,9 +80,17 @@ type PreflightSnapshot() =
 /// Thrown by `validate` when one or more validators returned `Error`
 /// and `SkipPreflight = false`. Propagates through Kestrel
 /// construction and crashes the process with non-zero exit code.
+/// `Outcomes` holds every validator's outcome from the failing run, so
+/// a caller reporting the refusal as data need not parse the summary.
 [<Sealed>]
-type ConfigPreflightFailedException(summary: string) =
+type ConfigPreflightFailedException(summary: string, outcomes: ValidatorOutcome list) =
     inherit System.Exception(summary)
+
+    /// A refusal carrying its summary alone: `Outcomes` is empty.
+    new(summary: string) = ConfigPreflightFailedException(summary, [])
+
+    /// Every validator's outcome from the run that failed.
+    member _.Outcomes: ValidatorOutcome list = outcomes
 
 let private truncate (max: int) (s: string) =
     if isNull s then ""
@@ -209,7 +217,7 @@ let private formatSummary (outcomes: ValidatorOutcome list) : string =
             | Warning msg -> sb.AppendLine(sprintf "  [WARN] %s: %s" o.Name msg) |> ignore
             | _ -> ()
 
-    // Phase 700 — name the imported posture on the refusal. A profile is
+    // Name the imported posture on the refusal. A profile is
     // a CLAIM the preflight checks, so a refusal evaluated against a
     // combination a profile contributed to has to say which claim it is
     // about; otherwise the operator reads a message about keys they never
@@ -230,7 +238,7 @@ let private logOutcome (logger: ILogger option) (o: ValidatorOutcome) =
         | Warning msg -> l.Warn(sprintf "[preflight] %s: Warning — %s (%dms)" o.Name msg o.ElapsedMs)
         | Error msg -> l.Error(sprintf "[preflight] %s: Error — %s (%dms)" o.Name msg o.ElapsedMs, None)
 
-/// Phase 585 — the preflight class of a registered validator, derived by
+/// The preflight class of a registered validator, derived by
 /// type-testing the opt-in markers rather than read from a name set the
 /// aggregator maintains (a name set drifts the moment someone authors a
 /// validator without updating it).
@@ -296,7 +304,7 @@ let private runSet (logger: ILogger option) (validators: IConfigValidator list) 
         outcomes |> List.filter (fun o -> ValidationResult.status o.Result = "Error")
 
     if not errors.IsEmpty then
-        raise (ConfigPreflightFailedException(formatSummary outcomes))
+        raise (ConfigPreflightFailedException(formatSummary outcomes, outcomes))
 
     outcomes
 
