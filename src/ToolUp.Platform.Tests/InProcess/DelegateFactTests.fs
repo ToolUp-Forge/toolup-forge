@@ -1673,18 +1673,13 @@ let internal storeInEarlierLayout (storage: IBlobStorage) (scopeId: string) (tab
         | Ok(Some head) -> head
         | other -> failtestf "expected a table kept by period, got %A" other
 
+    let state =
+        match tables.State(scopeId, tableId) |> Async.RunSynchronously with
+        | Ok(Some state) -> state
+        | other -> failtestf "expected the table's state, got %A" other
+
     let rows =
-        match
-            tables.Written(
-                scopeId,
-                {
-                    Run = head.Current.Run
-                    Image = DelegateImage.Periods head.Periods
-                },
-                None
-            )
-            |> Async.RunSynchronously
-        with
+        match tables.Written(scopeId, state, None) |> Async.RunSynchronously with
         | Ok rows -> rows |> Array.map fst |> List.ofArray
         | Error e -> failtestf "the table's rows: %s" e
 
@@ -1697,7 +1692,11 @@ let internal storeInEarlierLayout (storage: IBlobStorage) (scopeId: string) (tab
     put (tables.HeadName tableId) { Commits = earlier @ [ head.Current ] }
 
     let kept =
-        [ sprintf "%schunks/%s/" tables.Root tableId; tables.CommitsPrefix tableId ]
+        [
+            sprintf "%schunks/%s/" tables.Root tableId
+            tables.CommitsPrefix tableId
+            tables.IndexPrefix tableId
+        ]
         |> List.collect (fun prefix -> storage.List(scopeId, prefix) |> Async.RunSynchronously)
 
     for name in kept @ [ tables.TallyName tableId; tables.PeriodHeadName tableId ] do

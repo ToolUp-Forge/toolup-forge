@@ -214,15 +214,16 @@ no extra wiring:
   run under the `_facts` source. The facts themselves go through one `AssertBatch`, whose single
   summarised receipt row the run record cites by digest. Nothing is audited per row.
 - **Atomicity:** validation is all-or-nothing and runs before the first write. The table's current
-  run (its head, which names its committed rows by period, and its summary) moves in one write after
-  the batch succeeds. A storage failure
+  run (its head, which names the table's [period index](#the-period-index), and its summary) moves in
+  one write after the batch succeeds. A storage failure
   part-way through the batch leaves the head where it was and the run open, and re-committing is
   exact because facts are content-addressed. A deployment that wants one physical transaction
   composes a table store behind the same seam.
 - **Size:** correct at any size. The committed rows are kept by period, so a run that declares a
-  period slice reads and writes only the committed rows inside it, plus a head that grows with the
-  periods the table holds; a whole-table run costs the table. A table committed by an earlier release
-  is carried into periods by its next commit, which re-stamps no fact.
+  period slice reads and writes only the committed rows inside it, plus the parts of the period index
+  its slice meets and the index's root; the head is the same size however many periods the table
+  holds, and a whole-table run costs the table. A table committed by an earlier release is carried
+  into the index by its next commit, which re-stamps no fact.
 - **What it keeps beside the runs:** for each table, a pointer to its latest run, so `Status` reads a
   fixed number of blobs; and its standing: the newest period a committed, sliced run stated, the run
   that stated it, and the newest period any other run stated. A delivery trigger observing a commit
@@ -420,8 +421,9 @@ A **branch read** is how a tolerance trigger compares a period with the one befo
 read walks the periods of a chart, and how a slice-vintage read finds what a run stated. It names a
 metric and a subject branch, and no subject. The table answers it from its rows in the periods
 asked, each as the fact its quote would assert, with the same id, and asserts none of them. It costs
-the head and the chunks of those periods, however long the table has been delivered to, and a
-second identical read costs no more than the first. A tolerance trigger then quotes, by point read,
+the head, the index root, the parts of the ranges those periods fall in and the chunks of those
+periods, however long the table has been delivered to, and a second identical read costs no more
+than the first. A tolerance trigger then quotes, by point read,
 only the facts a move names, so the narrative it enqueues reads them as standing. A branch read at
 another level, a superseded read, and an `AsOf` read of an `Approximate` table are not delegated.
 Nor is a read naming neither a subject nor a branch ("every fact for this metric"), which is how
@@ -448,12 +450,13 @@ ordering, count), and those arrive as a typed `DelegateTableRead`.
 - An **append-by-run** table keeps every committed row, and a record per commit of the periods it
   replaced, so its history is `Exact`. An `AsOf` read is answered from the run that was current at
   that time, with the periods as they stood then: it walks back from the head through the record of
-  each later commit, one read per commit since the time asked. A value from a run that is no longer
+  each later commit, one read per commit since the time asked, and undoes those commits over the
+  periods of the current index it reads. A value from a run that is no longer
   current is not asserted, because asserting it now would make it the current head of its lineage.
   It is recorded beside the log as a reconstruction instead, which `Get` and the disclosure gate
   resolve like any fact.
 - A **replace** table keeps only its latest rows, in storage as in reads: a commit deletes the
-  chunks its head no longer names, and keeps no record of what it replaced. Its history is therefore
+  chunks its index no longer names, and keeps no record of what it replaced. Its history is therefore
   `Approximate`, and an `AsOf` read is **refused**. The population read returns the refusal on its
   error channel. The point read returns one `Absent` fact whose reason is the refusal, which the
   gate resolves like any fact. Neither read approximates.
@@ -494,18 +497,18 @@ facts under `_delegate-tables/`, and it writes no fact (`FactsWritten = 0`). A t
 else goes to the writer that was already composed.
 
 **What a commit costs.** A commit writes the rows it delivers into chunks of its own, packed by
-period as the default writer packs its rows, and the table's head names the chunk that keeps each
-period with that period's row count and digest. The head grows with the periods the table holds,
-never with its commits: the watermark digests the whole table from the head's periods, exactly as
-the default writer's does, so a commit reads no other period's rows to digest the table. A commit
-with a period slice reads the head, the chunks of the periods inside its slice, and a tally of the
-table's rows by subject (from which the run's reach counts distinct subjects). It writes its chunk,
-the tally, the head and, for an append-by-run table, the record of what it replaced. Its blob
-operations stay the same however long the table has been delivered to, and its bytes grow only by
-the head's entry for each period held, which the slice-cost law bounds at 1,024 bytes per held
-period (`IFactTableWriterContract.sliceCostTests`). A whole-table run reads and writes the whole
-table. A point read of one subject-period reads the head, the chunk that keeps that period, and what
-that row's writer mints with.
+period as the default writer packs its rows, and the table's [period index](#the-period-index)
+records the chunk that keeps each period with that period's row count and digest, exactly as the
+default writer's does. A commit with a period slice reads the head, the index root and the part of
+each range its slice meets, the chunks of the periods inside its slice, and a tally of the table's
+rows by subject (from which the run's reach counts distinct subjects; the run's row count and period
+range come from the index root). It writes its chunk, the tally, the parts it changed, a new root,
+the head and, for an append-by-run table, the record of what it replaced. Its blob operations stay
+the same however long the table has been delivered to, and its bytes are bounded by the slice-cost
+law at 1,024 bytes per held period (`IFactTableWriterContract.sliceCostTests`), well above what the
+index costs. A whole-table run reads and writes the whole table. A point read of one subject-period
+reads the head, the index root, the one part, the chunk that keeps that period, and what that row's
+writer mints with; the root and parts are kept in memory by name once read.
 
 ### Attributed rows and period slices
 
@@ -522,7 +525,7 @@ run's declared inputs, method and provenance therefore reach exactly the rows it
 
 A table stored before rows were kept by period holds a head naming every commit and one whole image
 per commit. It is read as it is, and its next commit carries it over: it reads the current image
-once and keeps its rows in chunks of its own. An append-by-run table keeps the earlier images for
+once and keeps its rows in chunks of its own, recorded in a period index. An append-by-run table keeps the earlier images for
 the `AsOf` reads they answer; a replace table deletes them.
 
 An image stored before rows were attributed (before 0.38.0) holds rows that name no writer. Such an
@@ -546,6 +549,62 @@ refusal fact standing in for the fault. The `IFactStore` contract's read-fault l
 quote that downloads and does not read as its own fact answers `IntegrityFault`, naming it, rather than
 a `StorageFault` a job would retry.
 
+## The period index
+
+Both writers keep a table's committed periods out of its head, in a period index under
+`<root>index/<table>/` (`_fact-tables/` for the default writer, `_delegate-tables/` for the delegate
+writer). The head holds the commit and the name of the index's root, so its size never depends on
+the periods the table holds.
+
+- **Ranges.** A period belongs to the range that holds its start: whole ranges of 64 days counted
+  from 1970-01-01, the same for every table and grain. A day-grain table holds at most 64 periods a
+  range; a month-grain table one or two.
+- **Parts.** Each range's periods (start, end, row count, the digest of the period's rows, and the
+  chunk that keeps them) are one part, written once under a name carrying the sequence of the commit
+  that wrote it. A chunk never holds periods of two ranges.
+- **Root.** One reference a range: its part's sequence, its period and row counts, its earliest start
+  and latest end, and the part's digest. The root is written once a commit, and names the blobs the
+  commit stopped naming, which the next commit deletes, so a read that began before a commit can
+  still finish.
+- **Digest.** The watermark's `ContentDigest` digests the table id, the range length, and each
+  range's digest in range order; a range's digest digests its periods' endpoints, row counts and row
+  digests in period order. It is a commitment to every period, and a commit computes it from the root's
+  references and the parts it rewrote, never from every period. Every read of the index is checked:
+  the root against the head's digest, each part against the root's reference, so a changed, dropped
+  or added period, or a dropped part, fails the commit or the read and is never read as a smaller
+  table. `FactTableSnapshot.digest` over a table's rows gives the same value.
+
+What each reader costs, for a table of `D` periods in `R` ranges (`D/64` for a day-grain table):
+
+| Reader | Reads | Writes |
+|---|---|---|
+| A one-period commit, either writer | the head (twice for the default writer: at open and at commit), the root (`R` references), one part (at most 64 entries) | the period's chunk, the part, a new root, the head; it deletes the blobs the previous commit retired |
+| A read of one period (delegate writer: a point read, a cell, a quote) | the head, the root, one part, the period's chunk | nothing |
+| A read of a date range (a series, a branch read, a refresh of a slice) | the head, the root, the parts of the `k` ranges the dates meet, the chunks of the periods | nothing |
+| A whole-table read, or a whole-table run | the head, the root, all `R` parts, every chunk | a whole-table run writes every chunk and part |
+| `Status`, a table's standing, a trigger's status read, the orphan sweep | the head alone | nothing |
+
+The root grows by one reference, about 300 bytes, for each range the table holds: a decade of daily
+periods is 58 references. A range of dates resolves in two reads of the index plus one a range, each
+blob immutable under its name, so 1,200 daily points of one subject are the head, the root, 19 parts
+and their chunks.
+
+**Earlier layouts.** A head of the release before this one holds every period itself; one of the
+release before that names a whole-table snapshot (default writer) or a whole image per commit
+(delegate writer). Each is read as it is, and the table's next commit writes its index from what the
+head holds and leaves it in this layout, with no migration step. A chunk that earlier release packed
+across a range's end is recorded as shared by each range that names it, and deleted only when none
+does. A replica of the release before reading a head this release wrote finds no periods in it and
+refuses its commit, never reading the table as empty: upgrade every replica of a deployment before
+its next commit.
+
+**Failure and concurrency.** A commit writes its chunks, its parts and its root under new names
+before it swaps the head, and deletes nothing before the swap. A commit that fails, or a process
+that stops, between writing its index and swapping its head leaves the head naming the old root,
+whose parts are all still there: the table reads at its old state, and the retried run writes over
+what the failed one left. Two writers are decided exactly as before, by the run's claim and the
+commit's second read of the head.
+
 ## Reading a deployment's storage transactions
 
 A deployment that loads a table a day at a time pays for each day in blob storage transactions. Read a
@@ -560,7 +619,11 @@ the third year as in the first month, the cost of the load is the cost of its ro
 with the history, read which area of blob names climbs (an area is the leading folders of a name):
 
 - `_fact-tables/head` and `_delegate-tables/head` are a table's head. Its bytes read and written per
-  commit grow with the periods the table holds.
+  commit are the same however many periods the table holds.
+- `_fact-tables/index` and `_delegate-tables/index` are a table's [period index](#the-period-index).
+  A commit reads and writes the root and one part a range its slice meets, so its bytes grow with
+  the ranges the table holds (a reference a 64-day range) and with where in its range the day falls,
+  never with the table's rows.
 - `jobs/definitions` is the scheduler's store. Each event a commit writes asks the scheduler which
   jobs it triggers, and the in-process scheduler answers by reading every stored definition of the
   scope. A slice-vintage binding stores a job for each commit it sees, so that count grows too.
@@ -581,7 +644,8 @@ one, so a head that cannot be read refuses the run rather than reading as a tabl
 table's lineages before any import) and the delegate writer's refresh marker. A run's claim is read the
 same way, with no probe on a store with conditional writes: the claim it then writes is create-only.
 A run reads its table's head when it opens and again when it commits. The second read is kept: it is
-what detects a run that outlived its claim. A history load
+what detects a run that outlived its claim. The head it reads is small and the same size whatever
+the table holds, so the second read costs a few hundred bytes. A history load
 ([above](#loading-history)) fires no trigger, so it schedules no job. A delivery runs the triggers, and
 the tolerance triggers read the facts of the slice delivered, which costs more per commit than a
 history load does but does not grow either.

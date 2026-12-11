@@ -2961,17 +2961,67 @@ let latestRunReadTests (name: string) (root: string) (writerOn: IBlobStorage -> 
 //
 // A run that declares a period slice replaces only the committed rows inside
 // it, so what its commit reads and writes follows the slice: the rows inside
-// it, plus a table head that grows with the number of periods the table holds
-// and never with its rows. Measured in bytes and blob operations under the
-// writer's layout root, never in time. Bound to each writer over the storage
-// it keeps its tables in, and the root it keeps them under.
+// it, plus the part of the period index its slice meets and the index's root,
+// neither of which grows with the table's rows. Measured in bytes and blob
+// operations under the writer's layout root, never in time. Bound to each
+// writer over the storage it keeps its tables in, and the root it keeps them
+// under.
 
 /// The bytes a sliced commit may add to its cost for each period the table
-/// already holds: the table head's entry for that period, read and written
-/// once each. A commit that rewrote the table's rows would add every row of
-/// the period instead.
+/// already holds: at most that period's entry in the part of the period index
+/// the slice meets, and its share of a root reference, read and written once
+/// each. A commit that rewrote the table's rows would add every row of the
+/// period instead.
 [<Literal>]
 let SliceCostBytesPerHeldPeriod = 1024L
+
+/// An `IBlobStorage` decorator refusing every upload whose name starts with
+/// `prefix` while it is armed.
+type private RefusingStorage(inner: IBlobStorage, prefix: string) =
+    let mutable armed = false
+
+    member _.Arm() = armed <- true
+    member _.Disarm() = armed <- false
+
+    interface IBlobStorage with
+        member _.CanComposeFrom = inner.CanComposeFrom
+
+        member _.ComposeFrom(container, blobName, parts) =
+            inner.ComposeFrom(container, blobName, parts)
+
+        member _.Upload(container, blobName, content) =
+            if armed && blobName.StartsWith(prefix, StringComparison.Ordinal) then
+                async { return Error "refused by the test" }
+            else
+                inner.Upload(container, blobName, content)
+
+        member _.Download(container, blobName) = inner.Download(container, blobName)
+        member _.Delete(container, blobName) = inner.Delete(container, blobName)
+        member _.List(container, listPrefix) = inner.List(container, listPrefix)
+        member _.Exists(container, blobName) = inner.Exists(container, blobName)
+        member _.GetMetadata(container, blobName) = inner.GetMetadata(container, blobName)
+
+        member _.DownloadRange(container, blobName, offset, length) =
+            inner.DownloadRange(container, blobName, offset, length)
+
+        member _.Erase(container, erasePrefix, policy, dryRun) =
+            inner.Erase(container, erasePrefix, policy, dryRun)
+
+/// The periods a table holds when the head-cost law reads a one-day run's
+/// cost: early, late, and the long run's size.
+let private HeadCostPeriods = [ 10; 400; 1200 ]
+
+/// How many times its cost at 10 held periods a one-day run's head may cost
+/// at 1,200: the head holds the commit, never the periods, and only the
+/// digits of its sequence grow.
+[<Literal>]
+let private HeadCostMultiple = 2L
+
+/// How many times its cost at 10 held periods a one-day run's period index
+/// may cost at 1,200: one fixed-range part, at most a range of entries where
+/// the early part held ten, and the index root, one entry a range.
+[<Literal>]
+let private IndexCostMultiple = 8L
 
 /// The slice-cost pack: `writerOn` builds the writer over a given storage, and
 /// `root` is the layout root it keeps its tables under.
@@ -3056,6 +3106,154 @@ let sliceCostTests (name: string) (root: string) (writerOn: IBlobStorage -> Fact
 
                 Expect.equal lateOps earlyOps "and the same number of blob operations"
             }
+
+        for history in [ FactTableHistoryMode.Replace; FactTableHistoryMode.AppendByRun ] do
+            test
+                $"a one-day run's head and period index cost the same at 1,200 held periods as at 10, within a stated multiple ({history})" {
+                // The head is counted apart from the period index, each under
+                // its own area, from the open of the run to its commit.
+                let head = CountingStorage(InMemoryBlobStorage.InMemoryBlobStorage(), root + "head")
+                let index = CountingStorage(head, root + "index")
+                let table = dailyTable "sku-daily" history
+                let f = writerOn index (fun () -> t0) [ table ] registry
+                let scope = TestScope.resolved f.ScopeA
+
+                let runDay (n: int) =
+                    head.Reset()
+                    index.Reset()
+
+                    let run =
+                        ok
+                            "open"
+                            (f.Writer.OpenRun(
+                                scope,
+                                table.Id,
+                                options = (FactTableRunOptions.none |> FactTableRunOptions.forSlice (dayOf n))
+                            ))
+
+                    let rows = [
+                        for s in 1..2 ->
+                            {
+                                row "acme" (sprintf "sku-%03d" s) (decimal (s + n)) "core" with
+                                    Period = dayOf n
+                            }
+                    ]
+
+                    ok "write" (f.Writer.WriteRows(scope, run.RunId, rows)) |> ignore
+                    ok "commit" (f.Writer.Commit(scope, run.RunId)) |> ignore
+                    head.Traffic, index.Traffic
+
+                let measured =
+                    [
+                        for n in 1 .. HeadCostPeriods[HeadCostPeriods.Length - 1] do
+                            let cost = runDay n
+
+                            if List.contains n HeadCostPeriods then
+                                n, cost
+                    ]
+                    |> Map.ofList
+
+                for n in HeadCostPeriods do
+                    let (headRead, headWritten, headOps), (indexRead, indexWritten, indexOps) =
+                        measured[n]
+
+                    printfn
+                        "[HeadCost] %s %O at %d periods: head %d B read, %d B written, %d ops; index %d B read, %d B written, %d ops"
+                        name
+                        history
+                        n
+                        headRead
+                        headWritten
+                        headOps
+                        indexRead
+                        indexWritten
+                        indexOps
+
+                let first, last = HeadCostPeriods.Head, List.last HeadCostPeriods
+
+                let (headRead0, headWritten0, headOps0), (indexRead0, indexWritten0, indexOps0) =
+                    measured[first]
+
+                let (headRead1, headWritten1, headOps1), (indexRead1, indexWritten1, indexOps1) =
+                    measured[last]
+
+                let within (what: string) (multiple: int64) (early: int64) (late: int64) =
+                    Expect.isLessThanOrEqual
+                        late
+                        (multiple * early)
+                        (sprintf "%s: %d at %d periods, %d at %d, within %dx" what early first late last multiple)
+
+                within "head bytes read" HeadCostMultiple headRead0 headRead1
+                within "head bytes written" HeadCostMultiple headWritten0 headWritten1
+                within "period index bytes read" IndexCostMultiple indexRead0 indexRead1
+                within "period index bytes written" IndexCostMultiple indexWritten0 indexWritten1
+                Expect.equal (headOps1, indexOps1) (headOps0, indexOps0) "the same blob operations at each size"
+            }
+
+        test
+            "a commit refused at its head swap leaves the table at its old state, every index blob it names kept, and commits on retry" {
+            let refusing =
+                RefusingStorage(InMemoryBlobStorage.InMemoryBlobStorage(), root + "head")
+
+            let storage = refusing :> IBlobStorage
+            let table = dailyTable "sku-daily" FactTableHistoryMode.Replace
+            let f = writerOn storage (fun () -> t0) [ table ] registry
+            let scope = TestScope.resolved f.ScopeA
+
+            let index () =
+                storage.List(f.ScopeA, root + "index/") |> Async.RunSynchronously |> List.sort
+
+            let status () =
+                (ok "status" (f.Writer.Status(scope, table.Id))).LastCommit
+
+            let publish (n: int) (revenue: decimal) =
+                let run =
+                    ok
+                        "open"
+                        (f.Writer.OpenRun(
+                            scope,
+                            table.Id,
+                            options = (FactTableRunOptions.none |> FactTableRunOptions.forSlice (dayOf n))
+                        ))
+
+                ok "write" (f.Writer.WriteRows(scope, run.RunId, rowsOf n (fun _ -> revenue)))
+                |> ignore
+
+                run, f.Writer.Commit(scope, run.RunId) |> Async.RunSynchronously
+
+            for n in 1..3 do
+                publish n 1m |> committed (sprintf "day %d" n) |> ignore
+
+            let before, indexBefore = status (), index ()
+
+            refusing.Arm()
+            let run, refused = publish 2 7m
+            refusing.Disarm()
+
+            Expect.isError refused "the head swap was refused"
+            Expect.equal (status ()) before "the table's commit is where it was"
+            Expect.equal (index ()) indexBefore "every index blob it names is kept, and none the failed commit wrote"
+
+            // A crash between the index and the swap leaves the failed commit's
+            // root behind, named by nothing: the retry writes over it.
+            ok
+                "a crash's leftover"
+                (FactTableBlobIo.put
+                    storage
+                    f.ScopeA
+                    (sprintf "%sindex/%s/%020d.json" root table.Id 4L)
+                    "left by a crash")
+
+            Expect.equal (status ()) before "the table reads past a root its head does not name"
+
+            let retried = ok "retry" (f.Writer.Commit(scope, run.RunId))
+            Expect.equal retried.Watermark.Sequence 4L "the run commits on retry, over the index it read"
+            Expect.equal retried.Change.Unchanged 0 "and replaces day two's rows"
+            Expect.equal retried.Change.Removed 0 "subject for subject"
+
+            let next = publish 4 1m |> committed "day 4"
+            Expect.equal next.Watermark.Sequence 5L "and the table commits on after it"
+        }
     ]
 
 // ─── The default writer's period layout ──────────────────────────────
@@ -3067,37 +3265,14 @@ let sliceCostTests (name: string) (root: string) (writerOn: IBlobStorage -> Fact
 // the head where it was; and the head a release before this one reads is
 // still the public head.
 
-/// An `IBlobStorage` decorator refusing every upload whose name starts with
-/// `prefix` while it is armed.
-type private RefusingStorage(inner: IBlobStorage, prefix: string) =
-    let mutable armed = false
-
-    member _.Arm() = armed <- true
-    member _.Disarm() = armed <- false
-
-    interface IBlobStorage with
-        member _.CanComposeFrom = inner.CanComposeFrom
-
-        member _.ComposeFrom(container, blobName, parts) =
-            inner.ComposeFrom(container, blobName, parts)
-
-        member _.Upload(container, blobName, content) =
-            if armed && blobName.StartsWith(prefix, StringComparison.Ordinal) then
-                async { return Error "refused by the test" }
-            else
-                inner.Upload(container, blobName, content)
-
-        member _.Download(container, blobName) = inner.Download(container, blobName)
-        member _.Delete(container, blobName) = inner.Delete(container, blobName)
-        member _.List(container, listPrefix) = inner.List(container, listPrefix)
-        member _.Exists(container, blobName) = inner.Exists(container, blobName)
-        member _.GetMetadata(container, blobName) = inner.GetMetadata(container, blobName)
-
-        member _.DownloadRange(container, blobName, offset, length) =
-            inner.DownloadRange(container, blobName, offset, length)
-
-        member _.Erase(container, erasePrefix, policy, dryRun) =
-            inner.Erase(container, erasePrefix, policy, dryRun)
+/// The default writer's head as the release before the period index stored
+/// it: every period in the head.
+type private EarlierStoredHead = {
+    Sequence: int64
+    RunId: string
+    Commit: FactTableCommit
+    Periods: FactTablePeriodEntry list option
+}
 
 /// An `IBlobStorage` decorator logging every read, write and existence probe
 /// by name, in order, and failing each download whose name starts with
@@ -3236,6 +3411,31 @@ let defaultWriterPeriodLayoutTests =
     let exists (storage: IBlobStorage) (scope: string) (name: string) =
         storage.Exists(scope, name) |> Async.RunSynchronously
 
+    let indexPrefix (tableId: string) = $"_fact-tables/index/{tableId}/"
+
+    /// The table's committed periods, from the period index its head names.
+    let periodsOf (storage: IBlobStorage) (scope: string) (tableId: string) =
+        let head = storedHead storage scope tableId
+
+        let index =
+            match head.Index with
+            | Some index -> index
+            | None -> failtestf "the head of %s names no period index" tableId
+
+        let read = async {
+            match! FactTablePeriodIndex.readRoot storage scope tableId index head.Commit.Watermark.ContentDigest with
+            | Error e -> return Error e
+            | Ok root ->
+                return!
+                    FactTablePeriodIndex.readParts
+                        (FactTablePeriodIndex.readPart storage scope (indexPrefix tableId))
+                        root.Ranges
+        }
+
+        match Async.RunSynchronously read with
+        | Ok periods -> periods
+        | Error e -> failtestf "the period index: %s" (FactTableWriteError.describe e)
+
     /// Rewrite a table's committed rows as a release before the period layout
     /// kept them: the public head, naming one whole-table snapshot.
     let toWholeTable (storage: IBlobStorage) (scope: string) (tableId: string) =
@@ -3248,7 +3448,7 @@ let defaultWriterPeriodLayoutTests =
                     scope
                     (fun chunk -> $"{periodsPrefix tableId}{chunk}.json")
                     (fun (r: FactTableSnapshotRow) -> r.From, r.To)
-                    (head.Periods |> Option.defaultValue [])
+                    (periodsOf storage scope tableId)
                 |> Async.RunSynchronously
             with
             | Ok rows -> rows |> List.sortBy (fun r -> r.Subject, r.From, r.To)
@@ -3274,8 +3474,10 @@ let defaultWriterPeriodLayoutTests =
             Commit = head.Commit
         }
 
-        for chunk in listed storage scope (periodsPrefix tableId) do
-            storage.Delete(scope, chunk) |> Async.RunSynchronously |> ignore
+        for blob in
+            listed storage scope (periodsPrefix tableId)
+            @ listed storage scope (indexPrefix tableId) do
+            storage.Delete(scope, blob) |> Async.RunSynchronously |> ignore
 
     let world (storage: IBlobStorage) (table: FactTableDefinition) =
         (defaultWorldOver storage (fun () -> t0) [ table ] registry bindAll).Fixture
@@ -3323,12 +3525,10 @@ let defaultWriterPeriodLayoutTests =
             Expect.equal third.Change.New 2 "the day's rows are new"
             Expect.equal third.Change.Removed 0 "and nothing carried is withdrawn"
 
-            let head = storedHead storage f.ScopeA table.Id
-
             Expect.equal
-                (head.Periods |> Option.defaultValue [] |> List.map (fun p -> p.From, p.Rows))
+                (periodsOf storage f.ScopeA table.Id |> List.map (fun p -> p.From, p.Rows))
                 [ for n in 1..3 -> Instant.toDateTime (day n).From, 2 ]
-                "the head now keeps the table by period"
+                "the table is kept by period now"
 
             Expect.isFalse (exists storage f.ScopeA (snapshotName table.Id 2L)) "the carried snapshot is gone"
 
@@ -3383,17 +3583,16 @@ let defaultWriterPeriodLayoutTests =
             | Absent reason -> Expect.stringContains reason "removed by fact-table run" "withdrawn by the run"
             | other -> failtestf "expected day one withdrawn, got %A" other
 
-            let head = storedHead storage f.ScopeA table.Id
+            let periods = periodsOf storage f.ScopeA table.Id
 
             Expect.equal
-                (head.Periods |> Option.defaultValue [] |> List.map _.From)
+                (periods |> List.map _.From)
                 [ Instant.toDateTime (day 2).From ]
-                "the head keeps day two alone"
+                "the index keeps day two alone"
 
             Expect.equal
                 (listed storage f.ScopeA (periodsPrefix table.Id))
-                (head.Periods
-                 |> Option.defaultValue []
+                (periods
                  |> List.map (fun p -> $"{periodsPrefix table.Id}{p.Chunk}.json")
                  |> List.distinct)
                 "and the chunks it names are the only ones kept"
@@ -3486,8 +3685,7 @@ let defaultWriterPeriodLayoutTests =
             |> committed "whole"
             |> ignore
 
-            let head = storedHead (counting :> IBlobStorage) f.ScopeA table.Id
-            let periods = head.Periods |> Option.defaultValue []
+            let periods = periodsOf (counting :> IBlobStorage) f.ScopeA table.Id
             Expect.hasLength (periods |> List.map _.Chunk |> List.distinct) 3 "no chunk holds two days past the cap"
 
             counting.Reset()
@@ -3667,6 +3865,190 @@ let defaultWriterPeriodLayoutTests =
 
             let retried = ok "retry" (f.Writer.Commit(scope, run.RunId))
             Expect.equal retried.Watermark.Sequence 2L "the run commits on retry, over the head it read"
+        }
+
+        test
+            "a table the release before the period index wrote, every period in its head, is read as it is, and its first commit leaves it indexed" {
+            let table = dailyTable "sku-daily" FactTableHistoryMode.Replace
+            let storage = InMemoryBlobStorage.InMemoryBlobStorage() :> IBlobStorage
+            let f = world storage table
+            let scope = TestScope.resolved f.ScopeA
+
+            // Days 1 and 2, two rows each, as that release left them: its
+            // head and its two chunks, byte for byte.
+            let stored (name: string) (text: string) =
+                match
+                    storage.Upload(f.ScopeA, name, Text.Encoding.UTF8.GetBytes text)
+                    |> Async.RunSynchronously
+                with
+                | Ok _ -> ()
+                | Error e -> failtestf "the fixture's %s: %s" name e
+
+            stored
+                (headName table.Id)
+                """{"Sequence":"+2","RunId":"7b102f3fcce24460a1019c2f856a5b7b","Commit":{"Watermark":{"TableId":"sku-daily","Sequence":"+2","CommittedAt":"2026-09-01T00:00:00.0000000Z","ContentDigest":"6163d9397f9ab3ed50800806b2c61674dba04d7289f01e1e5820c6950b692dd7"},"RowCount":2,"FactsWritten":4,"Change":{"New":2,"Changed":0,"Unchanged":0,"Removed":0,"LargestMovers":[]},"BatchDigest":"bfb23a733a885d0789220c56602c7319c5de895dec50c59784578d211c13bd0b"},"Periods":[{"From":"2026-09-01T00:00:00.0000000Z","To":"2026-09-02T00:00:00.0000000Z","Rows":2,"Digest":"9afcc7f8f2eeb6f1340198dbff53644c7ee0b57fc044a6c4898747cc66dd488a","Chunk":"1-0"},{"From":"2026-09-02T00:00:00.0000000Z","To":"2026-09-03T00:00:00.0000000Z","Rows":2,"Digest":"f594731ef2ff0b1abd54571463632982b828b037909eafa9e80d705466c6de48","Chunk":"2-0"}]}"""
+
+            stored
+                $"{periodsPrefix table.Id}1-0.json"
+                """[{"Subject":["acme","a1"],"From":"2026-09-01T00:00:00.0000000Z","To":"2026-09-02T00:00:00.0000000Z","Label":"2026-09-01","Cells":[{"Metric":"revenue","ValueHash":"4cec29af4ce83000c878e9a6c983a518051e290fe89cd0cc8082794e7fe22201","ScalarValue":1},{"Metric":"segment","ValueHash":"9024fe37ba118593a818e2ca709e7995c9efe573d3251fc0f008202a2e005b89","ScalarValue":null}]},{"Subject":["zeta","z1"],"From":"2026-09-01T00:00:00.0000000Z","To":"2026-09-02T00:00:00.0000000Z","Label":"2026-09-01","Cells":[{"Metric":"revenue","ValueHash":"38cea2fff7f90e84505f650d0a98df323a3ad7c71c425d6ba70cf597499c8976","ScalarValue":10},{"Metric":"segment","ValueHash":"9024fe37ba118593a818e2ca709e7995c9efe573d3251fc0f008202a2e005b89","ScalarValue":null}]}]"""
+
+            stored
+                $"{periodsPrefix table.Id}2-0.json"
+                """[{"Subject":["acme","a1"],"From":"2026-09-02T00:00:00.0000000Z","To":"2026-09-03T00:00:00.0000000Z","Label":"2026-09-02","Cells":[{"Metric":"revenue","ValueHash":"0667061fe2a9951968a8b894ee493aefa9927d5e7f7586b68f1ac84d9a4ba106","ScalarValue":2},{"Metric":"segment","ValueHash":"9024fe37ba118593a818e2ca709e7995c9efe573d3251fc0f008202a2e005b89","ScalarValue":null}]},{"Subject":["zeta","z1"],"From":"2026-09-02T00:00:00.0000000Z","To":"2026-09-03T00:00:00.0000000Z","Label":"2026-09-02","Cells":[{"Metric":"revenue","ValueHash":"b4f857902438ba83676f34c762b95bb35e3b198555ff7b3e0f3d99497ebbe10c","ScalarValue":20},{"Metric":"segment","ValueHash":"9024fe37ba118593a818e2ca709e7995c9efe573d3251fc0f008202a2e005b89","ScalarValue":null}]}]"""
+
+            // Read as it is.
+            let status = ok "status" (f.Writer.Status(scope, table.Id))
+
+            Expect.equal
+                (status.LastCommit |> Option.map _.Watermark.Sequence)
+                (Some 2L)
+                "the head reads as the commit it names"
+
+            // Its first commit carries every period into the index.
+            let third = daily f f.ScopeA table.Id 3
+            Expect.equal third.Watermark.Sequence 3L "the next sequence"
+
+            Expect.equal
+                (third.Change.New, third.Change.Removed)
+                (2, 0)
+                "the day's rows are new, and nothing is withdrawn"
+
+            let head = storedHead storage f.ScopeA table.Id
+            Expect.isNone head.Periods "the head holds no period now"
+
+            Expect.equal
+                (periodsOf storage f.ScopeA table.Id
+                 |> List.map (fun p -> p.From, p.Rows, p.Chunk))
+                [
+                    Instant.toDateTime (day 1).From, 2, "1-0"
+                    Instant.toDateTime (day 2).From, 2, "2-0"
+                    Instant.toDateTime (day 3).From, 2, "3-0"
+                ]
+                "every period is in the index, the earlier ones in the chunks that release wrote"
+
+            // The chunks that release wrote are read by the next slice.
+            let redelivered =
+                publish f f.ScopeA table.Id (Some(day 1)) [ dayRow 1 "acme" "a1" 1m ]
+                |> committed "day 1 again"
+
+            Expect.equal
+                (redelivered.Change.Unchanged, redelivered.Change.Removed, redelivered.Change.New)
+                (1, 1, 0)
+                "counted over that release's rows of the day"
+
+            Expect.isFalse
+                (exists storage f.ScopeA $"{periodsPrefix table.Id}1-0.json")
+                "and its replaced chunk is gone"
+
+            // The same rows committed under the index throughout digest the same.
+            for n in 1..3 do
+                daily f f.ScopeB table.Id n |> ignore
+
+            let twin =
+                (ok "status" (f.Writer.Status(TestScope.resolved f.ScopeB, table.Id))).LastCommit
+
+            Expect.equal
+                (twin |> Option.map _.Watermark.ContentDigest)
+                (Some third.Watermark.ContentDigest)
+                "the carried table digests as the table it is"
+
+            // That release reads a head this one writes as having no periods,
+            // looks for its whole-table snapshot, and refuses for it missing.
+            match
+                FactTableBlobIo.tryGet<EarlierStoredHead> storage f.ScopeA (headName table.Id)
+                |> Async.RunSynchronously
+            with
+            | Ok(Some earlier) ->
+                Expect.isNone earlier.Periods "it finds no periods"
+
+                Expect.isFalse
+                    (exists storage f.ScopeA (snapshotName table.Id earlier.Sequence))
+                    "and no snapshot: its commit is refused, never read as an empty table"
+            | other -> failtestf "that release could not read the head at all: %A" other
+        }
+
+        test
+            "a period changed, dropped or added in a part of the period index, or a part dropped from its root, fails the commit that reads it: never a smaller table" {
+            let table = dailyTable "sku-daily" FactTableHistoryMode.Replace
+
+            let rootOf (storage: IBlobStorage) (scope: string) =
+                let name = (storedHead storage scope table.Id).Index |> Option.defaultValue ""
+
+                match
+                    FactTableBlobIo.tryGet<FactTableIndexRoot> storage scope name
+                    |> Async.RunSynchronously
+                with
+                | Ok(Some root) -> name, root
+                | other -> failtestf "the index root: %A" other
+
+            let rewritePart (change: FactTablePeriodEntry list -> FactTablePeriodEntry list) storage scope =
+                let _, root = rootOf storage scope
+                let name = FactTablePeriodIndex.partOf (indexPrefix table.Id) root.Ranges.Head
+
+                match
+                    FactTableBlobIo.tryGet<FactTableIndexPart> storage scope name
+                    |> Async.RunSynchronously
+                with
+                | Ok(Some part) ->
+                    ok
+                        "tamper"
+                        (FactTableBlobIo.put storage scope name {
+                            part with
+                                Entries = change part.Entries
+                        })
+                | other -> failtestf "the part: %A" other
+
+            let tampers: (string * (IBlobStorage -> string -> unit)) list = [
+                "a period changed",
+                rewritePart (
+                    List.mapi (fun i e ->
+                        if i = 0 then
+                            {
+                                e with
+                                    Digest = String('0', e.Digest.Length)
+                            }
+                        else
+                            e)
+                )
+                "a period's row count changed",
+                rewritePart (List.mapi (fun i e -> if i = 0 then { e with Rows = e.Rows + 1 } else e))
+                "a period dropped", rewritePart List.tail
+                "a period added",
+                rewritePart (fun entries ->
+                    let last = List.last entries
+
+                    entries
+                    @ [
+                        {
+                            last with
+                                From = last.To
+                                To = last.To.AddDays 1.0
+                        }
+                    ])
+                "a part dropped from its root",
+                fun storage scope ->
+                    let name, root = rootOf storage scope
+                    ok "tamper" (FactTableBlobIo.put storage scope name { root with Ranges = [] })
+            ]
+
+            for what, tamper in tampers do
+                let storage = InMemoryBlobStorage.InMemoryBlobStorage() :> IBlobStorage
+                let f = world storage table
+
+                for n in 1..3 do
+                    daily f f.ScopeA table.Id n |> ignore
+
+                let status () =
+                    (ok "status" (f.Writer.Status(TestScope.resolved f.ScopeA, table.Id))).LastCommit
+
+                let before = status ()
+                tamper storage f.ScopeA
+
+                match publish f f.ScopeA table.Id (Some(day 2)) (dayRows 2) with
+                | _, Error e -> Expect.stringContains (FactTableWriteError.describe e) "period index" what
+                | _, Ok _ -> failtestf "%s: the commit read a tampered index" what
+
+                Expect.equal (status ()) before (sprintf "%s: the table's commit is where it was" what)
         }
     ]
 

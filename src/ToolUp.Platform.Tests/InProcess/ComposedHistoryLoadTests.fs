@@ -871,6 +871,12 @@ let private headBytes (kind: string) (c: Cost) =
     c.BytesUnder kind "_fact-tables/head"
     + c.BytesUnder kind "_delegate-tables/head"
 
+/// The bytes a table head may gain each time it is read or written, late in a
+/// long history: the decimal digits its sequence and counts gained (one a
+/// number at each power of ten), never an entry for a period the table holds.
+[<Literal>]
+let private HeadDigitBytes = 32L
+
 /// The delegate writer's reads and existence probes of its run records.
 let private delegateRunReads (c: Cost) =
     c.OpsUnder "read" "_delegate-tables/runs"
@@ -1055,10 +1061,34 @@ let tests =
                             (sprintf "%s: request %d read a head other than twice a commit" l.Name (r + 1)))
         }
 
-        ptest "a commit's head bytes do not grow with the periods the table holds (1572)" {
+        test "a commit's head bytes do not grow with the periods the table holds (1572)" {
+            // A head holds the commit, whose sequence and counts are written
+            // as decimal numbers: each read or write of it may cost the digits
+            // they gained over the history, and nothing a period.
+            let headOps (kind: string) (c: Cost) =
+                c.OpsUnder kind "_fact-tables/head" + c.OpsUnder kind "_delegate-tables/head"
+
+            let flatButDigits (what: string) (kind: string) (l: Load) =
+                let a, b = headBytes kind (early l), headBytes kind (late l)
+                let allowance = HeadDigitBytes * headOps kind (late l)
+
+                Expect.isLessThanOrEqual
+                    b
+                    (a + allowance)
+                    (sprintf
+                        "%s: %s, request %d %d, request %d %d, allowance %d for the digits of %d head transfers"
+                        l.Name
+                        what
+                        EarlyRequest
+                        a
+                        l.Requests.Length
+                        b
+                        allowance
+                        (headOps kind (late l)))
+
             eachLoad (fun l ->
-                flat "head bytes read per request" (headBytes "read") l
-                flat "head bytes written per request" (headBytes "write") l)
+                flatButDigits "head bytes read per request" "read" l
+                flatButDigits "head bytes written per request" "write" l)
         }
 
         test "ending a run on a delegated table reads the same run records late as early (1573)" {
