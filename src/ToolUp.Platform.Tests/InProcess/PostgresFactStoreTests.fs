@@ -2825,6 +2825,76 @@ let private liveTests (conn: string) =
 
                 Expect.equal superseded (int64 (2 * batch)) "each second write superseded its batch's heads"
             }
+
+            testCaseAsync
+                "a start-up that builds the span index waits for a transaction already open, past the data source's command timeout"
+            <| async {
+                let table = TestTable + "_slowstart"
+                do! execute (sprintf "DROP TABLE IF EXISTS %s CASCADE" table)
+                let options = { liveOptions with Table = table }
+
+                let build (source: NpgsqlDataSource) =
+                    PostgresFactStore.createWithDataSource source options (events ()) None (fun () -> DateTime.UtcNow)
+
+                (build dataSource :> IDisposable).Dispose()
+                do! execute (sprintf "DROP INDEX %s_span_idx" table)
+
+                // A transaction holding a snapshot: a CONCURRENTLY build
+                // waits for it to end before the index is valid.
+                use! holder = dataSource.OpenConnectionAsync().AsTask() |> Async.AwaitTask
+
+                use! held =
+                    holder.BeginTransactionAsync(Data.IsolationLevel.RepeatableRead).AsTask()
+                    |> Async.AwaitTask
+
+                use snapshot = new NpgsqlCommand("SELECT 1", holder, held)
+                let! _ = snapshot.ExecuteScalarAsync() |> Async.AwaitTask
+
+                use short =
+                    NpgsqlDataSource.Create(NpgsqlConnectionStringBuilder(conn, CommandTimeout = 1).ConnectionString)
+
+                let! release =
+                    Async.StartChild(
+                        async {
+                            do! Async.Sleep 4_000
+                            do! held.CommitAsync() |> Async.AwaitTask
+                        }
+                    )
+
+                let clock = Diagnostics.Stopwatch.StartNew()
+
+                let started =
+                    try
+                        Ok(build short)
+                    with ex ->
+                        Error ex.Message
+
+                let waited = clock.Elapsed
+                do! release
+
+                match started with
+                | Ok store -> (store :> IDisposable).Dispose()
+                | Error message -> failtestf "the start-up failed instead of waiting: %s" message
+
+                Expect.isGreaterThan
+                    waited
+                    (TimeSpan.FromSeconds 2.0)
+                    "the build waited for the open transaction, beyond the one-second command timeout"
+
+                let! valid = async {
+                    use cmd =
+                        dataSource.CreateCommand(
+                            "SELECT indisvalid FROM pg_index WHERE indexrelid = to_regclass(@index)"
+                        )
+
+                    cmd.Parameters.AddWithValue("index", table + "_span_idx") |> ignore
+                    let! found = cmd.ExecuteScalarAsync() |> Async.AwaitTask
+                    return found = box true
+                }
+
+                Expect.isTrue valid "the span index was built and is valid"
+                do! execute (sprintf "DROP TABLE IF EXISTS %s CASCADE" table)
+            }
         ]
     ]
 

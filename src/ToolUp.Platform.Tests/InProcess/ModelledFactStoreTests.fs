@@ -523,6 +523,74 @@ let private liveTests (conn: string) =
             do! execute (sprintf "DROP TABLE IF EXISTS %s CASCADE" observedTable)
         }
 
+        testCaseAsync
+            "a start-up that builds an index waits for a write already open, past the data source's command timeout"
+        <| async {
+            let table = uniqueTable "toolup_mfacts_slowstart"
+            let options = { modelledOptions with Table = table }
+
+            let build (source: NpgsqlDataSource) =
+                PostgresModelledFactStore.createWithDataSource
+                    source
+                    options
+                    (InMemoryEventStore.InMemoryEventStore())
+                    (fun () -> DateTime.UtcNow)
+
+            (build dataSource :> IDisposable).Dispose()
+            do! execute (sprintf "DROP INDEX %s_model_idx" table)
+
+            // A transaction holding a write lock on the table: an index
+            // build waits for it to end.
+            use! holder = dataSource.OpenConnectionAsync().AsTask() |> Async.AwaitTask
+            use! held = holder.BeginTransactionAsync().AsTask() |> Async.AwaitTask
+
+            use lock =
+                new NpgsqlCommand(sprintf "LOCK TABLE %s IN ROW EXCLUSIVE MODE" table, holder, held)
+
+            let! _ = lock.ExecuteNonQueryAsync() |> Async.AwaitTask
+
+            use short =
+                NpgsqlDataSource.Create(NpgsqlConnectionStringBuilder(conn, CommandTimeout = 1).ConnectionString)
+
+            let! release =
+                Async.StartChild(
+                    async {
+                        do! Async.Sleep 4_000
+                        do! held.CommitAsync() |> Async.AwaitTask
+                    }
+                )
+
+            let clock = Diagnostics.Stopwatch.StartNew()
+
+            let started =
+                try
+                    Ok(build short)
+                with ex ->
+                    Error ex.Message
+
+            let waited = clock.Elapsed
+            do! release
+
+            match started with
+            | Ok store -> (store :> IDisposable).Dispose()
+            | Error message -> failtestf "the start-up failed instead of waiting: %s" message
+
+            Expect.isGreaterThan
+                waited
+                (TimeSpan.FromSeconds 2.0)
+                "the build waited for the open write, beyond the one-second command timeout"
+
+            let! built = async {
+                use cmd = dataSource.CreateCommand "SELECT to_regclass(@index) IS NOT NULL"
+                cmd.Parameters.AddWithValue("index", table + "_model_idx") |> ignore
+                let! found = cmd.ExecuteScalarAsync() |> Async.AwaitTask
+                return unbox<bool> found
+            }
+
+            Expect.isTrue built "the index was built"
+            do! execute (sprintf "DROP TABLE IF EXISTS %s CASCADE" table)
+        }
+
         testCaseAsync "the test tables are dropped"
         <| async { do! execute (sprintf "DROP TABLE IF EXISTS %s CASCADE" modelledTable) }
     ]

@@ -238,6 +238,16 @@ module Sql =
     /// The name of the index the period bound reads.
     let internal spanIndex (table: string) = table + "_span_idx"
 
+    /// A migration statement, with no command timeout. An index build lasts
+    /// as long as the table makes it and first waits for the transactions it
+    /// must (a `CONCURRENTLY` build for every one already open), so a
+    /// start-up that builds one waits rather than failing at the data
+    /// source's timeout. Every other statement keeps that timeout.
+    let internal schemaCommand (dataSource: NpgsqlDataSource) (statement: string) : NpgsqlCommand =
+        let cmd = dataSource.CreateCommand statement
+        cmd.CommandTimeout <- 0
+        cmd
+
     /// The table and its indexes. Idempotent.
     let migration (table: string) : string list = [
         $"""CREATE TABLE IF NOT EXISTS {table} (
@@ -1814,7 +1824,7 @@ module PostgresFactStore =
         | AutoMigrate ->
             for statement in Sql.migration options.Table do
                 try
-                    use cmd = dataSource.CreateCommand statement
+                    use cmd = Sql.schemaCommand dataSource statement
                     let! _ = cmd.ExecuteNonQueryAsync() |> Async.AwaitTask
                     ()
                 with ex ->

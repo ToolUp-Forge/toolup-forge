@@ -54,7 +54,7 @@ deferred failure on the first read of a live request.
 |---|---|---|
 | `Table` | `toolup_facts` | Plain SQL identifier, at most 48 characters |
 | `SchemaMode` | `AutoMigrate` | `AutoMigrate` issues the idempotent DDL; `VerifyOnly` refuses a missing table |
-| `CommandTimeoutSeconds` | `0` | `0` inherits the data source's timeout |
+| `CommandTimeoutSeconds` | `0` | `0` inherits the data source's timeout; the start-up migration runs with none |
 | `MaxWriteAttempts` | `5` | Attempts for a write that loses a race to a concurrent writer |
 
 ## Schema
@@ -142,9 +142,15 @@ table any release wrote reads correctly.
 - **`AutoMigrate` builds it `CONCURRENTLY`**, which does not block writes: 351 ms
   over 175,200 rows on PostgreSQL 17.12. It waits for transactions already
   open on the database to finish first, so a long-running transaction delays
-  the start-up that builds it. Like every migration statement it runs under
-  the data source's command timeout; a table too large to index inside it is
-  indexed out of band first, with the statement above.
+  the start-up that builds it. Every migration statement runs with no command
+  timeout (an index build took 75 s at 46.8M rows, against Npgsql's default
+  of 30), so a start-up that builds an index waits for it, and for the
+  transactions it waits on, rather than failing; the build of any index waits
+  for writes already open on the table. Only the migration's statements are
+  unbounded: the reachability probe and every read and write keep the data
+  source's timeout, or `CommandTimeoutSeconds`. A deployment that will not
+  have a start-up wait provisions the index out of band first, with the
+  statement above, and composes with `SchemaMode = VerifyOnly`.
 - **The store issues the bound only where the index is present and valid.**
   Without it the longest period would be a scan of the table, so the store
   reads as an earlier release did, and its start-up check reports the missing

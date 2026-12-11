@@ -458,7 +458,7 @@ module PostgresModelledFactStore =
         | AutoMigrate ->
             for statement in ModelledFactSql.migration options.Table do
                 try
-                    use cmd = dataSource.CreateCommand statement
+                    use cmd = Sql.schemaCommand dataSource statement
                     cmd.ExecuteNonQuery() |> ignore
                 with ex ->
                     fail (
