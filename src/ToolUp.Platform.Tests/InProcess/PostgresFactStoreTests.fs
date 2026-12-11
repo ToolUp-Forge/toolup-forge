@@ -2129,7 +2129,24 @@ let private liveTests (conn: string) =
                 let facts = s :> IFactStore
                 let chunk = 20_000
 
+                let diagClock = Diagnostics.Stopwatch.StartNew()
+
                 for start in 0..chunk .. (ScaleSubjects - 1) do
+                    if start > 0 && start <= 2 * chunk then
+                        use stats =
+                            dataSource.CreateCommand(
+                                "SELECT coalesce(last_analyze::text,'-') || ' / ' || coalesce(last_autoanalyze::text,'-') || ' live=' || n_live_tup || ' reltuples=' || (SELECT reltuples FROM pg_class WHERE relname = @t) FROM pg_stat_user_tables WHERE relname = @t"
+                            )
+
+                        stats.Parameters.AddWithValue("t", TestTable) |> ignore
+                        let! line = stats.ExecuteScalarAsync() |> Async.AwaitTask
+                        printfn "DIAG seed before %d at %.1f s: %O" start diagClock.Elapsed.TotalSeconds line
+                        let ids = [ for _ in 1..50 -> Guid.NewGuid().ToString("N") ]
+                        let! p = explainList dataSource scope (Sql.existing TestTable) "ids" ids
+                        printfn "DIAG existing plan before %d: %s" start (p.Replace("\n", " ").Replace("  ", ""))
+
+                    printfn "DIAG chunk %d starts at %.1f s" start diagClock.Elapsed.TotalSeconds
+
                     let drafts = [
                         for i in start .. (min (start + chunk) ScaleSubjects) - 1 ->
                             draftFor (sprintf "s%06d" i) "load" (sprintf "h%06d" i) (decimal (i % 1000))
