@@ -343,6 +343,13 @@ one transaction that refuses the whole list when a different record is
 already stored under one of its ids. There is no supersession: a model re-run
 is a new vintage (`ModelVersion`), and a reader chooses it in the query.
 
+The read by id and a publish's check of its ids probe the primary key once
+per id, as the observed store's write lookups do, whatever the planner's
+statistics. As a plain `= ANY` filter, a table never analysed was walked
+through its model index: a lookup of 960 ids read 200,000 rows at 100,000
+records held. The migration runs with no command timeout, as the observed
+store's does.
+
 ## Migrating from `BlobFactStore`
 
 `FactStoreMigration.migrate` moves a deployment's facts from its

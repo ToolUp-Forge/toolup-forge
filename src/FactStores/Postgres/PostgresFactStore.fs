@@ -503,7 +503,7 @@ LIMIT @k"""
     /// and tested the list as a filter, a cost that grew with every fact the
     /// scope held (191,040 rows read to return none, per batch). A fresh
     /// `ANALYZE` hid it.
-    let private probeEach (table: string) (columns: string list) (keys: string) (key: string) (condition: string) =
+    let internal probeEach (table: string) (columns: string list) (keys: string) (key: string) (condition: string) =
         let inner = String.concat ", " columns
         let outer = columns |> List.map (fun c -> "x." + c) |> String.concat ", "
 

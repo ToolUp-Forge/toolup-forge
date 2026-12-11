@@ -723,7 +723,7 @@ let private liveOptions = {
 }
 
 /// A plan node's count named `name`, or zero where the node has none.
-let private planCount (node: JsonElement) (name: string) =
+let internal planCount (node: JsonElement) (name: string) =
     match node.TryGetProperty name with
     | true, v -> v.GetInt64()
     | _ -> 0L
@@ -733,7 +733,7 @@ let private planCount (node: JsonElement) (name: string) =
 /// was a sequential scan. A scan of a sub-select's output, a function's or
 /// a CTE's reads no table row, so it is not counted (the
 /// population summary's UNION branches plan as sub-query scans).
-let private touchedRows (planJson: string) : int64 * bool =
+let internal touchedRows (planJson: string) : int64 * bool =
     use doc = JsonDocument.Parse planJson
     let mutable touched = 0L
     let mutable sequential = false
@@ -775,7 +775,7 @@ let private touchedRows (planJson: string) : int64 * bool =
 /// touched can undercount the index it walked; the pages it read cannot.
 /// A write's root also counts the pages its writes touched, so for a write
 /// the count is its inputs': the nodes that found the rows it writes.
-let private buffersRead (planJson: string) : int64 =
+let internal buffersRead (planJson: string) : int64 =
     use doc = JsonDocument.Parse planJson
 
     let pages (node: JsonElement) =
@@ -790,10 +790,43 @@ let private buffersRead (planJson: string) : int64 =
         else
             pages plan)
 
+/// The executed plan of a statement that takes the scope and one text-array
+/// parameter `name`, bound as the stores bind it; rolled back, so a write
+/// changes nothing.
+let internal explainList
+    (dataSource: NpgsqlDataSource)
+    (scope: string)
+    (sql: string)
+    (name: string)
+    (values: string list)
+    =
+    async {
+        use! conn = dataSource.OpenConnectionAsync().AsTask() |> Async.AwaitTask
+        use! tx = conn.BeginTransactionAsync().AsTask() |> Async.AwaitTask
+
+        use cmd =
+            new NpgsqlCommand("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + sql, conn, tx)
+
+        cmd.Parameters.AddWithValue("scope", scope) |> ignore
+
+        cmd.Parameters.Add(
+            NpgsqlParameter(
+                name,
+                NpgsqlTypes.NpgsqlDbType.Array ||| NpgsqlTypes.NpgsqlDbType.Text,
+                Value = Array.ofList values
+            )
+        )
+        |> ignore
+
+        let! plan = cmd.ExecuteScalarAsync() |> Async.AwaitTask
+        do! tx.RollbackAsync() |> Async.AwaitTask
+        return string plan
+    }
+
 /// Every scan node of an executed plan as (node type, index
 /// name), so a case can say WHICH index answered and whether it was
 /// index-only.
-let private scanNodes (planJson: string) : (string * string) list =
+let internal scanNodes (planJson: string) : (string * string) list =
     use doc = JsonDocument.Parse planJson
     let found = ResizeArray<string * string>()
 
@@ -2674,31 +2707,7 @@ let private liveTests (conn: string) =
                     return List.ofSeq found
                 }
 
-                // The executed plan of one of the write's statements, its
-                // list bound as the write binds it; rolled back, so the clear
-                // changes nothing.
-                let explain (sql: string) (name: string) (values: string list) = async {
-                    use! conn = dataSource.OpenConnectionAsync().AsTask() |> Async.AwaitTask
-                    use! tx = conn.BeginTransactionAsync().AsTask() |> Async.AwaitTask
-
-                    use cmd =
-                        new NpgsqlCommand("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + sql, conn, tx)
-
-                    cmd.Parameters.AddWithValue("scope", scope) |> ignore
-
-                    cmd.Parameters.Add(
-                        NpgsqlParameter(
-                            name,
-                            NpgsqlTypes.NpgsqlDbType.Array ||| NpgsqlTypes.NpgsqlDbType.Text,
-                            Value = Array.ofList values
-                        )
-                    )
-                    |> ignore
-
-                    let! plan = cmd.ExecuteScalarAsync() |> Async.AwaitTask
-                    do! tx.RollbackAsync() |> Async.AwaitTask
-                    return string plan
-                }
+                let explain = explainList dataSource scope
 
                 // The five lookups of a batch write over the heads of `first`
                 // onwards: a first write (none stored) and a second over the
