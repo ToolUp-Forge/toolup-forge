@@ -2125,7 +2125,26 @@ let private liveTests (conn: string) =
             testCaseAsync "a point read at 300,000 subjects touches a bounded number of rows (recorded)"
             <| async {
                 let scope = "scale-" + Guid.NewGuid().ToString("N").Substring(0, 12)
-                let s = store None (fun () -> DateTime.UtcNow)
+                do! execute "ALTER DATABASE postgres SET session_preload_libraries = 'auto_explain'"
+
+                do! execute "ALTER DATABASE postgres SET auto_explain.log_min_duration = '3s'"
+                do! execute "ALTER DATABASE postgres SET auto_explain.log_analyze = on"
+                do! execute "ALTER DATABASE postgres SET auto_explain.log_buffers = on"
+                do! execute "ALTER DATABASE postgres SET auto_explain.log_timing = on"
+                do! execute "ALTER DATABASE postgres SET auto_explain.log_settings = on"
+                use diagSource = NpgsqlDataSource.Create conn
+
+                let s =
+                    PostgresFactStore.createWithDataSource
+                        diagSource
+                        {
+                            liveOptions with
+                                CommandTimeoutSeconds = 600
+                        }
+                        (events ())
+                        None
+                        (fun () -> DateTime.UtcNow)
+
                 let facts = s :> IFactStore
                 let chunk = 20_000
 
@@ -2159,35 +2178,6 @@ let private liveTests (conn: string) =
                 Async.Start(watcher, diagStop.Token)
 
                 for start in 0..chunk .. (ScaleSubjects - 1) do
-                    if start = chunk then
-                        for n in [ 50; 20_000 ] do
-                            use! c = dataSource.OpenConnectionAsync().AsTask() |> Async.AwaitTask
-                            use e = new NpgsqlCommand("EXPLAIN " + Sql.existing TestTable, c)
-                            e.Parameters.AddWithValue("scope", scope) |> ignore
-
-                            e.Parameters.Add(
-                                NpgsqlParameter(
-                                    "ids",
-                                    NpgsqlTypes.NpgsqlDbType.Array ||| NpgsqlTypes.NpgsqlDbType.Text,
-                                    Value = [| for _ in 1..n -> Guid.NewGuid().ToString("N") |]
-                                )
-                            )
-                            |> ignore
-
-                            use! r = e.ExecuteReaderAsync() |> Async.AwaitTask
-
-                            while r.Read() do
-                                printfn "DIAG plan %d ids: %s" n (r.GetString 0)
-
-                        use s =
-                            dataSource.CreateCommand(
-                                "SELECT format('reltuples=%s relpages=%s live=%s analyzed=%s/%s', c.reltuples, c.relpages, t.n_live_tup, t.last_analyze, t.last_autoanalyze) FROM pg_class c JOIN pg_stat_user_tables t ON t.relid = c.oid WHERE c.relname = @t"
-                            )
-
-                        s.Parameters.AddWithValue("t", TestTable) |> ignore
-                        let! line = s.ExecuteScalarAsync() |> Async.AwaitTask
-                        printfn "DIAG stats: %O" line
-
                     printfn "DIAG chunk %d starts at %.1f s" start diagClock.Elapsed.TotalSeconds
 
                     let drafts = [
@@ -2200,6 +2190,9 @@ let private liveTests (conn: string) =
                     match r with
                     | Ok receipt -> Expect.equal receipt.AssertedCount drafts.Length "the chunk was written"
                     | Error e -> failtestf "seed chunk at %d failed: %s" start (FactStoreError.describe e)
+
+                    if start = 2 * chunk then
+                        failtestf "DIAG stop after chunk %d at %.1f s" start diagClock.Elapsed.TotalSeconds
 
                 // A supersession inside the population, so the read has
                 // history to skip.
