@@ -86,6 +86,7 @@ CREATE INDEX IF NOT EXISTS toolup_facts_population_idx ON toolup_facts (scope, m
 DROP INDEX IF EXISTS toolup_facts_pop_idx;
 CREATE INDEX IF NOT EXISTS toolup_facts_succ_idx ON toolup_facts (scope, supersedes) WHERE supersedes IS NOT NULL;
 CREATE INDEX IF NOT EXISTS toolup_facts_txtime_idx ON toolup_facts (scope, as_of_ticks);
+CREATE INDEX CONCURRENTLY IF NOT EXISTS toolup_facts_span_idx ON toolup_facts (scope, metric, (period_to_ticks - period_from_ticks));
 CREATE TABLE IF NOT EXISTS toolup_facts_taint (scope text NOT NULL, fact_id text NOT NULL, node text NOT NULL, PRIMARY KEY (scope, fact_id));
 ```
 
@@ -104,7 +105,8 @@ method mix and the top k read, so the read is an index-only scan of the asked
 period's heads. It replaces the original `toolup_facts_pop_idx`
 `(scope, metric, is_head)`, which `AutoMigrate` drops once the new index exists.
 
-- **`VerifyOnly` checks only that the table exists**, not its indexes. A
+- **`VerifyOnly` checks only that the table exists**, and of its indexes
+  reports only the span index below. A
   `VerifyOnly` deployment adds the population index out of band, then drops
   `toolup_facts_pop_idx`. Without it every population read scans the table.
   `ExplainPopulation(scope, query)` returns the executed plan of a population
@@ -125,6 +127,35 @@ period's heads. It replaces the original `toolup_facts_pop_idx`
   A `CONCURRENTLY` build that fails leaves an INVALID index of that name, and
   `IF NOT EXISTS` then skips it. Drop it and build again; `pg_index.indisvalid`
   says which state it is in.
+
+**The span index.** `toolup_facts_span_idx` holds each metric's period
+lengths, so the longest is one index row. A read that names a period and a
+metric bounds its range by it at both ends: a period no longer than the
+metric's longest, `L`, that overlaps the window starts after `from - L` and
+ends before `to + L`. Without the bound the point index's range starts at the
+series' first period and the population index's runs to the metric's last, so
+a 30-day read of the last month of a three-year daily series fetched and
+discarded 1,065 rows; with it, the read examines the window. The longest
+period is read in the statement it bounds, from the rows themselves, so a
+table any release wrote reads correctly.
+
+- **`AutoMigrate` builds it `CONCURRENTLY`**, which does not block writes: 351 ms
+  over 175,200 rows on PostgreSQL 17.12. It waits for transactions already
+  open on the database to finish first, so a long-running transaction delays
+  the start-up that builds it. Like every migration statement it runs under
+  the data source's command timeout; a table too large to index inside it is
+  indexed out of band first, with the statement above.
+- **The store issues the bound only where the index is present and valid.**
+  Without it the longest period would be a scan of the table, so the store
+  reads as an earlier release did, and its start-up check reports the missing
+  index through `Trace`, naming it and the table. A `VerifyOnly` deployment
+  therefore takes the release unchanged, and gains the bound once it builds
+  the index and restarts. A `CONCURRENTLY` build that fails leaves an INVALID
+  index the migration's `IF NOT EXISTS` skips, and the start-up check reports
+  it the same way: drop it, build it again and restart.
+- **It costs a write nothing measurable** and the table 0.4% (1.2 MB over
+  175,200 rows, because B-tree deduplication stores each scope, metric and
+  period length once; 7.1 MB if every period's length were distinct).
 
 `payload` is the fact exactly as `BlobFactStore` serialises it; every other
 column is a projection of that payload, written in the same row. Valid and

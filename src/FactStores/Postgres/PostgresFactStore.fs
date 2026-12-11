@@ -210,6 +210,10 @@ type internal RowFilter = {
     Period: TemporalExtent option
     MethodIdentity: string option
     Threshold: ValueThreshold option
+    /// Bound the period's range by the metric's longest period, read from
+    /// `<table>_span_idx`. Set only where that index is present and valid:
+    /// without it the longest period is a scan of the table.
+    SpanBounded: bool
 }
 
 module internal RowFilter =
@@ -224,11 +228,15 @@ module internal RowFilter =
         Period = None
         MethodIdentity = None
         Threshold = None
+        SpanBounded = false
     }
 
 /// The SQL this companion issues. Public so a reader (and the test pack)
 /// can see every statement shape; every statement binds `@scope`.
 module Sql =
+
+    /// The name of the index the period bound reads.
+    let internal spanIndex (table: string) = table + "_span_idx"
 
     /// The table and its indexes. Idempotent.
     let migration (table: string) : string list = [
@@ -264,6 +272,10 @@ module Sql =
         $"DROP INDEX IF EXISTS {table}_pop_idx"
         $"CREATE INDEX IF NOT EXISTS {table}_succ_idx ON {table} (scope, supersedes) WHERE supersedes IS NOT NULL"
         $"CREATE INDEX IF NOT EXISTS {table}_txtime_idx ON {table} (scope, as_of_ticks)"
+        // The longest period of a metric, one index row away: the bound that
+        // closes a windowed read's range at both ends. Built concurrently, so
+        // a populated table keeps taking writes while it builds.
+        $"CREATE INDEX CONCURRENTLY IF NOT EXISTS {spanIndex table} ON {table} (scope, metric, (period_to_ticks - period_from_ticks))"
         // The disclosure-taint index: one node per stored fact, written in
         // the transaction that writes the fact.
         $"CREATE TABLE IF NOT EXISTS {table}_taint (scope text NOT NULL, fact_id text NOT NULL, node text NOT NULL, PRIMARY KEY (scope, fact_id))"
@@ -271,6 +283,13 @@ module Sql =
 
     /// `to_regclass` probe for `VerifyOnly`.
     let tableRegclass = "SELECT to_regclass(@table)::text"
+
+    /// Whether the index named `@index` is present and valid. A
+    /// `CONCURRENTLY` build that failed leaves an index that is present and
+    /// not valid, which no read can use.
+    let internal indexValid =
+        "SELECT coalesce((SELECT i.indisvalid FROM pg_index i WHERE i.indexrelid = to_regclass(@index)), false)"
+
 
     /// The column list a population read projects.
     let memberColumns (alias: string) =
@@ -293,8 +312,23 @@ module Sql =
             |> String.concat " OR "
             |> sprintf "(%s)"
 
+    /// The longest period the scope's metric holds, from `spanIndex`: one
+    /// index row. Read in the statement it bounds, so from the same snapshot
+    /// as the rows it bounds, whatever wrote them.
+    let internal longestPeriod (table: string) =
+        $"(SELECT max(sp.period_to_ticks - sp.period_from_ticks) FROM {table} sp WHERE sp.scope = @scope AND sp.metric = @metric)"
+
     /// The filter clauses of `filter` over `alias`, each prefixed ` AND `.
-    let internal filterClauses (alias: string) (filter: RowFilter) : string =
+    ///
+    /// The period clause is the overlap test. Neither index that answers a
+    /// windowed read holds both of its columns, so alone it bounds the point
+    /// index's range from above only, and the population index's from below
+    /// only: the range runs to the series' first period, or to the metric's
+    /// last. A period no longer than the metric's longest, `L`, that
+    /// overlaps the window starts after `@period_from - L` and ends before
+    /// `@period_to + L`, so those two bounds close both ranges and admit
+    /// every row the overlap test admits.
+    let internal filterClauses (table: string) (alias: string) (filter: RowFilter) : string =
         let sb = StringBuilder()
 
         let add (clause: string) =
@@ -319,7 +353,13 @@ module Sql =
 
         filter.Period
         |> Option.iter (fun _ ->
-            add $"{alias}.period_from_ticks < @period_to AND @period_from < {alias}.period_to_ticks")
+            add $"{alias}.period_from_ticks < @period_to AND @period_from < {alias}.period_to_ticks"
+
+            if filter.SpanBounded && filter.Metric.IsSome then
+                let longest = longestPeriod table
+
+                add
+                    $"{alias}.period_from_ticks > @period_from - {longest} AND {alias}.period_to_ticks < @period_to + {longest}")
 
         filter.MethodIdentity
         |> Option.iter (fun _ -> add $"{alias}.method_identity = @method")
@@ -355,7 +395,7 @@ module Sql =
     /// callers), a walk of every successor, and a walk of every superseded
     /// row of the metric. A fresh `ANALYZE` hid all three.
     let internal visibleAt (table: string) (columns: string) (filter: RowFilter) : string =
-        let clauses = filterClauses "f" filter
+        let clauses = filterClauses table "f" filter
 
         $"""SELECT {columns} FROM {table} f
 WHERE f.scope = @scope AND f.is_head AND f.as_of_ticks <= @t{clauses}
@@ -435,7 +475,7 @@ LIMIT @k"""
     /// Every fact written by `@t` that passes `filter` — the full-history
     /// listing (`IncludeSuperseded`).
     let internal historyAt (table: string) (filter: RowFilter) : string =
-        let clauses = filterClauses "f" filter
+        let clauses = filterClauses table "f" filter
         $"SELECT f.payload, f.fact_id FROM {table} f WHERE f.scope = @scope AND f.as_of_ticks <= @t{clauses}"
 
     /// One fact by content address.
@@ -600,7 +640,8 @@ type PostgresFactStore
         events: IEventStore,
         registry: Grounding.IMetricRegistry option,
         clock: unit -> DateTime,
-        ownsDataSource: bool
+        ownsDataSource: bool,
+        spanBounded: bool
     ) =
 
     // A write touching at most this many lineages locks each one; a larger
@@ -807,6 +848,7 @@ type PostgresFactStore
             subjectClauses with
                 Metric = query.Metric |> Option.map _.Value
                 Period = query.PeriodOverlaps
+                SpanBounded = spanBounded
         }
 
     let byContentAddress (facts: Fact list) =
@@ -879,6 +921,7 @@ type PostgresFactStore
                 | OneMethod m -> Some(Fact.methodIdentity m)
                 | _ -> None
             Threshold = if withThreshold then query.Threshold else None
+            SpanBounded = spanBounded
     }
 
     // The transaction-time floor a fact must reach to be FRESH at `t` —
@@ -1731,8 +1774,11 @@ module PostgresFactStore =
         | problems -> fail ("[PostgresFactStore] Invalid options: " + String.concat " " problems)
 
     // Connectivity + schema reconciliation, once, at construction — never a
-    // deferred failure on the first read of a live request.
-    let private probeAndMigrate (dataSource: NpgsqlDataSource) (options: PostgresFactStoreOptions) : Async<unit> = async {
+    // deferred failure on the first read of a live request. Answers whether
+    // the period bound's index is present and valid: without it the bound
+    // would scan the table for the longest period, so the store reads as an
+    // earlier release did and names the index here, once.
+    let private probeAndMigrate (dataSource: NpgsqlDataSource) (options: PostgresFactStoreOptions) : Async<bool> = async {
         try
             use cmd = dataSource.CreateCommand "SELECT 1"
             let! _ = cmd.ExecuteScalarAsync() |> Async.AwaitTask
@@ -1769,6 +1815,22 @@ module PostgresFactStore =
                         "[PostgresFactStore] Table '%s' does not exist and SchemaMode = VerifyOnly. Provision it with the DDL in the companion README, or compose with SchemaMode = AutoMigrate."
                         options.Table
                 )
+
+        let index = Sql.spanIndex options.Table
+        use probe = dataSource.CreateCommand Sql.indexValid
+        probe.Parameters.AddWithValue("index", index) |> ignore
+        let! valid = probe.ExecuteScalarAsync() |> Async.AwaitTask
+        let spanBounded = (valid :?> bool)
+
+        if not spanBounded then
+            Diagnostics.Trace.TraceWarning(
+                sprintf
+                    "[PostgresFactStore] Index '%s' on table '%s' is missing, or INVALID after a failed CONCURRENTLY build: a read that names a period scans every period of its series before the window. Build it with the DDL in the companion README (drop an invalid one first) and restart."
+                    index
+                    options.Table
+            )
+
+        return spanBounded
     }
 
     /// Build a store over a data source the CALLER owns (a shared pool).
@@ -1788,8 +1850,8 @@ module PostgresFactStore =
         (clock: unit -> DateTime)
         : PostgresFactStore =
         validateOrFail options
-        probeAndMigrate dataSource options |> Async.RunSynchronously
-        new PostgresFactStore(dataSource, options, events, registry, clock, false)
+        let spanBounded = probeAndMigrate dataSource options |> Async.RunSynchronously
+        new PostgresFactStore(dataSource, options, events, registry, clock, false, spanBounded)
 
     /// Build a store from a connection string. The store owns the pooled
     /// `NpgsqlDataSource` it creates and disposes it with itself.
@@ -1812,13 +1874,14 @@ module PostgresFactStore =
             with ex ->
                 fail (sprintf "[PostgresFactStore] The connection string could not be parsed: %s" ex.Message)
 
-        try
-            probeAndMigrate dataSource options |> Async.RunSynchronously
-        with _ ->
-            dataSource.Dispose()
-            reraise ()
+        let spanBounded =
+            try
+                probeAndMigrate dataSource options |> Async.RunSynchronously
+            with _ ->
+                dataSource.Dispose()
+                reraise ()
 
-        new PostgresFactStore(dataSource, options, events, registry, clock, true)
+        new PostgresFactStore(dataSource, options, events, registry, clock, true, spanBounded)
 
 /// Composition for `PostgresFactStore`.
 module PostgresFactStoreCompose =

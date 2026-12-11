@@ -38,10 +38,11 @@ open ToolUp.Platform.Compose
 // `IFactStore` contract packs bound to the companion, unmodified; the
 // differential pack holding it to `BlobFactStore` over one seeded fact
 // base; the audit shape; concurrent writers racing one lineage; the
-// schema modes; the future-dated head; and a point read at 300,000
+// schema modes; the future-dated head; a point read at 300,000
 // subjects, whose touched-row count is read from the executed plan and
-// recorded. Unset (the fresh-checkout default) → one Pending case, never
-// Failed.
+// recorded; and windowed reads, held to their window by the executed plan
+// and to the unbounded read's answer. Unset (the fresh-checkout default) →
+// one Pending case, never Failed.
 
 let private newScope () = "team-" + Guid.NewGuid().ToString("N")
 
@@ -719,6 +720,12 @@ let private liveOptions = {
         Table = TestTable
 }
 
+/// A plan node's count named `name`, or zero where the node has none.
+let private planCount (node: JsonElement) (name: string) =
+    match node.TryGetProperty name with
+    | true, v -> v.GetInt64()
+    | _ -> 0L
+
 /// The rows a plan touched: every scan node's rows returned plus the rows
 /// its filter or recheck discarded, times its loops — and whether any node
 /// was a sequential scan. A scan of a sub-select's output, a function's or
@@ -728,11 +735,6 @@ let private touchedRows (planJson: string) : int64 * bool =
     use doc = JsonDocument.Parse planJson
     let mutable touched = 0L
     let mutable sequential = false
-
-    let number (node: JsonElement) (name: string) =
-        match node.TryGetProperty name with
-        | true, v -> v.GetInt64()
-        | _ -> 0L
 
     let rec walk (node: JsonElement) =
         let nodeType = node.GetProperty("Node Type").GetString()
@@ -745,14 +747,14 @@ let private touchedRows (planJson: string) : int64 * bool =
             if nodeType = "Seq Scan" then
                 sequential <- true
 
-            let loops = max 1L (number node "Actual Loops")
+            let loops = max 1L (planCount node "Actual Loops")
 
             touched <-
                 touched
                 + loops
-                  * (number node "Actual Rows"
-                     + number node "Rows Removed by Filter"
-                     + number node "Rows Removed by Index Recheck")
+                  * (planCount node "Actual Rows"
+                     + planCount node "Rows Removed by Filter"
+                     + planCount node "Rows Removed by Index Recheck")
 
         match node.TryGetProperty "Plans" with
         | true, plans ->
@@ -764,6 +766,18 @@ let private touchedRows (planJson: string) : int64 * bool =
         walk (entry.GetProperty "Plan")
 
     touched, sequential
+
+/// The shared buffers a plan read, hit or read in: the root node's count,
+/// which includes its children's. An index condition on a column after a
+/// range drops entries the plan reports nowhere, so the rows a plan
+/// touched can undercount the index it walked; the pages it read cannot.
+let private buffersRead (planJson: string) : int64 =
+    use doc = JsonDocument.Parse planJson
+
+    doc.RootElement.EnumerateArray()
+    |> Seq.sumBy (fun entry ->
+        let plan = entry.GetProperty "Plan"
+        planCount plan "Shared Hit Blocks" + planCount plan "Shared Read Blocks")
 
 /// Every scan node of an executed plan as (node type, index
 /// name), so a case can say WHICH index answered and whether it was
@@ -815,6 +829,46 @@ let private historyDraft (subject: int) (w: int) (tag: string) : FactDraft = {
 
 [<Literal>]
 let private ScaleSubjects = 300_000
+
+/// The windowed-read cases: periods counted in days from one start, so a
+/// series of `WindowDays` daily periods is three years long.
+let private WindowStart = DateTime(2023, 1, 1, 0, 0, 0, DateTimeKind.Utc)
+
+[<Literal>]
+let private WindowDays = 1_095
+
+[<Literal>]
+let private WindowSubjects = 8
+
+let private days (first: int) (count: int) : TemporalExtent =
+    KernelFixtures.period (WindowStart.AddDays(float first)) (WindowStart.AddDays(float (first + count))) None
+
+let private spanDraft (subject: string) (metric: string) (period: TemporalExtent) (tag: string) (value: decimal) = {
+    draftFor subject metric tag value with
+        Period = period
+}
+
+/// What `Trace` is told while `work` runs.
+let private traced (work: unit -> 'T) : 'T * string list =
+    let lines = ResizeArray<string>()
+
+    let listener =
+        { new Diagnostics.TraceListener() with
+            member _.Write(message: string) =
+                lock lines (fun () -> lines.Add message)
+
+            member _.WriteLine(message: string) =
+                lock lines (fun () -> lines.Add message)
+        }
+
+    Diagnostics.Trace.Listeners.Add listener |> ignore
+
+    try
+        let result = work ()
+        result, List.ofSeq lines
+    finally
+        Diagnostics.Trace.Listeners.Remove listener
+        listener.Dispose()
 
 // ─── The aggregated population read ──────────────────────────────────
 //
@@ -2198,6 +2252,353 @@ let private liveTests (conn: string) =
                     Expect.equal result.Stats.SubjectCount 2 "h0001 and h0003; h0002 is excluded"
                     Expect.equal result.Stats.FactCount 2 "the summary counts the matched heads only"
                 | Error e -> failtestf "path-filtered population read refused: %s" (FactStoreError.describe e)
+            }
+
+            testCaseAsync
+                "Phase 1577 — a windowed read examines its window at either end of a 1,095-day series, and an earlier table gains the index"
+            <| async {
+                // A table of its own, rebuilt per run, so the index the case
+                // drops and rebuilds is this case's alone.
+                let table = TestTable + "_window"
+                do! execute (sprintf "DROP TABLE IF EXISTS %s CASCADE" table)
+                let scope = "window-" + Guid.NewGuid().ToString("N").Substring(0, 12)
+
+                let over (mode: PostgresFactSchemaMode) =
+                    PostgresFactStore.createWithDataSource
+                        dataSource
+                        {
+                            liveOptions with
+                                Table = table
+                                SchemaMode = mode
+                        }
+                        (events ())
+                        None
+                        (fun () -> DateTime.UtcNow)
+
+                let s = over AutoMigrate
+                let facts = s :> IFactStore
+
+                let drafts = [
+                    for subject in 0 .. WindowSubjects - 1 do
+                        for d in 0 .. WindowDays - 1 ->
+                            spanDraft
+                                (sprintf "w%04d" subject)
+                                "daily"
+                                (days d 1)
+                                (sprintf "d%d" d)
+                                (decimal ((subject * 31 + d) % 997))
+                    // Years of another metric beside the series: a metric's
+                    // longest period bounds its own reads, not another's.
+                    for y in 0..2 -> spanDraft "w0000" "annual" (days (365 * y) 365) (sprintf "y%d" y) 1m
+                ]
+
+                for chunk in List.chunkBySize 5_000 drafts do
+                    match! facts.AssertBatch(TestScope.resolved scope, chunk) with
+                    | Ok _ -> ()
+                    | Error e -> failtestf "seed failed: %s" (FactStoreError.describe e)
+
+                do! execute (sprintf "VACUUM (ANALYZE) %s" table)
+
+                let read (first: int) = {
+                    FactQuery.forSubjectMetric
+                        {
+                            Hierarchy = "geography"
+                            Path = [ "w0000" ]
+                        }
+                        (MetricRef "daily") with
+                        PeriodOverlaps = Some(days first 30)
+                }
+
+                let examined (store: PostgresFactStore) (first: int) = async {
+                    let! plan = store.ExplainQuery(scope, read first)
+                    return fst (touchedRows plan), buffersRead plan
+                }
+
+                let startsOf (store: PostgresFactStore) (first: int) = async {
+                    let! answer =
+                        (store :> IFactStore).Query(TestScope.resolved scope, read first)
+                        |> TestScope.ok
+
+                    return answer |> List.map (fun f -> Instant.toDateTime f.Period.From)
+                }
+
+                let lastWindow = WindowDays - 30
+                let! startRows, startBuffers = examined s 0
+                let! middleRows, middleBuffers = examined s (WindowDays / 2)
+                let! endRows, endBuffers = examined s lastWindow
+                let! lastStarts = startsOf s lastWindow
+
+                Expect.equal
+                    lastStarts
+                    [ for d in lastWindow .. WindowDays - 1 -> WindowStart.AddDays(float d) ]
+                    "the read answers the last 30 days, in order"
+
+                // The population read's mirror: one day of the metric over
+                // every subject, on the first day held.
+                let oneDay (day: int) = {
+                    PopulationQuery.create (MetricRef "daily") "geography" with
+                        PeriodOverlaps = Some(days day 1)
+                }
+
+                let examinedDay (store: PostgresFactStore) (day: int) = async {
+                    let! plan = store.ExplainPopulation(scope, oneDay day)
+                    return fst (touchedRows plan), buffersRead plan
+                }
+
+                let! dayRows, dayBuffers = examinedDay s 0
+
+                printfn
+                    "Phase 1577: a series of %d daily periods — a 30-day read examined %d rows (%d buffers) at the start, %d (%d) in the middle and %d (%d) at the end; a first-day population read of %d subjects %d (%d)"
+                    WindowDays
+                    startRows
+                    startBuffers
+                    middleRows
+                    middleBuffers
+                    endRows
+                    endBuffers
+                    WindowSubjects
+                    dayRows
+                    dayBuffers
+
+                // The stated multiple, two: the window's 30 rows and the
+                // one-row reads of the metric's longest period.
+                Expect.isLessThanOrEqual endRows 60L "a read of the last 30 days examines at most twice its window"
+                Expect.isLessThanOrEqual middleRows 60L "and so does a read of the middle 30"
+                Expect.isLessThanOrEqual endRows startRows "and no more than a read of the first 30"
+
+                Expect.isLessThanOrEqual
+                    endBuffers
+                    (2L * startBuffers)
+                    "and reads no more than twice the pages a read of the first 30 does"
+
+                Expect.isLessThanOrEqual
+                    dayRows
+                    (2L * int64 WindowSubjects)
+                    "a one-day population read on the first day examines that day's heads, not the history after it"
+
+                // The falsifier: without the index the store reads as an
+                // earlier release did, and its start-up check says why.
+                do! execute (sprintf "DROP INDEX %s_span_idx" table)
+                let earlier, warnings = traced (fun () -> over VerifyOnly)
+
+                Expect.exists
+                    warnings
+                    (fun w -> w.Contains(table + "_span_idx"))
+                    "the start-up check names the missing index"
+
+                // Unbounded, the planner may answer either end of the
+                // history from an index that is narrow there, but none is
+                // narrow in the middle, where the read scans half the series;
+                // and the first day's population read walks the metric's
+                // later heads (an index condition after a range drops entries
+                // the plan does not count, so it is read in pages).
+                let! unboundedMiddleRows, unboundedMiddleBuffers = examined earlier (WindowDays / 2)
+                let! _, unboundedDayBuffers = examinedDay earlier 0
+                let! unboundedStarts = startsOf earlier lastWindow
+
+                printfn
+                    "Phase 1577: without the index a 30-day read in the middle examined %d rows (%d buffers), and the first-day population read %d buffers"
+                    unboundedMiddleRows
+                    unboundedMiddleBuffers
+                    unboundedDayBuffers
+
+                Expect.isGreaterThanOrEqual
+                    unboundedMiddleRows
+                    (int64 (WindowDays / 2))
+                    "without the index the middle read fetches half the series"
+
+                Expect.isGreaterThanOrEqual
+                    unboundedDayBuffers
+                    (4L * dayBuffers)
+                    "without the index the first day's population read walks the metric's later heads"
+
+                Expect.equal unboundedStarts lastStarts "with or without the bound, the same facts in the same order"
+
+                // A table an earlier release wrote gains the index with no
+                // operator step: AutoMigrate builds it, and the read is bounded.
+                let migrated, migratedWarnings = traced (fun () -> over AutoMigrate)
+
+                Expect.isFalse
+                    (migratedWarnings |> List.exists (fun w -> w.Contains(table + "_span_idx")))
+                    "the migrated table has the index"
+
+                let! migratedRows, _ = examined migrated (WindowDays / 2)
+                Expect.isLessThanOrEqual migratedRows 60L "the migrated table's read is bounded again"
+            }
+
+            testCaseAsync
+                "Phase 1577 — a bounded read answers as the unbounded one, over periods of unequal length, superseded and removed"
+            <| async {
+                let table = TestTable + "_spans"
+                do! execute (sprintf "DROP TABLE IF EXISTS %s CASCADE" table)
+                let scope = "spans-" + Guid.NewGuid().ToString("N").Substring(0, 12)
+
+                let over (mode: PostgresFactSchemaMode) =
+                    PostgresFactStore.createWithDataSource
+                        dataSource
+                        {
+                            liveOptions with
+                                Table = table
+                                SchemaMode = mode
+                        }
+                        (events ())
+                        None
+                        (steppedClock ())
+
+                let bounded = over AutoMigrate
+                let facts = bounded :> IFactStore
+
+                // Days, weeks starting mid-week, thirty-day months, a period
+                // longer than every window, and the metric's longest.
+                let history = [
+                    for d in 0..89 -> days d 1
+                    for w in 0..11 -> days (3 + 7 * w) 7
+                    for m in 0..2 -> days (15 + 30 * m) 30
+                    yield days 10 200
+                    yield days (-100) 400
+                ]
+
+                let drafts = [
+                    for subject in [ "u1"; "u2" ] do
+                        for i, period in List.indexed history ->
+                            spanDraft subject "mixed" period (sprintf "%s-%d" subject i) (decimal (i * 7 % 23))
+                ]
+
+                match! facts.AssertBatch(TestScope.resolved scope, drafts) with
+                | Ok _ -> ()
+                | Error e -> failtestf "seed failed: %s" (FactStoreError.describe e)
+
+                let subject (path: string) = {
+                    Hierarchy = "geography"
+                    Path = [ path ]
+                }
+
+                let! seeded =
+                    facts.Query(TestScope.resolved scope, FactQuery.forSubjectMetric (subject "u1") (MetricRef "mixed"))
+                    |> TestScope.ok
+
+                // As of the seed: before the supersessions below.
+                let seededAt = Instant.toDateTime (List.head seeded).AsOf
+
+                let successors = ResizeArray<string>()
+
+                for path, period, tag in [ "u1", days 40 1, "u1-v2"; "u2", days 10 200, "u2-v2" ] do
+                    match! facts.Assert(TestScope.resolved scope, spanDraft path "mixed" period tag 99m) with
+                    | Ok f ->
+                        Expect.isSome f.Supersedes "the second assert supersedes the seeded fact"
+                        successors.Add f.FactId
+                    | Error e -> failtestf "supersession failed: %s" (FactStoreError.describe e)
+
+                // Rows removed from the table: the metric's longest period
+                // (so the bound tightens to the 200-day one), a day and a week.
+                let removeRow (path: string) (period: TemporalExtent) =
+                    execute (
+                        sprintf
+                            "DELETE FROM %s WHERE scope = '%s' AND path = ARRAY['%s'] AND period_from_ticks = %d AND period_to_ticks = %d"
+                            table
+                            scope
+                            path
+                            (Instant.toDateTime period.From).Ticks
+                            (Instant.toDateTime period.To).Ticks
+                    )
+
+                do! removeRow "u1" (days (-100) 400)
+                do! removeRow "u2" (days (-100) 400)
+                do! removeRow "u1" (days 60 1)
+                do! removeRow "u2" (days 38 7)
+
+                let now = DateTime(2030, 1, 1, 0, 0, 0, DateTimeKind.Utc)
+
+                let windows = [
+                    for width in [ 1; 2; 7; 30; 75 ] do
+                        for first in -120..13..320 -> days first width
+                ]
+
+                let reads (window: TemporalExtent) : FactQuery list = [
+                    for asOf in [ seededAt; now ] do
+                        let point = {
+                            FactQuery.forSubjectMetric (subject "u1") (MetricRef "mixed") with
+                                PeriodOverlaps = Some window
+                                AsOf = Some asOf
+                        }
+
+                        point
+                        { point with IncludeSuperseded = true }
+
+                        {
+                            FactQuery.all with
+                                SubjectBranch = Some(SubjectBranch.ofHierarchy "geography")
+                                Metric = Some(MetricRef "mixed")
+                                PeriodOverlaps = Some window
+                                AsOf = Some asOf
+                        }
+                ]
+
+                let populations (window: TemporalExtent) : PopulationQuery list = [
+                    for asOf in [ seededAt; now ] ->
+                        {
+                            PopulationQuery.create (MetricRef "mixed") "geography" with
+                                PeriodOverlaps = Some window
+                                AsOf = Some asOf
+                        }
+                ]
+
+                let answers (store: PostgresFactStore) = async {
+                    let found = ResizeArray<string>()
+
+                    for window in windows do
+                        for query in reads window do
+                            let! answer = (store :> IFactStore).Query(TestScope.resolved scope, query) |> TestScope.ok
+                            found.Add(sprintf "%A" (answer |> List.map (fun f -> f.FactId, f.Period, f.Value)))
+
+                        for query in populations window do
+                            match! (store :> IFactStore).QueryPopulation(TestScope.resolved scope, query) with
+                            | Ok result -> found.Add(sprintf "%A" result)
+                            | Error e -> found.Add("refused: " + FactStoreError.describe e)
+
+                    return List.ofSeq found
+                }
+
+                // The bound ran: the bounded store's plan reads the index.
+                let! plan =
+                    bounded.ExplainQuery(
+                        scope,
+                        {
+                            FactQuery.forSubjectMetric (subject "u1") (MetricRef "mixed") with
+                                PeriodOverlaps = Some(days 100 30)
+                        }
+                    )
+
+                // The longest period is an index condition only where the
+                // bound asks for it (any index may answer this small table).
+                Expect.stringContains
+                    plan
+                    "period_to_ticks - period_from_ticks"
+                    "the bounded read asks for the metric's longest period"
+
+                let! withBound = answers bounded
+
+                do! execute (sprintf "DROP INDEX %s_span_idx" table)
+                let unbounded, _ = traced (fun () -> over VerifyOnly)
+                let! withoutBound = answers unbounded
+
+                let nonEmpty = withBound |> List.filter (fun a -> a <> "[]") |> List.length
+
+                printfn
+                    "Phase 1577: %d windows, %d answers, %d non-empty, compared with and without the bound"
+                    windows.Length
+                    withBound.Length
+                    nonEmpty
+
+                Expect.isGreaterThan
+                    nonEmpty
+                    (withBound.Length / 2)
+                    "most windows hold facts, so the comparison is not vacuous"
+
+                for successor in successors do
+                    Expect.exists withBound (fun a -> a.Contains successor) "each successor is among the answers"
+
+                Expect.sequenceEqual withoutBound withBound "every read answers the same facts in the same order"
             }
         ]
     ]
