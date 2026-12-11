@@ -40,8 +40,10 @@ open ToolUp.Platform.Compose
 // base; the audit shape; concurrent writers racing one lineage; the
 // schema modes; the future-dated head; a point read at 300,000
 // subjects, whose touched-row count is read from the executed plan and
-// recorded; and windowed reads, held to their window by the executed plan
-// and to the unbounded read's answer. Unset (the fresh-checkout default) →
+// recorded; windowed reads, held to their window by the executed plan
+// and to the unbounded read's answer; and a batch write's lookups, held by
+// the executed plan to one index probe per id on a table never analysed.
+// Unset (the fresh-checkout default) →
 // one Pending case, never Failed.
 
 let private newScope () = "team-" + Guid.NewGuid().ToString("N")
@@ -771,13 +773,22 @@ let private touchedRows (planJson: string) : int64 * bool =
 /// which includes its children's. An index condition on a column after a
 /// range drops entries the plan reports nowhere, so the rows a plan
 /// touched can undercount the index it walked; the pages it read cannot.
+/// A write's root also counts the pages its writes touched, so for a write
+/// the count is its inputs': the nodes that found the rows it writes.
 let private buffersRead (planJson: string) : int64 =
     use doc = JsonDocument.Parse planJson
+
+    let pages (node: JsonElement) =
+        planCount node "Shared Hit Blocks" + planCount node "Shared Read Blocks"
 
     doc.RootElement.EnumerateArray()
     |> Seq.sumBy (fun entry ->
         let plan = entry.GetProperty "Plan"
-        planCount plan "Shared Hit Blocks" + planCount plan "Shared Read Blocks")
+
+        if plan.GetProperty("Node Type").GetString() = "ModifyTable" then
+            plan.GetProperty("Plans").EnumerateArray() |> Seq.sumBy pages
+        else
+            pages plan)
 
 /// Every scan node of an executed plan as (node type, index
 /// name), so a case can say WHICH index answered and whether it was
@@ -2599,6 +2610,220 @@ let private liveTests (conn: string) =
                     Expect.exists withBound (fun a -> a.Contains successor) "each successor is among the answers"
 
                 Expect.sequenceEqual withoutBound withBound "every read answers the same facts in the same order"
+            }
+
+            testCaseAsync
+                "Phase 1578 — a batch write's lookups probe the primary key or the head index of a never-analysed table, at 1,000 and at 100,000 facts held"
+            <| async {
+                let clock = Diagnostics.Stopwatch.StartNew()
+                let table = TestTable + "_unanalysed"
+                do! execute (sprintf "DROP TABLE IF EXISTS %s CASCADE" table)
+                let scope = "unanalysed-" + Guid.NewGuid().ToString("N").Substring(0, 12)
+
+                let s =
+                    PostgresFactStore.createWithDataSource
+                        dataSource
+                        { liveOptions with Table = table }
+                        (events ())
+                        None
+                        (fun () -> DateTime.UtcNow)
+
+                let facts = s :> IFactStore
+
+                // Statistics this table never gathers: off before its first
+                // row, so a server whose autovacuum runs cannot analyse it.
+                do! execute (sprintf "ALTER TABLE %s SET (autovacuum_enabled = false)" table)
+
+                let batch = 960
+                let subject (i: int) = sprintf "u%06d" i
+
+                let write (drafts: FactDraft list) = async {
+                    match! facts.AssertBatch(TestScope.resolved scope, drafts) with
+                    | Ok receipt ->
+                        Expect.equal
+                            (receipt.AssertedCount + receipt.SupersedingCount)
+                            drafts.Length
+                            "every fact of the batch was written"
+                    | Error e -> failtestf "write failed: %s" (FactStoreError.describe e)
+                }
+
+                let drafts (first: int) (count: int) (tag: string) = [
+                    for i in first .. first + count - 1 ->
+                        draftFor (subject i) "load" (tag + subject i) (decimal (i % 1000))
+                ]
+
+                // The heads of `batch` subjects from `first`, as
+                // (content address, lineage hash).
+                let heads (first: int) = async {
+                    use cmd =
+                        dataSource.CreateCommand(
+                            sprintf
+                                "SELECT fact_id, lineage_hash FROM %s WHERE scope = @scope AND is_head AND path[1] BETWEEN @lo AND @hi"
+                                table
+                        )
+
+                    cmd.Parameters.AddWithValue("scope", scope) |> ignore
+                    cmd.Parameters.AddWithValue("lo", subject first) |> ignore
+                    cmd.Parameters.AddWithValue("hi", subject (first + batch - 1)) |> ignore
+                    use! reader = cmd.ExecuteReaderAsync() |> Async.AwaitTask
+                    let found = ResizeArray<string * string>()
+
+                    while reader.Read() do
+                        found.Add((reader.GetString 0, reader.GetString 1))
+
+                    return List.ofSeq found
+                }
+
+                // The executed plan of one of the write's statements, its
+                // list bound as the write binds it; rolled back, so the clear
+                // changes nothing.
+                let explain (sql: string) (name: string) (values: string list) = async {
+                    use! conn = dataSource.OpenConnectionAsync().AsTask() |> Async.AwaitTask
+                    use! tx = conn.BeginTransactionAsync().AsTask() |> Async.AwaitTask
+
+                    use cmd =
+                        new NpgsqlCommand("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + sql, conn, tx)
+
+                    cmd.Parameters.AddWithValue("scope", scope) |> ignore
+
+                    cmd.Parameters.Add(
+                        NpgsqlParameter(
+                            name,
+                            NpgsqlTypes.NpgsqlDbType.Array ||| NpgsqlTypes.NpgsqlDbType.Text,
+                            Value = Array.ofList values
+                        )
+                    )
+                    |> ignore
+
+                    let! plan = cmd.ExecuteScalarAsync() |> Async.AwaitTask
+                    do! tx.RollbackAsync() |> Async.AwaitTask
+                    return string plan
+                }
+
+                // The five lookups of a batch write over the heads of `first`
+                // onwards: a first write (none stored) and a second over the
+                // same lineages, which clears the heads it supersedes. The
+                // clear goes last, since a rolled-back update leaves entries
+                // a later probe of the same rows would also read.
+                let lookups (first: int) = async {
+                    let! stored = heads first
+                    Expect.equal stored.Length batch "the batch's subjects each hold a head"
+                    let ids = stored |> List.map fst
+                    let lineages = stored |> List.map snd
+                    let fresh = [ for _ in 1..batch -> Guid.NewGuid().ToString("N") ]
+                    let! existing = explain (Sql.existing table) "ids" fresh
+                    let! firstHeads = explain (Sql.headsOf table) "lineages" fresh
+                    let! secondHeads = explain (Sql.headsOf table) "lineages" lineages
+                    let! byIds = explain (Sql.getByIds table) "ids" ids
+                    let! clear = explain (Sql.clearHeads table) "ids" ids
+
+                    return [
+                        "already-stored check", existing
+                        "heads of new lineages", firstHeads
+                        "heads of stored lineages", secondHeads
+                        "fetch by id", byIds
+                        "clear of superseded heads", clear
+                    ]
+                }
+
+                // A second write over the same `batch` lineages, timed.
+                let rewrite (first: int) = async {
+                    let timer = Diagnostics.Stopwatch.StartNew()
+                    do! write (drafts first batch "v2-")
+                    return timer.Elapsed.TotalMilliseconds * 1000.0 / float batch
+                }
+
+                do! write (drafts 0 1_000 "v1-")
+                let! small = lookups 0
+                let! smallMicros = rewrite 0
+
+                for chunk in List.chunkBySize 33_000 (drafts 1_000 99_000 "v1-") do
+                    do! write chunk
+
+                let! large = lookups 1_000
+                let! largeMicros = rewrite 1_000
+
+                let! analysed = async {
+                    use cmd =
+                        dataSource.CreateCommand(
+                            "SELECT coalesce(last_analyze, last_autoanalyze) IS NULL FROM pg_stat_user_tables WHERE relname = @table"
+                        )
+
+                    cmd.Parameters.AddWithValue("table", table) |> ignore
+                    let! never = cmd.ExecuteScalarAsync() |> Async.AwaitTask
+                    return not (unbox<bool> never)
+                }
+
+                Expect.isFalse analysed "the table's statistics were never gathered"
+
+                let probes = set [ table + "_pkey"; table + "_head_idx" ]
+
+                for (statement, smallPlan), (_, largePlan) in List.zip small large do
+                    let smallRows = fst (touchedRows smallPlan)
+                    let largeRows = fst (touchedRows largePlan)
+                    let smallPages = buffersRead smallPlan
+                    let largePages = buffersRead largePlan
+
+                    let indexesOf (plan: string) =
+                        scanNodes plan |> List.map snd |> List.filter (fun i -> i <> "")
+
+                    let indexes = indexesOf smallPlan @ indexesOf largePlan
+
+                    printfn
+                        "Phase 1578: the %s for %d ids examined %d rows (%d buffers) at 1,000 facts held and %d (%d) at 100,000; indexes %A"
+                        statement
+                        batch
+                        smallRows
+                        smallPages
+                        largeRows
+                        largePages
+                        (List.distinct indexes)
+
+                    for plan in [ smallPlan; largePlan ] do
+                        Expect.isFalse (snd (touchedRows plan)) (statement + ": no sequential scan")
+                        Expect.isNonEmpty (indexesOf plan) (statement + ": an index answers it")
+
+                    Expect.all
+                        indexes
+                        probes.Contains
+                        (statement
+                         + ": the primary key or the head index answers it, not an index that leads with the scope alone")
+
+                    // Each id is one probe: at most the row it finds, read
+                    // from the index and the heap, and for the clear the row
+                    // it updates.
+                    for rows in [ smallRows; largeRows ] do
+                        Expect.isLessThanOrEqual
+                            rows
+                            (int64 (3 * batch))
+                            (statement + ": a bounded number of rows per id")
+
+                    // A probe deepens with the index, a level per hundredfold
+                    // or so; a walk of the scope grows with every fact.
+                    Expect.isLessThanOrEqual
+                        largePages
+                        (2L * smallPages)
+                        (statement + ": the pages read do not grow with the facts held")
+
+                printfn
+                    "Phase 1578: a second write of %d facts cost %.0f us a fact at 1,000 facts held and %.0f at 100,000; the case took %.1f s"
+                    batch
+                    smallMicros
+                    largeMicros
+                    clock.Elapsed.TotalSeconds
+
+                let! superseded = async {
+                    use cmd =
+                        dataSource.CreateCommand(
+                            sprintf "SELECT count(*) FROM %s WHERE scope = @scope AND NOT is_head" table
+                        )
+
+                    cmd.Parameters.AddWithValue("scope", scope) |> ignore
+                    let! count = cmd.ExecuteScalarAsync() |> Async.AwaitTask
+                    return unbox<int64> count
+                }
+
+                Expect.equal superseded (int64 (2 * batch)) "each second write superseded its batch's heads"
             }
         ]
     ]

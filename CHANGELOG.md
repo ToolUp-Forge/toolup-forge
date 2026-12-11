@@ -13,6 +13,111 @@ same name in one release is reported once, as a signature change. Under this rep
 policy a `breaking` release is a MINOR bump and an `additive` one a PATCH; from 1.0.0 the ordinary table
 applies. Where a release ships a migration note under `docs/migrations/`, it is linked from the section.
 
+## [0.50.0] — 2026-12-11
+
+Migration notes:
+
+- [1525-modelled-fact-store](docs/migrations/1525-modelled-fact-store.md)
+- [1526-mfact-grounding-citations](docs/migrations/1526-mfact-grounding-citations.md)
+- [1527-modelled-fact-tools](docs/migrations/1527-modelled-fact-tools.md)
+- [1553-forecast-inherits-permitted-taint](docs/migrations/1553-forecast-inherits-permitted-taint.md)
+- [1554-a-typed-integrity-fault](docs/migrations/1554-a-typed-integrity-fault.md)
+- [1556-jobs-under-a-key](docs/migrations/1556-jobs-under-a-key.md)
+- [1557-fact-store-integrity-checks](docs/migrations/1557-fact-store-integrity-checks.md)
+- [1570-jobs-an-event-triggers](docs/migrations/1570-jobs-an-event-triggers.md)
+
+### `core` 0.50.0
+
+_Surface since `v0.49.0`: **breaking** — 5 packages moved; 161 members added, 2 members changed, 1 member removed._
+
+#### Added
+
+- `ToolUp.AI.Server` — 1 member:
+  - `ToolUp.AI.AnswerVerifier.resolveReferencesIn(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Compose.ICitableReferenceKind], System.String, ToolUp.Platform.ResolvedScope, System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String]) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.AI.AnswerVerifier+ScopedReference]]`
+- `ToolUp.Facts.Core` — 6 members:
+  - `ToolUp.Facts.FactStoreError+IntegrityFault (class)`
+  - `ToolUp.Facts.FactStoreError+IntegrityFault.factId : System.String { get }`
+  - `ToolUp.Facts.FactStoreError+IntegrityFault.found : Fuaran.Facts.Refusal { get }`
+  - `ToolUp.Facts.FactStoreError+Tags.IntegrityFault : System.Int32 (literal)`
+  - `ToolUp.Facts.FactStoreError.IsIntegrityFault : System.Boolean { get }`
+  - `ToolUp.Facts.FactStoreErrorModule.isTransient(ToolUp.Facts.FactStoreError) : System.Boolean`
+- `ToolUp.Facts.Server` — 142 members:
+  - `ToolUp.Facts.BlobModelledFactStore (class)`
+  - `ToolUp.Facts.BlobModelledFactStore..ctor(ToolUp.Platform.BlobStorage+IBlobStorage, ToolUp.Platform.IEventStore, Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, System.DateTime])`
+  - `ToolUp.Facts.BlobModelledFactStore.Prefix : System.String { get }`
+  - `ToolUp.Facts.BlobModelledFactStoreModule (class)`
+  - `ToolUp.Facts.BlobModelledFactStoreModule.create(ToolUp.Platform.BlobStorage+IBlobStorage, ToolUp.Platform.IEventStore) : ToolUp.Facts.IModelledFactStore`
+  - `ToolUp.Facts.BlobModelledFactStoreModule.createWithClock(ToolUp.Platform.BlobStorage+IBlobStorage, ToolUp.Platform.IEventStore, Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, System.DateTime]) : ToolUp.Facts.IModelledFactStore`
+  - `ToolUp.Facts.DeclassifiedInput.InputWithheld : System.Boolean { get }`
+  - `ToolUp.Facts.DerivedFigure.UnjudgedRef : System.String (literal)`
+  - `ToolUp.Facts.DisclosureStages.refusedFigure(System.String, System.String) : System.String`
+  - `ToolUp.Facts.FactIdMigrationRead.awaitsMigration(System.String) : System.Boolean`
+  - `ToolUp.Facts.FactIdMigrationRead.fault(System.String, System.String, System.String, Fuaran.Facts.Refusal) : ToolUp.Facts.FactStoreError`
+  - `ToolUp.Facts.FactIntegrity (class)`
+  - `ToolUp.Facts.FactIntegrity.chain(Microsoft.FSharp.Collections.FSharpList`1[Fuaran.Facts.Fact]) : Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Collections.FSharpList`1[Fuaran.Facts.Fact], ToolUp.Facts.FactStoreError]`
+  - `ToolUp.Facts.FactIntegrity.heldUnder(System.String, Fuaran.Facts.Fact) : Microsoft.FSharp.Core.FSharpResult`2[Fuaran.Facts.Fact, ToolUp.Facts.FactStoreError]`
+  - `ToolUp.Facts.FactIntegrity.misplaced(System.String, System.String) : Fuaran.Facts.Refusal`
+  - `ToolUp.Facts.FactReadFault+FactUnmigrated (class)`
+  - `ToolUp.Facts.FactReadFault+FactUnmigrated.blobName : System.String { get }`
+  - `ToolUp.Facts.FactReadFault+FactUnmigrated.found : Fuaran.Facts.Refusal { get }`
+  - `ToolUp.Facts.FactReadFault+FactUnparseable.found : Fuaran.Facts.Refusal { get }`
+  - `ToolUp.Facts.FactReadFault+Tags.FactUnmigrated : System.Int32 (literal)`
+  - … and 122 more — `git diff v0.49.0 v0.50.0 -- api-baselines/ToolUp.Facts.Server.approved.txt`
+- `ToolUp.Platform.Server` — 9 members:
+  - `ToolUp.Platform.Compose.ConfigValidatorAggregator+ConfigPreflightFailedException..ctor(System.String, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Compose.ConfigValidatorAggregator+ValidatorOutcome])`
+  - `ToolUp.Platform.Compose.ConfigValidatorAggregator+ConfigPreflightFailedException.Outcomes : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Compose.ConfigValidatorAggregator+ValidatorOutcome] { get }`
+  - `ToolUp.Platform.Compose.IScopedCitableReferenceKind (interface)`
+  - `ToolUp.Platform.Compose.IScopedCitableReferenceKind.ResolveIn(ToolUp.Platform.ResolvedScope, System.String, ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[ToolUp.Platform.Compose.CitableReferenceResolution]`
+  - `ToolUp.Platform.Compose.StartupModes.JsonFlag : System.String (literal)`
+  - `ToolUp.Platform.Compose.StartupModes.jsonRequested(System.Collections.Generic.IEnumerable`1[System.String]) : System.Boolean`
+  - `ToolUp.Platform.Compose.StartupModes.printJson(System.String) : System.Void`
+  - `ToolUp.Platform.Compose.StartupModes.renderConfigReportJson(System.Boolean, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.ConfigKeys+ConfigKeyDescriptor]) : System.String`
+  - `ToolUp.Platform.Compose.StartupModes.renderValidationJson(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Compose.ConfigValidatorAggregator+ValidatorOutcome]) : System.String`
+- `ToolUp.Platform.Server.Jobs` — 3 members:
+  - `ToolUp.Platform.Jobs.IJobScheduler.ListJobsUnderKey(System.String, System.String, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.JobDefinition]]`
+  - `ToolUp.Platform.Jobs.IJobStore.EventTriggeredJobs(System.String, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.JobDefinition]]`
+  - `ToolUp.Platform.Jobs.IJobStore.ListJobsUnderKey(System.String, System.String, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.JobDefinition]]`
+
+#### Changed
+
+- `ToolUp.Facts.Server` — 2 members:
+  - `ToolUp.Facts.DeclassifiedInput..ctor` — `ToolUp.Facts.DeclassifiedInput..ctor(System.String, System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String], System.String)` → `ToolUp.Facts.DeclassifiedInput..ctor(System.String, System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String], System.String, System.Boolean)`
+  - `ToolUp.Facts.DisclosureStages.derivedInput` — `ToolUp.Facts.DisclosureStages.derivedInput(ToolUp.Facts.DisclosureTaintConfig, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.DeclassificationRoutine], System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, ToolUp.Facts.TaintLabel], ToolUp.Facts.GroundedRead) : ToolUp.Facts.DerivedInputVerdict` → `ToolUp.Facts.DisclosureStages.derivedInput(ToolUp.Facts.DisclosureTaintConfig, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.DeclassificationRoutine], System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, ToolUp.Facts.TaintLabel], Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, Microsoft.FSharp.Core.FSharpOption`1[System.String]], ToolUp.Facts.GroundedRead) : ToolUp.Facts.DerivedInputVerdict`
+
+#### Removed
+
+- `ToolUp.Facts.Server` — 1 member:
+  - `ToolUp.Facts.FactReadFault+FactUnparseable.reason : System.String { get }`
+
+### `fact-stores` 0.40.7
+
+_Surface since `v0.49.0`: **additive** — 1 package moved; 25 members added, 0 members changed, 0 members removed._
+
+#### Added
+
+- `ToolUp.FactStores.Postgres` — 25 members:
+  - `ToolUp.FactStores.Postgres.ModelledFactSql (class)`
+  - `ToolUp.FactStores.Postgres.ModelledFactSql.getByIds(System.String) : System.String`
+  - `ToolUp.FactStores.Postgres.ModelledFactSql.insert(System.String) : System.String`
+  - `ToolUp.FactStores.Postgres.ModelledFactSql.migration(System.String) : Microsoft.FSharp.Collections.FSharpList`1[System.String]`
+  - `ToolUp.FactStores.Postgres.ModelledFactSql.scopeBoundStatements(System.String) : Microsoft.FSharp.Collections.FSharpList`1[System.String]`
+  - `ToolUp.FactStores.Postgres.ModelledFactSql.select(System.String, ToolUp.Facts.ModelledFactQuery) : System.String`
+  - `ToolUp.FactStores.Postgres.ModelledFactSql.shapeProbe : System.String { get }`
+  - `ToolUp.FactStores.Postgres.PostgresModelledFactStore (class)`
+  - `ToolUp.FactStores.Postgres.PostgresModelledFactStoreCompose (class)`
+  - `ToolUp.FactStores.Postgres.PostgresModelledFactStoreCompose.withPostgresModelledFactStore(System.String, ToolUp.FactStores.Postgres.PostgresModelledFactStoreOptions, ToolUp.Platform.Compose.ServerApp) : ToolUp.Platform.Compose.ServerApp`
+  - `ToolUp.FactStores.Postgres.PostgresModelledFactStoreException (class)`
+  - `ToolUp.FactStores.Postgres.PostgresModelledFactStoreException..ctor()`
+  - `ToolUp.FactStores.Postgres.PostgresModelledFactStoreException..ctor(System.String)`
+  - `ToolUp.FactStores.Postgres.PostgresModelledFactStoreException.message : System.String { get }`
+  - `ToolUp.FactStores.Postgres.PostgresModelledFactStoreModule (class)`
+  - `ToolUp.FactStores.Postgres.PostgresModelledFactStoreModule.create(System.String, ToolUp.FactStores.Postgres.PostgresModelledFactStoreOptions, ToolUp.Platform.IEventStore, Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, System.DateTime]) : ToolUp.FactStores.Postgres.PostgresModelledFactStore`
+  - `ToolUp.FactStores.Postgres.PostgresModelledFactStoreModule.createWithDataSource(Npgsql.NpgsqlDataSource, ToolUp.FactStores.Postgres.PostgresModelledFactStoreOptions, ToolUp.Platform.IEventStore, Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, System.DateTime]) : ToolUp.FactStores.Postgres.PostgresModelledFactStore`
+  - `ToolUp.FactStores.Postgres.PostgresModelledFactStoreOptions (class)`
+  - `ToolUp.FactStores.Postgres.PostgresModelledFactStoreOptions..ctor(System.String, ToolUp.FactStores.Postgres.PostgresFactSchemaMode, System.Int32)`
+  - `ToolUp.FactStores.Postgres.PostgresModelledFactStoreOptions.CommandTimeoutSeconds : System.Int32 { get }`
+  - … and 5 more — `git diff v0.49.0 v0.50.0 -- api-baselines/ToolUp.FactStores.Postgres.approved.txt`
+
 ## [0.49.0] — 2026-12-09
 
 Migration notes:
@@ -1303,7 +1408,7 @@ _Surface since `v0.44.0`: **breaking** — 7 packages moved; 339 members added, 
   - `ToolUp.PublicRendering.DeclaredPages.over` — `ToolUp.PublicRendering.DeclaredPages.over(Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.PublicRendering.ServedNarrative, Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.PublicRendering.PageAudience, Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Platform.AccessContext, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Narrative.NarrativeDocument]]]]]], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.PublicRendering.DeclaredPage], ToolUp.PublicRendering.IPublicContentApi) : ToolUp.PublicRendering.IPublicContentApi` → `ToolUp.PublicRendering.DeclaredPages.over(Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.PublicRendering.ServedNarrative, Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.PublicRendering.PageAudience, Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Platform.AccessContext, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Narrative.NarrativeDocument]]]]]]], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.PublicRendering.DeclaredPage], ToolUp.PublicRendering.IPublicContentApi) : ToolUp.PublicRendering.IPublicContentApi`
   - `ToolUp.PublicRendering.ServedNarrative..ctor` — `ToolUp.PublicRendering.ServedNarrative..ctor(System.String, Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.String], Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Platform.Narrative.NarrativeDocument, ToolUp.PublicRendering.ContentBody]], Microsoft.FSharp.Core.FSharpOption`1[System.String])` → `ToolUp.PublicRendering.ServedNarrative..ctor(System.String, Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.String], Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Platform.Narrative.NarrativeDocument, ToolUp.PublicRendering.ContentBody]], Microsoft.FSharp.Core.FSharpOption`1[System.String])`
 
-## [0.44.0] — 2026-11-30
+## [0.44.0] — 2026-12-01
 
 Migration notes:
 

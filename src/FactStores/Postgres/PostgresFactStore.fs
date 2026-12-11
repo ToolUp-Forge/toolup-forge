@@ -482,17 +482,34 @@ LIMIT @k"""
     let getById (table: string) =
         $"SELECT payload, fact_id FROM {table} WHERE scope = @scope AND fact_id = @fact_id"
 
+    /// The rows of the scope whose `key` is one of the array `@keys`,
+    /// projected to `columns`: one probe per element, each a lateral
+    /// sub-select the planner may not flatten (`OFFSET 0`), so the keys drive
+    /// and each is answered by the index on (scope, key) — the primary key or
+    /// the head index — whatever the table's statistics say. The `= ANY`
+    /// form it replaces left the plan to the statistics: on a table never
+    /// analysed, `scope = @scope` is costed as a sliver of the rows, so the
+    /// planner walked the whole scope through any index that leads with it
+    /// and tested the list as a filter, a cost that grew with every fact the
+    /// scope held (191,040 rows read to return none, per batch). A fresh
+    /// `ANALYZE` hid it.
+    let private probeEach (table: string) (columns: string list) (keys: string) (key: string) (condition: string) =
+        let inner = String.concat ", " columns
+        let outer = columns |> List.map (fun c -> "x." + c) |> String.concat ", "
+
+        $"SELECT {outer} FROM unnest(@{keys}) AS k(key) CROSS JOIN LATERAL (SELECT {inner} FROM {table} r WHERE r.scope = @scope AND r.{key} = k.key{condition} OFFSET 0) x"
+
     /// Several facts by content address.
     let getByIds (table: string) =
-        $"SELECT payload, fact_id FROM {table} WHERE scope = @scope AND fact_id = ANY(@ids)"
+        probeEach table [ "payload"; "fact_id" ] "ids" "fact_id" ""
 
     /// Which of the given content addresses are stored.
     let existing (table: string) =
-        $"SELECT fact_id FROM {table} WHERE scope = @scope AND fact_id = ANY(@ids)"
+        probeEach table [ "fact_id" ] "ids" "fact_id" ""
 
     /// The current heads of the given lineages.
     let headsOf (table: string) =
-        $"SELECT payload, fact_id FROM {table} WHERE scope = @scope AND lineage_hash = ANY(@lineages) AND is_head"
+        probeEach table [ "payload"; "fact_id" ] "lineages" "lineage_hash" " AND r.is_head"
 
     /// Every fact of one lineage.
     let lineage (table: string) =
@@ -501,9 +518,12 @@ LIMIT @k"""
     /// Clear the head flag of heads a batch superseded — conditional on
     /// the flag still being set, so a head a concurrent writer already
     /// superseded is not cleared twice (the row count tells the writer it
-    /// lost the race).
+    /// lost the race). The rows are found by the same per-id probe of the
+    /// primary key and updated by their row address; the outer `is_head` is
+    /// the condition re-checked against a concurrent writer's version.
     let clearHeads (table: string) =
-        $"UPDATE {table} SET is_head = false WHERE scope = @scope AND fact_id = ANY(@ids) AND is_head"
+        let heads = probeEach table [ "ctid" ] "ids" "fact_id" " AND r.is_head"
+        $"UPDATE {table} SET is_head = false WHERE ctid = ANY(ARRAY({heads})) AND is_head"
 
     /// The scope's write lock, shared: every small write holds it, so the
     /// exclusive form below waits for them and they for it. The two-key
