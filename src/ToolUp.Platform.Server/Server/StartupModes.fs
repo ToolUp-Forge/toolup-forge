@@ -4,14 +4,16 @@
 module ToolUp.Platform.Compose.StartupModes
 
 open System
+open System.IO
 open System.Text
+open System.Text.Json
 open ToolUp.Platform
 open ToolUp.Platform.ConfigKeys
 open ToolUp.Platform.ConfigValidation
 open ToolUp.Platform.Compose.ConfigValidatorAggregator
 open ToolUp.Platform.Config
 
-// ─── Phase 214 — opt-in config-introspection startup modes ───────────
+// ─── Opt-in config-introspection startup modes ───────────────────────
 //
 // Two CLI flags let an operator introspect a deployment's resolved config
 // without booting the HTTP server:
@@ -28,6 +30,10 @@ open ToolUp.Platform.Config
 //                      companion validator) and exit 0/non-zero with the
 //                      outcome summary, without binding Kestrel.
 //
+// `--json` beside either prints the same answer as one JSON document
+// instead of the text report, for a tool to read; the text form is
+// unchanged. Neither form prints a secret's value.
+//
 // Both are opt-in: when neither flag is present `current ()` is
 // `NormalBoot` and the boot path is byte-for-byte unchanged (GP 13). The
 // modes are wired at the tail of `SDK.Server.compose`, where the resolved
@@ -41,13 +47,12 @@ type StartupMode =
     | NormalBoot
     | PrintConfig
     | ValidateConfig
-    /// Phase 686 — run the deployment verification report and exit with
-    /// its exit code, without binding a listener. The CI-invokable form
-    /// of the Platform-Admin read: one command, a rendered report on
-    /// stdout, non-zero only when a COMPOSED section failed or would not
-    /// answer.
+    /// Run the deployment verification report and exit with its exit
+    /// code, without binding a listener. The CI-invokable form of the
+    /// Platform-Admin read: one command, a rendered report on stdout,
+    /// non-zero only when a COMPOSED section failed or would not answer.
     | VerifyDeployment
-    /// Phase 782 — emit the deployment's self-description (the composition
+    /// Emit the deployment's self-description (the composition
     /// inspector's panels, the verification report, the per-component seam
     /// reach) as JSON and exit, without binding a listener. The offline
     /// door `toolup describe --json` drives; the same documents the
@@ -74,19 +79,19 @@ let VerifyDeploymentFlag = "--verify-deployment"
 [<Literal>]
 let DescribeFlag = "--describe"
 
-/// Phase 782 — modifier for `--describe`: which document to emit
+/// Modifier for `--describe`: which document to emit
 /// (`composition`, `verification-report`, `module-reach`). Repeatable;
 /// absent means all three.
 [<Literal>]
 let DescribeSectionFlag = "--describe-section"
 
-/// Phase 782 — modifier for `--describe`: which inspector panel the
+/// Modifier for `--describe`: which inspector panel the
 /// `composition` document carries (`composition`, `surfaces`, `rules`,
 /// `disclosure`, `provenance`). Absent means `composition`.
 [<Literal>]
 let DescribePanelFlag = "--describe-panel"
 
-/// Phase 782 — modifier for `--describe`: write the JSON to this file
+/// Modifier for `--describe`: write the JSON to this file
 /// rather than stdout. The offline door passes one, because a composition
 /// root's own startup logging shares stdout and would otherwise interleave
 /// with the document.
@@ -169,7 +174,7 @@ type OperatorTask(name: string, summary: string, run: IServiceProvider -> string
 [<Literal>]
 let CliDescribeActor = "cli:--describe"
 
-/// Phase 782 — what the `--describe` arm calls to render the documents.
+/// What the `--describe` arm calls to render the documents.
 ///
 /// A seam rather than a direct call because the arm sits in
 /// `SDK.Server.compose`, which compiles BEFORE the composition-inspector
@@ -185,7 +190,12 @@ type DescribeRenderer(render: IServiceProvider -> string list -> string option -
     member _.Render(services: IServiceProvider, sections: string list, panel: string option) =
         render services sections panel
 
-/// Phase 696 — modifier for `--print-config`: print only the keys some
+/// Whether `flag` appears anywhere in `argv`, compared case-insensitively.
+let private hasFlag (flag: string) (argv: string seq) : bool =
+    argv
+    |> Seq.exists (fun a -> String.Equals(a, flag, StringComparison.OrdinalIgnoreCase))
+
+/// Modifier for `--print-config`: print only the keys some
 /// layer actually supplied a value for, dropping every key still sitting
 /// on its declared default. On a surface of several hundred keys that is
 /// the difference between a dump an operator scrolls past and a review
@@ -198,9 +208,20 @@ type DescribeRenderer(render: IServiceProvider -> string list -> string option -
 let DiffFlag = "--diff"
 
 /// Whether `--diff` accompanies `--print-config` in this argv.
-let diffRequested (argv: string seq) : bool =
-    argv
-    |> Seq.exists (fun a -> String.Equals(a, DiffFlag, StringComparison.OrdinalIgnoreCase))
+let diffRequested (argv: string seq) : bool = hasFlag DiffFlag argv
+
+/// Modifier for `--print-config` and `--validate-config`: print the same
+/// answer as one JSON document on stdout (`renderConfigReportJson`,
+/// `renderValidationJson`) instead of the text report, so a tool can read
+/// it. A modifier for the reason `--diff` is one: it changes how the
+/// answer is printed, never what is resolved or judged, and the exit code
+/// is the text form's.
+[<Literal>]
+let JsonFlag = "--json"
+
+/// Whether `--json` accompanies `--print-config` or `--validate-config` in
+/// this argv.
+let jsonRequested (argv: string seq) : bool = hasFlag JsonFlag argv
 
 /// The actor recorded on a `--verify-deployment` audited read. A CI
 /// invocation has no authenticated principal, and naming one would be a
@@ -217,9 +238,7 @@ let CliVerificationActor = "cli:--verify-deployment"
 /// so the flags an SDK consumer's own composition root may already parse
 /// pass straight through.
 let detect (argv: string seq) : StartupMode =
-    let has (flag: string) =
-        argv
-        |> Seq.exists (fun a -> String.Equals(a, flag, StringComparison.OrdinalIgnoreCase))
+    let has (flag: string) = hasFlag flag argv
 
     if has PrintConfigFlag then PrintConfig
     elif has ValidateConfigFlag then ValidateConfig
@@ -252,7 +271,7 @@ let effectiveValue (d: ConfigKeyDescriptor) : string =
     | Some _ when d.IsSecret -> RedactedMarker
     | Some v -> v
 
-/// Phase 696 — the value and the layer that supplied it. Provenance
+/// The value and the layer that supplied it. Provenance
 /// answers the question `--print-config` was always really being asked:
 /// not "what is this set to" but "why is it set to that".
 ///
@@ -264,6 +283,15 @@ let effectiveValue (d: ConfigKeyDescriptor) : string =
 /// says plainly what the column does and does not cover.
 let effectiveEntry (d: ConfigKeyDescriptor) : string * ConfigResolution.ConfigSource =
     effectiveValue d, ConfigResolution.sourceOf d.EnvVar
+
+/// The keys a report prints: every one, or under `diffOnly` only those
+/// some layer supplied a value for.
+let private shownKeys (diffOnly: bool) (keys: ConfigKeyDescriptor list) : ConfigKeyDescriptor list =
+    if diffOnly then
+        keys
+        |> List.filter (fun k -> ConfigResolution.sourceOf k.EnvVar <> ConfigResolution.DefaultConfigSource)
+    else
+        keys
 
 /// Render the effective-config dump grouped by category (same section
 /// order as the reference doc), each key carrying the layer its value
@@ -294,7 +322,7 @@ let renderConfigReport (diffOnly: bool) (keys: ConfigKeyDescriptor list) : strin
             "Manifest: none loaded (every value below came from the environment, a profile, or a declared default)."
         |> ignore
 
-    // Phase 700 — the imported posture, in the header rather than only in
+    // The imported posture, in the header rather than only in
     // the per-key `[source]` column: an operator scanning the report needs
     // to know a profile is in force before they read a value it supplied.
     match ConfigResolution.profile () with
@@ -311,12 +339,7 @@ let renderConfigReport (diffOnly: bool) (keys: ConfigKeyDescriptor list) : strin
 
     sb.AppendLine "" |> ignore
 
-    let shown =
-        if diffOnly then
-            keys
-            |> List.filter (fun k -> ConfigResolution.sourceOf k.EnvVar <> ConfigResolution.DefaultConfigSource)
-        else
-            keys
+    let shown = shownKeys diffOnly keys
 
     let orderedCategories =
         shown
@@ -388,7 +411,7 @@ let renderValidationSummary (outcomes: ValidatorOutcome list) : string =
     )
     |> ignore
 
-    // Phase 700 — the same context the refusal summary carries, on the
+    // The same context the refusal summary carries, on the
     // path that reports a PASS too. `--validate-config` is where an
     // operator checks a profile before deploying it, so the run has to
     // say which posture it just validated.
@@ -396,6 +419,122 @@ let renderValidationSummary (outcomes: ValidatorOutcome list) : string =
     |> Option.iter (fun line -> sb.AppendLine("").AppendLine(line) |> ignore)
 
     sb.ToString()
+
+/// One JSON document, written with `body` into an object, indented, members
+/// in the order `body` writes them.
+let private jsonDocument (body: Utf8JsonWriter -> unit) : string =
+    use stream = new MemoryStream()
+
+    (use writer = new Utf8JsonWriter(stream, JsonWriterOptions(Indented = true))
+     writer.WriteStartObject()
+     body writer
+     writer.WriteEndObject())
+
+    Encoding.UTF8.GetString(stream.ToArray())
+
+let private writeOptionalString (writer: Utf8JsonWriter) (name: string) (value: string option) =
+    match value with
+    | Some v -> writer.WriteString(name, v)
+    | None -> writer.WriteNull name
+
+/// The `--print-config --json` document: the report `renderConfigReport`
+/// prints, as one JSON object. `kind` is `effectiveConfiguration`;
+/// `manifest` (`path`, `sha256`) and `profile` (`name`, `selectedBy`) are
+/// null when none is loaded; `diffOnly` says whether `--diff` narrowed
+/// `settings`. Each setting carries `name`, `category`, `secret`, `set`
+/// (whether a layer supplied a value), `source` (the layer, as the text
+/// report's `[source]` column spells it) and, for a setting that is not a
+/// secret only, `value`: the resolved value, else the declared default,
+/// else null. **A secret carries no `value` member at all**, set or not,
+/// so no part of one can reach the document.
+let renderConfigReportJson (diffOnly: bool) (keys: ConfigKeyDescriptor list) : string =
+    jsonDocument (fun w ->
+        w.WriteString("kind", "effectiveConfiguration")
+        w.WriteBoolean("diffOnly", diffOnly)
+
+        match ConfigResolution.snapshot () with
+        | Some m ->
+            w.WriteStartObject "manifest"
+            w.WriteString("path", m.Path)
+            w.WriteString("sha256", m.Hash)
+            w.WriteEndObject()
+        | None -> w.WriteNull "manifest"
+
+        match ConfigResolution.profile () with
+        | Some p ->
+            w.WriteStartObject "profile"
+            w.WriteString("name", p.Name)
+            w.WriteString("selectedBy", ConfigResolution.ProfileSelection.describe p.SelectedBy)
+            w.WriteEndObject()
+        | None -> w.WriteNull "profile"
+
+        w.WriteStartArray "settings"
+
+        for k in shownKeys diffOnly keys do
+            let source = ConfigResolution.sourceOf k.EnvVar
+            w.WriteStartObject()
+            w.WriteString("name", k.EnvVar)
+            w.WriteString("category", k.Category)
+            w.WriteBoolean("secret", k.IsSecret)
+            w.WriteBoolean("set", source <> ConfigResolution.DefaultConfigSource)
+            w.WriteString("source", ConfigResolution.ConfigSource.label source)
+
+            if not k.IsSecret then
+                writeOptionalString w "value" (ConfigResolution.tryValue k.EnvVar |> Option.orElse k.Default)
+
+            w.WriteEndObject()
+
+        w.WriteEndArray())
+
+/// The `--validate-config --json` document: the validators that ran and
+/// what each answered. `kind` is `configValidation`; `outcome` is `pass`
+/// when no validator answered an error (the run exits 0) and `fail`
+/// otherwise (it exits 1); `counts` holds `ok`, `warning` and `error`; each
+/// of `validators`, sorted by name, carries `name`, `status` (`ok`,
+/// `warning` or `error`), `message` (null for `ok`) and `elapsedMs`;
+/// `profile` is the line naming the configuration profile in force, or null.
+let renderValidationJson (outcomes: ValidatorOutcome list) : string =
+    let count status =
+        outcomes
+        |> List.filter (fun o -> ValidationResult.status o.Result = status)
+        |> List.length
+
+    jsonDocument (fun w ->
+        w.WriteString("kind", "configValidation")
+        w.WriteString("outcome", (if count "Error" = 0 then "pass" else "fail"))
+        w.WriteStartObject "counts"
+        w.WriteNumber("ok", count "Ok")
+        w.WriteNumber("warning", count "Warning")
+        w.WriteNumber("error", count "Error")
+        w.WriteEndObject()
+        w.WriteStartArray "validators"
+
+        for o in outcomes |> List.sortBy _.Name do
+            w.WriteStartObject()
+            w.WriteString("name", o.Name)
+
+            match o.Result with
+            | Ok ->
+                w.WriteString("status", "ok")
+                w.WriteNull "message"
+            | Warning msg ->
+                w.WriteString("status", "warning")
+                w.WriteString("message", msg)
+            | Error msg ->
+                w.WriteString("status", "error")
+                w.WriteString("message", msg)
+
+            w.WriteNumber("elapsedMs", o.ElapsedMs)
+            w.WriteEndObject()
+
+        w.WriteEndArray()
+        writeOptionalString w "profile" (ConfigResolution.profileContextLine ()))
+
+/// Write one JSON document to stdout (the `--json` form of a mode), on
+/// stdout alone: the caller terminates the process immediately after.
+let printJson (json: string) : unit =
+    Console.Out.WriteLine json
+    Console.Out.Flush()
 
 /// Print the effective config to stdout (the `--print-config` action).
 /// Uses the logger so the output rides the same stream as the rest of
@@ -406,7 +545,7 @@ let printEffectiveConfig (logger: ILogger) (keys: ConfigKeyDescriptor list) : un
     Console.Out.Flush()
 
 /// Print the effective config, honouring the `--diff` modifier (the
-/// `--print-config` action as of Phase 696).
+/// `--print-config` action).
 let printConfigReport (logger: ILogger) (diffOnly: bool) (keys: ConfigKeyDescriptor list) : unit =
     logger.Info(renderConfigReport diffOnly keys)
     Console.Out.Flush()

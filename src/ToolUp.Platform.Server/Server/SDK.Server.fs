@@ -1418,28 +1418,32 @@ let compose (plan: CompositionPlan) =
 
     let devRoutes = routeHandlers.DevDiagnosticsRoutes devDiagnosticsCapture
 
-    // Phase 214 — opt-in config-introspection startup modes. Both run an
-    // introspection task and `exit` the process WITHOUT binding a listener;
-    // a normal boot (neither flag present) runs the unchanged sequence in
+    // Opt-in config-introspection startup modes. Each runs an
+    // introspection task and `exit`s the process WITHOUT binding a listener;
+    // a normal boot (no mode flag present) runs the unchanged sequence in
     // the `NormalBoot` arm below, byte-for-byte (GP 13). `exit` has type
-    // `'T`, so the two early-exit arms type-check as the `IServerHost`
+    // `'T`, so the early-exit arms type-check as the `IServerHost`
     // result alongside `buildAndRunHost`.
     match StartupModes.current () with
     | StartupModes.PrintConfig ->
         // Print BEFORE preflight so a config that would fail validation is
         // still dumped — diagnosing a bad config is the whole point. No
         // server boot; secrets redacted via the descriptor's IsSecret flag.
-        // Phase 696 — each key carries the layer it resolved from, and
-        // `--diff` narrows the dump to the deployment's stated deviations.
-        StartupModes.printConfigReport
-            resolvedLogger
-            (StartupModes.diffRequested (Environment.GetCommandLineArgs()))
-            ConfigKeys.all
+        // Each key carries the layer it resolved from, `--diff` narrows the
+        // dump to the deployment's stated deviations, and `--json` prints it
+        // as one JSON document.
+        let argv = Environment.GetCommandLineArgs()
+        let diffOnly = StartupModes.diffRequested argv
+
+        if StartupModes.jsonRequested argv then
+            StartupModes.printJson (StartupModes.renderConfigReportJson diffOnly ConfigKeys.all)
+        else
+            StartupModes.printConfigReport resolvedLogger diffOnly ConfigKeys.all
 
         exit 0
 
     | StartupModes.ValidateConfig ->
-        // Phase 9m preflight over every registered `IConfigValidator` (the
+        // The preflight over every registered `IConfigValidator` (the
         // first-party `ComposeConfigValidators` set + companion validators).
         // Calls `ConfigValidatorAggregator.validate` directly (the same call
         // `runConfigPreflight` wraps) so we hold the outcomes to print — the
@@ -1449,14 +1453,29 @@ let compose (plan: CompositionPlan) =
         // `validate` raises `ConfigPreflightFailedException` (whose message
         // IS the failure summary) — catch it, print the summary, and exit 1
         // deterministically rather than unwinding the stack. No listener binds.
+        // Under `--json` the run logs nothing per validator, and the outcomes,
+        // passing or failing, are printed as one JSON document instead.
+        let json = StartupModes.jsonRequested (Environment.GetCommandLineArgs())
+
         try
             let outcomes =
-                ConfigValidatorAggregator.validate services (Some resolvedLogger) config.SkipPreflight
+                ConfigValidatorAggregator.validate
+                    services
+                    (if json then None else Some resolvedLogger)
+                    config.SkipPreflight
 
-            StartupModes.printValidationSummary resolvedLogger outcomes
+            if json then
+                StartupModes.printJson (StartupModes.renderValidationJson outcomes)
+            else
+                StartupModes.printValidationSummary resolvedLogger outcomes
+
             exit 0
         with :? ConfigValidatorAggregator.ConfigPreflightFailedException as ex ->
-            resolvedLogger.Error(ex.Message, None)
+            if json then
+                StartupModes.printJson (StartupModes.renderValidationJson ex.Outcomes)
+            else
+                resolvedLogger.Error(ex.Message, None)
+
             exit 1
 
     | StartupModes.VerifyDeployment ->

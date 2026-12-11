@@ -1,7 +1,7 @@
 # forge composition profile — `server-app-host`
 
-**Profile version 8.7.** forge's evaluator profile of the **App-composition wire specification, format version 1**
-(<https://github.com/Fuaran-Build/fuaran-app-composition-specification>, cited throughout as *core*). Sections §P1–§P8 are **normative** within this profile. §P0 and Appendix P-A
+**Profile version 8.8.** forge's evaluator profile of the **App-composition wire specification, format version 1**
+(<https://github.com/Fuaran-Build/fuaran-app-composition-specification>, cited throughout as *core*). Sections §P1–§P9 are **normative** within this profile. §P0 and Appendix P-A
 are not.
 
 Registered under core §8.5, which names this repository as the profile's home. This document states the token
@@ -47,11 +47,12 @@ Each shape this profile fills in is the core's, cited by its section: the root (
 | | |
 |---|---|
 | Profile identifier | `server-app-host` |
-| Profile version | 8.7 |
+| Profile version | 8.8 |
 | Profile kind | vocabulary (core §8.6) |
 | Core | App-composition wire specification, format version 1 — <https://github.com/Fuaran-Build/fuaran-app-composition-specification> |
 | Core version | 1 |
 | Registry, as data | [`registry.json`](registry.json) |
+| Environment profile, as data | [`environment-profile.json`](environment-profile.json) (§P9) |
 | Vectors | [`fixtures/manifest.json`](fixtures/manifest.json) and the `fixtures/profile-server-app-host/` family it lists |
 | Conformance families | Every `core`-scope family of the core's corpus, plus `profile-server-app-host` |
 | Facet families (§11.2) | `kill-and-replay`, `partition-and-fold`, `attestation-quote`, `incremental-recompute` |
@@ -404,7 +405,7 @@ rule vacuously.
 `subscriptionPrincipal` carried only a literal `userId`. A composition is carried across environments, so one literal
 had to be a real user in every environment that starts it, or a deployment's identity had to be committed to the
 composition. 7.4 gives `subscriptionPrincipal` the `userIdSetting` member (§P3.13), the alternative to `userId`,
-exactly one of the two, naming a setting the deployment supplies and its environment contract declares. What a consumer
+exactly one of the two, naming a setting the deployment supplies and its environment contract (§P9.5) declares. What a consumer
 gains is a composition that says which principal its work runs as and leaves which user that is, in this deployment,
 to the deployment. Two refusal classes are added: `principal-user-malformed` (§P4.82) for a composition carrying both
 members, neither, or a name a setting cannot have, and `principal-setting-unresolved` (§P4.83) for a start whose
@@ -490,7 +491,7 @@ its refusal class: each collection a narrative reads is a declared one with file
 narratives exactly as before.
 
 **7.11 → 7.12 rules on a stored page whose signing key the deployment does not supply, additively.** Since 7.8 a
-stored page's `signingKeySetting` has named a setting the deployment's environment contract declares as required
+stored page's `signingKeySetting` has named a setting the deployment's environment contract (§P9.5) declares as required
 (§P3.20), and the profile said nothing about a start whose deployment left it unset, so one host could start and serve
 pages whose read-sets no key signs while another refused, under a class of its own. 7.12 adds one rule
 with its refusal class: a host refuses a start when the setting a `storedPage` names has no value, or a blank one
@@ -695,6 +696,16 @@ rules and their classes are added, as §P4.101 and §P4.102 hold an answer gate:
 (§P4.120, `modelled-fact-tools-without-ai`) and over a fact tier, whose disclosure gate judges every record they read
 (§P4.121, `modelled-fact-tools-without-tier`). It is additive: every 8.6 composition carries no `modelledFacts`, so it
 encodes byte for byte as before and is valid at 8.7 with the same verdict and the same meaning.
+
+**8.7 → 8.8 publishes the profile's environment profile, additively.** Until 8.8 several sections named the
+deployment's environment contract and none said what it holds, so a reader was told a contract exists and could not
+find out what a deployment must be given. 8.8 adds §P9, written in the environment-contract format the core publishes,
+and its data, [`environment-profile.json`](environment-profile.json): every setting the host reads with its form, its
+rule and whether it is a secret; the dependency each selection demands, by kind; the checks the host answers and what
+each prints and exits with; the postures; and the states that are not faults. The host's `--print-config` and
+`--validate-config` gain a `--json` form, so that the checks can say what they print; their text forms are unchanged.
+No token, node kind, member or refusal class changes. It is additive: every 8.7 composition encodes byte for byte as
+before and is valid at 8.8 with the same verdict and the same meaning.
 
 ## §P2. Token vocabularies
 
@@ -1803,7 +1814,7 @@ written `[]`, one spelling for one meaning.
 
 - `policy` says who pays (§P2.10).
 - `keyEnv`, when present, names the **environment variable** the host's own key is read from when the
-  host starts — the entry a deployment's environment contract declares. It names a place, never a
+  host starts — the entry a deployment's environment contract (§P9.5) declares. It names a place, never a
   value: no key is ever carried by a composition. A caller's own key is read from the composition's
   secret store, under the name that caller's provider configuration records, so no member names it.
 
@@ -2018,7 +2029,7 @@ composition's.
 
 `userIdSetting` names the **setting** that identity is read from when the host starts, for a composition carried across
 environments that have no user in common (7.4). It names a place, never a value, as `keyEnv` does (§P3.5): a deployment's
-environment contract declares the entry, and no user id is carried by the composition. A host:
+environment contract (§P9.5) declares the entry, and no user id is carried by the composition. A host:
 
 - reads the setting once, when it starts, and a change takes effect at the next start. Surrounding whitespace is not
   part of the value;
@@ -2026,7 +2037,7 @@ environment contract declares the entry, and no user id is carried by the compos
   the same work. A literal and a setting holding the same user id are one user;
 - refuses to start when the setting gives it no user that resolves (§P4.83), and never runs the work as nobody, under a
   default, or with the work left out;
-- declares the setting in its environment contract for every principal a standing subscription, a delivery or a
+- declares the setting in its environment contract (§P9.5) for every principal a standing subscription, a delivery or a
   narrative's `runsAs` names. A principal nothing names runs nothing, and its setting is not read.
 
 Two principals may name one setting; they are then one user under two names.
@@ -2400,7 +2411,7 @@ in the composition. A child of `appRoot` and a leaf; a composition may declare a
   page's compiled default is the application's content, which no vocabulary can carry.
 - `signingKeySetting` names the **setting** that holds the key the deployment signs the page's read-set with. It names
   a place, never a value, in §P4.26's grammar for `keyEnv`, as `userIdSetting` does (§P3.13): the reduction declares the
-  setting as required in the deployment's environment contract, and the composition carries no key; a start whose
+  setting as required in the deployment's environment contract (§P9.5), and the composition carries no key; a start whose
   deployment leaves it without a value is refused (§P4.100). forge holds no
   member for it. Its page store keeps the signed read-set as the opaque sidecar saved with each layer, never reads it
   and never re-signs it, and serves it beside the reader's folded document, so a reader's host verifies the page
@@ -3936,10 +3947,11 @@ generator or a preview tool is.
 
 A change to this profile updates, in the same change-set: this document, [`registry.json`](registry.json), the
 `profile-server-app-host` vectors and their digests in [`fixtures/manifest.json`](fixtures/manifest.json), the facet
-declaration in §P8 and its renderings in the registry and that manifest, and forge's binding of the registry to its
-surface ([`surface-binding.json`](surface-binding.json)). When the change is one §P1 names as a version event, the
-profile version moves in all five of its renderings — the header, the §P1 table, the registry's `profileVersion`, the
-manifest's and the surface binding's — in that same change-set. A forge change that moves the composable surface this profile registers is
+declaration in §P8 and its renderings in the registry and that manifest, forge's binding of the registry to its
+surface ([`surface-binding.json`](surface-binding.json)), and the environment profile's data
+([`environment-profile.json`](environment-profile.json), §P9). When the change is one §P1 names as a version event, the
+profile version moves in all six of its renderings — the header, the §P1 table, the registry's `profileVersion`, the
+manifest's, the surface binding's and the environment profile data's — in that same change-set. A forge change that moves the composable surface this profile registers is
 such a change, and lands with it.
 
 The gate is the composition-profile surface check in forge's Platform test pack, run by `verify.ps1`. It compares
@@ -3947,7 +3959,9 @@ this document's tables against the registry in both directions; holds every memb
 grammar, every accepted vector's members to that grammar, and every refused vector's grammar faults to its class;
 holds every fixture to its recorded digest; certifies
 §P8 against the core's facet-family vectors pinned in `fixtures/core/`; and holds the registry against forge's
-reflected composable surface through `surface-binding.json`. It fails when any of them disagree — the renderings of
+reflected composable surface through `surface-binding.json`; and holds §P9's tables and its data to each other, to
+forge's registry of configuration keys and the host's reading of them, and to the start-up flags the host declares. It
+fails when any of them disagree — the renderings of
 one artefact, and the surface it describes, held together by something other than care.
 
 ## §P8. Facet declaration
@@ -4055,6 +4069,373 @@ a value no family demonstrates, and the `incremental-recompute` family (core §1
 demonstration: it fixes what the answer must be, what counts as work, and what a decline owes by way
 of a reason, **before** any implementation of this family maintains anything. An instrument written
 after the engine it measures is an instrument shaped by that engine.
+
+## §P9. Environment profile
+
+This part is the profile's **environment profile**: what a deployment of a host of this profile must be given, and
+how the host is asked whether it has it. It is written in the **environment-contract format, version 0.1**, which the
+core specification publishes beside the core (`ENVIRONMENT_CONTRACT_WIRE.md` in the core's repository, cited here as
+*environment* §E1 to §E10), and it states only what environment §E10.1 lets a profile state. It adds no member and no
+token to that format, carries no secret's value, and changes neither its encoding nor its refusals (environment
+§E10.2).
+
+**The data file [`environment-profile.json`](environment-profile.json) is normative and is the machine-readable form
+of this part.** It is profile data of kind `environmentProfile` for profile `server-app-host` at this profile's
+version, written in the core's canonical encoding (environment §E3.4). The tables below and the data are one artefact
+in two renderings, held together by the gate (§P7) on the terms §P1 states for the registry. A contract resolved for a
+composition cites the data by its digest (environment §E10.4); the data states no contract, no posture list, no
+runtime and no identity, which are a contract's alone.
+
+### §P9.1 Selectors
+
+A selector (environment §E10.3) names a selection a composition may make. This profile defines two forms, and a
+composition selects a selector when it carries what the selector names anywhere in its tree:
+
+| Selector | Selected when the composition carries |
+|---|---|
+| `slot:<token>` | a `companionSelection` whose `slot` is `<token>`, a token of §P2.3 |
+| `knob:<Key>=<Value>` | a `configKnob` whose `key` is `<Key>`, a key §P2.5 registers, and whose `value` is `<Value>` |
+
+No setting carries a selector. A host of this profile reads every setting below on every start, whatever the
+composition selects, so a contract resolved for any composition carries all of them; the selectors decide the demands
+alone (§P9.3). The vectors `environment-every-demand` and `environment-no-demand` are a composition that selects every
+selector the data names and one that selects none of them.
+
+### §P9.2 Settings
+
+Every setting below is read by the host at start (`takesEffect` absent, environment §E4.6) and is optional: unset, the
+host takes the default the setting's `whenUnset` states, which is the default the host's configuration reference
+documents. Each is supplied by the `operator` (`provenance` and `actor`, environment §E4.2, §E4.4). A secret is named
+by its slot, never by a value.
+
+A setting has a `rule` when its value is one of a closed set of tokens and the host **refuses to start** on any other:
+the rule is a `pattern` (environment §E5) admitting those tokens in any letter case, which is how the host compares
+them. No other setting has one. A token setting whose unrecognised value the host warns about and replaces by its
+default has none, because the host accepts every value of it; and a setting the host refuses on a grammar that is not
+a token set (a port, an address, a URL) has none here, because that grammar is judged by the host's validators, which
+the `validate-config` check runs (§P9.4).
+
+The table is the settings array of the data, in its order. forge's registry of configuration keys is the source of
+both, and the gate fails when a key the host reads is missing here, when an entry names a key the host does not read,
+when a form or a secret differs from the registry's, or when a rule and the host disagree: the gate runs the host's
+own readers over every token a rule admits and over a value it refuses: the server configuration, and the auth
+provider in an authenticated deployment, which is the only one that reads the `TOOLUP_OIDC_*` settings. Keys the build
+and test tooling read, and a running host does not, are not settings of a host and are not listed.
+
+| Setting | Secret slot | Rule: one of, in any letter case | Form |
+|---|---|---|---|
+| `SERVER_BIND_ADDRESS` | none | none | Address the listener binds: an IPv4 or IPv6 literal or localhost (0.0.0.0 for every IPv4 interface, :: for every interface). Unset binds loopback only. A value that is neither refuses startup. |
+| `SERVER_PORT` | none | none | TCP port the server listens on. A value that is not an integer in 1-65535 refuses startup. |
+| `TOOLUP_ACCEPT_ANONYMOUS_MODE_WITH_AI` | none | none | Lowers a startup preflight refusal to a warning: an AI deployment with an Anonymous surface, no rate-limit policy for anonymous callers and a platform-paid provider, attested cost-bounded upstream. |
+| `TOOLUP_ACCEPT_EPHEMERAL_RAG_INDEX` | none | none | Allows a RAG index that does not survive a restart. Lowers a startup preflight refusal to a warning. |
+| `TOOLUP_ACCEPT_EPHEMERAL_SHARE_TOKEN_KEY` | none | none | Acknowledge an auto-generated (ephemeral, operator-unmanaged) share-token HMAC signing key in a production-shaped deployment. Without it, a public or multi-replica deployment whose share_token_signing_key is unprovisioned refuses to boot. |
+| `TOOLUP_ACCEPT_FORWARDED_HEADERS_FROM_ANY_PROXY` | none | none | Trusts X-Forwarded-* headers from any peer instead of the configured proxy CIDRs, which lets a client spoof its own IP. Lowers a startup preflight refusal to a warning. |
+| `TOOLUP_ACCEPT_HEADER_AUTH_IN_AUTH_MODE` | none | none | Acknowledge running the spoofable HeaderAuthProvider in an authenticated mode (only safe behind a mTLS proxy). |
+| `TOOLUP_ACCEPT_INMEMORY_OAUTH_STATE_MULTI_INSTANCE` | none | none | Acknowledge the in-memory OAuth state store under a multi-instance deployment (callback may hit a replica without the state). |
+| `TOOLUP_ACCEPT_INMEMORY_SHARE_TOKEN_RATE_LIMITER_MULTI_INSTANCE` | none | none | Allows the in-memory share-token rate limiter when ReplicaCount is above 1, making the limit per-instance. Lowers a startup preflight refusal to a warning. |
+| `TOOLUP_ACCEPT_INPROCESS_INGESTION_MULTI_INSTANCE` | none | none | Allows in-process ingestion when ReplicaCount is above 1, so a document may be ingested more than once. Lowers a startup preflight refusal to a warning. |
+| `TOOLUP_ACCEPT_INPROCESS_SCHEDULER_MULTI_INSTANCE` | none | none | Allows the in-process job scheduler when ReplicaCount is above 1, so scheduled jobs run on every instance. Lowers a startup preflight refusal to a warning. |
+| `TOOLUP_ACCEPT_INVITE_BY_EMAIL_WITHOUT_DIRECTORY` | none | none | Acknowledge a team invite-by-email surface mounted with no IUserDirectory (emails silently never send). |
+| `TOOLUP_ACCEPT_LOCAL_EMBEDDER_AT_SCALE` | none | none | Allows the local embedding provider at a corpus size it is not built for. Lowers a startup preflight refusal to a warning. |
+| `TOOLUP_ACCEPT_LOCAL_FALLBACK` | none | none | Acknowledge a cloud-declared blob backend silently falling back to local storage (downgrades the refusal to a warning). |
+| `TOOLUP_ACCEPT_NO_RATE_LIMIT_IN_AUTH_MODE` | none | none | Acknowledge an internet-facing authenticated deployment with no rate limiting. |
+| `TOOLUP_ACCEPT_PENDING_INVITE_STORE_MULTI_INSTANCE` | none | none | Acknowledge the in-memory pending-invite store under a multi-instance deployment (per-replica drift). |
+| `TOOLUP_ACCEPT_PLAINTEXT_SECRETS` | none | none | Acknowledges that the composed secret store does not encrypt at rest. Same acknowledgement as TOOLUP_ACCEPT_PLAINTEXT_SECRETS_IN_AUTH_MODE — either spelling lowers the plaintext-secrets refusals to warnings. |
+| `TOOLUP_ACCEPT_PLAINTEXT_SECRETS_IN_AUTH_MODE` | none | none | Allows a plaintext secret store while auth is required. Lowers a startup preflight refusal to a warning. |
+| `TOOLUP_ACCEPT_PLAIN_DISCLOSURE` | none | none | Accepts a disclosure configuration that cannot withhold anything at the egress surfaces a deployment composes (every policy plain, unscoped and permitting them), where the withheld-point paths are unreachable. Silences a startup preflight finding. |
+| `TOOLUP_ACCEPT_QUERYPARAM_SSE_AUTH_IN_AUTH_MODE` | none | none | Acknowledge SSE query-param auth fallback in an authenticated mode (leaks the userId in URLs/logs). |
+| `TOOLUP_ACCEPT_SAMESITE_ONLY_CSRF_IN_AUTH_MODE` | none | none | Acknowledge relying on SameSite cookies alone (no server-side CSRF token) for cookie auth. |
+| `TOOLUP_ACCEPT_SHARED_EMBEDDING_CACHE_IN_TEAM_MODE` | none | none | Allows a shared embedding cache in a team-scoped deployment, weakening tenant isolation of cached vectors. Lowers a startup preflight refusal to a warning. |
+| `TOOLUP_ACCEPT_STICKY_ROUTED_AI_MULTI_INSTANCE` | none | none | Allows sticky-routed AI streaming when ReplicaCount is above 1 without a distributed notification channel. Lowers a startup preflight refusal to a warning. |
+| `TOOLUP_ACCEPT_UNBOUND_AUDIENCE_IN_AUTH_MODE` | none | none | Acknowledge an unset OIDC audience in an authenticated mode (token-reuse risk). |
+| `TOOLUP_ACCEPT_UNLIMITED_EVENT_RETENTION` | none | none | Accepts a persistent event store that prunes on neither age nor count in a production or multi-instance shape, where the blob trail grows without bound. Silences a startup preflight warning. |
+| `TOOLUP_ACCEPT_UNSIGNED_PUBLISHABLE` | none | none | Allows publishable surfaces without artefact signing. Lowers a startup preflight refusal to a warning. |
+| `TOOLUP_ADMIN_TOKEN` | `toolup-admin-token` | none | Bearer token guarding the crypto-shred encryption-admin endpoints. Unset leaves those endpoints unmounted (preflight warns if the surface is composed). |
+| `TOOLUP_AD_ANALYTICS` | none | `enabled`, `on`, `yes`, `disabled`, `no`, `off` | Enables the advertising-analytics surface. |
+| `TOOLUP_AI_MODEL` | none | none | Model id passed to the selected AI provider. |
+| `TOOLUP_AI_PROBE_ON_STARTUP` | none | none | Probes the configured AI provider during preflight, so a bad key fails at boot rather than on first use. |
+| `TOOLUP_AI_PROVIDER` | none | none | Selects the IAIProvider companion the AI surface resolves at startup. |
+| `TOOLUP_ALLOW_DEV_ADMIN_BOOTSTRAP` | none | none | When true in an auth-requiring mode, the first sign-in auto-promotes to Platform Admin (privilege-escalation surface; preflight warns). |
+| `TOOLUP_APP_NAME` | none | none | Display name the platform shell and startup banner present for this deployment. |
+| `TOOLUP_ASSET_STORE` | none | `enabled`, `on`, `yes`, `disabled`, `no`, `off` | Enables the IAssetStore substrate for uploaded media and derivative rendering. |
+| `TOOLUP_AUDIT_ADMIN_REQUIRED` | none | none | When true, audit-log read endpoints require Platform Admin rather than team-level access. |
+| `TOOLUP_AUDIT_FAILURE_POLICY` | none | `log`, `logandcontinue`, `refuse`, `refuseaction`, `degrade`, `degradetofile` | What happens when an audit sink write fails: log and continue, refuse the action, or degrade to a local file. |
+| `TOOLUP_AUDIT_LOG` | none | `enabled`, `on`, `yes`, `disabled`, `no`, `off` | Enables the audit log and its sink dispatcher. |
+| `TOOLUP_AUTH_COOKIE_ISSUANCE` | none | none | Issues the platform auth cookie alongside the bearer token, so SSE can authenticate without a query parameter. |
+| `TOOLUP_AUTH_MODE` | none | `oidc` | Selects the IAuthProvider. Unset uses the dev-only HeaderAuthProvider (trusts X-User-Id); 'oidc' requires TOOLUP_OIDC_ISSUER. An unrecognised value refuses startup. |
+| `TOOLUP_AWS_S3_BUCKET` | none | none | Target S3 bucket name used when TOOLUP_BLOB_STORAGE=s3. |
+| `TOOLUP_AWS_S3_ENDPOINT` | none | none | Custom S3-compatible endpoint for the S3 blob-storage companion. |
+| `TOOLUP_AWS_S3_REGION` | none | none | AWS region for the S3 blob-storage companion. |
+| `TOOLUP_AWS_SECRETS_REGION` | none | none | AWS region for the Secrets Manager secret-store companion. |
+| `TOOLUP_AZURE_KEY_VAULT_URL` | none | none | Vault URL for the Azure Key Vault secret-store companion. |
+| `TOOLUP_AZURE_STORAGE_CONNECTION_STRING` | `toolup-azure-storage-connection-string` | none | Azure Blob Storage connection string used when TOOLUP_BLOB_STORAGE=azure. |
+| `TOOLUP_BACKFILL_MISSED_TICKS` | none | `1`, `on`, `true`, `yes`, `0`, `false`, `no`, `off` | On startup, runs schedule ticks that were missed while the process was down. |
+| `TOOLUP_BLOB_STORAGE` | none | none | Selects the IBlobStorage backend. Unrecognised / cloud-without-credentials values warn and fall back to local. |
+| `TOOLUP_CALDAV_ENDPOINT` | none | none | CalDAV endpoint override, replacing the base URL for every request. |
+| `TOOLUP_CALDAV_URL` | none | none | Base URL of the CalDAV server the calendar bridge talks to. Relative external calendar ids resolve against it. |
+| `TOOLUP_CALDAV_USERNAME` | none | none | Username the CalDAV bridge authenticates as. The matching password or app-password comes from ISecretStore, never from the environment. |
+| `TOOLUP_COLUMN_MAPPING` | none | `enabled`, `on`, `yes`, `disabled`, `no`, `off` | Enables the column-mapping subsystem for uploaded tabular data. |
+| `TOOLUP_COMPONENT__` | none | none | Prefix for per-component config overrides, spelled TOOLUP_COMPONENT__ComponentId__Key. Not read as a variable in its own right. |
+| `TOOLUP_COMPUTE_BUDGET` | none | `enabled`, `on`, `yes`, `disabled`, `no`, `off` | Enables compute-budget accounting and enforcement for long-running work. |
+| `TOOLUP_CONFIG_DRIFT_DETECTION` | none | `enabled`, `on`, `yes`, `disabled`, `no`, `off` | Enables startup detection of drift between persisted config and the composed defaults. |
+| `TOOLUP_CONFIG_FILE` | none | none | Path to the deployment configuration manifest (JSON, keys are these env-var names). Set: the named file must exist. Unset: ./toolup.config.json is probed and used when present, else no manifest is loaded. |
+| `TOOLUP_CONFIG_PLACEHOLDER_MARKERS` | none | none | Comma-separated value prefixes the startup preflight treats as a provisioning placeholder, added to the built-in set (pending-operator:, @Microsoft.KeyVault(, @Microsoft.AppConfiguration(). A registered key whose value begins with one refuses the boot, naming the key and never the value. |
+| `TOOLUP_CONSENT_AUDIT` | none | `enabled`, `on`, `yes`, `disabled`, `no`, `off` | Enables consent-change auditing. |
+| `TOOLUP_CONSENT_STATE_STORE` | none | `no`, `off`, `disabled`, `inmemory`, `in-memory`, `entity`, `entity-backed` | Selects the consent-state backend. |
+| `TOOLUP_CONVERSATION_STORE` | none | `no`, `off`, `disabled` | Disables AI conversation persistence. Enabling it requires a retentionDays value, so it must be set in ServerConfig rather than here. |
+| `TOOLUP_DATA_INGESTION` | none | `enabled`, `on`, `yes`, `disabled`, `no`, `off` | Enables the data-ingestion pipeline (IDataIngestor plus the background ingestion service). |
+| `TOOLUP_DATA_SUBJECT_REQUESTS` | none | none | Disables the data-subject-request surface. Enabling it requires an explicit ErasurePolicy, a compliance decision, so it must be set in ServerConfig. |
+| `TOOLUP_DEFAULT_STORAGE_QUOTA_BYTES` | none | none | Default per-team storage quota in bytes. Unset means unlimited. |
+| `TOOLUP_DEPLOYMENT_READINESS` | none | `enabled`, `on`, `yes`, `disabled`, `no`, `off` | Enables the deployment-readiness report surface. |
+| `TOOLUP_DEPLOYMENT_VERIFICATION` | none | `enabled`, `on`, `yes`, `disabled`, `no`, `off` | Enables the one-command post-deployment verification report. |
+| `TOOLUP_DISTRIBUTED_LOCK` | none | none | Phase 9i — selects the IDistributedLock backend (the SDK-wide cross-instance lease primitive). 'redis' requires TOOLUP_REDIS_CONNECTION; unset uses InProcessDistributedLock, which is correct for a single instance and excludes nothing across replicas. Read by DistributedLockSelection.fromEnv, which the composition root threads its companion resolvers into. |
+| `TOOLUP_EMBEDDING_BATCH_SIZE` | none | none | Maximum inputs per batched embedding call for the API-backed embedding companion. |
+| `TOOLUP_EMBEDDING_DIMENSIONS` | none | none | Output dimensionality declared for the selected embedding model. Needed only for a model the companion has no native size for; a wrong value silently corrupts the vector store, so a mismatch against a known model is refused. |
+| `TOOLUP_EMBEDDING_MODEL` | none | none | Embedding model id passed to the selected embedding-provider companion. |
+| `TOOLUP_EMBEDDING_PROVIDER` | none | none | Selects the IEmbeddingProvider companion EmbeddingProviderEnv.fromEnv resolves at startup. Unset leaves the composition root's own provider in place, unchanged. |
+| `TOOLUP_ENABLE_CITATION_DEV_ENDPOINT` | none | `1`, `on`, `true`, `yes`, `0`, `false`, `no`, `off` | Exposes the RAG citation inspection dev endpoint. |
+| `TOOLUP_ENABLE_DEV_ENDPOINTS` | none | `1`, `on`, `true`, `yes`, `0`, `false`, `no`, `off` | Exposes the /dev/* inspection endpoints. Should stay off in production. |
+| `TOOLUP_ENTITY_OUTBOX` | none | `enabled`, `on`, `yes`, `disabled`, `no`, `off` | Enables the entity outbox, so entity saves publish transactionally instead of being discarded unpublished. |
+| `TOOLUP_ENTITY_STORE` | none | `enabled`, `on`, `yes`, `disabled`, `no`, `off` | Enables the IEntityStore substrate (registered entity types and persistence). |
+| `TOOLUP_ENTRA_DIRECTORY_ENABLED` | none | none | Enables the Entra directory companion for user lookup and invitation via Microsoft Graph. |
+| `TOOLUP_ENTRA_DIRECTORY_GRAPH_ENDPOINT` | none | none | Microsoft Graph endpoint override for the Entra directory companion. |
+| `TOOLUP_ENTRA_DIRECTORY_SENDER_OID` | none | none | Object id of the principal used as the sender for directory invitations. |
+| `TOOLUP_EVENT_STORE` | none | `inmemory`, `in-memory`, `persistent` | Selects the IEventStore backend. The persistent option uses the blob-backed store with the 90-day retention policy. |
+| `TOOLUP_EVENT_TRIGGER_CATCHUP` | none | `1`, `on`, `true`, `yes`, `0`, `false`, `no`, `off` | On startup, replays event triggers that fired while the process was down. |
+| `TOOLUP_EXTERNAL_COMPUTE` | none | none | Selects the external-compute companion. |
+| `TOOLUP_EXTERNAL_COMPUTE_HTTP_` | none | none | Prefix for the HTTP external-compute companion settings; the suffix names the setting. Not read as a variable in its own right. |
+| `TOOLUP_EXTERNAL_CONTACT_STORE` | none | `enabled`, `on`, `yes`, `disabled`, `no`, `off` | Enables the external address book: recipients with no platform account, each reachable only on the channels they have consented to. Requires TOOLUP_ENTITY_STORE=enabled. |
+| `TOOLUP_GCP_PROJECT_ID` | none | none | GCP project id for the Secret Manager and Cloud Storage companions. |
+| `TOOLUP_GCS_BUCKET` | none | none | Target Google Cloud Storage bucket name used when TOOLUP_BLOB_STORAGE=gcs. |
+| `TOOLUP_GCS_CREDENTIALS_JSON` | `toolup-gcs-credentials-json` | none | Service-account credentials JSON for the Google Cloud Storage companion. |
+| `TOOLUP_GITHUB_ALLOWED_ORGS` | none | none | Comma-separated GitHub organisations whose members may sign in. Unset allows any account. |
+| `TOOLUP_GITHUB_API_BASE_URL` | none | none | GitHub API base URL. Override it for GitHub Enterprise. |
+| `TOOLUP_GITHUB_AUTH` | none | none | Enables the GitHub OAuth auth provider. |
+| `TOOLUP_GITHUB_CACHE_TTL_SECONDS` | none | none | Seconds a resolved GitHub identity is cached. |
+| `TOOLUP_GITHUB_CLIENT_ID` | none | none | Client id of the GitHub OAuth app this deployment signs users in through; required when TOOLUP_GITHUB_AUTH is enabled. The client secret is read from the secret store, never from the environment. |
+| `TOOLUP_GITHUB_FETCH_PRIMARY_EMAIL` | none | none | Additionally fetches the primary email address, which requires the user:email scope. |
+| `TOOLUP_GITHUB_USER_AGENT` | none | none | User-Agent sent on GitHub API calls. |
+| `TOOLUP_HEALTH_STATE_TRACKING` | none | `1`, `on`, `true`, `yes`, `0`, `false`, `no`, `off` | Tracks health-check state transitions, so a probe can report how long a component has been unhealthy. |
+| `TOOLUP_INCLUDE_PLATFORM_DEFAULTS` | none | `1`, `on`, `true`, `yes`, `0`, `false`, `no`, `off` | Merges the SDK platform default config schema into the composed surface. |
+| `TOOLUP_INITIAL_PLATFORM_ADMIN` | none | none | User id (OIDC sub/oid) granted Platform Admin on first boot when no admin exists yet. |
+| `TOOLUP_INITIAL_TEAM_ID` | none | none | Stable id of the bootstrap team created on first boot. |
+| `TOOLUP_INITIAL_TEAM_NAME` | none | none | Display name of the bootstrap team created on first boot. |
+| `TOOLUP_JOB_SCHEDULER` | none | `enabled`, `on`, `yes`, `disabled`, `no`, `off` | Selects the in-process IJobScheduler. Dev-shaped: a multi-instance deployment needs a distributed scheduler companion. |
+| `TOOLUP_LDAP_ALLOW_PLAINTEXT` | none | none | Allows an unencrypted LDAP connection, which sends bind credentials in the clear. |
+| `TOOLUP_LDAP_ALLOW_UNTRUSTED_CERT` | none | none | Skips LDAP server certificate validation. |
+| `TOOLUP_LDAP_AUTH` | none | none | Enables the LDAP / Active Directory auth provider. |
+| `TOOLUP_LDAP_BIND_DN` | none | none | DN of the service account used to bind before searching. |
+| `TOOLUP_LDAP_BIND_SECRET_KEY` | none | none | ISecretStore key holding the service-account bind password. The password itself is never read from the environment. |
+| `TOOLUP_LDAP_CACHE_TTL_SECONDS` | none | none | Seconds a resolved LDAP identity is cached. |
+| `TOOLUP_LDAP_CERT_THUMBPRINT` | none | none | Pins the LDAP server certificate to this thumbprint. |
+| `TOOLUP_LDAP_CHANNEL` | none | none | Transport security used for the LDAP connection. |
+| `TOOLUP_LDAP_DISPLAY_ATTR` | none | none | LDAP attribute the display name is read from. |
+| `TOOLUP_LDAP_EMAIL_ATTR` | none | none | LDAP attribute the email address is read from. |
+| `TOOLUP_LDAP_HOST` | none | none | LDAP server hostname. |
+| `TOOLUP_LDAP_LOGIN_ATTR` | none | none | LDAP attribute the login name is read from. |
+| `TOOLUP_LDAP_MEMBEROF_ATTR` | none | none | LDAP attribute the group membership is read from. |
+| `TOOLUP_LDAP_NESTED_GROUPS` | none | none | Resolves nested group memberships when mapping roles. |
+| `TOOLUP_LDAP_PORT` | none | none | LDAP server port. Defaults to the standard port for the selected channel. |
+| `TOOLUP_LDAP_SEARCH_BASE` | none | none | Base DN for user searches. |
+| `TOOLUP_LDAP_TIMEOUT_SECONDS` | none | none | LDAP operation timeout, in seconds. |
+| `TOOLUP_LDAP_USER_ID_ATTR` | none | none | LDAP attribute the stable user id is read from. |
+| `TOOLUP_LDAP_USER_OBJECTCLASS` | none | none | objectClass used to filter user entries. |
+| `TOOLUP_LINEAGE` | none | `enabled`, `on`, `yes`, `disabled`, `no`, `off` | Enables the lineage store recording dataset and derivation provenance. |
+| `TOOLUP_LINEAGE_DURABILITY` | none | `enabled`, `on`, `yes`, `disabled`, `no`, `off` | Enables durable lineage, so a lineage link the store fails to record is retried until recorded or dead-lettered instead of logged and dropped. |
+| `TOOLUP_LOG_FORMAT` | none | none | Selects the default logger's output shape: human-readable text or structured JSON lines. |
+| `TOOLUP_LOG_LEVEL` | none | none | Floor for the default ConsoleLogger. Error is never silenced. An unrecognised value warns and uses Info. |
+| `TOOLUP_MAPPING_DRYRUN_BLOCK` | none | `enabled`, `on`, `yes`, `disabled`, `no`, `off` | When enabled, a failed column-mapping dry run blocks the import instead of only warning. |
+| `TOOLUP_MAX_FILE_BYTES` | none | none | Maximum accepted upload size in bytes for file-management endpoints. |
+| `TOOLUP_MAX_REQUEST_BODY_BYTES` | none | none | Kestrel per-request body cap in bytes. Unset leaves the framework's 30 MB default. |
+| `TOOLUP_MAX_SSE_CONNECTIONS_PER_SCOPE` | none | none | Maximum concurrent SSE connections per scope. |
+| `TOOLUP_META_WHATSAPP_ENDPOINT` | none | none | Meta Graph API base-URL override for the WhatsApp Cloud sink. |
+| `TOOLUP_META_WHATSAPP_GRAPH_API_VERSION` | none | none | Graph API version the Meta WhatsApp Cloud sink calls (overrides the pinned default). |
+| `TOOLUP_META_WHATSAPP_PHONE_NUMBER_ID` | none | none | WhatsApp Business phone number id for the Meta WhatsApp Cloud notification sink. |
+| `TOOLUP_METRICS_ENDPOINT` | none | `enabled`, `on`, `yes`, `disabled`, `no`, `off` | Exposes the Prometheus-style scrape endpoint for the registered IMetricsSink. |
+| `TOOLUP_MIGRATE_WEBHOOK_SECRETS` | none | `1`, `on`, `true`, `yes`, `0`, `false`, `no`, `off` | Migrates inline webhook secrets into the secret store on boot. |
+| `TOOLUP_MODULE` | none | none | Restricts the composed surface to a single named module. Intended for local iteration. |
+| `TOOLUP_MODULE_BINDING_ALLOW_UNBOUND` | none | `1`, `on`, `true`, `yes`, `0`, `false`, `no`, `off` | Allows modules that carry no signed binding manifest to load. |
+| `TOOLUP_MODULE_BINDING_ANCHORS` | `toolup-module-binding-anchors` | none | Semicolon-separated module-binding trust anchors, each mac:keyId:scope:key or asym:keyId:alg:base64pubkey. |
+| `TOOLUP_MSGRAPH_CALENDAR_CLIENT_ID` | none | none | Entra application (client) id the Microsoft Graph calendar bridge signs users in with. The client secret comes from ISecretStore, never from the environment. |
+| `TOOLUP_MSGRAPH_CALENDAR_ENDPOINT` | none | none | Microsoft Graph calendar bridge endpoint override, replacing both the Graph and the sign-in base URL for every request. |
+| `TOOLUP_MSGRAPH_CALENDAR_NOTIFICATION_URL` | none | none | Public HTTPS URL of the notification route Microsoft Graph delivers calendar change notifications to. Unset, the bridge declares itself polling-only and opens no subscriptions. |
+| `TOOLUP_MSGRAPH_CALENDAR_TENANT` | none | none | Entra tenant segment of the Microsoft Graph calendar bridge's sign-in authority: common, organizations, consumers, a tenant id or a verified domain. |
+| `TOOLUP_NOTIFICATION_CHANNEL` | none | none | Selects the INotificationChannel backend. 'redis' requires TOOLUP_REDIS_CONNECTION; unset uses the single-instance in-memory channel. |
+| `TOOLUP_NOTIFY_INVITER_ON_INVITE_EXPIRY` | none | `1`, `on`, `true`, `yes`, `0`, `false`, `no`, `off` | Opt in to emailing the inviter when a pending-by-email team invite expires unconsumed (needs an Email transactional sink). |
+| `TOOLUP_OAUTH_REDIRECT_BASE` | none | none | Absolute base URL used to build OAuth-connector redirect URIs (must match the provider's registered callback origin). |
+| `TOOLUP_OAUTH_REFRESHER` | none | `enabled`, `on`, `yes`, `disabled`, `no`, `off` | Enables the background OAuth token refresher for stored data-source credentials. |
+| `TOOLUP_OIDC_ADMIT_TEAM_MEMBERS` | none | `1`, `on`, `true`, `yes`, `0`, `false`, `no`, `off` | When true, a team membership or a live pending invite to the principal's email also makes it an app member, so adding someone in Team Management is enough for them to sign in. Requires a tenant rule (ClaimMapping.AllowedTenants). Unset: the directory alone decides. |
+| `TOOLUP_OIDC_API_ROLE_GRANTS` | none | none | Comma-separated allow-list of mapped directory roles (after group aliasing) that are ALSO granted as API roles, which [<RequiresRole>] gates read. Unset grants none: role mapping then governs page audiences only. A blank entry, an entry carrying whitespace, or PlatformAdmin (resolved server-side, never from a token) refuses startup. |
+| `TOOLUP_OIDC_AUDIENCE` | none | none | Expected OIDC token audience. Unset accepts any audience (preflight warns in authenticated modes). |
+| `TOOLUP_OIDC_GROUPS_CLAIM` | none | none | Claim whose values (group ids or names) also become directory roles (page audiences only, unless TOOLUP_OIDC_API_ROLE_GRANTS names them), e.g. `groups`. Unset maps no group claim. Same shape rules as TOOLUP_OIDC_ROLES_CLAIM; a group overage (`_claim_names` naming the claim) rejects the token rather than reading as no groups. |
+| `TOOLUP_OIDC_ISSUER` | none | none | OIDC provider discovery URL. Required when TOOLUP_AUTH_MODE=oidc; missing issuer refuses startup. |
+| `TOOLUP_OIDC_PREFLIGHT_TIMEOUT_MS` | none | none | Milliseconds the OIDC preflight waits for the issuer discovery document. |
+| `TOOLUP_OIDC_ROLES_CLAIM` | none | none | Claim whose values become directory roles — the roles audience-gated pages read — e.g. `roles` for Microsoft Entra app roles. A directory role is NOT an API role ([<RequiresRole>]) unless TOOLUP_OIDC_API_ROLE_GRANTS names it. Unset maps no role claim. A string or an array of strings; any other shape rejects the token (fail-closed). |
+| `TOOLUP_OIDC_TENANT_ID_CLAIM` | none | none | Claim name projected onto AuthenticatedUser.TenantId (e.g. `tid` on Microsoft Entra). Unset leaves TenantId unpopulated. Fail-closed: a token missing the named claim is rejected. |
+| `TOOLUP_OIDC_USER_ID_CLAIM` | none | none | Claim name projected onto AuthenticatedUser.UserId in place of `sub`, for IdPs whose `sub` is pairwise-pseudonymous (e.g. `oid` on Microsoft Entra). Unset keeps `sub`. Fail-closed: a token missing the named claim is rejected, never silently mapped back to `sub`. |
+| `TOOLUP_PEER_ROUTE_PREFIXES` | none | none | Comma-separated route prefixes served by the cross-deployment peer substrate. |
+| `TOOLUP_PLATFORM_KNOWLEDGE_BASE` | none | `enabled`, `on`, `yes`, `disabled`, `no`, `off` | Enables the platform-level knowledge base, the SDK-shipped document KB surface. |
+| `TOOLUP_PLATFORM_SURFACES` | none | none | Comma-separated surface profiles the deployment exposes, for example anonymous, user, multi-team or claim-bearer. |
+| `TOOLUP_PROCESS_PROFILE` | none | `allinone`, `all-in-one`, `web`, `webonly`, `worker`, `workeronly`, `dispatcher`, `dispatcheronly` | Which role this process plays when the deployment is split: everything, web only, worker only, or dispatcher only. |
+| `TOOLUP_PROFILE` | none | none | Name of the configuration profile this deployment imports — a named bundle of keys resolved one rung BELOW the manifest, so any explicit environment or manifest line still wins. A manifest selects one with its "$profile" entry instead, which takes precedence over this variable; an unrecognised name refuses startup and lists the available profiles. |
+| `TOOLUP_PUBLIC_BASE_URL` | none | none | Absolute base URL the deployment is reachable at. Used to build links in emails, share tokens and OAuth redirects. |
+| `TOOLUP_PUBLIC_PATH` | none | none | Filesystem path served as static public content. |
+| `TOOLUP_PUBLIC_RENDERING` | none | `no`, `off`, `disabled` | Disables server-side public page rendering. Enabling it requires a ContentRoot path, so it must be set in ServerConfig rather than here. |
+| `TOOLUP_RAG_REFUSE_ON_INDEX_CORRUPTION` | none | none | Refuses to start when the vector index fails its integrity check, instead of rebuilding it. |
+| `TOOLUP_RATE_LIMITER` | none | `enabled`, `on`, `yes`, `disabled`, `no`, `off` | Enables the request rate-limiter middleware. |
+| `TOOLUP_RATE_LIMIT_PERMITS` | none | none | Requests allowed per window. Set alongside the window and queue keys to switch rate limiting on. |
+| `TOOLUP_RATE_LIMIT_QUEUE` | none | none | How many requests may queue once the permit count is exhausted. |
+| `TOOLUP_RATE_LIMIT_STORE` | none | `no`, `off`, `disabled`, `inmemory`, `in-memory`, `external` | Selects where rate-limit counters live. The in-memory store is per-instance and therefore wrong for a multi-instance deployment. |
+| `TOOLUP_RATE_LIMIT_WINDOW_SECONDS` | none | none | Length of the rate-limit window, in seconds. |
+| `TOOLUP_REDIS_CONNECTION` | `toolup-redis-connection` | none | Redis connection string for the distributed notification channel / caches / distributed lock used when TOOLUP_NOTIFICATION_CHANNEL=redis or TOOLUP_DISTRIBUTED_LOCK=redis. |
+| `TOOLUP_REPLICA_COUNT` | none | none | Number of instances this deployment runs behind a load balancer. >1 makes multi-instance config validators refuse single-instance substrates. |
+| `TOOLUP_REQUIRE_DIRECTORY_PROOF_FOR_DIRECT_ADD` | none | `enabled`, `on`, `yes`, `true`, `1`, `disabled`, `off`, `no`, `false`, `0` | Requires a directory existence proof before a direct member add writes a membership row (refuses unknown ids; needs an IUserDirectory). |
+| `TOOLUP_REQUIRE_HTTPS` | none | `1`, `on`, `true`, `yes`, `0`, `false`, `no`, `off` | When true, the platform enforces HTTPS (redirect + HSTS) for browser-facing surfaces. |
+| `TOOLUP_RESULT_STORE` | none | `no`, `inmemory`, `in-memory`, `persistent` | Selects the result store backing long-running job output retrieval. |
+| `TOOLUP_SECRETS_MASTER_KEY` | `toolup-secrets-master-key` | none | Base64-encoded 32-byte master key for the encrypted local secret store. Unset stores secrets as plaintext at rest (preflight warns). |
+| `TOOLUP_SECRETS_PATH` | none | none | Filesystem path the file/encrypted secret store reads and writes secrets under. |
+| `TOOLUP_SECRET_STORE` | none | none | Selects the ISecretStore backend. Cloud values require their companion's own env vars; unset uses the encrypted local file store. |
+| `TOOLUP_SECURITY_HARDENING` | none | `no`, `off`, `disabled`, `default`, `on`, `strict` | Security-header and hardening posture applied to every response. |
+| `TOOLUP_SENDGRID_ENDPOINT` | none | none | SendGrid API endpoint override. |
+| `TOOLUP_SENDGRID_FROM` | none | none | Default From address for SendGrid-delivered notifications. |
+| `TOOLUP_SENDGRID_FROM_NAME` | none | none | Default From display name for SendGrid-delivered notifications. |
+| `TOOLUP_SERVERLESS_HOST` | none | `kestrel`, `serverless` | Host shape the server assumes: the standard Kestrel host, or a serverless host that skips long-lived background services. |
+| `TOOLUP_SHARE_TOKEN_STORE` | none | `enabled`, `on`, `yes`, `disabled`, `no`, `off` | Enables the IShareTokenStore substrate backing publishable share links (signed tokens + claim store). |
+| `TOOLUP_SKIP_PREFLIGHT` | none | none | Skips the entire startup config preflight. Intended for local iteration; a production deployment that sets it boots unvalidated. |
+| `TOOLUP_SLOW_RATE_LIMIT_MS` | none | none | Milliseconds a request may wait on the rate limiter before that wait is logged as slow. |
+| `TOOLUP_SLOW_REQUEST_MS` | none | none | Milliseconds above which a request is logged as slow. |
+| `TOOLUP_SMOKE_TEST` | none | `enabled`, `on`, `yes`, `disabled`, `no`, `off` | Enables the post-boot smoke-test surface, which is itself guarded by TOOLUP_SMOKE_TOKEN. |
+| `TOOLUP_SMOKE_TOKEN` | `toolup-smoke-token` | none | Bearer token guarding the post-deploy smoke-test endpoint (GET /api/_internal/smoke). |
+| `TOOLUP_SMTP_FROM` | none | none | Default From address for SMTP-delivered notifications. |
+| `TOOLUP_SMTP_FROM_NAME` | none | none | Default From display name for SMTP-delivered notifications. |
+| `TOOLUP_SMTP_HOST` | none | none | SMTP server hostname for the email notification sink. |
+| `TOOLUP_SMTP_PASSWORD` | `toolup-smtp-password` | none | SMTP password. |
+| `TOOLUP_SMTP_PORT` | none | none | SMTP server port. |
+| `TOOLUP_SMTP_TLS` | none | none | TLS mode used for the SMTP connection. |
+| `TOOLUP_SMTP_USERNAME` | none | none | SMTP username. |
+| `TOOLUP_SSE_AUTH` | none | none | When set to a cookie value, the OIDC provider also accepts the JWT from the toolup-auth-token cookie so EventSource SSE handshakes authenticate. Unset keeps bearer-header-only. |
+| `TOOLUP_STATIC_PATH_BEHAVIOUR` | none | none | How a missing static-content path is treated at boot: warn, refuse to start, or skip silently. |
+| `TOOLUP_STORE_EVICTION_MINUTES` | none | none | Idle minutes before an ephemeral in-memory store entry is evicted. |
+| `TOOLUP_STRICT_CONFIG` | none | none | Escalates the unknown-config-key preflight guard from a warning to a startup refusal. Off: a set TOOLUP_* variable whose name is in no registry entry is warned about once at preflight. On: it refuses the boot. |
+| `TOOLUP_TEAM_CREATION_POLICY` | none | `platformadminonly`, `platform-admin-only`, `admin`, `anyauthenticateduser`, `any`, `authenticated` | Who may create a team: platform admins only, or any authenticated user. |
+| `TOOLUP_TRACE_CATEGORIES` | none | none | Comma/semicolon/space-separated whitelist of trace categories to emit. Matched case-sensitively against the categories composed emission sites declare with Logger.registerCategory; the SDK's own canonical category is ai.agent (per-provider-call tracing in the AI agent loop), and a companion or consumer adds its own. A value matching no declared category emits nothing and is reported by the trace-categories startup validator; the composed set with a currently-enabled marker is on the /dev/inspect Trace categories panel. Empty emits no Trace output. |
+| `TOOLUP_TRUSTED_PROXY_CIDRS` | none | none | Comma-separated CIDR ranges whose X-Forwarded-* headers are trusted. |
+| `TOOLUP_TRUST_FORWARDED_HEADERS` | none | `1`, `on`, `true`, `yes`, `0`, `false`, `no`, `off` | When true, trusts X-Forwarded-* headers from the upstream proxy. Only safe behind a proxy that strips/re-injects them (preflight warns without RequireHttps). |
+| `TOOLUP_TWILIO_ACCOUNT_SID` | none | none | Twilio account SID for the SMS notification sink. |
+| `TOOLUP_TWILIO_ENDPOINT` | none | none | Twilio API endpoint override. |
+| `TOOLUP_TWILIO_FROM` | none | none | Originating phone number for Twilio-delivered SMS. |
+| `TOOLUP_TWILIO_WHATSAPP_CONTENT_SIDS` | none | none | Template name to Twilio content SID map for the Twilio WhatsApp notification sink, as comma-separated name[@language]=HX... pairs. |
+| `TOOLUP_TWILIO_WHATSAPP_FROM` | none | none | WhatsApp-enabled sender number (E.164) for the Twilio WhatsApp notification sink; shares the Twilio account SID and auth token with the SMS sink. |
+| `TOOLUP_USAGE_METERING` | none | `enabled`, `on`, `yes`, `disabled`, `no`, `off` | Enables per-scope usage metering, the counters feeding quota and billing surfaces. |
+| `TOOLUP_WEBHOOKS` | none | `enabled`, `on`, `yes`, `disabled`, `no`, `off` | Enables outbound webhook delivery (subscriptions, signing, retry). |
+| `TOOLUP_WEBHOOK_URL_ALLOWED_HOSTS` | none | none | Comma-separated host allow-list for outbound webhook URLs. Unset allows any host. |
+
+### §P9.3 Dependencies
+
+What a selection needs outside the process, by the format's dependency kind (environment §E6.2). Each row is one
+`demands` entry of the data. "Carried by" names the host's settings that reach the dependency when the host's own
+backend serves the slot; a companion composed in their place takes its connection through the composition's secret
+store, as every companion does, and no setting of the host carries it.
+
+| Selector | Kind | Carried by |
+|---|---|---|
+| `slot:blobStorage` | `blobStore` | `TOOLUP_BLOB_STORAGE`, with `TOOLUP_AZURE_STORAGE_CONNECTION_STRING`; `TOOLUP_GCS_BUCKET` and `TOOLUP_GCS_CREDENTIALS_JSON`; or `TOOLUP_AWS_S3_BUCKET`, `TOOLUP_AWS_S3_REGION` and `TOOLUP_AWS_S3_ENDPOINT` |
+| `slot:secretStore` | `secretStore` | `TOOLUP_SECRET_STORE`, with `TOOLUP_SECRETS_PATH` and `TOOLUP_SECRETS_MASTER_KEY`; `TOOLUP_AZURE_KEY_VAULT_URL`; or `TOOLUP_AWS_SECRETS_REGION` |
+| `slot:notificationChannel` | `messageQueue` | `TOOLUP_NOTIFICATION_CHANNEL`, with `TOOLUP_REDIS_CONNECTION` |
+| `slot:dataSource` | `externalSource` | no setting: the data source's own configuration, through the secret store |
+| `knob:FactStoreBackend=Postgres` | `relationalStore` | no setting: the fact-store companion's connection, from the composition root |
+
+The other slots of §P2.3 demand nothing the format has a kind for. `aiProvider`, `embeddingProvider`, `vectorStore`,
+`authProvider`, `auditSink`, `metricsSink` and `transactionalSink` each reach a service a third party runs, or a store
+of vectors, which no dependency kind of format 0.1 names; `jobScheduler` runs in the process. A deployment that runs
+several instances needs a shared cache and lock as well (`TOOLUP_DISTRIBUTED_LOCK` with `TOOLUP_REDIS_CONNECTION`), but
+that is chosen by a setting's value, not by a selection, so it is no demand of the data: §P9.6 states where it is
+required.
+
+### §P9.4 The host's checks
+
+What the host answers when its own entry point is started with each argument vector (environment §E7.1). Every check
+needs the settings and nothing running: the host resolves its configuration, answers, and exits without binding a
+listener. Each is one `checks` entry of the data.
+
+| Check | Arguments | Prints | Exit codes |
+|---|---|---|---|
+| `print-config` | `--print-config` | `text` | 0 pass |
+| `print-config-json` | `--print-config` `--json` | `json` | 0 pass |
+| `validate-config` | `--validate-config` | `text` | 0 pass, 1 fail |
+| `validate-config-json` | `--validate-config` `--json` | `json` | 0 pass, 1 fail |
+| `verify-deployment` | `--verify-deployment` | `text` | 0 pass, 1 fail |
+| `verification-report-json` | `--describe` `--describe-section` `verification-report` | `json` | 0 pass, 1 fail, 2 inconclusive |
+
+- **`print-config`** reads every setting the host reads, through the same resolution the host starts with (the
+  environment, then a configuration manifest, then a configuration profile, then the default), and prints each with its
+  effective value and the layer that supplied it. It judges nothing and exits 0. `--diff` beside it prints only the
+  settings some layer supplied. `print-config-json` prints the same as one object: `kind` is
+  `effectiveConfiguration`; `manifest` (`path`, `sha256`) and `profile` (`name`, `selectedBy`) are null when none is
+  loaded; each of `settings` has `name`, `category`, `secret`, `set`, `source` and, for a setting that is not a
+  secret only, `value`.
+- **`validate-config`** runs every configuration validator the composition registers and prints one line per
+  validator, ok, warning or error. It exits 0 when none answered an error and 1 when one did; the host would then
+  refuse to start. `validate-config-json` prints one object: `kind` is `configValidation`; `outcome` is `pass` or
+  `fail`; `counts` holds `ok`, `warning` and `error`; each of `validators` has `name`, `status`, `message` and
+  `elapsedMs`; `profile` names the configuration profile in force, or is null.
+- **`verify-deployment`** builds the host without binding a listener, reads every verification section the
+  composition composes, and prints the deployment verification report: each section's verdict, its findings, what the
+  report does not prove, and the outcome. It exits 1 when a composed section failed or did not answer, or the host
+  could not be built, and 0 otherwise. `verification-report-json` prints the same report as one JSON document, with the
+  same exit codes, and 2 when its arguments name no document the host describes.
+
+**`print-config` prints no secret's value.** Its text form prints a secret that is set as `<redacted>`, and its JSON
+form gives a secret no `value` member at all, set or not. The JSON form of `validate-config` prints each validator's
+message exactly as the text form does, and adds no value of its own.
+
+A setting outside its rule (§P9.2) is refused while the host resolves its configuration, before any check answers: the
+process ends with the runtime's code for an unhandled error and names the setting on its error stream. No check names
+that code, so a reader reports it `inconclusive` (environment §E7.1); a reader that holds the data checks the rule
+itself before it runs a check.
+
+### §P9.5 Settings a composition names
+
+Three members of this profile name a setting rather than carry a value: `keyEnv` (§P3.5), `userIdSetting` (§P3.13)
+and `signingKeySetting` (§P3.20). The setting's name is the composition's, so the data cannot list it; a contract
+resolved for a composition that carries one of these members declares the named setting itself, `required`, supplied by
+the `operator`, and, for `keyEnv` and `signingKeySetting`, as a secret whose slot is the setting's name. This is the
+entry the sections above mean by the deployment's environment contract. The host reads it once, at start, and a start
+with a required one unset is refused as each section says.
+
+### §P9.6 Postures
+
+The format's postures (environment §E4.5) are `local`, `demo` and `production`. **The host reads no posture**: it
+does not know which one it is in, and the data states nothing by posture. What it distinguishes are the three
+configuration profiles it ships, each a named bundle of settings a deployment imports with `TOOLUP_PROFILE`, resolved
+below the environment and the configuration manifest so that an explicit setting still wins. A deployment takes the
+posture it serves by importing one, or none:
+
+| Configuration profile | Serves | Requires | What it relaxes |
+|---|---|---|---|
+| `dev-single-instance` | `local` | none | One instance, so the notification channel and the lock are in-process and nothing outside the process is needed for them; the `/dev/*` inspection endpoints are open and logs are verbose. |
+| `production-multi-instance` | `production` | `TOOLUP_REDIS_CONNECTION` | Nothing: it requires the shared channel, lock and rate-limit store, enforces HTTPS and sets strict hardening. |
+| `serverless` | `production` | `TOOLUP_BLOB_STORAGE` | The background job scheduler, which it disables, since nothing in the process outlives an invocation; it persists the event and result stores instead. |
+
+A `demo` deployment imports no profile of its own: it is a `local` or a `production` one, as its instance count
+decides. Two kinds of setting relax a check in any posture. With no `TOOLUP_AUTH_MODE` the host trusts a
+caller-supplied identity, which is the `local` posture's arrangement, and the refusals that guard an authenticated
+deployment do not apply. Each `TOOLUP_ACCEPT_*` setting is an explicit acknowledgement that lowers one start-up refusal
+to a warning, which `validate-config` then reports as `warning`.
+
+### §P9.7 States that are not faults
+
+Conditions the host reports that pass every check and still leave something not working, with the report member that
+shows each:
+
+| State | Shown by |
+|---|---|
+| A verification section whose substrate the composition does not compose | `verify-deployment`: the section's verdict `not-composed`, with what would have to be composed; outcome `nothing-composed` when no section is composed |
+| A composed section read with nothing to affirm (an empty ledger, a log with no rows) | `verify-deployment`: the section's verdict `observed`; outcome `partially-verified` |
+| A validator that judged a value weak but not wrong (an acknowledged refusal, a secret store that does not encrypt at rest, an unbound token audience) | `validate-config`: the validator's `warning` line; `validate-config-json`: its `status` `warning` and `counts.warning` |
+| A setting left on its default, where the deployment may have meant to set it | `print-config-json`: the setting's `set` false and `source` `default`; `print-config --diff` omits it |
+| A token setting holding a value the host does not recognise, which it replaced by its default | the warning the host logs at start, naming the setting and the default it used; no check reports it |
+
 
 ---
 
