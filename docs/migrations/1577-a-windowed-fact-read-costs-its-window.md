@@ -95,3 +95,44 @@ restarts.
 **4. The population read is affected, and gains.** It shares the clause, so its range is closed above as well:
 a one-day read of one metric reads the asked day's heads on any day of the history. Its latest-period read was
 already narrow and stays so.
+
+## What changed
+
+- `Sql.migration` gains `CREATE INDEX CONCURRENTLY IF NOT EXISTS <table>_span_idx`. Its statements already ran one
+  at a time outside a transaction, which `CONCURRENTLY` requires.
+- The period clause gains the two bounds when the read names a metric and the store found the index present and
+  valid at construction. Every reader goes through that clause: the point and series reads, the full-history read
+  (`IncludeSuperseded`), the subject-branch reads, and the population read's summary, method mix and top k.
+- Construction reads `pg_index.indisvalid` for the index after the schema step, in both schema modes, and reports a
+  missing or invalid index through `Trace`: `[PostgresFactStore] Index '<table>_span_idx' on table '<table>' is
+  missing, or INVALID after a failed CONCURRENTLY build: …`.
+- No public member moves. `ExplainQuery` and `ExplainPopulation` show the bound in the plans they return.
+
+## Held live
+
+`PostgresFactStoreTests.fs`, under `TOOLUP_TEST_POSTGRES`, on PostgreSQL 17.12:
+
+- Over 8 subjects of 1,095 daily periods, a 30-day read of one series examines 32 rows, the window and the reads of
+  the longest period, at the start, the middle and the end of the series (15, 17 and 15 buffers). The test holds
+  the last 30 days to at most twice the window and to no more than the first 30. With the index dropped, the store
+  started `VerifyOnly` names it at start-up, and the same middle read examines 577 rows; the planner answers
+  either end of the history from the index that is narrow there, but no index is narrow in the middle. A one-day
+  population read on the first day reads 12 to 15 buffers bounded and 123 without the index. `AutoMigrate` then
+  builds the index on that table and the read is bounded again.
+- Over two subjects holding days, weeks that start mid-week, thirty-day months, a 200-day period and a 400-day
+  one, with a day and a 200-day period superseded and four rows deleted (both 400-day periods among them, so the
+  bound tightens), 170 windows of 1, 2, 7, 30 and 75 days from before the history to after it answer the same
+  facts, in the same order, with and without the bound: the point read, the full-history read and the subject
+  branch read as of now and as of before the supersessions, and the population read as of both.
+- Both tests were run once with the bound switched off in the store, and both failed: the last 30 days examined
+  240 rows, and the bounded plan named no longest-period read.
+
+## What a deployment does
+
+Nothing, in either schema mode, and nothing reads differently: the phase is not consumer-facing.
+
+- **`AutoMigrate`** (the default) builds the index at the first start of the release, without blocking writes. A
+  table so large that the build outlasts the data source's command timeout is indexed out of band first, with the
+  statement in the companion README; the migration's `IF NOT EXISTS` then finds it.
+- **`VerifyOnly`** starts as before and reports the missing index at start-up; its reads cost what they cost
+  before until it runs the statement in the companion README and restarts.
