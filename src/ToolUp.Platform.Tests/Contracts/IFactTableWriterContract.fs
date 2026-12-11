@@ -1873,15 +1873,17 @@ let notifyingWriterFactory: FactTableWriterFactory =
         }
 
 /// The delegate writer holding every declared table over `storage`, read
-/// through the delegated store over a `BlobFactStore`, and that inner store.
-let private delegateWorldOn
+/// through the delegated store over a `BlobFactStore` on `innerStorage`,
+/// auditing to `events`; and that inner store.
+let private delegateWorldOver
     (storage: IBlobStorage)
+    (innerStorage: IBlobStorage)
+    (events: IEventStore)
     (clock: unit -> DateTime)
     (tables: FactTableDefinition list)
     (metrics: IMetricRegistry)
     =
-    let events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
-    let inner = BlobFactStore.createWithRegistry storage events (Some metrics)
+    let inner = BlobFactStore.createWithRegistry innerStorage events (Some metrics)
 
     let tableRegistry =
         FactTableRegistry.build
@@ -1917,6 +1919,17 @@ let private delegateWorldOn
     }
 
     fixture, inner
+
+/// The delegate writer holding every declared table over `storage`, read
+/// through the delegated store over a `BlobFactStore` on the same storage,
+/// and that inner store.
+let private delegateWorldOn
+    (storage: IBlobStorage)
+    (clock: unit -> DateTime)
+    (tables: FactTableDefinition list)
+    (metrics: IMetricRegistry)
+    =
+    delegateWorldOver storage storage (InMemoryEventStore.InMemoryEventStore()) clock tables metrics
 
 /// The delegate writer holding every declared table over `storage`, read
 /// through the delegated store over a `BlobFactStore`.
@@ -2126,6 +2139,920 @@ let private conditionalBindings: (string * (unit -> IBlobStorage * (unit -> unit
             with _ ->
                 ()))
 ]
+
+// ─── The schedule explorer ───────────────────────────────────────────
+//
+// Writer calls on one delegated table, each an actor, against one store that
+// parks every call an actor makes until the explorer grants it. The explorer
+// chooses the parked call that goes next, and how the store answers it, from
+// a seeded random source, so a seed replays exactly: an actor has at most one
+// call parked at a time (the scenario keeps every parallel read of a commit
+// to one element, and a second parked call fails the schedule), and after a
+// grant the explorer waits for that actor to park again or finish before it
+// chooses again. A failing schedule names its seed and prints its trace.
+
+/// How the explorer's store mints an etag.
+type private EtagMinting =
+    /// From the content, as the in-memory, local-file and S3 bindings do: a
+    /// write of the same bytes keeps the etag.
+    | ContentHash
+    /// A new etag on every write, as the Azure and GCS bindings do.
+    | EveryWrite
+
+/// How the explorer's store answers one parked call.
+type private Answer =
+    /// As the store does.
+    | Go
+    /// Applies a write, then answers a failure: a timeout after the store
+    /// applied it.
+    | AppliedButFailed
+    /// Fails, and applies nothing.
+    | Failed
+    /// Answers a failure now; the write may still be applied at a later step
+    /// (a conditional one only if its condition holds then), or never.
+    | Late
+    /// Throws.
+    | Thrown
+    /// Cancels the actor: its handlers do not run.
+    | Cancelled
+    /// Never answers: the actor stops there.
+    | Stopped
+
+/// The faults a write may meet, and a read.
+let private writeFaults = [| AppliedButFailed; Failed; Late; Thrown; Cancelled; Stopped |]
+
+let private readFaults = [| Failed; Thrown; Cancelled; Stopped |]
+
+/// Faults the explorer injects into one schedule, at most.
+[<Literal>]
+let private ExploreFaults = 3
+
+/// The chance that a granted call meets a fault, while faults remain.
+let private ExploreFaultRate = 0.15
+
+/// Steps a schedule may take before it is failed as not finishing.
+[<Literal>]
+let private ExploreSteps = 4000
+
+/// How long an actor may run without parking or finishing.
+let private ExploreWatchdog = TimeSpan.FromSeconds 10.0
+
+/// The store the explorer schedules, and the scheduler. A call made outside
+/// any actor (the set-up, the recovery, the checks) is never parked.
+type private Explorer(seed: int, minting: EtagMinting, tableRoot: string, tableId: string) =
+    let rng = Random(seed)
+    let gate = obj ()
+    let blobs = Collections.Generic.Dictionary<string, byte[] * string>()
+    let mutable written = 0L
+    let actor = Threading.AsyncLocal<string>()
+    let running = Collections.Generic.HashSet<string>()
+    let finished = Collections.Generic.HashSet<string>()
+
+    let parked =
+        Collections.Generic.SortedDictionary<string, string * string * Threading.Tasks.TaskCompletionSource<Answer>>(
+            StringComparer.Ordinal
+        )
+
+    let cancels =
+        Collections.Generic.Dictionary<string, Threading.CancellationTokenSource>()
+
+    let late = ResizeArray<string * (unit -> unit)>()
+    let trace = ResizeArray<string>()
+    let violations = ResizeArray<string>()
+    let mutable faults = 0
+    let mutable lateInPlay = false
+    let mutable stoppedOrCancelled = false
+    let mutable sealedSequences: Set<int64> = Set.empty
+    let mutable headSequence: int64 option = None
+
+    let key (container: string) (name: string) = container + "\n" + name
+    let headName = sprintf "%sheads/%s.json" tableRoot tableId
+
+    /// The sequence a name of the table's commit areas is written at.
+    let sequenceOf (name: string) =
+        [ "chunks"; "index"; "commits" ]
+        |> List.tryPick (fun area ->
+            let prefix = sprintf "%s%s/%s/" tableRoot area tableId
+
+            if name.StartsWith(prefix, StringComparison.Ordinal) then
+                let digits =
+                    name.Substring(prefix.Length)
+                    |> Seq.takeWhile Char.IsDigit
+                    |> Array.ofSeq
+                    |> String
+
+                match Int64.TryParse digits with
+                | true, n -> Some n
+                | _ -> None
+            else
+                None)
+
+    let headOf (bytes: byte[]) =
+        match FactTableBlobIo.deserialize<DelegatePeriodHead> headName bytes with
+        | Ok head -> Some head
+        | Error _ -> None
+
+    let recordStatus (container: string) (runId: string) =
+        match blobs.TryGetValue(key container (sprintf "%sruns/%s.json" tableRoot runId)) with
+        | true, (bytes, _) ->
+            match FactTableBlobIo.deserialize<FactTableRunRecord> "record" bytes with
+            | Ok record -> Some record.Status
+            | Error _ -> None
+        | _ -> None
+
+    // Called under the gate, before a write is applied: the checks made on
+    // every write the store applies.
+    let checkWrite (container: string) (name: string) (bytes: byte[]) =
+        if name = headName then
+            match headOf bytes with
+            | Some next ->
+                let before =
+                    match blobs.TryGetValue(key container name) with
+                    | true, (old, _) -> headOf old
+                    | _ -> None
+
+                match before with
+                | Some previous when
+                    previous.Current.Run.RunId <> next.Current.Run.RunId
+                    || previous.Current.Commit.Watermark.Sequence
+                       <> next.Current.Commit.Watermark.Sequence
+                    ->
+                    match recordStatus container previous.Current.Run.RunId with
+                    | Some(FactTableRunStatus.Committed _) -> ()
+                    | status ->
+                        violations.Add(
+                            sprintf
+                                "INV-S: the head moved from run %s at %d to run %s at %d while the run it named reads %A"
+                                previous.Current.Run.RunId
+                                previous.Current.Commit.Watermark.Sequence
+                                next.Current.Run.RunId
+                                next.Current.Commit.Watermark.Sequence
+                                status
+                        )
+                | _ -> ()
+
+                sealedSequences <- sealedSequences.Add next.Current.Commit.Watermark.Sequence
+                headSequence <- Some next.Current.Commit.Watermark.Sequence
+            | None -> violations.Add "the head written does not parse"
+        else
+            match sequenceOf name with
+            | Some k when sealedSequences.Contains k ->
+                match blobs.TryGetValue(key container name) with
+                | true, (old, _) when old <> bytes ->
+                    violations.Add(sprintf "sealed: '%s', of a sequence a head has named, was overwritten" name)
+                | _ -> ()
+            | _ -> ()
+
+    let checkDelete (name: string) =
+        match sequenceOf name, headSequence with
+        | Some k, Some current when k = current ->
+            violations.Add(sprintf "sealed: '%s', of the sequence the head names, was deleted" name)
+        | _ -> ()
+
+    let etagOf (bytes: byte[]) =
+        match minting with
+        | ContentHash -> Convert.ToHexString(Security.Cryptography.SHA256.HashData bytes)
+        | EveryWrite ->
+            written <- written + 1L
+            sprintf "w%d" written
+
+    let applyPut (container: string) (name: string) (bytes: byte[]) =
+        lock gate (fun () ->
+            checkWrite container name bytes
+            let etag = etagOf bytes
+            blobs[key container name] <- (Array.copy bytes, etag)
+            etag)
+
+    let applyConditional (container: string) (name: string) (bytes: byte[]) (condition: ETagCondition) =
+        lock gate (fun () ->
+            let current =
+                match blobs.TryGetValue(key container name) with
+                | true, (_, etag) -> Some etag
+                | _ -> None
+
+            let holds =
+                match condition, current with
+                | IfAbsent, None -> true
+                | IfMatch expected, Some etag -> expected = etag
+                | _ -> false
+
+            if holds then
+                checkWrite container name bytes
+                let etag = etagOf bytes
+                blobs[key container name] <- (Array.copy bytes, etag)
+                Ok etag
+            else
+                Error(ETagMismatch current))
+
+    let applyDelete (container: string) (name: string) =
+        lock gate (fun () ->
+            if blobs.ContainsKey(key container name) then
+                checkDelete name
+                blobs.Remove(key container name) |> ignore)
+
+    /// Wait for the explorer's grant of a call; a call outside any actor
+    /// goes at once.
+    let park (op: string) (name: string) : Async<Answer> =
+        match actor.Value with
+        | null -> async.Return Go
+        | who ->
+            let waiting =
+                lock gate (fun () ->
+                    if parked.ContainsKey who then
+                        violations.Add(
+                            sprintf
+                                "actor %s had two calls parked at once (%s '%s'): the schedule cannot replay"
+                                who
+                                op
+                                name
+                        )
+
+                        None
+                    else
+                        let tcs =
+                            Threading.Tasks.TaskCompletionSource<Answer>(
+                                Threading.Tasks.TaskCreationOptions.RunContinuationsAsynchronously
+                            )
+
+                        parked[who] <- (op, name, tcs)
+                        running.Remove who |> ignore
+                        Threading.Monitor.PulseAll gate
+                        Some tcs)
+
+            match waiting with
+            | None -> async.Return Go
+            | Some tcs -> Async.AwaitTask tcs.Task
+
+    /// The answer's effect on the actor, once the store has acted on it.
+    let cancelled () : Async<'T> = async {
+        do! Async.Sleep 1
+        return failwith "the explorer cancelled this actor"
+    }
+
+    let fault (answer: Answer) : Async<'T> =
+        match answer with
+        | Thrown -> async { return raise (IO.IOException "the explorer threw") }
+        | Cancelled -> cancelled ()
+        | _ -> async { return failwith "not a thrown fault" }
+
+    let read (op: string) (name: string) (onGo: unit -> 'T) (onFail: unit -> 'T) : Async<'T> = async {
+        match! park op name with
+        | Go -> return lock gate onGo
+        | Thrown
+        | Cancelled as answer -> return! fault answer
+        | _ -> return onFail ()
+    }
+
+    let write
+        (op: string)
+        (name: string)
+        (apply: unit -> 'T)
+        (afterApplied: 'T -> 'R)
+        (failed: unit -> 'R)
+        : Async<'R> =
+        async {
+            match! park op name with
+            | Go -> return afterApplied (apply ())
+            | AppliedButFailed ->
+                apply () |> ignore
+                return failed ()
+            | Late ->
+                lock gate (fun () ->
+                    lateInPlay <- true
+                    late.Add((sprintf "%s '%s'" op name, (fun () -> apply () |> ignore))))
+
+                return failed ()
+            | Thrown
+            | Cancelled as answer -> return! fault answer
+            | _ -> return failed ()
+        }
+
+    member _.Seed = seed
+    member _.Draw(n: int) = rng.Next n
+    member _.Chance(p: float) = rng.NextDouble() < p
+    member _.Violations = List.ofSeq violations
+    member _.Trace = List.ofSeq trace
+    member _.Faults = faults
+    member _.LateInPlay = lateInPlay
+    member _.StoppedOrCancelled = stoppedOrCancelled
+    member _.Note(line: string) = lock gate (fun () -> trace.Add line)
+
+    member _.Fail(line: string) =
+        lock gate (fun () -> violations.Add line)
+
+    /// Every blob, name and bytes, in name order.
+    member _.Snapshot() =
+        lock gate (fun () ->
+            blobs
+            |> Seq.map (fun kv -> kv.Key, Convert.ToBase64String(fst kv.Value))
+            |> Seq.sortBy fst
+            |> List.ofSeq)
+
+    /// Start an actor: `work` runs with every store call it makes parked.
+    member _.Start(name: string, work: Async<string>) : Threading.Tasks.Task<string> =
+        let cts = new Threading.CancellationTokenSource()
+
+        lock gate (fun () ->
+            running.Add name |> ignore
+            cancels[name] <- cts)
+
+        let wrapped = async {
+            try
+                return! work
+            finally
+                lock gate (fun () ->
+                    running.Remove name |> ignore
+                    finished.Add name |> ignore
+                    Threading.Monitor.PulseAll gate)
+        }
+
+        let start () =
+            actor.Value <- name
+            Async.StartAsTask(wrapped, cancellationToken = cts.Token)
+
+        Threading.Tasks.Task.Run<string>(Func<Threading.Tasks.Task<string>> start)
+
+    /// Drive the actors started until each has finished or stopped.
+    member _.Run(advanceClock: unit -> unit) =
+        let mutable steps = 0
+        let mutable clockMoves = 0
+        let mutable going = true
+
+        while going do
+            let choice =
+                lock gate (fun () ->
+                    let clock = Diagnostics.Stopwatch.StartNew()
+
+                    while running.Count > 0 && clock.Elapsed < ExploreWatchdog do
+                        Threading.Monitor.Wait(gate, TimeSpan.FromMilliseconds 200.0) |> ignore
+
+                    if running.Count > 0 then
+                        violations.Add(
+                            sprintf "watchdog: %s made no progress for %O" (String.Join(", ", running)) ExploreWatchdog
+                        )
+
+                        None
+                    elif parked.Count = 0 then
+                        None
+                    else
+                        Some(List.ofSeq parked.Keys))
+
+            match choice with
+            | None -> going <- false
+            | Some actors ->
+                steps <- steps + 1
+
+                if steps > ExploreSteps then
+                    violations.Add(sprintf "the schedule did not finish in %d steps" ExploreSteps)
+                    going <- false
+                else
+                    let roll = rng.NextDouble()
+
+                    if late.Count > 0 && roll < 0.08 then
+                        let i = rng.Next late.Count
+                        let label, apply = late[i]
+                        late.RemoveAt i
+                        apply ()
+                        trace.Add(sprintf "%d: late %s applied" steps label)
+                    elif clockMoves < 2 && roll < 0.11 then
+                        clockMoves <- clockMoves + 1
+                        advanceClock ()
+                        trace.Add(sprintf "%d: the clock moves two days on" steps)
+                    else
+                        let who = actors[rng.Next actors.Length]
+                        let op, name, tcs = lock gate (fun () -> parked[who])
+
+                        let faults' =
+                            if op = "read" || op = "exists" || op = "list" then
+                                readFaults
+                            else
+                                writeFaults
+
+                        let answer =
+                            if faults < ExploreFaults && rng.NextDouble() < ExploreFaultRate then
+                                faults <- faults + 1
+                                faults'[rng.Next faults'.Length]
+                            else
+                                Go
+
+                        trace.Add(sprintf "%d: %s %s '%s' -> %A" steps who op name answer)
+
+                        lock gate (fun () ->
+                            parked.Remove who |> ignore
+
+                            match answer with
+                            | Stopped ->
+                                stoppedOrCancelled <- true
+                                finished.Add who |> ignore
+                            | Cancelled ->
+                                stoppedOrCancelled <- true
+                                running.Add who |> ignore
+                                cancels[who].Cancel()
+                            | _ -> running.Add who |> ignore)
+
+                        if answer <> Stopped then
+                            tcs.SetResult answer
+
+    /// The late writes not yet applied: each applied now, or dropped.
+    member _.SettleLate() =
+        for label, apply in List.ofSeq late do
+            if rng.NextDouble() < 0.5 then
+                apply ()
+                trace.Add(sprintf "recovery: late %s applied" label)
+            else
+                trace.Add(sprintf "recovery: late %s dropped" label)
+
+        late.Clear()
+
+    interface IConditionalBlobStorage with
+        member _.DownloadWithETag(container, blobName) =
+            read
+                "read"
+                blobName
+                (fun () ->
+                    match blobs.TryGetValue(key container blobName) with
+                    | true, (bytes, etag) -> Ok(Array.copy bytes, etag)
+                    | _ -> Error "absent")
+                (fun () -> Error "the explorer failed the read")
+
+        member _.UploadWithETag(container, blobName, content, condition) =
+            write "write" blobName (fun () -> applyConditional container blobName content condition) id (fun () ->
+                Error(ConditionalWriteFailure "the explorer failed the write"))
+
+    interface IBlobStorage with
+        member _.CanComposeFrom = false
+
+        member _.ComposeFrom(_, _, _) = async { return Error(ComposeRefusal.NotSupported "the explorer's store") }
+
+        member _.Upload(container, blobName, content) =
+            write "write" blobName (fun () -> applyPut container blobName content) (fun _ -> Ok blobName) (fun () ->
+                Error "the explorer failed the write")
+
+        member _.Download(container, blobName) =
+            read
+                "read"
+                blobName
+                (fun () ->
+                    match blobs.TryGetValue(key container blobName) with
+                    | true, (bytes, _) -> Ok(Array.copy bytes)
+                    | _ -> Error "absent")
+                (fun () -> Error "the explorer failed the read")
+
+        member _.Delete(container, blobName) =
+            write "delete" blobName (fun () -> applyDelete container blobName) Ok (fun () ->
+                Error "the explorer failed the delete")
+
+        member _.List(container, listPrefix) = async {
+            match! park "list" listPrefix with
+            | Go ->
+                return
+                    lock gate (fun () ->
+                        blobs.Keys
+                        |> Seq.choose (fun k ->
+                            let parts = k.Split('\n')
+
+                            if
+                                parts[0] = container
+                                && parts[1].StartsWith(listPrefix, StringComparison.Ordinal)
+                            then
+                                Some parts[1]
+                            else
+                                None)
+                        |> Seq.sort
+                        |> List.ofSeq)
+            | Cancelled as answer -> return! fault answer
+            | _ -> return raise (IO.IOException "the explorer failed the list")
+        }
+
+        member _.Exists(container, blobName) =
+            read "exists" blobName (fun () -> blobs.ContainsKey(key container blobName)) (fun () -> false)
+
+        member _.GetMetadata(container, blobName) =
+            read
+                "read"
+                blobName
+                (fun () ->
+                    match blobs.TryGetValue(key container blobName) with
+                    | true, (bytes, _) ->
+                        Ok {
+                            Size = int64 bytes.Length
+                            LastModified = t0
+                            ContentType = None
+                        }
+                    | _ -> Error "absent")
+                (fun () -> Error "the explorer failed the read")
+
+        member _.DownloadRange(container, blobName, offset, length) =
+            read
+                "read"
+                blobName
+                (fun () ->
+                    match blobs.TryGetValue(key container blobName) with
+                    | true, (bytes, _) ->
+                        let start = int (min offset (int64 bytes.Length))
+                        let count = min length (bytes.Length - start)
+                        Ok(Array.sub bytes start count)
+                    | _ -> Error "absent")
+                (fun () -> Error "the explorer failed the read")
+
+        member _.Erase(_, _, _, _) =
+            failwith "the explorer's store does not erase"
+
+/// What one explored schedule found.
+type private Explored = {
+    Seed: int
+    Minting: EtagMinting
+    Failures: string list
+    Leaks: int
+    Trace: string list
+}
+
+/// Explore one schedule: set the table up, run the actors the seed draws
+/// under the explorer, check the table, recover it, and check it again.
+let private exploreOne (minting: EtagMinting) (seed: int) : Explored =
+    let root = "_delegate-tables/"
+    let x = Explorer(seed, minting, root, "sku-daily")
+
+    let history =
+        if x.Draw 2 = 0 then
+            FactTableHistoryMode.Replace
+        else
+            FactTableHistoryMode.AppendByRun
+
+    let table = dailyTable "sku-daily" history
+    let now = ref t0
+    let clock () = now.Value
+    let innerStorage = InMemoryBlobStorage.InMemoryBlobStorage() :> IBlobStorage
+    let events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
+
+    let worldOf () =
+        delegateWorldOver (x :> IBlobStorage) innerStorage events clock [ table ] registry
+
+    let first, _ = worldOf ()
+    let second, _ = worldOf ()
+    let third, _ = worldOf ()
+    let scope = TestScope.resolved (newScope ())
+    let revenueOf = Collections.Generic.Dictionary<string, decimal>()
+
+    let staged (w: FactTableWriterFixture) (n: int) (revenue: decimal) =
+        let run =
+            ok
+                "open"
+                (w.Writer.OpenRun(
+                    scope,
+                    table.Id,
+                    options = (FactTableRunOptions.none |> FactTableRunOptions.forSlice (day n))
+                ))
+
+        ok "stage" (w.Writer.WriteRows(scope, run.RunId, [ dayRow n "acme" "a1" revenue ]))
+        |> ignore
+
+        revenueOf[run.RunId] <- revenue
+        run.RunId
+
+    let failures = ResizeArray<string>()
+    let failWith (line: string) = failures.Add line
+
+    let attempt (label: string) (f: unit -> unit) =
+        try
+            f ()
+        with ex ->
+            failWith (sprintf "%s: %s" label ex.Message)
+
+    // The set-up, unscheduled: day 1 committed; a run opened at t0 and left
+    // past its cadence; a second opened two days on.
+    let dayOne = staged second 1 1m
+    ok "commit day 1" (second.Writer.Commit(scope, dayOne)) |> ignore
+    let a = staged first 2 10m
+    now.Value <- t0.AddDays 2.0
+    let b = staged second 2 20m
+    let e = ref None
+
+    let commitOf (w: FactTableWriterFixture) (run: string) = async {
+        match! w.Writer.Commit(scope, run) with
+        | Ok commit -> return sprintf "commit %s: landed at %d" run commit.Watermark.Sequence
+        | Error err -> return sprintf "commit %s: %s" run (FactTableWriteError.describe err)
+    }
+
+    let abandonOf (w: FactTableWriterFixture) (run: string) = async {
+        match! w.Writer.Abandon(scope, run, "the explorer") with
+        | Ok record -> return sprintf "abandon %s: %A" run record.Status
+        | Error err -> return sprintf "abandon %s: %s" run (FactTableWriteError.describe err)
+    }
+
+    let another = async {
+        match!
+            third.Writer.OpenRun(
+                scope,
+                table.Id,
+                options = (FactTableRunOptions.none |> FactTableRunOptions.forSlice (day 2))
+            )
+        with
+        | Error err -> return sprintf "open E: %s" (FactTableWriteError.describe err)
+        | Ok run ->
+            lock revenueOf (fun () -> revenueOf[run.RunId] <- 30m)
+            e.Value <- Some run.RunId
+
+            match! third.Writer.WriteRows(scope, run.RunId, [ dayRow 2 "acme" "a1" 30m ]) with
+            | Error err -> return sprintf "stage E: %s" (FactTableWriteError.describe err)
+            | Ok _ -> return! commitOf third run.RunId
+    }
+
+    let actors = [
+        "a1", commitOf first a
+        if x.Chance 0.5 then
+            "a2", commitOf (if x.Chance 0.5 then first else second) a
+        if x.Chance 0.4 then
+            "ab", abandonOf second a
+        if x.Chance 0.6 then
+            "b", commitOf second b
+        if x.Chance 0.4 then
+            "e", another
+    ]
+
+    x.Note(sprintf "seed %d, %A, %A, actors %A" seed minting history (actors |> List.map fst))
+
+    let tasks = actors |> List.map (fun (name, work) -> name, x.Start(name, work))
+    x.Run(fun () -> now.Value <- now.Value.AddDays 2.0)
+
+    for name, task in tasks do
+        if task.IsCompletedSuccessfully then
+            x.Note(sprintf "%s: %s" name task.Result)
+        elif task.IsCanceled then
+            x.Note(sprintf "%s: cancelled" name)
+        elif task.IsFaulted then
+            x.Note(sprintf "%s: threw %s" name task.Exception.InnerException.Message)
+        else
+            x.Note(sprintf "%s: stopped" name)
+
+    let tables = DelegateTableStore(x)
+
+    let statusOf (runId: string) =
+        match
+            FactTableRunRecordIo.tryGet x scope.ScopeId (tables.RecordName runId)
+            |> Async.RunSynchronously
+        with
+        | Ok(Some record) -> Some record.Status
+        | _ -> None
+
+    let isEnded (runId: string) =
+        match statusOf runId with
+        | Some(FactTableRunStatus.Rejected _)
+        | Some(FactTableRunStatus.Abandoned _) -> true
+        | _ -> false
+
+    let day2 (facts: IFactStore) =
+        cellAt facts scope.ScopeId "revenue" [ "acme"; "a1" ] (day 2)
+        |> List.map _.Value
+
+    let headRun () =
+        match tables.Committed(scope.ScopeId, table.Id) |> Async.RunSynchronously with
+        | Ok(Some current) -> current
+        | other -> failwithf "the head: %A" other
+
+    // I1, before any recovery: the table reads as its head says.
+    attempt "I1 before recovery" (fun () ->
+        let current = headRun ()
+
+        match tables.Current(scope.ScopeId, table.Id) |> Async.RunSynchronously with
+        | Ok(Some _) -> ()
+        | other -> failwithf "the table's state does not read: %A" other
+
+        let reader, _ = worldOf ()
+
+        let expected =
+            match revenueOf.TryGetValue current.Run.RunId with
+            | true, revenue when current.Run.RunId <> dayOne -> [ KernelFixtures.scalar revenue ]
+            | _ -> []
+
+        let read = day2 reader.Facts
+
+        if read <> expected then
+            failwithf "day 2 reads %A; the head names run %s, which wrote %A" read current.Run.RunId expected)
+
+    // The recovery, unscheduled and with no faults: the late writes settle,
+    // every run left open is abandoned, a new run commits, and the sweep runs.
+    x.SettleLate()
+    now.Value <- now.Value.AddDays 10.0
+    let healer, _ = worldOf ()
+    let opened = [ a; b ] @ Option.toList e.Value
+
+    let ends () =
+        for run in opened do
+            healer.Writer.Abandon(scope, run, "recovery")
+            |> Async.RunSynchronously
+            |> ignore
+
+        match healer.Writer with
+        | :? IFactTableOrphanSweep as sweep -> sweep.SweepOrphans scope |> Async.RunSynchronously |> ignore
+        | _ -> ()
+
+    attempt "recovery" ends
+
+    let r = ref None
+
+    attempt "I4: the table takes a commit after recovery" (fun () ->
+        let run = staged healer 3 40m
+        r.Value <- Some run
+        ok "commit after recovery" (healer.Writer.Commit(scope, run)) |> ignore)
+
+    attempt "I1 after recovery" (fun () ->
+        let current = headRun ()
+
+        if Some current.Run.RunId <> r.Value then
+            failwithf "the head names run %s, not the recovery's run" current.Run.RunId
+
+        let landed =
+            opened
+            |> List.choose (fun run ->
+                match statusOf run with
+                | Some(FactTableRunStatus.Committed c) -> Some(c.Watermark.Sequence, run)
+                | _ -> None)
+
+        let reader, _ = worldOf ()
+
+        let expected =
+            match landed with
+            | [] -> []
+            | _ -> [ KernelFixtures.scalar revenueOf[landed |> List.maxBy fst |> snd] ]
+
+        let read = day2 reader.Facts
+
+        if read <> expected then
+            failwithf "day 2 reads %A; the runs that landed are %A" read landed
+
+        let dayThree =
+            cellAt reader.Facts scope.ScopeId "revenue" [ "acme"; "a1" ] (day 3)
+            |> List.map _.Value
+
+        if dayThree <> [ KernelFixtures.scalar 40m ] then
+            failwithf "day 3 reads %A" dayThree)
+
+    attempt "I2/I3: the rows read are committed runs' rows" (fun () ->
+        let reader, _ = worldOf ()
+
+        for f in cellAt reader.Facts scope.ScopeId "revenue" [ "acme"; "a1" ] (day 2) do
+            let writers =
+                revenueOf
+                |> Seq.filter (fun kv -> KernelFixtures.scalar kv.Value = f.Value)
+                |> Seq.map _.Key
+                |> List.ofSeq
+
+            for run in writers do
+                if isEnded run then
+                    failwithf "day 2 reads the rows of run %s, which reads %A" run (statusOf run)
+
+        if history = FactTableHistoryMode.AppendByRun then
+            for run in opened do
+                match statusOf run with
+                | Some(FactTableRunStatus.Committed c) ->
+                    match
+                        tables.At(scope.ScopeId, table.Id, c.Watermark.CommittedAt)
+                        |> Async.RunSynchronously
+                    with
+                    | Ok(Some state) when isEnded state.Run.RunId ->
+                        failwithf
+                            "the table as of %O names run %s, which ended"
+                            c.Watermark.CommittedAt
+                            state.Run.RunId
+                    | Ok _ -> ()
+                    | Error err -> failwithf "the table as of %O does not read: %s" c.Watermark.CommittedAt err
+                | _ -> ())
+
+    attempt "the fact tier names the head's commit" (fun () ->
+        let current = headRun ()
+        let reader, inner = worldOf ()
+
+        let records =
+            inner.Query(
+                scope,
+                {
+                    FactQuery.all with
+                        Metric = Some(MetricRef "revenue")
+                }
+            )
+            |> TestScope.ok
+            |> Async.RunSynchronously
+            |> List.filter (fun f -> List.isEmpty f.Subject.Path)
+            |> List.map _.Evidence.ResultRef
+
+        ignore reader
+
+        if records <> [ Some(FactTableWatermark.render current.Commit.Watermark) ] then
+            failwithf
+                "the record facts name %A, the head %s"
+                records
+                (FactTableWatermark.render current.Commit.Watermark))
+
+    attempt "I6: at most one terminal audit a run, matching its record" (fun () ->
+        let audits = runEvents events scope.ScopeId
+
+        for run in opened @ Option.toList r.Value do
+            let terminal =
+                audits
+                |> List.filter (fun ev ->
+                    (ev.EventType = FactTableEvents.RunCommittedType
+                     || ev.EventType = FactTableEvents.RunRejectedType
+                     || ev.EventType = FactTableEvents.RunAbandonedType)
+                    && ev.Payload.Contains run)
+
+            match terminal, statusOf run with
+            | [], _ -> ()
+            | [ one ], Some(FactTableRunStatus.Committed _) when one.EventType = FactTableEvents.RunCommittedType -> ()
+            | [ one ], Some(FactTableRunStatus.Rejected _) when one.EventType = FactTableEvents.RunRejectedType -> ()
+            | [ one ], Some(FactTableRunStatus.Abandoned _) when one.EventType = FactTableEvents.RunAbandonedType -> ()
+            | audits, status ->
+                failwithf "run %s has audits %A and reads %A" run (audits |> List.map _.EventType) status)
+
+    attempt "I5: a second recovery changes nothing" (fun () ->
+        let before = x.Snapshot()
+        ends ()
+        let after = x.Snapshot()
+
+        if before <> after then
+            let changed = Set.ofList after - Set.ofList before |> Set.map fst |> List.ofSeq
+            let gone = Set.ofList before - Set.ofList after |> Set.map fst |> List.ofSeq
+            failwithf "the second recovery changed %A and removed %A" changed gone)
+
+    // Leaks: blobs of a sequence no committed run holds.
+    let held =
+        (opened @ Option.toList r.Value @ [ dayOne ])
+        |> List.choose (fun run ->
+            match statusOf run with
+            | Some(FactTableRunStatus.Committed c) -> Some c.Watermark.Sequence
+            | _ -> None)
+        |> Set.ofList
+
+    let leaks =
+        [ "chunks"; "index"; "commits" ]
+        |> List.sumBy (fun area ->
+            let prefix = sprintf "%s%s/%s/" root area table.Id
+
+            (x :> IBlobStorage).List(scope.ScopeId, prefix)
+            |> Async.RunSynchronously
+            |> List.filter (fun name ->
+                let digits =
+                    name.Substring(prefix.Length)
+                    |> Seq.takeWhile Char.IsDigit
+                    |> Array.ofSeq
+                    |> String
+
+                match Int64.TryParse digits with
+                | true, n -> not (held.Contains n)
+                | _ -> false)
+            |> List.length)
+
+    if leaks > 0 && x.Faults = 0 then
+        failWith (sprintf "leaks: %d blob(s) of a sequence no committed run holds, with no fault in play" leaks)
+
+    {
+        Seed = seed
+        Minting = minting
+        Failures = x.Violations @ List.ofSeq failures
+        Leaks = leaks
+        Trace = x.Trace
+    }
+
+/// Seeds the explorer runs for each way of minting an etag. A long run
+/// raises this in a local edit.
+[<Literal>]
+let private ExploreSeeds = 100
+
+/// Every seed under both ways of minting an etag: each schedule's failures,
+/// with its seed and trace, for the first few that fail.
+let private explorerTests =
+    testList "DelegateTableWriter — explored schedules" [
+        for minting in [ ContentHash; EveryWrite ] do
+            test $"every schedule of commits, ends and faults leaves a table that reads ({minting})" {
+                let explored = [ for seed in 1..ExploreSeeds -> exploreOne minting seed ]
+                let failed = explored |> List.filter (fun e -> not e.Failures.IsEmpty)
+
+                printfn
+                    "explorer %A: %d schedule(s), %d failed, %d leaked blob(s) in all"
+                    minting
+                    explored.Length
+                    failed.Length
+                    (explored |> List.sumBy _.Leaks)
+
+                if not failed.IsEmpty then
+                    let report =
+                        failed
+                        |> List.truncate 4
+                        |> List.map (fun e ->
+                            sprintf
+                                "seed %d:\n  %s\n  trace:\n    %s"
+                                e.Seed
+                                (String.Join("\n  ", e.Failures))
+                                (String.Join("\n    ", e.Trace)))
+
+                    failtestf
+                        "%d of %d schedule(s) failed (seeds %A)\n%s"
+                        failed.Length
+                        explored.Length
+                        (failed |> List.map _.Seed)
+                        (String.Join("\n", report))
+            }
+    ]
 
 /// Two commits to one delegated table, from two writers over one store,
 /// race for its head.
@@ -2861,6 +3788,7 @@ let delegatedRaceTests =
     testList "IFactTableWriter — a delegated table under two writers" [
         for binding, storageOf in conditionalBindings do
             race binding storageOf
+        explorerTests
     ]
 
 // ─── A decorator carries every capability of the writer it decorates ──
