@@ -74,6 +74,13 @@ open ToolUp.Platform.Compose
 // until the `facts-attribute-delegate-rows` operator task records the
 // attribution.
 //
+// **Blocks.** A maintenance call (`DelegatedFactStore.Compact`), never a
+// commit, copies each current range of the period index into blocks by
+// subject, each carrying its rows' writers and what they mint with, so a read
+// of one subject's range reads one block rather than a chunk and a run a
+// period. A block's name carries its range's generation: a block of a range
+// committed into since is never read, and the range reads as before.
+//
 // **What the fact tier holds** is the delegate records and exactly what was
 // quoted. A subject nobody asked about has no fact.
 //
