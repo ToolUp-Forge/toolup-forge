@@ -11,7 +11,7 @@ open ToolUp.Platform.Infra
 open ToolUp.Platform.Infra.Metrics
 open ToolUp.Platform.Compose
 
-/// Phase 1039 — why a page's layout could not be resolved. Every site that
+/// Why a page's layout could not be resolved. Every site that
 /// frames a page (the page handler, `/preview`, `/search`, static export,
 /// compose) refuses through this one type rather than substituting another
 /// layout's frame.
@@ -56,14 +56,14 @@ module LayoutRefusal =
         |> List.map (fun (subject, refusal) -> sprintf "%s: %s" subject (describe refusal))
         |> String.concat "; "
 
-/// Phase 1039 — raised where a layout refusal cannot be answered with a
+/// Raised where a layout refusal cannot be answered with a
 /// response: at compose, and by a static export. Each refusal is paired
 /// with the subject it concerns (a page, a site, the compose root).
 type LayoutRefusedException(refusals: (string * LayoutRefusal) list) =
     inherit InvalidOperationException("PublicRendering: " + LayoutRefusal.describeAll refusals)
     member _.Refusals = refusals
 
-/// Phase 1039 — the one layout resolver. A layout map resolved by
+/// The one layout resolver. A layout map resolved by
 /// `withDefault` binds the declared default under `unnamed`, so a page
 /// naming no layout is a plain lookup; nothing resolves by map order.
 [<RequireQualifiedAccess>]
@@ -133,7 +133,7 @@ module PublicLayouts =
 /// Catch-all `GET /{slug}` handler. The slug derives from the
 /// request path with leading `/` stripped; root path `/` resolves
 /// against the page slug `"index"`. Resolution goes through
-/// `IPublicContentApi.GetPageInContext` (Phase 83) so request-time
+/// `IPublicContentApi.GetPageInContext` so request-time
 /// `IContentSource` resolvers are consulted after the file + entity-
 /// overlay tiers — the per-request `AccessContext` is resolved from
 /// `ctx.RequestServices` and handed to each source. When resolution
@@ -141,30 +141,38 @@ module PublicLayouts =
 /// `RedirectMap` handler is expected to own the 301 fall-through
 /// before a 404 lands.
 ///
-/// Layout resolution (Phase 1039): `PublicLayouts.resolvePage`. A page
-/// naming a registered layout gets it; a page naming none gets the
-/// declared default; anything else (an unknown name, no default among
-/// several layouts, no layouts at all) is a typed `LayoutRefusal`
-/// served as a 500 naming it, never another layout's frame.
+/// Layout resolution: `PublicLayouts.resolvePage`. A page naming a
+/// registered layout gets it; a page naming none gets the declared
+/// default; anything else (an unknown name, no default among several
+/// layouts, no layouts at all) is a typed `LayoutRefusal` served as a 500
+/// naming it, never another layout's frame.
 ///
-/// Phase 84 — when an `IRenderCache` is registered in DI (the deployment
-/// called `withRenderCache`), the handler activates the ISR tier: it
-/// looks up the cached render, serves a fresh hit without re-resolving,
-/// serves a stale hit while refreshing in the background
-/// (stale-while-revalidate), and emits `ETag` / `Last-Modified` /
-/// `Cache-Control` headers — honouring `If-None-Match` with a `304`. When
-/// no cache is registered the handler is byte-for-byte the pre-84 path
-/// (no headers, no lookup, no allocation) per GP 11 / GP 13.
+/// When an `IRenderCache` is registered in DI (the deployment called
+/// `withRenderCache`), the handler activates the ISR tier: it looks up the
+/// cached render, serves a fresh hit without re-resolving, serves a stale
+/// hit while refreshing in the background (stale-while-revalidate), and
+/// emits `ETag` / `Last-Modified` / `Cache-Control` headers — honouring
+/// `If-None-Match` with a `304`. When no cache is registered the handler
+/// performs no lookup and emits no cache headers on a public page (GP 11 /
+/// GP 13).
+///
+/// A page whose audience is not `Public` is one principal's page, on
+/// every path: its response is `Cache-Control: private, no-store` with
+/// `Vary: Cookie, Authorization`, so no shared cache (a CDN, a proxy) and
+/// no browser cache keeps it; the audience gate runs before its render
+/// and before anything is stored, so a refused request renders nothing
+/// and warms nothing; and its render is cached only in the requesting
+/// principal's own partition.
 module PublicPageHandler =
-    /// Phase 199 — a process-shared default coalescer, used only when a
-    /// render cache is composed without its DI-registered coalescer (a
-    /// custom-wired cache). `withRenderCache` always registers a per-app
-    /// coalescer, so this is a defensive fallback; it is `lazy` so a
-    /// deployment that never composes a cache allocates nothing (GP 13).
+    /// A process-shared default coalescer, used only when a render cache is
+    /// composed without its DI-registered coalescer (a custom-wired cache).
+    /// `withRenderCache` always registers a per-app coalescer, so this is a
+    /// defensive fallback; it is `lazy` so a deployment that never composes
+    /// a cache allocates nothing (GP 13).
     let private fallbackCoalescer: Lazy<IRenderCoalescer> =
         lazy (InProcessRenderCoalescer.create ())
 
-    // ─── Phase 84 — render-cache helpers ─────────────────────────────
+    // ─── Render-cache helpers ────────────────────────────────────────
 
     /// Outcome of resolving + rendering a slug, independent of the
     /// `HttpContext` so a stale-while-revalidate background refresh can
@@ -172,41 +180,39 @@ module PublicPageHandler =
     /// `layouts`, the slug, and the `AccessContext` — all values).
     type private RenderOutcome =
         | Rendered of html: string * page: PublicPage
-        /// Phase 1039 - the page's layout is refused (500 naming it).
+        /// The page's layout is refused (500 naming it).
         | LayoutRefused of LayoutRefusal
         | PageNotFound
-        /// Phase 86 — audience requires a resolved principal (→ 401).
+        /// The audience requires a resolved principal (→ 401).
         | Unauthorized
-        /// Phase 86 — principal failed the audience role / relationship
-        /// gate (→ 403).
+        /// The principal failed the audience role / relationship gate
+        /// (→ 403).
         | AccessForbidden
 
-    /// Phase 199 — the shareable result of the coalesced produce-and-store
-    /// step: the **principal-independent** part of a cold-key miss (the
-    /// freshly-stored render + its policy, or a terminal non-render
-    /// outcome), which every coalesced caller for the key observes
-    /// identically. The principal-*dependent* audience gate runs per caller
-    /// *after* coalescing (mirroring the cache-hit path), so two same-scope
-    /// principals with different roles still gate independently against the
-    /// produced page's stored `Audience`. The produce is therefore rendered
-    /// gate-free (a forbidden caller that happens to win the single-flight
-    /// still warms the cache for the role-holders in its scope, then gets
-    /// its own 401/403); the render is a pure function of the cache key
-    /// within its scope, exactly the invariant the Phase 84 cache already
-    /// relies on.
+    /// The shareable result of the coalesced produce-and-store step for a
+    /// cold-key miss, which every coalesced caller for the key observes
+    /// identically. The produce runs the audience gate for the caller that
+    /// won the single flight BEFORE it renders or stores: a page that
+    /// caller may not read is neither rendered nor cached
+    /// (`MissRefused`), so a refused request can never warm the entry a
+    /// later caller in the same partition would be served. Every caller
+    /// is then judged on its own (mirroring the cache-hit path): two
+    /// principals with different roles in one partition gate
+    /// independently, and an admitted caller whose flight was won by a
+    /// refused one renders for itself.
     type private CoalescedMiss =
         | MissRendered of page: RenderedPage * policy: CachePolicy
+        | MissRefused of audience: PageAudience
         | MissLayoutRefused of LayoutRefusal
         | MissNotFound
 
-    /// Phase 996 — `AudienceGate.evaluate`, audited. Every decision on a
-    /// `Publication` page, and every decision for a publication reader, is
-    /// written to the publication audit (`PublicationAudit`) with the
-    /// reader's identity, the publishing scope and the slug, and awaited so
-    /// the row exists before the response does. `events = None` (no store
-    /// composed, or the stale-while-revalidate refresh, which serves no
-    /// one) records nothing; every other page decision is exactly
-    /// `evaluate`'s.
+    /// `AudienceGate.evaluate`, audited. Every decision on a `Publication`
+    /// page, and every decision for a publication reader, is written to the
+    /// publication audit (`PublicationAudit`) with the reader's identity,
+    /// the publishing scope and the slug, and awaited so the row exists
+    /// before the response does. `events = None` (no store composed, or the
+    /// stale-while-revalidate refresh, which serves no one) records nothing;
+    /// every other page decision is exactly `evaluate`'s.
     let private decide
         (events: IEventStore option)
         (accessContext: AccessContext)
@@ -222,12 +228,22 @@ module PublicPageHandler =
             return decision
         }
 
-    /// Resolve a slug through the Phase 83 chain, apply the Phase 89
-    /// publish-visibility filter, run the Phase 86 audience authorization
-    /// gate, and render the layout to an HTML document. Pure with respect
-    /// to the `HttpContext` (used both on the request thread and on the SWR
-    /// background path). The audience gate runs *before* rendering so a
-    /// forbidden request never pays the render cost.
+    /// Render a resolved page through its layout and inject any per-request
+    /// head metadata (the `head:*` frontmatter envelope a resolved-content
+    /// source attached). Pages without the envelope pass through untouched
+    /// (GP 11); because every serve path renders through here, the cached
+    /// and stale-while-revalidate copies store the injected document.
+    let private renderDocument (layout: PublicPage -> XmlNode) (page: PublicPage) : string =
+        layout page
+        |> RenderView.AsString.htmlDocument
+        |> PageHeadInjection.injectFromPage page
+
+    /// Resolve a slug, apply the publish-visibility filter, run the
+    /// audience authorization gate, and render the layout to an HTML
+    /// document. Pure with respect to the `HttpContext` (used both on the
+    /// request thread and on the stale-while-revalidate background path).
+    /// The audience gate runs *before* rendering so a forbidden request
+    /// never pays the render cost.
     let private resolveAndRender
         (api: IPublicContentApi)
         (layouts: Map<LayoutName, PublicPage -> XmlNode>)
@@ -248,22 +264,7 @@ module PublicPageHandler =
                 | AudienceDecision.Forbidden -> return AccessForbidden
                 | AudienceDecision.Allow ->
                     match PublicLayouts.resolvePage layouts page with
-                    | Ok layout ->
-                        // Phase 111 — inject any per-request head metadata
-                        // (the `head:*` frontmatter envelope a resolved-
-                        // content source attached) into the rendered
-                        // document. Pages without the envelope pass
-                        // through untouched (GP 11), and because this
-                        // runs inside `resolveAndRender` the cached /
-                        // stale-while-revalidate copies store the
-                        // injected document — forge's render cache owns
-                        // the fragment path end to end.
-                        let html =
-                            layout page
-                            |> RenderView.AsString.htmlDocument
-                            |> PageHeadInjection.injectFromPage page
-
-                        return Rendered(html, page)
+                    | Ok layout -> return Rendered(renderDocument layout page, page)
                     | Error refusal -> return LayoutRefused refusal
             | None -> return PageNotFound
         }
@@ -276,39 +277,46 @@ module PublicPageHandler =
         | Some raw -> CachePolicy.parse (Some raw)
         | None -> settings.DefaultPolicy
 
-    /// The storage-scope id a request caches under. Anonymous requests
-    /// share the `"public"` partition; authenticated / team / claim
-    /// requests cache under their resolved scope container so one
-    /// deployment's tenants never share a cache entry (GP 4).
+    /// The partition anonymous requests share: the only partition two
+    /// principals read from.
+    [<Literal>]
+    let private SharedPartition = "public"
+
+    /// The render-cache partition a request reads and writes. Anonymous
+    /// requests share `SharedPartition`; a team member or a signed-in user
+    /// caches under its resolved scope container (`team-…` / `user-…`), so
+    /// one deployment's tenants never share a cache entry (GP 4); a
+    /// share-token bearer caches under its claim's scope; and every other
+    /// principal — a publication reader, which holds no scope of its own,
+    /// or any subject without one — under a partition named by its kind and
+    /// its own identity. Only an anonymous request ever reaches the shared
+    /// partition, and no rendering of the other kinds can collide with it
+    /// or with each other.
     let private scopeIdOf (accessContext: AccessContext) : string =
-        AccessContext.configScope accessContext
-        |> Option.map _.Container
-        |> Option.defaultValue "public"
+        match accessContext.Subject, AccessContext.configScope accessContext with
+        | AnonymousSession _, _ -> SharedPartition
+        | ClaimBearer claim, _ -> "claim-bearer:" + claim.ScopeId
+        | (AuthenticatedUser _ | TeamMember _), Some scope -> scope.Container
+        | _ -> AccessContext.kindLabel accessContext + ":" + accessContext.UserId
 
-    // Phase 155 — `etagOf` / the `If-None-Match` gate / the validator-
-    // header emission moved to the handler-agnostic `ConditionalGet`
-    // combinator; the page handler now calls
-    // `ConditionalGet.isNotModified` / `ConditionalGet.setValidators`
-    // inline (see the cached + uncached serve paths below).
-
-    /// Phase 147 — the content-stable `Last-Modified` for a page: its
-    /// explicit `PublishedAt` when present, otherwise the deploy-generation
-    /// stamp — NOT the wall-clock render moment. Truncated to whole seconds
-    /// so the emitted header round-trips equal against the
-    /// `If-Modified-Since` a crawler echoes back, and coherent with the
-    /// sitemap `<lastmod>` (which also derives from `PublishedAt`). A
-    /// deterministic page must present the same `Last-Modified` across
-    /// refreshes / restarts or `If-Modified-Since` can never `304`.
+    /// The content-stable `Last-Modified` for a page: its explicit
+    /// `PublishedAt` when present, otherwise the deploy-generation stamp —
+    /// NOT the wall-clock render moment. Truncated to whole seconds so the
+    /// emitted header round-trips equal against the `If-Modified-Since` a
+    /// crawler echoes back, and coherent with the sitemap `<lastmod>`
+    /// (which also derives from `PublishedAt`). A deterministic page must
+    /// present the same `Last-Modified` across refreshes / restarts or
+    /// `If-Modified-Since` can never `304`.
     let private contentStableLastModified (page: PublicPage) : DateTimeOffset =
         page.PublishedAt
         |> Option.defaultValue ConditionalGet.deployStamp
         |> ConditionalGet.toHttpSeconds
 
-    /// Phase 147 — the `Last-Modified` a stored entry presents: the
-    /// content-stable value persisted with it. Entries written before
-    /// Phase 147 deserialise `LastModified` to the default (pre-epoch);
-    /// fall back to `RenderedAt` for those so an upgraded deployment's
-    /// pre-existing cache entries still emit a sane header.
+    /// The `Last-Modified` a stored entry presents: the content-stable value
+    /// persisted with it. Entries written before that value was stored
+    /// deserialise `LastModified` to the default (pre-epoch); fall back to
+    /// `RenderedAt` for those so an upgraded deployment's pre-existing
+    /// cache entries still emit a sane header.
     let private entryLastModified (entry: RenderedPage) : DateTimeOffset =
         if entry.LastModified < DateTimeOffset.UnixEpoch then
             entry.RenderedAt
@@ -334,22 +342,57 @@ module PublicPageHandler =
 
     let private emitCacheMetric (metrics: IMetricsSink) (outcome: string) = RenderMetrics.emitCache metrics outcome
 
-    /// Phase 86 — write a bare audience-denial response. Gated pages set
-    /// `X-Robots-Tag: noindex` and `Cache-Control: no-store` so a denied
-    /// response is never indexed or shared-cached.
-    ///
-    /// Phase 987 — a `401` to a browser navigation becomes a sign-in when the
-    /// deployment registered an `InteractiveSignIn`: a `302` to its
-    /// `SignInPath`, carrying this page's path and query as the return URL.
-    /// Only for `GET` / `HEAD` requests that accept `text/html` (a page
-    /// navigation, not a script or a crawler fetching a resource), and never
-    /// for a `403` — a signed-in principal who is refused would only be sent
-    /// round the sign-in again. For the same reason a navigation that is `401`
-    /// only because a signed-in principal fell back to anonymous is answered
-    /// `403`, never redirected.
-    /// Phase 1039 — a refused layout is a server misconfiguration: a 500
-    /// naming the refusal, never another layout's frame. The one write
-    /// shared by every serve path (uncached, conditional, cached).
+    /// The `Cache-Control` of a response that belongs to one principal: no
+    /// cache — shared or private — keeps it.
+    [<Literal>]
+    let private PrincipalCacheControl = "private, no-store"
+
+    /// The request headers a principal's response depends on: the session
+    /// cookie and the bearer credential.
+    [<Literal>]
+    let private PrincipalVary = "Cookie, Authorization"
+
+    /// Mark the response as one principal's: `Cache-Control: private,
+    /// no-store`, replacing any shared-cache value already set, and `Vary:
+    /// Cookie, Authorization`, appended to any `Vary` an earlier middleware
+    /// set.
+    let private markPrincipalResponse (ctx: HttpContext) : unit =
+        ctx.Response.Headers["Cache-Control"] <- StringValues PrincipalCacheControl
+        ctx.Response.Headers.Append("Vary", StringValues PrincipalVary)
+
+    /// `markPrincipalResponse` for every page whose audience is not
+    /// `Public`. A public page's response is left as its serve path set it.
+    let private isolateByAudience (ctx: HttpContext) (audience: PageAudience) : unit =
+        match audience with
+        | PageAudience.Public -> ()
+        | _ -> markPrincipalResponse ctx
+
+    /// Serve a rendered document with its conditional-GET validators: a
+    /// `304` when the request's validators match, else the body. The
+    /// `Cache-Control` is `cacheControl` for a public page and
+    /// `PrincipalCacheControl` for any other audience. The one write shared
+    /// by the conditional uncached path and every cached path.
+    let private serveValidated
+        (ctx: HttpContext)
+        (audience: PageAudience)
+        (html: string)
+        (contentHash: string)
+        (lastModified: DateTimeOffset)
+        (cacheControl: string)
+        : System.Threading.Tasks.Task<HttpContext option> =
+        ConditionalGet.setValidators ctx contentHash lastModified cacheControl
+        isolateByAudience ctx audience
+
+        if ConditionalGet.isNotModified ctx contentHash lastModified then
+            ctx.Response.StatusCode <- 304
+            System.Threading.Tasks.Task.FromResult(Some ctx)
+        else
+            ctx.Response.ContentType <- "text/html; charset=utf-8"
+            ctx.WriteStringAsync html
+
+    /// A refused layout is a server misconfiguration: a 500 naming the
+    /// refusal, never another layout's frame. The one write shared by every
+    /// serve path (uncached, conditional, cached).
     let private writeLayoutRefused
         (ctx: HttpContext)
         (refusal: LayoutRefusal)
@@ -357,13 +400,26 @@ module PublicPageHandler =
         ctx.Response.StatusCode <- 500
         ctx.WriteStringAsync("PublicRendering: " + LayoutRefusal.describe refusal)
 
+    /// Write a bare audience-denial response. A denial is marked as the
+    /// principal's own (`markPrincipalResponse`) and `X-Robots-Tag:
+    /// noindex`, so a denied response is never indexed or kept by a cache.
+    ///
+    /// A `401` to a browser navigation becomes a sign-in when the deployment
+    /// registered an `InteractiveSignIn`: a `302` to its `SignInPath`,
+    /// carrying this page's path and query as the return URL. Only for
+    /// `GET` / `HEAD` requests that accept `text/html` (a page navigation,
+    /// not a script or a crawler fetching a resource), and never for a
+    /// `403` — a signed-in principal who is refused would only be sent
+    /// round the sign-in again. For the same reason a navigation that is
+    /// `401` only because a signed-in principal fell back to anonymous is
+    /// answered `403`, never redirected.
     let private writeDenied
         (ctx: HttpContext)
         (code: int)
         (body: string)
         : System.Threading.Tasks.Task<HttpContext option> =
         ctx.Response.Headers["X-Robots-Tag"] <- StringValues "noindex"
-        ctx.Response.Headers["Cache-Control"] <- StringValues "no-store"
+        markPrincipalResponse ctx
 
         let signIn =
             match ctx.RequestServices with
@@ -408,13 +464,37 @@ module PublicPageHandler =
             ctx.Response.StatusCode <- code
             ctx.WriteStringAsync body
 
-    /// The pre-84 path: resolve, filter, render, write — no cache lookup,
-    /// no cache headers. Byte-for-byte identical to the handler before
-    /// Phase 84, so a deployment that never composes `withRenderCache`
-    /// is unchanged (GP 11 / GP 13).
+    /// The non-render outcomes of `resolveAndRender`, written. Shared by
+    /// every serve path that renders through it. A missing page falls
+    /// through (`None`, so the next handler owns the 404); `Rendered` is
+    /// the caller's to write and never reaches here, and is answered the
+    /// same way rather than written as an empty page.
+    let private writeUnrendered
+        (ctx: HttpContext)
+        (outcome: RenderOutcome)
+        : System.Threading.Tasks.Task<HttpContext option> =
+        match outcome with
+        | LayoutRefused refusal -> writeLayoutRefused ctx refusal
+        | Unauthorized -> writeDenied ctx 401 "Unauthorized"
+        | AccessForbidden -> writeDenied ctx 403 "Forbidden"
+        | PageNotFound
+        | Rendered _ -> System.Threading.Tasks.Task.FromResult None
+
+    /// The path with no render cache: resolve, filter, render, write.
+    ///
+    /// With `conditionalGet = Some settings` (the deployment composed
+    /// `withConditionalGet`, so a `ConditionalGetSettings` is in DI) it
+    /// emits the conditional-GET validators (weak `ETag` + content-stable
+    /// `Last-Modified` + `Cache-Control`) and honours `If-None-Match` /
+    /// `If-Modified-Since` with a `304`: crawl-budget revalidation is
+    /// orthogonal to ISR caching and available without it. With `None` a
+    /// public page carries no cache headers, so a deployment that composes
+    /// neither serves it unchanged (GP 11 / GP 13). Either way any other
+    /// audience is marked as its principal's.
     let private serveUncached
         (api: IPublicContentApi)
         (layouts: Map<LayoutName, PublicPage -> XmlNode>)
+        (conditionalGet: ConditionalGetSettings option)
         (slug: string)
         (accessContext: AccessContext)
         (ctx: HttpContext)
@@ -423,67 +503,32 @@ module PublicPageHandler =
             let! outcome =
                 resolveAndRender api layouts slug accessContext (PublicationAudit.eventsIn ctx.RequestServices)
 
-            match outcome with
-            | Rendered(html, _page) ->
+            match outcome, conditionalGet with
+            | Rendered(html, page), Some settings ->
+                return!
+                    serveValidated
+                        ctx
+                        page.Audience
+                        html
+                        (RenderedPage.hash html)
+                        (contentStableLastModified page)
+                        settings.CacheControl
+            | Rendered(html, page), None ->
+                isolateByAudience ctx page.Audience
                 ctx.Response.ContentType <- "text/html; charset=utf-8"
                 return! ctx.WriteStringAsync html
-            | LayoutRefused refusal -> return! writeLayoutRefused ctx refusal
-            | Unauthorized -> return! writeDenied ctx 401 "Unauthorized"
-            | AccessForbidden -> return! writeDenied ctx 403 "Forbidden"
-            | PageNotFound -> return None
+            | _ -> return! writeUnrendered ctx outcome
         }
 
-    /// Phase 147 — the cache-independent conditional-GET path: resolve,
-    /// filter, render, then emit the conditional-GET validators (weak
-    /// `ETag` + content-stable `Last-Modified` + `Cache-Control`) and
-    /// honour `If-None-Match` / `If-Modified-Since` with a `304` — with NO
-    /// render cache registered. Active only when the deployment composed
-    /// `withConditionalGet` (a `ConditionalGetSettings` is in DI); without
-    /// it, the handler runs `serveUncached`, byte-for-byte the pre-147 path
-    /// (GP 11). Crawl-budget revalidation is orthogonal to ISR caching and
-    /// available without it.
-    let private serveUncachedConditional
-        (api: IPublicContentApi)
-        (layouts: Map<LayoutName, PublicPage -> XmlNode>)
-        (settings: ConditionalGetSettings)
-        (slug: string)
-        (accessContext: AccessContext)
-        (ctx: HttpContext)
-        : System.Threading.Tasks.Task<HttpContext option> =
-        task {
-            let! outcome =
-                resolveAndRender api layouts slug accessContext (PublicationAudit.eventsIn ctx.RequestServices)
-
-            match outcome with
-            | Rendered(html, page) ->
-                let hash = RenderedPage.hash html
-                let lastModified = contentStableLastModified page
-
-                if ConditionalGet.isNotModified ctx hash lastModified then
-                    ConditionalGet.setValidators ctx hash lastModified settings.CacheControl
-                    ctx.Response.StatusCode <- 304
-                    return Some ctx
-                else
-                    ConditionalGet.setValidators ctx hash lastModified settings.CacheControl
-                    ctx.Response.ContentType <- "text/html; charset=utf-8"
-                    return! ctx.WriteStringAsync html
-            | LayoutRefused refusal -> return! writeLayoutRefused ctx refusal
-            | Unauthorized -> return! writeDenied ctx 401 "Unauthorized"
-            | AccessForbidden -> return! writeDenied ctx 403 "Forbidden"
-            | PageNotFound -> return None
-        }
-
-    /// The Phase 84 cached path: cache lookup, stale-while-revalidate,
-    /// HTTP cache headers, and `If-None-Match` / `If-Modified-Since` →
-    /// `304`.
+    /// The cached path: cache lookup, stale-while-revalidate, HTTP cache
+    /// headers, and `If-None-Match` / `If-Modified-Since` → `304`.
     ///
-    /// Phase 199 — when the deployment opted a cacheable *default* policy in
+    /// When the deployment opted a cacheable *default* policy in
     /// (`withRenderCacheDefaultPolicy (Cache …)`), the cold-key miss path
     /// (the produce-and-store step) routes through `coalescer` so M
     /// concurrent misses for one key collapse to a single render. Under the
-    /// SDK-default `NoCache` default policy the miss path is byte-for-byte
-    /// the pre-199 per-request path — the coalescer is never touched (GP 11
-    /// / GP 13).
+    /// SDK-default `NoCache` default policy the miss path runs per request
+    /// and the coalescer is never touched (GP 11 / GP 13).
     let private serveCached
         (api: IPublicContentApi)
         (layouts: Map<LayoutName, PublicPage -> XmlNode>)
@@ -497,49 +542,75 @@ module PublicPageHandler =
         (ctx: HttpContext)
         : System.Threading.Tasks.Task<HttpContext option> =
         task {
-            /// Emit the conditional-GET validators + serve `304` or the body
-            /// (shared by the Phase 199 coalesced miss-serve path).
-            let serveEntry
-                (html: string)
-                (contentHash: string)
-                (lastModified: DateTimeOffset)
-                (cacheControl: string)
-                : System.Threading.Tasks.Task<HttpContext option> =
-                task {
-                    if ConditionalGet.isNotModified ctx contentHash lastModified then
-                        ConditionalGet.setValidators ctx contentHash lastModified cacheControl
-                        ctx.Response.StatusCode <- 304
-                        return Some ctx
-                    else
-                        ConditionalGet.setValidators ctx contentHash lastModified cacheControl
-                        ctx.Response.ContentType <- "text/html; charset=utf-8"
-                        return! ctx.WriteStringAsync html
-                }
-            // Phase 114 — `cacheKeySlug` may carry a per-site prefix so two
-            // sites sharing a slug (e.g. "index") never share a cache
-            // entry; single-site pipelines pass the slug through unchanged.
+            // `cacheKeySlug` may carry a per-site prefix so two sites
+            // sharing a slug (e.g. "index") never share a cache entry;
+            // single-site pipelines pass the slug through unchanged.
             let key: RenderKey = {
                 Slug = cacheKeySlug
                 ScopeId = scopeIdOf accessContext
                 ContentVersion = ""
             }
 
+            let events = PublicationAudit.eventsIn ctx.RequestServices
+
+            /// Store a fresh render under its policy, carrying the page's
+            /// audience (so a cache hit can re-gate without re-resolving)
+            /// and its content-stable `Last-Modified` (so a later hit
+            /// reproduces this render's validator and a stale-while-
+            /// revalidate refresh never churns it).
+            let storeRender (html: string) (page: PublicPage) : Async<RenderedPage * CachePolicy> = async {
+                let policy = policyForPage settings page
+
+                let rendered = {
+                    RenderedPage.forStore html DateTimeOffset.UtcNow with
+                        Audience = page.Audience
+                        LastModified = contentStableLastModified page
+                }
+
+                // `Set` is a no-op for NoCache; skip the await to keep the
+                // off path allocation-light.
+                match policy with
+                | CachePolicy.NoCache -> ()
+                | CachePolicy.Cache _ -> do! cache.Set key rendered policy
+
+                return rendered, policy
+            }
+
+            /// Resolve, gate, render and store for this caller alone — the
+            /// miss path under a `NoCache` default, and the path of an
+            /// admitted caller whose coalesced flight was refused. The gate
+            /// runs inside `resolveAndRender`, before the render and before
+            /// the store.
+            let renderForCaller (events: IEventStore option) : System.Threading.Tasks.Task<HttpContext option> = task {
+                let! outcome = resolveAndRender api layouts slug accessContext events
+
+                match outcome with
+                | Rendered(html, page) ->
+                    let! rendered, policy = storeRender html page
+
+                    return!
+                        serveValidated
+                            ctx
+                            page.Audience
+                            html
+                            rendered.ContentHash
+                            rendered.LastModified
+                            (cacheControlValue policy)
+                | _ -> return! writeUnrendered ctx outcome
+            }
+
             let! cached = cache.TryGet key
 
             match cached with
             | Some entry ->
-                // Phase 86 — re-run the audience gate on the cache hit using
-                // the entry's stored audience. Entries are keyed by scope,
-                // so a gated page is cached per-scope; re-gating here still
-                // enforces role differentiation *within* a scope (two team
-                // members where only one holds the gating role) on every
-                // hit. `Public` entries always `Allow`, so a public cached
-                // page is unaffected.
-                let! decision =
-                    decide (PublicationAudit.eventsIn ctx.RequestServices) accessContext slug entry.Audience
-                    |> Async.StartAsTask
-
-                match decision with
+                // Re-run the audience gate on the cache hit using the
+                // entry's stored audience. Entries are keyed by partition,
+                // so a gated page is cached per principal partition;
+                // re-gating here still enforces role differentiation
+                // *within* a partition (two team members where only one
+                // holds the gating role) on every hit. `Public` entries
+                // always `Allow`, so a public cached page is unaffected.
+                match! decide events accessContext slug entry.Audience with
                 | AudienceDecision.RequireAuthentication -> return! writeDenied ctx 401 "Unauthorized"
                 | AudienceDecision.Forbidden -> return! writeDenied ctx 403 "Forbidden"
                 | AudienceDecision.Allow ->
@@ -550,116 +621,47 @@ module PublicPageHandler =
                     // refresh the entry on a detached background task. The
                     // refresh captures only values (api / layouts / key /
                     // settings / accessContext) so it is safe after the
-                    // request's `HttpContext` is gone.
+                    // request's `HttpContext` is gone; it gates before it
+                    // renders, exactly as a request does.
                     if stale && entry.StaleWhileRevalidate then
                         Async.Start(
                             async {
                                 try
                                     match! resolveAndRender api layouts slug accessContext None with
-                                    | Rendered(html, page) ->
-                                        // Phase 147 — the refresh recomputes the same
-                                        // content-stable `Last-Modified` for the page, so
-                                        // a stale-while-revalidate refresh never churns
-                                        // the validator.
-                                        let refreshed = {
-                                            RenderedPage.forStore html DateTimeOffset.UtcNow with
-                                                Audience = page.Audience
-                                                LastModified = contentStableLastModified page
-                                        }
-
-                                        do! cache.Set key refreshed (policyForPage settings page)
+                                    | Rendered(html, page) -> do! storeRender html page |> Async.Ignore
                                     | _ -> ()
                                 with _ ->
                                     ()
                             }
                         )
 
-                    let entryLm = entryLastModified entry
-
-                    if ConditionalGet.isNotModified ctx entry.ContentHash entryLm then
-                        ConditionalGet.setValidators ctx entry.ContentHash entryLm (cacheControlForEntry entry)
-                        ctx.Response.StatusCode <- 304
-                        return Some ctx
-                    else
-                        ConditionalGet.setValidators ctx entry.ContentHash entryLm (cacheControlForEntry entry)
-                        ctx.Response.ContentType <- "text/html; charset=utf-8"
-                        return! ctx.WriteStringAsync entry.Html
+                    return!
+                        serveValidated
+                            ctx
+                            entry.Audience
+                            entry.Html
+                            entry.ContentHash
+                            (entryLastModified entry)
+                            (cacheControlForEntry entry)
 
             | None ->
                 emitCacheMetric metrics "miss"
 
-                // Phase 199 — the cold-key miss path. When the deployment
-                // opted a cacheable default policy in, route the
-                // produce-and-store step through the coalescer so M
-                // concurrent misses for this key collapse to one render
-                // (stampede protection). Under the SDK-default `NoCache`
-                // default policy the pre-199 per-request path runs
-                // byte-for-byte — the coalescer is never touched (GP 11 /
-                // GP 13). A page whose own `cache:` frontmatter overrides
-                // the default is stored/served per its own policy either
-                // way; only the *engage-the-coalescer* decision keys off the
-                // deployment-level default (the pre-resolve signal available
-                // without paying the very resolve we mean to collapse).
+                // The cold-key miss path. When the deployment opted a
+                // cacheable default policy in, route the produce-and-store
+                // step through the coalescer so M concurrent misses for
+                // this key collapse to one render (stampede protection).
+                // Under the SDK-default `NoCache` default policy each
+                // request renders for itself and the coalescer is never
+                // touched (GP 11 / GP 13). A page whose own `cache:`
+                // frontmatter overrides the default is stored/served per
+                // its own policy either way; only the *engage-the-
+                // coalescer* decision keys off the deployment-level
+                // default (the pre-resolve signal available without paying
+                // the very resolve we mean to collapse).
                 match settings.DefaultPolicy with
-                | CachePolicy.NoCache ->
-                    let! outcome =
-                        resolveAndRender api layouts slug accessContext (PublicationAudit.eventsIn ctx.RequestServices)
-
-                    match outcome with
-                    | Rendered(html, page) ->
-                        let renderedAt = DateTimeOffset.UtcNow
-                        let policy = policyForPage settings page
-
-                        // Phase 86 — carry the page's audience into the stored
-                        // entry so a cache hit can re-gate without re-resolving.
-                        // Phase 147 — stamp the content-stable `Last-Modified`
-                        // so a later cache hit reproduces this render's exact
-                        // validator (and a SWR refresh never churns it).
-                        let lastModified = contentStableLastModified page
-
-                        let rendered = {
-                            RenderedPage.forStore html renderedAt with
-                                Audience = page.Audience
-                                LastModified = lastModified
-                        }
-
-                        // Store only when the policy opts in (Set is a no-op
-                        // for NoCache, but skip the await to keep the off
-                        // path allocation-light).
-                        match policy with
-                        | CachePolicy.NoCache -> ()
-                        | CachePolicy.Cache _ -> do! cache.Set key rendered policy
-
-                        if ConditionalGet.isNotModified ctx rendered.ContentHash lastModified then
-                            ConditionalGet.setValidators
-                                ctx
-                                rendered.ContentHash
-                                lastModified
-                                (cacheControlValue policy)
-
-                            ctx.Response.StatusCode <- 304
-                            return Some ctx
-                        else
-                            ConditionalGet.setValidators
-                                ctx
-                                rendered.ContentHash
-                                lastModified
-                                (cacheControlValue policy)
-
-                            ctx.Response.ContentType <- "text/html; charset=utf-8"
-                            return! ctx.WriteStringAsync html
-                    | LayoutRefused refusal -> return! writeLayoutRefused ctx refusal
-                    | Unauthorized -> return! writeDenied ctx 401 "Unauthorized"
-                    | AccessForbidden -> return! writeDenied ctx 403 "Forbidden"
-                    | PageNotFound -> return None
-
+                | CachePolicy.NoCache -> return! renderForCaller events
                 | CachePolicy.Cache _ ->
-                    // The coalesced produce is rendered *gate-free* and
-                    // shared across concurrent same-key misses; the audience
-                    // gate then runs per caller below (mirroring the cache-
-                    // hit path), so two same-scope principals with different
-                    // roles still gate independently against the produced
-                    // page's stored `Audience`.
                     let produce () : Async<CoalescedMiss> = async {
                         let! pageOpt = api.GetPageInContext(slug, accessContext)
 
@@ -668,29 +670,13 @@ module PublicPageHandler =
 
                         match visiblePage with
                         | None -> return MissNotFound
+                        | Some page when AudienceGate.evaluate accessContext page.Audience <> AudienceDecision.Allow ->
+                            return MissRefused page.Audience
                         | Some page ->
                             match PublicLayouts.resolvePage layouts page with
                             | Error refusal -> return MissLayoutRefused refusal
                             | Ok layout ->
-                                let html =
-                                    layout page
-                                    |> RenderView.AsString.htmlDocument
-                                    |> PageHeadInjection.injectFromPage page
-
-                                let renderedAt = DateTimeOffset.UtcNow
-                                let policy = policyForPage settings page
-                                let lastModified = contentStableLastModified page
-
-                                let rendered = {
-                                    RenderedPage.forStore html renderedAt with
-                                        Audience = page.Audience
-                                        LastModified = lastModified
-                                }
-
-                                match policy with
-                                | CachePolicy.NoCache -> ()
-                                | CachePolicy.Cache _ -> do! cache.Set key rendered policy
-
+                                let! rendered, policy = storeRender (renderDocument layout page) page
                                 return MissRendered(rendered, policy)
                     }
 
@@ -698,30 +684,38 @@ module PublicPageHandler =
 
                     match produced with
                     | MissRendered(rendered, policy) ->
-                        // Phase 199 / Phase 86 — re-gate per caller against
-                        // the produced page's stored audience.
-                        let! decision =
-                            decide (PublicationAudit.eventsIn ctx.RequestServices) accessContext slug rendered.Audience
-                            |> Async.StartAsTask
-
-                        match decision with
+                        // Each caller is gated against the produced page's
+                        // stored audience.
+                        match! decide events accessContext slug rendered.Audience with
                         | AudienceDecision.RequireAuthentication -> return! writeDenied ctx 401 "Unauthorized"
                         | AudienceDecision.Forbidden -> return! writeDenied ctx 403 "Forbidden"
                         | AudienceDecision.Allow ->
                             return!
-                                serveEntry
+                                serveValidated
+                                    ctx
+                                    rendered.Audience
                                     rendered.Html
                                     rendered.ContentHash
                                     (entryLastModified rendered)
                                     (cacheControlValue policy)
+                    | MissRefused audience ->
+                        // The flight's winner was refused and nothing was
+                        // rendered. This caller is judged on its own; if
+                        // admitted, it renders for itself, its decision
+                        // already audited here.
+                        match! decide events accessContext slug audience with
+                        | AudienceDecision.RequireAuthentication -> return! writeDenied ctx 401 "Unauthorized"
+                        | AudienceDecision.Forbidden -> return! writeDenied ctx 403 "Forbidden"
+                        | AudienceDecision.Allow -> return! renderForCaller None
                     | MissLayoutRefused refusal -> return! writeLayoutRefused ctx refusal
                     | MissNotFound -> return None
         }
 
-    /// Phase 114 — handler variant whose render-cache entries are
-    /// namespaced by `cacheKeyPrefix` (the multi-site compose passes the
-    /// site name). `None` reproduces the pre-114 key exactly, so
-    /// single-site deployments' cache entries are untouched (GP 11).
+
+    /// Handler variant whose render-cache entries are namespaced by
+    /// `cacheKeyPrefix` (the multi-site compose passes the site name).
+    /// `None` keys an entry by its slug alone, as a single-site deployment
+    /// does (GP 11).
     let handlerKeyed
         (cacheKeyPrefix: string option)
         (api: IPublicContentApi)
@@ -737,14 +731,12 @@ module PublicPageHandler =
                 | Some prefix -> prefix + "::" + slugOrIndex
                 | None -> slugOrIndex
 
-            // Phase 83 — resolve the per-request `AccessContext` from DI
-            // (registered scoped by the SDK middleware). Fall back to an
-            // unrestricted anonymous context when absent, matching the
-            // convention in `BuildRouteHandlers` — a public content site
-            // running without auth resolves every request as anonymous.
+            // Resolve the per-request `AccessContext` from DI (registered
+            // scoped by the SDK middleware). A public content site running
+            // without auth resolves every request as anonymous.
             //
-            // Phase 989 — the fallback is ANONYMOUS, so it fails closed: the
-            // audience gate refuses it every non-`Public` page. When the SDK
+            // The fallback is ANONYMOUS, so it fails closed: the audience
+            // gate refuses it every non-`Public` page. When the SDK
             // pipeline is composed, `ScopeResolutionMiddleware` has already
             // resolved this request's principal (page routes included) and
             // the registered factory builds the context from it.
@@ -752,7 +744,7 @@ module PublicPageHandler =
                 AccessContext.tryResolve ctx.RequestServices
                 |> Option.defaultWith (fun () -> AccessContext.unresolved "PublicPageHandler")
 
-            // Phase 93 — render observability. Resolve the sink once
+            // Render observability. Resolve the sink once
             // (NoOp when none composed → every emit is free, GP 13) and
             // wrap the serve with a render-duration + outcome metric. The
             // Stopwatch is the only always-on cost (negligible; the same
@@ -765,9 +757,9 @@ module PublicPageHandler =
             let sw = System.Diagnostics.Stopwatch.StartNew()
 
             task {
-                // Phase 84 — the render cache is active only when registered
-                // (the deployment called `withRenderCache`). Absent → the
-                // pre-84 path runs unchanged (GP 11 / GP 13).
+                // The render cache is active only when registered (the
+                // deployment called `withRenderCache`). Absent → no lookup
+                // and no store (GP 11 / GP 13).
                 let! result =
                     match ctx.RequestServices.GetService(typeof<IRenderCache>) with
                     | :? IRenderCache as cache ->
@@ -776,7 +768,7 @@ module PublicPageHandler =
                             | :? RenderCacheSettings as s -> s
                             | _ -> RenderCacheSettings.defaults
 
-                        // Phase 199 — the render coalescer is registered as a
+                        // The render coalescer is registered as a
                         // DI singleton alongside the cache (so its in-flight
                         // map is shared across requests). Fall back to a
                         // process-shared default if a custom cache was wired
@@ -799,21 +791,23 @@ module PublicPageHandler =
                             accessContext
                             ctx
                     | _ ->
-                        // Phase 147 — no render cache, but the deployment may
-                        // have opted into cache-independent conditional-GET
+                        // No render cache, but the deployment may have opted
+                        // into cache-independent conditional-GET
                         // (`withConditionalGet`). When a `ConditionalGetSettings`
                         // is in DI, emit validators + honour 304 on the uncached
-                        // path; otherwise the pre-147 path runs unchanged (GP 11).
-                        match ctx.RequestServices.GetService(typeof<ConditionalGetSettings>) with
-                        | :? ConditionalGetSettings as cgSettings ->
-                            serveUncachedConditional api layouts cgSettings slugOrIndex accessContext ctx
-                        | _ -> serveUncached api layouts slugOrIndex accessContext ctx
+                        // path; otherwise serve with no validators (GP 11).
+                        let conditionalGet =
+                            match ctx.RequestServices.GetService(typeof<ConditionalGetSettings>) with
+                            | :? ConditionalGetSettings as cgSettings -> Some cgSettings
+                            | _ -> None
+
+                        serveUncached api layouts conditionalGet slugOrIndex accessContext ctx
 
                 sw.Stop()
                 let outcomeTag = RenderMetrics.classifyOutcome ctx result
                 RenderMetrics.emitRender metrics outcomeTag sw.Elapsed.TotalMilliseconds
 
-                // Phase 153 — crawler / SEO observability. Gate the
+                // Crawler / SEO observability. Gate the
                 // User-Agent classification + the new emits on a live sink
                 // so the substring scan + UA read are free under the NoOp
                 // sink (GP 13). The conditional-GET counter is emitted only

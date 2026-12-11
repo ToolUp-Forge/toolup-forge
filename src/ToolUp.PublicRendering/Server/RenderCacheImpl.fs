@@ -13,11 +13,11 @@ open ToolUp.Platform
 open ToolUp.Platform.BlobStorage
 open ToolUp.Platform.Infra
 
-// ─── Phase 84 — render-cache implementations ─────────────────────────
+// ─── Render-cache implementations ────────────────────────────────────
 //
 // Two shipped impls of `IRenderCache` (+ `IRenderCacheInvalidation`):
 //
-//   - `InMemoryRenderCache` — a `ConcurrentDictionary`-backed cache for
+//   - `InMemoryRenderCache` — a bounded, least-recently-used cache for
 //     single-instance deployments. The default when a deployment calls
 //     `withRenderCache` without supplying its own impl.
 //   - `BlobRenderCache` — an `IBlobStorage`-backed cache for multi-
@@ -26,7 +26,7 @@ open ToolUp.Platform.Infra
 //
 // Both are stateless between calls beyond the shared store (rule 4):
 // every operation carries its full `RenderKey`. `InMemoryRenderCache`'s
-// dict is process-local (acceptable for the single-instance contract it
+// store is process-local (acceptable for the single-instance contract it
 // declares); `BlobRenderCache` holds no in-memory continuity at all.
 
 /// Freshness helper shared by both impls: decide whether a stored entry
@@ -35,6 +35,11 @@ open ToolUp.Platform.Infra
 /// stale-while-revalidate. An expired, non-SWR entry is *not* returnable
 /// and the caller drops it.
 module internal RenderCacheEntry =
+    /// How many entries an `InMemoryRenderCache` holds when no capacity is
+    /// given.
+    [<Literal>]
+    let DefaultInMemoryCapacity = 1_000
+
     let isReturnable (now: DateTimeOffset) (entry: RenderedPage) : bool =
         now < entry.ExpiresAt || entry.StaleWhileRevalidate
 
@@ -51,48 +56,106 @@ module internal RenderCacheEntry =
                     StaleWhileRevalidate = swr
             }
 
-/// `ConcurrentDictionary`-backed render cache. Single-instance only —
-/// the dict is process-local, so a multi-replica deployment would cache
-/// (and invalidate) per-replica. Marked accordingly; use `BlobRenderCache`
-/// when replicas must share a cache.
-type InMemoryRenderCache() =
-    let entries = ConcurrentDictionary<RenderKey, RenderedPage>()
+/// Process-local render cache with a bounded capacity: it holds at most
+/// `capacity` entries and, to store one more, evicts the entry read or
+/// written least recently. Single-instance only — the store is
+/// process-local, so a multi-replica deployment would cache (and
+/// invalidate) per-replica; use `BlobRenderCache` when replicas must share
+/// a cache. A read reorders the recency list, so reads and writes take the
+/// same lock.
+type InMemoryRenderCache(capacity: int) =
+    do
+        if capacity < 1 then
+            raise (
+                ArgumentOutOfRangeException(
+                    nameof capacity,
+                    capacity,
+                    "An in-memory render cache must be able to hold at least one entry."
+                )
+            )
+
+    let gate = obj ()
+
+    // Most recently used at the front; `index` finds a key's node in O(1).
+    let recency = LinkedList<KeyValuePair<RenderKey, RenderedPage>>()
+
+    let index =
+        Dictionary<RenderKey, LinkedListNode<KeyValuePair<RenderKey, RenderedPage>>>()
+
+    let remove (node: LinkedListNode<KeyValuePair<RenderKey, RenderedPage>>) =
+        recency.Remove node
+        index.Remove node.Value.Key |> ignore
+
+    let store (key: RenderKey) (page: RenderedPage) =
+        match index.TryGetValue key with
+        | true, existing -> remove existing
+        | _ -> ()
+
+        index[key] <- recency.AddFirst(KeyValuePair(key, page))
+
+        while index.Count > capacity do
+            remove recency.Last
+
+    /// A cache holding at most `InMemoryRenderCache.DefaultCapacity` entries.
+    new() = InMemoryRenderCache(RenderCacheEntry.DefaultInMemoryCapacity)
+
+    /// The most entries this cache holds at once.
+    member _.Capacity = capacity
 
     interface IRenderCache with
         member _.TryGet(key: RenderKey) : Async<RenderedPage option> = async {
-            match entries.TryGetValue key with
-            | true, entry ->
-                if RenderCacheEntry.isReturnable DateTimeOffset.UtcNow entry then
-                    return Some entry
-                else
-                    // Hard-expired with no stale-while-revalidate — drop it
-                    // and report a miss so the caller re-renders.
-                    entries.TryRemove key |> ignore
-                    return None
-            | _ -> return None
+            return
+                lock gate (fun () ->
+                    match index.TryGetValue key with
+                    | true, node when RenderCacheEntry.isReturnable DateTimeOffset.UtcNow node.Value.Value ->
+                        recency.Remove node
+                        recency.AddFirst node
+                        Some node.Value.Value
+                    | true, node ->
+                        // Hard-expired with no stale-while-revalidate — drop it
+                        // and report a miss so the caller re-renders.
+                        remove node
+                        None
+                    | _ -> None)
         }
 
         member _.Set (key: RenderKey) (page: RenderedPage) (policy: CachePolicy) : Async<unit> = async {
             match RenderCacheEntry.forPolicy policy page with
-            | Some stored -> entries[key] <- stored
+            | Some stored -> lock gate (fun () -> store key stored)
             | None -> () // NoCache — never store
         }
 
-        member _.Invalidate(key: RenderKey) : Async<unit> = async { entries.TryRemove key |> ignore }
+        member _.Invalidate(key: RenderKey) : Async<unit> = async {
+            lock gate (fun () ->
+                match index.TryGetValue key with
+                | true, node -> remove node
+                | _ -> ())
+        }
 
     interface IRenderCacheInvalidation with
         member _.PurgeSlug(slug: string) : Async<unit> = async {
-            // Snapshot the keys before mutating — `ConcurrentDictionary`'s
-            // `Keys` is a moving target under concurrent writes.
-            entries.Keys
-            |> Seq.filter (fun k -> k.Slug = slug)
-            |> Seq.toList
-            |> List.iter (fun k -> entries.TryRemove k |> ignore)
+            lock gate (fun () ->
+                index.Values
+                |> Seq.filter (fun node -> node.Value.Key.Slug = slug)
+                |> Seq.toList
+                |> List.iter remove)
         }
 
 module InMemoryRenderCache =
-    /// Construct the default single-instance render cache.
+    /// The capacity `create ()` gives: enough for a single-instance site's
+    /// working set of pages across its scopes, small enough that a crawl of
+    /// distinct slugs or scopes cannot grow the process without bound.
+    [<Literal>]
+    let DefaultCapacity = RenderCacheEntry.DefaultInMemoryCapacity
+
+    /// Construct the default single-instance render cache, holding at most
+    /// `DefaultCapacity` entries.
     let create () : IRenderCache = InMemoryRenderCache() :> IRenderCache
+
+    /// Construct a single-instance render cache holding at most `capacity`
+    /// entries (at least one), evicting the least recently used.
+    let createBounded (capacity: int) : IRenderCache =
+        InMemoryRenderCache(capacity) :> IRenderCache
 
 /// `IBlobStorage`-backed render cache for multi-instance deployments.
 /// Every replica reads/writes the same blob container, so a render
@@ -156,7 +219,7 @@ type BlobRenderCache(blobStorage: IBlobStorage, container: string) =
                 return ()
         }
 
-        // Phase 971 — an explicit invalidation the caller is told happened.
+        // An explicit invalidation the caller is told happened.
         // `Delete` answers Ok on a missing blob, so an Error is a REFUSAL:
         // the entry is still there and is served until its TTL. No failure
         // channel, so it raises.
@@ -173,7 +236,7 @@ type BlobRenderCache(blobStorage: IBlobStorage, container: string) =
         }
 
     interface IRenderCacheInvalidation with
-        // Phase 971 — every entry is attempted, so one refusal does not keep
+        // Every entry is attempted, so one refusal does not keep
         // the rest of the slug cached; the refusals are then raised together,
         // naming each kept entry. A re-run purges what is left.
         member _.PurgeSlug(slug: string) : Async<unit> = async {
@@ -210,9 +273,9 @@ module BlobRenderCache =
     let createIn (container: string) (blobStorage: IBlobStorage) : IRenderCache =
         BlobRenderCache(blobStorage, container) :> IRenderCache
 
-// ─── Phase 472 — edge fan-out on render-cache invalidation ───────────
+// ─── Edge fan-out on render-cache invalidation ───────────────────────
 //
-// Phase 84 gave a publish one purge: the origin's own render cache. With
+// A publish purges the origin's own render cache. With
 // a CDN in front, that is now the *inner* half of the job — the edge is
 // still handing out the previous render until its TTL expires, and the
 // publish that was supposed to make the change live has not.
@@ -262,7 +325,7 @@ type NoopRenderCacheInvalidation() =
 
 /// Purge the origin render cache, then fan the affected edge paths out
 /// to the composed `IEdgeCache`. Composed by
-/// `PublicRenderingOptions.withEdgeCache`; absent it, the pre-472
+/// `PublicRenderingOptions.withEdgeCache`; absent it, the origin
 /// invalidator is registered unwrapped and nothing about publishing
 /// changes (GP 11).
 type EdgeAwareRenderCacheInvalidation
@@ -312,7 +375,7 @@ module EdgeAwareRenderCacheInvalidation =
         : IRenderCacheInvalidation =
         EdgeAwareRenderCacheInvalidation(inner, edgeCache, pathsForSlug, logger) :> IRenderCacheInvalidation
 
-// ─── Phase 199 — default request-coalescer (stampede protection) ─────
+// ─── Default request-coalescer (stampede protection) ─────────────────
 //
 // `InProcessRenderCoalescer` is the default `IRenderCoalescer`: a
 // process-local single-flight keyed by `RenderKey`. It collapses a
