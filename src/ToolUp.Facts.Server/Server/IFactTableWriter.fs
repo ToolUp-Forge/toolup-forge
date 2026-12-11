@@ -680,29 +680,70 @@ module FactTableSnapshot =
                     c.ValueHash
         ]
 
-    /// A table's digest from its periods' — each period's endpoints and
-    /// `periodDigest` — so a writer that keeps its rows by period digests the
-    /// table without reading them.
-    let internal ofPeriodDigests (tableId: string) (periods: (DateTime * DateTime * string) list) : string =
+    /// The days of one range of a table's period index: a period belongs to
+    /// the range that holds its start. The same for every table and grain,
+    /// so the digest is a function of the periods alone.
+    [<Literal>]
+    let internal PeriodRangeDays = 64
+
+    let private rangeEpoch = DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)
+
+    /// The range of the period index a period starting at `from` belongs to:
+    /// whole ranges of `PeriodRangeDays` since 1970-01-01, counted down for a
+    /// start before it.
+    let internal periodRange (from: DateTime) : int64 =
+        let span = int64 PeriodRangeDays * TimeSpan.TicksPerDay
+        let offset = from.ToUniversalTime().Ticks - rangeEpoch.Ticks
+        let range = offset / span
+        if offset % span < 0L then range - 1L else range
+
+    /// The digest of one range's periods: the range, then each period's
+    /// endpoints, row count and `periodDigest` in period order.
+    let internal ofRangeDigests (range: int64) (periods: (DateTime * DateTime * int * string) list) : string =
         CanonicalFrame.digest [
-            "fact-table-periods"
-            tableId
-            for from, ``to``, digest in periods |> List.sortBy (fun (from, ``to``, _) -> from, ``to``) do
+            "fact-table-period-range"
+            string range
+            for from, ``to``, rows, digest in periods |> List.sortBy (fun (from, ``to``, _, _) -> from, ``to``) do
                 from.ToUniversalTime().ToString("o")
                 ``to``.ToUniversalTime().ToString("o")
+                string rows
                 digest
         ]
+
+    /// A table's digest from its ranges' digests (`ofRangeDigests`): the
+    /// table, the range's length, then each range and its digest in range
+    /// order. A commit that rewrites one range digests the table from the
+    /// other ranges' digests, never folding over every period.
+    let internal ofRanges (tableId: string) (ranges: (int64 * string) list) : string =
+        CanonicalFrame.digest [
+            "fact-table-period-index"
+            tableId
+            string PeriodRangeDays
+            for range, digest in ranges |> List.sortBy fst do
+                string range
+                digest
+        ]
+
+    /// A table's digest from its periods' — each period's endpoints, row
+    /// count and `periodDigest` — so a writer that keeps its rows by period
+    /// digests the table without reading them.
+    let internal ofPeriodDigests (tableId: string) (periods: (DateTime * DateTime * int * string) list) : string =
+        periods
+        |> List.groupBy (fun (from, _, _, _) -> periodRange from)
+        |> List.map (fun (range, held) -> range, ofRangeDigests range held)
+        |> ofRanges tableId
 
     /// SHA-256 over the snapshot's canonical content — the watermark's
     /// content digest. Two runs committing the same rows digest the same.
     ///
-    /// Framed by `CanonicalFrame` — the label and table, then per period
-    /// in period order its endpoints and the digest of its rows
-    /// (`periodDigest`).
+    /// A two-level `CanonicalFrame` tree: the periods are grouped into fixed
+    /// ranges of `PeriodRangeDays` days by their start; each range digests its
+    /// periods' endpoints, row counts and row digests (`periodDigest`), and the table
+    /// digests its id, the range's length and each range's digest.
     let digest (snapshot: FactTableSnapshot) : string =
         snapshot.Rows
         |> List.groupBy (fun r -> r.From, r.To)
-        |> List.map (fun ((from, ``to``), rows) -> from, ``to``, periodDigest rows)
+        |> List.map (fun ((from, ``to``), rows) -> from, ``to``, rows.Length, periodDigest rows)
         |> ofPeriodDigests snapshot.TableId
 
     /// The readable period of a snapshot row.
@@ -937,9 +978,13 @@ type internal FactTablePeriodEntry = {
 }
 
 /// The stored form of the default writer's head: `FactTableHead`'s members,
-/// so a reader of the public head reads it, and the table's committed rows
-/// by period. A head an earlier release wrote has no periods (the member is
-/// absent): its rows are one whole-table snapshot.
+/// so a reader of the public head reads it, and where the table's committed
+/// rows are kept. A head this release writes names the table's period index
+/// and holds no period. A head of the release before holds every period
+/// itself; one of the release before that holds neither, and its rows are one
+/// whole-table snapshot. A release that read periods from the head finds none
+/// in a head this release wrote and refuses its commit for the missing
+/// snapshot, never reading the table as empty.
 type internal FactTableStoredHead = {
     /// The table's current commit sequence.
     Sequence: int64
@@ -947,16 +992,20 @@ type internal FactTableStoredHead = {
     RunId: string
     /// What that run committed.
     Commit: FactTableCommit
-    /// The committed rows by period, in period order.
+    /// The committed rows by period, in period order: a head of the release
+    /// before the period index.
     Periods: FactTablePeriodEntry list option
+    /// The root of the table's period index (`FactTablePeriodIndex`).
+    Index: string option
 }
 
 /// A table's committed rows kept by period. Each commit keeps the rows it
-/// writes in chunks named for its sequence, a period never split across two,
-/// and the head records each period's row count, digest and chunk. A commit
-/// replacing a slice reads only the chunks of the periods inside it, answers
-/// a split from the head alone, and digests the table from the head's
-/// periods, so its cost follows the slice and never the table's history.
+/// writes in chunks named for its sequence, a period never split across two
+/// and a chunk never across two ranges of the period index, which records
+/// each period's row count, digest and chunk. A commit replacing a slice
+/// reads only the chunks of the periods inside it, answers a split from the
+/// index alone, and digests the table from the index, so its cost follows the
+/// slice and never the table's history.
 module internal FactTablePeriodLayout =
 
     /// The most rows a chunk keeps, unless one period holds more.
@@ -984,15 +1033,10 @@ module internal FactTablePeriodLayout =
     let periodText (entry: FactTablePeriodEntry) : string =
         sprintf "%s..%s" (entry.From.ToString "o") (entry.To.ToString "o")
 
-    /// The table's content digest, from its periods alone.
-    let digest (tableId: string) (periods: FactTablePeriodEntry list) : string =
-        periods
-        |> List.map (fun e -> e.From, e.To, e.Digest)
-        |> FactTableSnapshot.ofPeriodDigests tableId
-
     /// The chunks a commit at `sequence` keeps `rows` in: grouped by period in
-    /// period order, consecutive periods packed up to `ChunkRows` rows. Each
-    /// chunk is its name, its rows and the entries naming it.
+    /// period order, consecutive periods of one range of the period index
+    /// packed up to `ChunkRows` rows. Each chunk is its name, its rows and the
+    /// entries naming it.
     let chunk
         (sequence: int64)
         (periodOf: 'Row -> DateTime * DateTime)
@@ -1001,13 +1045,15 @@ module internal FactTablePeriodLayout =
         : (string * 'Row list * FactTablePeriodEntry list) list =
         let periods = rows |> List.groupBy periodOf |> List.sortBy fst
 
+        let rangeOf (((from: DateTime), _), _) = FactTableSnapshot.periodRange from
+
         let packed =
             (([], 0, []), periods)
             ||> List.fold (fun (full, count, current) (period, held) ->
-                if not (List.isEmpty current) && count + held.Length > ChunkRows then
+                match current with
+                | last :: _ when count + held.Length > ChunkRows || rangeOf last <> rangeOf (period, held) ->
                     List.rev current :: full, held.Length, [ period, held ]
-                else
-                    full, count + held.Length, (period, held) :: current)
+                | _ -> full, count + held.Length, (period, held) :: current)
             |> fun (full, _, current) ->
                 if List.isEmpty current then
                     full
@@ -1064,6 +1110,337 @@ module internal FactTablePeriodLayout =
             | Some e -> return Error e
             | None -> return Ok(read |> List.ofArray |> List.collect (Result.defaultValue []))
         }
+
+/// One range of a table's period index, as the index root records it.
+type internal FactTableRangeRef = {
+    /// The range (`FactTableSnapshot.periodRange` of its periods' starts).
+    Key: int64
+    /// The sequence of the commit that wrote the range's part.
+    Generation: int64
+    /// How many periods the range holds.
+    Count: int
+    /// How many committed rows they hold.
+    RowCount: int
+    /// The earliest start of its periods.
+    Earliest: DateTime
+    /// The latest end of its periods.
+    Latest: DateTime
+    /// `FactTableSnapshot.ofRangeDigests` of its periods.
+    RangeDigest: string
+    /// The chunks its periods share with another range's: only chunks a
+    /// release before the period index wrote across a range's end.
+    Shared: string list
+}
+
+/// The root of a table's period index: one reference a range, and what the
+/// commit that wrote it stopped naming.
+type internal FactTableIndexRoot = {
+    /// The table's ranges, in range order.
+    Ranges: FactTableRangeRef list
+    /// The index blobs the writing commit stopped naming: the next commit
+    /// deletes them, so a reader of the head before it can still finish.
+    Retired: string list
+}
+
+/// One range's part of a table's period index.
+type internal FactTableIndexPart = {
+    Key: int64
+    /// The range's periods, in period order.
+    Entries: FactTablePeriodEntry list
+}
+
+/// What a commit builds its period index from.
+type internal FactTableIndexHeld = {
+    /// The periods of every range the commit touches (every period of a
+    /// table not yet indexed).
+    Entries: FactTablePeriodEntry list
+    /// The ranges read.
+    Touched: Set<int64>
+    /// The index the commit builds on, by name: `None` for a table not yet
+    /// indexed, every range of which the commit rewrites.
+    Root: (string * FactTableIndexRoot) option
+}
+
+/// The index a commit writes before its head swap.
+type internal FactTableIndexWrite = {
+    RootName: string
+    Root: FactTableIndexRoot
+    /// The parts of the ranges the commit rewrote, by name.
+    Parts: (string * FactTableIndexPart) list
+    /// The table's content digest.
+    Digest: string
+    /// The chunks the commit's ranges stopped naming that no other range
+    /// names.
+    Unnamed: string list
+}
+
+/// A table's committed periods kept out of its head: one part a fixed range
+/// of `FactTableSnapshot.PeriodRangeDays` days, each written once under a name
+/// carrying the sequence of the commit that wrote it, and a root that records
+/// each part's digest. The head names the root, and its content digest is the
+/// root's (`FactTableSnapshot.ofRanges`): a root is checked against the head,
+/// a part against the root, so a changed, dropped or added period is a
+/// failure and never a smaller table. A commit reads and rewrites the root and
+/// the parts of the ranges its slice and its periods meet, writes them under
+/// new names before it swaps the head, and deletes what the commit before it
+/// retired: a commit that fails before its swap leaves the table as it was.
+module internal FactTablePeriodIndex =
+
+    /// Where the root written by the commit at `sequence` sits under `prefix`.
+    let rootName (prefix: string) (sequence: int64) = sprintf "%s%020d.json" prefix sequence
+
+    /// Where a range's part written by the commit at `generation` sits.
+    let partName (prefix: string) (generation: int64) (key: int64) =
+        sprintf "%s%020d/%d.json" prefix generation key
+
+    /// The part a range reference names.
+    let partOf (prefix: string) (range: FactTableRangeRef) =
+        partName prefix range.Generation range.Key
+
+    let private failure (detail: string) = Error(FactTableStorageFailure detail)
+
+    /// The table's content digest, from its root.
+    let digestOf (tableId: string) (ranges: FactTableRangeRef list) : string =
+        ranges
+        |> List.map (fun r -> r.Key, r.RangeDigest)
+        |> FactTableSnapshot.ofRanges tableId
+
+    let private rangeDigest (key: int64) (entries: FactTablePeriodEntry list) =
+        entries
+        |> List.map (fun e -> e.From, e.To, e.Rows, e.Digest)
+        |> FactTableSnapshot.ofRangeDigests key
+
+    /// Whether periods from `from` to `to` meet the slice: everything meets
+    /// no slice at all (a whole-table run, or a read of every period).
+    let meets (slice: TemporalExtent option) (from: DateTime) (``to``: DateTime) : bool =
+        slice
+        |> Option.forall (fun s ->
+            let f, t = Instant.ofDateTime from, Instant.ofDateTime ``to``
+            FactTableRunOptions.contains s f t || (f < s.To && t > s.From))
+
+    /// The root a head names, checked against the digest the head commits
+    /// to. A root a head names is never read as an empty table.
+    let readRoot
+        (storage: IBlobStorage)
+        (scopeId: string)
+        (tableId: string)
+        (name: string)
+        (digest: string)
+        : Async<Result<FactTableIndexRoot, FactTableWriteError>> =
+        async {
+            match! FactTableBlobIo.tryGet<FactTableIndexRoot> storage scopeId name with
+            | Error e -> return Error e
+            | Ok None -> return failure (sprintf "the table's period index '%s' is missing" name)
+            | Ok(Some root) when digestOf tableId root.Ranges = digest -> return Ok root
+            | Ok(Some _) ->
+                return failure (sprintf "the table's period index '%s' is not the one its head commits to" name)
+        }
+
+    /// A range's periods, checked against the root's reference.
+    let readPart
+        (storage: IBlobStorage)
+        (scopeId: string)
+        (prefix: string)
+        (range: FactTableRangeRef)
+        : Async<Result<FactTablePeriodEntry list, FactTableWriteError>> =
+        async {
+            let name = partOf prefix range
+
+            match! FactTableBlobIo.tryGet<FactTableIndexPart> storage scopeId name with
+            | Error e -> return Error e
+            | Ok None -> return failure (sprintf "the table's period index part '%s' is missing" name)
+            | Ok(Some part) when
+                part.Key = range.Key
+                && part.Entries.Length = range.Count
+                && rangeDigest range.Key part.Entries = range.RangeDigest
+                ->
+                return Ok part.Entries
+            | Ok(Some _) ->
+                return failure (sprintf "the table's period index part '%s' is not the one its root commits to" name)
+        }
+
+    /// The periods of `ranges`, each part read once and checked, in period
+    /// order.
+    let readParts
+        (read: FactTableRangeRef -> Async<Result<FactTablePeriodEntry list, 'Error>>)
+        (ranges: FactTableRangeRef list)
+        : Async<Result<FactTablePeriodEntry list, 'Error>> =
+        async {
+            let! parts = Async.Parallel(ranges |> List.map read, FactTablePeriodLayout.ReadParallelism)
+
+            match
+                parts
+                |> Array.tryPick (function
+                    | Error e -> Some e
+                    | Ok _ -> None)
+            with
+            | Some e -> return Error e
+            | None ->
+                return
+                    Ok(
+                        parts
+                        |> List.ofArray
+                        |> List.collect (Result.defaultValue [])
+                        |> List.sortBy (fun e -> e.From, e.To)
+                    )
+        }
+
+    /// The ranges a commit touches: every range its slice meets, and the
+    /// range of every period it writes (`starts`).
+    let touched
+        (root: FactTableIndexRoot)
+        (slice: TemporalExtent option)
+        (starts: DateTime list)
+        : FactTableRangeRef list =
+        let written = starts |> List.map FactTableSnapshot.periodRange |> Set.ofList
+
+        root.Ranges
+        |> List.filter (fun r -> written.Contains r.Key || meets slice r.Earliest r.Latest)
+
+    /// What a commit over the index `name` builds from: the root, and the
+    /// periods of the ranges it touches.
+    let held
+        (storage: IBlobStorage)
+        (scopeId: string)
+        (tableId: string)
+        (prefix: string)
+        (name: string)
+        (digest: string)
+        (slice: TemporalExtent option)
+        (starts: DateTime list)
+        : Async<Result<FactTableIndexHeld, FactTableWriteError>> =
+        async {
+            match! readRoot storage scopeId tableId name digest with
+            | Error e -> return Error e
+            | Ok root ->
+                let ranges = touched root slice starts
+
+                match! readParts (readPart storage scopeId prefix) ranges with
+                | Error e -> return Error e
+                | Ok entries ->
+                    return
+                        Ok {
+                            Entries = entries
+                            Touched = ranges |> List.map _.Key |> Set.ofList
+                            Root = Some(name, root)
+                        }
+        }
+
+    /// What a commit builds from a table not yet indexed: every period.
+    let unindexed (entries: FactTablePeriodEntry list) : FactTableIndexHeld = {
+        Entries = entries
+        Touched = Set.empty
+        Root = None
+    }
+
+    /// The index the commit at `sequence` writes: the ranges it touched
+    /// rebuilt from `committed` (their periods after the commit), every other
+    /// range as the root before it recorded it.
+    let build
+        (tableId: string)
+        (prefix: string)
+        (sequence: int64)
+        (held: FactTableIndexHeld)
+        (committed: FactTablePeriodEntry list)
+        : Result<FactTableIndexWrite, FactTableWriteError> =
+        let before =
+            held.Root
+            |> Option.map (fun (_, root: FactTableIndexRoot) -> root.Ranges)
+            |> Option.defaultValue []
+
+        let untouched =
+            match held.Root with
+            | Some _ -> before |> List.filter (fun r -> not (held.Touched.Contains r.Key))
+            | None -> []
+
+        let byRange =
+            committed
+            |> List.groupBy (fun e -> FactTableSnapshot.periodRange e.From)
+            |> List.sortBy fst
+
+        let untouchedKeys = untouched |> List.map _.Key |> Set.ofList
+
+        match byRange |> List.tryFind (fst >> untouchedKeys.Contains) with
+        | Some(key, _) -> failure (sprintf "the commit wrote range %d of the period index without reading it" key)
+        | None ->
+            // A chunk two ranges name: one an earlier commit recorded, or one
+            // of a layout before the index whose periods cross a range's end.
+            let shared =
+                committed
+                |> List.map (fun e -> e.Chunk, FactTableSnapshot.periodRange e.From)
+                |> List.distinct
+                |> List.countBy fst
+                |> List.filter (fun (_, ranges) -> ranges > 1)
+                |> List.map fst
+                |> Set.ofList
+                |> Set.union (before |> List.collect _.Shared |> Set.ofList)
+
+            let parts = [
+                for key, entries in byRange do
+                    let entries = entries |> List.sortBy (fun e -> e.From, e.To)
+
+                    let range: FactTableRangeRef = {
+                        Key = key
+                        Generation = sequence
+                        Count = entries.Length
+                        RowCount = entries |> List.sumBy _.Rows
+                        Earliest = entries |> List.map _.From |> List.min
+                        Latest = entries |> List.map _.To |> List.max
+                        RangeDigest = rangeDigest key entries
+                        Shared = entries |> List.map _.Chunk |> List.distinct |> List.filter shared.Contains
+                    }
+
+                    range, (partOf prefix range, ({ Key = key; Entries = entries }: FactTableIndexPart))
+            ]
+
+            let ranges = untouched @ List.map fst parts |> List.sortBy _.Key
+
+            let retired =
+                match held.Root with
+                | Some(name, root) ->
+                    name
+                    :: (root.Ranges
+                        |> List.filter (fun r -> held.Touched.Contains r.Key)
+                        |> List.map (partOf prefix))
+                | None -> []
+
+            let named = committed |> List.map _.Chunk |> Set.ofList
+            let stillShared = untouched |> List.collect _.Shared |> Set.ofList
+
+            Ok {
+                RootName = rootName prefix sequence
+                Root = { Ranges = ranges; Retired = retired }
+                Parts = List.map snd parts
+                Digest = digestOf tableId ranges
+                Unnamed =
+                    held.Entries
+                    |> List.map _.Chunk
+                    |> List.distinct
+                    |> List.filter (fun c -> not (named.Contains c || stillShared.Contains c))
+            }
+
+    /// Write the index's parts, then its root: what the head swap names.
+    let write
+        (storage: IBlobStorage)
+        (scopeId: string)
+        (index: FactTableIndexWrite)
+        : Async<Result<unit, FactTableWriteError>> =
+        async {
+            let rec put (remaining: (string * FactTableIndexPart) list) = async {
+                match remaining with
+                | [] -> return! FactTableBlobIo.put storage scopeId index.RootName index.Root
+                | (name, part) :: rest ->
+                    match! FactTableBlobIo.put storage scopeId name part with
+                    | Error e -> return Error e
+                    | Ok() -> return! put rest
+            }
+
+            return! put index.Parts
+        }
+
+    /// The index blobs a failed commit wrote: read by nothing.
+    let written (index: FactTableIndexWrite) : string list =
+        index.RootName :: List.map fst index.Parts
 
 /// The claim a table's open run holds in its scope.
 type internal FactTableRunClaimRecord = {
@@ -2413,6 +2790,8 @@ type DefaultFactTableWriter
     let chunkName (tableId: string) (chunk: string) =
         sprintf "%speriods/%s/%s.json" root tableId chunk
 
+    let indexPrefix (tableId: string) = sprintf "%sindex/%s/" root tableId
+
     let periodOf (row: FactTableSnapshotRow) = row.From, row.To
 
     // The claim a table's open run holds, and the options a run
@@ -2794,18 +3173,38 @@ type DefaultFactTableWriter
                                 | _ :: _ as defects ->
                                     return! reject scopeId table opened (FactTableRowsRejected(runId, defects))
                                 | [] ->
-                                    // The table's committed rows by period, as its
-                                    // head records them. A head an earlier release
-                                    // wrote names a whole-table snapshot instead: it
-                                    // is read once, and this commit carries the rows
-                                    // it keeps into periods.
+                                    let next = sequence + 1L
+                                    let written = FactTableSnapshot.ofRows table next rows
+
+                                    // The table's committed rows by period: the
+                                    // ranges of its period index the run's slice
+                                    // and rows meet. A head of the release before
+                                    // the index holds every period itself; one an
+                                    // earlier release wrote names a whole-table
+                                    // snapshot instead: it is read once, and this
+                                    // commit carries the rows it keeps into
+                                    // periods.
                                     let! held = async {
                                         match head with
-                                        | None -> return Ok([], None)
+                                        | None -> return Ok(FactTablePeriodIndex.unindexed [], None)
                                         | Some h ->
-                                            match h.Periods with
-                                            | Some periods -> return Ok(periods, None)
-                                            | None ->
+                                            match h.Index, h.Periods with
+                                            | Some index, _ ->
+                                                let! held =
+                                                    FactTablePeriodIndex.held
+                                                        storage
+                                                        scopeId
+                                                        table.Id
+                                                        (indexPrefix table.Id)
+                                                        index
+                                                        h.Commit.Watermark.ContentDigest
+                                                        options.Slice
+                                                        (written.Rows |> List.map _.From)
+
+                                                return held |> Result.map (fun held -> held, None)
+                                            | None, Some periods ->
+                                                return Ok(FactTablePeriodIndex.unindexed periods, None)
+                                            | None, None ->
                                                 let name = snapshotName table.Id h.Sequence
 
                                                 match!
@@ -2820,7 +3219,7 @@ type DefaultFactTableWriter
                                                             snapshot.Rows
                                                         |> List.collect (fun (_, _, entries) -> entries)
 
-                                                    return Ok(periods, Some snapshot)
+                                                    return Ok(FactTablePeriodIndex.unindexed periods, Some snapshot)
                                                 // A head names its snapshot: a missing one is
                                                 // never read as an empty table, which would
                                                 // withdraw nothing and drop every carried row.
@@ -2838,9 +3237,11 @@ type DefaultFactTableWriter
 
                                     match held with
                                     | Error e -> return Error e
-                                    | Ok(periods, legacy) ->
+                                    | Ok(held, legacy) ->
+                                        let periods = held.Entries
+
                                         // A committed row the slice would split refuses
-                                        // the run, answered from the head.
+                                        // the run, answered from the index.
                                         match periods |> List.filter (FactTablePeriodLayout.splits options.Slice) with
                                         | first :: _ as split ->
                                             let reason =
@@ -2884,9 +3285,6 @@ type DefaultFactTableWriter
                                             match replacedRows with
                                             | Error e -> return Error e
                                             | Ok replacedRows ->
-                                                let next = sequence + 1L
-                                                let written = FactTableSnapshot.ofRows table next rows
-
                                                 // The chunks this commit keeps: the run's rows,
                                                 // and the carried rows of a whole-table snapshot.
                                                 // Every other carried period keeps its chunk.
@@ -2906,148 +3304,173 @@ type DefaultFactTableWriter
                                                     kept @ (chunks |> List.collect (fun (_, _, entries) -> entries))
                                                     |> List.sortBy (fun e -> e.From, e.To)
 
-                                                let replaced =
-                                                    head
-                                                    |> Option.map (fun h -> {
+                                                match
+                                                    FactTablePeriodIndex.build
+                                                        table.Id
+                                                        (indexPrefix table.Id)
+                                                        next
+                                                        held
+                                                        committedPeriods
+                                                with
+                                                | Error e -> return Error e
+                                                | Ok index ->
+                                                    let replaced =
+                                                        head
+                                                        |> Option.map (fun h -> {
+                                                            TableId = table.Id
+                                                            Sequence = h.Sequence
+                                                            Rows = replacedRows
+                                                        })
+
+                                                    let committedAt = now ()
+
+                                                    let watermark: FactTableWatermark = {
                                                         TableId = table.Id
-                                                        Sequence = h.Sequence
-                                                        Rows = replacedRows
-                                                    })
-
-                                                let committedAt = now ()
-
-                                                let watermark: FactTableWatermark = {
-                                                    TableId = table.Id
-                                                    Sequence = next
-                                                    CommittedAt = committedAt
-                                                    ContentDigest =
-                                                        FactTablePeriodLayout.digest table.Id committedPeriods
-                                                }
-
-                                                let removed = FactTableSnapshot.removedRows replaced written
-
-                                                let drafts =
-                                                    draftsFor table runId provenance options watermark rows removed
-
-                                                // A chunk this commit wrote is read by nothing
-                                                // once the commit has failed.
-                                                let discard (names: string list) = async {
-                                                    for name in names do
-                                                        let! _ = storage.Delete(scopeId, chunkName table.Id name) // best-effort-write: an unnamed chunk is read by nothing; the head still names the table's chunks
-
-                                                        ()
-                                                }
-
-                                                match! facts.AssertBatch(scope, drafts) with
-                                                | Error e ->
-                                                    return
-                                                        Error(
-                                                            FactTableStorageFailure(
-                                                                sprintf
-                                                                    "the fact store refused the run's facts: %s"
-                                                                    (FactStoreError.describe e)
-                                                            )
-                                                        )
-                                                | Ok receipt ->
-                                                    let commit: FactTableCommit = {
-                                                        Watermark = watermark
-                                                        RowCount = rows.Length
-                                                        FactsWritten = receipt.AssertedCount + receipt.SupersedingCount
-                                                        Change =
-                                                            FactTableSnapshot.changes table.Hierarchy replaced written
-                                                        BatchDigest = receipt.Digest
-                                                    }
-
-                                                    // Committed with the options the commit
-                                                    // honoured: a run an earlier release opened
-                                                    // kept them beside its rows, and every reader
-                                                    // of the record reads them from it.
-                                                    let committed = {
-                                                        FactTableRun.commit commit opened with
-                                                            Options = FactTableRunOptions.toRun options
-                                                            RecordVersion = FactTableRunRecord.CurrentVersion
-                                                    }
-
-                                                    let newHead: FactTableStoredHead = {
                                                         Sequence = next
-                                                        RunId = runId
-                                                        Commit = commit
-                                                        Periods = Some committedPeriods
+                                                        CommittedAt = committedAt
+                                                        ContentDigest = index.Digest
                                                     }
 
-                                                    let rec writeChunks remaining = async {
-                                                        match remaining with
-                                                        | [] -> return Ok()
-                                                        | (name, chunkRows: FactTableSnapshotRow list, _) :: rest ->
-                                                            match!
-                                                                FactTableBlobIo.put
-                                                                    storage
-                                                                    scopeId
-                                                                    (chunkName table.Id name)
-                                                                    chunkRows
-                                                            with
-                                                            | Error e -> return Error e
-                                                            | Ok() -> return! writeChunks rest
+                                                    let removed = FactTableSnapshot.removedRows replaced written
+
+                                                    let drafts =
+                                                        draftsFor table runId provenance options watermark rows removed
+
+                                                    // A chunk or index blob this commit wrote is
+                                                    // read by nothing once the commit has failed,
+                                                    // and neither is one the head no longer names.
+                                                    let discard (names: string list) = async {
+                                                        for name in names do
+                                                            let! _ = storage.Delete(scopeId, name) // best-effort-write: an unnamed blob is read by nothing; the head still names the table's index
+
+                                                            ()
                                                     }
 
-                                                    let chunkNames = chunks |> List.map (fun (name, _, _) -> name)
-
-                                                    // The swap: the table's current run moves here,
-                                                    // its periods with it, in one write.
-                                                    let! swapped = async {
-                                                        match! writeChunks chunks with
-                                                        | Error e -> return Error e
-                                                        | Ok() ->
-                                                            return!
-                                                                FactTableBlobIo.put
-                                                                    storage
-                                                                    scopeId
-                                                                    (headName table.Id)
-                                                                    newHead
-                                                    }
-
-                                                    match swapped with
+                                                    match! facts.AssertBatch(scope, drafts) with
                                                     | Error e ->
-                                                        do! discard chunkNames
-                                                        return Error e
-                                                    | Ok() ->
-                                                        match! putRecord scopeId committed with
-                                                        | Error e -> return Error e
+                                                        return
+                                                            Error(
+                                                                FactTableStorageFailure(
+                                                                    sprintf
+                                                                        "the fact store refused the run's facts: %s"
+                                                                        (FactStoreError.describe e)
+                                                                )
+                                                            )
+                                                    | Ok receipt ->
+                                                        let commit: FactTableCommit = {
+                                                            Watermark = watermark
+                                                            RowCount = rows.Length
+                                                            FactsWritten =
+                                                                receipt.AssertedCount + receipt.SupersedingCount
+                                                            Change =
+                                                                FactTableSnapshot.changes
+                                                                    table.Hierarchy
+                                                                    replaced
+                                                                    written
+                                                            BatchDigest = receipt.Digest
+                                                        }
+
+                                                        // Committed with the options the commit
+                                                        // honoured: a run an earlier release opened
+                                                        // kept them beside its rows, and every reader
+                                                        // of the record reads them from it.
+                                                        let committed = {
+                                                            FactTableRun.commit commit opened with
+                                                                Options = FactTableRunOptions.toRun options
+                                                                RecordVersion = FactTableRunRecord.CurrentVersion
+                                                        }
+
+                                                        let newHead: FactTableStoredHead = {
+                                                            Sequence = next
+                                                            RunId = runId
+                                                            Commit = commit
+                                                            Periods = None
+                                                            Index = Some index.RootName
+                                                        }
+
+                                                        let rec writeChunks remaining = async {
+                                                            match remaining with
+                                                            | [] -> return Ok()
+                                                            | (name, chunkRows: FactTableSnapshotRow list, _) :: rest ->
+                                                                match!
+                                                                    FactTableBlobIo.put
+                                                                        storage
+                                                                        scopeId
+                                                                        (chunkName table.Id name)
+                                                                        chunkRows
+                                                                with
+                                                                | Error e -> return Error e
+                                                                | Ok() -> return! writeChunks rest
+                                                        }
+
+                                                        let wrote =
+                                                            (chunks
+                                                             |> List.map (fun (name, _, _) -> chunkName table.Id name))
+                                                            @ FactTablePeriodIndex.written index
+
+                                                        // The swap: the table's current run moves here,
+                                                        // its index with it, in one write.
+                                                        let! swapped = async {
+                                                            match! writeChunks chunks with
+                                                            | Error e -> return Error e
+                                                            | Ok() ->
+                                                                match!
+                                                                    FactTablePeriodIndex.write storage scopeId index
+                                                                with
+                                                                | Error e -> return Error e
+                                                                | Ok() ->
+                                                                    return!
+                                                                        FactTableBlobIo.put
+                                                                            storage
+                                                                            scopeId
+                                                                            (headName table.Id)
+                                                                            newHead
+                                                        }
+
+                                                        match swapped with
+                                                        | Error e ->
+                                                            do! discard wrote
+                                                            return Error e
                                                         | Ok() ->
-                                                            // What the head no longer names is read by
-                                                            // nothing: the chunks of the periods replaced,
-                                                            // and a carried whole-table snapshot. A refused
-                                                            // delete leaves bytes nothing reads; the commit
-                                                            // stands.
-                                                            let named =
-                                                                committedPeriods |> List.map _.Chunk |> Set.ofList
+                                                            match! putRecord scopeId committed with
+                                                            | Error e -> return Error e
+                                                            | Ok() ->
+                                                                // What the head no longer names is read by
+                                                                // nothing: the chunks of the periods replaced,
+                                                                // a carried whole-table snapshot, and the
+                                                                // index blobs the commit before this one
+                                                                // retired. A refused delete leaves bytes
+                                                                // nothing reads; the commit stands.
+                                                                let retired =
+                                                                    held.Root
+                                                                    |> Option.map (fun (_, root) -> root.Retired)
+                                                                    |> Option.defaultValue []
 
-                                                            match legacy, head with
-                                                            | Some _, Some h ->
-                                                                let carried = snapshotName table.Id h.Sequence
-                                                                let! _ = storage.Delete(scopeId, carried) // best-effort-write: a carried snapshot is read by nothing once the head names periods
-                                                                ()
-                                                            | _ ->
+                                                                match legacy, head with
+                                                                | Some _, Some h ->
+                                                                    do!
+                                                                        discard (
+                                                                            snapshotName table.Id h.Sequence :: retired
+                                                                        )
+                                                                | _ ->
+                                                                    do!
+                                                                        (index.Unnamed |> List.map (chunkName table.Id))
+                                                                        @ retired
+                                                                        |> discard
+
+                                                                do! endRun scopeId
+
                                                                 do!
-                                                                    periods
-                                                                    |> List.map _.Chunk
-                                                                    |> List.distinct
-                                                                    |> List.filter (named.Contains >> not)
-                                                                    |> discard
+                                                                    audit
+                                                                        scopeId
+                                                                        table
+                                                                        committed
+                                                                        FactTableEvents.RunCommittedType
+                                                                        "Committed"
+                                                                        (Some commit)
+                                                                        None
 
-                                                            do! endRun scopeId
-
-                                                            do!
-                                                                audit
-                                                                    scopeId
-                                                                    table
-                                                                    committed
-                                                                    FactTableEvents.RunCommittedType
-                                                                    "Committed"
-                                                                    (Some commit)
-                                                                    None
-
-                                                            return Ok commit
+                                                                return Ok commit
         }
 
         member _.Abandon(scope: ResolvedScope, runId, reason) = async {

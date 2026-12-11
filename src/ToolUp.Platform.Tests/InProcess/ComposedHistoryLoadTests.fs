@@ -1055,7 +1055,7 @@ let tests =
                             (sprintf "%s: request %d read a head other than twice a commit" l.Name (r + 1)))
         }
 
-        ptest "a commit's head bytes do not grow with the periods the table holds (1572)" {
+        test "a commit's head bytes do not grow with the periods the table holds (1572)" {
             eachLoad (fun l ->
                 flat "head bytes read per request" (headBytes "read") l
                 flat "head bytes written per request" (headBytes "write") l)

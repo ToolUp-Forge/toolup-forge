@@ -154,13 +154,18 @@ module internal DelegateStoredRow =
     let period (stored: DelegateStoredRow) : DateTime * DateTime =
         Instant.toDateTime stored.Period.From, Instant.toDateTime stored.Period.To
 
-/// The head of a delegated table kept by period: the current commit, and the
-/// chunk that keeps each period's rows.
+/// The head of a delegated table kept by period: the current commit, and
+/// where the chunk that keeps each period's rows is recorded. A head this
+/// release writes names the table's period index (`FactTablePeriodIndex`); a
+/// head of the release before holds every period itself.
 type internal DelegatePeriodHead = {
     /// The table's current commit.
     Current: DelegateTableCommit
-    /// The committed rows by period, in period order.
-    Periods: FactTablePeriodEntry list
+    /// The committed rows by period, in period order: a head of the release
+    /// before the period index.
+    Periods: FactTablePeriodEntry list option
+    /// The root of the table's period index.
+    Index: string option
 }
 
 /// Rows one commit keeps, each naming its writer, with every writer's run.
@@ -206,14 +211,29 @@ type internal DelegateSweepRecord = {
     Owed: string list
 }
 
+/// A committed state of a table kept in a period index: the index of a later
+/// head, and the commits between them undone.
+type internal DelegateIndexedImage = {
+    /// The root of the index.
+    Root: string
+    /// The content digest the head that names the root commits it to.
+    Digest: string
+    /// The records of the commits since the state's, newest first: undone in
+    /// that order over the index's periods.
+    Undone: DelegateCommitRecord list
+}
+
 /// Where the rows of a committed state of a delegated table are kept.
 [<RequireQualifiedAccess>]
 type internal DelegateImage =
     /// One whole image, the commit's own (a table stored before rows were
     /// kept by period).
     | Whole
-    /// By period: the entries as they stood at the commit.
+    /// By period: the entries as they stood at the commit (a head of the
+    /// release before the period index).
     | Periods of FactTablePeriodEntry list
+    /// By period, in a period index: read by range.
+    | Indexed of DelegateIndexedImage
 
 /// A committed state of a delegated table: the run that made it, and where
 /// its rows are kept.
@@ -444,6 +464,46 @@ type internal DelegateTableStore(storage: IBlobStorage) =
     let chunkCache =
         BoundedMemoIndex<string * string * string, DelegateChunk>(8 * CacheCap, ignore)
 
+    // The roots and parts of period indexes, by name and the digest they were
+    // checked against: each is written once under its name, so a cached one
+    // never goes stale.
+    let rootCache =
+        BoundedMemoIndex<string * string * string, FactTableIndexRoot>(CacheCap, ignore)
+
+    let partCache =
+        BoundedMemoIndex<string * string * string, FactTablePeriodEntry list>(8 * CacheCap, ignore)
+
+    let indexPrefix (tableId: string) = sprintf "%sindex/%s/" root tableId
+
+    // A commit undone: the entries it wrote go, the entries it replaced
+    // return.
+    let undo (entries: FactTablePeriodEntry list) (record: DelegateCommitRecord) =
+        let written = record.Written |> List.map (fun e -> e.From, e.To) |> Set.ofList
+
+        entries
+        |> List.filter (fun e -> not (written.Contains(e.From, e.To)))
+        |> List.append record.Replaced
+        |> List.sortBy (fun e -> e.From, e.To)
+
+    // Where a head keeps the table's periods.
+    let imageOf (head: DelegatePeriodHead) : Result<DelegateImage, FactTableWriteError> =
+        match head.Index, head.Periods with
+        | Some index, _ ->
+            Ok(
+                DelegateImage.Indexed {
+                    Root = index
+                    Digest = head.Current.Run.Watermark.ContentDigest
+                    Undone = []
+                }
+            )
+        | None, Some periods -> Ok(DelegateImage.Periods periods)
+        | None, None ->
+            Error(
+                FactTableStorageFailure(
+                    sprintf "the head of table '%s' names neither periods nor a period index" head.Current.Run.TableId
+                )
+            )
+
     /// The layout's root, under which the latest-run pointers sit.
     member _.Root = root
     member _.RecordName(runId: string) = sprintf "%sruns/%s.json" root runId
@@ -473,6 +533,9 @@ type internal DelegateTableStore(storage: IBlobStorage) =
     /// Where a chunk of a table kept by period sits.
     member _.ChunkName (tableId: string) (chunk: string) =
         sprintf "%schunks/%s/%s.json" root tableId chunk
+
+    /// Where the period index of a table kept by period sits.
+    member _.IndexPrefix(tableId: string) = indexPrefix tableId
 
     /// Where the mark sits that a commit's refresh of the fact tier failed,
     /// so the next commit refreshes every period.
@@ -536,12 +599,12 @@ type internal DelegateTableStore(storage: IBlobStorage) =
             | Error e -> return Error e
             | Ok(Some head) ->
                 return
-                    Ok(
+                    imageOf head
+                    |> Result.map (fun image ->
                         Some {
                             Run = head.Current.Run
-                            Image = DelegateImage.Periods head.Periods
-                        }
-                    )
+                            Image = image
+                        })
             | Ok None ->
                 match! FactTableBlobIo.tryGet<DelegateTableHead> storage scopeId (this.HeadName tableId) with
                 | Error e -> return Error e
@@ -617,58 +680,58 @@ type internal DelegateTableStore(storage: IBlobStorage) =
             match! this.PeriodHead(scopeId, tableId) with
             | Error e -> return Error(FactTableWriteError.describe e)
             | Ok None -> return! before ()
-            | Ok(Some head) when head.Current.Run.Watermark.CommittedAt <= t ->
-                return
-                    Ok(
-                        Some {
-                            Run = head.Current.Run
-                            Image = DelegateImage.Periods head.Periods
-                        }
-                    )
             | Ok(Some head) ->
-                let prefix = this.CommitsPrefix tableId
-                let! names = storage.List(scopeId, prefix)
+                match imageOf head with
+                | Error e -> return Error(FactTableWriteError.describe e)
+                | Ok image when head.Current.Run.Watermark.CommittedAt <= t ->
+                    return
+                        Ok(
+                            Some {
+                                Run = head.Current.Run
+                                Image = image
+                            }
+                        )
+                | Ok image ->
+                    let prefix = this.CommitsPrefix tableId
+                    let! names = storage.List(scopeId, prefix)
 
-                // Newest first, and none past the head: a record a failed commit
-                // left is written over by the commit that takes its sequence.
-                let logged =
-                    names
-                    |> List.choose (fun name ->
-                        match Int64.TryParse(name.Substring(prefix.Length).Replace(".json", "")) with
-                        | true, sequence when sequence <= head.Current.Run.Watermark.Sequence -> Some(sequence, name)
-                        | _ -> None)
-                    |> List.sortByDescending fst
-                    |> List.map snd
+                    // Newest first, and none past the head: a record a failed commit
+                    // left is written over by the commit that takes its sequence.
+                    let logged =
+                        names
+                        |> List.choose (fun name ->
+                            match Int64.TryParse(name.Substring(prefix.Length).Replace(".json", "")) with
+                            | true, sequence when sequence <= head.Current.Run.Watermark.Sequence ->
+                                Some(sequence, name)
+                            | _ -> None)
+                        |> List.sortByDescending fst
+                        |> List.map snd
 
-                // Each later commit undone, newest first, until the one current
-                // at `t`.
-                let rec walk (remaining: string list) (entries: FactTablePeriodEntry list) = async {
-                    match remaining with
-                    | [] -> return! before ()
-                    | name :: rest ->
-                        match! record name with
-                        | Error e -> return Error e
-                        | Ok r when r.Run.Watermark.CommittedAt <= t ->
-                            return
-                                Ok(
-                                    Some {
-                                        Run = r.Run
-                                        Image = DelegateImage.Periods entries
-                                    }
-                                )
-                        | Ok r ->
-                            let written = r.Written |> List.map (fun e -> e.From, e.To) |> Set.ofList
+                    // Each later commit undone, newest first, until the one current
+                    // at `t`. Periods held in an index are undone as they are read.
+                    let rec walk (remaining: string list) (image: DelegateImage) = async {
+                        match remaining with
+                        | [] -> return! before ()
+                        | name :: rest ->
+                            match! record name with
+                            | Error e -> return Error e
+                            | Ok r when r.Run.Watermark.CommittedAt <= t ->
+                                return Ok(Some { Run = r.Run; Image = image })
+                            | Ok r ->
+                                let undone =
+                                    match image with
+                                    | DelegateImage.Periods entries -> DelegateImage.Periods(undo entries r)
+                                    | DelegateImage.Indexed indexed ->
+                                        DelegateImage.Indexed {
+                                            indexed with
+                                                Undone = indexed.Undone @ [ r ]
+                                        }
+                                    | DelegateImage.Whole -> DelegateImage.Whole
 
-                            let undone =
-                                entries
-                                |> List.filter (fun e -> not (written.Contains(e.From, e.To)))
-                                |> List.append r.Replaced
-                                |> List.sortBy (fun e -> e.From, e.To)
+                                return! walk rest undone
+                    }
 
-                            return! walk rest undone
-                }
-
-                return! walk logged head.Periods
+                    return! walk logged image
         }
 
     /// The stored image at `sequence` of a table stored before rows were
@@ -713,6 +776,106 @@ type internal DelegateTableStore(storage: IBlobStorage) =
                 chunkCache.Set(key, held)
                 return Ok held
     }
+
+    /// The root of a table's period index, checked against the digest its
+    /// head commits to.
+    member _.IndexRoot
+        (scopeId: string, tableId: string, name: string, digest: string)
+        : Async<Result<FactTableIndexRoot, FactTableWriteError>> =
+        async {
+            let key = scopeId, name, digest
+
+            match rootCache.TryGet key with
+            | Some held -> return Ok held
+            | None ->
+                match! FactTablePeriodIndex.readRoot storage scopeId tableId name digest with
+                | Error e -> return Error e
+                | Ok held ->
+                    rootCache.Set(key, held)
+                    return Ok held
+        }
+
+    /// One range's periods, checked against the root's reference.
+    member _.IndexPart
+        (scopeId: string, tableId: string, range: FactTableRangeRef)
+        : Async<Result<FactTablePeriodEntry list, FactTableWriteError>> =
+        async {
+            let key =
+                scopeId, FactTablePeriodIndex.partOf (indexPrefix tableId) range, range.RangeDigest
+
+            match partCache.TryGet key with
+            | Some held -> return Ok held
+            | None ->
+                match! FactTablePeriodIndex.readPart storage scopeId (indexPrefix tableId) range with
+                | Error e -> return Error e
+                | Ok held ->
+                    partCache.Set(key, held)
+                    return Ok held
+        }
+
+    /// What a commit over the indexed state `image` builds from: its root,
+    /// and the periods of the ranges its slice and its periods' starts meet.
+    member this.IndexHeld
+        (
+            scopeId: string,
+            tableId: string,
+            image: DelegateIndexedImage,
+            slice: TemporalExtent option,
+            starts: DateTime list
+        ) : Async<Result<FactTableIndexHeld, FactTableWriteError>> =
+        async {
+            match! this.IndexRoot(scopeId, tableId, image.Root, image.Digest) with
+            | Error e -> return Error e
+            | Ok held ->
+                let ranges = FactTablePeriodIndex.touched held slice starts
+
+                match! FactTablePeriodIndex.readParts (fun r -> this.IndexPart(scopeId, tableId, r)) ranges with
+                | Error e -> return Error e
+                | Ok entries ->
+                    return
+                        Ok {
+                            Entries = entries
+                            Touched = ranges |> List.map _.Key |> Set.ofList
+                            Root = Some(image.Root, held)
+                        }
+        }
+
+    /// The periods of an indexed state that overlap `periods` (every period
+    /// for `None`): the ranges they meet read, and the later commits undone.
+    member this.IndexedEntries
+        (scopeId: string, tableId: string, image: DelegateIndexedImage, periods: TemporalExtent option)
+        : Async<Result<FactTablePeriodEntry list, FactTableWriteError>> =
+        async {
+            match! this.IndexRoot(scopeId, tableId, image.Root, image.Digest) with
+            | Error e -> return Error e
+            | Ok held ->
+                let ranges =
+                    held.Ranges
+                    |> List.filter (fun r -> FactTablePeriodIndex.meets periods r.Earliest r.Latest)
+
+                match! FactTablePeriodIndex.readParts (fun r -> this.IndexPart(scopeId, tableId, r)) ranges with
+                | Error e -> return Error e
+                | Ok entries ->
+                    return
+                        Ok(
+                            image.Undone
+                            |> List.fold undo entries
+                            |> List.filter (fun e ->
+                                periods
+                                |> Option.forall (fun p ->
+                                    Instant.ofDateTime e.From < p.To && p.From < Instant.ofDateTime e.To))
+                        )
+        }
+
+    /// Keep what a commit wrote of its index, so the reads after it do not
+    /// fetch it again.
+    member _.Remember(scopeId: string, index: FactTableIndexWrite) =
+        rootCache.Set((scopeId, index.RootName, index.Digest), index.Root)
+
+        for name, part in index.Parts do
+            match index.Root.Ranges |> List.tryFind (fun r -> r.Key = part.Key) with
+            | Some range -> partCache.Set((scopeId, name, range.RangeDigest), part.Entries)
+            | None -> ()
 
     /// The rows the periods of `entries` hold, each chunk read once, in
     /// canonical order, each with the run that wrote it.
@@ -779,6 +942,10 @@ type internal DelegateTableStore(storage: IBlobStorage) =
                             Instant.ofDateTime e.From < p.To && p.From < Instant.ofDateTime e.To))
 
                 return! this.PeriodRows(scopeId, image.TableId, overlapping)
+            | DelegateImage.Indexed indexed ->
+                match! this.IndexedEntries(scopeId, image.TableId, indexed, periods) with
+                | Error e -> return Error(FactTableWriteError.describe e)
+                | Ok entries -> return! this.PeriodRows(scopeId, image.TableId, entries)
             | DelegateImage.Whole ->
                 match! this.Rows(scopeId, image) with
                 | Error e -> return Error e
@@ -2461,12 +2628,15 @@ type DelegateTableWriter
     // rows inside the run's slice (all of them for a whole-table run), the rows
     // a slice would split, the rows carried into the commit's own chunks (only
     // from a table stored before rows were kept by period), the periods that
-    // keep their chunks, the periods replaced, and the runs that wrote the
-    // carried rows.
+    // keep their chunks, the periods replaced, the runs that wrote the carried
+    // rows, and what the commit builds its period index from. Of a table in a
+    // period index, only the ranges the slice and the run's rows (`starts`)
+    // meet are read.
     let heldBy
         (scopeId: string)
         (table: FactTableDefinition)
         (slice: TemporalExtent option)
+        (starts: DateTime list)
         (current: DelegateTableState option)
         =
         async {
@@ -2476,23 +2646,34 @@ type DelegateTableWriter
 
             let storageFailure (detail: string) = Error(FactTableStorageFailure detail)
 
-            match current with
-            | None -> return Ok([], [], [], [], [], Map.empty)
-            | Some({
-                       Image = DelegateImage.Periods entries
-                   }) ->
+            let ofPeriods (held: FactTableIndexHeld) = async {
                 let replacing, kept =
-                    entries |> List.partition (FactTablePeriodLayout.inSlice slice)
+                    held.Entries |> List.partition (FactTablePeriodLayout.inSlice slice)
 
-                match entries |> List.filter (FactTablePeriodLayout.splits slice) with
+                match held.Entries |> List.filter (FactTablePeriodLayout.splits slice) with
                 | _ :: _ as split ->
                     match! tables.PeriodRows(scopeId, table.Id, split) with
                     | Error e -> return storageFailure e
-                    | Ok rows -> return Ok([], rows |> Array.map fst |> List.ofArray, [], kept, replacing, Map.empty)
+                    | Ok rows ->
+                        return Ok([], rows |> Array.map fst |> List.ofArray, [], kept, replacing, Map.empty, held)
                 | [] ->
                     match! tables.PeriodRows(scopeId, table.Id, replacing) with
                     | Error e -> return storageFailure e
-                    | Ok rows -> return Ok(rows |> Array.map fst |> List.ofArray, [], [], kept, replacing, Map.empty)
+                    | Ok rows ->
+                        return Ok(rows |> Array.map fst |> List.ofArray, [], [], kept, replacing, Map.empty, held)
+            }
+
+            match current with
+            | None -> return Ok([], [], [], [], [], Map.empty, FactTablePeriodIndex.unindexed [])
+            | Some({
+                       Image = DelegateImage.Periods entries
+                   }) -> return! ofPeriods (FactTablePeriodIndex.unindexed entries)
+            | Some({
+                       Image = DelegateImage.Indexed indexed
+                   }) ->
+                match! tables.IndexHeld(scopeId, table.Id, indexed, slice, starts) with
+                | Error e -> return Error e
+                | Ok held -> return! ofPeriods held
             | Some({ Image = DelegateImage.Whole } as state) ->
                 // A table stored before rows were kept by period is carried over:
                 // its image, read from storage rather than the cache, so every row
@@ -2528,7 +2709,8 @@ type DelegateTableWriter
                                 previous |> List.filter (inSlice >> not),
                                 [],
                                 [],
-                                runs
+                                runs,
+                                FactTablePeriodIndex.unindexed []
                             )
         }
 
@@ -2561,9 +2743,11 @@ type DelegateTableWriter
                     | _ :: _ as defects ->
                         return! reject scopeId table opened (FactTableRowsRejected(run.RunId, defects))
                     | [] ->
-                        match! heldBy scopeId table options.Slice current with
+                        let starts = rows |> List.map (fun r -> Instant.toDateTime r.Period.From)
+
+                        match! heldBy scopeId table options.Slice starts current with
                         | Error e -> return Error e
-                        | Ok(replaced, split, carried, kept, replacing, carriedRuns) ->
+                        | Ok(replaced, split, carried, kept, replacing, carriedRuns, held) ->
                             let unattributed = carried |> List.filter (DelegateStoredRow.isAttributed >> not)
 
                             match split, unattributed with
@@ -2604,15 +2788,29 @@ type DelegateTableWriter
 
                                 let writtenPeriods = chunks |> List.collect (fun (_, _, entries) -> entries)
 
+                                // The periods of the ranges the commit
+                                // touched, after it.
                                 let periods = kept @ writtenPeriods |> List.sortBy (fun e -> e.From, e.To)
+
+                                let index =
+                                    FactTablePeriodIndex.build table.Id (tables.IndexPrefix table.Id) next held periods
+
+                                // Every period of a table, for a count the
+                                // tally cannot answer.
+                                let everyPeriod () = async {
+                                    match current with
+                                    | Some({
+                                               Image = DelegateImage.Indexed indexed
+                                           }) -> return! tables.IndexedEntries(scopeId, table.Id, indexed, None)
+                                    | _ -> return Ok held.Entries
+                                }
 
                                 // The table's subjects after the commit, from
                                 // the tally of the commit before it.
                                 let! before = async {
                                     match current with
-                                    | Some({
-                                               Image = DelegateImage.Periods entries
-                                           }) ->
+                                    | Some({ Image = DelegateImage.Periods _ })
+                                    | Some({ Image = DelegateImage.Indexed _ }) ->
                                         match!
                                             FactTableBlobIo.tryGet<DelegateSubjectTally>
                                                 storage
@@ -2630,15 +2828,20 @@ type DelegateTableWriter
                                         // A tally a failed commit left, or none:
                                         // counted again from the rows.
                                         | Ok _ ->
-                                            match! tables.PeriodRows(scopeId, table.Id, entries) with
-                                            | Error e -> return Error(FactTableStorageFailure e)
-                                            | Ok held -> return Ok(held |> Array.map fst |> List.ofArray |> subjectsOf)
+                                            match! everyPeriod () with
+                                            | Error e -> return Error e
+                                            | Ok entries ->
+                                                match! tables.PeriodRows(scopeId, table.Id, entries) with
+                                                | Error e -> return Error(FactTableStorageFailure e)
+                                                | Ok held ->
+                                                    return Ok(held |> Array.map fst |> List.ofArray |> subjectsOf)
                                     | _ -> return Ok(subjectsOf (carried @ replaced))
                                 }
 
-                                match before with
-                                | Error e -> return Error e
-                                | Ok before ->
+                                match before, index with
+                                | Error e, _
+                                | _, Error e -> return Error e
+                                | Ok before, Ok index ->
                                     let subjects =
                                         let less = subjectsOf replaced
                                         let more = subjectsOf delivered
@@ -2659,7 +2862,8 @@ type DelegateTableWriter
                                     // carried over is counted whole.
                                     let comparable =
                                         match current with
-                                        | Some({ Image = DelegateImage.Periods _ } as state) ->
+                                        | Some({ Image = DelegateImage.Periods _ } as state)
+                                        | Some({ Image = DelegateImage.Indexed _ } as state) ->
                                             let less = comparableOf table replaced
                                             let more = comparableOf table delivered
 
@@ -2677,7 +2881,7 @@ type DelegateTableWriter
                                         TableId = table.Id
                                         Sequence = next
                                         CommittedAt = now ()
-                                        ContentDigest = FactTablePeriodLayout.digest table.Id periods
+                                        ContentDigest = index.Digest
                                     }
 
                                     let result: FactTableCommit = {
@@ -2700,21 +2904,23 @@ type DelegateTableWriter
                                         BatchDigest = BatchAssertReceipt.empty.Digest
                                     }
 
+                                    let ranges = index.Root.Ranges
+
                                     let reach: DelegateRun = {
                                         TableId = table.Id
                                         RunId = run.RunId
                                         Watermark = watermark
-                                        RowCount = periods |> List.sumBy _.Rows
+                                        RowCount = ranges |> List.sumBy _.RowCount
                                         SubjectCount = subjects.Length
                                         ComparableByColumn = comparable
                                         PeriodFrom =
-                                            periods
+                                            ranges
                                             |> List.tryHead
-                                            |> Option.map (fun _ -> periods |> List.map _.From |> List.min)
+                                            |> Option.map (fun _ -> ranges |> List.map _.Earliest |> List.min)
                                         PeriodTo =
-                                            periods
+                                            ranges
                                             |> List.tryHead
-                                            |> Option.map (fun _ -> periods |> List.map _.To |> List.max)
+                                            |> Option.map (fun _ -> ranges |> List.map _.Latest |> List.max)
                                     }
 
                                     let landed = { Run = reach; Commit = result }
@@ -2726,8 +2932,12 @@ type DelegateTableWriter
                                     // A chunk this commit wrote is read by
                                     // nothing once the commit has failed.
                                     let discard () = async {
-                                        for name, _, _ in chunks do
-                                            let! _ = storage.Delete(scopeId, tables.ChunkName table.Id name) // best-effort-write: a chunk no head names is read by nothing
+                                        let wrote =
+                                            (chunks |> List.map (fun (name, _, _) -> tables.ChunkName table.Id name))
+                                            @ FactTablePeriodIndex.written index
+
+                                        for name in wrote do
+                                            let! _ = storage.Delete(scopeId, name) // best-effort-write: a chunk or index blob no head names is read by nothing
 
                                             ()
                                     }
@@ -2749,10 +2959,10 @@ type DelegateTableWriter
 
                                     let blob (value: 'T) = FactTableBlobIo.serialize value
 
-                                    // The chunks, the tally and (an
-                                    // append-by-run table) the commit's record,
-                                    // then the swap: the head moves here, its
-                                    // periods with it, in one write.
+                                    // The chunks, the tally, (an append-by-run
+                                    // table) the commit's record and the period
+                                    // index, then the swap: the head moves here,
+                                    // its index with it, in one write.
                                     let writes = [
                                         for name, held, _ in chunks do
                                             let chunk: DelegateChunk = {
@@ -2778,7 +2988,17 @@ type DelegateTableWriter
 
                                             tables.CommitName table.Id next, blob record
 
-                                        tables.PeriodHeadName table.Id, blob { Current = landed; Periods = periods }
+                                        for name, part in index.Parts do
+                                            name, blob part
+
+                                        index.RootName, blob index.Root
+
+                                        tables.PeriodHeadName table.Id,
+                                        blob {
+                                            Current = landed
+                                            Periods = None
+                                            Index = Some index.RootName
+                                        }
                                     ]
 
                                     // The run's imported lineages are recorded
@@ -2806,38 +3026,40 @@ type DelegateTableWriter
                                             match! putRecord scopeId committed with
                                             | Error e -> return Error e
                                             | Ok() ->
+                                                tables.Remember(scopeId, index)
+
                                                 // A replace table keeps only what
                                                 // its head names: the chunks of the
                                                 // periods replaced go, and so does a
                                                 // table carried over from the
-                                                // earlier layout. A refused delete
+                                                // earlier layout. Either table drops
+                                                // the index blobs the commit before
+                                                // this one retired. A refused delete
                                                 // leaves bytes nothing reads.
-                                                if not appendByRun then
-                                                    let named = periods |> List.map _.Chunk |> Set.ofList
+                                                let retired =
+                                                    held.Root
+                                                    |> Option.map (fun (_, root) -> root.Retired)
+                                                    |> Option.defaultValue []
 
-                                                    let! gone =
-                                                        match current with
-                                                        | Some({
-                                                                   Image = DelegateImage.Periods entries
-                                                               }) ->
-                                                            entries
-                                                            |> List.map _.Chunk
-                                                            |> List.distinct
-                                                            |> List.filter (named.Contains >> not)
-                                                            |> List.map (tables.ChunkName table.Id)
-                                                            |> async.Return
-                                                        | Some _ -> async {
-                                                            let! images =
-                                                                storage.List(scopeId, tables.RowsPrefix table.Id)
+                                                let! gone =
+                                                    match current with
+                                                    | _ when appendByRun -> async.Return []
+                                                    | Some({ Image = DelegateImage.Periods _ })
+                                                    | Some({ Image = DelegateImage.Indexed _ }) ->
+                                                        index.Unnamed
+                                                        |> List.map (tables.ChunkName table.Id)
+                                                        |> async.Return
+                                                    | Some _ -> async {
+                                                        let! images = storage.List(scopeId, tables.RowsPrefix table.Id)
 
-                                                            return images @ [ tables.HeadName table.Id ]
-                                                          }
-                                                        | None -> async.Return []
+                                                        return images @ [ tables.HeadName table.Id ]
+                                                      }
+                                                    | None -> async.Return []
 
-                                                    for name in gone do
-                                                        let! _ = storage.Delete(scopeId, name) // best-effort-write: what the head no longer names is read by nothing
+                                                for name in gone @ retired do
+                                                    let! _ = storage.Delete(scopeId, name) // best-effort-write: what the head no longer names is read by nothing
 
-                                                        ()
+                                                    ()
 
                                                 do! endRun scopeId committed
 
@@ -2867,7 +3089,12 @@ type DelegateTableWriter
                                                             scope
                                                             {
                                                                 Run = reach
-                                                                Image = DelegateImage.Periods periods
+                                                                Image =
+                                                                    DelegateImage.Indexed {
+                                                                        Root = index.RootName
+                                                                        Digest = index.Digest
+                                                                        Undone = []
+                                                                    }
                                                             }
                                                             (if missed then None else options.Slice)
 

@@ -1850,6 +1850,124 @@ let private sweepTests = [
     }
 ]
 
+// ─── The period index ────────────────────────────────────────────────
+
+/// A delegated table's head as the release before the period index stored
+/// it: every period in the head.
+type private EarlierPeriodHead = {
+    Current: DelegateTableCommit
+    Periods: FactTablePeriodEntry list
+}
+
+let private awaited (label: string) (work: Async<Result<'T, 'E>>) : 'T =
+    match Async.RunSynchronously work with
+    | Ok value -> value
+    | Error e -> failtestf "%s: %A" label e
+
+/// The table's indexed state, and every period it holds.
+let private indexedOf (tables: DelegateTableStore) (scope: string) =
+    match awaited "the table's state" (tables.State(scope, TableId)) with
+    | Some({
+               Image = DelegateImage.Indexed indexed
+           } as state) -> state, indexed, awaited "its periods" (tables.IndexedEntries(scope, TableId, indexed, None))
+    | other -> failtestf "expected a table in a period index, got %A" other
+
+/// The values a point read of day `n` answers.
+let private valuesOn (w: World) (n: int) =
+    quote w n
+    |> Async.RunSynchronously
+    |> List.map (fun f -> sprintf "%A" f.Value)
+    |> List.sort
+
+let private indexTests = [
+    test "a table the release before the period index wrote is read as it is, and its first commit leaves it indexed" {
+        let w = worldOf FactTableHistoryMode.Replace true
+        let scope = w.Scope.ScopeId
+        let blobs = w.Storage :> IBlobStorage
+        let tables = DelegateTableStore(blobs)
+
+        for n in 1..3 do
+            deliver w n "a" (rowsOf n 0m) |> ignore
+
+        let before = [ for n in 1..3 -> valuesOn w n ]
+        let _, _, periods = indexedOf tables scope
+        let current = awaited "the commit" (tables.Committed(scope, TableId)) |> Option.get
+
+        // The layout the release before wrote: every period in the head, and
+        // no index.
+        awaited
+            "the earlier head"
+            (FactTableBlobIo.put blobs scope (tables.PeriodHeadName TableId) { Current = current; Periods = periods })
+
+        for name in blobs.List(scope, tables.IndexPrefix TableId) |> Async.RunSynchronously do
+            blobs.Delete(scope, name) |> Async.RunSynchronously |> ignore
+
+        Expect.equal [ for n in 1..3 -> valuesOn w n ] before "read as it is"
+
+        deliver w 4 "a" (rowsOf 4 0m) |> ignore
+
+        let head = awaited "the head" (tables.PeriodHead(scope, TableId)) |> Option.get
+        Expect.isNone head.Periods "the head holds no period now"
+        Expect.isSome head.Index "it names the table's period index"
+
+        let _, _, indexed = indexedOf (DelegateTableStore(blobs)) scope
+
+        Expect.equal
+            (indexed |> List.map (fun e -> e.From, e.Rows, e.Digest))
+            ((periods |> List.map (fun e -> e.From, e.Rows, e.Digest))
+             @ [
+                 let added = List.last indexed
+                 added.From, added.Rows, added.Digest
+             ])
+            "every period carried into the index as it was, and the new day beside them"
+
+        Expect.equal [ for n in 1..3 -> valuesOn w n ] before "the carried days read as they did"
+        Expect.isNonEmpty (valuesOn w 4) "and the new day reads"
+
+        // The release before reads a head this release writes as no table it
+        // can extend: it finds no periods there.
+        match
+            FactTableBlobIo.tryGet<EarlierPeriodHead> blobs scope (tables.PeriodHeadName TableId)
+            |> Async.RunSynchronously
+        with
+        | Error _ -> ()
+        | Ok(Some earlier) when isNull (box earlier.Periods) -> ()
+        | other -> failtestf "the release before read this head as %A" other
+    }
+
+    test "a read of a part of the period index that was changed fails: it never reads as a smaller table" {
+        let w = worldOf FactTableHistoryMode.Replace true
+        let scope = w.Scope.ScopeId
+        let blobs = w.Storage :> IBlobStorage
+
+        for n in 1..3 do
+            deliver w n "a" (rowsOf n 0m) |> ignore
+
+        let tables = DelegateTableStore(blobs)
+        let state, indexed, _ = indexedOf tables scope
+
+        let root =
+            awaited "the root" (tables.IndexRoot(scope, TableId, indexed.Root, indexed.Digest))
+
+        let name = FactTablePeriodIndex.partOf (tables.IndexPrefix TableId) root.Ranges.Head
+
+        let part =
+            awaited "the part" (FactTableBlobIo.tryGet<FactTableIndexPart> blobs scope name)
+            |> Option.get
+
+        awaited
+            "the tamper"
+            (FactTableBlobIo.put blobs scope name {
+                part with
+                    Entries = List.tail part.Entries
+            })
+
+        match DelegateTableStore(blobs).Written(scope, state, None) |> Async.RunSynchronously with
+        | Error e -> Expect.stringContains e "period index" "the read fails, naming the index"
+        | Ok rows -> failtestf "a tampered index read as %d rows" rows.Length
+    }
+]
+
 let tests =
     testSequenced
     <| testList "Phase 1542 — a delegated day-grain table over a year of daily deliveries" [
@@ -1865,20 +1983,21 @@ let tests =
             for _, year in modes do
                 let y = year.Force()
 
-                // Its chunk, the subject tally, the head, the run record, the
-                // run's key and the table's standing; an append-by-run table
-                // also records what the commit replaced.
+                // Its chunk, the subject tally, its range's part of the
+                // period index and the index's root, the head, the run
+                // record, the run's key and the table's standing; an
+                // append-by-run table also records what the commit replaced.
                 let writes, what =
                     match y.History with
-                    | FactTableHistoryMode.AppendByRun -> 7, "its chunk, its commit record, "
-                    | FactTableHistoryMode.Replace -> 6, "its chunk, "
+                    | FactTableHistoryMode.AppendByRun -> 9, "its chunk, its commit record, "
+                    | FactTableHistoryMode.Replace -> 8, "its chunk, "
 
                 for n in [ Early; Late ] do
                     Expect.equal
                         y.At[n].Delivered.Commit.Traffic.Table.Writes
                         writes
                         (sprintf
-                            "%A day %d: the commit wrote %sthe subject tally, the head, the run record, the run's key and the table's standing"
+                            "%A day %d: the commit wrote %sthe subject tally, the index's part and root, the head, the run record, the run's key and the table's standing"
                             y.History
                             n
                             what)
@@ -1890,4 +2009,6 @@ let tests =
         testList "writer decorators forward the run observation" forwardingTests
 
         testList "the orphan sweep at the end of a run" sweepTests
+
+        testList "the period index" indexTests
     ]
