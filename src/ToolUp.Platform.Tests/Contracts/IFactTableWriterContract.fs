@@ -2024,6 +2024,91 @@ type private PausingStorage(inner: IBlobStorage, pauseAt: string -> bool) =
         member _.Erase(container, erasePrefix, policy, dryRun) =
             inner.Erase(container, erasePrefix, policy, dryRun)
 
+/// What a scripted store does with one call.
+type private Scripted =
+    /// Passes the call on.
+    | Pass
+    /// Fails it, and applies nothing.
+    | Fail
+    /// Applies a write, then answers that its precondition failed: a retried
+    /// request after a timeout the store had already applied.
+    | AppliedThenMismatch
+    /// Applies a write, then answers a failure: a timeout after the store
+    /// applied it.
+    | AppliedThenFailed
+
+/// The storage one writer reaches through, with chosen calls failed:
+/// `script` is asked with the call ("read", "write", "delete") and the name.
+type private ScriptedStorage(inner: IBlobStorage, script: string -> string -> Scripted) =
+    let conditional = inner :?> IConditionalBlobStorage
+
+    interface IConditionalBlobStorage with
+        member _.DownloadWithETag(container, blobName) =
+            match script "read" blobName with
+            | Pass -> conditional.DownloadWithETag(container, blobName)
+            | _ -> async.Return(Error "scripted read failure")
+
+        member _.UploadWithETag(container, blobName, content, condition) = async {
+            match script "write" blobName with
+            | Pass -> return! conditional.UploadWithETag(container, blobName, content, condition)
+            | Fail -> return Error(ConditionalWriteFailure "scripted write failure")
+            | AppliedThenMismatch ->
+                let! _ = conditional.UploadWithETag(container, blobName, content, condition)
+                return Error(ETagMismatch None)
+            | AppliedThenFailed ->
+                let! _ = conditional.UploadWithETag(container, blobName, content, condition)
+                return Error(ConditionalWriteFailure "scripted timeout")
+        }
+
+    interface IBlobStorage with
+        member _.CanComposeFrom = inner.CanComposeFrom
+
+        member _.ComposeFrom(container, blobName, parts) =
+            inner.ComposeFrom(container, blobName, parts)
+
+        member _.Upload(container, blobName, content) = async {
+            match script "write" blobName with
+            | Pass -> return! inner.Upload(container, blobName, content)
+            | Fail -> return Error "scripted write failure"
+            | _ ->
+                let! _ = inner.Upload(container, blobName, content)
+                return Error "scripted timeout"
+        }
+
+        member _.Download(container, blobName) =
+            match script "read" blobName with
+            | Pass -> inner.Download(container, blobName)
+            | _ -> async.Return(Error "scripted read failure")
+
+        member _.Delete(container, blobName) =
+            match script "delete" blobName with
+            | Pass -> inner.Delete(container, blobName)
+            | _ -> async.Return(Error "scripted delete failure")
+
+        member _.List(container, listPrefix) = inner.List(container, listPrefix)
+        member _.Exists(container, blobName) = inner.Exists(container, blobName)
+        member _.GetMetadata(container, blobName) = inner.GetMetadata(container, blobName)
+
+        member _.DownloadRange(container, blobName, offset, length) =
+            inner.DownloadRange(container, blobName, offset, length)
+
+        member _.Erase(container, erasePrefix, policy, dryRun) =
+            inner.Erase(container, erasePrefix, policy, dryRun)
+
+/// The first `n` calls `pick` chooses answered `scripted`, every other call
+/// passed on.
+let private scriptedFirst (n: int) (pick: string -> string -> bool) (scripted: Scripted) =
+    let gate = obj ()
+    let mutable left = n
+
+    fun (call: string) (name: string) ->
+        lock gate (fun () ->
+            if left > 0 && pick call name then
+                left <- left - 1
+                scripted
+            else
+                Pass)
+
 /// The in-process blob bindings that offer a conditional write.
 let private conditionalBindings: (string * (unit -> IBlobStorage * (unit -> unit))) list = [
     "in-memory", (fun () -> InMemoryBlobStorage.InMemoryBlobStorage() :> IBlobStorage, ignore)
@@ -2235,9 +2320,11 @@ let delegatedRaceTests =
                         failtestf "%s: '%s' is a blob of sequence %d, which no committed run holds" binding name n
                     | _ -> ()
 
-            Expect.isEmpty
-                (storage.List(scope.ScopeId, root + "staged/") |> Async.RunSynchronously)
-                (sprintf "%s: no run's staged rows are left" binding)
+            for run, _, _ in outcomes do
+                Expect.isEmpty
+                    (storage.List(scope.ScopeId, sprintf "%sstaged/%s/" root run)
+                     |> Async.RunSynchronously)
+                    (sprintf "%s: no staged rows of run %s are left" binding run)
 
         let headName (table: FactTableDefinition) = sprintf "%sheads/%s.json" root table.Id
 
@@ -2393,6 +2480,378 @@ let delegatedRaceTests =
                     settled storage second.Writer second.Facts inner scope table [
                         fresh.RunId, 20m, pausedOutcome
                         stale.RunId, 10m, otherOutcome
+                    ]
+                finally
+                    cleanup ()
+            }
+
+            // ─── A head write answered wrongly, and the paths after the intent ──
+
+            for answer, scripted in
+                [
+                    "a precondition failure", AppliedThenMismatch
+                    "a failure", AppliedThenFailed
+                ] do
+                test $"a head write the store applied but answered with {answer} is the commit's own, and lands" {
+                    let storage, cleanup, _, _, second, inner, scope, table, _, fresh =
+                        world FactTableHistoryMode.Replace (fun _ -> false)
+
+                    let answered =
+                        ScriptedStorage(
+                            storage,
+                            scriptedFirst 1 (fun call name -> call = "write" && name = headName table) scripted
+                        )
+
+                    let replica, _ =
+                        delegateWorldOn answered (fun () -> t0.AddDays 2.0) [ table ] registry
+
+                    try
+                        let outcome = replica.Writer.Commit(scope, fresh.RunId) |> Async.RunSynchronously
+
+                        settled storage second.Writer second.Facts inner scope table [ fresh.RunId, 20m, outcome ]
+                    finally
+                        cleanup ()
+                }
+
+            test "a commit that fails after taking its sequence gives it back, and the next commit takes it" {
+                // The tally read fails, after the intent is taken.
+                let storage, cleanup, _, _, second, inner, scope, table, _, fresh =
+                    world FactTableHistoryMode.Replace (fun _ -> false)
+
+                let tally = sprintf "%stallies/%s.json" root table.Id
+
+                let failing =
+                    ScriptedStorage(storage, scriptedFirst 2 (fun call name -> call = "read" && name = tally) Fail)
+
+                let replica, _ =
+                    delegateWorldOn failing (fun () -> t0.AddDays 2.0) [ table ] registry
+
+                try
+                    match replica.Writer.Commit(scope, fresh.RunId) |> Async.RunSynchronously with
+                    | Ok _ -> failtest "the tally read was to fail"
+                    | Error _ -> ()
+
+                    let retried = second.Writer.Commit(scope, fresh.RunId) |> Async.RunSynchronously
+
+                    match retried with
+                    | Ok c -> Expect.equal c.Watermark.Sequence 2L "the sequence given back is taken again"
+                    | Error e -> failtestf "the retry: %s" (FactTableWriteError.describe e)
+
+                    settled storage second.Writer second.Facts inner scope table [ fresh.RunId, 20m, retried ]
+                finally
+                    cleanup ()
+            }
+
+            test "a commit that stopped holding its sequence holds the table no longer than its run does" {
+                // The chunk write fails and so does the give-back: what a process
+                // that stops after taking its sequence leaves.
+                let storage, cleanup, _, _, second, inner, scope, table, _, fresh =
+                    world FactTableHistoryMode.Replace (fun _ -> false)
+
+                let intent = sprintf "%scommitting/%s.json" root table.Id
+                let chunks = sprintf "%schunks/" root
+                let intentWrites = ref 0
+
+                let stopping =
+                    ScriptedStorage(
+                        storage,
+                        fun call name ->
+                            if call = "write" && name.StartsWith(chunks, StringComparison.Ordinal) then
+                                Fail
+                            elif call = "write" && name = intent then
+                                intentWrites.Value <- intentWrites.Value + 1
+                                if intentWrites.Value > 1 then Fail else Pass
+                            else
+                                Pass
+                    )
+
+                let replica, _ =
+                    delegateWorldOn stopping (fun () -> t0.AddDays 2.0) [ table ] registry
+
+                try
+                    match replica.Writer.Commit(scope, fresh.RunId) |> Async.RunSynchronously with
+                    | Ok _ -> failtest "the chunk write was to fail"
+                    | Error _ -> ()
+
+                    // The run's own retry passes the held sequence over.
+                    let retried = second.Writer.Commit(scope, fresh.RunId) |> Async.RunSynchronously
+                    settled storage second.Writer second.Facts inner scope table [ fresh.RunId, 20m, retried ]
+                finally
+                    cleanup ()
+            }
+
+            test
+                "two calls committing one run, one of them failing after it took a sequence, leave the table open to the next run" {
+                let storage, cleanup, pausing, first, second, inner, scope, table, _, fresh =
+                    world FactTableHistoryMode.Replace (fun name ->
+                        name = headName (dailyTable "sku-daily" FactTableHistoryMode.Replace))
+
+                let intent = sprintf "%scommitting/%s.json" root table.Id
+                let chunks = sprintf "%schunks/" root
+                let intentWrites = ref 0
+
+                // The second call fails at its chunks and cannot give its
+                // sequence back.
+                let failing =
+                    ScriptedStorage(
+                        storage,
+                        fun call name ->
+                            if call = "write" && name.StartsWith(chunks, StringComparison.Ordinal) then
+                                Fail
+                            elif call = "write" && name = intent then
+                                intentWrites.Value <- intentWrites.Value + 1
+                                if intentWrites.Value > 1 then Fail else Pass
+                            else
+                                Pass
+                    )
+
+                let replica, _ =
+                    delegateWorldOn failing (fun () -> t0.AddDays 2.0) [ table ] registry
+
+                try
+                    let firstCall, secondCall =
+                        raced
+                            pausing
+                            (first.Writer.Commit(scope, fresh.RunId))
+                            (replica.Writer.Commit(scope, fresh.RunId))
+
+                    Expect.isOk firstCall "the first call lands"
+                    Expect.isError secondCall "the second call failed"
+
+                    let next =
+                        ok
+                            "open the next run"
+                            (second.Writer.OpenRun(
+                                scope,
+                                table.Id,
+                                options = (FactTableRunOptions.none |> FactTableRunOptions.forSlice (day 2))
+                            ))
+
+                    ok "stage" (second.Writer.WriteRows(scope, next.RunId, [ dayRow 2 "acme" "a1" 30m ]))
+                    |> ignore
+
+                    let landed = second.Writer.Commit(scope, next.RunId) |> Async.RunSynchronously
+
+                    settled storage second.Writer second.Facts inner scope table [ next.RunId, 30m, landed ]
+                finally
+                    cleanup ()
+            }
+
+            test "a stalled second call of a run that has committed never rejects it" {
+                let storage, cleanup, pausing, first, second, inner, scope, table, _, fresh =
+                    world FactTableHistoryMode.Replace (fun name ->
+                        name = headName (dailyTable "sku-daily" FactTableHistoryMode.Replace))
+
+                try
+                    let mutable later = None
+
+                    let firstCall, secondCall =
+                        raced
+                            pausing
+                            (first.Writer.Commit(scope, fresh.RunId))
+                            (async {
+                                let! landed = second.Writer.Commit(scope, fresh.RunId)
+
+                                // Another run opens and lands while the first call
+                                // is stalled.
+                                let next =
+                                    ok
+                                        "open the next run"
+                                        (second.Writer.OpenRun(
+                                            scope,
+                                            table.Id,
+                                            options = (FactTableRunOptions.none |> FactTableRunOptions.forSlice (day 2))
+                                        ))
+
+                                ok "stage" (second.Writer.WriteRows(scope, next.RunId, [ dayRow 2 "acme" "a1" 30m ]))
+                                |> ignore
+
+                                let! nextLanded = second.Writer.Commit(scope, next.RunId)
+                                later <- Some(next.RunId, nextLanded)
+                                return landed
+                            })
+
+                    let landed =
+                        match secondCall with
+                        | Ok c -> c
+                        | Error e -> failtestf "the second call: %s" (FactTableWriteError.describe e)
+
+                    match firstCall with
+                    | Ok c ->
+                        Expect.equal c.Watermark landed.Watermark "the stalled call answers the commit that landed"
+                    | Error(FactTableCommitConflict _) -> ()
+                    | Error e -> failtestf "the stalled call: %s" (FactTableWriteError.describe e)
+
+                    match
+                        ok "runs" (second.Writer.Runs(scope, table.Id))
+                        |> List.tryFind (fun r -> r.RunId = fresh.RunId)
+                        |> Option.map _.Status
+                    with
+                    | Some(FactTableRunStatus.Committed c) ->
+                        Expect.equal c.Watermark landed.Watermark "the run's record is its commit"
+                    | other -> failtestf "the committed run's record: %A" other
+
+                    let nextRun, nextLanded = later.Value
+
+                    settled storage second.Writer second.Facts inner scope table [ nextRun, 30m, nextLanded ]
+                finally
+                    cleanup ()
+            }
+
+            test "a winner stalled after its head swap does not move the fact tier back past a later commit" {
+                let storage, cleanup = storageOf ()
+                let table = dailyTable "sku-daily" FactTableHistoryMode.Replace
+                let tally = sprintf "%stallies/%s.json" root table.Id
+                let pausing = PausingStorage(storage, (fun name -> name = tally))
+                let now = ref t0
+                let clock () = now.Value
+                let first, _ = delegateWorldOn pausing clock [ table ] registry
+                let second, inner = delegateWorldOn storage clock [ table ] registry
+                let scope = TestScope.resolved first.ScopeA
+
+                let staged (writer: IFactTableWriter) (revenue: decimal) =
+                    let run =
+                        ok
+                            "open"
+                            (writer.OpenRun(
+                                scope,
+                                table.Id,
+                                options = (FactTableRunOptions.none |> FactTableRunOptions.forSlice (day 2))
+                            ))
+
+                    ok "stage" (writer.WriteRows(scope, run.RunId, [ dayRow 2 "acme" "a1" revenue ]))
+                    |> ignore
+
+                    run
+
+                try
+                    let dayOne = ok "open day 1" (second.Writer.OpenRun(scope, table.Id))
+
+                    ok "stage day 1" (second.Writer.WriteRows(scope, dayOne.RunId, [ dayRow 1 "acme" "a1" 1m ]))
+                    |> ignore
+
+                    ok "commit day 1" (second.Writer.Commit(scope, dayOne.RunId)) |> ignore
+                    // The tally write the pause waits at is the next commit's,
+                    // after its head swap.
+                    let late = staged first.Writer 10m
+                    now.Value <- t0.AddDays 2.0
+                    let mutable later = None
+
+                    let stalled, _ =
+                        raced
+                            pausing
+                            (first.Writer.Commit(scope, late.RunId))
+                            (async {
+                                // The stalled run is past its cadence, so a run
+                                // opens over its head and lands.
+                                let next = staged second.Writer 20m
+                                let! landed = second.Writer.Commit(scope, next.RunId)
+                                later <- Some(next.RunId, landed)
+                                return landed
+                            })
+
+                    Expect.isOk stalled "the stalled run landed first"
+                    let next, landed = later.Value
+
+                    let commit =
+                        match landed with
+                        | Ok c -> c
+                        | Error e -> failtestf "the later run: %s" (FactTableWriteError.describe e)
+
+                    let records =
+                        inner.Query(
+                            scope,
+                            {
+                                FactQuery.all with
+                                    Metric = Some(MetricRef "revenue")
+                            }
+                        )
+                        |> TestScope.ok
+                        |> Async.RunSynchronously
+                        |> List.filter (fun f -> List.isEmpty f.Subject.Path)
+
+                    Expect.equal
+                        (records |> List.map _.Evidence.ResultRef)
+                        [ Some(FactTableWatermark.render commit.Watermark) ]
+                        (sprintf "%s: the record fact names the later commit, run %s" binding next)
+
+                    Expect.equal
+                        (oneAt second.Facts scope.ScopeId "revenue" [ "acme"; "a1" ] (day 2)).Value
+                        (KernelFixtures.scalar 20m)
+                        "the table reads the later commit"
+                finally
+                    cleanup ()
+            }
+
+            test "three commits racing for one table leave one head" {
+                let storage, cleanup = storageOf ()
+                let table = dailyTable "sku-daily" FactTableHistoryMode.Replace
+                let head = headName table
+                let pausingA = PausingStorage(storage, (fun name -> name = head))
+                let pausingB = PausingStorage(storage, (fun name -> name = head))
+                let now = ref t0
+                let clock () = now.Value
+                let a, _ = delegateWorldOn pausingA clock [ table ] registry
+                let b, _ = delegateWorldOn pausingB clock [ table ] registry
+                let c, inner = delegateWorldOn storage clock [ table ] registry
+                let scope = TestScope.resolved a.ScopeA
+
+                let staged (writer: IFactTableWriter) (revenue: decimal) =
+                    let run =
+                        ok
+                            "open"
+                            (writer.OpenRun(
+                                scope,
+                                table.Id,
+                                options = (FactTableRunOptions.none |> FactTableRunOptions.forSlice (day 2))
+                            ))
+
+                    ok "stage" (writer.WriteRows(scope, run.RunId, [ dayRow 2 "acme" "a1" revenue ]))
+                    |> ignore
+
+                    run
+
+                try
+                    let dayOne = ok "open day 1" (c.Writer.OpenRun(scope, table.Id))
+
+                    ok "stage day 1" (c.Writer.WriteRows(scope, dayOne.RunId, [ dayRow 1 "acme" "a1" 1m ]))
+                    |> ignore
+
+                    ok "commit day 1" (c.Writer.Commit(scope, dayOne.RunId)) |> ignore
+
+                    // Each run opens once the one before is past its cadence.
+                    let runA = staged a.Writer 10m
+                    now.Value <- t0.AddDays 2.0
+                    let runB = staged b.Writer 20m
+                    now.Value <- t0.AddDays 4.0
+                    let runC = staged c.Writer 30m
+
+                    let pendingA = Async.StartAsTask(a.Writer.Commit(scope, runA.RunId))
+
+                    if not (pausingA.Reached.Wait(TimeSpan.FromSeconds 30.0)) then
+                        failtest "the first commit never reached its head write"
+
+                    let pendingB = Async.StartAsTask(b.Writer.Commit(scope, runB.RunId))
+
+                    if not (pausingB.Reached.Wait(TimeSpan.FromSeconds 30.0)) then
+                        failtest "the second commit never reached its head write"
+
+                    let outcomeC = c.Writer.Commit(scope, runC.RunId) |> Async.RunSynchronously
+                    pausingA.Release()
+                    pausingB.Release()
+
+                    if
+                        not (
+                            pendingA.Wait(TimeSpan.FromSeconds 30.0)
+                            && pendingB.Wait(TimeSpan.FromSeconds 30.0)
+                        )
+                    then
+                        failtest "a paused commit did not finish"
+
+                    settled storage c.Writer c.Facts inner scope table [
+                        runA.RunId, 10m, pendingA.Result
+                        runB.RunId, 20m, pendingB.Result
+                        runC.RunId, 30m, outcomeC
                     ]
                 finally
                     cleanup ()

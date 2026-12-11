@@ -624,19 +624,43 @@ keeps one head, the winner's, and nothing the loser wrote is read:
   writes its own over it: the run and the sequence it will write under. The sequence is the one after
   the head's, unless the intent names a later one. A sequence a failed commit released is taken
   again. One held by a run still committing (open and within the cadence), or by a run that has
-  committed since this commit read the head, refuses this commit. One held by a run that holds the
-  table no more (ended, or past its cadence) is passed over: the commit writes under the sequence after
-  it, so a commit that outlived its run never writes under the same names as the one after it.
+  committed past the head this commit read, refuses this commit. One held by a run that holds the
+  table no more (ended, past its cadence, or committed at or below the head) is passed over: the commit
+  writes under the sequence after it, so a commit that outlived its run never writes under the same
+  names as the one after it. Every way out of a commit but a landed head gives its sequence back.
 - **The head write is guarded** by the etag the commit read the head at (create-only for a table's first
-  head). Of two commits over one head, exactly one moves it.
+  head). Of two commits over one head, exactly one moves it. A head write the store answers as refused
+  or failed may still have been applied (a request retried after a timeout), so the commit reads the
+  head before it deletes anything: a head naming this commit's index is this commit's, and it lands.
 - **The loser is refused with `FactTableCommitConflict`**, naming the sequence it opened against and
   the one that won, and its run ends `Rejected`. It deletes what it wrote before it answers. A
   sequence a commit passed over is deleted by the commit that landed after it, once its head has moved,
   and an append-by-run table's commit records name the commit each was made over, so a record left
-  under a sequence no commit landed at is never read as history.
+  under a sequence no commit landed at is never read as history. A refusal reads the run's stored
+  record first: a run that another call of it has committed answers that commit, and is never
+  rewritten as rejected.
 - **The tally, the run's record, the fact tier's refresh and the deletes of retired blobs follow the
-  head**: only the commit whose head landed writes them. The table's lineages (the certificates its
-  imported runs carry) are recorded with a guarded read-modify-write, so two imports at once keep both.
+  head**: only the commit whose head landed writes them. The refresh runs before the run's record is
+  written, while the run still holds the table, so no later run commits before it is done; a run that
+  is past its cadence when it refreshes reads the head first, and leaves the refresh to a later commit
+  that is current (marking it, so the next commit refreshes every period). The table's lineages (the
+  certificates its imported runs carry) are recorded with a guarded read-modify-write, so two imports at
+  once keep both.
+
+**A commit that stops part-way.** A process that stops after taking its sequence and before giving it
+back leaves the intent held by its run. While that run is open and within its cadence, other runs'
+commits are refused, as its claim already refuses their opens; the run's own retry passes the sequence
+over and lands, and once the run is abandoned, rejected or past its cadence, the next run's commit
+passes it over. No blob need be removed by hand. An intent that cannot be read (a damaged blob, or one
+the store cannot decrypt) refuses every commit with a failure naming it: remove
+`_delegate-tables/committing/<table>.json`, and the next commit takes the sequence after the head.
+
+**What can be left behind.** Chunks, index parts and roots, and commit records a commit wrote are
+deleted when it fails or loses, and a sequence a commit passed over is deleted by the commit that lands
+after it. What a commit leaves when its process stops, when its own deletes are refused, or when it
+writes under a sequence after the commit that passed it over has deleted that sequence, stays under a
+sequence no head names. No reader is sent there, and nothing removes it: the orphan sweep reclaims
+staged rows, provenance and methods, not chunks, index blobs or commit records. It costs storage only.
 
 Sequences are therefore contiguous except after a commit that stopped part-way or was passed over: a
 watermark names its own commit, and nothing reads the gap.
