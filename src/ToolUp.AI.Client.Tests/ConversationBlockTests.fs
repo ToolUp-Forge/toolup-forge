@@ -222,6 +222,7 @@ let private request (kind: PresentationKind) (metric: string) : PresentationRequ
     CompareTo = None
     Title = Some "Revenue by site"
     Annotations = []
+    View = None
 }
 
 /// The provenance a block part was written with: what the server's builder

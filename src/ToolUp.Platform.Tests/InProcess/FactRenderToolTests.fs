@@ -3,7 +3,7 @@
 
 module ToolUp.Platform.Tests.InProcess.FactRenderToolTests
 
-// ─── Phase 1132 — the render tools ───────────────────────────────────
+// ─── The render tools ────────────────────────────────────────────────
 //
 // `render_chart` and `render_table`: the model writes a presentation
 // request, the server reads the series it names under the disclosure gate at
@@ -25,7 +25,7 @@ module ToolUp.Platform.Tests.InProcess.FactRenderToolTests
 //   6. **End to end.** A scripted turn calls `render_chart` through the
 //      composed fact tier and the final message carries the block.
 //
-// Phase 1156 adds `evaluate_pipeline` in the same answering form: its
+// `evaluate_pipeline` answers in the same form: its
 // composition (`withPipelineTool`, opt-in, idempotent, with the re-run
 // endpoint mounted once), and a scripted turn whose final message carries the
 // pipeline block, re-run for the reader to the reference evaluator's grid.
@@ -282,6 +282,7 @@ module RenderFixtures =
         CompareTo = None
         Title = Some "Revenue per day by site"
         Annotations = []
+        View = None
     }
 
     /// `evaluate_pipeline`'s arguments: `metric` of `tableId` over `days` days

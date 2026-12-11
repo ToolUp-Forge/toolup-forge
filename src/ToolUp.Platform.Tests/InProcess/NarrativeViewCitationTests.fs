@@ -99,7 +99,8 @@ let private netting: FactViewDefinition = {
             ]
 }
 
-let private registered () : RegisteredView list =
+/// The trade views registered over the dataset model.
+let registered () : RegisteredView list =
     Dm.viewsOf (Dm.composition Dm.model Dm.described [ trading; netting ])
 
 /// The world a narrative is checked in: the fact browse over the trade and
