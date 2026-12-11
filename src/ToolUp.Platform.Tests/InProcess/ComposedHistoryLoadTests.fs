@@ -849,6 +849,161 @@ let private seriesOver (delegated: bool) : SeriesRead =
 
 let private seriesReads = lazy [ for delegated in Writers -> seriesOver delegated ]
 
+// ─── The delegated series read, by size ──────────────────────────────
+
+/// Shops a day of the wide delegated table.
+[<Literal>]
+let private WideSubjects = 500
+
+/// How many times the one-shop table's bytes a one-shop read of the wide
+/// table may download.
+[<Literal>]
+let private WideBytesMultiple = 8L
+
+/// One series of the watched shop over a delegated table: its cost on a new
+/// instance before the maintenance call, and after it on a new instance and
+/// again on the same instance.
+type private DelegatedSeriesRead = {
+    Subjects: int
+    Span: int
+    Points: int
+    Before: Cost
+    Cold: Cost
+    Warm: Cost
+    /// Whether the points after the call are the points before it, fact ids
+    /// and all.
+    Same: bool
+}
+
+/// What the maintenance call did over one delegated table, and what it cost.
+type private Compaction = {
+    Subjects: int
+    Report: DelegateCompactionReport
+    Cost: Cost
+}
+
+/// A delegated table of `subjects` shops, loaded a day at a time for
+/// `SeriesDays` days through the composition.
+let private loadDelegated (table: string) (subjects: int) =
+    let storage = InMemoryBlobStorage()
+    let scope = newScope ()
+    let loader = compose true [ table ] storage scope
+
+    for first in 1..DaysPerRequest..SeriesDays do
+        request loader History [ table ] subjects [ first .. min SeriesDays (first + DaysPerRequest - 1) ]
+        |> ignore
+
+    loader.Provider.Dispose()
+    storage, scope
+
+/// The maintenance call over a loaded table, by a new instance.
+let private compactDelegated (table: string) (subjects: int) (storage: InMemoryBlobStorage) (scope: ResolvedScope) =
+    let c = compose true [ table ] storage scope
+    let before = c.Tally.Snapshot()
+
+    let report =
+        c.Provider.GetRequiredService<DelegatedFactStore>().Compact(c.Scope)
+        |> Async.RunSynchronously
+
+    let cost = Cost.Between(before, c.Tally.Snapshot())
+    c.Provider.Dispose()
+
+    {
+        Subjects = subjects
+        Report = report
+        Cost = cost
+    }
+
+/// The watched shop's series over the last `span` days of the table, read
+/// twice by a new instance over the same storage.
+let private readDelegated (table: string) (storage: InMemoryBlobStorage) (scope: ResolvedScope) (span: int) =
+    let c = compose true [ table ] storage scope
+    let context = DefaultHttpContext(RequestServices = c.Provider)
+
+    let deps =
+        match FactBrowseHandler.factBrowseDeps context with
+        | Some deps -> deps
+        | None -> failtest "the composition holds the browse dependencies"
+
+    let query: FactSeriesQuery = {
+        TableId = table
+        Metric = salesOf table
+        SubjectPrefix = watched
+        SubjectLevel = None
+        PeriodFrom = dayStart (SeriesDays - span + 1)
+        PeriodTo = dayStart (SeriesDays + 1)
+        MaxPoints = FactBrowseApi.MaxSeriesPoints
+        View = None
+    }
+
+    let once () =
+        let before = c.Tally.Snapshot()
+
+        match
+            FactBrowseHandler.querySeries deps c.Scope "reader" query
+            |> Async.RunSynchronously
+        with
+        | Ok series -> series.Points, Cost.Between(before, c.Tally.Snapshot())
+        | Error e -> failtestf "the series of %d days over %s: %s" span table e
+
+    let points, cold = once ()
+    let _, warm = once ()
+    c.Provider.Dispose()
+    points, cold, warm
+
+/// The spans read: a month, a year and the whole series, as the load holds
+/// them.
+let private spans =
+    [ 30; 365; SeriesDays ]
+    |> List.filter (fun s -> s <= SeriesDays)
+    |> List.distinct
+
+/// Each table loaded, its series read before the maintenance call, the call
+/// made, and the series read again.
+let private delegatedLoads =
+    lazy
+        [
+            for subjects in [ 1; WideSubjects ] do
+                let table = sprintf "shop-%d" subjects
+                let storage, scope = loadDelegated table subjects
+                let before = spans |> List.map (readDelegated table storage scope)
+                let compaction = compactDelegated table subjects storage scope
+
+                let reads = [
+                    for span, (points, uncompacted, _) in List.zip spans before ->
+                        let after, cold, warm = readDelegated table storage scope span
+
+                        {
+                            Subjects = subjects
+                            Span = span
+                            Points = after.Length
+                            Before = uncompacted
+                            Cold = cold
+                            Warm = warm
+                            Same = (after = points)
+                        }
+                ]
+
+                compaction, reads
+        ]
+
+let private delegatedSeries = lazy (delegatedLoads.Force() |> List.collect snd)
+
+/// The 64-day ranges of the period index the last `span` days of the series
+/// meet.
+let private rangesMet (span: int) =
+    let epoch = DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)
+
+    [ SeriesDays - span + 1 .. SeriesDays ]
+    |> List.map (fun n -> int ((dayStart n - epoch).TotalDays) / 64)
+    |> List.distinct
+    |> List.length
+
+let private seriesLines (name: string) (c: Cost) = [
+    for KeyValue((kind, area), (n, bytes, names)) in c.Counts do
+        sprintf "%s | %s %s | %d (%d B, %d names)" name kind area n bytes names
+]
+
 // ─── The record ──────────────────────────────────────────────────────
 
 let private commitsPerRequest = DaysPerRequest * tableIds.Length
@@ -1101,5 +1256,114 @@ let tests =
         test "a series read returns every daily point it was asked for, for both writers" {
             for s in seriesReads.Force() do
                 Expect.equal s.Points SeriesDays (sprintf "%s: the series of %d days" s.Name SeriesDays)
+        }
+
+        test "the record of the delegated series reads, by shops a day and span, before and after the maintenance call" {
+            for c, _ in delegatedLoads.Force() do
+                printfn
+                    "[DelegatedSeries] maintenance call, %d shop(s) a day over %d days: %d ranges, %d blocks written, %d removed, %d skipped; %d storage operations (%d reads, %d writes, %d lists), %d B read, %d B written"
+                    c.Subjects
+                    SeriesDays
+                    c.Report.Ranges
+                    c.Report.Written
+                    c.Report.Removed
+                    c.Report.Skipped.Length
+                    c.Cost.StorageOps
+                    (c.Cost.Ops "read")
+                    (c.Cost.Ops "write")
+                    (c.Cost.Ops "list")
+                    c.Cost.BytesRead
+                    c.Cost.BytesWritten
+
+            for s in delegatedSeries.Force() do
+                let name =
+                    sprintf "delegated series, %d shop(s) a day, last %d of %d days" s.Subjects s.Span SeriesDays
+
+                printfn
+                    "[DelegatedSeries] %s: %d points; before the call, cold %d storage operations, %d B read; after it, cold %d storage operations (%d reads, %d read misses, %d exists, %d lists), %d B read; warm %d storage operations, %d B read"
+                    name
+                    s.Points
+                    s.Before.StorageOps
+                    s.Before.BytesRead
+                    s.Cold.StorageOps
+                    (s.Cold.Ops "read")
+                    (s.Cold.Ops "read-miss")
+                    (s.Cold.Ops "exists")
+                    (s.Cold.Ops "list")
+                    s.Cold.BytesRead
+                    s.Warm.StorageOps
+                    s.Warm.BytesRead
+
+                for line in
+                    seriesLines (name + ", before the call") s.Before
+                    @ seriesLines (name + ", cold") s.Cold
+                    @ seriesLines (name + ", warm") s.Warm do
+                    printfn "[DelegatedSeries] %s" line
+
+                Expect.equal s.Points s.Span (sprintf "%s: every daily point" name)
+        }
+
+        test "the maintenance call copies every range of a delegated table, skipping none" {
+            for c, _ in delegatedLoads.Force() do
+                Expect.isEmpty c.Report.Skipped (sprintf "%d shop(s) a day: nothing skipped" c.Subjects)
+                Expect.isGreaterThan c.Report.Written 0 (sprintf "%d shop(s) a day: blocks written" c.Subjects)
+        }
+
+        test "a delegated series reads the same points, fact ids and all, before and after the maintenance call" {
+            for s in delegatedSeries.Force() do
+                Expect.isTrue s.Same (sprintf "%d shop(s) a day, the last %d days" s.Subjects s.Span)
+        }
+
+        test
+            "a cold delegated series read after the maintenance call costs its head, its index root and a block a range, whatever its points or shops" {
+            for s in delegatedSeries.Force() do
+                let bound = int64 (2 + rangesMet s.Span)
+
+                Expect.isLessThanOrEqual
+                    s.Cold.StorageOps
+                    bound
+                    (sprintf
+                        "%d shop(s) a day, the last %d days: %d storage operations, over %d for %d ranges"
+                        s.Subjects
+                        s.Span
+                        s.Cold.StorageOps
+                        bound
+                        (rangesMet s.Span))
+
+                if s.Span >= 1200 then
+                    Expect.isLessThanOrEqual
+                        s.Cold.StorageOps
+                        50L
+                        (sprintf "%d shop(s) a day, %d points: over 50 storage operations" s.Subjects s.Span)
+        }
+
+        test
+            "a delegated series read before the maintenance call costs what it did, and a read miss and its check a range" {
+            for s in delegatedSeries.Force() do
+                let ranges = int64 (rangesMet s.Span)
+                let bound = 4L * int64 s.Span + 2L + 3L * ranges
+
+                Expect.isLessThanOrEqual
+                    s.Before.StorageOps
+                    bound
+                    (sprintf "%d shop(s) a day, the last %d days" s.Subjects s.Span)
+        }
+
+        test "a one-shop read of the wide table downloads a small multiple of the one-shop table's bytes" {
+            let reads = delegatedSeries.Force()
+
+            for span in spans do
+                let one = reads |> List.find (fun s -> s.Subjects = 1 && s.Span = span)
+                let wide = reads |> List.find (fun s -> s.Subjects = WideSubjects && s.Span = span)
+
+                Expect.isLessThanOrEqual
+                    wide.Cold.BytesRead
+                    (WideBytesMultiple * one.Cold.BytesRead)
+                    (sprintf
+                        "the last %d days: %d shops a day read %d B, one shop a day %d B"
+                        span
+                        WideSubjects
+                        wide.Cold.BytesRead
+                        one.Cold.BytesRead)
         }
     ]
