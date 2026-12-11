@@ -57,7 +57,7 @@ open ToolUp.Platform.Scope
 open ToolUp.Platform.Jobs
 open ToolUp.Platform.Audit
 
-/// Phase 1001 — the secret store a composition runs on, in one place.
+/// The secret store a composition runs on, in one place.
 ///
 /// `supplied` is the application's own store (`ServerApp.withSecretStore`);
 /// `None` keeps the SDK default, a raw `FileSecretStore`, constructed exactly
@@ -185,8 +185,8 @@ module CompositionPlan =
 /// every `ILogger` resolution — this is the single-substitution-point
 /// contract for logging.
 ///
-/// `secretStore` lets the application supply its `ISecretStore` (Phase
-/// 1001 — `ServerApp.withSecretStore`): a KMS-backed companion such as
+/// `secretStore` lets the application supply its `ISecretStore`
+/// (`ServerApp.withSecretStore`): a KMS-backed companion such as
 /// Azure Key Vault, or whatever `SecretStore.fromEnv` selected. When
 /// `None`, the raw `FileSecretStore` is used, exactly as before. Either
 /// way the result passes through the `secretResilience` decorator and
@@ -213,7 +213,7 @@ module CompositionPlan =
 ///
 /// Reads SERVER_PORT from environment, falling back to config.Port, and
 /// SERVER_BIND_ADDRESS, falling back to config.BindAddress, then loopback
-/// 127.0.0.1 (Phase 1000; Kestrel endpoints and ASPNETCORE_URLS override).
+/// 127.0.0.1 (Kestrel endpoints and ASPNETCORE_URLS override).
 /// Optional authProvider overrides the default (HeaderAuthProvider —
 /// spoofable; safe only because the security-class
 /// `HeaderAuthProviderModeValidator` refuses startup in any
@@ -275,7 +275,7 @@ let compose (plan: CompositionPlan) =
     let distributedLock =
         distributedLockOverride |> Option.defaultValue InProcessDistributedLock.shared
 
-    // Phase 9l — resolve the deployment's distributed-tracing sink.
+    // Resolve the deployment's distributed-tracing sink.
     // Wrap of `OtelActivitySink` (or any custom companion) is opt-in
     // via `ServerApp.withActivitySink`; the unset default is
     // `NoOpActivitySink` so every seam that resolves `IActivitySink`
@@ -289,7 +289,7 @@ let compose (plan: CompositionPlan) =
         activitySinkOverride
         |> Option.defaultWith (fun () -> NoOpActivitySink() :> IActivitySink)
 
-    // Phase 1g — resolve `ServerConfig.Notifications`. `NotificationsAuto`
+    // Resolve `ServerConfig.Notifications`. `NotificationsAuto`
     // (the default) flips to `InMemoryNotifications` whenever a feature
     // that publishes notifications is active: background jobs (dead-letter
     // notifications), `MultiTeam` mode (membership-change events feed the
@@ -326,7 +326,7 @@ let compose (plan: CompositionPlan) =
             serverPort
             ConfigKeys.Names.serverPort
 
-    // Phase 1000 — the configured bind address: `SERVER_BIND_ADDRESS`, else
+    // The configured bind address: `SERVER_BIND_ADDRESS`, else
     // `ServerConfig.BindAddress`; `None` binds the loopback default. Read
     // here, beside the port, for consumers not using `fromEnv`, and failed
     // loud by name when it is not an IP literal or `localhost`.
@@ -351,7 +351,7 @@ let compose (plan: CompositionPlan) =
     // - `use_gzip` → `AddResponseCompression` + `UseResponseCompression`
     // - `use_router` → `app.UseGiraffe router`
     //
-    // Phase 16a — `ProcessProfile = WorkerOnly` silos serve no HTTP, so
+    // `ProcessProfile = WorkerOnly` silos serve no HTTP, so
     // the builder is a generic `Host.CreateApplicationBuilder()` with no
     // Kestrel listener at all (rather than a `WebApplication.CreateBuilder()`
     // bound to a non-routed port — the pre-refactor shape). Both shapes
@@ -363,10 +363,10 @@ let compose (plan: CompositionPlan) =
     // `IHost` with no HTTP pipeline, returned through `createWorkerHost`
     // (whose `Invoke` raises — sibling `WebOnly` silos own the HTTP
     // surface).
-    // Phase 16a — host builder shape per `ProcessProfile` (extracted to
+    // Host builder shape per `ProcessProfile` (extracted to
     // `ComposeBootstrap.buildHostBuilder`). Exactly one of
     // `webBuilder` / `workerBuilder` is `Some`; the other is `None`.
-    // Phase 1000 — `listenPlan` is where the web builder binds and which
+    // `listenPlan` is where the web builder binds and which
     // setting decided it (`None` for `WorkerOnly`); the bind-address
     // preflight below reads it.
     let webBuilder, workerBuilder, listenPlan =
@@ -379,12 +379,12 @@ let compose (plan: CompositionPlan) =
             let storagePath = IO.Path.Combine(IO.Directory.GetCurrentDirectory(), "data")
             LocalFileStorage.LocalFileStorage(storagePath) :> IBlobStorage)
 
-    // Phase 22 — apply the `EncryptedBlobStorage` decorator (extracted
+    // Apply the `EncryptedBlobStorage` decorator (extracted
     // to `ComposeEncryption.applyEncryptionDecorator`). Every downstream
     // consumer (DataObjectStore, EventStore, JobStore, WebhookRegistry,
     // TeamStore, PermissionStore, NotificationAddressBook, etc.) receives
     // the wrapped instance.
-    // Phase 176 — resilience decorator is OUTERMOST: a transient fault on
+    // The resilience decorator is OUTERMOST: a transient fault on
     // the underlying store retries the whole operation (including the
     // encrypt/decrypt envelope). `NoResilience` (the default) returns the
     // encrypted storage un-wrapped — byte-for-byte unchanged (GP 13).
@@ -392,14 +392,14 @@ let compose (plan: CompositionPlan) =
         applyEncryptionDecorator innerBlobStorage encryptionKeyResolver
         |> applyStorageResilience storageResilience
 
-    // Phase 1038 — the secret-store preflight budget, chosen from the
+    // The secret-store preflight budget, chosen from the
     // SUPPLIED option before resilience wraps it: an application-supplied
     // store is network-backed and gets the cold-read budget; the SDK's file
     // store keeps the 5 s default.
     let secretStorePreflightTimeout =
         ConfigValidator.secretStorePreflightTimeout secretStore.IsSome secretStorePreflightTimeout
 
-    // Phase 1001 — the app's own store when it supplied one, else the
+    // The app's own store when it supplied one, else the
     // FileSecretStore default; resilience applies to either. This single
     // binding is what every validator and internal store below receives.
     let secretStore = composeSecretStore secretStore secretResilience
@@ -407,20 +407,20 @@ let compose (plan: CompositionPlan) =
     let resolvedLogger =
         logger
         |> Option.defaultWith (fun () ->
-            // Phase 6h follow-up — Workstream B. Pass the configured
+            // Pass the configured
             // log level + trace category whitelist so a deployment can
             // light up `ITraceLogger`-driven diagnostic streams without
             // recompiling. App-supplied loggers are responsible for
             // their own configuration; this is the default-impl path.
             //
-            // Phase 9e.1 — opt into JSON-structured output for log
+            // Opt into JSON-structured output for log
             // aggregation (Elasticsearch / CloudWatch / Datadog / Loki)
             // with `TOOLUP_LOG_FORMAT=json`. Unset / anything else keeps
             // the plain `ConsoleLogger` so existing deployments stay
             // byte-identical (GP 11/13). Mirrors the existing
             // `TOOLUP_LOG_LEVEL` / `TOOLUP_TRACE_CATEGORIES` env-override
             // model for default-logger configuration.
-            // Phase 698 — through the Phase-696 `ConfigResolution` seam. The
+            // Through the `ConfigResolution` seam. The
             // manifest is installed by `ConsoleLogger.fromEnv` before this
             // point precisely so the log format itself can be declared in it.
             let wantsJson =
@@ -438,7 +438,7 @@ let compose (plan: CompositionPlan) =
                 ConsoleLogger.ConsoleLogger(config.Observability.LogLevel, config.Observability.TraceCategories)
                 :> ILogger)
 
-    // ─── Phase 828 — the self-hosted log store ─────────────────────────
+    // ─── The self-hosted log store ─────────────────────────────────────
     //
     // Opened here, ahead of everything that captures `resolvedLogger`, so
     // the decorator below is what the WHOLE composition writes through —
@@ -452,7 +452,7 @@ let compose (plan: CompositionPlan) =
     let resolvedLogger =
         ComposeObservability.decorateLogger composedLogStore resolvedLogger
 
-    // ─── Phase 696 — declared-intent statement in the boot log ─────────
+    // ─── Declared-intent statement in the boot log ─────────────────────
     //
     // The hash of the manifest as deployed, logged through the real
     // resolved logger (an app-supplied logger sees it too, which the
@@ -470,7 +470,7 @@ let compose (plan: CompositionPlan) =
     if ConfigResolver.hasLoaded () then
         ConfigResolver.bootLine () |> Option.iter resolvedLogger.Info
 
-        // Phase 700 — the imported posture, logged beside the manifest
+        // The imported posture, logged beside the manifest
         // hash for the same reason: an app-supplied logger never saw the
         // `ConsoleLogger.fromEnv` line, and "which profile is this
         // running under" is the first question asked of a deployment
@@ -509,7 +509,7 @@ let compose (plan: CompositionPlan) =
         | Some store -> store :> _
         | None -> InMemoryEventStore.InMemoryEventStore() :> _
 
-    // Phase 6d / Phase 1g webhook subsystem. Registry + delivery log
+    // Webhook subsystem. Registry + delivery log
     // are blob-backed against the registered `IBlobStorage`; the
     // dispatcher is a `BackgroundService` that owns an in-process
     // retry/dead-letter state machine and the outbound `HttpClient`.
@@ -520,19 +520,19 @@ let compose (plan: CompositionPlan) =
     // create/update/delete) writes through the wrapped store below —
     // admins *can* alert on those.
     //
-    // Phase 1g — `FeatureMode.Disabled` (the default) skips every registration:
+    // `FeatureMode.Disabled` (the default) skips every registration:
     // no dispatcher `BackgroundService`, no `HookedEventStore`
     // decorator wrapping `IEventStore`, no `IWebhookRegistry` /
     // `IWebhookDeliveryLog` / `IWebhookDispatcher` DI services, and
     // no admin route. The lightweight default carries zero webhook
     // overhead.
     //
-    // Single-instance limitation (Phase 9c follow-up): the queue is
+    // Single-instance limitation: the queue is
     // in-process; running multiple silos with the same registry would
     // each consume the post-write hook and double-dispatch. Documented
     // in `TECHNICAL_GUIDE.md` — replacing with a durable queue is the
     // distributed migration path.
-    // Phase 9g — audit replicator subsystem (extracted to
+    // Audit replicator subsystem (extracted to
     // `ComposeAudit.buildAuditReplicatorSubsystem`). When `AuditSinks`
     // is non-empty, the replicator decorates the inner event store and
     // runs as a `BackgroundService`; the decorator is the innermost
@@ -579,7 +579,7 @@ let compose (plan: CompositionPlan) =
 
     let jobSchedulerLookup () = jobScheduler.Current
 
-    // Phase 598 — one shared trigger watermark when the deployment
+    // One shared trigger watermark when the deployment
     // opted into event-trigger catch-up: `JobNotifyEventStore`
     // advances it after each live notify; the scheduler's startup
     // scan / periodic sweep read + flush it. `None` (the default)
@@ -597,7 +597,7 @@ let compose (plan: CompositionPlan) =
     //   - With job scheduler only:       `JobNotify -> Inner`
     //   - Lightweight default:           `Inner` (no decorators)
     //
-    // Phase 9u — the order here is not a style choice, and it is not
+    // The order here is not a style choice, and it is not
     // free-standing either: each decorator declares its intended
     // `IEventStoreDecorator.DecoratorPosition` (audit replication 100,
     // webhook dispatch 200, job notify 300 — lower is closer to the inner
@@ -626,7 +626,7 @@ let compose (plan: CompositionPlan) =
 
     // Build the notification-stack substrate (extracted to
     // `ComposeNotifications.buildNotificationStack`). Pre-DI
-    // construction so the Phase 6f transactional dispatcher and the
+    // construction so the transactional dispatcher and the
     // share-token store see the same `auditLog` / `configStoreInstance`
     // instances DI hands out to other consumers.
     let notificationStack =
@@ -648,15 +648,15 @@ let compose (plan: CompositionPlan) =
     let configStoreInstance = notificationStack.ConfigStoreInstance
     let configMigrationSupport = notificationStack.ConfigMigrationSupport
     let auditLog = notificationStack.AuditLog
-    // Phase 66 Stream A.7 / C.6 — apply the composable
+    // Apply the composable
     // `ShareTokenStoreDecorators` chain wrapped around the resolved
     // `IShareTokenStore`. Fold-left applies decorators outside-in so
     // the LAST `withShareTokenStoreDecorator` call wraps the others
     // (matching the docstring contract on the builder). No-op when
     // `ServerConfig.Stores.ShareTokenStore = FeatureMode.Disabled` — the
     // underlying instance is `None` so the decorator list is
-    // structurally unreachable. `SurfaceCoherenceValidator` (Stream
-    // B.2) warns at startup when decorators are registered but no
+    // structurally unreachable. `SurfaceCoherenceValidator`
+    // warns at startup when decorators are registered but no
     // store is wired.
     let shareTokenStoreInstance =
         notificationStack.ShareTokenStoreInstance
@@ -668,7 +668,7 @@ let compose (plan: CompositionPlan) =
     let resolvedNotificationChannel = notificationStack.ResolvedNotificationChannel
     let narrativeStore = notificationStack.NarrativeStore
 
-    // Phase 16a — `.Services` is `IServiceCollection` on both
+    // `.Services` is `IServiceCollection` on both
     // `WebApplicationBuilder` and `HostApplicationBuilder`; the rest of
     // `compose` registers against it without knowing which builder shape
     // backs it. The match is exhaustive by construction — exactly one of
@@ -679,12 +679,12 @@ let compose (plan: CompositionPlan) =
         | _, Some b -> b.Services
         | None, None -> failwith "unreachable: exactly one of webBuilder / workerBuilder is constructed"
 
-    // Memory caches + response compression + Phase 9j DataProtection
+    // Memory caches + response compression + DataProtection
     // key ring (extracted to
     // `ComposeRuntimeServices.registerCachingAndDataProtection`).
     registerCachingAndDataProtection services resolvedBlobStorage resolvedLogger
 
-    // Phase 462 — refuse `AllowCredentials = true` + wildcard origins here,
+    // Refuse `AllowCredentials = true` + wildcard origins here,
     // before any CORS policy is registered. `CorsConfigValidator` reports the
     // same conflict, but preflight runs at the compose tail — too late to stop
     // the silent credentials downgrade `registerCors` used to perform.
@@ -695,11 +695,11 @@ let compose (plan: CompositionPlan) =
     if StartupModes.current () = StartupModes.NormalBoot then
         assertCorsCredentialsCompatible config resolvedLogger
 
-    // Phase 1f — CORS service registration (extracted to
+    // CORS service registration (extracted to
     // `ComposeRuntimeServices.registerCors`).
     registerCors services config resolvedLogger
 
-    // Phase 772 — the platform HTTP client factory: the named
+    // The platform HTTP client factory: the named
     // `IHttpClientFactory` client with the egress-policy handler in its
     // chain, the audit log bound to the handler's denials, and the posture
     // in force logged (extracted to
@@ -707,17 +707,17 @@ let compose (plan: CompositionPlan) =
     registerPlatformHttpClient services auditLog resolvedLogger
 
     // `auditLog` is constructed earlier in `compose` (above the
-    // transactional dispatcher) so step (b) of Phase 6f can wire
+    // transactional dispatcher) so the dispatcher can wire
     // `IAuditLog.Record` into delivery outcomes. The original
     // location is documented inline next to that block.
     ()
 
-    // Phase 7 / 7a — `IDataObjectStore` + `IDataCatalog` construction
+    // `IDataObjectStore` + `IDataCatalog` construction
     // (extracted to `ComposeStores.buildDataObjectStoreAndCatalog`).
     let dataObjectStore, dataCatalog =
         buildDataObjectStoreAndCatalog resolvedBlobStorage resolvedLogger dataTypeRegistrations
 
-    // Phase 8 / 8a / 53 — optional state-store values (extracted to
+    // Optional state-store values (extracted to
     // `ComposeStores.buildOptionalStoreValues`). Returns `None` for
     // unset modes; downstream `registerOptionalStores` skips
     // registration so DI resolution returns `null` and consumers must
@@ -725,7 +725,7 @@ let compose (plan: CompositionPlan) =
     let lineageStore, resultStore, conversationStore, lineageOutbox =
         buildOptionalStoreValuesLogged resolvedLogger config eventStore dataObjectStore (Some resolvedBlobStorage)
 
-    // Phase 22 — register the encryption resolver as a singleton when
+    // Register the encryption resolver as a singleton when
     // the deployment opted in (extracted to
     // `ComposeEncryption.registerEncryptionResolver`).
     registerEncryptionResolver services encryptionKeyResolver
@@ -743,7 +743,7 @@ let compose (plan: CompositionPlan) =
     // service, no middleware, no allocation on any request path.
     services.AddSingleton<IDistributedLock>(distributedLock) |> ignore
 
-    // Phase 118 — degraded-capability registry. Registered
+    // Degraded-capability registry. Registered
     // unconditionally (best-effort sites must be able to register into it)
     // but zero-cost when empty (GP 13): the `/health` writer skips the
     // section on `IsEmpty`. The `/dev/inspect` contributor renders the
@@ -759,7 +759,7 @@ let compose (plan: CompositionPlan) =
     )
     |> ignore
 
-    // Phase 10b — the "Pending Config Migrations" panel, over the SAME
+    // The "Pending Config Migrations" panel, over the SAME
     // drift tracker the decorated `IConfigStore` records into. Reads
     // two in-memory structures; renders an explanatory note rather
     // than an ambiguous empty panel when no schema declares a version.
@@ -769,14 +769,14 @@ let compose (plan: CompositionPlan) =
     )
     |> ignore
 
-    // Phase 10b — the migration substrate itself, so a deployment can
+    // The migration substrate itself, so a deployment can
     // resolve the registry (to ask a module's declared schema version)
     // or the drift tracker (to build a bespoke admin view) without
     // reaching through the store decorator.
     services.AddSingleton<ConfigMigrationRegistry.ConfigMigrationSupport>(configMigrationSupport)
     |> ignore
 
-    // Phase 120 — default IAuthAuditHook over the resolved IAuditLog.
+    // Default IAuthAuditHook over the resolved IAuditLog.
     // Every authorization-denial emission point (surface enforcement,
     // share-token validation, …) resolves this from DI and writes a
     // uniform AuthorizationDenied row; the default coalesces probing
@@ -789,7 +789,7 @@ let compose (plan: CompositionPlan) =
     // notification channel for multi-instance cache coherence
     // (extracted to
     // `ComposeEncryption.wirePerScopeResolverToNotificationChannel`).
-    // Phase 118 — first adopter: a failed subscribe now logs `Error` and
+    // A failed subscribe now logs `Error` and
     // registers a `crypto-shred-cache-eviction` degraded entry instead of
     // swallowing the exception silently.
     wirePerScopeResolverToNotificationChannel
@@ -798,7 +798,7 @@ let compose (plan: CompositionPlan) =
         degradedCapabilities
         resolvedLogger
 
-    // Phase 464 — wire the webhook registry to the same channel so a
+    // Wire the webhook registry to the same channel so a
     // signing-secret rotation invalidates sibling instances' cached
     // secret material within the notification round-trip, instead of
     // leaving them signing with the superseded secret until restart.
@@ -811,63 +811,63 @@ let compose (plan: CompositionPlan) =
         degradedCapabilities
         resolvedLogger
 
-    // Phase 19 — entity-store registration (extracted to
-    // `ComposeStores.registerEntityStore`). Phase 26 — when
+    // Entity-store registration (extracted to
+    // `ComposeStores.registerEntityStore`). When
     // `DeployPlane = SingleNodeDeployPlane`, the Tenant entity
     // registration is prepended automatically.
     registerEntityStore services config entityRegistrations
 
-    // Phase 7b — user-authored schema store + migration job handler
+    // User-authored schema store + migration job handler
     // (extracted to `ComposeStores.registerUserSchemaStore`). No-op unless
     // `UserSchemaAuthoring = FeatureMode.Enabled`.
     registerUserSchemaStore services config
 
-    // Phase 599 — entity-write outbox surface + relay drain (extracted
+    // Entity-write outbox surface + relay drain (extracted
     // to `ComposeStores.registerEntityOutbox`). No-op unless
     // `EntityOutbox = FeatureMode.Enabled` with the entity store on.
     registerEntityOutbox services config resolvedLogger
 
-    // Phase 1027 — durable lineage: the lineage outbox + its relay drain
+    // Durable lineage: the lineage outbox + its relay drain
     // (`ComposeStores.registerLineageOutbox`). No-op unless
     // `LineageDurability = FeatureMode.Enabled` built an outbox.
     registerLineageOutbox services config lineageOutbox resolvedLogger
 
-    // Phase 161 — time-series substrate. Conditional on
+    // Time-series substrate. Conditional on
     // `ServerConfig.Stores.TimeSeriesStore`; `NoTimeSeriesStore` (default) skips
     // registration entirely; `CustomTimeSeriesStore` leaves the consumer's
     // companion singleton in place.
     registerTimeSeriesStore services config
 
-    // Phase 828 — the self-hosted log store's DI singleton + hourly
+    // The self-hosted log store's DI singleton + hourly
     // retention sweep. The store itself was opened above (the decorator
     // needed it before the logger was handed out); this is the half that
     // belongs with the other store registrations. A no-op on `NoLogStore`.
     ComposeObservability.registerLogStore services config composedLogStore resolvedLogger
 
-    // Phase 829 — the metrics-history flusher. Registered after the
+    // The metrics-history flusher. Registered after the
     // time-series substrate above (it samples into whatever store that
     // registered) and a no-op on `NoMetricsHistory`.
     ComposeObservability.registerMetricsHistory services config resolvedLogger
 
-    // Phase 9x — the alert-rule status board behind
+    // The alert-rule status board behind
     // `/api/observability/alerts`. A no-op when no rule is declared.
     ComposeObservability.registerObservabilityReadback services config
 
-    // Phase 448 — dataset substrate. Conditional on `ServerConfig.Stores.Datasets`;
+    // Dataset substrate. Conditional on `ServerConfig.Stores.Datasets`;
     // `NoDatasets` (default) skips registration entirely; `BlobDatasets`
     // registers the blob-backed default lazily; `CustomDatasetStore` leaves
     // the consumer's own `IDatasetStore` singleton in place.
     registerDatasetStore services config
 
-    // Phase 552 — consented-grant registry. Conditional on
+    // Consented-grant registry. Conditional on
     // `ServerConfig.GrantConsent`; `NoGrantConsentStore` (default) skips
-    // registration entirely and Phase 551's `RequiresCounterpartyApproval`
+    // registration entirely and the `RequiresCounterpartyApproval`
     // arm keeps refusing every grant. Registers the verifier alongside
     // (empty keyring, `TryAddSingleton`) so a composed store can never be
     // paired with no verifier at all.
     registerGrantConsentStore services config
 
-    // Phase 445 — platform backup / restore coordinator. Conditional on
+    // Platform backup / restore coordinator. Conditional on
     // `ServerConfig.Backup`; `NoBackup` (default) registers nothing;
     // `BackupEnabled` composes the coordinator over the RAW inner storage
     // (beneath the encryption decorator, so snapshots copy ciphertext
@@ -875,31 +875,31 @@ let compose (plan: CompositionPlan) =
     // scheduled snapshot / drill jobs the settings declare.
     registerBackupCoordinator services config innerBlobStorage encryptionKeyResolver
 
-    // Phase 528 — session registry. Conditional on
+    // Session registry. Conditional on
     // `ServerConfig.Stores.SessionRegistry`; `NoSessionRegistry` (default) skips
     // registration entirely, so neither the revocation middleware nor the
     // ISessionApi route has a store to resolve; `BlobSessionRegistry`
     // registers the blob-backed default lazily; `CustomSessionRegistry`
     // leaves the consumer's own `ISessionRegistry` singleton in place.
     registerSessionRegistry services config
-    // Phase 527 — service-account substrate. Conditional on
+    // Service-account substrate. Conditional on
     // `ServerConfig.Stores.ServiceAccounts`; `NoServiceAccounts` (default) skips
     // registration entirely; `EnabledServiceAccounts` registers the
     // blob-backed default lazily; `CustomServiceAccountStore` leaves the
     // consumer's own `IServiceAccountStore` singleton in place.
     registerServiceAccountStore services config
 
-    // Phase 68 — graph-data substrate. InMemoryGraphStore (default)
+    // Graph-data substrate. InMemoryGraphStore (default)
     // registers the zero-dependency in-memory IGraphStore lazily;
     // CustomGraphStore leaves an engine companion's singleton in place.
     registerGraphStore services config
 
-    // Phase 163 — end-user telemetry sink. FeatureMode.Disabled (default)
+    // End-user telemetry sink. FeatureMode.Disabled (default)
     // registers the NoOpTelemetrySink; FeatureMode.Enabled leaves the
     // consumer's companion sink in place.
     registerTelemetrySink services config
 
-    // Phase 318 — external-compute broker. FeatureMode.Disabled (default)
+    // External-compute broker. FeatureMode.Disabled (default)
     // registers the NoExternalComputeDispatcher lazily, so Submit is a
     // typed not-configured refusal; FeatureMode.Enabled leaves the
     // consumer's companion dispatcher in place.
@@ -910,17 +910,17 @@ let compose (plan: CompositionPlan) =
     // registration entirely.
     registerColumnMappingStore services config
 
-    // Phase 159 — durable per-subject consent-state store. Conditional
+    // Durable per-subject consent-state store. Conditional
     // on `ServerConfig.Stores.ConsentStateStore`; `NoConsentStateStore`
     // (default) registers nothing.
     registerConsentStateStore services config
 
-    // Phase 6f.A — the external address book. Conditional on
+    // The external address book. Conditional on
     // `ServerConfig.Stores.ExternalContactStore`; `FeatureMode.Disabled`
     // (default) registers nothing.
     registerExternalContactStore services config
 
-    // Phase 26 — Layer 3 deploy-plane substrate. Conditional on
+    // Layer 3 deploy-plane substrate. Conditional on
     // `ServerConfig.DeployPlane`; `NoDeployPlane` (default) skips
     // registration entirely. `SingleNodeDeployPlane` wires
     // `IBuildOrchestrator` + `IDeployPipeline` + `ITenantFleet`
@@ -930,28 +930,28 @@ let compose (plan: CompositionPlan) =
     // message.
     registerDeployPlane services config eventStore resolvedLogger
 
-    // Phase 9d — usage metering substrate (extracted to
+    // Usage metering substrate (extracted to
     // `ComposeRuntimeServices.registerUsageMetering`). Returns the
     // resolved `IUsageLog` so the FileManagementRuntime consumer
     // downstream picks up the same instance DI hands out. Also
     // registers `ServerConfig` singleton (Gap audit pass-2 #1) +
-    // `IUserClaims` no-op default (Phase 62) + `ITeamQuotaPolicy`
+    // `IUserClaims` no-op default + `ITeamQuotaPolicy`
     // (no-op or factory per config) + the flusher BackgroundService
     // gated by ProcessProfile.
     let usageLogInstance =
         registerUsageMetering services config resolvedBlobStorage eventStore resolvedLogger quotaPolicyOverride
 
-    // Phase 451 — compute-budget governance. `FeatureMode.Disabled` (default)
+    // Compute-budget governance. `FeatureMode.Disabled` (default)
     // registers nothing and wraps nothing. `FeatureMode.Enabled` registers
     // the blob-backed store + the shared guard and replaces the already-
     // registered IExternalComputeDispatcher instance with the budget
     // decorator. Deliberately AFTER registerUsageMetering (the guard meters
     // settled cost through the resolved IUsageLog) and BEFORE
-    // registerJobScheduler, so the scheduler's Phase 319 reconciliation
+    // registerJobScheduler, so the scheduler's reconciliation
     // polls run through the decorator and settle their reservations.
     registerComputeBudget services config resolvedBlobStorage resolvedLogger usageLogInstance
 
-    // Phase 9e / 9l / 12a — metrics + activity sink + locale resolver
+    // Metrics + activity sink + locale resolver
     // (extracted to `ComposeRuntimeServices.registerMetricsAndObservability`).
     // Returns the resolved `IMetricsSink` so the outbound rate
     // limiter downstream picks up the same instance.
@@ -979,21 +979,21 @@ let compose (plan: CompositionPlan) =
         resolvedNotificationChannel
         narrativeStore
 
-    // Phase 21b — register the share-token store when enabled (extracted
+    // Register the share-token store when enabled (extracted
     // to `ComposeNotifications.registerShareTokenStore`).
     registerShareTokenStore services shareTokenStoreInstance
 
-    // Phase 442 — register the presence + soft-lock substrate when
+    // Register the presence + soft-lock substrate when
     // `ServerConfig.Presence = FeatureMode.Enabled` (extracted to
     // `ComposeNotifications.registerPresenceSubstrate`).
     registerPresenceSubstrate services notificationStack.PresenceSubstrate
 
-    // Phase 535 — register the CRDT co-editing store when
+    // Register the CRDT co-editing store when
     // `ServerConfig.CrdtDocuments = EnabledCrdtDocuments` (extracted to
     // `ComposeNotifications.registerCrdtDocumentStore`).
     registerCrdtDocumentStore services notificationStack.CrdtDocumentStore
 
-    // Phase 9v — outbound `IRateLimiter` registration (extracted to
+    // Outbound `IRateLimiter` registration (extracted to
     // `ComposeRuntimeServices.registerOutboundRateLimiter`). This stage
     // binds `outboundRateLimiter`, so the webhook dispatcher's per-attempt
     // `Wait` sees the configured limiter instead of the dormant pass-through.
@@ -1007,69 +1007,69 @@ let compose (plan: CompositionPlan) =
             resolvedLogger
             outboundRateLimiter
 
-    // Phase 6h follow-up — SSE `IDevDiagnosticsContributor` (extracted
+    // SSE `IDevDiagnosticsContributor` (extracted
     // to `ComposeRuntimeServices.registerSseDevDiagnosticsContributor`).
     registerSseDevDiagnosticsContributor services config sseConnectionManager
 
-    // Phase 9m.C — the composed trace-category registry as a
+    // The composed trace-category registry as a
     // `/dev/inspect` panel ("Trace categories").
     registerTraceCategoryDevDiagnosticsContributor services config
 
-    // Phase 9u — the composed decorator chain as a `/dev/inspect` panel
+    // The composed decorator chain as a `/dev/inspect` panel
     // ("Event-store decorator chain"). `eventStore` is the outermost
     // link; the panel walks inward from it via `IEventStoreDecorator`.
     registerEventStoreChainDevDiagnosticsContributor services config eventStore
 
-    // Phase 1g — webhook DI registrations (extracted to
+    // Webhook DI registrations (extracted to
     // `ComposeJobs.registerWebhookSubsystem`).
-    // Phase 16 — pass `config` so `ServerlessHost = ServerlessHost`
+    // Pass `config` so `ServerlessHost = ServerlessHost`
     // skips the dispatcher's `IHostedService` registration while
     // keeping the DI singletons that admin routes / sibling worker
     // silos need to resolve.
     registerWebhookSubsystem services config resolvedBlobStorage webhookSubsystem
 
-    // Phase 6f — transactional dispatcher hosted service (extracted to
+    // Transactional dispatcher hosted service (extracted to
     // `ComposeNotifications.registerTransactionalDispatcher`).
-    // Phase 16 — pass `config` so `ServerlessHost = ServerlessHost`
+    // Pass `config` so `ServerlessHost = ServerlessHost`
     // skips the dispatcher's `IHostedService` while keeping the
     // dispatcher singleton + sink registrations for sibling silos.
     registerTransactionalDispatcher services config transactionalDispatcher transactionalSinks
 
-    // Phase 9t — DegradeToFile audit-spill replay drain (extracted to
+    // DegradeToFile audit-spill replay drain (extracted to
     // `ComposeNotifications.registerAuditFallbackReplay`). No-op unless
     // `AuditFailurePolicy = DegradeToFile` with audit enabled.
     registerAuditFallbackReplay services config eventStore resolvedLogger
 
-    // Phase 856.C — the remoting audit queue + its drain (extracted to
+    // The remoting audit queue + its drain (extracted to
     // `ComposeRuntimeServices.registerRemotingAuditQueue`). No-op unless an
     // audit log is enabled under a non-refusing policy on a Kestrel host
     // serving HTTP.
     registerRemotingAuditQueue services config resolvedLogger
 
-    // Phase 9g — audit replicator hosted service (extracted to
+    // Audit replicator hosted service (extracted to
     // `ComposeAudit.registerAuditReplicatorHosting`).
-    // Phase 16 — pass `config` so `ServerlessHost = ServerlessHost`
+    // Pass `config` so `ServerlessHost = ServerlessHost`
     // skips the replicator's `IHostedService` while keeping the
     // singleton + sink registrations for a sibling worker silo.
     registerAuditReplicatorHosting services config auditReplicatorSubsystem auditSinks
 
-    // Phase 8 / 8a / 53 — conditional store registrations (extracted
+    // Conditional store registrations (extracted
     // to `ComposeStores.registerOptionalStores`).
     registerOptionalStores services config resultStore lineageStore conversationStore
 
-    // Phase 9p — opt-in HealthStateTracker BackgroundService (extracted
+    // Opt-in HealthStateTracker BackgroundService (extracted
     // to `ComposeRuntimeServices.registerHealthStateTracker`). Gated
     // on `config.Observability.HealthStateTracking` AND ProcessProfile matrix.
     registerHealthStateTracker services config auditLog resolvedLogger
 
-    // Phase 178 — opt-in alert-rule / threshold engine BackgroundService
+    // Opt-in alert-rule / threshold engine BackgroundService
     // (extracted to `ComposeRuntimeServices.registerAlertRuleEngine`).
     // Gated on a non-empty `config.Observability.AlertRules` AND the ProcessProfile
     // matrix. Passes the decorated `resolvedNotificationChannel` so
     // `ViaSink` deliveries route through the transactional dispatcher.
     registerAlertRuleEngine services config resolvedNotificationChannel resolvedLogger
 
-    // Phase 9b — opt-in job scheduler (extracted to
+    // Opt-in job scheduler (extracted to
     // `ComposeJobs.registerJobScheduler`). This stage binds `jobScheduler`,
     // so writes through the notify-wrapper forward to the scheduler.
     let blobJobStore =
@@ -1105,13 +1105,13 @@ let compose (plan: CompositionPlan) =
             persistentEventStore
             blobJobStore
 
-    // Phase 10 — opt-in data ingestion (extracted to
-    // `ComposeJobs.registerDataIngestion`). Includes the Phase 10b
+    // Opt-in data ingestion (extracted to
+    // `ComposeJobs.registerDataIngestion`). Includes the
     // OAuth state store + cleanup service + the two OAuth-related
     // validators that are scoped to ingestion being active.
     registerDataIngestion services config resolvedBlobStorage secretStore dataObjectStore eventStore resolvedLogger
 
-    // Phase 10a — opt-in module data-migration substrate (extracted to
+    // Opt-in module data-migration substrate (extracted to
     // `ComposeStores.registerDataMigrations`). `NoDataMigrations` (the
     // default) registers nothing and mounts no route; the startup sweep
     // is additionally gated on the process-profile matrix. Registered
@@ -1126,7 +1126,7 @@ let compose (plan: CompositionPlan) =
         eventStore
         resolvedLogger
 
-    // Phase 10h — opt-in OAuth token refresher substrate (extracted to
+    // Opt-in OAuth token refresher substrate (extracted to
     // `ComposeJobs.registerOAuthRefresher`). Requires
     // `JobScheduler = InProcessJobScheduler`; misconfigured pair logs a
     // Warn and silently skips registration.
@@ -1140,7 +1140,7 @@ let compose (plan: CompositionPlan) =
         rateLimiter
         resolvedLogger
 
-    // Phase 449 — opt-in model-fit envelope (extracted to
+    // Opt-in model-fit envelope (extracted to
     // `ComposeJobs.registerModelFitting`). `FeatureMode.Enabled` indexes the
     // registered `IModelFitProvider` companions + binds the fit-run job
     // handler; requires `JobScheduler = InProcessJobScheduler` (misconfigured
@@ -1148,17 +1148,17 @@ let compose (plan: CompositionPlan) =
     // nothing — zero cost (GP 13).
     registerModelFitting services config jobSchedulerInstance auditLog resolvedLogger
 
-    // Phase 9b.B — register and schedule module-/app-declared
+    // Register and schedule module-/app-declared
     // `ScheduledJobDeclaration`s against the resolved scheduler. The
     // declarations were accumulated by `ServerApp.addModule` (from
     // `ServerModule.JobHandlers`) and `ServerApp.withScheduledJob`
     // (composition-root-level crons). Empty list (the default) is a
-    // no-op — pre-9b.B behaviour where modules had to resolve
+    // no-op; modules then resolve
     // `IJobScheduler` from DI themselves after `Build`. A non-empty
     // list under `NoJobScheduler` emits one `Warn` and skips.
     registerScheduledJobDeclarations jobSchedulerInstance scheduledJobDeclarations resolvedLogger
 
-    // Phase 441 — notification-preference substrate: the store singleton
+    // Notification-preference substrate: the store singleton
     // + the `_platform.notifications.digest` job on the composed scheduler
     // (extracted to `ComposeNotifications.registerNotificationPreferences`).
     // The filter itself was applied to the channel inside
@@ -1170,7 +1170,7 @@ let compose (plan: CompositionPlan) =
         jobSchedulerInstance
         resolvedLogger
 
-    // Phase 9h.A — opt-in background DSR export/erasure substrate. Gated
+    // Opt-in background DSR export/erasure substrate. Gated
     // on `DataSubjectRequests = Enabled { Async = true }`; registers the
     // blob-backed `IBackgroundExportStore` + the two job handlers so
     // `RequestExportAsync` runs large-tenant Article 15 exports off the
@@ -1184,7 +1184,7 @@ let compose (plan: CompositionPlan) =
         resolvedNotificationChannel
         resolvedLogger
 
-    // Phase 9 / 9k / 9o — first-party + companion health checks +
+    // First-party + companion health checks +
     // opt-in smoke tests (extracted to
     // `ComposeHealthSmoke.registerHealthChecks` /
     // `ComposeHealthSmoke.registerSmokeTests`).
@@ -1219,7 +1219,7 @@ let compose (plan: CompositionPlan) =
         encryptionKeyResolver
         configValidators
 
-    // Phase 1000 — refuse a deployed posture (a container, a Kubernetes pod,
+    // Refuse a deployed posture (a container, a Kubernetes pod,
     // `ReplicaCount > 1`) left listening on the loopback default, and warn
     // when loopback there was stated explicitly (a sidecar topology).
     services.AddSingleton<ConfigValidation.IConfigValidator>(
@@ -1231,20 +1231,20 @@ let compose (plan: CompositionPlan) =
     )
     |> ignore
 
-    // Phase 9j — first-party CSP contributors (extracted to
+    // First-party CSP contributors (extracted to
     // `ComposeHealthSmoke.registerFirstPartyCspContributors`).
     registerFirstPartyCspContributors services config
 
-    // Phase 9 + Phase 56 — rate-limit middleware substrates (extracted
+    // Rate-limit middleware substrates (extracted
     // to `ComposeRuntimeServices.registerRateLimitMiddleware`).
     registerRateLimitMiddleware services config
 
-    // FileManagement runtime + Phase 1f extension (gap #10) eviction
+    // FileManagement runtime + eviction
     // TTL propagation (extracted to
     // `ComposeRuntimeServices.registerFileManagementRuntime`).
     registerFileManagementRuntime services config usageLogInstance resolvedLogger resolvedNotificationChannel auditLog
 
-    // Phase 4 / 5h — `ITeamStore` + `IPendingInviteStore` +
+    // `ITeamStore` + `IPendingInviteStore` +
     // `IPermissionStore` registrations (extracted to
     // `ComposeTeamRuntime.registerTeamPermissionStores`). Returns the
     // optional `TeamStore` so downstream consumers (BootstrapTeam,
@@ -1259,13 +1259,13 @@ let compose (plan: CompositionPlan) =
             auditLog
             pendingInviteStoreOverride
 
-    // Phase 4b — Platform Admin store + one-shot bootstrap from
+    // Platform Admin store + one-shot bootstrap from
     // `TOOLUP_INITIAL_PLATFORM_ADMIN` (extracted to
     // `ComposeAuth.registerPlatformAdminStore`).
     let platformAdminStore =
         registerPlatformAdminStore services config resolvedBlobStorage auditLog resolvedLogger distributedLock
 
-    // Phase 5f / 3d / 66 Stream B.2 — post-`PlatformAdminStore` config
+    // Post-`PlatformAdminStore` config
     // validators (extracted to
     // `ComposeTeamRuntime.registerPostBootstrapValidators`).
     registerPostBootstrapValidators
@@ -1277,20 +1277,20 @@ let compose (plan: CompositionPlan) =
         routeSurfaceOverrides
         (List.length shareTokenStoreDecorators)
 
-    // Phase 5f — one-shot BootstrapTeam runtime (extracted to
-    // `ComposeTeamRuntime.bootstrapTeam`; a storage fault refuses at preflight, Phase 1051).
+    // One-shot BootstrapTeam runtime (extracted to
+    // `ComposeTeamRuntime.bootstrapTeam`; a storage fault refuses at preflight).
     bootstrapTeam services teamStoreOpt resolvedLogger auditLog
 
-    // Phase 4b deferred follow-up — runtime PlatformKnowledgeBase
+    // Runtime PlatformKnowledgeBase
     // toggle (extracted to `ComposeAuth.registerPlatformRuntimeConfig`).
     let platformRuntimeConfig =
         registerPlatformRuntimeConfig services config resolvedBlobStorage resolvedLogger
 
-    // Phase 4b dev-convenience contributor (extracted to
+    // Dev-convenience contributor (extracted to
     // `ComposeAuth.registerPlatformAdminDevDiagnostics`).
     registerPlatformAdminDevDiagnostics services platformAdminStore platformRuntimeConfig
 
-    // Phase 5a / 6b / 5c — `IConfigStore` + `IModuleQueryBus` +
+    // `IConfigStore` + `IModuleQueryBus` +
     // `IFeatureFlagStore` / `FlagEvaluator` registrations (extracted
     // to `ComposeStores.registerConfigQueryAndFlagStores`).
     registerConfigQueryAndFlagStores
@@ -1302,7 +1302,7 @@ let compose (plan: CompositionPlan) =
         resolvedLogger
         resolvedActivitySink
 
-    // Phase 54 — opt-in tenant-lifecycle hooks + snapshot (extracted to
+    // Opt-in tenant-lifecycle hooks + snapshot (extracted to
     // `ComposeTenantLifecycle.registerTenantLifecycle`). Gated on
     // `config.TenantLifecycle = FeatureMode.Enabled`; the default
     // `FeatureMode.Disabled` is a no-op. Hooks resolve their substrate
@@ -1312,7 +1312,7 @@ let compose (plan: CompositionPlan) =
 
     // Companion DI registrations (AI, future distributed task
     // companions, etc.) run before scope resolution so they can
-    // depend on SDK services being present. Phase 1052 — through
+    // depend on SDK services being present. Through
     // `ServerApp.run` this is the consumer's own `ServiceConfig` followed by
     // every contribution on the app, in the order added
     // (`ServerApp.serviceConfig`), then the platform's run-time families.
@@ -1356,7 +1356,7 @@ let compose (plan: CompositionPlan) =
     | Some cfg -> cfg services |> ignore
     | None -> ()
 
-    // Phase 43.B / 43.C — provider-profile OAuth token auto-refresh +
+    // Provider-profile OAuth token auto-refresh +
     // the live-status probe (extracted to
     // `ComposeJobs.registerProviderOAuth`). Deliberately AFTER the
     // `extensions.ServiceConfig` hook: the `IProviderProfile`, the
@@ -1375,7 +1375,7 @@ let compose (plan: CompositionPlan) =
     // serializer / negotiation config always wins.
     registerGiraffeDefaults services
 
-    // Phase 15e tail — per-request scope/subject/surface DI wiring
+    // Per-request scope/subject/surface DI wiring
     // (extracted to `ComposeScopeResolver.registerScopeResolution`).
     // Resolves `ISubjectResolver` /
     // `SurfaceRequirementRegistry` / `IAnonymousSessionMigrator`
@@ -1399,7 +1399,7 @@ let compose (plan: CompositionPlan) =
     // its unit runs.
     Hosting.admit services config |> ignore
 
-    // Phase 9a — capture the `IServiceCollection` descriptors before
+    // Capture the `IServiceCollection` descriptors before
     // `Build()` (extracted to
     // `ComposeDevDiagnostics.buildDevDiagnosticsCapture`). The capture
     // is small (~few KB) and built unconditionally; the runtime gate at
@@ -1479,7 +1479,7 @@ let compose (plan: CompositionPlan) =
             exit 1
 
     | StartupModes.VerifyDeployment ->
-        // Phase 686 — the CI-invokable deployment verification report.
+        // The CI-invokable deployment verification report.
         // Composes whatever evidence the deployment registered, renders
         // the typed per-section verdicts + the not-proved statements, and
         // exits with the report's own exit code: NON-zero only when a
@@ -1521,7 +1521,7 @@ let compose (plan: CompositionPlan) =
             exit 1
 
     | StartupModes.Describe ->
-        // Phase 782 — the offline door onto the deployment's self-
+        // The offline door onto the deployment's self-
         // description: the inspector panel, the verification report and the
         // seam reach, as JSON, from the composition root's own process and
         // with no listener bound. A provider is built here for the reason the
@@ -1626,7 +1626,7 @@ let compose (plan: CompositionPlan) =
                 exit 1
 
     | StartupModes.NormalBoot ->
-        // Phase 9m — companion config preflight (extracted to
+        // Companion config preflight (extracted to
         // `ComposeBootstrap.runConfigPreflight`). Runs every registered
         // `IConfigValidator` in parallel and registers the outcome
         // `PreflightSnapshot` singleton. Must run after every companion has
@@ -1634,13 +1634,13 @@ let compose (plan: CompositionPlan) =
         // and before `HealthCheckAggregator.register`.
         runConfigPreflight services config resolvedLogger
 
-        // Phase 9j — CSP aggregate registration (extracted to
+        // CSP aggregate registration (extracted to
         // `ComposeBootstrap.registerCspAggregate`). Must run after the
         // `extensions.ServiceConfig` hook (companions registered) and
         // before `builder.Build()` seals the collection.
         registerCspAggregate services config
 
-        // Phase 9k — flush every registered `IHealthCheck` (first-party +
+        // Flush every registered `IHealthCheck` (first-party +
         // companion-contributed) into BCL's `AddHealthChecks` pipeline.
         // Must run after every companion has had a chance to call
         // `services.AddSingleton<IHealthCheck>(...)` and before
@@ -1648,7 +1648,7 @@ let compose (plan: CompositionPlan) =
         // immutable).
         HealthCheckAggregator.register services
 
-        // Phase 16a — `Build()` branch by `ProcessProfile` + post-Build
+        // `Build()` branch by `ProcessProfile` + post-Build
         // ConfigDrift + configurePipeline + IServerHost return (extracted
         // to `ComposeBootstrap.buildAndRunHost`). The shared `ILogger`
         // resolution assertion + `ConfigDriftDetector` invocation run on
