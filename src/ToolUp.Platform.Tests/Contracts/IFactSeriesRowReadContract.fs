@@ -76,23 +76,27 @@ let private assertAll (h: SeriesRowHarness) (drafts: FactDraft list) = async {
 /// a restricted head, an unlabelled period and a categorical head.
 let private populate (h: SeriesRowHarness) = async {
     do!
-        assertAll h [
-            for sku in [ "a1"; "a2" ] do
-                for m in 1..4 ->
-                    if sku = "a2" && m = 4 then
-                        draft sku m (Categorical "flat")
-                    else
-                        draft sku m (KernelFixtures.scalar (decimal m + 0.25m))
-            {
-                draft "a1" 2 (KernelFixtures.scalar 99m) with
-                    Method = Computed("other-rollup", "1", "p0")
-                    Evidence = {
-                        ResultRef = None
-                        InputHashes = [ "input-other" ]
-                        TriggerRef = None
-                    }
-            }
-        ]
+        assertAll
+            h
+            ([
+                for sku in [ "a1"; "a2" ] do
+                    for m in 1..4 ->
+                        if sku = "a2" && m = 4 then
+                            draft sku m (Categorical "flat")
+                        else
+                            draft sku m (KernelFixtures.scalar (decimal m + 0.25m))
+             ]
+             @ [
+                 {
+                     draft "a1" 2 (KernelFixtures.scalar 99m) with
+                         Method = Computed("other-rollup", "1", "p0")
+                         Evidence = {
+                             ResultRef = None
+                             InputHashes = [ "input-other" ]
+                             TriggerRef = None
+                         }
+                 }
+             ])
 
     // A revision of a1's third month: the first value is superseded.
     do!
@@ -138,6 +142,12 @@ let tests (name: string) (factory: unit -> SeriesRowHarness) =
         <| async {
             let h = factory ()
             do! populate h
+
+            let! competing = queried h { browse with Method = None }
+
+            Expect.isTrue
+                (competing |> List.exists (fun r -> r.Value = KernelFixtures.scalar 99m))
+                "the competing method's head is stored, so excluding it is a real exclusion"
 
             match! agrees h browse "the browse's query" with
             | None -> failtest "a store offering the seam declined the browse's own query"
