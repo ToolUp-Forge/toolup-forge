@@ -683,8 +683,9 @@ rows. It declines, and the browse reads facts exactly as before, wherever the
 fact path would enumerate, for a method-less query, and for an admitted row
 with a `Local` instant (whose read-back from a blob depends on the reading
 machine's zone). `IFactStore.Query` itself is unchanged and still returns, and
-downloads, facts; the rows are an internal read of the blob store, and a store
-without them — or a decorator over one — is read the fact way.
+downloads, facts; the rows are the store's `IFactSeriesRowRead`, which any store
+may offer (the PostgreSQL store does, below), and a store without it — or a
+decorator over one — is read the fact way.
 
 **The gate judges rows (`IHeldFactRowDisclosureGate`).** Beside 1125's held
 form, a Facts-tier, in-process entry takes the rows the door read — each a
@@ -1153,6 +1154,44 @@ stand, the constant keeps its name so no caller breaks, and nothing the
 guard reports stops a deployment starting. A single-replica deployment
 registers nothing, and the guard stands down once another store is
 composed.
+
+### The browse reads rows on PostgreSQL too: `IFactSeriesRowRead` (Phase 1579)
+
+The row form of the series read is a public seam beside the contract, in
+`IFactStore.fs`: `IFactSeriesRowRead.QuerySeriesRows(scope, query)` answers
+`Some rows`, exactly `Query`'s facts for the same query as `FactSurfaceRow`s
+(`FactSurfaceRow.ofFact` of each, in the same order), or `None` where the store
+cannot answer that query identically, and the caller reads facts. A store may
+decline any query; the browse's series and slice reads ask only for one
+metric under one method, with no subject and no superseded facts, and take
+the row form only when the disclosure gate can judge rows
+(`IHeldFactRowDisclosureGate`), so a row is judged exactly as the fact it
+stands for would be.
+
+**What a store gains by implementing it.** A chart's points are built from
+the rows and no stored fact is decoded or downloaded for them. On PostgreSQL
+the browse read every point through `Query`, decoding each stored fact at
+about 45 KB a point: a 364-point series allocated 16.6 MB and took 45 ms, and
+1,095 points 47.9 MB and 52 ms (PostgreSQL 17.12, one sku of a daily table,
+median of nine reads). `PostgresFactStore` now implements the seam: the read
+selects the row's columns, never the payload of a row its columns answer, and
+the same reads take 7.4 ms and 2.8 MB, and 19.3 ms and 8.8 MB, decoding none.
+A write costs no measurable time more, and a row 23 bytes more (904 against 881).
+
+**Where a row's fields come from on PostgreSQL.** The member is the columns
+the population read already reads; a scalar head's value is its `magnitude`;
+the classification and the period label are two nullable columns,
+`disclosure` and `period_label`, which every write fills from the same
+read-back of the payload as every other column. `AutoMigrate` adds them
+without rewriting a row. A row an earlier release wrote has them null and is
+read from its payload, as is a head that is not a scalar (a table run's
+`Absent` gap, a category), so a deployed table reads correctly as it stands.
+A `VerifyOnly` deployment adds the columns with the DDL in the companion
+README; until it does, the store writes and reads as before, says so at
+start-up, and the browse reads facts. `PostgresFactStore.FactsDecoded` counts
+the stored facts a store has decoded, which is how a deployment sees which
+reads decode. The measurement and the decision:
+`docs/migrations/1579-the-fact-browse-reads-rows-on-postgresql.md`.
 
 ### Moving a deployment onto it: `toolup facts migrate`
 
