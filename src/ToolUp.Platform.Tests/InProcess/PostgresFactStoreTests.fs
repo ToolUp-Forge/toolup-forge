@@ -719,6 +719,12 @@ let private liveOptions = {
         Table = TestTable
 }
 
+/// A plan node's count named `name`, or zero where the node has none.
+let private planCount (node: JsonElement) (name: string) =
+    match node.TryGetProperty name with
+    | true, v -> v.GetInt64()
+    | _ -> 0L
+
 /// The rows a plan touched: every scan node's rows returned plus the rows
 /// its filter or recheck discarded, times its loops — and whether any node
 /// was a sequential scan. A scan of a sub-select's output, a function's or
@@ -728,11 +734,6 @@ let private touchedRows (planJson: string) : int64 * bool =
     use doc = JsonDocument.Parse planJson
     let mutable touched = 0L
     let mutable sequential = false
-
-    let number (node: JsonElement) (name: string) =
-        match node.TryGetProperty name with
-        | true, v -> v.GetInt64()
-        | _ -> 0L
 
     let rec walk (node: JsonElement) =
         let nodeType = node.GetProperty("Node Type").GetString()
@@ -745,14 +746,14 @@ let private touchedRows (planJson: string) : int64 * bool =
             if nodeType = "Seq Scan" then
                 sequential <- true
 
-            let loops = max 1L (number node "Actual Loops")
+            let loops = max 1L (planCount node "Actual Loops")
 
             touched <-
                 touched
                 + loops
-                  * (number node "Actual Rows"
-                     + number node "Rows Removed by Filter"
-                     + number node "Rows Removed by Index Recheck")
+                  * (planCount node "Actual Rows"
+                     + planCount node "Rows Removed by Filter"
+                     + planCount node "Rows Removed by Index Recheck")
 
         match node.TryGetProperty "Plans" with
         | true, plans ->
@@ -772,15 +773,10 @@ let private touchedRows (planJson: string) : int64 * bool =
 let private buffersRead (planJson: string) : int64 =
     use doc = JsonDocument.Parse planJson
 
-    let number (node: JsonElement) (name: string) =
-        match node.TryGetProperty name with
-        | true, v -> v.GetInt64()
-        | _ -> 0L
-
     doc.RootElement.EnumerateArray()
     |> Seq.sumBy (fun entry ->
         let plan = entry.GetProperty "Plan"
-        number plan "Shared Hit Blocks" + number plan "Shared Read Blocks")
+        planCount plan "Shared Hit Blocks" + planCount plan "Shared Read Blocks")
 
 /// Every scan node of an executed plan as (node type, index
 /// name), so a case can say WHICH index answered and whether it was
