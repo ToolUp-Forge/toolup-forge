@@ -1081,9 +1081,11 @@ graph, reactive recomputation, the fact tools — follows the replacement.
 
 **What is keyed.** The content address is the primary key within a scope,
 so a replayed assert is a no-op by constraint. Point reads use
-(scope, subject, metric, period); the lineage-head lookup uses a unique
+(scope, subject, metric, period start); the lineage-head lookup uses a unique
 index on (scope, lineage) over current heads only; the population read uses
-(scope, metric, current-head flag). Supersession clears the old head's flag
+a covering index on (scope, metric, hierarchy, period end) over current
+heads; and a windowed read finds its metric's longest period in an index on
+(scope, metric, period length). Supersession clears the old head's flag
 and inserts the successor in one transaction, and a batch is one
 transaction, all-or-nothing. Concurrent writers of one lineage serialise on
 advisory locks, and the unique index is the guarantee behind them: a writer
@@ -1096,6 +1098,27 @@ answers the common case, and the predecessors of successors written after
 `t` come from the transaction-time index. There is no separate read model,
 so a head whose transaction time is ahead of the reading clock is simply
 not yet visible, and its predecessor is.
+
+**What a windowed read costs: its window (Phase 1577).** A read that names a
+period tests overlap, `period_from < @to AND @from < period_to`, and neither
+index holds both ends of a period: alone, the test bounds the point index's
+range from above only and the population index's from below only. So a read
+also names a period no longer than the metric's longest, `L`, read in the
+same statement from one index row: `period_from > @from - L` and
+`period_to < @to + L`. Every period the overlap test admits passes both, so
+the answer is unchanged, and the range is the window plus the periods that
+start within `L` before it. Over one series of 1,095 daily periods a 30-day
+read examines its 30 rows (32 with the reads of the longest period) at the
+start, the middle and the end of the series;
+before the bound it fetched and discarded every earlier period, 1,065 of
+them for the last 30 days, and a one-day population read on the first day
+walked every later head of the metric. A metric that mixes period lengths
+pays for its longest: a daily series beside a yearly fact of the same metric
+reads up to a year of periods before its window. A read that names no metric
+is not bounded; no platform reader makes one. The store issues the bound only
+where `<table>_span_idx` is present and valid (`AutoMigrate` builds it
+`CONCURRENTLY`), and otherwise reads as before and says so at start-up. The
+measurement and the decision: `docs/migrations/1577-a-windowed-fact-read-costs-its-window.md`.
 
 **What the database decides, and what the shared pipeline decides.** The
 subject set, the metric, the period, visibility, a single named method and
