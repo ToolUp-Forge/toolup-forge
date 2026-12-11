@@ -261,12 +261,27 @@ type private CountingBlobs(inner: InMemoryBlobStorage, tally: Tally) =
     let blobs = inner :> IBlobStorage
     let conditional = inner :> IConditionalBlobStorage
 
-    let read (name: string) (result: Result<byte[], string>) =
-        match result with
-        | Ok bytes -> tally.Add "read" (areaOf name) (int64 bytes.Length) 0L
-        | Error _ -> tally.Add "read-miss" (areaOf name) 0L 0L
+    // The writer blobs whose last download failed, so an existence check
+    // that follows one is told apart from a check made before a download.
+    let missed = Collections.Concurrent.ConcurrentDictionary<string * string, unit>()
 
-    let written (name: string) (bytes: int64) =
+    let isWriterBlob (name: string) =
+        name.StartsWith("_fact-tables/", StringComparison.Ordinal)
+        || name.StartsWith("_delegate-tables/", StringComparison.Ordinal)
+
+    let read (container: string) (name: string) (result: Result<byte[], string>) =
+        match result with
+        | Ok bytes ->
+            missed.TryRemove((container, name)) |> ignore
+            tally.Add "read" (areaOf name) (int64 bytes.Length) 0L
+        | Error _ ->
+            if isWriterBlob name then
+                missed[(container, name)] <- ()
+
+            tally.Add "read-miss" (areaOf name) 0L 0L
+
+    let written (container: string) (name: string) (bytes: int64) =
+        missed.TryRemove((container, name)) |> ignore
         tally.Add "write" (areaOf name) bytes 0L
 
         if isEvent name then
@@ -274,12 +289,12 @@ type private CountingBlobs(inner: InMemoryBlobStorage, tally: Tally) =
 
     interface IBlobStorage with
         member _.Upload(container, name, content) =
-            written name (int64 content.Length)
+            written container name (int64 content.Length)
             blobs.Upload(container, name, content)
 
         member _.Download(container, name) = async {
             let! result = blobs.Download(container, name)
-            read name result
+            read container name result
             return result
         }
 
@@ -295,6 +310,10 @@ type private CountingBlobs(inner: InMemoryBlobStorage, tally: Tally) =
 
         member _.Exists(container, name) =
             tally.Add "exists" (areaOf name) 0L 0L
+
+            if missed.TryRemove((container, name)) |> fst then
+                tally.Add "exists-after-miss" (areaOf name) 0L 0L
+
             blobs.Exists(container, name)
 
         member _.GetMetadata(container, name) =
@@ -303,7 +322,7 @@ type private CountingBlobs(inner: InMemoryBlobStorage, tally: Tally) =
 
         member _.DownloadRange(container, name, offset, length) = async {
             let! result = blobs.DownloadRange(container, name, offset, length)
-            read name result
+            read container name result
             return result
         }
 
@@ -320,12 +339,12 @@ type private CountingBlobs(inner: InMemoryBlobStorage, tally: Tally) =
     interface IConditionalBlobStorage with
         member _.DownloadWithETag(container, name) = async {
             let! result = conditional.DownloadWithETag(container, name)
-            read name (result |> Result.map fst)
+            read container name (result |> Result.map fst)
             return result
         }
 
         member _.UploadWithETag(container, name, content, condition) =
-            written name (int64 content.Length)
+            written container name (int64 content.Length)
             conditional.UploadWithETag(container, name, content, condition)
 
 /// The composed blob fact store, counting each call by member. It carries
@@ -406,7 +425,7 @@ type private Cost = {
         c.Sum (fun (k, a) -> k = "list" && a.StartsWith(prefix, StringComparison.Ordinal)) (fun (_, _, names) -> names)
 
     member c.StorageOps =
-        c.Sum (fun (k, _) -> k <> "fact-call" && k <> "event") (fun (n, _, _) -> n)
+        c.Sum (fun (k, _) -> k <> "fact-call" && k <> "event" && k <> "exists-after-miss") (fun (n, _, _) -> n)
 
     member c.BytesRead = c.Sum (fun (k, _) -> k = "read") (fun (_, b, _) -> b)
     member c.BytesWritten = c.Sum (fun (k, _) -> k = "write") (fun (_, b, _) -> b)
@@ -978,19 +997,62 @@ let tests =
             eachLoad (fun l -> flat "job definitions read or probed per request" definitionReads l)
         }
 
-        ptest "a commit reads a fact-table blob in one round trip and its head once (1571)" {
+        test
+            "no writer blob is probed before its download, the probes left are flat, and a commit's second head read is the concurrency check (1571)" {
             eachLoad (fun l ->
+                // Every existence check on a writer blob follows a download
+                // of the same name that failed (the seam answers a missing
+                // blob and a failed read alike, so a miss is told from a
+                // failure by the check), or is the delegated refresh marker,
+                // which is an existence question with no download.
                 for r, c in List.indexed l.Requests do
+                    let afterMiss =
+                        c.OpsUnder "exists-after-miss" "_fact-tables"
+                        + c.OpsUnder "exists-after-miss" "_delegate-tables"
+
+                    let marker = c.OpsUnder "exists" "_delegate-tables/refresh"
+
                     Expect.equal
                         (writerProbes c)
-                        0L
-                        (sprintf "%s: request %d probed the writer's blobs for existence" l.Name (r + 1))
+                        (afterMiss + marker)
+                        (sprintf "%s: request %d probed a writer blob before downloading it" l.Name (r + 1))
 
-                    if not l.Delegated then
+                flat "writer existence probes per request" writerProbes l
+
+                // What remains a commit, from the second request (the first
+                // commit of each table is behind it): the default writer's
+                // computed-run provenance, which is never kept, so its read
+                // misses; and the delegated writer's lineages before any
+                // import, its provenance (twice in a delivery) and its
+                // refresh marker.
+                let bound =
+                    match l.Delegated, l.Name.EndsWith "deliveries" with
+                    | false, _ -> 1
+                    | true, false -> 3
+                    | true, true -> 4
+
+                for r, c in List.indexed l.Requests |> List.skip (EarlyRequest - 1) do
+                    Expect.isLessThanOrEqual
+                        (writerProbes c)
+                        (int64 (bound * commitsPerRequest))
+                        (sprintf "%s: request %d probed more than %d writer blobs a commit" l.Name (r + 1) bound)
+
+                // The default writer reads a head twice a commit: at open,
+                // for the run's base sequence, and again at commit. The
+                // second read is what detects a writer the claim did not
+                // keep out (a run past its cadence, a store without
+                // conditional writes); a conditional head write, guarded by
+                // the read at open, could remove it.
+                if not l.Delegated then
+                    let headReads (c: Cost) = c.OpsUnder "read" "_fact-tables/head"
+
+                    flat "head reads per request" headReads l
+
+                    for r, c in List.indexed l.Requests |> List.skip (EarlyRequest - 1) do
                         Expect.equal
-                            (c.OpsUnder "read" "_fact-tables/head")
-                            (int64 commitsPerRequest)
-                            (sprintf "%s: request %d read a head more than once a commit" l.Name (r + 1)))
+                            (headReads c)
+                            (int64 (2 * commitsPerRequest))
+                            (sprintf "%s: request %d read a head other than twice a commit" l.Name (r + 1)))
         }
 
         ptest "a commit's head bytes do not grow with the periods the table holds (1572)" {

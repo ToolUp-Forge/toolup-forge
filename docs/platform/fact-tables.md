@@ -572,8 +572,15 @@ with the history, read which area of blob names climbs (an area is the leading f
   each commit, so the names a listing returns grow with every fact the scope holds, and the fact
   surface it rewrites (`_factsurface`) grows with the metric's history.
 
-An existence check before a read is a second transaction for one read. The count of them per commit is
-flat, so it doubles a cost without making it grow. A history load
+Both writers read a blob by downloading it, so a blob that is there costs one transaction. `IBlobStorage`
+answers a missing blob and a failed download with the same `Error`, so only a download that fails is
+followed by an existence check: a blob still there is a storage failure, never an absent one, so a head
+that cannot be read refuses the run rather than reading as a table with nothing committed. The
+`exists` count per commit is therefore the reads that found nothing (a computed run's provenance, a
+table's lineages before any import) and the delegate writer's refresh marker. A run's claim is read the
+same way, with no probe on a store with conditional writes: the claim it then writes is create-only.
+A run reads its table's head when it opens and again when it commits. The second read is kept: it is
+what detects a run that outlived its claim. A history load
 ([above](#loading-history)) fires no trigger, so it schedules no job. A delivery runs the triggers, and
 the tolerance triggers read the facts of the slice delivered, which costs more per commit than a
 history load does but does not grow either.

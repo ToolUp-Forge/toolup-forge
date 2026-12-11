@@ -3099,6 +3099,59 @@ type private RefusingStorage(inner: IBlobStorage, prefix: string) =
         member _.Erase(container, erasePrefix, policy, dryRun) =
             inner.Erase(container, erasePrefix, policy, dryRun)
 
+/// An `IBlobStorage` decorator logging every read, write and existence probe
+/// by name, in order, and failing each download whose name starts with
+/// `prefix` while it is armed, over a blob that is still there.
+type private ReadLog(inner: IBlobStorage, prefix: string) =
+    let gate = obj ()
+    let entries = ResizeArray<string * string>()
+    let mutable armed = false
+
+    let note (kind: string) (name: string) =
+        lock gate (fun () -> entries.Add((kind, name)))
+
+    member _.Arm() = armed <- true
+    member _.Disarm() = armed <- false
+    member _.Entries = lock gate (fun () -> List.ofSeq entries)
+    member _.Reset() = lock gate (fun () -> entries.Clear())
+
+    interface IBlobStorage with
+        member _.CanComposeFrom = inner.CanComposeFrom
+
+        member _.ComposeFrom(container, blobName, parts) =
+            inner.ComposeFrom(container, blobName, parts)
+
+        member _.Upload(container, blobName, content) = async {
+            note "write" blobName
+            return! inner.Upload(container, blobName, content)
+        }
+
+        member _.Download(container, blobName) = async {
+            if armed && blobName.StartsWith(prefix, StringComparison.Ordinal) then
+                note "failed" blobName
+                return Error "refused by the test"
+            else
+                let! result = inner.Download(container, blobName)
+                note (if Result.isOk result then "read" else "missed") blobName
+                return result
+        }
+
+        member _.Delete(container, blobName) = inner.Delete(container, blobName)
+        member _.List(container, listPrefix) = inner.List(container, listPrefix)
+
+        member _.Exists(container, blobName) = async {
+            note "exists" blobName
+            return! inner.Exists(container, blobName)
+        }
+
+        member _.GetMetadata(container, blobName) = inner.GetMetadata(container, blobName)
+
+        member _.DownloadRange(container, blobName, offset, length) =
+            inner.DownloadRange(container, blobName, offset, length)
+
+        member _.Erase(container, erasePrefix, policy, dryRun) =
+            inner.Erase(container, erasePrefix, policy, dryRun)
+
 let defaultWriterPeriodLayoutTests =
     let headName (tableId: string) = $"_fact-tables/head/{tableId}.json"
 
@@ -3386,8 +3439,8 @@ let defaultWriterPeriodLayoutTests =
 
             Expect.equal
                 operations
-                4
-                "day two's chunk probed and read, its replacement written, the replaced one deleted"
+                3
+                "day two's chunk read in one round trip, its replacement written, the replaced one deleted"
         }
 
         test "the head a release before the period layout reads is the public head, and names no snapshot it could find" {
@@ -3454,6 +3507,66 @@ let defaultWriterPeriodLayoutTests =
                 "the trigger reads the slice and inputs the commit honoured"
 
             Expect.equal observed.RecordVersion FactTableRunRecord.CurrentVersion "on a record that keeps them"
+        }
+
+        test "a blob that is there is read in one round trip, and a probe only ever follows a download that failed" {
+            let table = dailyTable "sku-daily" FactTableHistoryMode.Replace
+            let log = ReadLog(InMemoryBlobStorage.InMemoryBlobStorage(), "_fact-tables/")
+            let f = world (log :> IBlobStorage) table
+
+            daily f f.ScopeA table.Id 1 |> ignore
+            log.Reset()
+            daily f f.ScopeA table.Id 2 |> ignore
+
+            let entries = log.Entries
+
+            let before (i: int) (name: string) =
+                entries |> List.take i |> List.filter (fun (_, n) -> n = name) |> List.tryLast
+
+            Expect.isTrue (entries |> List.exists (fun (kind, _) -> kind = "read")) "the commit read its blobs"
+
+            for i, (kind, name) in List.indexed entries do
+                match kind, before i name with
+                | "read", Some("exists", _) -> failtestf "'%s' was probed for existence before it was downloaded" name
+                | "exists", Some("missed", _) -> ()
+                | "exists", _ -> failtestf "'%s' was probed without a download that failed" name
+                | _ -> ()
+        }
+
+        test "a head that cannot be read fails the run: it is never read as a table with no head" {
+            let table = dailyTable "sku-daily" FactTableHistoryMode.Replace
+            let log = ReadLog(InMemoryBlobStorage.InMemoryBlobStorage(), "_fact-tables/head/")
+            let storage = log :> IBlobStorage
+            let f = world storage table
+            let scope = TestScope.resolved f.ScopeA
+
+            daily f f.ScopeA table.Id 1 |> ignore
+
+            let headBefore =
+                storage.Download(f.ScopeA, headName table.Id) |> Async.RunSynchronously
+
+            log.Arm()
+            let refusedOpen = f.Writer.OpenRun(scope, table.Id) |> Async.RunSynchronously
+            log.Disarm()
+
+            Expect.isError refusedOpen "an open that cannot read the head is refused, not based on sequence 0"
+
+            let run = ok "open" (f.Writer.OpenRun(scope, table.Id))
+            ok "write" (f.Writer.WriteRows(scope, run.RunId, dayRows 2)) |> ignore
+
+            log.Arm()
+            let refusedCommit = f.Writer.Commit(scope, run.RunId) |> Async.RunSynchronously
+            log.Disarm()
+
+            Expect.isError refusedCommit "a commit that cannot read the head is refused"
+
+            Expect.equal
+                (storage.Download(f.ScopeA, headName table.Id) |> Async.RunSynchronously)
+                headBefore
+                "and the head is byte for byte where it was"
+
+            let retried = ok "retry" (f.Writer.Commit(scope, run.RunId))
+            Expect.equal retried.Watermark.Sequence 2L "the run commits on retry, over the head it read"
         }
     ]
 
