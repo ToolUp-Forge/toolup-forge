@@ -1706,6 +1706,25 @@ let private migrationLiveTests (dataSource: NpgsqlDataSource) =
 let private liveTests (conn: string) =
     let dataSource = NpgsqlDataSource.Create conn
 
+    do
+        use c = new NpgsqlConnection(conn)
+        c.Open()
+
+        for sql in
+            [
+                "ALTER DATABASE postgres SET session_preload_libraries = 'auto_explain'"
+                "ALTER DATABASE postgres SET auto_explain.log_min_duration = '3s'"
+                "ALTER DATABASE postgres SET auto_explain.log_analyze = on"
+                "ALTER DATABASE postgres SET auto_explain.log_buffers = on"
+                "ALTER DATABASE postgres SET auto_explain.log_settings = on"
+            ] do
+            use cmd = new NpgsqlCommand(sql, c)
+
+            try
+                cmd.ExecuteNonQuery() |> ignore
+            with ex ->
+                printfn "DIAG alter failed: %s" ex.Message
+
     let events () = InMemoryEventStore.InMemoryEventStore()
 
     let store (registry: IMetricRegistry option) (clock: unit -> DateTime) =
@@ -2125,18 +2144,10 @@ let private liveTests (conn: string) =
             testCaseAsync "a point read at 300,000 subjects touches a bounded number of rows (recorded)"
             <| async {
                 let scope = "scale-" + Guid.NewGuid().ToString("N").Substring(0, 12)
-                do! execute "ALTER DATABASE postgres SET session_preload_libraries = 'auto_explain'"
-
-                do! execute "ALTER DATABASE postgres SET auto_explain.log_min_duration = '3s'"
-                do! execute "ALTER DATABASE postgres SET auto_explain.log_analyze = on"
-                do! execute "ALTER DATABASE postgres SET auto_explain.log_buffers = on"
-                do! execute "ALTER DATABASE postgres SET auto_explain.log_timing = on"
-                do! execute "ALTER DATABASE postgres SET auto_explain.log_settings = on"
-                use diagSource = NpgsqlDataSource.Create conn
 
                 let s =
                     PostgresFactStore.createWithDataSource
-                        diagSource
+                        dataSource
                         {
                             liveOptions with
                                 CommandTimeoutSeconds = 600
