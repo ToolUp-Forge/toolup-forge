@@ -3440,7 +3440,7 @@ let delegatedRaceTests =
                         cleanup ()
                 }
 
-            test "a commit that fails after taking its sequence gives it back, and the next commit takes it" {
+            test "a commit that fails after taking its sequence never shares it: the next commit takes the one after" {
                 // The tally read fails, after the intent is taken.
                 let storage, cleanup, _, _, second, inner, scope, table, _, fresh =
                     world FactTableHistoryMode.Replace (fun _ -> false)
@@ -3461,7 +3461,8 @@ let delegatedRaceTests =
                     let retried = second.Writer.Commit(scope, fresh.RunId) |> Async.RunSynchronously
 
                     match retried with
-                    | Ok c -> Expect.equal c.Watermark.Sequence 2L "the sequence given back is taken again"
+                    | Ok c ->
+                        Expect.equal c.Watermark.Sequence 3L "the sequence the failed commit took is never taken again"
                     | Error e -> failtestf "the retry: %s" (FactTableWriteError.describe e)
 
                     settled storage second.Writer second.Facts inner scope table [ fresh.RunId, 20m, retried ]
@@ -5083,17 +5084,34 @@ let sliceCostTests (name: string) (root: string) (writerOn: IBlobStorage -> Fact
 
             Expect.isError refused "the head swap was refused"
             Expect.equal (status ()) before "the table's commit is where it was"
-            Expect.equal (index ()) indexBefore "every index blob it names is kept, and none the failed commit wrote"
 
-            // A crash between the index and the swap leaves the failed commit's
-            // root behind, named by nothing: the retry writes over it.
-            ok
-                "a crash's leftover"
-                (FactTableBlobIo.put
-                    storage
-                    f.ScopeA
-                    (sprintf "%sindex/%s/%020d.json" root table.Id 4L)
-                    "left by a crash")
+            // A head write the store refused may still have been applied: the
+            // delegate writer keeps what the commit wrote until the head proves
+            // it can never land. On this store, which has no conditional writes,
+            // nothing proves it, and the retry writes over it.
+            let keptUntilProved = root = "_delegate-tables/"
+
+            if keptUntilProved then
+                Expect.isTrue
+                    (index ()
+                     |> List.except indexBefore
+                     |> List.forall (fun name -> name.Contains(sprintf "%020d" 4L, StringComparison.Ordinal)))
+                    "every index blob it names is kept, and what the failed commit wrote is under its own sequence"
+            else
+                Expect.equal
+                    (index ())
+                    indexBefore
+                    "every index blob it names is kept, and none the failed commit wrote"
+
+                // A crash between the index and the swap leaves the failed
+                // commit's root behind, named by nothing: the retry writes over it.
+                ok
+                    "a crash's leftover"
+                    (FactTableBlobIo.put
+                        storage
+                        f.ScopeA
+                        (sprintf "%sindex/%s/%020d.json" root table.Id 4L)
+                        "left by a crash")
 
             Expect.equal (status ()) before "the table reads past a root its head does not name"
 
