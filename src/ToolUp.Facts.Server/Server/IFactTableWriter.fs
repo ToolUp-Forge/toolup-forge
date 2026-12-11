@@ -862,24 +862,39 @@ module internal FactTableBlobIo =
             | Error e -> return Error(FactTableStorageFailure(sprintf "write of '%s' failed: %s" name e))
         }
 
+    /// A blob's bytes, or `None` when it does not exist: one round trip for a
+    /// blob that is there. `IBlobStorage.Download` answers a missing blob and
+    /// a failed read with the same untyped `Error`, so only a download that
+    /// fails pays a second call, the existence probe that tells them apart.
+    /// A blob the store still holds is a failure, never absent; one created
+    /// between the two calls is a failure too, so the race fails closed.
+    let tryDownload
+        (storage: IBlobStorage)
+        (scopeId: string)
+        (name: string)
+        : Async<Result<byte[] option, FactTableWriteError>> =
+        async {
+            match! storage.Download(scopeId, name) with
+            | Ok bytes -> return Ok(Some bytes)
+            | Error e ->
+                let! exists = storage.Exists(scopeId, name)
+
+                if exists then
+                    return Error(FactTableStorageFailure(sprintf "read of '%s' failed: %s" name e))
+                else
+                    return Ok None
+        }
+
     let tryGet<'T>
         (storage: IBlobStorage)
         (scopeId: string)
         (name: string)
         : Async<Result<'T option, FactTableWriteError>> =
         async {
-            let! exists = storage.Exists(scopeId, name)
-
-            if not exists then
-                return Ok None
-            else
-                match! storage.Download(scopeId, name) with
-                | Ok bytes ->
-                    try
-                        return Ok(Some(JsonSerializer.Deserialize<'T>(Encoding.UTF8.GetString bytes, jsonOptions)))
-                    with ex ->
-                        return Error(FactTableStorageFailure(sprintf "'%s' is unreadable: %s" name ex.Message))
-                | Error e -> return Error(FactTableStorageFailure(sprintf "read of '%s' failed: %s" name e))
+            match! tryDownload storage scopeId name with
+            | Ok(Some bytes) -> return deserialize<'T> name bytes |> Result.map Some
+            | Ok None -> return Ok None
+            | Error e -> return Error e
         }
 
 /// Run-record reads: every reader of a stored run record goes
@@ -1122,20 +1137,26 @@ module internal FactTableRunClaim =
         match storage with
         | :? IConditionalBlobStorage as cas ->
             let rec attempt (remaining: int) = async {
-                let! exists = storage.Exists(scopeId, name)
-
                 let! current = async {
-                    if not exists then
-                        return Ok None
-                    else
-                        match! cas.DownloadWithETag(scopeId, name) with
-                        | Ok(content, etag) ->
-                            return
-                                FactTableBlobIo.deserialize<FactTableRunClaimRecord> name content
-                                |> Result.map (fun claim -> Some(claim, etag))
-                        // Deleted between the probe and the read: absent.
-                        | Error _ when remaining > 1 -> return Ok None
-                        | Error e -> return Error(FactTableStorageFailure(sprintf "read of '%s' failed: %s" name e))
+                    match! cas.DownloadWithETag(scopeId, name) with
+                    | Ok(content, etag) ->
+                        return
+                            FactTableBlobIo.deserialize<FactTableRunClaimRecord> name content
+                            |> Result.map (fun claim -> Some(claim, etag))
+                    // Absent, or a read that failed: the seam answers both
+                    // alike, and no probe is needed to tell them apart,
+                    // because the claim is then written `IfAbsent`. Over a
+                    // claim that is there that write loses, and the next
+                    // attempt reads again; the last attempt probes before
+                    // it reports a failure.
+                    | Error _ when remaining > 1 -> return Ok None
+                    | Error e ->
+                        let! exists = storage.Exists(scopeId, name)
+
+                        if exists then
+                            return Error(FactTableStorageFailure(sprintf "read of '%s' failed: %s" name e))
+                        else
+                            return Ok None
                 }
 
                 match current with
@@ -2731,6 +2752,12 @@ type DefaultFactTableWriter
                 match declared run.TableId with
                 | Error e -> return Error e
                 | Ok table ->
+                    // The head is read again, not taken from the open: this
+                    // read is what detects a concurrent writer. The claim
+                    // keeps a second run out only while this one is within
+                    // its cadence, and on a store without conditional writes
+                    // only within its read-then-write, so a run that outlived
+                    // its claim is refused here rather than overwriting.
                     match! currentSequence scopeId table.Id with
                     | Error e -> return Error e
                     | Ok(sequence, head) ->

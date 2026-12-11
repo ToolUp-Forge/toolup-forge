@@ -1126,22 +1126,18 @@ type internal DelegateTableStore(storage: IBlobStorage) =
     /// before it (`FactStoreCodec.read`).
     member this.Quote(scopeId: string, factId: string) : Async<Result<Fact option, FactStoreError>> = async {
         let name = this.QuoteName factId
-        let! exists = storage.Exists(scopeId, name)
 
-        if not exists then
-            return Ok None
-        else
-            match! storage.Download(scopeId, name) with
-            | Ok bytes ->
-                let text = Text.Encoding.UTF8.GetString bytes
+        match! FactTableBlobIo.tryDownload storage scopeId name with
+        | Ok None -> return Ok None
+        | Ok(Some bytes) ->
+            let text = Text.Encoding.UTF8.GetString bytes
 
-                return
-                    FactStoreCodec.read text
-                    |> Result.mapError (FactIdMigrationRead.fault "delegated quote" factId text)
-                    |> Result.bind (FactIntegrity.heldUnder factId)
-                    |> Result.map Some
-            | Error e ->
-                return Error(FactStoreError.StorageFault("delegated quote", sprintf "read of '%s' failed: %s" name e))
+            return
+                FactStoreCodec.read text
+                |> Result.mapError (FactIdMigrationRead.fault "delegated quote" factId text)
+                |> Result.bind (FactIntegrity.heldUnder factId)
+                |> Result.map Some
+        | Error e -> return Error(FactStoreError.StorageFault("delegated quote", FactTableWriteError.describe e))
     }
 
     /// Record a reconstruction beside the log (idempotent by id), in the
@@ -2541,6 +2537,9 @@ type DelegateTableWriter
         let run = opened.Record
         let options = FactTableRunOptions.ofRun run.Options
 
+        // Read again, not taken from the open: this read is what detects a
+        // concurrent writer, one the claim did not keep out (a run past its
+        // cadence, or a store without conditional writes).
         match! tables.State(scopeId, table.Id) with
         | Error e -> return Error e
         | Ok current ->
@@ -2904,30 +2903,8 @@ type DelegateTableWriter
                 match registrations.TryGetTable tableId with
                 | None -> return Error(FactTableUndeclared tableId)
                 | Some table ->
-                    // Every row a delegated table holds names the run that wrote
-                    // it. A run with a period slice leaves every row outside its
-                    // slice in place under that row's own run, so a slice over
-                    // an image stored before rows were attributed is refused
-                    // here, before the table is held: carried over, those rows
-                    // could name no writer.
-                    let! normalised = async {
-                        match FactTableRunOptions.normalise (defaultArg options FactTableRunOptions.none) with
-                        | Error reason -> return Error(FactTableRunOptionsRefused(table.Id, reason))
-                        | Ok({ Slice = Some slice } as o) ->
-                            match! tables.State(scopeId, tableId) with
-                            | Error e -> return Error e
-                            | Ok(Some({ Image = DelegateImage.Whole } as state)) ->
-                                match! unattributedCarried scopeId tableId state.Run.Watermark.Sequence slice with
-                                | Error e -> return Error e
-                                | Ok [] -> return Ok o
-                                | Ok unattributed ->
-                                    return Error(FactTableRunOptionsRefused(table.Id, unattributedRefusal unattributed))
-                            | Ok _ -> return Ok o
-                        | Ok o -> return Ok o
-                    }
-
-                    match normalised with
-                    | Error e -> return Error e
+                    match FactTableRunOptions.normalise (defaultArg options FactTableRunOptions.none) with
+                    | Error reason -> return Error(FactTableRunOptionsRefused(table.Id, reason))
                     | Ok declared ->
                         let runId = Guid.NewGuid().ToString("N")
                         let openedAt = now ()
@@ -2944,49 +2921,84 @@ type DelegateTableWriter
                         with
                         | Error e -> return Error e
                         | Ok() ->
+                            // The head is read once at open, under the claim,
+                            // for the slice check and the base sequence both.
                             let! opened = async {
                                 match! tables.State(scopeId, tableId) with
                                 | Error e -> return Error e
                                 | Ok state ->
-                                    // What the run declared rides its record
-                                    //, so every row it carries is
-                                    // minted under its inputs and method.
-                                    let run =
-                                        FactTableRun.opened
-                                            table.Id
-                                            runId
-                                            table.SchemaVersion
-                                            openedAt
-                                            (state |> Option.map _.Run.Watermark.Sequence |> Option.defaultValue 0L)
-                                            (FactTableRunOptions.toRun declared)
+                                    // Every row a delegated table holds names the
+                                    // run that wrote it. A run with a period slice
+                                    // leaves every row outside its slice in place
+                                    // under that row's own run, so a slice over an
+                                    // image stored before rows were attributed is
+                                    // refused, and the claim given up: carried
+                                    // over, those rows could name no writer.
+                                    let! carried = async {
+                                        match declared.Slice, state with
+                                        | Some slice, Some({ Image = DelegateImage.Whole } as s) ->
+                                            match!
+                                                unattributedCarried scopeId tableId s.Run.Watermark.Sequence slice
+                                            with
+                                            | Error e -> return Error e
+                                            | Ok [] -> return Ok()
+                                            | Ok unattributed ->
+                                                return
+                                                    Error(
+                                                        FactTableRunOptionsRefused(
+                                                            table.Id,
+                                                            unattributedRefusal unattributed
+                                                        )
+                                                    )
+                                        | _ -> return Ok()
+                                    }
 
-                                    // The provenance first, as the default writer keeps it:
-                                    // a run whose record exists never lacks it.
-                                    match!
-                                        FactTableRunProvenance.keep
-                                            storage
-                                            scopeId
-                                            (tables.ProvenanceName run.RunId)
-                                            (defaultArg provenance ComputedRun)
-                                    with
+                                    match carried with
                                     | Error e -> return Error e
                                     | Ok() ->
-                                        // The method also beside it, where a
-                                        // replica of an earlier release looks
-                                        // for it when it mints the run's rows
-                                        // during a rolling upgrade.
-                                        let! kept =
-                                            match declared.Method with
-                                            | None -> async { return Ok() }
-                                            | Some method ->
-                                                FactTableBlobIo.put storage scopeId (tables.MethodName run.RunId) method
+                                        // What the run declared rides its record
+                                        //, so every row it carries is
+                                        // minted under its inputs and method.
+                                        let run =
+                                            FactTableRun.opened
+                                                table.Id
+                                                runId
+                                                table.SchemaVersion
+                                                openedAt
+                                                (state |> Option.map _.Run.Watermark.Sequence |> Option.defaultValue 0L)
+                                                (FactTableRunOptions.toRun declared)
 
-                                        match kept with
+                                        // The provenance first, as the default writer keeps it:
+                                        // a run whose record exists never lacks it.
+                                        match!
+                                            FactTableRunProvenance.keep
+                                                storage
+                                                scopeId
+                                                (tables.ProvenanceName run.RunId)
+                                                (defaultArg provenance ComputedRun)
+                                        with
                                         | Error e -> return Error e
                                         | Ok() ->
-                                            match! putRecord scopeId run with
+                                            // The method also beside it, where a
+                                            // replica of an earlier release looks
+                                            // for it when it mints the run's rows
+                                            // during a rolling upgrade.
+                                            let! kept =
+                                                match declared.Method with
+                                                | None -> async { return Ok() }
+                                                | Some method ->
+                                                    FactTableBlobIo.put
+                                                        storage
+                                                        scopeId
+                                                        (tables.MethodName run.RunId)
+                                                        method
+
+                                            match kept with
                                             | Error e -> return Error e
-                                            | Ok() -> return Ok run
+                                            | Ok() ->
+                                                match! putRecord scopeId run with
+                                                | Error e -> return Error e
+                                                | Ok() -> return Ok run
                             }
 
                             match opened with
