@@ -176,6 +176,12 @@ out, and only for an `Open` record. An ended run is refused there, naming its st
 the one-open-run claim that serialises opens, and the commit's writes stay the executing writer's.
 An orphan sweep reclaims only the leftovers of a run that has ended (`FactTableRun.hasEnded`); an
 open run is never swept, and an open run past its cadence reads `Failed` or `Discarded` by the clock.
+The delegate writer's end of a run reclaims that run's leftovers and those of the runs a sweep record
+names as owed (a delete the store refused, a record it could not read), finding a run's provenance and
+method by name; it does not walk the provenance every committed run keeps. A scope with no sweep record
+is walked whole once, and the record is written when that walk leaves nothing at rest. A host's
+`SweepOrphans` walks the whole scope: it reclaims the provenance or method of a run that stopped
+between its terminal record and its own end, and an owed run a concurrent end's record write dropped.
 
 ### One envelope for every kind of run
 
@@ -558,8 +564,10 @@ with the history, read which area of blob names climbs (an area is the leading f
 - `jobs/definitions` is the scheduler's store. Each event a commit writes asks the scheduler which
   jobs it triggers, and the in-process scheduler answers by reading every stored definition of the
   scope. A slice-vintage binding stores a job for each commit it sees, so that count grows too.
-- `_delegate-tables/runs` and `_delegate-tables/methods` are a delegated table's run records. When
-  the runs declare a method, ending a run reads the runs the table committed before it.
+- `_delegate-tables/runs` and `_delegate-tables/methods` are a delegated table's run records and the
+  methods its runs declared. Ending a run reads no earlier run's record unless a sweep record
+  (`_delegate-tables/sweep.json`) names it as owed, so the count is flat; a scope an earlier release
+  wrote reads them all once, at its first run's end.
 - `_facts` and `_factindex` are the blob fact store. Under the default writer it lists both whole on
   each commit, so the names a listing returns grow with every fact the scope holds, and the fact
   surface it rewrites (`_factsurface`) grows with the metric's history.

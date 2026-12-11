@@ -999,7 +999,7 @@ let tests =
                 flat "head bytes written per request" (headBytes "write") l)
         }
 
-        ptest "ending a run on a delegated table reads the same run records late as early (1573)" {
+        test "ending a run on a delegated table reads the same run records late as early (1573)" {
             eachLoad (fun l ->
                 if l.Delegated then
                     flat "run records read or probed per request" delegateRunReads l
