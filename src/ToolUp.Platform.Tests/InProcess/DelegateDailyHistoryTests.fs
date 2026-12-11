@@ -1968,6 +1968,361 @@ let private indexTests = [
     }
 ]
 
+// ─── Blocks: what a series read reads after the maintenance call ─────
+
+/// The watched shop's sales from day `from` to day `until`, as the branch
+/// read a series asks answers them, as of `asOf` when given.
+let private branchRead (store: IFactStore) (scope: ResolvedScope) (from: int) (until: int) (asOf: DateTime option) =
+    store.Query(
+        scope,
+        {
+            FactQuery.all with
+                Metric = Some(MetricRef Sales)
+                SubjectBranch =
+                    Some {
+                        Hierarchy = "sites"
+                        PathPrefix = Some watched
+                        Level = None
+                    }
+                PeriodOverlaps = Some(period (dayStart from) (dayStart (until + 1)) None)
+                AsOf = asOf
+        }
+    )
+    |> TestScope.ok
+    |> Async.RunSynchronously
+
+/// The facts the fact tier holds in the world's scope.
+let private factsHeld (w: World) =
+    (w.Mints :> IFactStore).Query(w.Scope, FactQuery.all)
+    |> TestScope.ok
+    |> Async.RunSynchronously
+    |> List.length
+
+let private compact (w: World) =
+    (w.Store :?> DelegatedFactStore).Compact(w.Scope) |> Async.RunSynchronously
+
+/// The blobs the maintenance call writes.
+let private BlocksRoot = DelegateRoot + "blocks/"
+
+/// An imported run of day `n`'s rows, its origin the watched shop's region.
+let private deliverImported (w: World) (n: int) =
+    let imported =
+        ImportedRun [
+            {
+                RootMember = List.head watched
+                CertificateRef = "cert:north"
+                TriggerRef = "import:north"
+                Withdrawal = None
+                Cells = [
+                    {
+                        Subject = watched
+                        Metric = Sales
+                        From = dayStart n
+                        To = dayStart (n + 1)
+                        Disclosure = Internal
+                    }
+                ]
+            }
+        ]
+
+    let options =
+        FactTableRunOptions.none
+        |> FactTableRunOptions.withInputs [ inputOf n "imported" ]
+        |> FactTableRunOptions.forSlice (day n)
+
+    let ok label (r: Async<Result<'T, FactTableWriteError>>) =
+        match Async.RunSynchronously r with
+        | Ok v -> v
+        | Error e -> failtestf "%s: %s" label (FactTableWriteError.describe e)
+
+    let run =
+        ok "open" (w.Writer.OpenRun(w.Scope, TableId, provenance = imported, options = options))
+
+    ok "write" (w.Writer.WriteRows(w.Scope, run.RunId, rowsOf n 7m)) |> ignore
+    ok "commit" (w.Writer.Commit(w.Scope, run.RunId)) |> ignore
+
+/// A history with a replaced day, carried-over days and an imported run,
+/// over two ranges of the period index.
+let private mixedHistory () =
+    let w = worldOf FactTableHistoryMode.AppendByRun true
+
+    for n in [ 1; 2; 3; 70; 71 ] do
+        deliver w n "a" (rowsOf n 0m) |> ignore
+
+    deliver w 2 "b" (rowsOf 2 3m) |> ignore
+    deliverImported w 72
+    w
+
+/// A storage that refuses every block write after the first `allowed`: a
+/// maintenance call that stops part-way.
+let private refusingBlocks (inner: IBlobStorage) (allowed: int) : IBlobStorage =
+    let written = ref 0
+
+    { new IBlobStorage with
+        member _.CanComposeFrom = inner.CanComposeFrom
+        member _.ComposeFrom(c, t, s) = inner.ComposeFrom(c, t, s)
+
+        member _.Upload(container, blobName, content) =
+            if blobName.StartsWith(BlocksRoot, StringComparison.Ordinal) then
+                written.Value <- written.Value + 1
+
+                if written.Value > allowed then
+                    async.Return(Error "stopped")
+                else
+                    inner.Upload(container, blobName, content)
+            else
+                inner.Upload(container, blobName, content)
+
+        member _.Download(container, blobName) = inner.Download(container, blobName)
+        member _.Delete(container, blobName) = inner.Delete(container, blobName)
+        member _.List(container, prefix) = inner.List(container, prefix)
+        member _.Exists(container, blobName) = inner.Exists(container, blobName)
+        member _.GetMetadata(container, blobName) = inner.GetMetadata(container, blobName)
+
+        member _.DownloadRange(container, blobName, offset, length) =
+            inner.DownloadRange(container, blobName, offset, length)
+
+        member _.Erase(container, prefix, policy, dryRun) =
+            inner.Erase(container, prefix, policy, dryRun)
+    }
+
+/// The blobs a table written by forge 0.49.0 at main `31848cd11` holds, and
+/// the watched shop's sales as that release read them: written by that
+/// release's delegate writer (three days, the second restated, the third
+/// under a declared method, and a day of a later range by an imported run),
+/// never by this one. Each blob is its name, a tab and its content; then
+/// `--`; then each fact's id, period start, value and disclosure.
+let private writtenByMain =
+    "H4sIAAAAAAACCu1bWW8byRF+ln9FwNfo6PvQwwKxdjcxYq8D21kDMYRFH9XS7FJDZTi0Yxj676kZipd4zAwp0RJWgg2Jw2bX0VVf"
+    + "f1Xd/C1CHy5cCUel830YnoTLUf7H8GR4Obg+ii7rfz2hR+T49+EgP/jWezfKh73TT996H6rBr2LvtDcb2Dus3q8fCsYYF4Zrn5xw"
+    + "RnvJE3HUuiC8jszh0I8os7hyxR+907XTvYf/jiAPgM//SvH12eDqKitLiH8r8REjTB8R1I5+IOS0+seOyfjnP/XgvIS8/DG7gGE1"
+    + "3DFPwDkdhPTEEwmMKMIg4BPLKOGaBZ9QRW90AK1MVGBE8F4q6USStneD9g2+nA1GOU7HUbuR/x1COXuA6l27ojLl5dezQX90lVe2"
+    + "DR26tX7/czbMyupPnOlfUGSD+HMxuBpbohYtIfOWjMd+GMyPZCtG3pzXGo5X6FY7/LuXD4ryEuepfx/R3vlkykq9dio0Cz/svXYe"
+    + "+gtTVS771fVHlf1TR6BqwfVd0TulhN7MvDJ7zugNPv9YVEudv/zaJp5uDjdYzB6PxXSNxWxXi4eDUW1x/fsxrTFbYzHvbvH5zYvf"
+    + "muGKdYcrHxIQBYpwb4RiyvMQgWjqo+GMcLEFXLEWcGU2wRU3mnOdBPEMEgSvuCdEMOl9EilSwwUqSHWKYAm1XnOllAcKnqioCcRF"
+    + "uFJd4UrNFk3dA1zxh4Ir1iKUebtQZo1wxVomb2M87QJX+7SYspbJ29XiTnC1T4vZGotFd4vbwRXvDlfKuqhVikkFJlzgznJPE+dU"
+    + "EuOY1FvAFW+GKyo2wZVljghBhUieK6MMcOeIdahbkMZpa1i0JHAtlfMxxYqMqWhE4tEFzT0swpXtCld2tmj2HuBKPBRc8RahLNqF"
+    + "Mm+EK94yeRvjaRe42qfFlLdM3q4Wd4KrfVrM1lgsu1vcDq7EFsVgpFIbnbCykgKkdYQoysFTiUyPBLUFXIlmuGJkE1ypCq+T1Dox"
+    + "GRWlKtgEXDGiBQ/ehBiDMM6k5KNyUluNijNApb1ElWP4k8DVXtmVblsaNcXTk2FXum1p1NHix8uudEuAbra4HVzJ7nAF4GjkGjtA"
+    + "WIdWRVUkQjJrDJOJaGm2gCvZAq7UJrjCzhRHNbiIJHJpwQUZeDQp6ESp5EKASYpaZpTGyjAlid0sZ4mPgBW15mYRrijrilfVJybL"
+    + "VtcEOyGWOKL0QRALJyZN0bxG+N1orqZqiGZGyMpopozcDefGmNoasvZsMl1nMt3V5PaYtWeT2TqTWXeTV4JWDQwLqEWWf+gcjG1A"
+    + "necG/HdtwKOCcN13Adtvp5/Op9FRI9r9NWHHIIn2TF0LgWrKhXcyeKSxFH0ng1GW8qiDQz+aZABjkwRsIirvA+OAJbllGArUp4qC"
+    + "n1V7J06FUneJU9YtTp87r9+l89olTrfnh8txikhIaGBYd2KqC8aD9FiC4TorSZipstw4pYMh+E8EdGliCVtKETFVEQ9pLk7ZbnHK"
+    + "u8Xpc8vtu9SwXeJ0+7bLcpwGQpziCnefaAW1OhlilQ88SaZZDNgYAKlosBrhAF8n0N5inYLRCk67pOfilO8Wp6Ljvv/ca/nucfrE"
+    + "IHR/6B8UIMvzHHdUpCpKe5IwKiPnijhrtOUOHAaLlUnzaB14YZPAONCCaseYmFNd7JZVsltWPbcEvldLoPUGsFNRuByqxFKmMMl8"
+    + "EGBtMtwqF2yERDEItMRtVUQsX7igCpFNmmCRxvIQtHbCRA5zoSrXheoluDgfqJOYPBsVBVRL8Byejz88x06qBD9xF6NDf3ahHE4z"
+    + "jFQh7PILqOz5Bb6MfV4/ifW7/87D3Kt3cDX4fPv3a1dUOr7BB0XVzjtHSS9dGS6nuktuQHKpvfGGamtpgsSplgG7AxwpAWAxiPVf"
+    + "dCZGpkNy1tkohfVIbr1IqPt0SVFAPur3D3uv8gj/w7mXEi2r3mi1I/RWpGmbT89YWuWQcQfzn/C1pvnU4tr9HXIoXJmhiCmlmrh9"
+    + "gdv85Ip+NvZRQ5C+Rh0Xx61ht5VKs6LBR6q995QSFRSWCTF5SghSWaS8VAcMD1L9DzUn4xLZhNO4NpC0U7gfV0F86YoxHtcdWyiz"
+    + "8cvtHD8uxHDa7T59gv4dz3C+7dpNpzi4s2g/5WWR3a7mU+reHD4tGnf49Gu59gjz58OIw5mZjC6ZKWdm0jvb0ZKZazneHTPX87wF"
+    + "M2nEC8hJJSsxi5yWVgJNQqpAgiOYk9gvsRQEtqSxh8KFw0KacHSGlBo3pweAQrEbkMkTdPBdIKtdvhbIniBr7tdrvYI2j4OgAyd+"
+    + "e42RuI55yXlLX7ohLLZEVimW5eDQEUuqfeoFKMrT8Zne+fIHr6C8RBpz0tRjnBj6ph4/JZfH/YGLqOT48a/IuMap9Zmu0nKARq9w"
+    + "Xge3nfVddtXGbyukXxdICXOHbjxpkjTR7NXVNToOYl0KYfy+GwzKN3DlAc/gpuekZ+jgLGUBRb3DFsfpvMcxmIvs4gKK8TtZPd/0"
+    + "vY9ZeRkL98X1JzTyDPr9NmfQ6O8iC9Ui1BXH4T1m1o/ZMPQHw1FRRdsrZP1FjvphOqxKiGKUHy3BQ5gUFieYYJYLLo0g7FbE8arj"
+    + "xblxdP04ctx0sniwi4ZmvWQ2r6HeZEnTmdIuGlKxXjKf0xC3ig2WNGX6Lhoysl6ymNfQbrKkqY+8k4ZqvWQ5pyE2OjdY0oQfbTWs"
+    + "AXHfwX9X6F7i+Y7Q/YToXaF7ibo7Qh8ikIYnTbEw2cB2v6nxPlzClZvu7HQzdamwfD11IdV8JfKUOKVv+LIc1Xdbpu2obfpZj+9+"
+    + "yFPrZ729rqqieiVe5dejqnWJ96IuMd3UKdnpB285IWN5388C7OP7gGMqOiFU/8iG5aDAciS5/hDqln4YFDOmym7WZVgDHLTNsOYz"
+    + "0W4Zhu2iDRnGHyzDHtlJbIsMI3MZxrtk2Ldlej1l4z3s6mOI1FT8hwkhn90WnL+OjE8L+JwNKufj1/cOZ2creN0ceTb0S9c7lVWP"
+    + "opM81kYeXZBHu8qrL0L+MLkO2UIeW5DH5uU9OcBiciNg3fed9XsCrLYV/O6XjToCFt8EWOzBAOuRXXF6pgTzbHszJbjvL7FNMqxT"
+    + "+2qHVGwqmlqmYov7qR3Zud6UivTBUvGR3Yp9TsX5zY48xc2ubQN398sr3TKsqXX/UBn2fJ/jsWZY1dJbn2EP8HWi3TNsWLo8ZvnF"
+    + "iqMaXLra5/dnxs04ByC2+xYTrj0Ms3ivtOFmlQ++AFxPrH775facdXlc6frVOfEKV91Nz9sSq83pzhgdRPP38lYPXPFttslANOHo"
+    + "6IWy2hiN7SuBxALzO4JDdm+YCMxUpD9ZJPrc4Y4rrWBJuiiwoekxowTeSzDuYFPz5mD8JbW/4Pn2wftRkfD+ZOWqFyEhdgQAb/F4"
+    + "22OrUUSFswdtJaYooxTFWmwIKKTcKQTjvCTJgSGGAd4qlgeb9qSZUL0g1FEjqYrCEMWQthOULAIwQQnyiGQRNhiLxkvDIwSrtNbM"
+    + "RjyIx9ZD8laZg03BNRPKF4TKxCXBRipDcwzCamIOj6KpD1ZoEwIVBq98AEIpgBBaqOqGKcOjaLxcI4m04WBTUk2E4lHLweR07v9/"
+    + "pVP3SE8AAA=="
+
+/// The blobs of `writtenByMain`, by name, and the facts that release read.
+let private mainFixture =
+    lazy
+        (use input =
+            new IO.Compression.GZipStream(
+                new IO.MemoryStream(Convert.FromBase64String writtenByMain),
+                IO.Compression.CompressionMode.Decompress
+            )
+
+         use reader = new IO.StreamReader(input, Encoding.UTF8)
+         let lines = reader.ReadToEnd().Split('\n') |> List.ofArray
+         let cut = lines |> List.findIndex ((=) "--")
+
+         let blobs =
+             lines
+             |> List.take cut
+             |> List.map (fun line ->
+                 let tab = line.IndexOf '\t'
+                 line.Substring(0, tab), line.Substring(tab + 1))
+
+         blobs, List.skip (cut + 1) lines)
+
+/// A fact as the fixture records it.
+let private fixtureLine (f: Fact) =
+    sprintf "%s\t%s\t%A\t%A" f.FactId ((Instant.toDateTime f.Period.From).ToString "o") f.Value f.Disclosure
+
+let private blockTests = [
+    test "a series read reads the same facts after the maintenance call, ids, lineage and provenance, and stores none" {
+        let w = mixedHistory ()
+        let asserts, _ = w.Mints.Counts
+        let held = factsHeld w
+        let before = branchRead w.Store w.Scope 1 72 None
+        Expect.equal before.Length 6 "every day the watched shop has"
+
+        let report = compact w
+        Expect.isEmpty report.Skipped "nothing skipped"
+        Expect.equal report.Ranges 2 "both ranges copied"
+        Expect.isGreaterThan (w.Storage.Held BlocksRoot) 0L "blocks are held"
+
+        let mark = w.Storage.Now
+        let after = branchRead w.Store w.Scope 1 72 None
+        let traffic = Split.Since(w.Storage.Now, mark)
+
+        Expect.equal after before "the same facts, point for point: id, value, period, method, evidence, disclosure"
+
+        Expect.equal
+            (after
+             |> List.map (fun f -> f.Method, f.Evidence.TriggerRef, f.Evidence.InputHashes, f.AsOf))
+            (before
+             |> List.map (fun f -> f.Method, f.Evidence.TriggerRef, f.Evidence.InputHashes, f.AsOf))
+            "each under its own run: the imported day under its certificate, the replaced day under its restatement"
+
+        Expect.isTrue
+            (after |> List.exists (fun f -> f.Method = Imported "cert:north"))
+            "the imported day is in the certificate's lineage"
+
+        Expect.isLessThanOrEqual traffic.Table.Reads 4 "the head, the root and a block a range"
+        Expect.equal (factsHeld w) held "the fact tier holds what it held"
+        Expect.equal (fst w.Mints.Counts) asserts "nothing was asserted"
+    }
+
+    test "the maintenance call writes nothing a commit reads, and a commit after it costs what it did" {
+        let plain = mixedHistory ()
+        let compacted = mixedHistory ()
+        compact compacted |> ignore
+
+        let costOf (w: World) =
+            (deliver w 73 "a" (rowsOf 73 0m)).Commit.Traffic.Table
+
+        let a, b = costOf plain, costOf compacted
+
+        Expect.equal
+            (b.Reads, b.Writes, b.Lists, b.Others, b.BytesWritten)
+            (a.Reads, a.Writes, a.Lists, a.Others, a.BytesWritten)
+            "the same operations and bytes written"
+    }
+
+    test "a range committed into after the call reads as before until the next call, which removes its stale blocks" {
+        let w = mixedHistory ()
+        compact w |> ignore
+        deliver w 3 "c" (rowsOf 3 9m) |> ignore
+
+        Expect.equal
+            (branchRead w.Store w.Scope 3 3 None |> List.map _.Value)
+            [ scalar (salesOn 0 3 + 9m) ]
+            "the restated day reads its restatement"
+
+        let before = branchRead w.Store w.Scope 1 72 None
+        let report = compact w
+        Expect.equal report.Ranges 1 "only the range committed into is copied again"
+        Expect.isGreaterThan report.Removed 0 "its stale blocks are removed"
+        Expect.equal (branchRead w.Store w.Scope 1 72 None) before "and the read is the same"
+    }
+
+    test "a maintenance call that stops part-way leaves the table reading as it was, and the next one finishes" {
+        let w = mixedHistory ()
+        let before = branchRead w.Store w.Scope 1 72 None
+
+        let stopped =
+            match
+                DelegateFacts.resolve
+                    (tablesFor FactTableHistoryMode.AppendByRun DelegateFact.Destination)
+                    (Some registry)
+                    [ TableId ]
+            with
+            | Ok delegates ->
+                DelegatedFactStore.create
+                    (w.Mints :> IFactStore)
+                    (refusingBlocks (w.Storage :> IBlobStorage) 1)
+                    delegates
+                    (Some registry)
+                    (fun () -> DateTime.UtcNow)
+            | Error e -> failtestf "resolve: %s" e
+
+        let report = stopped.Compact(w.Scope) |> Async.RunSynchronously
+        Expect.isNonEmpty report.Skipped "the call names the range it could not copy"
+        Expect.equal (branchRead w.Store w.Scope 1 72 None) before "the table reads as it was"
+
+        let finished = compact w
+        Expect.isEmpty finished.Skipped "the next call copies the rest"
+        Expect.equal (branchRead w.Store w.Scope 1 72 None) before "and the table reads as it was"
+    }
+
+    test "an AsOf read after the call reads the history as it was, from the commits" {
+        let w = mixedHistory ()
+
+        let asOf =
+            (awaited "the state" (DelegateTableStore(w.Storage).Committed(w.Scope.ScopeId, TableId)))
+            |> Option.get
+            |> fun c -> c.Run.Watermark.CommittedAt.AddSeconds -10.0
+
+        let before = branchRead w.Store w.Scope 1 72 (Some asOf)
+        compact w |> ignore
+        Expect.equal (branchRead w.Store w.Scope 1 72 (Some asOf)) before "the same exact history"
+    }
+
+    test "a table forge 0.49.0 wrote at main 31848cd11 reads as that release read it, before and after the call" {
+        let w = worldOf FactTableHistoryMode.AppendByRun true
+        let blobs, expected = mainFixture.Force()
+
+        for name, content in blobs do
+            (w.Storage :> IBlobStorage).Upload(w.Scope.ScopeId, name, Encoding.UTF8.GetBytes content)
+            |> Async.RunSynchronously
+            |> Result.mapError (failtestf "upload %s: %s" name)
+            |> ignore
+
+        let read () =
+            branchRead w.Store w.Scope 1 100 None |> List.map fixtureLine
+
+        Expect.equal (read ()) expected "read with no migration as that release read it"
+
+        let report = compact w
+        Expect.isEmpty report.Skipped "the call copies it"
+        Expect.equal report.Ranges 2 "both its ranges"
+        Expect.equal (read ()) expected "and it reads the same from its blocks"
+
+        for name in
+            (w.Storage :> IBlobStorage).List(w.Scope.ScopeId, DelegateRoot + "chunks/")
+            |> Async.RunSynchronously do
+            (w.Storage :> IBlobStorage).Delete(w.Scope.ScopeId, name)
+            |> Async.RunSynchronously
+            |> ignore
+
+        Expect.equal (read ()) expected "from its blocks alone"
+    }
+
+    test "a table the release before the period index wrote is not walked by the call, and reads as it is" {
+        let w = worldOf FactTableHistoryMode.Replace true
+        let scope = w.Scope.ScopeId
+        let blobs = w.Storage :> IBlobStorage
+        let tables = DelegateTableStore(blobs)
+
+        for n in 1..3 do
+            deliver w n "a" (rowsOf n 0m) |> ignore
+
+        let before = branchRead w.Store w.Scope 1 3 None
+        let _, _, periods = indexedOf tables scope
+        let current = awaited "the commit" (tables.Committed(scope, TableId)) |> Option.get
+
+        awaited
+            "the earlier head"
+            (FactTableBlobIo.put blobs scope (tables.PeriodHeadName TableId) { Current = current; Periods = periods })
+
+        for name in blobs.List(scope, tables.IndexPrefix TableId) |> Async.RunSynchronously do
+            blobs.Delete(scope, name) |> Async.RunSynchronously |> ignore
+
+        let report = compact w
+        Expect.equal (report.Tables, report.Written) (0, 0) "no period index, nothing walked"
+        Expect.equal (branchRead w.Store w.Scope 1 3 None) before "read as it is"
+    }
+]
+
 let tests =
     testSequenced
     <| testList "Phase 1542 — a delegated day-grain table over a year of daily deliveries" [
@@ -2011,4 +2366,6 @@ let tests =
         testList "the orphan sweep at the end of a run" sweepTests
 
         testList "the period index" indexTests
+
+        testList "blocks a series read reads after the maintenance call" blockTests
     ]

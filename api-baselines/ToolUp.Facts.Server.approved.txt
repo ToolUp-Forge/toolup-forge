@@ -895,6 +895,13 @@ ToolUp.Facts.DelegateAttributionReport (class)
 ToolUp.Facts.DelegateAttributionReport..ctor(System.Boolean, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.DelegateImageAttribution])
 ToolUp.Facts.DelegateAttributionReport.DryRun : System.Boolean { get }
 ToolUp.Facts.DelegateAttributionReport.Images : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.DelegateImageAttribution] { get }
+ToolUp.Facts.DelegateCompactionReport (class)
+ToolUp.Facts.DelegateCompactionReport..ctor(System.Int32, System.Int32, System.Int32, System.Int32, Microsoft.FSharp.Collections.FSharpList`1[System.String])
+ToolUp.Facts.DelegateCompactionReport.Ranges : System.Int32 { get }
+ToolUp.Facts.DelegateCompactionReport.Removed : System.Int32 { get }
+ToolUp.Facts.DelegateCompactionReport.Skipped : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
+ToolUp.Facts.DelegateCompactionReport.Tables : System.Int32 { get }
+ToolUp.Facts.DelegateCompactionReport.Written : System.Int32 { get }
 ToolUp.Facts.DelegateFacts (class)
 ToolUp.Facts.DelegateFacts.resolve(ToolUp.Platform.Grounding.IFactTableRegistry, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Grounding.IMetricRegistry], Microsoft.FSharp.Collections.FSharpList`1[System.String]) : Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.DelegateFact], System.String]
 ToolUp.Facts.DelegateImageAttribution (class)
@@ -922,6 +929,7 @@ ToolUp.Facts.DelegateTableHead..ctor(Microsoft.FSharp.Collections.FSharpList`1[T
 ToolUp.Facts.DelegateTableHead.Commits : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.DelegateTableCommit] { get }
 ToolUp.Facts.DelegateTableWriter (class)
 ToolUp.Facts.DelegatedFactStore (class)
+ToolUp.Facts.DelegatedFactStore.Compact(ToolUp.Platform.ResolvedScope) : Microsoft.FSharp.Control.FSharpAsync`1[ToolUp.Facts.DelegateCompactionReport]
 ToolUp.Facts.DelegatedFactStore.Current(System.String) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.DelegateFact], ToolUp.Facts.DelegateRefusal]]
 ToolUp.Facts.DelegatedFactStore.Delegates : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.DelegateFact] { get }
 ToolUp.Facts.DelegatedFactStoreModule (class)

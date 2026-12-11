@@ -587,7 +587,8 @@ What each reader costs, for a table of `D` periods in `R` ranges (`D/64` for a d
 The root grows by one reference, about 300 bytes, for each range the table holds: a decade of daily
 periods is 58 references. A range of dates resolves in two reads of the index plus one a range, each
 blob immutable under its name, so 1,200 daily points of one subject are the head, the root, 19 parts
-and their chunks.
+and their chunks; for a delegated table, the head, the root and 19 blocks once its ranges are copied
+into [blocks](#blocks-a-series-read-of-a-delegated-table).
 
 **Earlier layouts.** A head of the release before this one holds every period itself; one of the
 release before that names a whole-table snapshot (default writer) or a whole image per commit
@@ -604,6 +605,59 @@ that stops, between writing its index and swapping its head leaves the head nami
 whose parts are all still there: the table reads at its old state, and the retried run writes over
 what the failed one left. Two writers are decided exactly as before, by the run's claim and the
 commit's second read of the head.
+
+### Blocks: a series read of a delegated table
+
+A delegated table loaded a day at a time keeps each day's rows in a chunk of their own, and each day's
+run in a record of its own, so a read of a date range reads them per period: for one subject over `N`
+daily periods, one chunk and three reads of the writing run's minting (its provenance, which only an
+imported run keeps, and its record) a period, `4N + 2 + k` operations, and every subject's rows of every
+period. A chunk and a run record are written once, by the commit that delivered them, so the only way to
+read a range in fewer blobs is a copy made after the commit, and a copy made by a commit would raise the
+commit's cost. The copy is made by a maintenance call instead:
+
+`DelegatedFactStore.Compact scope` (the decorator a composition registers, resolved from the host's
+services) copies each current range of each delegated table of the scope into **blocks**, under
+`_delegate-tables/blocks/<table>/<range>/<generation>-<bucket>-of-<buckets>.json`. A block holds one
+range's current rows for a bucket of about four subjects (a stable hash of the subject's path, so the
+call and the read agree), each row naming its writer, and each writer with the provenance, inputs and
+method it mints with. Its name carries the generation of the range's part, so a block is written once,
+two calls write the same bytes under the same name, and a block of a range committed into since is
+never read: its name no longer matches. The call reports the ranges it copied, the blocks it wrote and
+removed, and what it skipped.
+
+A read of one subject at the table's level (a series) over the current state reads, for each range its
+dates meet, that subject's block; where there is none it reads the range as before. Every other read, a
+slice, a trigger, a point read, a quote, a ranking, an `AsOf` read of an earlier state, the refresh and
+the commit's own reads, never reads a block.
+
+| One subject's series, cold | Before the call | After the call |
+|---|---|---|
+| Operations | `4N + 2 + k`, and one read that misses (with its existence check) a range | the head, the root and one block a range: `2 + k` |
+| 1,200 daily points (`k` = 19) | 4,821 operations (4,859 with the misses) | 21 operations |
+| Bytes at 500 subjects a day | every subject's rows of every period | about four subjects' rows a period and their runs, the same at 5 or 500 subjects |
+| Warm (the same instance again) | about the same as cold | the head alone |
+
+**What it costs.** The call reads what a read of the whole table reads, once, and writes a block a
+bucket a range: at 500 subjects a day that is 125 blocks a 64-day range. It reads no range whose blocks
+are all there, so a call after each load copies the ranges that load touched. No commit reads or writes
+a block, so a commit costs exactly what it cost before. The decorator holds 16 blocks (a year's series
+of two subjects; a block is at most a few hundred rows, so at most a few MB a process).
+
+**When it runs, and what it leaves.** A host calls it after a load, or on a schedule; nothing composes it
+by default, and a table it never passed over reads as it always did. A call that stops part-way leaves
+some ranges without blocks, and those ranges read as before; the next call writes the rest. The call
+removes a block whose range has since been rewritten by a commit at or before the head it read, and
+leaves a block written by a call that read a later head. The orphan sweep at a run's end walks staged
+rows and run provenance only and never touches a block.
+
+**Earlier layouts.** A table whose head holds its periods itself (written by forge 0.49.0 or earlier) or
+whole images has no period index: the call does not walk it and a read is as before. Its next commit
+indexes it (above), and the call after that copies it. No migration step.
+
+**Integrity.** A block repeats its range, generation, range digest and bucket, and one that does not match
+the root's reference is read as absent. The call checks each period's rows against the row count its
+index records before it copies a range, and skips a range that does not match.
 
 ## Reading a deployment's storage transactions
 
@@ -631,6 +685,8 @@ with the history, read which area of blob names climbs (an area is the leading f
   methods its runs declared. Ending a run reads no earlier run's record unless a sweep record
   (`_delegate-tables/sweep.json`) names it as owed, so the count is flat; a scope an earlier release
   wrote reads them all once, at its first run's end.
+- `_delegate-tables/blocks` is written by the [maintenance call](#blocks-a-series-read-of-a-delegated-table)
+  alone, never by a commit; a commit's count there is zero.
 - `_facts` and `_factindex` are the blob fact store. Under the default writer it lists both whole on
   each commit, so the names a listing returns grow with every fact the scope holds, and the fact
   surface it rewrites (`_factsurface`) grows with the metric's history.
