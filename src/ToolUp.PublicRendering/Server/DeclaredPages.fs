@@ -22,19 +22,33 @@ open ToolUp.Platform.Scope
 // stays forge's own predicate over the whole set. The audience rides on the
 // page: an `IContentSource` would synthesise it `Public` and enumerate it.
 
+/// How a route capture selects the narrative a declared page serves. Either
+/// way the narrative is the run's, read in the page's scope, and a value that
+/// selects none answers as a missing page does.
+[<RequireQualifiedAccess>]
+type NarrativeCapture =
+    /// The capture's value is the address the narrative was published under
+    /// (`GroundedNarrativeDefinition.withAddress`): the page at
+    /// `reports/2026-11-30` serves the narrative published for that day,
+    /// whatever was published after it.
+    | ByAddress of capture: string
+    /// The capture's value is the narrative's stored id (`NarrativeId`, as
+    /// `string id` writes it): the page at `reports/by-id/<id>` serves that
+    /// one narrative, published with an address or without one, whatever
+    /// was published after it. An id stored in another scope, one of another
+    /// run, one naming nothing and one not well-formed are all missing alike.
+    | ById of capture: string
+
 /// The grounded narrative a declared page serves: the latest one its run
-/// published, or the one it published under the address a route capture
-/// names, with the page's own body over it.
+/// published, or the one a route capture selects, with the page's own body
+/// over it.
 type ServedNarrative = {
     /// The grounded-narrative run key whose narrative the page reads.
     Run: string
-    /// The route capture whose value is the address the narrative was
-    /// published under (`GroundedNarrativeDefinition.withAddress`): the page
-    /// at `reports/2026-11-30` serves the narrative published for that day,
-    /// whatever was published after it, and a day with none answers as a
-    /// missing page does. `None` serves the run's latest narrative, and the
-    /// page answers its own body while there is none.
-    Capture: string option
+    /// The route capture that selects the narrative, and how its value
+    /// selects it. `None` serves the run's latest narrative, and the page
+    /// answers its own body while there is none.
+    Capture: NarrativeCapture option
     /// The page's body over the route's captures and that narrative.
     Body: Map<string, string> -> NarrativeDocument -> ContentBody
     /// For a `Publication` page: the user id of a declared principal of the
@@ -66,10 +80,18 @@ type DeclaredPage = {
 }
 
 /// How a declared page reads its narrative for one reader: the page's served
-/// narrative, the address its capture selects (`None` for the latest), the
+/// narrative, the value its capture holds (`None` for the latest), the
 /// page's audience and slug, and the reader.
 type DeclaredNarrativeRead =
     ServedNarrative -> string option -> PageAudience -> string -> AccessContext -> Async<NarrativeDocument option>
+
+[<RequireQualifiedAccess>]
+module NarrativeCapture =
+    /// The name of the route capture `capture` reads.
+    let name (capture: NarrativeCapture) : string =
+        match capture with
+        | NarrativeCapture.ByAddress name
+        | NarrativeCapture.ById name -> name
 
 [<RequireQualifiedAccess>]
 module DeclaredPages =
@@ -165,7 +187,7 @@ module DeclaredPages =
         let unknownNarrativeCaptures =
             pages
             |> List.choose (fun page ->
-                match page.Narrative |> Option.bind _.Capture with
+                match page.Narrative |> Option.bind _.Capture |> Option.map NarrativeCapture.name with
                 | Some name when not (hasCapture page name) ->
                     Some(sprintf "route '%s' has no capture '%s' to select its narrative by" page.Route name)
                 | _ -> None)
@@ -249,9 +271,9 @@ module DeclaredPages =
                         match page.Narrative with
                         | None -> return Some plain
                         | Some served ->
-                            let address = served.Capture |> Option.bind found.TryFind
+                            let value = served.Capture |> Option.bind (NarrativeCapture.name >> found.TryFind)
 
-                            match! readNarrative served address page.Audience slug ctx with
+                            match! readNarrative served value page.Audience slug ctx with
                             | Some document ->
                                 return
                                     Some {
@@ -262,11 +284,11 @@ module DeclaredPages =
                                 served.Capture.IsSome
                                 && AudienceGate.evaluate ctx page.Audience = AudienceDecision.Allow
                                 ->
-                                // Nothing published at this address: the page is
-                                // missing. A reader the audience refuses is handed
-                                // the page, which the handler refuses as it refuses
-                                // any page, so the answer never says whether
-                                // something was published there.
+                                // Nothing published at this address or id: the
+                                // page is missing. A reader the audience refuses
+                                // is handed the page, which the handler refuses as
+                                // it refuses any page, so the answer never says
+                                // whether something was published there.
                                 return None
                             | None -> return Some plain
                     | None -> return! inner.GetPageInContext(slug, ctx)
@@ -293,12 +315,17 @@ module DeclaredPages =
                 member _.GetCollection collectionId = inner.GetCollection collectionId
             }
 
-    /// The tag the narrative a page serves carries: the run's own, or the
-    /// addressed one when its capture selects an address.
-    let private servedTag (served: ServedNarrative) (address: string option) =
-        match address with
-        | Some value -> GroundedNarrativeTags.addressed served.Run value
-        | None -> GroundedNarrativeTags.run served.Run
+    /// How the narrative a page serves is found: by the run's own tag, by the
+    /// addressed tag when its capture holds an address, or by the stored id
+    /// its capture holds, among the run's narratives. A stored-id page with
+    /// no value finds nothing.
+    let private lookupOf (served: ServedNarrative) (value: string option) =
+        let run = GroundedNarrativeTags.run served.Run
+
+        match served.Capture, value with
+        | Some(NarrativeCapture.ById _), id -> NarrativeLookup.ById(run, defaultArg id "")
+        | _, Some address -> NarrativeLookup.Latest(GroundedNarrativeTags.addressed served.Run address)
+        | _, None -> NarrativeLookup.Latest run
 
     /// The scope a publication's disclosure re-check runs in: its declared
     /// principal, through the platform's resolver. A principal that does not
@@ -330,8 +357,10 @@ module DeclaredPages =
     /// The narrative read over composed services. A `Publication` page reads the
     /// publishing scope through `PublicationRead`: the audience decides, disclosure
     /// is re-checked and the read is audited. Any other page reads the reader's own
-    /// scope once its audience admits the reader. A page answers its own body when
-    /// there is nothing to serve.
+    /// scope once its audience admits the reader. A page whose capture holds a
+    /// stored id reads that one narrative of its run on the same two paths
+    /// (`PublicationRead.narrativeByIdIn`'s read for a publication). A page answers
+    /// its own body when there is nothing to serve.
     ///
     /// The composition root resolves `principals` and `narratives` in its
     /// registration factory and hands them over as values.
@@ -342,14 +371,14 @@ module DeclaredPages =
         (narratives: INarrativeStore option)
         (services: IServiceProvider)
         : DeclaredNarrativeRead =
-        fun served address audience slug reader -> async {
-            let tag = servedTag served address
+        fun served value audience slug reader -> async {
+            let lookup = lookupOf served value
 
             match audience with
             | PageAudience.Publication publication ->
                 let! publishing = publishingScope logger principals served publication
 
-                match! PublicationRead.latestNarrativeIn services publishing publication slug tag reader with
+                match! PublicationRead.readIn services publishing publication slug lookup reader with
                 | PublicationNarrative.Served(_, document) -> return Some document
                 | _ -> return None
             | _ ->
@@ -359,11 +388,8 @@ module DeclaredPages =
                     Middleware.StorageScopeDerivation.tryFromSubject (Some logger) config reader.Subject
                 with
                 | AudienceDecision.Allow, Some store, Some scope ->
-                    match! store.ListByTag(scope.ScopeId, 1, Some tag) with
-                    | info :: _ ->
-                        let! entry = store.Get(scope.ScopeId, info.Id)
-                        return entry |> Option.map _.Document
-                    | [] -> return None
+                    let! entry = NarrativeLookup.find store scope.ScopeId lookup
+                    return entry |> Option.map _.Document
                 | _ -> return None
         }
 
