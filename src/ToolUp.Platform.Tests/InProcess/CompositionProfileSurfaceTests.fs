@@ -2354,12 +2354,13 @@ let scheduleZoneFindings (p: Profile) (read: string -> JsonElement) : string lis
 
 // ── 3k. a subscription's audience ────────────────────────────────────
 
-/// The classes a subscription's addressing is refused under (§P4.48, §P4.104, §P4.105).
+/// The classes a subscription's addressing is refused under (§P4.48, §P4.104, §P4.105, §P4.122).
 let private addressingRules = [
     "subscription-recipients-empty"
     "subscription-addressed-twice"
     "subscription-audience-undeclared"
     "subscription-operational-recipients-unfit"
+    "subscription-operational-recipients-twice"
 ]
 
 /// A reader a publication names, and an audience a subscription names: non-empty, and carrying no white
@@ -2369,8 +2370,9 @@ let private readerName (name: string) =
     && name
        |> Seq.forall (fun c -> not (Char.IsWhiteSpace c || Char.IsControl c || c = ',' || c = ':'))
 
-/// §P4.48, §P4.104 and §P4.105, as the class refusing each subscription's addressing. Presence decides
-/// §P4.48, and a subscription it refuses for carrying both members is not also judged by the other two.
+/// §P4.48, §P4.104, §P4.105 and §P4.122, as the class refusing each subscription's addressing. Presence decides
+/// §P4.48, and a subscription it refuses for carrying both members is not also judged by the others. Operational
+/// recipients given both ways beside an audience are §P4.122's, and not also §P4.105's.
 let private addressingFaults (doc: JsonElement) : string list =
     let readers =
         nodesOfKind "pageRef" doc
@@ -2383,6 +2385,7 @@ let private addressingFaults (doc: JsonElement) : string list =
             let recipients = prop "recipients" n
             let audience = prop "audience" n
             let operational = prop "operationalRecipients" n
+            let setting = prop "operationalRecipientsSetting" n
 
             match recipients, audience with
             | Some _, Some _ -> "subscription-addressed-twice"
@@ -2395,10 +2398,11 @@ let private addressingFaults (doc: JsonElement) : string list =
                 | Some name when readerName name && readers.Contains name -> ()
                 | _ -> "subscription-audience-undeclared"
 
-            match recipients, audience, operational with
-            | Some _, Some _, _
-            | _, _, None -> ()
-            | _, audience, Some _ ->
+            match recipients, audience, operational, setting with
+            | Some _, Some _, _, _
+            | _, _, None, None -> ()
+            | _, Some _, Some _, Some _ -> "subscription-operational-recipients-twice"
+            | _, audience, Some _, _ ->
                 let named = strings operational
 
                 if
@@ -2408,16 +2412,21 @@ let private addressingFaults (doc: JsonElement) : string list =
                     || List.length (List.distinct named) <> List.length named
                 then
                     "subscription-operational-recipients-unfit"
+            | _, audience, None, Some _ ->
+                match str "operationalRecipientsSetting" n with
+                | Some name when audience.IsSome && Regex.IsMatch(name, @"\A[A-Za-z_][A-Za-z0-9_]*\z") -> ()
+                | _ -> "subscription-operational-recipients-unfit"
     ]
 
-/// §P4.48, §P4.104 and §P4.105, executed over every vector with `read` supplying each composition. A vector
-/// refused under one of the four classes must fail that rule and no other; every other vector's subscriptions
-/// must pass all of them. Each class must be refused by a vector and listed by the registry, and an accepted
-/// vector must address a subscription to an audience with an operational recipient, so a vector accepted or
-/// refused for the wrong reason goes red.
+/// §P4.48, §P4.104, §P4.105 and §P4.122, executed over every vector with `read` supplying each composition. A
+/// vector refused under one of the five classes must fail that rule and no other; every other vector's
+/// subscriptions must pass all of them. Each class must be refused by a vector and listed by the registry, and an
+/// accepted vector must address a subscription to an audience with an operational recipient given each way, the
+/// setting supplied by the vector's environment, so a vector accepted or refused for the wrong reason goes red.
 let audienceFindings (p: Profile) (read: string -> JsonElement) : string list = [
     let refused = Collections.Generic.HashSet<string>()
     let mutable addressed = 0
+    let mutable configured = 0
 
     for e in vectorEntries p do
         let id = str "id" e |> Option.defaultValue "?"
@@ -2446,6 +2455,19 @@ let audienceFindings (p: Profile) (read: string -> JsonElement) : string list = 
             then
                 addressed <- addressed + 1
 
+            if accepted then
+                for setting in
+                    nodesOfKind "standingSubscription" doc
+                    |> List.choose (str "operationalRecipientsSetting") do
+                    match vectorEnvironment e |> Option.bind (Map.tryFind setting) with
+                    | Some value when value.Split(',') |> Array.exists (String.IsNullOrWhiteSpace >> not) ->
+                        configured <- configured + 1
+                    | _ ->
+                        sprintf
+                            "%s: a subscription names its operational recipients by %s, and the vector's environment supplies none"
+                            id
+                            setting
+
     let registered = strings (prop "refusalClasses" p.Registry)
 
     for rule in addressingRules do
@@ -2457,6 +2479,9 @@ let audienceFindings (p: Profile) (read: string -> JsonElement) : string list = 
 
     if addressed = 0 then
         "no accepted vector addresses a subscription to an audience with an operational recipient, so §P3.14's audience went untested"
+
+    if configured = 0 then
+        "no accepted vector names a subscription's operational recipients by a setting, so §P3.14's setting form went untested"
 ]
 
 // ── 3l. a composition's declared forecasts ───────────────────────────
@@ -4658,7 +4683,7 @@ let surfaceFindings (p: Profile) (surface: Surface) : string list = [
     | None -> "groundedNarrative.knowledgeReads: the surface binding names no builder"
 
     // A narrative's address and the capture that selects it, a page's id, a subscription's and a pull's zone, and a
-    // subscription's audience and operational recipients: each reduces to a member that resolves.
+    // subscription's audience and operational recipients, given either way: each reduces to a member that resolves.
     for path in
         [
             "groundedNarrative.address"
@@ -4668,6 +4693,7 @@ let surfaceFindings (p: Profile) (surface: Surface) : string list = [
             "dataDelivery.timeZone"
             "standingSubscription.audience"
             "standingSubscription.operationalRecipients"
+            "standingSubscription.operationalRecipientsSetting"
         ] do
         let node, name =
             match path.Split '.' with
@@ -6692,6 +6718,43 @@ let tests =
                     "reject-subscription-operational-recipients-unfit-recipients"
                     "\"recipients\":[\"u-reader\"]"
                     "\"recipients\":[]"
+                "the accepted setting-form subscription's setting given beside its list too",
+                addresseeWith
+                    "audience-subscription-operational-setting"
+                    "\"operationalRecipientsSetting\""
+                    "\"operationalRecipients\":[\"u-ops\"],\"operationalRecipientsSetting\""
+                "the accepted setting-form subscription's setting given a name no environment can hold",
+                addresseeWith
+                    "audience-subscription-operational-setting"
+                    "\"BOARD_BRIEF_OPERATORS\""
+                    "\"board brief operators\""
+                "the accepted setting-form subscription's setting unsupplied",
+                audienceFindings
+                    {
+                        p with
+                            Manifest =
+                                JsonDocument
+                                    .Parse(
+                                        p.Manifest
+                                            .GetRawText()
+                                            .Replace(
+                                                "\"BOARD_BRIEF_OPERATORS\": \"u-ops, u-ops-deputy\"",
+                                                "\"BOARD_BRIEF_OPERATORS\": \" , \""
+                                            )
+                                    )
+                                    .RootElement
+                    }
+                    (readVector p)
+                "the twice vector's list dropped",
+                addresseeWith
+                    "reject-subscription-operational-recipients-twice"
+                    "\"operationalRecipients\":[\"u-ops\"],"
+                    ""
+                "the setting-beside-recipients vector given an audience in place of its recipients",
+                addresseeWith
+                    "reject-subscription-operational-recipients-unfit-setting"
+                    "\"recipients\":[\"u-reader\"]"
+                    "\"audience\":\"board\""
                 "an addressing class dropped from the registry",
                 audienceFindings
                     {
