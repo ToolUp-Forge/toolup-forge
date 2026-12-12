@@ -218,9 +218,11 @@ no extra wiring:
   summarised receipt row the run record cites by digest. Nothing is audited per row.
 - **Atomicity:** validation is all-or-nothing and runs before the first write. The table's current
   run (its head, which names the table's [period index](#the-period-index), and its summary) moves in
-  one write after the batch succeeds. A storage failure
-  part-way through the batch leaves the head where it was and the run open, and re-committing is
-  exact because facts are content-addressed. A deployment that wants one physical transaction
+  one write. On a store with conditional writes the head moves first and the batch follows, finished
+  by whichever call meets the commit, and the table's status answers the commit only once its facts
+  are written ([two writers](#two-writers-on-one-default-writer-table)). On a store without them the
+  head moves after the batch succeeds, and a storage failure part-way through the batch leaves the head
+  where it was and the run open. Either way re-committing is exact because facts are content-addressed. A deployment that wants one physical transaction
   composes a table store behind the same seam.
 - **Size:** correct at any size. The committed rows are kept by period, so a run that declares a
   period slice reads and writes only the committed rows inside it, plus the parts of the period index
@@ -600,16 +602,16 @@ release before that names a whole-table snapshot (default writer) or a whole ima
 (delegate writer). Each is read as it is, and the table's next commit writes its index from what the
 head holds and leaves it in this layout, with no migration step. A chunk that earlier release packed
 across a range's end is recorded as shared by each range that names it, and deleted only when none
-does. A replica of the release before reading a head this release wrote finds no periods in it and
-refuses its commit, never reading the table as empty: upgrade every replica of a deployment before
-its next commit.
+does. A replica of an earlier release reading a head this release wrote over conditional writes finds
+no index it reads and refuses its commit, never reading the table as empty
+([the fence](#changing-release)): upgrade every replica of a deployment before its next commit.
 
 **Failure and concurrency.** A commit writes its chunks, its parts and its root under new names
 before it swaps the head, and deletes nothing before the swap. A commit that fails, or a process
 that stops, between writing its index and swapping its head leaves the head naming the old root,
-whose parts are all still there: the table reads at its old state. The default writer's retried run
-writes over what the failed one left; the delegate writer's retry takes the next sequence and never
-writes under a name a failed commit used. Two writers are decided by the run's claim, the commit's
+whose parts are all still there: the table reads at its old state. On a store with conditional
+writes, either writer's retry takes the next sequence and never writes under a name a failed commit
+used; on a store without them, the default writer's retried run writes over what the failed one left. Two writers are decided by the run's claim, the commit's
 second read of the head, and, on a store with conditional writes, the commit's intent, the run's
 fence and its guarded head write ([below](#two-writers-on-one-delegated-table)).
 
@@ -819,6 +821,194 @@ read-then-write path above, as the bare store does. A wrapper of a host's own th
 its word, and over a store without conditional writes it refuses every guarded write, and a run's open
 (its claim) is refused there before any commit. A store that claims conditional writes and does not
 honour them is not detected.
+
+### Two writers on one default-writer table
+
+On a store with conditional writes the default writer keeps the delegate writer's rule, and the same
+three guards: the table's intent (`_fact-tables/committing/<table>.json`), the run's fence
+(`_fact-tables/fences/<run>.json`) and the head write over the etag it was read at. A sequence is never
+taken twice, a head write that answered as failed is classified before anything is deleted, a run's end
+is proved, and a store without conditional writes keeps the read-then-write path, each as
+[above](#two-writers-on-one-delegated-table). Of two commits racing for one table, one head lands, the
+winner's; the loser answers `FactTableCommitConflict`, its run ends `Rejected` where that end can be
+proved and otherwise stays `Open`, and nothing it wrote is named by the head.
+`IFactTableWriterContract.defaultRaceTests` runs every two-writer case against this writer, and
+`defaultCommitPathTests` holds the cases below, on the in-memory and local-file stores.
+
+What differs is the order. The default writer asserts a run's facts into the fact store, and an
+assertion cannot be taken back, so **the head moves first and the facts follow**:
+
+1. The run's record is read with its etag. A run that has committed answers its commit.
+2. The head is read with its etag. A head that names this run is the run's own landed commit: it is
+   finished, as below, and answered, and nothing lands again.
+3. The run's base is checked against the head, as above.
+4. The head's own commit is settled before anything is built over it (the rule the change that
+   introduced this order calls INV-S): a head whose run reads `Committed` is the base; one whose run
+   reads open is finished first; one whose run reads `Rejected` or `Abandoned` is refused by name.
+5. The run's rows, provenance and options are read and validated, and its facts are drafted and checked
+   against the fact store's own rules. A batch the fact store would refuse whatever it holds is refused
+   here, before the commit takes a sequence.
+6. The intent takes the sequence and the fence is held. The commit's chunks, its index parts and its
+   index root are written, then the head over the head as read.
+7. The commit is finished: its facts go to the fact store in one `AssertBatch`, then the run's record is
+   moved to `Committed` over the record as read. The call whose record write moved the run deletes what
+   the head no longer names and what attempts at sequences the commit passed over wrote, then does what
+   a run's end owes (the pointers, the standing, the reclaim of staged rows, the audit).
+
+The index root keeps what a call that did not make the commit needs to finish it: the version of the
+way facts are derived from rows, a digest of the drafted facts, the table's declaration as committed,
+the run's options, a digest of its provenance, the staged batches and the row count read, and the head
+the commit replaced with its receipt. The head binds the root by its SHA-256 (`RootDigest`) and carries
+a placeholder receipt (no facts written, an empty batch digest); the receipt is the run record's once
+the run reads `Committed`.
+
+- **Whichever call meets a landed commit finishes it**: the committing call, a retry, the next
+  commit (step 4), or an `Abandon` of the run, which is then refused as for a run that has committed: a
+  run whose commit has landed is never ended. A call that did not make the commit rebuilds the drafts from the
+  root, the batches it lists and the base it keeps, and asserts them only when their digest is the
+  one kept, so it asserts exactly the facts the committing call would have, or nothing. A root kept
+  under another derivation version is refused by name: finish the commit from the release that made it.
+- **A run's record that is gone.** The sweep never deletes a run's record. If one is missing under a
+  head that names its run, the commit is finished from the run's staged inputs and the record
+  recreated. If those inputs are gone too, the run had read `Committed` (only the sweep removes them,
+  and only once the record has ended), so the record is recreated `Committed` with the head's
+  placeholder receipt, nothing is asserted, and one warning (`Trace.TraceWarning`) names the table, the
+  run, the sequence and the missing record. One case is read wrongly: a record lost and the run's staged
+  rows removed by any path other than this release's own finish, under a landed head, is read as
+  finished. A host that suspects it compares the fact tier with the table.
+- **The status never answers a commit whose facts are not in the fact tier.** While the head's run does
+  not read `Committed`, `Status` answers the commit the head replaced, from the root, with its receipt,
+  and no commit for a table whose first commit is not finished; its freshness follows that commit. A
+  root that is missing or is not the one the head binds fails the status, naming the root. If the head
+  run's record is lost, `Status` answers the commit before it until a commit recreates the record.
+- **Rows are staged over the record as read.** `WriteRows` writes the next batch only where none is and
+  moves the run's record over the record it read; a run that has ended refuses the rows. A batch already
+  there that holds the same rows, byte for byte, is the same call's and is recorded once. A commit takes
+  only the batches its run's record counts, and they must follow on to that count; a listed batch that
+  cannot be read, a gap or a short tiling fails the commit by name, and it never holds fewer rows than
+  the record counts. Finish staging a run before committing it: rows staged after the commit has read
+  the run's record are answered `Ok` and are not part of the commit, and the call that records the
+  commit logs a warning naming the run and both counts. While a run whose commit has landed is still
+  being staged, a finish of it by another call fails, retryably, naming the run, so commits to the table
+  wait until the staging stops. A staging call that answered a failure may still have been applied, and
+  its retry then stages the rows twice: the commit rejects the run for duplicate keys. Stage again in a
+  new run.
+
+**A run that commits under this release** is never rewritten as `Rejected` or reopened, and a second
+call of it answers its commit.
+
+**A loser proved dead** deletes only what its own attempt wrote, all under the sequence it took, then
+burns that sequence: nothing the head or its base names. A write of a stalled loser that the store
+applies after the loser returned stays under that sequence, which no head names and nothing reads; the
+next commit to land deletes it with the other sequences it passed over, and one applied after that stays
+for good.
+
+**What can be left, and is safe to leave.** None of it is read; it costs storage.
+
+- A commit finished by two calls at once, or asserted twice, records the receipt of whichever call's
+  record write landed: a repeated assertion reads as already stored, so the recorded receipt can count
+  no facts written. A record recreated from swept inputs carries the placeholder receipt.
+- A call that stops after it moved the record leaves what the head no longer names and what attempts at
+  passed-over sequences wrote; no later call deletes them. What the run's end owes (its pointers, its
+  standing, the reclaim of its staged rows and its audit) is done by the next call of that run, such as
+  a retry of its commit.
+- Each committing run keeps its fence blob. Nothing lists the fences, and none is deleted, since a
+  deleted fence could be held again by a call of an ended run.
+- A staged batch whose write lands after its run was swept stays until the next orphan sweep.
+
+**Every state that refuses every later commit** names the blob or the commit, and the repair:
+
+| State | Cleared by |
+|---|---|
+| The intent is held by a run whose record is gone, or cannot be parsed or read | a host removes the intent once every writer of the table has stopped and their writes have drained, as [above](#two-writers-on-one-delegated-table) |
+| The fact store refuses the facts of a landed commit | [repairing the fact store](#a-commit-the-fact-store-refuses); the next call finishes the commit. Otherwise the hand undo |
+| A landed commit kept under another derivation version | finishing it from the release that made it, or the hand undo |
+| The root, or the rebuilt facts, do not match what the head binds | restoring the blob as the commit wrote it, or the hand undo |
+| A blob a landed commit is finished from cannot be read, while its run reads open | running the commit again; a blob that is gone is restored, or the hand undo |
+| The head's run reads `Rejected` or `Abandoned` (an earlier release or a hand edit ended it) | the hand undo, without its abandon step |
+| A head written under conditional writes and not finished, met by a host that sees the store without them | finishing it from a host whose store honours conditional writes |
+| A head that names a run of a table this host does not declare | a host that declares the table finishes the commit |
+| A head names a snapshot that is missing (`the table's current snapshot '…' is missing`) | on this release, damage: restore the snapshot. On an earlier release, the fence below |
+
+#### A commit the fact store refuses
+
+When the fact store refuses the facts of a commit whose head has landed (an integrity fault, a refusal),
+every call that meets the commit answers a `FactTableStorageFailure` that names the table, the run, the
+sequence and the store's refusal, and every commit to the table is refused the same way: open no run of
+the table until the store is repaired. Repair what the refusal names; the next call then finishes the
+commit, and the table carries on. A refusal is the store's: on the blob fact store a stored fact that
+cannot be read refuses every later assertion of its column too, so the next commit of that column meets
+the same refusal, after its own head lands, until the store is repaired.
+
+A fact store assertion that a call had already issued before a later commit landed cannot be withdrawn,
+and can rewrite stored facts from the plan it was made with. Closing that needs a guard in the fact
+store.
+
+**The hand undo** writes the head back to the commit before it. It is right only while the commit's facts
+are not in the fact tier, as when the fact store refuses them; a commit whose facts were asserted is
+finished on this release instead. It is also how a head whose run an earlier release ended is cleared,
+without steps 5 and 6. For table `<t>`, refused at sequence `n` for run `r`:
+
+1. Stop every host that writes `<t>` (commits, `WriteRows`, `Abandon`, the orphan sweep), and wait until
+   every write they issued has drained.
+2. Read `_fact-tables/head/<t>.json`. Check that its `Sequence` is `n`, its `RunId` is `r` and it carries
+   `RootDigest`; otherwise stop, since the head has moved.
+3. Read the blob its `IndexRoot` names, and check that the SHA-256 of its bytes, in lowercase hex, is
+   `RootDigest`; otherwise stop.
+4. In that root, read `Settlement.Base.Head`. If it is there, write it as `_fact-tables/head/<t>.json`
+   with its `Stamp` set to a value never used before (a new GUID), so no etag read before the repair
+   matches it. If it is `null` (`n` was the table's first commit), delete `_fact-tables/head/<t>.json`.
+5. Delete the run's fence, `_fact-tables/fences/<r>.json`. With no fence held, the end needs no proof;
+   without this step the abandon of a table's first commit stays unknown.
+6. From one host of this release, with the others still stopped, `Abandon` run `r`. It ends `Abandoned`.
+7. Restart the hosts.
+
+The table then reads as at the base commit, and `Status` answers it. A retry of `r` answers
+`FactTableRunClosed`. A run opened on the base commits at `n + 1`, passing over `n`, and its finish
+deletes what `n` wrote. A run opened while the commit was refused answers `FactTableCommitConflict` and
+ends `Rejected`. `defaultCommitPathTests` performs these steps on the storage, for a commit the fact
+store refuses and for a table's first commit.
+
+#### Changing release
+
+Every host that writes a table runs this release before the table's first commit under it; tables
+written by earlier releases then read and commit with no migration. A host of an earlier release writing
+beside this one is not supported. While hosts of this release run, no host of an earlier release commits
+to the table or abandons its runs: an earlier release's `Abandon` reads no head, so it can end a run
+whose commit has landed.
+
+**The fence.** A head this release writes over conditional writes names its index root in a member,
+`IndexRoot`, that no earlier release reads. An earlier release finds neither an index nor periods in it,
+looks for a whole-table snapshot that is not there, and refuses the table's commits with "the table's
+current snapshot '…' is missing" before it writes anything. That refusal on an earlier release means this
+release committed to the table. An earlier release cannot finish a commit this release left unfinished:
+it refuses the table's commits, and its commit or abandon of that commit's run ends the run and removes
+its staged rows, after which only the hand undo clears the table. A host of an earlier release reading
+such a head (its `Status`, its browse) shows the commit with no facts written and an empty batch digest:
+the receipt is in the run's record. A head written without conditional writes keeps its root in `Index`,
+as before.
+
+**Before a release is changed, up or down,** every unfinished commit is finished or undone by hand,
+abandoning included. A commit met by a release that derives facts differently is refused by name.
+
+**The step back to the release before this one**, per table, with every writer of the table stopped:
+check that the head's run reads `Committed` (otherwise finish the commit on this release, or undo it by
+hand); then write the head again with the name in `IndexRoot` moved to `Index` and `IndexRoot` removed.
+The release before reads it, and so does this one. A release before that one reads no period index at
+all, as its own notes say.
+
+**A store without conditional writes** keeps the order of the release before: the head moves after the
+batch, and the head and the run's record are written without guards, so run one committing writer per
+table, as above. A host that sees the store that way refuses, by name, in `Commit` and in `Abandon`, a
+head of this release whose commit is not finished: it must be finished from a host whose store honours
+conditional writes.
+
+**Cost.** Measured over a store that keeps conditional writes and counts each request, where a read with
+its etag is one request as it is on Azure Blob Storage and Amazon S3: a one-day commit of a daily table
+made 24 requests on the release before and makes 28, four more: a read of the record of the run the head
+names, a read and a write of the intent, and a write of the fence. The delegate writer makes 29, as
+before. On Google Cloud Storage, where a read with its etag is two requests, a commit makes about seven
+more. `IFactTableWriterContract.sliceCostTests` holds the default writer to four more.
 
 ### Blocks: a series read of a delegated table
 

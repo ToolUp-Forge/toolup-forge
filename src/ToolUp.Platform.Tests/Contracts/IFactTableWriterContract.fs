@@ -6639,6 +6639,203 @@ let defaultCommitPathTests =
                     cleanup ()
             }
 
+            // The hand undo the fact-table documentation gives, performed on
+            // the storage step by step: the head written back to the base
+            // its root keeps, the run's fence removed, the run abandoned.
+            for first in [ false; true ] do
+                let named =
+                    if first then
+                        "a table's first commit, left unsettled"
+                    else
+                        "a commit the fact store refuses"
+
+                test $"the hand undo writes the head back to the commit before it: {named}" {
+                    let storage, cleanup, blocked, now, table, hostOn, host, scope =
+                        world FactTableHistoryMode.Replace
+
+                    let fresh () = hostOn storage [ table ]
+
+                    let raw (name: string) =
+                        match FactTableBlobIo.tryDownload storage scope.ScopeId name |> Async.RunSynchronously with
+                        | Ok(Some bytes) -> bytes
+                        | other -> failtestf "%s: '%s': %A" binding name other
+
+                    let put (name: string) (bytes: byte[]) =
+                        match storage.Upload(scope.ScopeId, name, bytes) |> Async.RunSynchronously with
+                        | Ok _ -> ()
+                        | Error e -> failtestf "%s: '%s': %s" binding name e
+
+                    let stored = ref []
+
+                    try
+                        let based =
+                            if first then
+                                None
+                            else
+                                let run = stagedDay host scope table 1 10m
+                                ok "the base" (host.Writer.Commit(scope, run.RunId)) |> ignore
+                                Some run.RunId
+
+                        // A run opened on the base, before the commit undone,
+                        // of a cell whose stored facts are not damaged.
+                        let before = staged host scope table [ dayRow 3 "zeta" "z1" 30m ] 3
+                        now.Value <- t0.AddDays 2.0
+                        let landed = stagedDay host scope table 1 12m
+
+                        if first then
+                            landUnsettled host scope blocked landed.RunId
+                        else
+                            // Every stored fact damaged: the commit changes the
+                            // cell, so the fact store reads the fact it
+                            // supersedes and refuses.
+                            stored.Value <- listed storage scope "_facts/" |> List.map (fun name -> name, raw name)
+
+                            for name, _ in stored.Value do
+                                put name (Text.Encoding.UTF8.GetBytes "{ damaged")
+
+                            match (fresh ()).Writer.Commit(scope, landed.RunId) |> Async.RunSynchronously with
+                            | Error e ->
+                                Expect.stringContains
+                                    (FactTableWriteError.describe e)
+                                    "the fact store refuses its facts"
+                                    "the commit is refused by name"
+                            | Ok c -> failtestf "%s: the commit was to be refused: %A" binding c
+
+                        // A run opened on the commit undone.
+                        now.Value <- t0.AddDays 4.0
+                        let during = stagedDay host scope table 2 20m
+
+                        if not first then
+                            Expect.isError
+                                ((fresh ()).Writer.Commit(scope, during.RunId) |> Async.RunSynchronously)
+                                "a later commit is refused while the commit is not settled"
+
+                        // Step 2: the head names the commit, and binds its root.
+                        let sequence = if first then 1L else 2L
+
+                        let head =
+                            Text.Json.Nodes.JsonNode.Parse(Text.Encoding.UTF8.GetString(raw (layout.HeadName table.Id)))
+
+                        Expect.equal
+                            (int64 (head["Sequence"].ToString()))
+                            sequence
+                            "the head is at the commit's sequence"
+
+                        Expect.equal (head["RunId"].GetValue<string>()) landed.RunId "the head names the run"
+                        let digest = head["RootDigest"].GetValue<string>()
+
+                        // Step 3: the root is the one the head binds.
+                        let rootName = head["IndexRoot"].GetValue<string>()
+                        let rootBytes = raw rootName
+
+                        Expect.equal
+                            (FactTableSettlement.sha256 rootBytes)
+                            digest
+                            "the root's bytes are the ones the head binds"
+
+                        // Step 4: the head the commit replaced, with a new
+                        // stamp; none for a table's first commit.
+                        let settlement =
+                            Text.Json.Nodes.JsonNode.Parse(Text.Encoding.UTF8.GetString rootBytes)["Settlement"]
+
+                        match settlement["Base"] with
+                        | null ->
+                            Expect.isTrue first "only a first commit keeps no base"
+
+                            match
+                                storage.Delete(scope.ScopeId, layout.HeadName table.Id)
+                                |> Async.RunSynchronously
+                            with
+                            | Ok _ -> ()
+                            | Error e -> failtestf "%s: the head: %s" binding e
+                        | kept ->
+                            let restored = kept["Head"].DeepClone()
+                            restored["Stamp"] <- Text.Json.Nodes.JsonValue.Create(Guid.NewGuid().ToString "N")
+                            put (layout.HeadName table.Id) (Text.Encoding.UTF8.GetBytes(restored.ToJsonString()))
+
+                        // Step 5: the run's fence.
+                        match
+                            storage.Delete(scope.ScopeId, sprintf "%sfences/%s.json" root landed.RunId)
+                            |> Async.RunSynchronously
+                        with
+                        | Ok _ -> ()
+                        | Error e -> failtestf "%s: the fence: %s" binding e
+
+                        // Step 6: the run abandoned, from one host.
+                        match
+                            (fresh ()).Writer.Abandon(scope, landed.RunId, "undone by hand")
+                            |> Async.RunSynchronously
+                        with
+                        | Ok({
+                                 Status = FactTableRunStatus.Abandoned _
+                             }) -> ()
+                        | other -> failtestf "%s: the abandon: %A" binding other
+
+                        // Afterwards.
+                        match (fresh ()).Writer.Commit(scope, landed.RunId) |> Async.RunSynchronously with
+                        | Error(FactTableRunClosed _) -> ()
+                        | other -> failtestf "%s: a retry of the run undone: %A" binding other
+
+                        Expect.equal
+                            (ok "the status" ((fresh ()).Writer.Status(scope, table.Id))).LastCommit
+                            (based |> Option.map (committedOf storage scope))
+                            "the status answers the commit before the one undone"
+
+                        // The blob fact store reads a column's stored facts on
+                        // every assertion of it, so the damage refuses the next
+                        // commit of the column too, once its head lands, until
+                        // the store is repaired; that commit is then settled.
+                        if not first then
+                            match (fresh ()).Writer.Commit(scope, before.RunId) |> Async.RunSynchronously with
+                            | Error e ->
+                                Expect.stringContains
+                                    (FactTableWriteError.describe e)
+                                    (sprintf "at sequence %d has landed, but the fact store refuses" (sequence + 1L))
+                                    $"{binding}: the next commit meets the same refusal"
+                            | Ok c -> failtestf "%s: a commit over the damaged store: %A" binding c
+
+                            for name, bytes in stored.Value do
+                                put name bytes
+
+                        let commit =
+                            ok "the run opened on the base" ((fresh ()).Writer.Commit(scope, before.RunId))
+
+                        Expect.equal commit.Watermark.Sequence (sequence + 1L) "it passes over the sequence undone"
+
+                        Expect.isEmpty
+                            (listed storage scope (sprintf "%speriods/%s/%d-" root table.Id sequence)
+                             @ listed storage scope (sprintf "%sindex/%s/%020d/" root table.Id sequence))
+                            $"{binding}: the blobs of the commit undone are reclaimed"
+
+                        Expect.isFalse
+                            (storage.Exists(scope.ScopeId, rootName) |> Async.RunSynchronously)
+                            "the root of the commit undone is reclaimed"
+
+                        match (fresh ()).Writer.Commit(scope, during.RunId) |> Async.RunSynchronously with
+                        | Error(FactTableCommitConflict _) ->
+                            match recordOf storage scope during.RunId with
+                            | Ok(Some({
+                                          Status = FactTableRunStatus.Rejected _
+                                      })) -> ()
+                            | other -> failtestf "%s: the run opened on the commit undone: %A" binding other
+                        | other -> failtestf "%s: the run opened on the commit undone: %A" binding other
+
+                        // The facts read as the base and the run opened on it
+                        // left them.
+                        Expect.equal
+                            (revenueAt host scope "a1" 1)
+                            (if first then [] else [ KernelFixtures.scalar 10m ])
+                            $"{binding}: the cell of the commit undone reads as the base left it"
+
+                        Expect.equal
+                            (cellAt host.Facts scope.ScopeId "revenue" [ "zeta"; "z1" ] (day 3)
+                             |> List.map (fun f -> f.Value))
+                            [ KernelFixtures.scalar 30m ]
+                            "the run opened on the base"
+                    finally
+                        cleanup ()
+                }
+
             for late in [ false; true ] do
                 let named =
                     if late then
