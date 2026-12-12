@@ -2871,9 +2871,6 @@ type internal FactTableCommitLayout = {
     IntentName: string -> string
     /// A run's fence, by run.
     FenceName: string -> string
-    /// A table's mark of a missed refresh as an earlier release left it, by
-    /// table.
-    RefreshName: string -> string
 }
 
 /// One attempt of a commit call to write its table's head, as the reading of
@@ -3127,17 +3124,17 @@ type internal FactTableCommitSteps
     // The sequence a commit over the head at `head` writes under, held by the
     // table's commit intent before anything is written there; the condition a
     // later write of the intent carries; whether a refresh of the fact tier
-    // was missed; and whether that was read from an earlier release's mark.
-    // The sequence after the head's, or after the intent's when that is
+    // was missed; and whether that was read from the mark of a missed refresh
+    // a writer kept before the intent held it (`marker`, where the writer has
+    // one). The sequence after the head's, or after the intent's when that is
     // later: a sequence once taken is never taken again, whether its commit
     // landed, was given back (burned), or was left by a run that holds the
     // table no more (passed over). One held by a run still committing, or by
     // one that has committed since the head was read, refuses this commit. On
     // a store without conditional writes, the sequence after the head's, held
     // by nothing.
-    let intend (scopeId: string) (table: FactTableDefinition) (runId: string) (head: int64) =
+    let intend (scopeId: string) (table: FactTableDefinition) (runId: string) (head: int64) (marker: string option) =
         let name = layout.IntentName table.Id
-        let marker = layout.RefreshName table.Id
 
         let conflict (sequence: int64) =
             Error(FactTableCommitConflict(runId, head, sequence))
@@ -3236,13 +3233,14 @@ type internal FactTableCommitSteps
             }
 
             // The mark a missed refresh left: the intent's, or, on a table
-            // with no intent, an earlier release's.
+            // with no intent, the writer's earlier mark.
             let! missed, marked = async {
-                match current with
-                | Ok(Some(intent, _)) -> return intent.Missed, false
-                | _ ->
+                match current, marker with
+                | Ok(Some(intent, _)), _ -> return intent.Missed, false
+                | _, Some marker ->
                     let! found = storage.Exists(scopeId, marker)
                     return found, found
+                | _, None -> return false, false
             }
 
             match decided with
@@ -3271,8 +3269,11 @@ type internal FactTableCommitSteps
         match storage with
         | :? IConditionalBlobStorage as cas -> attempt cas TaggedBlob.Attempts
         | _ -> async {
-            let! missed = storage.Exists(scopeId, marker)
-            return Ok(head + 1L, None, missed, missed)
+            match marker with
+            | Some marker ->
+                let! missed = storage.Exists(scopeId, marker)
+                return Ok(head + 1L, None, missed, missed)
+            | None -> return Ok(head + 1L, None, false, false)
           }
 
     // Burn the sequence an attempt held, once the attempt is proved never to
@@ -3360,9 +3361,15 @@ type internal FactTableCommitSteps
     /// The sequence a commit over the head at `head` writes under, held by
     /// the table's commit intent: the sequence, the condition a later write
     /// of the intent carries, whether a refresh was missed, and whether that
-    /// was read from an earlier release's mark.
-    member _.Intend (scopeId: string) (table: FactTableDefinition) (runId: string) (head: int64) =
-        intend scopeId table runId head
+    /// was read from the writer's earlier mark (`marker`).
+    member _.Intend
+        (scopeId: string)
+        (table: FactTableDefinition)
+        (runId: string)
+        (head: int64)
+        (marker: string option)
+        =
+        intend scopeId table runId head marker
 
     /// Burn the sequence an attempt held, once the attempt is proved never
     /// to move the head.

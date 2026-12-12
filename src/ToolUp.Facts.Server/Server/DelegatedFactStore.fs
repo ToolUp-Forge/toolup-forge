@@ -3195,7 +3195,6 @@ type DelegateTableWriter
                 StagedPrefix = tables.StagedPrefix
                 IntentName = tables.IntentName
                 FenceName = tables.FenceName
-                RefreshName = tables.RefreshName
             },
             loadRun,
             now,
@@ -3921,7 +3920,9 @@ type DelegateTableWriter
                                         opened
                                         (FactTableRunOptionsRefused(table.Id, unattributedRefusal unattributed))
                             | [], [] ->
-                                match! commits.Intend scopeId table run.RunId sequence with
+                                match!
+                                    commits.Intend scopeId table run.RunId sequence (Some(tables.RefreshName table.Id))
+                                with
                                 | Error(FactTableCommitConflict _ as conflict) ->
                                     return! reject scope table opened conflict
                                 | Error e -> return Error e
