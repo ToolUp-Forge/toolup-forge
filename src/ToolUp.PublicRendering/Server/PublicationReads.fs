@@ -28,11 +28,11 @@ open ToolUp.Platform.Compose
 //   2. `PublicationRead.latestNarrative` — the latest narrative a tagged
 //      run published in the publishing scope, and `narrativeById`, the one
 //      stored there under an id, read only after the page's audience admits
-//      the reader, and served only while the disclosure gate clears every
-//      fact it cites at `FactNarrativePublication` (a fact reclassified since
-//      the run published withholds the narrative, and so does any cited fact
-//      when no gate is composed — the publication door's refusal posture,
-//      never a silent redaction).
+//      the reader, and served only while the citation gate clears every
+//      citation it carries, of every kind, at `FactNarrativePublication` (a
+//      citation refused since the run published withholds the narrative, and
+//      so does any citation when no gate is composed — the publication door's
+//      refusal posture, never a silent redaction).
 //
 // The reader never gains the publishing scope: nothing here hands it an
 // `AccessContext` for that scope. The read is the SDK's, made on the
@@ -52,8 +52,8 @@ type PublicationAuditRow = {
     Outcome: string
     /// The narrative served (or withheld), when there was one.
     NarrativeId: string option
-    /// Why, for a refusal or a withholding — fact ids and policy refs,
-    /// never a value.
+    /// Why, for a refusal or a withholding — the citations and their
+    /// policies or reasons, never a value.
     Detail: string option
 }
 
@@ -76,7 +76,7 @@ module PublicationAudit =
     [<Literal>]
     let RefusedType = "PublicationRefused"
 
-    /// The narrative was withheld because a fact it cites is not
+    /// The narrative was withheld because a citation it carries is not
     /// disclosable at `FactNarrativePublication`, or no gate is composed to
     /// clear it.
     [<Literal>]
@@ -166,17 +166,18 @@ module PublicationAudit =
 /// published, or the one stored under an id.
 [<RequireQualifiedAccess>]
 type PublicationNarrative =
-    /// The narrative, every cited fact still disclosable.
+    /// The narrative, every citation it carries still disclosable.
     | Served of id: NarrativeId * document: NarrativeDocument
     /// The audience admits the reader; the run has published nothing in
     /// the publishing scope yet, or nothing of the run is stored there under
     /// the id asked for.
     | NothingPublished
-    /// The narrative cites facts the disclosure gate now denies at
+    /// The narrative carries citations the citation gate does not admit at
     /// `FactNarrativePublication`, or that no gate is composed to clear
-    /// (`PublicationRead.NoDisclosureGateRef`) — `(factId, policyRef)`,
-    /// never a value.
-    | Withheld of denied: (string * string) list
+    /// (`CitationVerdict.Withheld PublicationRead.NoDisclosureGateRef`):
+    /// each reference as the citation algebra writes it, with its verdict,
+    /// never a value. A reference that reads as no citation is `Unresolved`.
+    | Withheld of denied: (string * CitationVerdict) list
     /// The audience does not admit the reader (401 / 403).
     | Refused of AudienceDecision
 
@@ -216,9 +217,9 @@ module internal NarrativeLookup =
 
 module PublicationRead =
 
-    /// The policy ref every cited fact is withheld under when no
-    /// `IFactDisclosureGate` is composed: nothing can clear a fact for
-    /// `FactNarrativePublication`, so nothing cited is served. It reads
+    /// The policy ref every citation is withheld under when no gate is
+    /// composed: nothing can clear a citation for `FactNarrativePublication`,
+    /// so nothing cited is served. It reads
     /// `FactDisclosureVerdict.NoDisclosureGateRef`, the marker every door
     /// names.
     [<Literal>]
@@ -238,7 +239,7 @@ module PublicationRead =
     let internal read
         (lookup: NarrativeLookup)
         (store: INarrativeStore)
-        (disclosure: (IFactDisclosureGate * ResolvedScope option) option)
+        (disclosure: (ICitationDisclosureGate * ResolvedScope option) option)
         (events: IEventStore option)
         (audience: PublicationAudience)
         (slug: string)
@@ -256,27 +257,44 @@ module PublicationRead =
                     do! PublicationAudit.record events (row "nothing-published" None None)
                     return PublicationNarrative.NothingPublished
                 | Some entry ->
-                    let! denied = async {
-                        match disclosure, NarrativeFacts.factRefs entry.Document |> Set.toList with
-                        | _, [] -> return []
-                        | None, refs -> return refs |> List.map (fun factId -> factId, NoDisclosureGateRef)
-                        | Some(gate, publishing), refs ->
-                            let! verdicts =
-                                match publishing with
-                                | Some resolved when resolved.ScopeId = scope ->
-                                    gate.Check(resolved, reader.UserId, FactNarrativePublication, refs)
-                                | _ -> async.Return Map.empty
+                    let citations, unreadable =
+                        NarrativeFacts.factRefs entry.Document |> NarrativeFacts.CitationRef.parseAll
 
-                            // Fail-closed: a ref without an affirmative
-                            // verdict is denied.
-                            return
-                                refs
-                                |> List.choose (fun factId ->
-                                    match Map.tryFind factId verdicts with
-                                    | Some FactDisclosable -> None
-                                    | Some(FactNotDisclosable policyRef) -> Some(factId, policyRef)
-                                    | None -> Some(factId, "unknown-fact"))
-                    }
+                    let! verdicts =
+                        match disclosure, citations with
+                        | _, [] -> async.Return Map.empty
+                        | None, citations ->
+                            citations
+                            |> List.map (fun citation -> citation, CitationVerdict.Withheld NoDisclosureGateRef)
+                            |> Map.ofList
+                            |> async.Return
+                        | Some(gate, Some publishing), citations when publishing.ScopeId = scope ->
+                            CitationDisclosure.judge
+                                (Some(gate, publishing))
+                                reader.UserId
+                                FactNarrativePublication
+                                citations
+                        // No publishing scope resolved, or one naming another
+                        // shard: nothing is judged, so every citation is
+                        // unresolved.
+                        | Some _, _ -> async.Return Map.empty
+
+                    // Fail-closed: only an affirmative verdict admits, and a
+                    // reference that reads as no citation is never admitted.
+                    let denied =
+                        (citations
+                         |> List.choose (fun citation ->
+                             match CitationDisclosure.verdictFor verdicts citation with
+                             | CitationVerdict.Disclosable -> None
+                             | verdict ->
+                                 Some(
+                                     (NarrativeFacts.CitationRef.render citation, verdict),
+                                     CitationDisclosure.describe citation verdict
+                                 )))
+                        @ (unreadable
+                           |> List.map (fun reference ->
+                               (reference, CitationVerdict.Unresolved),
+                               sprintf "%s (not a reference of any citable kind)" reference))
 
                     let narrativeId = Some(string entry.Id)
 
@@ -285,17 +303,14 @@ module PublicationRead =
                         do! PublicationAudit.record events (row "read" narrativeId None)
                         return PublicationNarrative.Served(entry.Id, entry.Document)
                     | denied ->
-                        let detail =
-                            denied
-                            |> List.map (fun (factId, policyRef) -> sprintf "%s (policy %s)" factId policyRef)
-                            |> String.concat "; "
+                        let detail = denied |> List.map snd |> String.concat "; "
 
                         do!
                             PublicationAudit.record
                                 events
                                 (row "withheld" narrativeId (Some("not disclosable: " + detail)))
 
-                        return PublicationNarrative.Withheld denied
+                        return PublicationNarrative.Withheld(List.map fst denied)
             | decision -> return PublicationNarrative.Refused decision
         }
 
@@ -306,18 +321,21 @@ module PublicationRead =
     ///    `PageAudience.Publication audience`); a refusal reads nothing.
     /// 2. The store is read under the PUBLISHING scope — the scope the page
     ///    names, never the reader's.
-    /// 3. Disclosure still applies: the narrative's fact refs are checked at
+    /// 3. Disclosure still applies: every citation the narrative carries, of
+    ///    every kind, is judged by the citation gate at
     ///    `FactNarrativePublication` in the publishing scope — the
     ///    `ResolvedScope` the caller resolved for it (a declared principal of
     ///    the publishing team, through the platform's
     ///    `DeclaredPrincipalResolver`), never one built from the page's
-    ///    string — with the reader as principal; any deny withholds the whole
-    ///    narrative, and a narrative citing facts with no resolved publishing
-    ///    scope (or one naming another shard) is withheld whole. A cited
-    ///    fact is served only on an affirmative verdict, so with no gate
-    ///    composed (`disclosure = None`) every cited fact is denied under
-    ///    `NoDisclosureGateRef` and the narrative is withheld; a narrative
-    ///    citing no fact needs no gate and is served.
+    ///    string — with the reader as principal. Any citation not
+    ///    `Disclosable` withholds the whole narrative: one refused, one of a
+    ///    kind no resolver is composed for, one the gate gives no verdict for,
+    ///    and a reference that reads as no citation. A narrative citing
+    ///    anything with no resolved publishing scope (or one naming another
+    ///    shard) is withheld whole, and with no gate composed
+    ///    (`disclosure = None`) every citation is withheld under
+    ///    `NoDisclosureGateRef`; a narrative citing nothing needs no gate and
+    ///    is served.
     /// 4. Every READ is audited (`PublicationAudit`) — served, withheld, or
     ///    nothing published — naming the reader, the publishing scope, the
     ///    page and the narrative. A refusal reads nothing and records
@@ -328,7 +346,7 @@ module PublicationRead =
     ///    (`PublicationAudit.pageRow`).
     let latestNarrative
         (store: INarrativeStore)
-        (disclosure: (IFactDisclosureGate * ResolvedScope option) option)
+        (disclosure: (ICitationDisclosureGate * ResolvedScope option) option)
         (events: IEventStore option)
         (audience: PublicationAudience)
         (slug: string)
@@ -348,7 +366,7 @@ module PublicationRead =
     /// answer never says which it was.
     let narrativeById
         (store: INarrativeStore)
-        (disclosure: (IFactDisclosureGate * ResolvedScope option) option)
+        (disclosure: (ICitationDisclosureGate * ResolvedScope option) option)
         (events: IEventStore option)
         (audience: PublicationAudience)
         (slug: string)
@@ -369,10 +387,14 @@ module PublicationRead =
         : Async<PublicationNarrative> =
         let events = PublicationAudit.eventsIn services
 
+        // The fact tier's citation gate, else the composed fact gate judging
+        // Facts alone (every other kind then has no resolver), else none.
         let disclosure =
-            match services.GetService(typeof<IFactDisclosureGate>) with
-            | :? IFactDisclosureGate as g -> Some(g, publishing)
-            | _ -> None
+            ServiceComposition.tryService<ICitationDisclosureGate> services
+            |> Option.orElseWith (fun () ->
+                ServiceComposition.tryService<IFactDisclosureGate> services
+                |> Option.map CitationDisclosure.ofFactGate)
+            |> Option.map (fun gate -> gate, publishing)
 
         match services.GetService(typeof<INarrativeStore>) with
         | :? INarrativeStore as store -> read lookup store disclosure events audience slug reader
@@ -396,8 +418,10 @@ module PublicationRead =
 
     /// `latestNarrative` over the services composed in `services`: the
     /// `INarrativeStore` (none composed ⇒ `NothingPublished`, audited), the
-    /// `IFactDisclosureGate` (none composed ⇒ a fact-citing narrative is
-    /// withheld) and the `IEventStore`, when present.
+    /// `ICitationDisclosureGate`, else the `IFactDisclosureGate` judging
+    /// Facts alone (`CitationDisclosure.ofFactGate`; neither composed ⇒ a
+    /// narrative citing anything is withheld), and the `IEventStore`, when
+    /// present.
     /// `publishing` is the resolved publishing scope the disclosure check
     /// runs in (see `latestNarrative`).
     let latestNarrativeIn

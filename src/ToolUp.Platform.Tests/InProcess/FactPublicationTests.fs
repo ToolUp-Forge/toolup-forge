@@ -1981,7 +1981,9 @@ let private publicationReadTests =
             | ToolUp.PublicRendering.PublicationNarrative.Withheld denied ->
                 Expect.equal
                     denied
-                    [ "fact-rev", FactDisclosureVerdict.NoDisclosureGateRef ]
+                    [
+                        "fact-rev", CitationVerdict.Withheld FactDisclosureVerdict.NoDisclosureGateRef
+                    ]
                     "every cited fact, under the no-gate policy ref"
             | other -> failtestf "a cited fact with no gate to clear it must withhold, got %A" other
 
@@ -2022,32 +2024,6 @@ let private publicationReadTests =
                 "the read is audited"
         }
 
-        testCaseAsync "latestNarrativeIn over services composing a store and no gate withholds a fact-citing narrative"
-        <| async {
-            let services = ServiceCollection()
-
-            services.AddSingleton<INarrativeStore>(boardStore (boardReport "Board report" (Some "fact-rev")))
-            |> ignore
-
-            use provider = services.BuildServiceProvider()
-
-            match!
-                ToolUp.PublicRendering.PublicationRead.latestNarrativeIn
-                    provider
-                    None
-                    boardReaders
-                    "reports/latest"
-                    "run:board"
-                    boardReader
-            with
-            | ToolUp.PublicRendering.PublicationNarrative.Withheld denied ->
-                Expect.equal
-                    denied
-                    [ "fact-rev", FactDisclosureVerdict.NoDisclosureGateRef ]
-                    "the composed read takes the same closed default"
-            | other -> failtestf "expected Withheld, got %A" other
-        }
-
         testCaseAsync "a composed gate still decides: a fact it clears is served, a fact it denies withholds"
         <| async {
             let store = boardStore (boardReport "Board report" (Some "fact-rev"))
@@ -2070,7 +2046,7 @@ let private publicationReadTests =
             let read denied =
                 ToolUp.PublicRendering.PublicationRead.latestNarrative
                     store
-                    (Some(gate denied, Some(teamScope north)))
+                    (Some(CitationDisclosure.ofFactGate (gate denied), Some(teamScope north)))
                     None
                     boardReaders
                     "reports/latest"
@@ -2083,7 +2059,10 @@ let private publicationReadTests =
 
             match! read (Set [ "fact-rev" ]) with
             | ToolUp.PublicRendering.PublicationNarrative.Withheld denied ->
-                Expect.equal denied [ "fact-rev", "Restricted:board-only" ] "the gate's own policy ref"
+                Expect.equal
+                    denied
+                    [ "fact-rev", CitationVerdict.Withheld "Restricted:board-only" ]
+                    "the gate's own policy ref"
             | other -> failtestf "a denied fact withholds, got %A" other
         }
 
@@ -2097,6 +2076,341 @@ let private publicationReadTests =
                 ToolUp.Reporting.SubscriptionDigest.NoDisclosureGateRef
                 FactDisclosureVerdict.NoDisclosureGateRef
                 "so does a scheduled digest"
+        }
+    ]
+
+// ─── A publication page judges every citation kind ──────────────────
+//
+// The read hands every citation a narrative carries to the composed
+// citation gate, which judges each kind by the authority that owns it, at
+// `FactNarrativePublication` in the publishing scope. A narrative is served
+// only when every citation is `Disclosable`: one the gate refuses, one of a
+// kind no resolver judges, one the gate gives no verdict for, a reference
+// that reads as no citation at all, and any citation when no gate is
+// composed withhold it whole, on the latest lookup and on the by-id lookup
+// alike, and each withholding names the citation in its audit row.
+
+/// A second reader of the board's publication, whom the citation gate
+/// refuses.
+let private otherBoardReader: AccessContext = {
+    AccessContexts.forSubject (AuthenticatedUser "otto") with
+        TokenRoles = [ "board-readers" ]
+        Admission = Auth.PrincipalAdmission.PublicationReader
+}
+
+/// One reference of every kind but a Fact, as a narrative writes it.
+let private nonFactReferences = [
+    "calc:margin-q3"
+    "fcst:revenue-q4"
+    "mfact:churn-model"
+    "view:regional-sales"
+    "knowledge:policy-7"
+    "session:s1:c1"
+]
+
+/// The questions a citation gate was asked: scope, principal, surface and
+/// the citations.
+type private CitationQuestion = string * string * FactEgressSurface * Narrative.NarrativeFacts.CitationRef list
+
+/// A citation gate admitting every citation for a principal in `admits` and
+/// withholding it, under a policy naming its kind, from anyone else.
+let private citationGateAdmitting (admits: Set<string>) (asked: ResizeArray<CitationQuestion>) =
+    { new ICitationDisclosureGate with
+        member _.Disclose(scope, principal, surface, citations) = async {
+            asked.Add((scope.ScopeId, principal, surface, citations))
+
+            return
+                citations
+                |> List.map (fun citation ->
+                    citation,
+                    (if admits.Contains principal then
+                         CitationVerdict.Disclosable
+                     else
+                         CitationVerdict.Withheld("Restricted:" + Narrative.NarrativeFacts.CitationRef.kind citation)))
+                |> Map.ofList
+        }
+    }
+
+/// Services composing the board's narrative citing `reference` (none:
+/// citing nothing), `events`, and the fact disclosure gate and the citation
+/// gate when given.
+let private servicesFor
+    (reference: string option)
+    (facts: IFactDisclosureGate option)
+    (citations: ICitationDisclosureGate option)
+    (events: IEventStore)
+    =
+    let services = ServiceCollection()
+
+    services.AddSingleton<INarrativeStore>(boardStore (boardReport "Board report" reference))
+    |> ignore
+
+    services.AddSingleton<IEventStore>(events) |> ignore
+
+    facts
+    |> Option.iter (fun gate -> services.AddSingleton<IFactDisclosureGate>(gate) |> ignore)
+
+    citations
+    |> Option.iter (fun gate -> services.AddSingleton<ICitationDisclosureGate>(gate) |> ignore)
+
+    services.BuildServiceProvider()
+
+/// Services composing the board's narrative citing `reference`, `events`,
+/// a fact disclosure gate that knows no fact and, when given, `citations`.
+let private boardServices (reference: string) (citations: ICitationDisclosureGate option) (events: IEventStore) =
+    servicesFor (Some reference) (Some(CitationDoorFixtures.presetFacts Map.empty)) citations events
+
+/// Expect every lookup in `outcomes` to have withheld exactly `denied`.
+let private expectWithheld (outcomes: (string * ToolUp.PublicRendering.PublicationNarrative) list) denied why =
+    for lookup, outcome in outcomes do
+        match outcome with
+        | ToolUp.PublicRendering.PublicationNarrative.Withheld withheld ->
+            Expect.equal withheld denied $"{lookup}: {why}"
+        | other -> failtestf "%s: %s: expected Withheld, got %A" lookup why other
+
+/// The citation `reference` reads as.
+let private citationOf (reference: string) =
+    Narrative.NarrativeFacts.CitationRef.tryParse reference |> Option.get
+
+/// The board's narrative read over `provider` for `reader` by both lookups:
+/// the latest, and the one stored under its id.
+let private bothLookups (provider: IServiceProvider) (reader: AccessContext) = async {
+    let store = provider.GetRequiredService<INarrativeStore>()
+    let! listed = store.ListByTag(north, 1, Some "run:board")
+    let id = string (List.exactlyOne listed).Id
+
+    let! latest =
+        ToolUp.PublicRendering.PublicationRead.latestNarrativeIn
+            provider
+            (Some(teamScope north))
+            boardReaders
+            "reports/latest"
+            "run:board"
+            reader
+
+    let! byId =
+        ToolUp.PublicRendering.PublicationRead.narrativeByIdIn
+            provider
+            (Some(teamScope north))
+            boardReaders
+            ("reports/" + id)
+            "run:board"
+            id
+            reader
+
+    return [ "latest", latest; "by id", byId ]
+}
+
+/// The withholding rows' details in the board's audit.
+let private withheldDetails (events: IEventStore) : string list =
+    boardAudit events
+    |> List.filter (fun (eventType, _, _) -> eventType = ToolUp.PublicRendering.PublicationAudit.WithheldType)
+    |> List.map (fun (_, _, detail) -> detail)
+
+let private citationKindTests =
+    testList "a publication page judges every citation kind" [
+
+        for reference in nonFactReferences do
+            testCaseAsync
+                $"{reference}: served to a reader its gate admits, withheld from one it refuses, by both lookups"
+            <| async {
+                let events = Fakes.TestEventStore() :> IEventStore
+                let asked = ResizeArray<CitationQuestion>()
+
+                use provider =
+                    boardServices reference (Some(citationGateAdmitting (Set [ "rhea" ]) asked)) events
+
+                let! admitted = bothLookups provider boardReader
+
+                for lookup, outcome in admitted do
+                    match outcome with
+                    | ToolUp.PublicRendering.PublicationNarrative.Served(_, document) ->
+                        Expect.equal document.Title "Board report" $"{lookup}: the narrative"
+                    | other -> failtestf "%s: a reader the gate admits is served, got %A" lookup other
+
+                let! refused = bothLookups provider otherBoardReader
+
+                expectWithheld
+                    refused
+                    [
+                        reference,
+                        CitationVerdict.Withheld(
+                            "Restricted:" + Narrative.NarrativeFacts.CitationRef.kind (citationOf reference)
+                        )
+                    ]
+                    "a reader the gate refuses is withheld, the citation and its policy named"
+
+                Expect.equal
+                    (asked
+                     |> Seq.map (fun (scope, principal, surface, _) -> scope, principal, surface)
+                     |> List.ofSeq)
+                    [
+                        north, "rhea", FactNarrativePublication
+                        north, "rhea", FactNarrativePublication
+                        north, "otto", FactNarrativePublication
+                        north, "otto", FactNarrativePublication
+                    ]
+                    "the citation gate judged every read, in the publishing scope, for the reader, at publication"
+
+                match withheldDetails events with
+                | [ latest; byId ] ->
+                    for detail in [ latest; byId ] do
+                        Expect.stringContains
+                            detail
+                            reference
+                            "the withholding names the citation as the algebra writes it"
+
+                        Expect.isFalse (detail.Contains "1,204") "never the value"
+                | rows -> failtestf "expected two withholding rows, got %A" rows
+            }
+
+        testCaseAsync
+            "no gate composed: a narrative citing any kind is withheld under the shared marker, by both lookups"
+        <| async {
+            for reference in "fact-rev" :: nonFactReferences do
+                let events = Fakes.TestEventStore() :> IEventStore
+                use provider = servicesFor (Some reference) None None events
+                let! outcomes = bothLookups provider boardReader
+
+                expectWithheld
+                    outcomes
+                    [
+                        reference, CitationVerdict.Withheld FactDisclosureVerdict.NoDisclosureGateRef
+                    ]
+                    $"{reference}: withheld under the one marker"
+
+                for detail in withheldDetails events do
+                    Expect.stringContains detail reference "names the citation"
+                    Expect.stringContains detail FactDisclosureVerdict.NoDisclosureGateRef "names why"
+        }
+
+        testCaseAsync "the fact tier's citation gate with no resolver for a kind withholds that kind"
+        <| async {
+            let gate =
+                CitationDoorFixtures.factTierGate (CitationDoorFixtures.presetFacts Map.empty) []
+
+            for reference in nonFactReferences do
+                let events = Fakes.TestEventStore() :> IEventStore
+                use provider = boardServices reference (Some gate) events
+                let! outcomes = bothLookups provider boardReader
+                let citation = citationOf reference
+
+                expectWithheld
+                    outcomes
+                    [ reference, CitationDisclosure.uncomposed citation ]
+                    $"{reference}: no resolver composed for its kind"
+
+                for detail in withheldDetails events do
+                    Expect.stringContains
+                        detail
+                        (CitationDisclosure.describe citation (CitationDisclosure.uncomposed citation))
+                        "the audit names the citation and why"
+        }
+
+        testCaseAsync "a fact gate alone judges Facts and withholds every other kind as uncomposed"
+        <| async {
+            let facts =
+                CitationDoorFixtures.presetFacts (Map.ofList [ "fact-rev", FactDisclosable ])
+
+            let events = Fakes.TestEventStore() :> IEventStore
+            use cleared = servicesFor (Some "fact-rev") (Some facts) None events
+            let! outcomes = bothLookups cleared boardReader
+
+            for lookup, outcome in outcomes do
+                match outcome with
+                | ToolUp.PublicRendering.PublicationNarrative.Served _ -> ()
+                | other -> failtestf "%s: a fact the fact gate clears is served, got %A" lookup other
+
+            for reference in nonFactReferences do
+                use provider = servicesFor (Some reference) (Some facts) None events
+                let! outcomes = bothLookups provider boardReader
+
+                expectWithheld
+                    outcomes
+                    [ reference, CitationDisclosure.uncomposed (citationOf reference) ]
+                    $"{reference}: no resolver composed beside the fact gate"
+        }
+
+        testCaseAsync "a narrative citing nothing is served with a gate composed, and the gate is not asked"
+        <| async {
+            let events = Fakes.TestEventStore() :> IEventStore
+            let asked = ResizeArray<CitationQuestion>()
+
+            use provider =
+                servicesFor None None (Some(citationGateAdmitting Set.empty asked)) events
+
+            let! outcomes = bothLookups provider boardReader
+
+            for lookup, outcome in outcomes do
+                match outcome with
+                | ToolUp.PublicRendering.PublicationNarrative.Served _ -> ()
+                | other -> failtestf "%s: a narrative citing nothing needs no verdict, got %A" lookup other
+
+            Expect.isEmpty asked "nothing to judge"
+
+            Expect.equal
+                (boardAudit events |> List.map (fun (t, o, _) -> t, o))
+                [
+                    ToolUp.PublicRendering.PublicationAudit.NarrativeReadType, "read"
+                    ToolUp.PublicRendering.PublicationAudit.NarrativeReadType, "read"
+                ]
+                "each read audited"
+        }
+
+        testCaseAsync "a citation the gate gives no verdict for is withheld, never served"
+        <| async {
+            let silent =
+                { new ICitationDisclosureGate with
+                    member _.Disclose(_, _, _, _) = async.Return Map.empty
+                }
+
+            for reference in "fact-rev" :: nonFactReferences do
+                let events = Fakes.TestEventStore() :> IEventStore
+                use provider = boardServices reference (Some silent) events
+                let! outcomes = bothLookups provider boardReader
+
+                expectWithheld outcomes [ reference, CitationVerdict.Unresolved ] $"{reference}: no verdict, unresolved"
+        }
+
+        testCaseAsync "a reference that reads as no citation is withheld though the gate admits everything"
+        <| async {
+            let events = Fakes.TestEventStore() :> IEventStore
+            let asked = ResizeArray<CitationQuestion>()
+
+            use provider =
+                boardServices "ledger:7" (Some(citationGateAdmitting (Set [ "rhea" ]) asked)) events
+
+            let! outcomes = bothLookups provider boardReader
+
+            expectWithheld outcomes [ "ledger:7", CitationVerdict.Unresolved ] "a kind outside the algebra"
+            Expect.isEmpty asked "nothing the gate could judge"
+
+            for detail in withheldDetails events do
+                Expect.stringContains detail "ledger:7 (not a reference of any citable kind)" "the audit says why"
+        }
+
+        testCaseAsync "with no publishing scope resolved, a citation is withheld unjudged"
+        <| async {
+            let events = Fakes.TestEventStore() :> IEventStore
+            let asked = ResizeArray<CitationQuestion>()
+
+            use provider =
+                boardServices "view:regional-sales" (Some(citationGateAdmitting (Set [ "rhea" ]) asked)) events
+
+            match!
+                ToolUp.PublicRendering.PublicationRead.latestNarrativeIn
+                    provider
+                    None
+                    boardReaders
+                    "reports/latest"
+                    "run:board"
+                    boardReader
+            with
+            | ToolUp.PublicRendering.PublicationNarrative.Withheld denied ->
+                Expect.equal denied [ "view:regional-sales", CitationVerdict.Unresolved ] "unjudged, so unresolved"
+            | other -> failtestf "expected Withheld, got %A" other
+
+            Expect.isEmpty asked "the gate is never asked about another scope"
         }
     ]
 
@@ -2233,6 +2547,7 @@ let tests =
         delegateTargetTests
         startupTests
         publicationReadTests
+        citationKindTests
         ledgerReadTests
     ]
 
