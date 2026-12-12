@@ -678,14 +678,101 @@ module ViewRegistry =
         Format: string
     }
 
+    /// What a view reads of each table it reads, its own first and then each
+    /// it joins, given each table's declared metrics and subject levels
+    /// (`shapes`, in that order): per table, the metric columns it names and
+    /// the metrics it ranks. Pure; reads nothing.
+    ///
+    /// - **A metric is read** when an output column's lineage reads one of its
+    ///   columns (the lineage `evaluate_pipeline` judges the withheld marks
+    ///   and the fact ids by), or when a step names one of its columns, which
+    ///   must then be present whether or not an output depends on it.
+    /// - **A table none of whose metrics is read still reads its first**: a
+    ///   slice's rows are its heads, and the table writer writes every column
+    ///   of every row, so one column carries the table's rows.
+    /// - **A metric is ranked** only when an output's lineage reads one of its
+    ///   ranking columns: no other ranking position reaches an answer.
+    /// - **The narrowing is kept only when it changes nothing the evaluation
+    ///   can see**: the pipeline must walk the narrowed slices to the same
+    ///   outputs over the same lineage. Otherwise every metric is read.
+    let private narrowed
+        (tableId: string)
+        (pipeline: Transform list)
+        (shapes: (string * string list * string list) list)
+        : (string list * string list) list =
+        // A table's column as a lineage names it: the view's own unprefixed,
+        // a joined table's under its id.
+        let named (i: int) (table: string) (column: string) =
+            if i = 0 then
+                column
+            else
+                PipelineTool.joinedColumn table column
+
+        let lineageOver (metricsAt: int -> string list) =
+            let schemas =
+                shapes
+                |> List.mapi (fun i (table, _, levels) ->
+                    FactBrowseSlice.buildWithLevels levels (metricsAt i) []
+                    |> Result.toOption
+                    |> Option.map (fun t -> table, t.Schema))
+
+            match schemas with
+            | Some(_, own) :: joined when List.forall Option.isSome joined ->
+                PipelineTool.lineageJoined tableId own (joined |> List.choose id |> Map.ofList) pipeline
+                |> Result.toOption
+            | _ -> None
+
+        let every = shapes |> List.map (fun (_, metrics, _) -> metrics)
+
+        let rankedIn (read: Set<string>) =
+            shapes
+            |> List.mapi (fun i (table, metrics, _) ->
+                metrics
+                |> List.filter (fun m ->
+                    [ "rank_desc"; "rank_asc" ]
+                    |> List.exists (fun part -> read.Contains(named i table (FactBrowseSlice.metricColumn m part)))))
+
+        match lineageOver (fun i -> every[i]), PipelineTool.namesRead pipeline with
+        | None, _ -> List.map (fun metrics -> metrics, []) every
+        | Some full, names ->
+            let read = full |> Map.values |> Set.unionMany
+            let ranked = rankedIn read
+            let names = names |> Result.defaultValue []
+
+            let byName (metric: string) =
+                names
+                |> List.exists (fun n -> n = metric || n.StartsWith(metric + "/", StringComparison.Ordinal))
+
+            let chosen =
+                shapes
+                |> List.mapi (fun i (table, metrics, _) ->
+                    match
+                        metrics
+                        |> List.filter (fun m -> PipelineTool.readsMetric (named i table m) read || byName m)
+                    with
+                    | [] -> List.truncate 1 metrics
+                    | read -> read)
+
+            let kept =
+                if lineageOver (fun i -> chosen[i]) = Some full then
+                    chosen
+                else
+                    every
+
+            List.zip kept ranked
+
     /// The view a view-sourced request names, over `views`: found by id, its
     /// arguments bound, its own table and every table it joins read through
-    /// `readSlice` over the request's period range and subject prefix, and
-    /// evaluated as the view's own tool evaluates it (`evaluate`). Refusals
-    /// name what to repair.
+    /// `read` over the request's period range and subject prefix, and
+    /// evaluated as the view's own tool evaluates it (`evaluate`). With the
+    /// tables' declared `shape`, each read names only the metrics the view
+    /// reads and ranks only those whose ranking it reads (`narrowed`);
+    /// without it, or when a table has none, every read names every metric.
+    /// Refusals name what to repair.
     let private readView
         (views: RegisteredView list)
-        (readSlice: FactSliceQuery -> Async<Result<FactSlice, string>>)
+        (shape: (string -> Result<FactSliceMetric list * string list, string>) option)
+        (read: FactViewTableRead -> Async<Result<FactSlice, string>>)
         (readAt: DateTime)
         (request: FactSeriesQuery)
         (source: FactSeriesViewSource)
@@ -705,24 +792,56 @@ module ViewRegistry =
                 with
                 | Error refusal -> return Error refusal
                 | Ok arguments ->
-                    let sliceOf (table: string) : FactSliceQuery = {
+                    let bound = Transform.substitute arguments view.Pipeline
+                    let tables = view.Definition.Table :: view.Joins
+
+                    let sliceOf (table: string) (metrics: string list) : FactSliceQuery = {
                         TableId = table
                         PeriodFrom = request.PeriodFrom
                         PeriodTo = request.PeriodTo
                         SubjectPrefix = request.SubjectPrefix
-                        Metrics = []
+                        Metrics = metrics
                     }
 
-                    let rec readAll acc tables = async {
-                        match tables with
+                    let shapes =
+                        shape
+                        |> Option.bind (fun shapeOf ->
+                            let answered = tables |> List.map shapeOf
+
+                            if List.forall Result.isOk answered then
+                                Some(answered |> List.choose Result.toOption)
+                            else
+                                None)
+
+                    let reads =
+                        match shapes with
+                        | Some shapes ->
+                            List.zip tables shapes
+                            |> List.map (fun (table, (metrics, levels)) -> table, metrics |> List.map _.Metric, levels)
+                            |> narrowed view.Definition.Table bound
+                            |> List.map2
+                                (fun table (metrics, ranked) -> {
+                                    Slice = sliceOf table metrics
+                                    Ranked = ranked
+                                })
+                                tables
+                        | None ->
+                            tables
+                            |> List.map (fun table -> {
+                                Slice = sliceOf table []
+                                Ranked = []
+                            })
+
+                    let rec readAll acc reads = async {
+                        match reads with
                         | [] -> return Ok(List.rev acc)
-                        | table :: rest ->
-                            match! readSlice (sliceOf table) with
+                        | (r: FactViewTableRead) :: rest ->
+                            match! read r with
                             | Error reason -> return Error(ViewCitationRefusal.ReadRefused(id, reason))
-                            | Ok slice -> return! readAll ((table, slice) :: acc) rest
+                            | Ok slice -> return! readAll ((r.Slice.TableId, slice) :: acc) rest
                     }
 
-                    match! readAll [] (view.Definition.Table :: view.Joins) with
+                    match! readAll [] reads with
                     | Error refusal -> return Error refusal
                     | Ok [] ->
                         return
@@ -737,8 +856,15 @@ module ViewRegistry =
                             Pipeline = view.Definition.Pipeline
                         }
 
+                        // The drawn column's format is its table metric's, as
+                        // declared, whether or not the read named the metric.
+                        let declared =
+                            match shapes with
+                            | Some((metrics, _) :: _) -> metrics
+                            | _ -> slice.Metrics
+
                         let format =
-                            slice.Metrics
+                            declared
                             |> List.tryFind (fun m -> m.Metric = request.Metric)
                             |> Option.map _.DisplayFormat
                             |> Option.defaultValue ""
@@ -749,25 +875,23 @@ module ViewRegistry =
                         | Ok result ->
                             return
                                 Ok {
-                                    Pipeline = Transform.substitute arguments view.Pipeline
+                                    Pipeline = bound
                                     Slice = slice
                                     Result = result
                                     Format = format
                                 }
         }
 
-    /// The series a view-sourced request asks for, over `views`: the view
-    /// read as `readView` reads it, and drawn by `seriesOf`. Refusals name
-    /// what to repair.
-    let series
+    let private seriesWith
         (views: RegisteredView list)
-        (readSlice: FactSliceQuery -> Async<Result<FactSlice, string>>)
+        (shape: (string -> Result<FactSliceMetric list * string list, string>) option)
+        (read: FactViewTableRead -> Async<Result<FactSlice, string>>)
         (readAt: DateTime)
         (request: FactSeriesQuery)
         (source: FactSeriesViewSource)
         : Async<Result<FactSeries, string>> =
         async {
-            match! readView views readSlice readAt request source with
+            match! readView views shape read readAt request source with
             | Ok read -> return seriesOf request read.Format read.Result
             | Error(ViewCitationRefusal.UndeclaredView(view, declared)) ->
                 return Error(sprintf "No view '%s' is registered; the registered views are %s." view (quoted declared))
@@ -775,6 +899,20 @@ module ViewRegistry =
             | Error(ViewCitationRefusal.ReadRefused(_, reason)) -> return Error reason
             | Error refusal -> return Error(ViewCitation.describe refusal)
         }
+
+    /// The series a view-sourced request asks for, over `views`: the view
+    /// read as `readView` reads it, every table read whole through
+    /// `readSlice`, and drawn by `seriesOf`. Refusals name what to repair.
+    /// The browse reads a registered view through `seriesReader`, which reads
+    /// only what the view reads.
+    let series
+        (views: RegisteredView list)
+        (readSlice: FactSliceQuery -> Async<Result<FactSlice, string>>)
+        (readAt: DateTime)
+        (request: FactSeriesQuery)
+        (source: FactSeriesViewSource)
+        : Async<Result<FactSeries, string>> =
+        seriesWith views None (fun r -> readSlice r.Slice) readAt request source
 
     /// What a registered view reads, known before anything is read: the
     /// check a page makes of a view it draws, so it may draw one only where
@@ -810,13 +948,18 @@ module ViewRegistry =
             |> Result.map (fun _ -> view.Definition.Table :: view.Joins)
 
     /// The reader the fact browse resolves view-sourced series through, over
-    /// the registered views. It answers `IFactViewReads` too.
+    /// the registered views. It answers `IFactViewReads` too, and reads each
+    /// table through the browse's view-input read, naming only what the view
+    /// reads, when the browse offers it.
     let seriesReader (views: RegisteredView list) : IFactViewSeriesReader =
         { new IFactViewSeriesReader with
             member _.ReadSeries(readSlice, readAt, request, source) =
                 series views readSlice readAt request source
           interface IFactViewReads with
               member _.TablesRead(request, source) = tablesRead views request source
+          interface IFactViewInputSeriesReader with
+              member _.ReadSeriesFrom(inputs, readAt, request, source) =
+                  seriesWith views (Some inputs.Shape) inputs.Read readAt request source
         }
 
     /// **Adds** the series reader over `views` (`registerOrRefuse`'s views), so
@@ -1096,7 +1239,9 @@ module ViewRegistry =
     /// The policy that withheld a fact at `subject` over [`from`, `until`)
     /// from the read, when the read held one there: the point a view drops
     /// because the reader may not see a fact it reads is withheld, never
-    /// "no such point".
+    /// "no such point". The read holds the metrics the view reads
+    /// (`narrowed`): a withheld fact of a metric it does not read is never
+    /// why a point is missing.
     let private withheldAt (read: ViewRead) (subject: string list) (from: DateTime) (until: DateTime) =
         sliceRowsAt read subject from until
         |> Option.bind (fun (source, rows) ->
@@ -1155,13 +1300,14 @@ module ViewRegistry =
                     facts, List.length facts, true
         | _ -> wholeRead ()
 
-    /// A `view:` reference id read again over `views`, every slice read
-    /// through `readSlice` at `readAt`: the point it names on the series its
-    /// read draws, compared as `QuerySeries` draws it, with the facts behind
-    /// it. Pure over `readSlice`.
-    let recheck
+    /// A `view:` reference id read again over `views`, every table read
+    /// through `read` at `readAt` as `readView` reads it: the point it names
+    /// on the series its read draws, compared as `QuerySeries` draws it, with
+    /// the facts behind it. Pure over `read`.
+    let private recheckWith
         (views: RegisteredView list)
-        (readSlice: FactSliceQuery -> Async<Result<FactSlice, string>>)
+        (shape: (string -> Result<FactSliceMetric list * string list, string>) option)
+        (read: FactViewTableRead -> Async<Result<FactSlice, string>>)
         (readAt: DateTime)
         (referenceId: string)
         : Async<ViewCitationCheck> =
@@ -1185,7 +1331,7 @@ module ViewRegistry =
                             TableId = view.Definition.Table
                     }
 
-                    match! readView views readSlice readAt request cited.Source with
+                    match! readView views shape read readAt request cited.Source with
                     | Error refusal -> return ViewCitationRefused refusal
                     | Ok read ->
                         let period =
@@ -1257,6 +1403,19 @@ module ViewRegistry =
                                         )
         }
 
+    /// A `view:` reference id read again over `views`, every table read whole
+    /// through `readSlice` at `readAt`: the point it names on the series its
+    /// read draws, compared as `QuerySeries` draws it, with the facts behind
+    /// it. Pure over `readSlice`. The reference kind (`citations`) reads only
+    /// what the view reads.
+    let recheck
+        (views: RegisteredView list)
+        (readSlice: FactSliceQuery -> Async<Result<FactSlice, string>>)
+        (readAt: DateTime)
+        (referenceId: string)
+        : Async<ViewCitationCheck> =
+        recheckWith views None (fun r -> readSlice r.Slice) readAt referenceId
+
     /// What a re-read `view:` reference resolves to for a reader that compares
     /// figures (the chat answer gate): a point that holds is current, as the
     /// page renders it and with its value; a withheld one names its policy and
@@ -1270,9 +1429,10 @@ module ViewRegistry =
         | ViewCitationRefused _ -> CitableReferenceUnresolved
 
     /// The `view:` reference kind over `views`, reading through `deps` for the
-    /// narrative's reader: every slice read by the fact browse's own slice
-    /// read with its disclosure gate asked at the narrative's surface, so a
-    /// point the reader may not see there is withheld, never stated. A reader
+    /// narrative's reader: every table read by the fact browse's view-input
+    /// read (`FactBrowseHandler.viewInputs`), naming only what the view reads,
+    /// with its disclosure gate asked at the narrative's surface, so a point
+    /// the reader may not see there is withheld, never stated. A reader
     /// holding a resolved scope (the chat answer gate, for the references a
     /// turn's tools returned) asks its scoped face, which is the same re-read
     /// at the surface it names.
@@ -1283,7 +1443,8 @@ module ViewRegistry =
                     Gate = FactBrowseHandler.atSurface surface deps.Gate
             }
 
-            recheck views (FactBrowseHandler.querySlice gated scope principal) (deps.Clock()) referenceId
+            let inputs = FactBrowseHandler.viewInputs gated scope principal
+            recheckWith views (Some inputs.Shape) inputs.Read (deps.Clock()) referenceId
 
         { new IViewCitationKind with
             member _.Recheck(scope, principal, surface, referenceId) =

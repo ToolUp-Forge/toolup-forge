@@ -569,6 +569,39 @@ module PipelineTool =
         : Result<Map<string, Set<string>>, PipelineRefusal> =
         walk schema Map.empty pipeline
 
+    /// Every output column's lineage over the slice of table `tableId`
+    /// (`schema`) and the slices of the tables it joins (`joined`, by id, each
+    /// column named `joinedColumn`), as the evaluation reads it: a prediction
+    /// over the table's own rows resolves it as a source too.
+    let internal lineageJoined
+        (tableId: string)
+        (schema: Schema)
+        (joined: Map<string, Schema>)
+        (pipeline: Transform list)
+        : Result<Map<string, Set<string>>, PipelineRefusal> =
+        let predicts =
+            pipeline
+            |> List.exists (function
+                | Predict _ -> true
+                | _ -> false)
+
+        let sources =
+            if joined.ContainsKey tableId || not predicts then
+                joined
+            else
+                joined.Add(tableId, schema)
+
+        walk schema sources pipeline
+
+    /// Every column name a step of the pipeline reads from its input, with
+    /// every defined function expanded as the walk expands it: each must be
+    /// present where the step reads it, whether or not an output depends on
+    /// it.
+    let internal namesRead (pipeline: Transform list) : Result<string list, PipelineRefusal> =
+        match FnDef.expand pipeline with
+        | Error e -> Error(PipelineRefusal.EvaluationFailed(DataFrame.errorString e))
+        | Ok expanded -> Ok(expanded |> List.collect stepReads |> List.distinct)
+
     // ── The slice's withheld cells ────────────────────────────────
 
     let internal cellsOf (name: string) (table: Table) : Cell list =
@@ -711,22 +744,7 @@ module PipelineTool =
                 | None when name = request.TableId -> Ok source
                 | None -> Error(UnresolvedSource name)
 
-            let schemas =
-                tables
-                |> Map.map (fun _ t -> t.Schema)
-                |> fun m ->
-                    let predicts =
-                        pipeline
-                        |> List.exists (function
-                            | Predict _ -> true
-                            | _ -> false)
-
-                    if m.ContainsKey request.TableId || not predicts then
-                        m
-                    else
-                        m.Add(request.TableId, source.Schema)
-
-            match walk source.Schema schemas pipeline with
+            match lineageJoined request.TableId source.Schema (tables |> Map.map (fun _ t -> t.Schema)) pipeline with
             | Error refusal -> Error refusal
             | Ok lineage ->
                 match DataFrame.evalPrepared resolve Map.empty pipeline held.Prepared with

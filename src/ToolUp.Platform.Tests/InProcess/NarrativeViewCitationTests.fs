@@ -756,6 +756,54 @@ let private doorTests =
         }
     ]
 
+// ─── The re-check reads what the view reads ─────────────────────────
+//
+// The kind re-reads each table through the browse's view-input read, naming
+// only the columns the view reads; the oracle is the re-check over the
+// browser slice, which read every column of every table.
+
+let private inputTests =
+    testList "the re-check reads what the view reads, and answers as the whole read did" [
+
+        test "every page point of both views, before and after a fact is denied" {
+            let vw = viewWorld ()
+
+            let whole (reference: string) =
+                let gated = {
+                    vw.World.Deps with
+                        Gate = FactBrowseHandler.atSurface FactNarrativePublication vw.World.Deps.Gate
+                }
+
+                ViewRegistry.recheck
+                    vw.Views
+                    (FactBrowseHandler.querySlice gated vw.World.Scope "reader")
+                    (vw.World.Deps.Clock())
+                    (snd (NarrativeGrounding.referenceKind reference))
+                |> Async.RunSynchronously
+
+            let references = [
+                for view, columns in [ "trade_revenue", [ "revenue" ]; "trade_net", [ "revenue"; "margin"; "net" ] ] do
+                    for column in columns do
+                        let series = pageSeries vw view column
+
+                        for point in series.Points do
+                            match ViewRegistry.citationOf series (source view) point with
+                            | Ok reference -> reference
+                            | Error _ -> ()
+            ]
+
+            Expect.isGreaterThanOrEqual references.Length 12 "every citable point of both views"
+
+            let compare (label: string) =
+                for reference in references do
+                    Expect.equal (recheck vw reference) (whole reference) (sprintf "%s: %s" label reference)
+
+            compare "as written"
+            vw.World.Gate.Deny [ factIdOf vw "s2" 1 ]
+            compare "with a fact denied"
+        }
+    ]
+
 let tests =
     testList "A grounded narrative cites a figure read through a declared view" [
         doorTests
@@ -766,4 +814,5 @@ let tests =
         refusalTests
         certificateTests
         compositionTests
+        inputTests
     ]
