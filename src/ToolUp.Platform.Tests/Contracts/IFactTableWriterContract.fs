@@ -2393,6 +2393,44 @@ let private ExploreFaultSpan = 90
 [<Literal>]
 let private ExploreSteps = 4000
 
+/// A writer the race tests run: where it keeps its tables, and a world of it
+/// over a storage, read through a `BlobFactStore` on the same storage (`On`)
+/// or on another (`Over`), each answering that store too, or read through a
+/// given fact store (`With`).
+type private RaceWriter = {
+    Root: string
+    On:
+        IBlobStorage
+            -> (unit -> DateTime)
+            -> FactTableDefinition list
+            -> IMetricRegistry
+            -> FactTableWriterFixture * IFactStore
+    Over:
+        IBlobStorage
+            -> IBlobStorage
+            -> IEventStore
+            -> (unit -> DateTime)
+            -> FactTableDefinition list
+            -> IMetricRegistry
+            -> FactTableWriterFixture * IFactStore
+    With:
+        IBlobStorage
+            -> IFactStore
+            -> IEventStore
+            -> (unit -> DateTime)
+            -> FactTableDefinition list
+            -> IMetricRegistry
+            -> FactTableWriterFixture
+}
+
+/// The delegated writer, as the race tests run it.
+let private delegatedRaceWriter = {
+    Root = "_delegate-tables/"
+    On = delegateWorldOn
+    Over = delegateWorldOver
+    With = delegateWorldWith
+}
+
 /// How long an actor may run without parking or finishing.
 let private ExploreWatchdog = TimeSpan.FromSeconds 10.0
 
@@ -2912,8 +2950,8 @@ type private Explored = {
 /// under the explorer, check the table, recover it, and check it again. Each
 /// run writes its own day, so a run whose rows are lost cannot hide behind
 /// another's.
-let private exploreOne (minting: EtagMinting) (seed: int) : Explored =
-    let root = "_delegate-tables/"
+let private exploreOne (writer: RaceWriter) (minting: EtagMinting) (seed: int) : Explored =
+    let root = writer.Root
     let x = Explorer(seed, minting, root, "sku-daily")
 
     let history =
@@ -2931,7 +2969,7 @@ let private exploreOne (minting: EtagMinting) (seed: int) : Explored =
     let events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
 
     let worldOf () =
-        delegateWorldOver (x :> IBlobStorage) innerStorage events clock [ table ] registry
+        writer.Over (x :> IBlobStorage) innerStorage events clock [ table ] registry
 
     let first, _ = worldOf ()
     let second, _ = worldOf ()
@@ -3396,11 +3434,11 @@ let private ExploreSeeds = 100
 
 /// Every seed under both ways of minting an etag: each schedule's failures,
 /// with its seed and trace, for the first few that fail.
-let private explorerTests =
+let private explorerTests (writer: RaceWriter) =
     testList "DelegateTableWriter — explored schedules" [
         for minting in [ ContentHash; EveryWrite ] do
             test $"every schedule of commits, ends and faults leaves a table that reads ({minting})" {
-                let explored = [ for seed in 1..ExploreSeeds -> exploreOne minting seed ]
+                let explored = [ for seed in 1..ExploreSeeds -> exploreOne writer minting seed ]
                 let failed = explored |> List.filter (fun e -> not e.Failures.IsEmpty)
 
                 // How many schedules each check failed in, by its label.
@@ -3462,8 +3500,8 @@ type private EarlierIndexedHead = {
 /// A delegated table on a store without conditional writes: a writer that
 /// cannot guard a write touches no other run's record and issues no head
 /// write twice.
-let private plainStoreTests =
-    let root = "_delegate-tables/"
+let private plainStoreTests (writer: RaceWriter) =
+    let root = writer.Root
 
     let worldOver (script: string -> string -> Scripted) =
         let storage = InMemoryBlobStorage.InMemoryBlobStorage() :> IBlobStorage
@@ -3472,8 +3510,7 @@ let private plainStoreTests =
         let now = ref t0
         let table = dailyTable "sku-daily" FactTableHistoryMode.Replace
 
-        let w, _ =
-            delegateWorldOver plain storage events (fun () -> now.Value) [ table ] registry
+        let w, _ = writer.Over plain storage events (fun () -> now.Value) [ table ] registry
 
         let scope = TestScope.resolved w.ScopeA
 
@@ -3585,10 +3622,10 @@ let private plainStoreTests =
         }
     ]
 
-/// Two commits to one delegated table, from two writers over one store,
-/// race for its head.
-let delegatedRaceTests =
-    let root = "_delegate-tables/"
+/// Two commits to one table, from two writers of it over one store, race
+/// for its head.
+let private raceTests (writer: RaceWriter) =
+    let root = writer.Root
 
     let race (binding: string) (storageOf: unit -> IBlobStorage * (unit -> unit)) =
         let table history = dailyTable "sku-daily" history
@@ -3603,8 +3640,8 @@ let delegatedRaceTests =
             let now = ref t0
             let clock () = now.Value
             let table = table history
-            let first, _ = delegateWorldOn pausing clock [ table ] registry
-            let second, inner = delegateWorldOn storage clock [ table ] registry
+            let first, _ = writer.On pausing clock [ table ] registry
+            let second, inner = writer.On storage clock [ table ] registry
             let scope = TestScope.resolved first.ScopeA
 
             let opened (writer: IFactTableWriter) (revenue: decimal) =
@@ -3649,7 +3686,7 @@ let delegatedRaceTests =
             let table = table history
 
             let writerOn (over: IBlobStorage) =
-                delegateWorldOver over storage events clock [ table ] registry
+                writer.Over over storage events clock [ table ] registry
 
             let main, inner = writerOn storage
             let scope = TestScope.resolved main.ScopeA
@@ -4012,8 +4049,7 @@ let delegatedRaceTests =
 
                 let pausing = PausingStorage(storage, (fun name -> name = headName table))
 
-                let paused, _ =
-                    delegateWorldOn pausing (fun () -> t0.AddDays 2.0) [ table ] registry
+                let paused, _ = writer.On pausing (fun () -> t0.AddDays 2.0) [ table ] registry
 
                 try
                     let pausedOutcome, otherOutcome =
@@ -4047,8 +4083,7 @@ let delegatedRaceTests =
                             scriptedFirst 1 (fun call name -> call = "write" && name = headName table) scripted
                         )
 
-                    let replica, _ =
-                        delegateWorldOn answered (fun () -> t0.AddDays 2.0) [ table ] registry
+                    let replica, _ = writer.On answered (fun () -> t0.AddDays 2.0) [ table ] registry
 
                     try
                         let outcome = replica.Writer.Commit(scope, fresh.RunId) |> Async.RunSynchronously
@@ -4076,8 +4111,7 @@ let delegatedRaceTests =
                             Fail
                     )
 
-                let replica, _ =
-                    delegateWorldOn failing (fun () -> t0.AddDays 2.0) [ table ] registry
+                let replica, _ = writer.On failing (fun () -> t0.AddDays 2.0) [ table ] registry
 
                 try
                     match replica.Writer.Commit(scope, fresh.RunId) |> Async.RunSynchronously with
@@ -4130,8 +4164,7 @@ let delegatedRaceTests =
                                 Pass
                     )
 
-                let replica, _ =
-                    delegateWorldOn stopping (fun () -> t0.AddDays 2.0) [ table ] registry
+                let replica, _ = writer.On stopping (fun () -> t0.AddDays 2.0) [ table ] registry
 
                 try
                     match replica.Writer.Commit(scope, fresh.RunId) |> Async.RunSynchronously with
@@ -4170,8 +4203,7 @@ let delegatedRaceTests =
                                 Pass
                     )
 
-                let replica, _ =
-                    delegateWorldOn failing (fun () -> t0.AddDays 2.0) [ table ] registry
+                let replica, _ = writer.On failing (fun () -> t0.AddDays 2.0) [ table ] registry
 
                 try
                     let firstCall, secondCall =
@@ -4270,8 +4302,8 @@ let delegatedRaceTests =
                 let pausing = PausingStorage(storage, (fun name -> name = tally))
                 let now = ref t0
                 let clock () = now.Value
-                let first, _ = delegateWorldOn pausing clock [ table ] registry
-                let second, inner = delegateWorldOn storage clock [ table ] registry
+                let first, _ = writer.On pausing clock [ table ] registry
+                let second, inner = writer.On storage clock [ table ] registry
                 let scope = TestScope.resolved first.ScopeA
 
                 let staged (writer: IFactTableWriter) (revenue: decimal) =
@@ -4356,9 +4388,9 @@ let delegatedRaceTests =
                 let pausingB = PausingStorage(storage, (fun name -> name = head))
                 let now = ref t0
                 let clock () = now.Value
-                let a, _ = delegateWorldOn pausingA clock [ table ] registry
-                let b, _ = delegateWorldOn pausingB clock [ table ] registry
-                let c, inner = delegateWorldOn storage clock [ table ] registry
+                let a, _ = writer.On pausingA clock [ table ] registry
+                let b, _ = writer.On pausingB clock [ table ] registry
+                let c, inner = writer.On storage clock [ table ] registry
                 let scope = TestScope.resolved a.ScopeA
 
                 let staged (writer: IFactTableWriter) (revenue: decimal) =
@@ -4433,7 +4465,7 @@ let delegatedRaceTests =
                 let late =
                     LateStorage(storage, (fun name -> name.StartsWith(root + "chunks/", StringComparison.Ordinal)))
 
-                let replica, _ = delegateWorldOn late (fun () -> t0.AddDays 2.0) [ table ] registry
+                let replica, _ = writer.On late (fun () -> t0.AddDays 2.0) [ table ] registry
 
                 try
                     let burned = replica.Writer.Commit(scope, fresh.RunId) |> Async.RunSynchronously
@@ -4451,8 +4483,7 @@ let delegatedRaceTests =
                         (KernelFixtures.scalar 10m)
                         (sprintf "%s: the table reads the committed run's rows after the late write" binding)
 
-                    let reader, _ =
-                        delegateWorldOn storage (fun () -> t0.AddDays 2.0) [ table ] registry
+                    let reader, _ = writer.On storage (fun () -> t0.AddDays 2.0) [ table ] registry
 
                     Expect.equal
                         (oneAt reader.Facts scope.ScopeId "revenue" [ "acme"; "a1" ] (day 2)).Value
@@ -4883,7 +4914,7 @@ let delegatedRaceTests =
                     PausingStorage(storage, (fun name -> not (name.StartsWith(root, StringComparison.Ordinal))))
 
                 let stopped, _ =
-                    delegateWorldOver pausing pausing events (fun () -> now.Value) [ table ] registry
+                    writer.Over pausing pausing events (fun () -> now.Value) [ table ] registry
 
                 try
                     let run = stagedOn main.Writer scope table 2 20m
@@ -5070,7 +5101,7 @@ let delegatedRaceTests =
                     }
 
                 let auditless, _ =
-                    delegateWorldOver storage storage failing (fun () -> now.Value) [ table ] registry
+                    writer.Over storage storage failing (fun () -> now.Value) [ table ] registry
 
                 try
                     let run = stagedOn main.Writer scope table 2 20m
@@ -5294,7 +5325,7 @@ let delegatedRaceTests =
                         )
 
                     let paused, _ =
-                        delegateWorldOver holding holding events (fun () -> now.Value) [ table ] registry
+                        writer.Over holding holding events (fun () -> now.Value) [ table ] registry
 
                     let pending = Async.StartAsTask(paused.Writer.Commit(scope, first.RunId))
 
@@ -5376,7 +5407,7 @@ let delegatedRaceTests =
                         }
 
                     let writerOver (over: IBlobStorage) =
-                        delegateWorldWith over tier events (fun () -> now.Value) [ table ] registry
+                        writer.With over tier events (fun () -> now.Value) [ table ] registry
 
                     let w = writerOver storage
                     let scope = TestScope.resolved w.ScopeA
@@ -5479,9 +5510,13 @@ let delegatedRaceTests =
     testList "IFactTableWriter — a delegated table under two writers" [
         for binding, storageOf in conditionalBindings do
             race binding storageOf
-        plainStoreTests
-        explorerTests
+        plainStoreTests writer
+        explorerTests writer
     ]
+
+/// Two commits to one delegated table, from two writers over one store,
+/// race for its head.
+let delegatedRaceTests = raceTests delegatedRaceWriter
 
 // ─── A decorator carries every capability of the writer it decorates ──
 //
