@@ -602,6 +602,68 @@ module PipelineTool =
         | Error e -> Error(PipelineRefusal.EvaluationFailed(DataFrame.errorString e))
         | Ok expanded -> Ok(expanded |> List.collect stepReads |> List.distinct)
 
+    /// The pipeline cut to its output columns `columns`, with every defined
+    /// function expanded as the walk expands it. Every step that decides which
+    /// rows survive, or in what order, is kept; a step that only produces a
+    /// column no kept step and no column of `columns` reads is dropped, and a
+    /// projection or a grouping keeps only the columns read after it. A step
+    /// whose outputs are not attributed column by column (a distinct, a pivot,
+    /// an unpivot, a fit, a prediction, a clustering, a resampling, a set
+    /// operation, a join of anything but a table of `joined`) keeps every step
+    /// before it whole. So the cut computes each column of `columns` exactly as
+    /// the pipeline does; whether it reads them through the same lineage is the
+    /// caller's check (`lineageJoined`).
+    let internal cutTo
+        (columns: string list)
+        (joined: string list)
+        (pipeline: Transform list)
+        : Result<Transform list, PipelineRefusal> =
+        // Backwards, carrying what the steps after this one read: `None` once
+        // a step has read every column before it.
+        let cutStep (step: Transform) (needed: Set<string> option, kept: Transform list) =
+            let reads (step: Transform) = Set.ofList (stepReads step)
+            let keep (before: Set<string> option) = before, step :: kept
+
+            let reading (needed: Set<string>) =
+                keep (Some(Set.union needed (reads step)))
+
+            match needed with
+            | None -> keep None
+            | Some needed ->
+                match step with
+                | Derive(name, _) when not (needed.Contains name) -> Some needed, kept
+                | Window spec when not (needed.Contains spec.As) -> Some needed, kept
+                | Derive(name, _) -> reading (needed.Remove name)
+                | Window spec -> reading (needed.Remove spec.As)
+                | Project pairs ->
+                    match pairs |> List.filter (fun (_, out) -> needed.Contains out) with
+                    | [] -> keep (Some(reads step))
+                    | used -> Some(reads (Project used)), Project used :: kept
+                | GroupBy(keys, aggs) ->
+                    match aggs |> List.filter (fun a -> needed.Contains a.Name) with
+                    | [] -> keep (Some(reads step))
+                    | used -> Some(reads (GroupBy(keys, used))), GroupBy(keys, used) :: kept
+                | Join(Ref table, _, _) when List.contains table joined -> reading needed
+                | Filter _
+                | Sort _
+                | Limit _
+                | Define _ -> reading needed
+                | Join _
+                | Distinct
+                | Pivot _
+                | Unpivot _
+                | Fit _
+                | Predict _
+                | KMeans _
+                | Bootstrap _
+                | Union _
+                | Intersect _
+                | Except _ -> keep None
+
+        match FnDef.expand pipeline with
+        | Error e -> Error(PipelineRefusal.EvaluationFailed(DataFrame.errorString e))
+        | Ok expanded -> Ok(List.foldBack cutStep expanded (Some(Set.ofList columns), []) |> snd)
+
     // ── The slice's withheld cells ────────────────────────────────
 
     let internal cellsOf (name: string) (table: Table) : Cell list =
