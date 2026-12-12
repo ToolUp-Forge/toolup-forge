@@ -204,9 +204,9 @@ type DefaultIndexLifecycle
             let mutable vectorOk = true
             let mutable sparseOk = sparseIndex.IsSome
 
-            for id in ChunkId.ofDocument docId chunkCount do
-                let chunkId = ChunkId.render id
+            let chunkIds = ChunkId.ofDocument docId chunkCount |> List.map ChunkId.render
 
+            for chunkId in chunkIds do
                 try
                     do! vectorStore.DeleteChunk scope chunkId
                 with ex ->
@@ -214,15 +214,31 @@ type DefaultIndexLifecycle
                     failures <- (vectorTarget, ex.Message) :: failures
                     survivors <- (vectorTarget, chunkId) :: survivors
 
-                match sparseIndex with
-                | Some sparse ->
-                    try
-                        do! sparse.DeleteChunk scope chunkId
-                    with ex ->
-                        sparseOk <- false
-                        failures <- (sparseTarget, ex.Message) :: failures
-                        survivors <- (sparseTarget, chunkId) :: survivors
-                | None -> ()
+            match sparseIndex with
+            | Some sparse when not chunkIds.IsEmpty ->
+                let! batchHandled =
+                    if SparseIndexBatch.supportsBatch sparse then
+                        async {
+                            try
+                                do! SparseIndexBatch.deleteBatch sparse scope chunkIds
+                                return true
+                            with _ ->
+                                // Fall back to per-chunk deletion so individual
+                                // survivors are isolated and reported accurately.
+                                return false
+                        }
+                    else
+                        async.Return false
+
+                if not batchHandled then
+                    for chunkId in chunkIds do
+                        try
+                            do! sparse.DeleteChunk scope chunkId
+                        with ex ->
+                            sparseOk <- false
+                            failures <- (sparseTarget, ex.Message) :: failures
+                            survivors <- (sparseTarget, chunkId) :: survivors
+            | _ -> ()
 
             let report = {
                 Succeeded = [

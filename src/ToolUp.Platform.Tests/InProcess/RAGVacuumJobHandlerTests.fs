@@ -6,14 +6,16 @@ open ToolUp.Platform
 open ToolUp.Platform.BlobStorage
 open ToolUp.Platform.VectorKnowledgeTypes
 open ToolUp.Platform.Infra.IVectorStore
+open ToolUp.Platform.Infra.ISparseIndex
 open ToolUp.RAG.InMemoryVectorStore
+open ToolUp.RAG.InMemoryBM25Index
 open ToolUp.RAG.RAGVacuumJobHandler
 open ToolUp.Platform.Tests.Contracts.InMemoryBlobStorage
 open ToolUp.Platform.Infra
 open ToolUp.Platform.Jobs
 open ToolUp.Platform.Compose
 
-// ─── Phase 14w — tombstone auto-vacuum scheduler ─────────────────────
+// ─── Tombstone auto-vacuum scheduler ─────────────────────────────────
 //
 // Pins the acceptance criterion: a vacuum sweep over a scope drops the
 // tombstone count to zero and emits a `KnowledgeVacuumCompleted` audit
@@ -37,7 +39,7 @@ let private chunk content : TextChunk = {
 }
 
 let tests =
-    testList "Phase 14w — RAGVacuumJobHandler" [
+    testList "RAGVacuumJobHandler" [
 
         testCaseAsync "sweep purges tombstones past retention and emits KnowledgeVacuumCompleted"
         <| async {
@@ -110,5 +112,96 @@ let tests =
 
             let! events = eventStore.ReadByType("t2", "KnowledgeVacuumCompleted")
             Expect.isEmpty events "no audit event when nothing was reclaimed"
+        }
+
+        testCaseAsync "createWithSparse vacuums tombstones on both dense vector store and sparse index"
+        <| async {
+            let storage = InMemoryBlobStorage() :> IBlobStorage
+            use vectorStore = new InMemoryVectorStore(storage, flushIntervalMs = 60000)
+            use sparseIndex = new InMemoryBM25Index(storage, flushIntervalMs = 60000)
+            let vs = vectorStore :> IVectorStore
+            let sparse = sparseIndex :> ISparseIndex
+
+            let eventStore =
+                ToolUp.Platform.Infra.InMemoryEventStore.InMemoryEventStore() :> IEventStore
+
+            let scope = Team "t-sparse-vac"
+            do! vs.Upsert scope "doc:chunk:0" [| 1.0f; 0.0f |] (chunk "quantum ledger alpha")
+            do! sparse.Upsert scope "doc:chunk:0" (chunk "quantum ledger alpha")
+            do! vs.Upsert scope "doc:chunk:1" [| 0.0f; 1.0f |] (chunk "quantum ledger beta")
+            do! sparse.Upsert scope "doc:chunk:1" (chunk "quantum ledger beta")
+
+            // Tombstone chunk 0 in both legs.
+            do! vs.DeleteChunk scope "doc:chunk:0"
+            do! sparse.DeleteChunk scope "doc:chunk:0"
+
+            let deps: RAGVacuumDeps = {
+                VectorStore = vs
+                EventStore = eventStore
+                Retention = TimeSpan.Zero
+                Logger = noopLogger
+            }
+
+            let handler = createWithSparse deps (Some sparse)
+            let! result = handler.Execute(Unchecked.defaultof<JobContext>)
+            Expect.equal result JobResult.Success "hybrid vacuum sweep succeeds"
+
+            // Dense tombstone purged.
+            let! remaining = vs.ListChunks scope true
+            Expect.hasLength remaining 1 "dense tombstone was purged"
+
+            // Sparse tombstone purged — RestoreChunk can no longer resurrect it.
+            do! SparseIndexLifecycle.restoreChunk sparse scope "doc:chunk:0"
+            let! sparseHits = sparse.Search [ scope ] "alpha" 10
+            Expect.isEmpty sparseHits "vacuumed sparse tombstone cannot be restored"
+
+            let! liveSparse = sparse.Search [ scope ] "beta" 10
+            Expect.hasLength liveSparse 1 "live sparse chunk survives vacuum"
+        }
+
+        testCaseAsync "createWithSparse succeeds cleanly when sparse index does not implement ISparseIndexLifecycle"
+        <| async {
+            let storage = InMemoryBlobStorage() :> IBlobStorage
+            use vectorStore = new InMemoryVectorStore(storage, flushIntervalMs = 60000)
+            let vs = vectorStore :> IVectorStore
+
+            let eventStore =
+                ToolUp.Platform.Infra.InMemoryEventStore.InMemoryEventStore() :> IEventStore
+
+            let scope = Team "t-custom-sparse"
+            do! vs.Upsert scope "doc:chunk:0" [| 1.0f; 0.0f |] (chunk "gamma content")
+            do! vs.DeleteChunk scope "doc:chunk:0"
+
+            let customSparse =
+                { new ISparseIndex with
+                    member _.Upsert _ _ _ = async.Return()
+                    member _.Search _ _ _ = async.Return []
+                    member _.DeleteByScope _ = async.Return()
+                    member _.DeleteChunk _ _ = async.Return()
+
+                    member _.Erase(_, _, _, _) =
+                        async.Return(
+                            Ok {
+                                HandlerName = "custom"
+                                RecordsAffected = 0
+                                Note = None
+                            }
+                        )
+                }
+
+            let deps: RAGVacuumDeps = {
+                VectorStore = vs
+                EventStore = eventStore
+                Retention = TimeSpan.Zero
+                Logger = noopLogger
+            }
+
+            let handler = createWithSparse deps (Some customSparse)
+            let! result = handler.Execute(Unchecked.defaultof<JobContext>)
+
+            Expect.equal
+                result
+                JobResult.Success
+                "custom ISparseIndex-only implementation is a safe no-op for sparse vacuum"
         }
     ]
