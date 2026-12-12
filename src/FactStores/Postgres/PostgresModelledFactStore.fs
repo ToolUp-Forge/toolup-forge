@@ -116,9 +116,12 @@ module ModelledFactSql =
     let shapeProbe =
         "SELECT count(*) FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = lower(@table) AND column_name = 'modelled_fact_id'"
 
-    /// The stored records under a set of ids, each with the id it is held under.
+    /// The stored records under a set of ids, each with the id it is held
+    /// under: one primary-key probe per id whatever the table's statistics
+    /// (`Sql.probeEach`), never a walk of the scope through an index that
+    /// leads with it.
     let getByIds (table: string) =
-        $"SELECT payload, modelled_fact_id FROM {table} WHERE scope = @scope AND modelled_fact_id = ANY(@ids)"
+        Sql.probeEach table [ "payload"; "modelled_fact_id" ] "ids" "modelled_fact_id" ""
 
     /// One record, inserted unless its content address is already stored.
     let insert (table: string) =
@@ -458,7 +461,7 @@ module PostgresModelledFactStore =
         | AutoMigrate ->
             for statement in ModelledFactSql.migration options.Table do
                 try
-                    use cmd = dataSource.CreateCommand statement
+                    use cmd = Sql.schemaCommand dataSource statement
                     cmd.ExecuteNonQuery() |> ignore
                 with ex ->
                     fail (

@@ -315,6 +315,7 @@ module RenderTools =
                 PeriodTo = DateTime.MinValue.AddDays 1.0
                 MaxPoints = 1
                 View = Some source
+                Grain = None
             }
 
             request.Metrics

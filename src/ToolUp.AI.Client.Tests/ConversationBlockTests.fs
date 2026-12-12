@@ -175,6 +175,7 @@ let private series (metric: string) (points: FactSeriesPoint list) : FactSeries 
                     }
                 ]
         View = None
+        Grain = FactPeriodGrain.Native
     }
 
 let private id (subject: string) (d: int) = sprintf "fact-%s-%d" subject d

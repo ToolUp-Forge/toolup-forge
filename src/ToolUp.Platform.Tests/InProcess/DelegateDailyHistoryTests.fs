@@ -30,12 +30,14 @@ open System.Collections.Concurrent
 open System.Security.Cryptography
 open System.Text
 open Expecto
+open Npgsql
 open ToolUp.Platform
 open ToolUp.Platform.BlobStorage
 open ToolUp.Platform.Grounding
 open ToolUp.Platform.VectorKnowledgeTypes
 open Fuaran.Facts
 open ToolUp.Facts
+open ToolUp.FactStores.Postgres
 open ToolUp.Platform.Tests
 open ToolUp.Platform.Tests.KernelFixtures
 open ToolUp.Platform.Tests.Contracts.InMemoryBlobStorage
@@ -132,13 +134,16 @@ let private table (history: FactTableHistoryMode) : FactTableDefinition = {
     Requirement = FactTableRequirement.Optional
 }
 
-let private tablesFor (history: FactTableHistoryMode) (destination: string) : IFactTableRegistry =
+let private tablesOf (definition: FactTableDefinition) (destination: string) : IFactTableRegistry =
     FactTableRegistry.build [
         {
             FactTableRegistration.Module = "shops"
-            Definition = table history
+            Definition = definition
         }
-    ] [ BindFactTable(TableId, destination) ]
+    ] [ BindFactTable(definition.Id, destination) ]
+
+let private tablesFor (history: FactTableHistoryMode) (destination: string) : IFactTableRegistry =
+    tablesOf (table history) destination
 
 let private dayStart (n: int) =
     DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddDays(float (n - 1))
@@ -646,9 +651,11 @@ let private watchedSales: ToleranceTrigger = {
     Figure = ToleranceFigure.Cell
 }
 
-/// The world, with `between` decorating the table's writer under the
-/// delivery trigger, as a composition's other writer decorators do.
-let private worldWith
+/// The world over the table `definition` declares in each history mode, with
+/// `between` decorating the table's writer under the delivery trigger, as a
+/// composition's other writer decorators do.
+let private worldOver
+    (definition: FactTableHistoryMode -> FactTableDefinition)
     (between: IFactTableWriter -> IFactTableWriter)
     (history: FactTableHistoryMode)
     (delegated: bool)
@@ -668,7 +675,7 @@ let private worldWith
 
     let store, tables, writer =
         if delegated then
-            let tables = tablesFor history DelegateFact.Destination
+            let tables = tablesOf (definition history) DelegateFact.Destination
 
             let delegates =
                 match DelegateFacts.resolve tables (Some registry) [ TableId ] with
@@ -682,7 +689,7 @@ let private worldWith
             tables,
             DelegatedFactStore.writer None blobs events tables (Some registry) delegates (fun () -> Some store) clock
         else
-            let tables = tablesFor history DefaultFactTableWriter.Destination
+            let tables = tablesOf (definition history) DefaultFactTableWriter.Destination
             let store = mints :> IFactStore
             store, tables, DefaultFactTableWriter.createWithClock store blobs events tables (Some registry) clock
 
@@ -718,6 +725,8 @@ let private worldWith
         Tables = tables
         Scope = TestScope.resolved ("team-" + Guid.NewGuid().ToString("N"))
     }
+
+let private worldWith = worldOver table
 
 let private worldOf = worldWith id
 
@@ -962,6 +971,7 @@ let private series (w: World) (from: int) (n: int) : SeriesRead =
         PeriodTo = dayStart (n + 1)
         MaxPoints = FactBrowseApi.MaxSeriesPoints
         View = None
+        Grain = None
     }
 
     let answer, cost =
@@ -2323,6 +2333,521 @@ let private blockTests = [
     }
 ]
 
+// ─── The row read: the browse's series and slice reads as rows ───────
+
+/// The table with its visits column restricted: a column the platform's gate
+/// withholds at the browse.
+let private guarded (history: FactTableHistoryMode) : FactTableDefinition = {
+    table history with
+        Columns = [
+            FactTableDefinition.column Sales FactTableValueShape.Scalar
+            {
+                FactTableDefinition.column Visits FactTableValueShape.Scalar with
+                    Disclosure = Some(FactTableDisclosure.Restricted "board-only")
+            }
+        ]
+}
+
+/// Day `n`'s rows with the second shop's visits absent, and on day 70 no
+/// row for the last shop: a cell that holds no value, and a cell the table
+/// does not hold.
+let private gappedRowsOf (n: int) (restatement: decimal) : FactTableRow list =
+    rowsOf n restatement
+    |> List.mapi (fun i row ->
+        if i = 1 then
+            {
+                row with
+                    Values = Map.add Visits (Absent "not counted") row.Values
+            }
+        else
+            row)
+    |> List.filter (fun row -> not (n = 70 && row.Subject = List.last shops))
+
+/// A history of the guarded table over two ranges of the period index: days
+/// carried over, a restated day, a gap in a column and an imported run.
+let private guardedHistory () =
+    let w = worldOver guarded id FactTableHistoryMode.AppendByRun true
+
+    for n in [ 1; 2; 3; 70; 71 ] do
+        deliver w n "a" (gappedRowsOf n 0m) |> ignore
+
+    deliver w 2 "b" (gappedRowsOf 2 3m) |> ignore
+    deliverImported w 72
+    w
+
+let private rowClock () =
+    DateTime(2027, 1, 2, 0, 0, 0, DateTimeKind.Utc)
+
+/// The shop-daily table's delegates, as a composition resolves them.
+let private shopDelegates (tables: IFactTableRegistry) =
+    match DelegateFacts.resolve tables (Some registry) [ TableId ] with
+    | Ok delegates -> delegates
+    | Error e -> failtestf "resolve: %s" e
+
+/// A fresh decorator over the world's tables and fact tier: nothing it reads
+/// is cached, so what it reads is counted.
+let private freshOver (w: World) : DelegatedFactStore =
+    DelegatedFactStore.create w.Mints w.Storage (shopDelegates w.Tables) (Some registry) rowClock
+
+let private seriesRowsOf (store: obj) : IFactSeriesRowRead =
+    match store with
+    | :? IFactSeriesRowRead as rows -> rows
+    | _ -> failtest "the delegated store does not offer the series row read"
+
+let private sliceRowsOf (store: obj) : IFactSliceRowRead =
+    match store with
+    | :? IFactSliceRowRead as rows -> rows
+    | _ -> failtest "the delegated store does not offer the slice row read"
+
+/// A store decorator offering both row reads, forwarding each to `inner`
+/// when `inner` offers it, and counting every read it is asked.
+type private SeamSpy(inner: IFactStore) =
+    let mutable queries = 0
+    let mutable series = 0
+    let mutable slices = 0
+
+    /// Fact queries, series row reads and slice row reads asked.
+    member _.Counts = queries, series, slices
+
+    interface IFactSeriesRowRead with
+        member _.QuerySeriesRows(scope, query) =
+            series <- series + 1
+
+            match inner with
+            | :? IFactSeriesRowRead as rows -> rows.QuerySeriesRows(scope, query)
+            | _ -> async.Return None
+
+    interface IFactSliceRowRead with
+        member _.QuerySliceRows(scope, query, metrics) =
+            slices <- slices + 1
+
+            match inner with
+            | :? IFactSliceRowRead as rows -> rows.QuerySliceRows(scope, query, metrics)
+            | _ -> async.Return None
+
+    interface IFactStore with
+        member _.Assert(scope, draft) = inner.Assert(scope, draft)
+        member _.AssertBatch(scope, drafts) = inner.AssertBatch(scope, drafts)
+        member _.Get(scope, factId) = inner.Get(scope, factId)
+
+        member _.Query(scope, query) =
+            queries <- queries + 1
+            inner.Query(scope, query)
+
+        member _.QueryWithCompetition(scope, query) =
+            inner.QueryWithCompetition(scope, query)
+
+        member _.QuerySupersessionChain(scope, factId) =
+            inner.QuerySupersessionChain(scope, factId)
+
+        member _.QueryPopulation(scope, query) = inner.QueryPopulation(scope, query)
+
+/// `inner` with only its fact reads: a store that offers no row read.
+let private factsOnly (inner: IFactStore) : IFactStore =
+    { new IFactStore with
+        member _.Assert(scope, draft) = inner.Assert(scope, draft)
+        member _.AssertBatch(scope, drafts) = inner.AssertBatch(scope, drafts)
+        member _.Get(scope, factId) = inner.Get(scope, factId)
+        member _.Query(scope, query) = inner.Query(scope, query)
+
+        member _.QueryWithCompetition(scope, query) =
+            inner.QueryWithCompetition(scope, query)
+
+        member _.QuerySupersessionChain(scope, factId) =
+            inner.QuerySupersessionChain(scope, factId)
+
+        member _.QueryPopulation(scope, query) = inner.QueryPopulation(scope, query)
+    }
+
+/// The blob store with a metric surface at every size: a store whose row
+/// reads answer.
+let private surfaced () : IFactStore =
+    BlobFactStore.createWithSurface
+        (InMemoryBlobStorage())
+        (InMemoryEventStore.InMemoryEventStore())
+        None
+        (fun () -> DateTime.UtcNow)
+        FactSurfaceOptions.always
+
+/// The delegated decorator over `inner`, its delegates the shop-daily table's.
+let private delegatedOver (inner: IFactStore) : DelegatedFactStore =
+    DelegatedFactStore.create
+        inner
+        (InMemoryBlobStorage())
+        (shopDelegates (tablesFor FactTableHistoryMode.AppendByRun DelegateFact.Destination))
+        (Some registry)
+        (fun () -> DateTime.UtcNow)
+
+let private freshScope () =
+    TestScope.resolved ("team-" + Guid.NewGuid().ToString("N"))
+
+/// The browse's head query of the guarded table: a branch, the table's
+/// lineage, a window of days. `query.Metric` is set per metric.
+let private headQueryOf (prefix: string list) (from: int) (until: int) : FactQuery = {
+    FactQuery.all with
+        SubjectBranch =
+            Some {
+                Hierarchy = "sites"
+                PathPrefix = if List.isEmpty prefix then None else Some prefix
+                Level = None
+            }
+        Method = Some(FactBrowseHandler.tableMethod (guarded FactTableHistoryMode.AppendByRun))
+        PeriodOverlaps = Some(period (dayStart from) (dayStart (until + 1)) None)
+}
+
+/// `store`'s `Query` for `metric` under `query`, as rows.
+let private queriedRows (store: IFactStore) (scope: ResolvedScope) (query: FactQuery) (metric: string) =
+    store.Query(
+        scope,
+        {
+            query with
+                Metric = Some(MetricRef metric)
+        }
+    )
+    |> TestScope.ok
+    |> Async.RunSynchronously
+    |> List.map FactSurfaceRow.ofFact
+
+/// The browse over `store`, judged by the platform's gate.
+let private browseOver (w: World) (store: IFactStore) =
+    let gate = FactDisclosureGate(store, InMemoryEventStore.InMemoryEventStore())
+
+    FactBrowseHandler.api
+        {
+            Tables = w.Tables
+            Writer = Some w.Writer
+            Store = store
+            Gate = gate :> IHeldFactDisclosureGate
+            Registry = Some registry
+            Clock = rowClock
+            Views = None
+        }
+        w.Scope
+        "reader"
+
+let private sliceOf (api: IFactBrowseApi) (prefix: string list) (from: int) (until: int) =
+    match
+        api.QuerySlice {
+            TableId = TableId
+            PeriodFrom = dayStart from
+            PeriodTo = dayStart (until + 1)
+            SubjectPrefix = prefix
+            Metrics = []
+        }
+        |> Async.RunSynchronously
+    with
+    | Ok slice -> slice
+    | Error e -> failtestf "slice: %s" e
+
+/// The north region's `metric` over `[from, until)`, at `grain`.
+let private seriesOf (api: IFactBrowseApi) (metric: string) (grain: string option) (from: DateTime) (until: DateTime) =
+    match
+        api.QuerySeries {
+            TableId = TableId
+            Metric = metric
+            SubjectPrefix = [ "north" ]
+            SubjectLevel = None
+            PeriodFrom = from
+            PeriodTo = until
+            MaxPoints = FactBrowseApi.MaxSeriesPoints
+            View = None
+            Grain = grain
+        }
+        |> Async.RunSynchronously
+    with
+    | Ok series -> series
+    | Error e -> failtestf "series of %s: %s" metric e
+
+let private rowReadTests = [
+    // The packs every row read binds, over a store whose metrics the
+    // decorator does not delegate: each is answered by the inner store's own
+    // row read, forwarded.
+    Contracts.IFactSeriesRowReadContract.tests "DelegatedFactStore over the blob store's surface" (fun () ->
+        let store = delegatedOver (surfaced ())
+
+        ({
+            Store = store
+            Rows = seriesRowsOf store
+            Scope = freshScope ()
+        }
+        : Contracts.IFactSeriesRowReadContract.SeriesRowHarness))
+
+    Contracts.IFactSliceRowReadContract.tests "DelegatedFactStore over the blob store's surface" (fun () ->
+        let store = delegatedOver (surfaced ())
+
+        ({
+            Store = store
+            Rows = sliceRowsOf store
+            Scope = freshScope ()
+        }
+        : Contracts.IFactSliceRowReadContract.SliceRowHarness))
+
+    test
+        "the decorator offers the inner store's row reads, forwards a read it does not delegate, and declines over a store that offers none" {
+        let spy = SeamSpy(surfaced ())
+        let store = delegatedOver spy
+        let scope = freshScope ()
+        let revenue = MetricRef "revenue"
+
+        let draft (sku: string) (m: int) : FactDraft = {
+            Subject = {
+                Hierarchy = "products"
+                Path = [ "acme"; sku ]
+            }
+            Metric = revenue
+            Value = scalar (decimal m)
+            Period =
+                period
+                    (DateTime(2026, m, 1, 0, 0, 0, DateTimeKind.Utc))
+                    (DateTime(2026, m + 1, 1, 0, 0, 0, DateTimeKind.Utc))
+                    None
+            Method = Computed("rollup", "1", "p0")
+            Evidence = {
+                ResultRef = None
+                InputHashes = [ sprintf "input-%s-%d" sku m ]
+                TriggerRef = None
+            }
+            Confidence = None
+            Disclosure = Surfaceable
+        }
+
+        for sku in [ "a1"; "a2" ] do
+            for m in 1..3 do
+                (store :> IFactStore).Assert(scope, draft sku m)
+                |> TestScope.ok
+                |> Async.RunSynchronously
+                |> ignore
+
+        let query = {
+            FactQuery.all with
+                Metric = Some revenue
+                Method = Some(Computed("rollup", "1", "p0"))
+        }
+
+        let expected =
+            (store :> IFactStore).Query(scope, query)
+            |> TestScope.ok
+            |> Async.RunSynchronously
+            |> List.map FactSurfaceRow.ofFact
+
+        let _, seriesBefore, slicesBefore = spy.Counts
+
+        Expect.equal
+            ((seriesRowsOf store).QuerySeriesRows(scope, query) |> Async.RunSynchronously)
+            (Some expected)
+            "the series row read is the inner store's, Query's facts as rows"
+
+        Expect.equal
+            ((sliceRowsOf store).QuerySliceRows(scope, query, [ revenue; MetricRef "units" ])
+             |> Async.RunSynchronously)
+            (Some [ revenue, expected; MetricRef "units", [] ])
+            "the slice row read is the inner store's"
+
+        let _, series, slices = spy.Counts
+
+        Expect.equal
+            (series - seriesBefore, slices - slicesBefore)
+            (1, 1)
+            "each read reached the inner store once, in its own form"
+
+        let bare = delegatedOver (factsOnly (surfaced ()))
+
+        Expect.isNone
+            ((seriesRowsOf bare).QuerySeriesRows(scope, query) |> Async.RunSynchronously)
+            "a store with no row read: declined"
+
+        Expect.isNone
+            ((sliceRowsOf bare).QuerySliceRows(scope, query, [ revenue ])
+             |> Async.RunSynchronously)
+            "a store with no row read: the slice declined"
+    }
+
+    test
+        "a delegated table's rows are Query's facts, cell for cell, for one metric and for several, and nothing is asserted" {
+        let w = guardedHistory ()
+        let asserts, _ = w.Mints.Counts
+        let held = factsHeld w
+
+        for prefix in [ []; [ "north" ]; watched ] do
+            for from, until in [ 1, 72; 2, 3; 70, 72 ] do
+                let query = headQueryOf prefix from until
+                let what = sprintf "prefix %A, days %d to %d" prefix from until
+
+                let expected =
+                    [ Sales; Visits ]
+                    |> List.map (fun m -> MetricRef m, queriedRows w.Store w.Scope query m)
+
+                Expect.isNonEmpty (snd expected.Head) (sprintf "%s: the table holds sales" what)
+
+                Expect.equal
+                    ((sliceRowsOf w.Store).QuerySliceRows(w.Scope, query, [ MetricRef Sales; MetricRef Visits ])
+                     |> Async.RunSynchronously)
+                    (Some expected)
+                    (sprintf "%s: the slice row read" what)
+
+                for metric, rows in expected do
+                    Expect.equal
+                        ((seriesRowsOf w.Store).QuerySeriesRows(w.Scope, { query with Metric = Some metric })
+                         |> Async.RunSynchronously)
+                        (Some rows)
+                        (sprintf "%s: the series row read of %s" what metric.Value)
+
+        let all = headQueryOf [] 1 72
+        let sales = queriedRows w.Store w.Scope all Sales
+        let visits = queriedRows w.Store w.Scope all Visits
+
+        Expect.isTrue (visits |> List.exists (fun r -> r.Value = Absent "not counted")) "an absent visits cell is a row"
+
+        Expect.isFalse
+            (sales
+             |> List.exists (fun r -> r.Member.Subject.Path = List.last shops && r.Member.PeriodFrom = dayStart 70))
+            "a shop with no row on a day has no cell"
+
+        Expect.contains
+            (visits |> List.map _.Disclosure)
+            (Disclosure.toString (Restricted "board-only"))
+            "the visits cells carry their column's classification"
+
+        Expect.isTrue
+            (sales |> List.exists (fun r -> r.Value = scalar (salesOn 0 2 + 3m)))
+            "the restated day reads its restatement"
+
+        Expect.isTrue
+            (sales
+             |> List.exists (fun r -> r.Member.MethodIdentity = Fact.methodIdentity (Imported "cert:north")))
+            "the imported day is in its certificate's lineage"
+
+        Expect.equal (fst w.Mints.Counts) asserts "nothing was asserted into the inner store"
+        Expect.equal (factsHeld w) held "the fact tier holds what it held"
+    }
+
+    test "the browse reads a delegated table as rows, and its slices, series and withheld cells are the fact read's" {
+        let w = guardedHistory ()
+        let spy = SeamSpy(w.Store)
+        let rows = browseOver w spy
+        let facts = browseOver w (factsOnly w.Store)
+
+        for prefix in [ []; [ "north" ]; watched ] do
+            let slice = sliceOf rows prefix 1 72
+            Expect.equal slice (sliceOf facts prefix 1 72) (sprintf "prefix %A: the slice, cell for cell" prefix)
+
+            if List.isEmpty prefix then
+                Expect.isGreaterThan slice.WithheldCount 0 "the restricted column is withheld"
+
+        for metric in [ Sales; Visits ] do
+            Expect.equal
+                (seriesOf rows metric None (dayStart 1) (dayStart 73))
+                (seriesOf facts metric None (dayStart 1) (dayStart 73))
+                (sprintf "the %s series" metric)
+
+        // Whole ISO weeks around the history, summed after the gate.
+        let monday (y: int) (m: int) (d: int) =
+            DateTime(y, m, d, 0, 0, 0, DateTimeKind.Utc)
+
+        Expect.equal
+            (seriesOf rows Sales (Some FactPeriodGrain.IsoWeek) (monday 2025 12 29) (monday 2026 3 16))
+            (seriesOf facts Sales (Some FactPeriodGrain.IsoWeek) (monday 2025 12 29) (monday 2026 3 16))
+            "the sales series by week"
+
+        let queries, _, slices = spy.Counts
+        Expect.equal queries 0 "no fact was read: every head was a row"
+        Expect.isGreaterThan slices 0 "the slices were read in the slice form"
+    }
+
+    test "a slice of several delegated metrics reads the table once, as a read of one metric does" {
+        let w = guardedHistory ()
+        compact w |> ignore
+        let asserts, _ = w.Mints.Counts
+
+        let tableReads (read: DelegatedFactStore -> unit) =
+            let mark = w.Storage.Now
+            read (freshOver w)
+            (Split.Since(w.Storage.Now, mark)).Table.Reads
+
+        for prefix in [ watched; [] ] do
+            let query = headQueryOf prefix 1 72
+            let what = sprintf "prefix %A" prefix
+
+            let one =
+                tableReads (fun store ->
+                    (seriesRowsOf store)
+                        .QuerySeriesRows(
+                            w.Scope,
+                            {
+                                query with
+                                    Metric = Some(MetricRef Sales)
+                            }
+                        )
+                    |> Async.RunSynchronously
+                    |> ignore)
+
+            let both =
+                tableReads (fun store ->
+                    (sliceRowsOf store).QuerySliceRows(w.Scope, query, [ MetricRef Sales; MetricRef Visits ])
+                    |> Async.RunSynchronously
+                    |> ignore)
+
+            let perMetric =
+                tableReads (fun store ->
+                    for metric in [ Sales; Visits ] do
+                        queriedRows store w.Scope query metric |> ignore)
+
+            Expect.isGreaterThan one 0 (sprintf "%s: the read reads the table" what)
+            Expect.equal both one (sprintf "%s: two metrics read what one does" what)
+            Expect.isGreaterThan perMetric one (sprintf "%s: a fact read a metric reads more" what)
+
+        Expect.equal (fst w.Mints.Counts) asserts "nothing was asserted into the inner store"
+    }
+]
+
+/// The row read packs over the PostgreSQL store under the decorator: the
+/// store's own row reads, forwarded. One Pending case without
+/// `TOOLUP_TEST_POSTGRES`, never Failed.
+let private liveRowReadTests =
+    let name = "the row read over the PostgreSQL store (live)"
+
+    match Environment.GetEnvironmentVariable "TOOLUP_TEST_POSTGRES" with
+    | null
+    | "" -> testList name [ ptestCase "skipped — TOOLUP_TEST_POSTGRES not set" <| fun _ -> () ]
+    | conn ->
+        let dataSource = NpgsqlDataSource.Create conn
+
+        let options = {
+            PostgresFactStoreOptions.defaults with
+                Table = "toolup_facts_delegated_rows"
+        }
+
+        let postgres () : IFactStore =
+            PostgresFactStore.createWithDataSource
+                dataSource
+                options
+                (InMemoryEventStore.InMemoryEventStore())
+                None
+                (fun () -> DateTime.UtcNow)
+            :> IFactStore
+
+        testList name [
+            Contracts.IFactSeriesRowReadContract.tests "DelegatedFactStore over PostgresFactStore" (fun () ->
+                let store = delegatedOver (postgres ())
+
+                ({
+                    Store = store
+                    Rows = seriesRowsOf store
+                    Scope = freshScope ()
+                }
+                : Contracts.IFactSeriesRowReadContract.SeriesRowHarness))
+
+            Contracts.IFactSliceRowReadContract.tests "DelegatedFactStore over PostgresFactStore" (fun () ->
+                let store = delegatedOver (postgres ())
+
+                ({
+                    Store = store
+                    Rows = sliceRowsOf store
+                    Scope = freshScope ()
+                }
+                : Contracts.IFactSliceRowReadContract.SliceRowHarness))
+        ]
+
 let tests =
     testSequenced
     <| testList "Phase 1542 — a delegated day-grain table over a year of daily deliveries" [
@@ -2368,4 +2893,8 @@ let tests =
         testList "the period index" indexTests
 
         testList "blocks a series read reads after the maintenance call" blockTests
+
+        testList "the row read" rowReadTests
+
+        liveRowReadTests
     ]

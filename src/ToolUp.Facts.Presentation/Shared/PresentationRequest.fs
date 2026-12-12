@@ -403,6 +403,7 @@ module PresentationRequest =
             PeriodTo = until
             MaxPoints = maxPoints
             View = request.View
+            Grain = None
         }
 
         if followsDelivery request then
