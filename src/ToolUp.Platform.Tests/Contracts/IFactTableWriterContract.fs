@@ -2332,17 +2332,8 @@ let private conditionalBindings: (string * (unit -> IBlobStorage * (unit -> unit
     "in-memory", (fun () -> InMemoryBlobStorage.InMemoryBlobStorage() :> IBlobStorage, ignore)
     "local file",
     (fun () ->
-        let dir =
-            IO.Path.Combine(IO.Path.GetTempPath(), "toolup-race-" + Guid.NewGuid().ToString("N"))
-
-        IO.Directory.CreateDirectory dir |> ignore
-
-        LocalFileStorage.LocalFileStorage(dir) :> IBlobStorage,
-        (fun () ->
-            try
-                IO.Directory.Delete(dir, true)
-            with _ ->
-                ()))
+        let dir = ToolUp.Platform.Testing.TempDir.create "race"
+        LocalFileStorage.LocalFileStorage(dir.Path) :> IBlobStorage, (fun () -> (dir :> IDisposable).Dispose()))
 ]
 
 // ─── The schedule explorer ───────────────────────────────────────────
