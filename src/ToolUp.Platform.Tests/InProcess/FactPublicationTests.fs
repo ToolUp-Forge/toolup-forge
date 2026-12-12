@@ -3,9 +3,7 @@
 
 module ToolUp.Platform.Tests.InProcess.FactPublicationTests
 
-// Phase 971 - Facts: a refused ledger delete fails the consolidation.
-
-// ─── Phase 897 — team-to-team fact publication ───────────────────────
+// ─── Team-to-team fact publication ───────────────────────────────────
 //
 // What this pack pins, one list each:
 //
@@ -227,7 +225,7 @@ type private World = {
     Storage: InMemoryBlobStorage
     Events: IEventStore
     Writer: IFactTableWriter
-    /// Phase 935 — a second service over the same substrate, as a restarted
+    /// A second service over the same substrate, as a restarted
     /// process builds it: durable over `carrier`, or in process without one.
     Restart: ScopeCarrier option -> IFactPublication
 }
@@ -237,17 +235,17 @@ type private WorldOptions = {
     OutputLevel: TeamVisibilityLevel option
     Signing: PublicationSigning
     Verifier: (ISecretStore -> IArtefactVerifier) option
-    /// Decorates the table writer the world composes (Phase 932): the
+    /// Decorates the table writer the world composes: the
     /// writer the publication service is handed is the decorated one.
     Decorate: IFactTableWriter -> IFactTableWriter
-    /// Phase 935 — build the service with a carrier over the world's own
+    /// Build the service with a carrier over the world's own
     /// key ring, so grants persist.
     Durable: bool
-    /// Phase 938 — bind the TARGET table to the delegate writer (Phase 889)
+    /// Bind the TARGET table to the delegate writer
     /// and compose the delegated store over the fact store, so a
     /// consolidation lands in a table no default writer holds.
     DelegateTarget: bool
-    /// Phase 971 - wraps the storage the publication service is handed (and
+    /// Wraps the storage the publication service is handed (and
     /// only that), so a pin can refuse the service's own deletes.
     PublicationStorage: BlobStorage.IBlobStorage -> BlobStorage.IBlobStorage
 }
@@ -1235,7 +1233,7 @@ let private auditTests =
         }
     ]
 
-// ─── 6. Consolidation runs keep the composed writer (Phase 932) ─────
+// ─── 6. Consolidation runs keep the composed writer ─────────────────
 
 /// Records every notification a channel is handed, by scope.
 type private RecordingChannel() =
@@ -1352,7 +1350,7 @@ let private composedWriterTests =
     ]
 
 
-// ─── 7. Grants survive a restart (Phase 935) ─────────────────────────
+// ─── 7. Grants survive a restart ─────────────────────────────────────
 
 /// A carrier over the key ring the world's own storage persists — what a
 /// restarted process builds over the same deployment.
@@ -1518,7 +1516,7 @@ let private restartTests =
             | other -> failtestf "expected the south grant, got %d" other.Length
         }
 
-        // Phase 964 — the store keeps the record outright, so a party that
+        // The store keeps the record outright, so a party that
         // can write it can put back a copy from before a withdrawal. Its
         // tokens were issued by this deployment for this grant and these
         // consents, so they redeem; only the audit trail says the record is
@@ -1603,7 +1601,7 @@ let private restartTests =
         }
     ]
 
-// ─── 8. A consolidation into a delegate-bound table (Phase 938) ──────
+// ─── 8. A consolidation into a delegate-bound table ──────────────────
 
 /// The target's current facts for one cell, asked of the COMPOSED store at
 /// the cell's subject — a point read, which a delegated table answers by
@@ -1629,7 +1627,7 @@ let private delegateTargetTests =
             commitSource w north [ row "sku-1" 100m 10m; row "sku-2" 300m 30m ]
             let grant = grantInForce w north
 
-            // Red before Phase 938: the consolidation was refused here with
+            // This consolidation was once refused here with
             // FactTableNotBoundHere, because only the default writer read a
             // staged provenance.
             let receipt = published w north grant.GrantId
@@ -1912,7 +1910,7 @@ let tests =
         startupTests
     ]
 
-// ─── Phase 971 - a refused ledger delete is the consolidation's failure ──
+// ─── A refused ledger delete is the consolidation's failure ──────────
 //
 // A withdrawn origin's ledger entry goes after the target table commits.
 // A refused delete used to be discarded, so the refresh reported the origin
