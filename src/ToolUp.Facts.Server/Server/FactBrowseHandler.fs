@@ -1112,10 +1112,16 @@ module FactBrowseHandler =
         | (:? IFactSeriesRowRead as store), (:? IHeldFactRowDisclosureGate as gate) -> Some(store, gate)
         | _ -> None
 
+    /// Two heads sharing a subject and period (only two
+    /// overlapping-but-unequal extents can) are one, the later `AsOf`.
+    let private distinctHeads (heads: SeriesHead list) : SeriesHead list =
+        heads
+        |> List.groupBy (fun h -> h.Subject.Path, h.PeriodFrom, h.PeriodTo)
+        |> List.map (fun (_, group) -> group |> List.maxBy _.AsOf)
+
     /// One metric's heads for a head query: as surface rows in the row form
     /// (one snapshot download, no fact), otherwise as facts — the same
-    /// heads either way. Two heads sharing a subject and period (only two
-    /// overlapping-but-unequal extents can) are one, the later `AsOf`.
+    /// heads either way.
     let private readHeads
         (deps: FactBrowseDeps)
         (scope: ResolvedScope)
@@ -1136,10 +1142,45 @@ module FactBrowseHandler =
                     return facts |> List.map SeriesHead.ofFact
             }
 
-            return
-                heads
-                |> List.groupBy (fun h -> h.Subject.Path, h.PeriodFrom, h.PeriodTo)
-                |> List.map (fun (_, group) -> group |> List.maxBy _.AsOf)
+            return distinctHeads heads
+        }
+
+    /// Every metric's heads for a slice, in the order of `metrics`: one call
+    /// in the row form when the store reads several metrics at once
+    /// (`IFactSliceRowRead`), otherwise each metric's head query in turn — the
+    /// same heads either way. `queryOf` is a metric's head query.
+    let private readSliceHeads
+        (deps: FactBrowseDeps)
+        (scope: ResolvedScope)
+        (queryOf: string -> FactQuery)
+        (metrics: string list)
+        : Async<(string * SeriesHead list) list> =
+        async {
+            let refs = metrics |> List.map MetricRef
+
+            let! groups =
+                match rowForm deps, deps.Store, metrics with
+                | Some _, (:? IFactSliceRowRead as store), first :: _ ->
+                    store.QuerySliceRows(scope, queryOf first, refs)
+                | _ -> async.Return None
+
+            match groups with
+            | Some groups when List.map fst groups = refs ->
+                return
+                    List.map2
+                        (fun metric (_, rows) -> metric, rows |> List.map (SeriesHead.ofRow metric) |> distinctHeads)
+                        metrics
+                        groups
+            | _ ->
+                let! perMetric =
+                    metrics
+                    |> List.map (fun metric -> async {
+                        let! heads = readHeads deps scope metric (queryOf metric)
+                        return metric, heads
+                    })
+                    |> Async.Sequential
+
+                return List.ofArray perMetric
         }
 
     /// The gate over a read's heads: one row-form call over the heads read
@@ -1305,19 +1346,25 @@ module FactBrowseHandler =
     /// One view slice. See the `FactBrowseApi` header for the
     /// contract; what the handler decides is recorded here:
     ///
-    /// - **The read is the series read, once per metric.** Each metric's
-    ///   heads come from the same head query `QuerySeries` asks
-    ///   (`headQuery`): the table's lineage, the branch at the table's level,
-    ///   the period overlap. On the blob store with the row-form gate that is
-    ///   one surface download per metric and no fact; otherwise the heads
-    ///   are read as facts, exactly as the series read falls back.
+    /// - **The read is the series read, for every metric at once.** Each
+    ///   metric's heads are the answer to the same head query `QuerySeries`
+    ///   asks (`headQuery`): the table's lineage, the branch at the table's
+    ///   level, the period overlap. With the row-form gate and a store that
+    ///   reads several metrics at once (`IFactSliceRowRead`) the slice is one
+    ///   call — one statement on PostgreSQL, one census and a surface download
+    ///   per metric on the blob store — and no fact. A store that offers only
+    ///   the series row read is asked a metric at a time, and without the row
+    ///   form the heads are read as facts, exactly as the series read falls
+    ///   back.
     /// - **The run stamp is read first**, before any head, so a run that
     ///   commits during the read leaves a stamp OLDER than the data: the next
     ///   check sees it move and the slice is read again. The other order
     ///   could hand a client a stamp newer than its data, which nothing
     ///   would ever correct.
     /// - **The cap is checked before the gate**, over every metric's heads,
-    ///   so a refusal reveals only a count.
+    ///   so a refusal reveals only a count. It is judged on the heads the
+    ///   read returned: no store counts a slice before reading it, since the
+    ///   count would be a second read of the same rows.
     /// - **The ranking positions are the drill-down's.** Each metric's
     ///   comparable heads are ranked over the whole slice by
     ///   `PopulationRanking.rankBy` — the population read's own order, value
@@ -1363,17 +1410,14 @@ module FactBrowseHandler =
                     let! listingRow = listing deps scope table
 
                     let! perMetric =
-                        metrics
-                        |> List.map (fun metric -> async {
-                            let query =
-                                headQuery table request.SubjectPrefix depth metric request.PeriodFrom request.PeriodTo
+                        readSliceHeads
+                            deps
+                            scope
+                            (fun metric ->
+                                headQuery table request.SubjectPrefix depth metric request.PeriodFrom request.PeriodTo)
+                            metrics
 
-                            let! heads = readHeads deps scope metric query
-                            return metric, heads
-                        })
-                        |> Async.Sequential
-
-                    let cellCount = perMetric |> Array.sumBy (snd >> List.length)
+                    let cellCount = perMetric |> List.sumBy (snd >> List.length)
 
                     if cellCount > FactBrowseApi.MaxSliceCells then
                         return
@@ -1534,10 +1578,10 @@ module FactBrowseHandler =
         }
 
     /// The browse dependencies the request's composition holds, or `None`
-    /// when the fact store or its disclosure gate is not composed. Phase
-    /// 1132 — public, so another in-process reader of the fact tables (the
-    /// render tools) takes them as a value from this one resolution rather
-    /// than resolving the container itself.
+    /// when the fact store or its disclosure gate is not composed. Public,
+    /// so another in-process reader of the fact tables (the render tools)
+    /// takes them as a value from this one resolution rather than resolving
+    /// the container itself.
     let factBrowseDeps (ctx: HttpContext) : FactBrowseDeps option =
         match serviceOf<IFactStore> ctx, serviceOf<IFactDisclosureGate> ctx with
         | Some store, Some gate ->

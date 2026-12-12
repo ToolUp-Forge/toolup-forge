@@ -1468,15 +1468,26 @@ type BlobFactStore
     // machine's zone, so the row and the fact could disagree about the
     // instant itself.
 
-    /// The rows a metric-only, one-method, current-heads query returns, in
-    /// the order `Query` returns its facts; `None` when the surface cannot
-    /// answer it — the caller then queries facts, which is always right.
-    let surfaceSeriesRows (scopeId: string) (query: FactQuery) : Async<FactSurfaceRow list option> = async {
-        match query.Subject, query.Metric, query.Method with
-        | None, Some metric, Some _ when surfaceOptions.Enabled && query.AsOf.IsNone && not query.IncludeSuperseded ->
-            let t = clock().ToUniversalTime()
-            let! names = storage.List(scopeId, factsPrefix)
+    /// Whether the rows can answer a query, whatever its metric: one method,
+    /// no subject, current heads, now.
+    let rowsMayAnswer (query: FactQuery) =
+        query.Subject.IsNone
+        && query.Method.IsSome
+        && surfaceOptions.Enabled
+        && query.AsOf.IsNone
+        && not query.IncludeSuperseded
 
+    /// The rows one metric's query returns at `t` over the census `names`,
+    /// in the order `Query` returns its facts; `None` when the surface cannot
+    /// answer it.
+    let surfaceRowsAt
+        (scopeId: string)
+        (query: FactQuery)
+        (metric: MetricRef)
+        (t: DateTime)
+        (names: string list)
+        : Async<FactSurfaceRow list option> =
+        async {
             match! surfaceAdmitted scopeId query metric false t names with
             | None -> return None
             | Some chosen ->
@@ -1502,8 +1513,46 @@ type BlobFactStore
                         |> List.filter overlaps
                         |> List.sortBy (fun r -> r.Member.Subject.Hierarchy, r.Member.PeriodFrom)
                         |> Some
+        }
+
+    /// The rows a metric-only, one-method, current-heads query returns, in
+    /// the order `Query` returns its facts; `None` when the surface cannot
+    /// answer it — the caller then queries facts, which is always right.
+    let surfaceSeriesRows (scopeId: string) (query: FactQuery) : Async<FactSurfaceRow list option> = async {
+        match query.Metric with
+        | Some metric when rowsMayAnswer query ->
+            let t = clock().ToUniversalTime()
+            let! names = storage.List(scopeId, factsPrefix)
+            return! surfaceRowsAt scopeId query metric t names
         | _ -> return None
     }
+
+    /// `surfaceSeriesRows` for each of `metrics`, at one instant over one
+    /// census: the listing is read once for the slice, and each metric's
+    /// surface once. `None` when any metric's surface cannot answer.
+    let surfaceSliceRows
+        (scopeId: string)
+        (query: FactQuery)
+        (metrics: MetricRef list)
+        : Async<(MetricRef * FactSurfaceRow list) list option> =
+        async {
+            match metrics with
+            | _ :: _ when rowsMayAnswer query ->
+                let t = clock().ToUniversalTime()
+                let! names = storage.List(scopeId, factsPrefix)
+
+                let rec read (answered: (MetricRef * FactSurfaceRow list) list) (remaining: MetricRef list) = async {
+                    match remaining with
+                    | [] -> return Some(List.rev answered)
+                    | metric :: rest ->
+                        match! surfaceRowsAt scopeId { query with Metric = Some metric } metric t names with
+                        | None -> return None
+                        | Some rows -> return! read ((metric, rows) :: answered) rest
+                }
+
+                return! read [] metrics
+            | _ -> return None
+        }
 
     /// Answer a fact query: the candidates — through the metric surface for
     /// a current-heads query naming a metric and no subject,
@@ -2247,6 +2296,10 @@ type BlobFactStore
 
     interface IFactSeriesRowRead with
         member _.QuerySeriesRows(scope: ResolvedScope, query: FactQuery) = surfaceSeriesRows scope.ScopeId query
+
+    interface IFactSliceRowRead with
+        member _.QuerySliceRows(scope: ResolvedScope, query: FactQuery, metrics: MetricRef list) =
+            surfaceSliceRows scope.ScopeId query metrics
 
     interface IFactStore with
 

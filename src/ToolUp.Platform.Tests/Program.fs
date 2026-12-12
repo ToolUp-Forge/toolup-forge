@@ -702,6 +702,7 @@ let private registeredTests =
         ConversationListingTests.tests
         ConversationVisibilityTests.tests
         FactBrowseTests.tests
+        PostgresFactStoreTests.sliceReadTests
         FactDeclarationsValidatorTests.tests
         DelegateFactTests.tests
         DelegateDailyHistoryTests.tests

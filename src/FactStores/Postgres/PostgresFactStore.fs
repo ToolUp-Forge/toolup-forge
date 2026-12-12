@@ -110,7 +110,9 @@ open ToolUp.Platform.Compose
 // row those columns answer. A row whose `disclosure` is null was written
 // before the columns existed, and a head with no magnitude is not a scalar:
 // each is read from its payload. The rows are `Query`'s answer to the same
-// query, row for fact and in order.
+// query, row for fact and in order. The browse's slice read is the same
+// statement over every metric the slice carries (`IFactSliceRowRead`), split
+// by the metric column it projects: one read of the table for the slice.
 //
 // Only the top-k facts are read in full. A point read's listing order is
 // the contract's (hierarchy, metric, period start); ties, which the
@@ -217,6 +219,9 @@ type internal RowFilter = {
     /// Drop a row whose path starts with any of these.
     PathExclude: string list list option
     Metric: string option
+    /// Admit a row of any of these metrics; read only where `Metric` is
+    /// `None`.
+    MetricAnyOf: string list option
     Period: TemporalExtent option
     MethodIdentity: string option
     Threshold: ValueThreshold option
@@ -235,6 +240,7 @@ module internal RowFilter =
         PathAnyOf = None
         PathExclude = None
         Metric = None
+        MetricAnyOf = None
         Period = None
         MethodIdentity = None
         Threshold = None
@@ -339,11 +345,12 @@ module Sql =
         $"{alias}.fact_id, {alias}.hierarchy, {alias}.path, {alias}.magnitude::text, {alias}.period_from_ticks, {alias}.period_to_ticks, {alias}.as_of_ticks, {alias}.method_identity"
 
     /// The row read's projection: the member columns, the classification and
-    /// the period label, and the payload only for a row they cannot answer
-    /// (one written before the columns, or a head with no magnitude).
+    /// the period label, the payload only for a row they cannot answer
+    /// (one written before the columns, or a head with no magnitude), and the
+    /// metric, which splits a read of several metrics.
     let internal seriesRowColumns =
         memberColumns "f"
-        + ", f.disclosure, f.period_label, CASE WHEN f.disclosure IS NULL OR f.magnitude IS NULL THEN f.payload END"
+        + ", f.disclosure, f.period_label, CASE WHEN f.disclosure IS NULL OR f.magnitude IS NULL THEN f.payload END, f.metric"
 
     /// A disjunction of path-prefix tests over `alias`, one per branch, each
     /// binding two parameters named for the branch's position. The empty
@@ -367,6 +374,11 @@ module Sql =
     /// as the rows it bounds, whatever wrote them.
     let internal longestPeriod (table: string) =
         $"(SELECT max(sp.period_to_ticks - sp.period_from_ticks) FROM {table} sp WHERE sp.scope = @scope AND sp.metric = @metric)"
+
+    /// The longest period any of `@metrics` holds: `longestPeriod` once per
+    /// metric, so each is still one index row, and the largest of them.
+    let internal longestPeriodOfAny (table: string) =
+        $"(SELECT max(l.longest) FROM unnest(@metrics) AS m(metric) CROSS JOIN LATERAL (SELECT max(sp.period_to_ticks - sp.period_from_ticks) AS longest FROM {table} sp WHERE sp.scope = @scope AND sp.metric = m.metric) l)"
 
     /// The filter clauses of `filter` over `alias`, each prefixed ` AND `.
     ///
@@ -399,17 +411,25 @@ module Sql =
         | Some(_ :: _ as branches) -> add ("NOT " + pathAnyOf alias "excluded_path" branches)
         | _ -> ()
 
-        filter.Metric |> Option.iter (fun _ -> add $"{alias}.metric = @metric")
+        let longest =
+            match filter.Metric, filter.MetricAnyOf with
+            | Some _, _ ->
+                add $"{alias}.metric = @metric"
+                Some(longestPeriod table)
+            | None, Some _ ->
+                add $"{alias}.metric = ANY(@metrics)"
+                Some(longestPeriodOfAny table)
+            | None, None -> None
 
         filter.Period
         |> Option.iter (fun _ ->
             add $"{alias}.period_from_ticks < @period_to AND @period_from < {alias}.period_to_ticks"
 
-            if filter.SpanBounded && filter.Metric.IsSome then
-                let longest = longestPeriod table
-
+            match longest with
+            | Some longest when filter.SpanBounded ->
                 add
-                    $"{alias}.period_from_ticks > @period_from - {longest} AND {alias}.period_to_ticks < @period_to + {longest}")
+                    $"{alias}.period_from_ticks > @period_from - {longest} AND {alias}.period_to_ticks < @period_to + {longest}"
+            | _ -> ())
 
         filter.MethodIdentity
         |> Option.iter (fun _ -> add $"{alias}.method_identity = @method")
@@ -818,7 +838,10 @@ type PostgresFactStore
         filter.PathAnyOf |> Option.iter (bindBranches "any_path")
         filter.PathExclude |> Option.iter (bindBranches "excluded_path")
 
-        filter.Metric |> Option.iter (addText cmd "metric")
+        match filter.Metric, filter.MetricAnyOf with
+        | Some metric, _ -> addText cmd "metric" metric
+        | None, Some metrics -> addTextArray cmd "metrics" metrics
+        | None, None -> ()
 
         filter.Period
         |> Option.iter (fun p ->
@@ -1004,38 +1027,41 @@ type PostgresFactStore
     // ─── The series read answered from columns ────────────────────────
 
     // Every row a series-row reader holds, in the `Sql.seriesRowColumns`
-    // order: from its columns, or, where the payload came back, from the
-    // fact it holds.
-    let readSeriesRows (cmd: NpgsqlCommand) : Async<FactSurfaceRow list> = async {
+    // order, with its metric: from its columns, or, where the payload came
+    // back, from the fact it holds.
+    let readSeriesRows (cmd: NpgsqlCommand) : Async<(string * FactSurfaceRow) list> = async {
         use! reader = cmd.ExecuteReaderAsync() |> Async.AwaitTask
-        let rows = ResizeArray<FactSurfaceRow>()
+        let rows = ResizeArray<string * FactSurfaceRow>()
 
         let rec loop () = async {
             let! more = reader.ReadAsync() |> Async.AwaitTask
 
             if more then
-                if reader.IsDBNull 10 then
-                    let magnitude = parseDecimal (reader.GetString 3)
+                let row =
+                    if reader.IsDBNull 10 then
+                        let magnitude = parseDecimal (reader.GetString 3)
 
-                    rows.Add {
-                        Member = {
-                            FactId = reader.GetString 0
-                            Subject = {
-                                Hierarchy = reader.GetString 1
-                                Path = reader.GetFieldValue<string[]> 2 |> List.ofArray
+                        {
+                            Member = {
+                                FactId = reader.GetString 0
+                                Subject = {
+                                    Hierarchy = reader.GetString 1
+                                    Path = reader.GetFieldValue<string[]> 2 |> List.ofArray
+                                }
+                                Magnitude = Some magnitude
+                                PeriodFrom = utc (reader.GetInt64 4)
+                                PeriodTo = utc (reader.GetInt64 5)
+                                AsOf = utc (reader.GetInt64 6)
+                                MethodIdentity = reader.GetString 7
                             }
-                            Magnitude = Some magnitude
-                            PeriodFrom = utc (reader.GetInt64 4)
-                            PeriodTo = utc (reader.GetInt64 5)
-                            AsOf = utc (reader.GetInt64 6)
-                            MethodIdentity = reader.GetString 7
+                            Disclosure = reader.GetString 8
+                            Label = if reader.IsDBNull 9 then None else Some(reader.GetString 9)
+                            Value = Scalar(DecimalText.ofDecimal magnitude)
                         }
-                        Disclosure = reader.GetString 8
-                        Label = if reader.IsDBNull 9 then None else Some(reader.GetString 9)
-                        Value = Scalar(DecimalText.ofDecimal magnitude)
-                    }
-                else
-                    rows.Add(FactSurfaceRow.ofFact (readRow (reader.GetString 10) (reader.GetString 0)))
+                    else
+                        FactSurfaceRow.ofFact (readRow (reader.GetString 10) (reader.GetString 0))
+
+                rows.Add((reader.GetString 11, row))
 
                 return! loop ()
         }
@@ -1044,38 +1070,72 @@ type PostgresFactStore
         return List.ofSeq rows
     }
 
-    // `Query`'s answer to a one-metric, one-method query with no subject and
-    // no superseded facts, as rows: the same visible heads at the same
-    // instant, the method pushed down rather than filtered after, in the same
-    // order (content address, then hierarchy and period start; the metric is
-    // the query's). Any other query, a table without the row columns, and a
-    // fault met reading, answer `None`, and the caller reads facts.
+    // `Query`'s answer, as rows, to a one-method query with no subject and no
+    // superseded facts, for each of `metrics`: one statement over the same
+    // visible heads at the same instant, the method and the metrics pushed
+    // down rather than filtered after, each metric's rows in `Query`'s order
+    // (content address, then hierarchy and period start). Any other query, a
+    // table without the row columns, and a fault met reading, answer `None`,
+    // and the caller reads facts.
+    let querySliceRows
+        (scopeId: string)
+        (query: FactQuery)
+        (metrics: MetricRef list)
+        : Async<(MetricRef * FactSurfaceRow list) list option> =
+        async {
+            match query.Subject, query.Method, metrics with
+            | None, Some method, _ :: _ when rowColumns && not query.IncludeSuperseded ->
+                try
+                    let t = query.AsOf |> Option.defaultValue (clock().ToUniversalTime())
+
+                    // One metric is the one-metric statement, unchanged.
+                    let one, several =
+                        match metrics |> List.map _.Value |> List.distinct with
+                        | [ metric ] -> Some metric, None
+                        | distinct -> None, Some distinct
+
+                    let filter = {
+                        pointFilter query with
+                            Metric = one
+                            MetricAnyOf = several
+                            MethodIdentity = Some(Fact.methodIdentity method)
+                    }
+
+                    let! rows =
+                        withConnection (fun conn -> async {
+                            use cmd = command (Sql.visibleAt table Sql.seriesRowColumns filter) conn null
+                            bindVisible scopeId t filter cmd
+                            return! readSeriesRows cmd
+                        })
+
+                    let byMetric =
+                        rows
+                        |> List.groupBy fst
+                        |> List.map (fun (metric, group) -> metric, List.map snd group)
+                        |> Map.ofList
+
+                    return
+                        metrics
+                        |> List.map (fun metric ->
+                            metric,
+                            byMetric
+                            |> Map.tryFind metric.Value
+                            |> Option.defaultValue []
+                            |> List.sortWith (fun a b -> String.CompareOrdinal(a.Member.FactId, b.Member.FactId))
+                            |> List.sortBy (fun r -> r.Member.Subject.Hierarchy, r.Member.PeriodFrom))
+                        |> Some
+                with _ ->
+                    return None
+            | _ -> return None
+        }
+
+    // The one-metric case of `querySliceRows`, which is the same statement.
     let querySeriesRows (scopeId: string) (query: FactQuery) : Async<FactSurfaceRow list option> = async {
-        match query.Subject, query.Metric, query.Method with
-        | None, Some _, Some method when rowColumns && not query.IncludeSuperseded ->
-            try
-                let t = query.AsOf |> Option.defaultValue (clock().ToUniversalTime())
-
-                let filter = {
-                    pointFilter query with
-                        MethodIdentity = Some(Fact.methodIdentity method)
-                }
-
-                let! rows =
-                    withConnection (fun conn -> async {
-                        use cmd = command (Sql.visibleAt table Sql.seriesRowColumns filter) conn null
-                        bindVisible scopeId t filter cmd
-                        return! readSeriesRows cmd
-                    })
-
-                return
-                    rows
-                    |> List.sortWith (fun a b -> String.CompareOrdinal(a.Member.FactId, b.Member.FactId))
-                    |> List.sortBy (fun r -> r.Member.Subject.Hierarchy, r.Member.PeriodFrom)
-                    |> Some
-            with _ ->
-                return None
-        | _ -> return None
+        match query.Metric with
+        | Some metric ->
+            let! groups = querySliceRows scopeId query [ metric ]
+            return groups |> Option.map (List.exactlyOne >> snd)
+        | None -> return None
     }
 
     // ─── Population read ──────────────────────────────────────────────
@@ -1815,6 +1875,10 @@ type PostgresFactStore
 
     interface IFactSeriesRowRead with
         member _.QuerySeriesRows(scope: ResolvedScope, query: FactQuery) = querySeriesRows scope.ScopeId query
+
+    interface IFactSliceRowRead with
+        member _.QuerySliceRows(scope: ResolvedScope, query: FactQuery, metrics: MetricRef list) =
+            querySliceRows scope.ScopeId query metrics
 
     interface IFactStore with
 
