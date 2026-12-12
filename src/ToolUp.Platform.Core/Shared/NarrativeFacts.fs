@@ -1,22 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) Andrew J. Willshire / ToolUp Analytics Ltd (UK)
 
-/// Phase 521 — fact references carried by narrative `Metric` spans.
+/// The references a narrative cites, as one typed algebra.
 ///
 /// The wiring that turns a knowledge bank of prose and a fact base from
 /// two parallel stores into one graph (plan D4): a narrative *references*
-/// facts (via `InlineSpan.Metric`'s optional `factRef`) rather than
-/// copying them, so citing a narrative transitively cites its facts and a
-/// superseded fact mechanically identifies every stale narrative that
-/// quotes it.
+/// what it states (an `InlineSpan.Metric`'s optional reference, a chart
+/// `Component`'s `factRefs` binding) rather than copying it, so citing a
+/// narrative transitively cites its references and a superseded fact
+/// mechanically identifies every stale narrative that quotes it.
 ///
 /// This module is the pure, dependency-free walk over that reference set:
-/// it collects the fact ids a document / section cites, and — given a set
-/// of ids known to be superseded — flags the citing document for
-/// staleness. Flagging only: a superseded fact never rewrites a narrative
-/// (plan D4). Fact ids are opaque strings, so this module takes no
-/// dependency on the fact companion's types (GP 1); a caller holding the
-/// fact store resolves the supersession heads and passes them in.
+/// it collects the references a document / section cites, reads each as a
+/// `CitationRef` of one of seven kinds, writes a set of them into chunk
+/// metadata and reads it back, and — given a set of ids known to be
+/// superseded — flags the citing document for staleness. Flagging only: a
+/// superseded fact never rewrites a narrative (plan D4). References are
+/// opaque strings, so this module takes no dependency on the fact
+/// companion's types (GP 1); a caller holding the fact store resolves the
+/// supersession heads and passes them in.
 module ToolUp.Platform.Narrative.NarrativeFacts
 
 /// A narrative flagged as potentially stale because it cites a fact that
@@ -31,8 +33,162 @@ type StaleNarrativeFlag = {
     SupersededByFactId: string option
 }
 
-/// The fact ids referenced by one inline span (recursing into `Link`
-/// content). Only a `Metric` with `Some factRef` contributes.
+/// The `Component` prop carrying the references a chart draws from: a list
+/// separated by commas, semicolons or whitespace.
+[<Literal>]
+let FactRefsProp = "factRefs"
+
+/// The `Component` prop a redacted chart names its withheld bindings in.
+[<Literal>]
+let WithheldProp = "withheld"
+
+/// The references a `Component`'s `factRefs` value binds, in order.
+let componentReferences (value: string) : string list =
+    value.Split([| ','; ' '; ';'; '\n'; '\r'; '\t' |], System.StringSplitOptions.RemoveEmptyEntries)
+    |> List.ofArray
+
+/// One reference a narrative cites, by kind. A Fact is cited by its bare id;
+/// every other kind is written `<kind>:<id>`, and a query commitment of a
+/// session `session:<session id>:<commitment>`. The union is closed: a
+/// reference of any other kind does not read as a `CitationRef`, and a door
+/// that judges citations refuses it.
+[<RequireQualifiedAccess>]
+type CitationRef =
+    /// A Fact, by its content-addressed id.
+    | Fact of factId: string
+    /// An authorised calculation (`calc:<id>`).
+    | Calc of id: string
+    /// A declared or model-backed forecast (`fcst:<id>`).
+    | Forecast of id: string
+    /// A published model output (`mfact:<id>`).
+    | ModelledFact of id: string
+    /// A point read through a declared view (`view:<id>`).
+    | View of id: string
+    /// A passage of a declared knowledge collection (`knowledge:<id>`).
+    | Knowledge of id: string
+    /// A query commitment within a session
+    /// (`session:<session id>:<commitment>`). A session id carries no `:`.
+    | Session of sessionId: string * commitment: string
+
+/// The spelling, parsing and metadata codec of `CitationRef`.
+[<RequireQualifiedAccess>]
+module CitationRef =
+
+    /// The kind name of a Fact reference.
+    [<Literal>]
+    let FactKind = NarrativeCitation.FactKind
+
+    /// The prefix of an authorised calculation.
+    [<Literal>]
+    let CalcKind = "calc"
+
+    /// The prefix of a forecast.
+    [<Literal>]
+    let ForecastKind = "fcst"
+
+    /// The prefix of a published model output.
+    [<Literal>]
+    let ModelledFactKind = "mfact"
+
+    /// The prefix of a view point.
+    [<Literal>]
+    let ViewKind = "view"
+
+    /// The prefix of a knowledge passage.
+    [<Literal>]
+    let KnowledgeKind = NarrativeCitation.KnowledgeKind
+
+    /// The prefix of a session's query commitment.
+    [<Literal>]
+    let SessionKind = "session"
+
+    /// The kind name of `citation`: `fact` for a Fact, else its prefix.
+    let kind (citation: CitationRef) : string =
+        match citation with
+        | CitationRef.Fact _ -> FactKind
+        | CitationRef.Calc _ -> CalcKind
+        | CitationRef.Forecast _ -> ForecastKind
+        | CitationRef.ModelledFact _ -> ModelledFactKind
+        | CitationRef.View _ -> ViewKind
+        | CitationRef.Knowledge _ -> KnowledgeKind
+        | CitationRef.Session _ -> SessionKind
+
+    /// The reference as a narrative writes it: the bare id of a Fact,
+    /// `<kind>:<id>` for every other kind.
+    let render (citation: CitationRef) : string =
+        match citation with
+        | CitationRef.Fact id -> id
+        | CitationRef.Session(sessionId, commitment) -> sprintf "%s:%s:%s" SessionKind sessionId commitment
+        | CitationRef.Calc id
+        | CitationRef.Forecast id
+        | CitationRef.ModelledFact id
+        | CitationRef.View id
+        | CitationRef.Knowledge id -> kind citation + ":" + id
+
+    /// Read a reference as a narrative writes it. `None` for an empty
+    /// reference, a kind outside the seven, a kind with an empty id, and a
+    /// session reference without both its session id and its commitment.
+    let tryParse (reference: string) : CitationRef option =
+        if System.String.IsNullOrWhiteSpace reference then
+            None
+        else
+            match reference.IndexOf ':' with
+            | -1 -> Some(CitationRef.Fact reference)
+            | 0 -> None
+            | i ->
+                let id = reference.Substring(i + 1)
+
+                match reference.Substring(0, i) with
+                | _ when id = "" -> None
+                | CalcKind -> Some(CitationRef.Calc id)
+                | ForecastKind -> Some(CitationRef.Forecast id)
+                | ModelledFactKind -> Some(CitationRef.ModelledFact id)
+                | ViewKind -> Some(CitationRef.View id)
+                | KnowledgeKind -> Some(CitationRef.Knowledge id)
+                | SessionKind ->
+                    match id.IndexOf ':' with
+                    | j when j > 0 && j < id.Length - 1 ->
+                        Some(CitationRef.Session(id.Substring(0, j), id.Substring(j + 1)))
+                    | _ -> None
+                | _ -> None
+
+    /// Each of `references` read, in order: the citations, and the references
+    /// that do not read as one.
+    let parseAll (references: string seq) : CitationRef list * string list =
+        let read = references |> List.ofSeq |> List.map (fun r -> r, tryParse r)
+
+        read |> List.choose snd, read |> List.filter (snd >> Option.isNone) |> List.map fst
+
+    let private escape (reference: string) =
+        reference.Replace("%", "%25").Replace(",", "%2C")
+
+    let private unescape (entry: string) =
+        entry.Replace("%2C", ",").Replace("%2c", ",").Replace("%25", "%")
+
+    /// `citations` as chunk metadata writes them (`ChunkMetadata.FactRefsKey`):
+    /// each rendered, `%` and `,` escaped, joined by `,`. A list of bare Fact
+    /// ids is written exactly as the comma-separated list it always was.
+    let encodeMetadata (citations: CitationRef list) : string =
+        citations |> List.map (render >> escape) |> String.concat ","
+
+    /// Chunk metadata read back: each entry's reference, and whether it reads
+    /// as a citation (`Ok`) or not (`Error` with the reference). Reads both
+    /// what `encodeMetadata` writes and the bare comma-separated Fact ids a
+    /// chunk indexed before it carried other kinds.
+    let decodeMetadata (value: string) : Result<CitationRef, string> list =
+        value.Split([| ',' |], System.StringSplitOptions.RemoveEmptyEntries)
+        |> List.ofArray
+        |> List.map (fun entry -> entry.Trim())
+        |> List.filter (fun entry -> entry <> "")
+        |> List.map (fun entry ->
+            let reference = unescape entry
+
+            match tryParse reference with
+            | Some citation -> Ok citation
+            | None -> Error reference)
+
+/// The references one inline span cites (recursing into `Link` content).
+/// Only a `Metric` with `Some factRef` contributes.
 let rec factRefsInSpan (span: InlineSpan) : string list =
     match span with
     | Metric(_, _, Some factRef) -> [ factRef ]
@@ -45,9 +201,10 @@ let rec factRefsInSpan (span: InlineSpan) : string list =
     | Image _
     | Br -> []
 
-/// The fact ids referenced by one block element, recursing through every
+/// The references one block element cites, recursing through every
 /// span-bearing and element-bearing case (list bodies, table cells, card /
-/// accordion / tab nested bodies).
+/// accordion / tab nested bodies) and reading a chart `Component`'s
+/// `factRefs` binding.
 let rec factRefsInElement (element: NarrativeElement) : string list =
     match element with
     | Paragraph spans
@@ -66,20 +223,24 @@ let rec factRefsInElement (element: NarrativeElement) : string list =
     | Video _
     | Audio _
     | ImageGallery _
-    | Embed _
-    | Component _ -> []
+    | Embed _ -> []
+    | Component(_, props) ->
+        match props.TryFind FactRefsProp with
+        | Some value -> componentReferences value
+        | None -> []
 
-/// The distinct fact ids referenced anywhere in one section.
+/// The distinct references cited anywhere in one section.
 let factRefsInSection (section: NarrativeSection) : Set<string> =
     section.Elements |> List.collect factRefsInElement |> Set.ofList
 
-/// The distinct fact ids referenced anywhere in a document.
+/// The distinct references cited anywhere in a document.
 let factRefs (document: NarrativeDocument) : Set<string> =
     document.Sections
     |> List.collect (fun s -> s.Elements |> List.collect factRefsInElement)
     |> Set.ofList
 
-/// Whether a document cites the given fact id in any of its `Metric` spans.
+/// Whether a document cites the given reference, in a `Metric` span or a
+/// chart binding.
 let cites (factId: string) (document: NarrativeDocument) : bool =
     factRefs document |> Set.contains factId
 
@@ -100,7 +261,7 @@ let staleFlags (supersededBy: Map<string, string option>) (document: NarrativeDo
         SupersededByFactId = head
     })
 
-// ─── Disclosure redaction (Phase 525.C) ──────────────────────────────
+// ─── Disclosure redaction ────────────────────────────────────────────
 //
 // The tool-result egress door: a narrative returned to the AI model as a
 // tool result must not carry the *value* of a fact the disclosure gate
@@ -108,7 +269,10 @@ let staleFlags (supersededBy: Map<string, string option>) (document: NarrativeDo
 // non-disclosive marker naming the policy — a typed refusal, not an empty
 // result, so the model can explain *that* a value exists but is restricted
 // without ever seeing it. The span keeps its label and fact ref (ids are
-// content hashes, not values), so transitive citation stays intact.
+// content hashes, not values), so transitive citation stays intact. A chart
+// cannot keep a denied binding — it would draw the value — so the binding
+// is dropped from its `factRefs` and named in its `withheld` prop instead,
+// the chart and its other props unchanged.
 // Fact-companion-free like the rest of this module: `denied` maps opaque
 // fact ids to the policy ref that denied them.
 
@@ -161,8 +325,23 @@ let rec redactElement (denied: Map<string, string>) (element: NarrativeElement) 
     | Video _
     | Audio _
     | ImageGallery _
-    | Embed _
-    | Component _ -> element
+    | Embed _ -> element
+    | Component(name, props) ->
+        match props.TryFind FactRefsProp with
+        | None -> element
+        | Some value ->
+            let bound = componentReferences value
+            let refused = bound |> List.choose denied.TryFind |> List.distinct
+
+            match refused with
+            | [] -> element
+            | refused ->
+                let props =
+                    match bound |> List.filter (denied.ContainsKey >> not) with
+                    | [] -> props.Remove FactRefsProp
+                    | kept -> props.Add(FactRefsProp, String.concat "," kept)
+
+                Component(name, props.Add(WithheldProp, refused |> List.map notDisclosableMarker |> String.concat " "))
 
 /// Redact every denied fact value in a document. `denied` maps each denied
 /// fact id to the policy ref that denied it; a document citing none of

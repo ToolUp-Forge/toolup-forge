@@ -3,9 +3,7 @@
 
 module ToolUp.Platform.Tests.InProcess.FactPublicationTests
 
-// Phase 971 - Facts: a refused ledger delete fails the consolidation.
-
-// ─── Phase 897 — team-to-team fact publication ───────────────────────
+// ─── Team-to-team fact publication ───────────────────────────────────
 //
 // What this pack pins, one list each:
 //
@@ -227,7 +225,7 @@ type private World = {
     Storage: InMemoryBlobStorage
     Events: IEventStore
     Writer: IFactTableWriter
-    /// Phase 935 — a second service over the same substrate, as a restarted
+    /// A second service over the same substrate, as a restarted
     /// process builds it: durable over `carrier`, or in process without one.
     Restart: ScopeCarrier option -> IFactPublication
 }
@@ -237,17 +235,17 @@ type private WorldOptions = {
     OutputLevel: TeamVisibilityLevel option
     Signing: PublicationSigning
     Verifier: (ISecretStore -> IArtefactVerifier) option
-    /// Decorates the table writer the world composes (Phase 932): the
+    /// Decorates the table writer the world composes: the
     /// writer the publication service is handed is the decorated one.
     Decorate: IFactTableWriter -> IFactTableWriter
-    /// Phase 935 — build the service with a carrier over the world's own
+    /// Build the service with a carrier over the world's own
     /// key ring, so grants persist.
     Durable: bool
-    /// Phase 938 — bind the TARGET table to the delegate writer (Phase 889)
+    /// Bind the TARGET table to the delegate writer
     /// and compose the delegated store over the fact store, so a
     /// consolidation lands in a table no default writer holds.
     DelegateTarget: bool
-    /// Phase 971 - wraps the storage the publication service is handed (and
+    /// Wraps the storage the publication service is handed (and
     /// only that), so a pin can refuse the service's own deletes.
     PublicationStorage: BlobStorage.IBlobStorage -> BlobStorage.IBlobStorage
 }
@@ -1235,7 +1233,7 @@ let private auditTests =
         }
     ]
 
-// ─── 6. Consolidation runs keep the composed writer (Phase 932) ─────
+// ─── 6. Consolidation runs keep the composed writer ─────────────────
 
 /// Records every notification a channel is handed, by scope.
 type private RecordingChannel() =
@@ -1352,7 +1350,7 @@ let private composedWriterTests =
     ]
 
 
-// ─── 7. Grants survive a restart (Phase 935) ─────────────────────────
+// ─── 7. Grants survive a restart ─────────────────────────────────────
 
 /// A carrier over the key ring the world's own storage persists — what a
 /// restarted process builds over the same deployment.
@@ -1518,7 +1516,7 @@ let private restartTests =
             | other -> failtestf "expected the south grant, got %d" other.Length
         }
 
-        // Phase 964 — the store keeps the record outright, so a party that
+        // The store keeps the record outright, so a party that
         // can write it can put back a copy from before a withdrawal. Its
         // tokens were issued by this deployment for this grant and these
         // consents, so they redeem; only the audit trail says the record is
@@ -1603,7 +1601,7 @@ let private restartTests =
         }
     ]
 
-// ─── 8. A consolidation into a delegate-bound table (Phase 938) ──────
+// ─── 8. A consolidation into a delegate-bound table ──────────────────
 
 /// The target's current facts for one cell, asked of the COMPOSED store at
 /// the cell's subject — a point read, which a delegated table answers by
@@ -1629,7 +1627,7 @@ let private delegateTargetTests =
             commitSource w north [ row "sku-1" 100m 10m; row "sku-2" 300m 30m ]
             let grant = grantInForce w north
 
-            // Red before Phase 938: the consolidation was refused here with
+            // This consolidation was once refused here with
             // FactTableNotBoundHere, because only the default writer read a
             // staged provenance.
             let receipt = published w north grant.GrantId
@@ -1899,6 +1897,199 @@ let startupTests =
         }
     ]
 
+// ─── A publication page's narrative read fails closed ───────────────
+//
+// `PublicationRead.latestNarrative` serves a narrative only when every fact
+// it cites has an affirmative verdict at `FactNarrativePublication`. With no
+// disclosure gate composed there is nothing to give one, so a narrative
+// citing any fact is withheld whole, each fact named under
+// `PublicationRead.NoDisclosureGateRef`; a narrative citing none is served.
+
+let private boardReaders: ToolUp.PublicRendering.PublicationAudience = {
+    Readers = [ "board-readers" ]
+    PublishingScope = north
+}
+
+let private boardReader: AccessContext = {
+    AccessContexts.forSubject (AuthenticatedUser "rhea") with
+        TokenRoles = [ "board-readers" ]
+        Admission = Auth.PrincipalAdmission.PublicationReader
+}
+
+/// A one-paragraph narrative whose metric cites `factRef`, when there is one.
+let private boardReport (title: string) (factRef: string option) : Narrative.NarrativeDocument = {
+    Title = title
+    Subtitle = None
+    Sections = [
+        {
+            Id = "headline"
+            Heading = "Headline"
+            Subheading = None
+            Elements = [ Narrative.Paragraph [ Narrative.Metric("Revenue", "1,204", factRef) ] ]
+        }
+    ]
+    Provenance = None
+    Lang = None
+    CanonicalUrl = None
+}
+
+/// A narrative store holding `document`, published in the board's scope
+/// under the tag the reads ask for.
+let private boardStore (document: Narrative.NarrativeDocument) : INarrativeStore =
+    let store = InMemoryNarrativeStore() :> INarrativeStore
+
+    store.PublishTagged(north, "Board", None, document, [ "run:board" ])
+    |> Async.RunSynchronously
+    |> ignore
+
+    store
+
+/// The publication audit rows written under the board's scope: event type,
+/// outcome and detail.
+let private boardAudit (events: IEventStore) : (string * string * string) list =
+    events.ReadBySource(north, ToolUp.PublicRendering.PublicationAudit.SourceModule)
+    |> Async.RunSynchronously
+    |> List.map (fun e ->
+        let row =
+            JsonSerializer.Deserialize<ToolUp.PublicRendering.PublicationAuditRow>(
+                e.Payload,
+                JsonSerializerOptions(JsonSerializerDefaults.Web)
+            )
+
+        e.EventType, row.Outcome, Option.defaultValue "" row.Detail)
+
+let private publicationReadTests =
+    testList "Phase 1586 — a publication's narrative read fails closed" [
+
+        testCaseAsync
+            "no disclosure gate: a narrative citing a fact is withheld, the fact named, the withholding audited"
+        <| async {
+            let store = boardStore (boardReport "Board report" (Some "fact-rev"))
+            let events = Fakes.TestEventStore() :> IEventStore
+
+            match!
+                ToolUp.PublicRendering.PublicationRead.latestNarrative
+                    store
+                    None
+                    (Some events)
+                    boardReaders
+                    "reports/latest"
+                    "run:board"
+                    boardReader
+            with
+            | ToolUp.PublicRendering.PublicationNarrative.Withheld denied ->
+                Expect.equal
+                    denied
+                    [ "fact-rev", ToolUp.PublicRendering.PublicationRead.NoDisclosureGateRef ]
+                    "every cited fact, under the no-gate policy ref"
+            | other -> failtestf "a cited fact with no gate to clear it must withhold, got %A" other
+
+            match boardAudit events with
+            | [ eventType, outcome, detail ] ->
+                Expect.equal eventType ToolUp.PublicRendering.PublicationAudit.WithheldType "a withholding row"
+                Expect.equal outcome "withheld" "the outcome"
+                Expect.stringContains detail "fact-rev" "names the fact"
+
+                Expect.stringContains
+                    detail
+                    ToolUp.PublicRendering.PublicationRead.NoDisclosureGateRef
+                    "names why: no gate is composed"
+
+                Expect.isFalse (detail.Contains "1,204") "never the value"
+            | rows -> failtestf "expected one audit row, got %A" rows
+        }
+
+        testCaseAsync "no disclosure gate: a narrative citing no fact is served, as before"
+        <| async {
+            let store = boardStore (boardReport "Board report" None)
+            let events = Fakes.TestEventStore() :> IEventStore
+
+            match!
+                ToolUp.PublicRendering.PublicationRead.latestNarrative
+                    store
+                    None
+                    (Some events)
+                    boardReaders
+                    "reports/latest"
+                    "run:board"
+                    boardReader
+            with
+            | ToolUp.PublicRendering.PublicationNarrative.Served(_, document) ->
+                Expect.equal document.Title "Board report" "the narrative"
+            | other -> failtestf "a fact-free narrative needs no gate, got %A" other
+
+            Expect.equal
+                (boardAudit events |> List.map (fun (t, o, _) -> t, o))
+                [ ToolUp.PublicRendering.PublicationAudit.NarrativeReadType, "read" ]
+                "the read is audited"
+        }
+
+        testCaseAsync "latestNarrativeIn over services composing a store and no gate withholds a fact-citing narrative"
+        <| async {
+            let services = ServiceCollection()
+
+            services.AddSingleton<INarrativeStore>(boardStore (boardReport "Board report" (Some "fact-rev")))
+            |> ignore
+
+            use provider = services.BuildServiceProvider()
+
+            match!
+                ToolUp.PublicRendering.PublicationRead.latestNarrativeIn
+                    provider
+                    None
+                    boardReaders
+                    "reports/latest"
+                    "run:board"
+                    boardReader
+            with
+            | ToolUp.PublicRendering.PublicationNarrative.Withheld denied ->
+                Expect.equal
+                    denied
+                    [ "fact-rev", ToolUp.PublicRendering.PublicationRead.NoDisclosureGateRef ]
+                    "the composed read takes the same closed default"
+            | other -> failtestf "expected Withheld, got %A" other
+        }
+
+        testCaseAsync "a composed gate still decides: a fact it clears is served, a fact it denies withholds"
+        <| async {
+            let store = boardStore (boardReport "Board report" (Some "fact-rev"))
+
+            let gate (denied: Set<string>) =
+                { new IFactDisclosureGate with
+                    member _.Check(_scope, _principal, _surface, ids) = async {
+                        return
+                            ids
+                            |> List.map (fun id ->
+                                id,
+                                (if denied.Contains id then
+                                     FactNotDisclosable "Restricted:board-only"
+                                 else
+                                     FactDisclosable))
+                            |> Map.ofList
+                    }
+                }
+
+            let read denied =
+                ToolUp.PublicRendering.PublicationRead.latestNarrative
+                    store
+                    (Some(gate denied, Some(teamScope north)))
+                    None
+                    boardReaders
+                    "reports/latest"
+                    "run:board"
+                    boardReader
+
+            match! read Set.empty with
+            | ToolUp.PublicRendering.PublicationNarrative.Served _ -> ()
+            | other -> failtestf "a cleared fact serves, got %A" other
+
+            match! read (Set [ "fact-rev" ]) with
+            | ToolUp.PublicRendering.PublicationNarrative.Withheld denied ->
+                Expect.equal denied [ "fact-rev", "Restricted:board-only" ] "the gate's own policy ref"
+            | other -> failtestf "a denied fact withholds, got %A" other
+        }
+    ]
+
 let tests =
     testList "Phase 897 — team-to-team fact publication" [
         consolidationTests
@@ -1910,9 +2101,10 @@ let tests =
         restartTests
         delegateTargetTests
         startupTests
+        publicationReadTests
     ]
 
-// ─── Phase 971 - a refused ledger delete is the consolidation's failure ──
+// ─── A refused ledger delete is the consolidation's failure ──────────
 //
 // A withdrawn origin's ledger entry goes after the target table commits.
 // A refused delete used to be discarded, so the refresh reported the origin

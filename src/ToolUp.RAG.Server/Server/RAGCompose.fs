@@ -1243,7 +1243,10 @@ let composeRAG (options: RagOptions) (app: ServerApp) : ServerApp =
                         // Conversation-aware query rewrite, present exactly
                         // when the deployment registered an `IQueryRewriter`.
                         ?queryRewriter = ServiceComposition.tryService<IQueryRewriter> sp,
-                        budgets = options.RetrievalBudgets
+                        budgets = options.RetrievalBudgets,
+                        // The derived-corpus door for every citation kind,
+                        // present exactly when the fact tier registers it.
+                        ?citationDisclosure = ServiceComposition.tryService<ICitationDisclosureGate> sp
                     )
                     :> IRetrievalPipeline
 

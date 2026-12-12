@@ -902,6 +902,7 @@ ToolUp.AI.AnswerVerifier.runVerificationStageWithScope(Microsoft.FSharp.Core.FSh
 ToolUp.AI.AnswerVerifier.scopedFacts(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.VectorKnowledgeTypes+RetrievedSource]) : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.AI.AnswerVerifier+ScopedFact]
 ToolUp.AI.AnswerVerifier.toolResultCounts(System.String) : Microsoft.FSharp.Collections.FSharpList`1[System.Int32]
 ToolUp.AI.AnswerVerifier.toolResultFacts(System.String) : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.AI.AnswerVerifier+ScopedFact]
+ToolUp.AI.AnswerVerifier.toolResultPeriodStarts(System.String) : Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[System.String, System.DateTime]]
 ToolUp.AI.AnswerVerifier.toolResultReferences(System.String) : Microsoft.FSharp.Collections.FSharpList`1[System.String]
 ToolUp.AI.AnswerVerifier.toolResultStatedCounts(System.String) : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Compose.GroundingGrammar+NumberMention]
 ToolUp.AI.AnswerVerifier.toolResultSubjects(System.String) : Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[System.String, System.String]]
@@ -936,8 +937,9 @@ ToolUp.AI.AnswerVerifier+AnswerProvenanceAnchors.compositionSeal(Microsoft.FShar
 ToolUp.AI.AnswerVerifier+AnswerProvenanceAnchors.fromBootVerification(ToolUp.Platform.Compose.BootVerificationResult, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Compose.SealedCompositionBinding]) : ToolUp.Platform.IAnswerProvenanceAnchors
 ToolUp.AI.AnswerVerifier+AnswerProvenanceAnchors.none : ToolUp.Platform.IAnswerProvenanceAnchors { get }
 ToolUp.AI.AnswerVerifier+AnswerTurn (class)
-ToolUp.AI.AnswerVerifier+AnswerTurn..ctor(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.AI.AnswerVerifier+ScopedFact], Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.String], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.AI.AnswerVerifier+ScopedReference], System.String, Microsoft.FSharp.Collections.FSharpList`1[System.Int32], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Compose.GroundingGrammar+NumberMention])
+ToolUp.AI.AnswerVerifier+AnswerTurn..ctor(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.AI.AnswerVerifier+ScopedFact], Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.String], Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.DateTime], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.AI.AnswerVerifier+ScopedReference], System.String, Microsoft.FSharp.Collections.FSharpList`1[System.Int32], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Compose.GroundingGrammar+NumberMention])
 ToolUp.AI.AnswerVerifier+AnswerTurn.Facts : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.AI.AnswerVerifier+ScopedFact] { get }
+ToolUp.AI.AnswerVerifier+AnswerTurn.PeriodStarts : Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.DateTime] { get }
 ToolUp.AI.AnswerVerifier+AnswerTurn.Question : System.String { get }
 ToolUp.AI.AnswerVerifier+AnswerTurn.References : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.AI.AnswerVerifier+ScopedReference] { get }
 ToolUp.AI.AnswerVerifier+AnswerTurn.ResultCounts : Microsoft.FSharp.Collections.FSharpList`1[System.Int32] { get }

@@ -16,51 +16,52 @@ open KnowledgeBase.ServerApiDeps
 open ToolUp.Platform.Infra
 open ToolUp.Platform.Compose
 
-/// The narrative-commit egress door. When the fact
-/// companion's disclosure gate is composed, a document whose Metric spans
-/// reference facts the gate denies at the `FactNarrativePublication`
-/// surface is refused commit to the (surfaceable) knowledge base — the
-/// chunks would otherwise carry the denied values into retrieval for the
-/// whole scope. Returns `Some diagnostic` naming the offending refs and
-/// their policies (never the values); `None` when no gate is composed,
-/// the document cites no facts, or everything is disclosable (GP 13 /
-/// plan D17 — a deployment without classified facts is byte-identical).
-/// Each deny is audited by the gate itself (GP 6).
+/// The narrative-commit egress door. Every reference the document cites —
+/// a Metric span's, a chart `Component`'s `factRefs` binding — is read as a
+/// `CitationRef` and judged at the `FactNarrativePublication` surface by the
+/// composed citation gate, each kind by its own authority. A document citing
+/// anything the gate does not admit is refused commit to the (surfaceable)
+/// knowledge base — the chunks would otherwise carry it into retrieval for
+/// the whole scope. Returns `Some diagnostic` naming the offending refs and
+/// why (a policy, never a value); `None` when everything is admitted or the
+/// document cites nothing. With no gate composed a Fact is admitted (GP 13 /
+/// plan D17 — a deployment without classified facts is byte-identical) and
+/// every other kind is refused, as is a reference of no kind the citation
+/// algebra reads. Each deny is audited by the gate that judged it (GP 6).
 ///
 /// This commit-time judgement is the cheaper FIRST filter, not the last
-/// word: the chunks a committed document produces carry its refs under
-/// `_factRefs`, and the retrieval pipeline re-checks every cited fact at
-/// the `FactRetrieval` surface on every retrieval. A fact that
-/// becomes non-disclosable after commit therefore drops the chunks citing
-/// it without re-indexing; the retrieval-time check is the authoritative
-/// one.
+/// word: the chunks a committed document produces carry its citations under
+/// `_factRefs`, and the retrieval pipeline re-judges every one at the
+/// `FactRetrieval` surface on every retrieval. A reference that becomes
+/// non-disclosable after commit therefore drops the chunks citing it
+/// without re-indexing; the retrieval-time check is the authoritative one.
 let private disclosureRefusalFor (deps: KnowledgeApiDeps) (document: NarrativeDocument) : Async<string option> = async {
-    match deps.DisclosureGate with
-    | None -> return None
-    | Some(gate, factScope) ->
-        match NarrativeFacts.factRefs document |> Set.toList with
+    match NarrativeFacts.factRefs document |> Set.toList with
+    | [] -> return None
+    | references ->
+        let citations, unreadable = NarrativeFacts.CitationRef.parseAll references
+
+        let! verdicts =
+            CitationDisclosure.judge deps.DisclosureGate deps.UserId.Value FactNarrativePublication citations
+
+        let offending =
+            (unreadable |> List.map (sprintf "%s (not a reference of any citable kind)"))
+            @ (citations
+               |> List.choose (fun citation ->
+                   match CitationDisclosure.verdictFor verdicts citation with
+                   | CitationVerdict.Disclosable -> None
+                   | verdict -> Some(CitationDisclosure.describe citation verdict)))
+
+        match offending with
         | [] -> return None
-        | refs ->
-            let! verdicts = gate.Check(factScope, deps.UserId.Value, FactNarrativePublication, refs)
-
-            let offending =
-                verdicts
-                |> Map.toList
-                |> List.choose (fun (factId, verdict) ->
-                    match verdict with
-                    | FactNotDisclosable policyRef -> Some(sprintf "%s (policy %s)" factId policyRef)
-                    | FactDisclosable -> None)
-
-            match offending with
-            | [] -> return None
-            | offending ->
-                return
-                    Some(
-                        sprintf
-                            "Narrative commit refused: %d referenced fact(s) are not disclosable — %s. Remove or replace the offending metric spans, or have the facts reclassified, then commit again."
-                            offending.Length
-                            (String.concat "; " offending)
-                    )
+        | offending ->
+            return
+                Some(
+                    sprintf
+                        "Narrative commit refused: %d reference(s) are not disclosable — %s. Remove or replace the offending metric spans or chart bindings, or have the references reclassified, then commit again."
+                        offending.Length
+                        (String.concat "; " offending)
+                )
 }
 
 let ingestNarrative
@@ -130,18 +131,26 @@ let ingestNarrative
                             let header = sprintf "Section %d · %s" (i + 1) section.Heading
                             let chunk = makeChunk Narrative fileName header body src
 
-                            // Record the fact ids this section's
-                            // metric spans reference in chunk metadata, so a
-                            // retrieval of the narrative chunk can surface its
-                            // underlying facts (transitive citation) and the
-                            // fact→narrative join can prefer this
-                            // chunk when one of those facts is resolved. Absent
-                            // any reference the chunk is stamped as before.
-                            match NarrativeFacts.factRefsInSection section |> Set.toList with
+                            // Record the citations this section's metric
+                            // spans and chart bindings carry in chunk
+                            // metadata, so retrieval re-judges each one
+                            // (transitive citation) and the fact→narrative
+                            // join can prefer this chunk when one of its
+                            // facts is resolved. Absent any reference the
+                            // chunk is stamped as before.
+                            match
+                                NarrativeFacts.factRefsInSection section
+                                |> NarrativeFacts.CitationRef.parseAll
+                                |> fst
+                            with
                             | [] -> chunk
-                            | refs -> {
+                            | citations -> {
                                 chunk with
-                                    Metadata = chunk.Metadata.Add(ChunkMetadata.FactRefsKey, String.concat "," refs)
+                                    Metadata =
+                                        chunk.Metadata.Add(
+                                            ChunkMetadata.FactRefsKey,
+                                            NarrativeFacts.CitationRef.encodeMetadata citations
+                                        )
                               })
 
                     let fullMarkdown = NarrativeMarkdown.render request.Document
@@ -171,8 +180,8 @@ let ingestNarrative
                         // regeneration under an unchanged provenance key, not
                         // a revision of an authored document, so it advances
                         // no version lineage. (The orphan-tail cleanup this
-                        // path has run since Phase 115 is the same defect
-                        // Phase 510 closes for uploads — see the block below.)
+                        // path runs is the one uploads run — see the block
+                        // below.)
                         Version =
                             match duplicate with
                             | Some existingDoc -> existingDoc.Version
@@ -450,9 +459,8 @@ let private performReset (deps: KnowledgeApiDeps) : Async<Result<unit, string>> 
         // for this scope alongside KB blobs and vector chunks. Without
         // this the user resets their KB but `list_narratives` continues
         // to return prior entries (the persistent narrative store is a
-        // separate persistence layer from KB's own index — Phase 11.C.2
-        // closure work added per-scope persistence to INarrativeStore;
-        // ResetIndex needs to wipe both views to stay coherent).
+        // separate persistence layer from KB's own index, persisted per
+        // scope; ResetIndex needs to wipe both views to stay coherent).
         // No-op when no INarrativeStore is registered (test harnesses
         // without the SDK's standard compose).
         match deps.NarrativeStore with
