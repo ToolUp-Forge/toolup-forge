@@ -774,4 +774,121 @@ let tests =
                 [ PublicationAudit.NarrativeReadType, 1 + missing.Length ]
                 "the read and every missing id are audited under the publishing scope; a refusal reads nothing"
         }
+        testCaseAsync
+            "a publication page serves a narrative citing a view to a reader its citation gate admits, and its own body to one it refuses"
+        <| async {
+            let store = InMemoryNarrativeStore() :> INarrativeStore
+
+            let citingView = {
+                Narrative.create "Board" with
+                    Sections = [
+                        {
+                            Id = "headline"
+                            Heading = "Headline"
+                            Subheading = None
+                            Elements = [ Paragraph [ Metric("Revenue", "1,204", Some "view:regional-sales") ] ]
+                        }
+                    ]
+            }
+
+            let! _ =
+                store.PublishTagged("team-1", "m", None, citingView, GroundedNarrativeTags.published "daily" [] None)
+
+            let events = Fakes.TestEventStore() :> IEventStore
+            let asked = ResizeArray<string * string>()
+
+            // The view's own rule, as the citation gate judges it: rhea may read the
+            // view, nobody else may.
+            let views =
+                { new ICitationDisclosureGate with
+                    member _.Disclose(scope, principal, _, citations) = async {
+                        asked.Add((scope.ScopeId, principal))
+
+                        return
+                            citations
+                            |> List.map (fun citation ->
+                                citation,
+                                (if principal = "rhea" then
+                                     CitationVerdict.Disclosable
+                                 else
+                                     CitationVerdict.Withheld "Restricted:view-rule"))
+                            |> Map.ofList
+                    }
+                }
+
+            let services = ServiceCollection()
+            services.AddSingleton<INarrativeStore>(store) |> ignore
+            services.AddSingleton<IEventStore>(events) |> ignore
+            services.AddSingleton<ICitationDisclosureGate>(views) |> ignore
+            use provider = services.BuildServiceProvider()
+
+            let principals =
+                ToolUp.Platform.Jobs.DeclaredPrincipalResolver(
+                    Fakes.TestSubjectResolver(Subject.AuthenticatedUser "svc-publisher"),
+                    fun _ ->
+                        Some {
+                            ScopeId = "team-1"
+                            Container = "team-team-1"
+                            Persist = true
+                        }
+                )
+
+            let read =
+                DeclaredPages.narrativeReadIn
+                    ServerConfig.defaults
+                    (ConsoleLogger.ConsoleLogger() :> ILogger)
+                    (Some principals)
+                    (Some store)
+                    provider
+
+            let board = {
+                page "board/latest" publication with
+                    Narrative =
+                        Some {
+                            Run = "daily"
+                            Capture = None
+                            Body = fun _ document -> Narrative document
+                            PublishingPrincipal = Some "svc-publisher"
+                        }
+            }
+
+            let api = DeclaredPages.over read [ board ] (inner [])
+
+            let readerOf (userId: string) =
+                let reader = Subject.PublicationReader userId
+
+                {
+                    AccessContexts.forSubject reader with
+                        TokenRoles = AccessContext.tokenRolesFor reader [ "readers" ]
+                        Admission = AccessContext.admissionFor reader PrincipalAdmission.PublicationReader
+                }
+
+            match! api.GetPageInContext("board/latest", readerOf "rhea") with
+            | Some { Body = Narrative document } -> Expect.equal document.Title "Board" "the view's reader is served"
+            | other -> failtestf "rhea: %A" other
+
+            match! api.GetPageInContext("board/latest", readerOf "otto") with
+            | Some { Body = Html text } ->
+                Expect.isFalse (text.Contains "1,204") "the page's own body, never the figure"
+            | other -> failtestf "otto: %A" other
+
+            Expect.equal
+                (List.ofSeq asked)
+                [ "team-1", "rhea"; "team-1", "otto" ]
+                "the citation gate judged each read in the publishing scope, for the reader"
+
+            let! rows = events.ReadBySource("team-1", PublicationAudit.SourceModule)
+
+            Expect.equal
+                (rows |> List.map _.EventType |> List.sort)
+                (List.sort [ PublicationAudit.NarrativeReadType; PublicationAudit.WithheldType ])
+                "the read and the withholding are audited"
+
+            Expect.stringContains
+                (rows
+                 |> List.find (fun row -> row.EventType = PublicationAudit.WithheldType)
+                 |> _.Payload)
+                "view:regional-sales (policy Restricted:view-rule)"
+                "the withholding names the view citation and its policy"
+        }
     ]

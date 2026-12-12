@@ -53,7 +53,7 @@ type ServedNarrative = {
     Body: Map<string, string> -> NarrativeDocument -> ContentBody
     /// For a `Publication` page: the user id of a declared principal of the
     /// publishing team, the identity the disclosure re-check resolves its
-    /// scope through. `None` withholds a narrative that cites a fact.
+    /// scope through. `None` withholds a narrative that cites anything.
     PublishingPrincipal: string option
 }
 
@@ -330,7 +330,7 @@ module DeclaredPages =
     /// The scope a publication's disclosure re-check runs in: its declared
     /// principal, through the platform's resolver. A principal that does not
     /// resolve, or resolves to another scope, is logged and answers `None`, and
-    /// the read then withholds a narrative citing a fact.
+    /// the read then withholds a narrative citing anything.
     let private publishingScope
         (logger: ILogger)
         (principals: DeclaredPrincipalResolver option)
@@ -345,7 +345,7 @@ module DeclaredPages =
                 | Error refusal ->
                     logger.Warn(
                         sprintf
-                            "PublicRendering: publication '%s': %s; a narrative citing a fact is withheld"
+                            "PublicRendering: publication '%s': %s; a narrative citing anything is withheld"
                             audience.PublishingScope
                             refusal
                     )
