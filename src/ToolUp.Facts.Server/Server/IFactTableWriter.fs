@@ -1023,11 +1023,13 @@ type internal FactTablePeriodEntry = {
 
 /// The stored form of the default writer's head: `FactTableHead`'s members,
 /// so a reader of the public head reads it, and where the table's committed
-/// rows are kept. A head this release writes names the table's period index
-/// and holds no period. A head of the release before holds every period
+/// rows are kept. A head this release writes over conditional writes names
+/// the table's period index in `IndexRoot`, a member no earlier release
+/// reads; one written without them names it in `Index`. Neither holds a
+/// period. A head of the release before the period index holds every period
 /// itself; one of the release before that holds neither, and its rows are one
-/// whole-table snapshot. A release that read periods from the head finds none
-/// in a head this release wrote and refuses its commit for the missing
+/// whole-table snapshot. A release that does not read the member a head names
+/// its rows in finds neither and refuses the table's commits for the missing
 /// snapshot, never reading the table as empty.
 type internal FactTableStoredHead = {
     /// The table's current commit sequence.
@@ -1043,8 +1045,13 @@ type internal FactTableStoredHead = {
     /// The committed rows by period, in period order: a head of the release
     /// before the period index.
     Periods: FactTablePeriodEntry list option
-    /// The root of the table's period index (`FactTablePeriodIndex`).
+    /// The root of the table's period index (`FactTablePeriodIndex`), on a
+    /// head written without conditional writes or by an earlier release.
     Index: string option
+    /// The root of the table's period index, on a head written over
+    /// conditional writes: kept out of `Index` so that no earlier release,
+    /// which cannot settle the head's commit, commits over it.
+    IndexRoot: string option
     /// Unique to each write, so every write of the head mints a new etag on
     /// a store that mints etags from the content. `null` in a head written
     /// without conditional writes, or by an earlier release.
@@ -1058,6 +1065,16 @@ type internal FactTableStoredHead = {
     /// head moves.
     RootDigest: string option
 }
+
+/// Where a stored head names the table's committed rows.
+module internal FactTableStoredHead =
+
+    /// The root of the head's period index: `IndexRoot`, else `Index`. Every
+    /// reader of a stored head's index reads it here.
+    let indexOf (head: FactTableStoredHead) =
+        match head.IndexRoot with
+        | Some root -> Some root
+        | None -> head.Index
 
 /// One column's drafting inputs, as the committing call declared them.
 type internal FactTableSettledColumn = {
@@ -4371,7 +4388,7 @@ type DefaultFactTableWriter
     let storeRefusal (tableId: string) (runId: string) (sequence: int64) (refusal: string) =
         failed (
             sprintf
-                "fact table '%s': the commit of run %s at sequence %d has landed, but the fact store refuses its facts (%s); repair what it names. Every commit to the table is refused until the fact store accepts them, so open no run of the table until then; the next call then finishes the commit. A host that cannot repair the store may %s"
+                "fact table '%s': the commit of run %s at sequence %d has landed, but the fact store refuses its facts (%s); repair what it names. Every commit to the table is refused until the fact store accepts them, so open no run of the table until then; the next call then finishes the commit. An earlier release cannot finish this commit and will refuse the table. A host that cannot repair the store may %s"
                 tableId
                 runId
                 sequence
@@ -4477,7 +4494,7 @@ type DefaultFactTableWriter
             match head with
             | None -> return Ok(FactTablePeriodIndex.unindexed [], None)
             | Some h ->
-                match h.Index, h.Periods with
+                match FactTableStoredHead.indexOf h, h.Periods with
                 | Some index, _ ->
                     let! held =
                         FactTablePeriodIndex.held
@@ -4727,7 +4744,7 @@ type DefaultFactTableWriter
                             | Ok false -> return! unread (absentInput host.Id runId sequence name)
                     }
 
-                    match head.Index with
+                    match FactTableStoredHead.indexOf head with
                     | None -> return Error(digestRefusal host.Id runId sequence "the table's head names no index root")
                     | Some rootName ->
                         match! FactTableBlobIo.tryDownload storage scopeId rootName with
@@ -5489,6 +5506,7 @@ type DefaultFactTableWriter
                                                             Commit = commit
                                                             Periods = None
                                                             Index = Some plan.Index.RootName
+                                                            IndexRoot = None
                                                             Stamp = null
                                                             SettledFrom = None
                                                             RootDigest = None
@@ -5811,7 +5829,8 @@ type DefaultFactTableWriter
                                                                                 BatchDigest = ""
                                                                             }
                                                                             Periods = None
-                                                                            Index = Some plan.Index.RootName
+                                                                            Index = None
+                                                                            IndexRoot = Some plan.Index.RootName
                                                                             Stamp = TaggedBlob.nonce ()
                                                                             SettledFrom = settledFrom
                                                                             RootDigest =

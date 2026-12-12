@@ -5913,7 +5913,7 @@ module private DefaultLayout =
         let head = storedHead storage scope tableId
 
         let index =
-            match head.Index with
+            match FactTableStoredHead.indexOf head with
             | Some index -> index
             | None -> failtestf "the head of %s names no period index" tableId
 
@@ -5975,6 +5975,26 @@ module private DefaultLayout =
             storage.Delete(scope, blob) |> Async.RunSynchronously |> ignore
 
 open DefaultLayout
+
+/// The default writer's head as the release before this one reads it.
+[<RequireQualifiedAccess>]
+type private IndexedReleaseHead = {
+    Sequence: int64
+    RunId: string
+    Commit: FactTableCommit
+    Periods: FactTablePeriodEntry list option
+    Index: string option
+}
+
+/// The default writer's head as the release before the period index reads
+/// it.
+[<RequireQualifiedAccess>]
+type private PeriodReleaseHead = {
+    Sequence: int64
+    RunId: string
+    Commit: FactTableCommit
+    Periods: FactTablePeriodEntry list option
+}
 
 /// The trace warnings a case raises, while it runs.
 type private TraceWarnings() =
@@ -6796,7 +6816,7 @@ let defaultCommitPathTests =
                     // that commits to it.
                     let headBytes, _ = headOf storage scope table
                     let head = Text.Json.Nodes.JsonNode.Parse(Text.Encoding.UTF8.GetString headBytes)
-                    let rootName = head["Index"].GetValue<string>()
+                    let rootName = head["IndexRoot"].GetValue<string>()
 
                     let rootBytes =
                         match
@@ -7345,6 +7365,151 @@ let defaultCommitPathTests =
                             "was written by another call of WriteRows"
                             $"{binding}: equal values written at another scale are other bytes"
                     | Ok r -> failtestf "%s: rows at another scale taken as the same call's: %A" binding r
+                finally
+                    cleanup ()
+            }
+
+            for release in [ "0.50"; "0.49"; "0.48" ] do
+                test
+                    $"a head written over conditional writes keeps its index where release {release} does not read it, so that release refuses the table's commits" {
+                    let storage, cleanup, _, now, table, _, host, scope =
+                        world FactTableHistoryMode.Replace
+
+                    try
+                        let first = stagedDay host scope table 1 10m
+                        ok "the commit" (host.Writer.Commit(scope, first.RunId)) |> ignore
+                        let bytes, _ = headOf storage scope table
+                        let name = layout.HeadName table.Id
+
+                        let put (value: 'T) =
+                            ok
+                                "the head as that release reads it"
+                                (FactTableBlobIo.put storage scope.ScopeId name value)
+
+                        // The head as the earlier release reads it, and
+                        // writes it back.
+                        match release with
+                        | "0.50" ->
+                            match FactTableBlobIo.deserialize<IndexedReleaseHead> "head" bytes with
+                            | Ok head ->
+                                Expect.equal
+                                    (head.Index, head.Periods)
+                                    (None, None)
+                                    $"{binding}: release 0.50 sees no index"
+
+                                put head
+                            | Error e -> failtestf "%s" (FactTableWriteError.describe e)
+                        | "0.49" ->
+                            match FactTableBlobIo.deserialize<PeriodReleaseHead> "head" bytes with
+                            | Ok head ->
+                                Expect.isNone head.Periods "release 0.49 sees no periods"
+                                put head
+                            | Error e -> failtestf "%s" (FactTableWriteError.describe e)
+                        | _ ->
+                            match FactTableBlobIo.deserialize<FactTableHead> "head" bytes with
+                            | Ok head -> put head
+                            | Error e -> failtestf "%s" (FactTableWriteError.describe e)
+
+                        // Its commit reads the table's rows as that release
+                        // does: from neither member, so from the snapshot.
+                        now.Value <- t0.AddDays 1.0
+                        let next = stagedDay host scope table 2 20m
+
+                        match host.Writer.Commit(scope, next.RunId) |> Async.RunSynchronously with
+                        | Error e ->
+                            let text = FactTableWriteError.describe e
+                            Expect.stringContains text "the table's current snapshot" "the earlier release's words"
+                            Expect.stringContains text "is missing" "the earlier release's words"
+                        | Ok c -> failtestf "%s: release %s committed over the head: %A" binding release c
+
+                        Expect.equal (revenueAt host scope "a1" 1) [ KernelFixtures.scalar 10m ] "nothing was changed"
+                    finally
+                        cleanup ()
+                }
+
+            test "this release reads a head's index member before its older index member, and reads the older one alone" {
+                let storage, cleanup, _, now, table, _, host, scope =
+                    world FactTableHistoryMode.Replace
+
+                try
+                    let name = layout.HeadName table.Id
+
+                    let stored () =
+                        match
+                            FactTableBlobIo.tryGet<FactTableStoredHead> storage scope.ScopeId name
+                            |> Async.RunSynchronously
+                        with
+                        | Ok(Some head) -> head
+                        | other -> failtestf "the head: %A" other
+
+                    let first = stagedDay host scope table 1 10m
+                    ok "the first commit" (host.Writer.Commit(scope, first.RunId)) |> ignore
+                    let head = stored ()
+                    Expect.isNone head.Index "no older member over conditional writes"
+                    let root = Option.get head.IndexRoot
+
+                    // Both members: the index member is read.
+                    ok
+                        "both members"
+                        (FactTableBlobIo.put storage scope.ScopeId name {
+                            head with
+                                Index = Some(root + ".absent")
+                        })
+
+                    now.Value <- t0.AddDays 1.0
+                    let second = stagedDay host scope table 2 20m
+
+                    ok $"{binding}: a commit over both members" (host.Writer.Commit(scope, second.RunId))
+                    |> ignore
+
+                    // The member moved back to the older one, as a rollback
+                    // leaves it: this release reads it, and so would the
+                    // release before.
+                    let head = stored ()
+
+                    ok
+                        "the member moved back"
+                        (FactTableBlobIo.put storage scope.ScopeId name {
+                            head with
+                                Index = head.IndexRoot
+                                IndexRoot = None
+                        })
+
+                    match
+                        FactTableBlobIo.tryDownload storage scope.ScopeId name
+                        |> Async.RunSynchronously
+                        |> Result.map (Option.map (FactTableBlobIo.deserialize<IndexedReleaseHead> "head"))
+                    with
+                    | Ok(Some(Ok earlier)) -> Expect.isSome earlier.Index "the release before reads it"
+                    | other -> failtestf "the head as the release before reads it: %A" other
+
+                    now.Value <- t0.AddDays 2.0
+                    let third = stagedDay host scope table 3 30m
+
+                    ok $"{binding}: a commit over the older member" (host.Writer.Commit(scope, third.RunId))
+                    |> ignore
+
+                    for n, value in [ 1, 10m; 2, 20m; 3, 30m ] do
+                        Expect.equal (revenueAt host scope "a1" n) [ KernelFixtures.scalar value ] $"day {n}"
+                finally
+                    cleanup ()
+            }
+
+            test "a head written without conditional writes keeps its index where the release before reads it" {
+                let storage, cleanup, _, _, table, hostOn, host, scope =
+                    world FactTableHistoryMode.Replace
+
+                try
+                    let plain =
+                        hostOn (PlainScriptedStorage(storage, (fun _ _ -> Pass)) :> IBlobStorage) [ table ]
+
+                    let first = stagedDay host scope table 1 10m
+                    ok "the plain commit" (plain.Writer.Commit(scope, first.RunId)) |> ignore
+                    let bytes, _ = headOf storage scope table
+
+                    match FactTableBlobIo.deserialize<IndexedReleaseHead> "head" bytes with
+                    | Ok earlier -> Expect.isSome earlier.Index $"{binding}: the release before reads its index"
+                    | Error e -> failtestf "%s" (FactTableWriteError.describe e)
                 finally
                     cleanup ()
             }
@@ -9498,7 +9663,9 @@ let defaultWriterPeriodLayoutTests =
             let table = dailyTable "sku-daily" FactTableHistoryMode.Replace
 
             let rootOf (storage: IBlobStorage) (scope: string) =
-                let name = (storedHead storage scope table.Id).Index |> Option.defaultValue ""
+                let name =
+                    FactTableStoredHead.indexOf (storedHead storage scope table.Id)
+                    |> Option.defaultValue ""
 
                 match
                     FactTableBlobIo.tryGet<FactTableIndexRoot> storage scope name
