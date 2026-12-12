@@ -1584,7 +1584,8 @@ let composeRAG (options: RagOptions) (app: ServerApp) : ServerApp =
                     Logger = ragLogger
                 }
 
-                let vacuumHandler = ToolUp.RAG.RAGVacuumJobHandler.create vacuumDeps
+                let vacuumHandler =
+                    ToolUp.RAG.RAGVacuumJobHandler.createWithSparse vacuumDeps sparseIndex
 
                 // Once at start: it hands the vacuum job to the scheduler,
                 // whose own unit decides where it runs.

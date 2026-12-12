@@ -8,12 +8,9 @@ open ToolUp.Platform.Infra.ISparseIndex
 open ToolUp.Platform.Infra
 open ToolUp.Platform.Compose
 
-// ─── Phase 893 — ISparseIndex contract pack ──────────────────────────
+// ─── ISparseIndex contract pack ──────────────────────────────────────
 //
-// The conformance bar for the keyword leg of hybrid retrieval. Until Phase
-// 893 there was exactly one implementation (the in-process BM25 index), so
-// its behaviour WAS the contract and nothing wrote it down; a second,
-// database-backed implementation makes it a claim that has to hold twice.
+// The conformance bar for the keyword leg of hybrid retrieval.
 // What the pack pins, each a way a keyword index can be wrong while still
 // "finding things":
 //
@@ -22,9 +19,10 @@ open ToolUp.Platform.Compose
 //      scope wipe or an erasure in one scope never touches the other.
 //   2. **Deletes stay deleted.** A deleted chunk is never returned again —
 //      not by the next search, and not after the index is re-opened over
-//      the same backing (a restart). The lexical index has no soft-delete
-//      tier, so its "tombstone" is absence; re-upserting the chunk is what
-//      brings it back.
+//      the same backing (a restart). Implementations that also implement
+//      `ISparseIndexLifecycle` tombstone-delete on `DeleteChunk` so
+//      `RestoreChunk` can bring a chunk back until `Vacuum`; `Erase` and
+//      `DeleteByScope` always hard-delete permanently.
 //   3. **The ordering of equal scores.** Equal scores come back ordered by
 //      `(Scope, ChunkId)` — `VectorScope`'s structural order, then the
 //      ordinal chunk id — never by insertion, hash or storage order. Fusion
@@ -341,6 +339,123 @@ let tests (name: string) (factory: unit -> SparseIndexHarness) =
 
                 let! hits = index.Search [ a ] "anything" 10
                 Expect.equal (ids hits) [ "c1" ] "nothing deleted"
+            }
+        ]
+
+        testList "batch writes (ISparseIndexBatch)" [
+            case "UpsertBatch is idempotent, later duplicate wins, and survives reopen"
+            <| fun reopen index -> async {
+                let a, b, _ = freshScopes ()
+                do! SparseIndexBatch.upsertBatch index a []
+
+                do!
+                    SparseIndexBatch.upsertBatch index a [
+                        "c1", chunk "harbour crane inspection"
+                        "c2", chunk "harbour crane maintenance"
+                        "c1", chunk "harbour turbine overhaul"
+                    ]
+
+                do! SparseIndexBatch.upsertBatch index b [ "c1", chunk "harbour crane inspection" ]
+
+                let! craneA = index.Search [ a ] "crane" 10
+                Expect.equal (ids craneA) [ "c2" ] "later duplicate in batch overwrote earlier c1 content"
+
+                let! turbineA = index.Search [ a ] "turbine" 10
+                Expect.equal (ids turbineA) [ "c1" ] "later duplicate c1 content is searchable"
+
+                let reopened = reopen ()
+                let! afterReopen = reopened.Search [ a ] "harbour" 10
+                Expect.equal (ids afterReopen |> List.sort) [ "c1"; "c2" ] "batch upserts persist across reopen"
+
+                let! fromB = reopened.Search [ b ] "crane" 10
+                Expect.equal (ids fromB) [ "c1" ] "other scope is unaffected"
+            }
+
+            case "DeleteBatch removes listed chunks in scope only and survives reopen"
+            <| fun reopen index -> async {
+                let a, b, _ = freshScopes ()
+
+                do!
+                    SparseIndexBatch.upsertBatch index a [
+                        "c1", chunk "coastal navigation beacon"
+                        "c2", chunk "coastal navigation chart"
+                        "c3", chunk "coastal navigation radio"
+                    ]
+
+                do! SparseIndexBatch.upsertBatch index b [ "c1", chunk "coastal navigation beacon" ]
+
+                do! SparseIndexBatch.deleteBatch index a []
+                do! SparseIndexBatch.deleteBatch index a [ "c1"; "c2"; "c1" ]
+
+                let! afterDelete = index.Search [ a ] "coastal" 10
+                Expect.equal (ids afterDelete) [ "c3" ] "deleted batch chunks are absent"
+
+                let reopened = reopen ()
+                let! afterReopen = reopened.Search [ a ] "coastal" 10
+                Expect.equal (ids afterReopen) [ "c3" ] "batch delete persists across reopen"
+
+                let! fromB = reopened.Search [ b ] "coastal" 10
+                Expect.equal (ids fromB) [ "c1" ] "other scope is untouched"
+            }
+        ]
+
+        testList "tombstone lifecycle (ISparseIndexLifecycle)" [
+            case "DeleteChunk + RestoreChunk restores a chunk across reopen; Vacuum purges permanently"
+            <| fun reopen index -> async {
+                if SparseIndexLifecycle.supportsLifecycle index then
+                    let a, _, _ = freshScopes ()
+                    do! index.Upsert a "c1" (chunk "maritime salvage arbitration")
+                    do! index.Upsert a "c2" (chunk "maritime salvage registry")
+                    do! index.DeleteChunk a "c1"
+
+                    let! whileDeleted = index.Search [ a ] "arbitration" 10
+                    Expect.isEmpty whileDeleted "tombstoned chunk is hidden from Search"
+
+                    // Restore survives a restart boundary before RestoreChunk is called.
+                    let reopened = reopen ()
+                    do! SparseIndexLifecycle.restoreChunk reopened a "c1"
+
+                    let! afterRestore = reopened.Search [ a ] "arbitration" 10
+                    Expect.equal (ids afterRestore) [ "c1" ] "RestoreChunk makes the chunk searchable again"
+
+                    // Delete again; vacuum with past cutoff leaves it restorable.
+                    do! reopened.DeleteChunk a "c1"
+                    let! purgedPast = SparseIndexLifecycle.vacuum reopened a (DateTimeOffset.UtcNow.AddHours -1.0)
+                    Expect.equal purgedPast 0 "past cutoff does not purge a fresh tombstone"
+
+                    // Vacuum with future cutoff purges permanently.
+                    let! purgedFuture = SparseIndexLifecycle.vacuum reopened a (DateTimeOffset.UtcNow.AddHours 1.0)
+                    Expect.equal purgedFuture 1 "future cutoff purges the tombstoned chunk"
+
+                    let reopened2 = reopen ()
+                    do! SparseIndexLifecycle.restoreChunk reopened2 a "c1"
+                    let! afterVacuumRestore = reopened2.Search [ a ] "arbitration" 10
+                    Expect.isEmpty afterVacuumRestore "a vacuumed chunk cannot be restored"
+
+                    let! survivor = reopened2.Search [ a ] "registry" 10
+                    Expect.equal (ids survivor) [ "c2" ] "live sibling chunk is untouched by Vacuum"
+            }
+
+            case "Erase hard-deletes live and tombstoned chunks so RestoreChunk never brings them back"
+            <| fun reopen index -> async {
+                if SparseIndexLifecycle.supportsLifecycle index then
+                    let a, _, _ = freshScopes ()
+                    do! index.Upsert a "c1" (chunk "audit trail for subject-gdpr-99 live")
+                    do! index.Upsert a "c2" (chunk "audit trail for subject-gdpr-99 tombstoned")
+                    do! index.DeleteChunk a "c2"
+
+                    let! erased = index.Erase(a, UserId "subject-gdpr-99", ErasurePolicy.HardDelete, false)
+
+                    match erased with
+                    | Ok summary -> Expect.equal summary.RecordsAffected 2 "erase removes both live and tombstoned rows"
+                    | Error e -> failtestf "erase failed: %A" e
+
+                    let reopened = reopen ()
+                    do! SparseIndexLifecycle.restoreChunk reopened a "c1"
+                    do! SparseIndexLifecycle.restoreChunk reopened a "c2"
+
+                    let! afterRestore = reopened.Search [ a ] "subject-gdpr-99" 10
+                    Expect.isEmpty afterRestore "erased chunks can never be restored"
             }
         ]
     ]

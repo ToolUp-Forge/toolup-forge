@@ -9,11 +9,12 @@ open System.Text
 open ToolUp.Platform
 open ToolUp.Platform.VectorKnowledgeTypes
 open ToolUp.Platform.Infra.IVectorStore
+open ToolUp.Platform.Infra.ISparseIndex
 open ToolUp.Platform.Infra
 open ToolUp.Platform.Jobs
 open ToolUp.Platform.Compose
 
-// ─── Phase 14w — RAGVacuumJobHandler ──────────────────────────────
+// ─── RAGVacuumJobHandler ───────────────────────────────────────────
 //
 // `IJobHandler` registered under `VacuumHandlerName`
 // (`_platform.rag.tombstone-vacuum`) and scheduled by `composeRAG` on
@@ -86,7 +87,10 @@ let private reclaimableBytes (chunks: (string * TextChunk) list) (cutoff: DateTi
         | None -> 0L)
 
 /// `IJobHandler` for `_platform.rag.tombstone-vacuum`.
-type RAGVacuumJobHandler(deps: RAGVacuumDeps) =
+type RAGVacuumJobHandler(deps: RAGVacuumDeps, sparseIndex: ISparseIndex option) =
+    /// Construct a vacuum handler over the vector store alone.
+    new(deps: RAGVacuumDeps) = RAGVacuumJobHandler(deps, None)
+
     interface IJobHandler with
         member _.Execute(_ctx) = async {
             let cutoff = DateTimeOffset.UtcNow.Subtract deps.Retention
@@ -103,6 +107,12 @@ type RAGVacuumJobHandler(deps: RAGVacuumDeps) =
                     let! chunks = deps.VectorStore.ListChunks scope true
                     let bytesReclaimed = reclaimableBytes chunks cutoff
                     let! removed = deps.VectorStore.Vacuum scope cutoff
+
+                    let! sparseRemoved =
+                        match sparseIndex with
+                        | Some idx -> SparseIndexLifecycle.vacuum idx scope cutoff
+                        | None -> async.Return 0
+
                     sw.Stop()
 
                     if removed > 0 then
@@ -128,13 +138,28 @@ type RAGVacuumJobHandler(deps: RAGVacuumDeps) =
                                 sw.ElapsedMilliseconds
                         )
 
+                    if sparseRemoved > 0 then
+                        deps.Logger.Info(
+                            sprintf
+                                "[RAGVacuumJobHandler] scope=%s purged %d tombstoned sparse chunk(s) in %dms."
+                                (VectorScope.key scope)
+                                sparseRemoved
+                                sw.ElapsedMilliseconds
+                        )
+
                 return JobResult.Success
             with ex ->
                 deps.Logger.Error("[RAGVacuumJobHandler] tombstone vacuum sweep failed", Some ex)
                 return JobResult.TransientFailure ex.Message
         }
 
-/// Factory. `composeRAG` constructs the handler and registers it under
-/// `VacuumHandlerName` on the resolved scheduler at startup.
+/// Factory. Constructs a vacuum handler over the vector store alone.
 let create (deps: RAGVacuumDeps) : IJobHandler =
-    RAGVacuumJobHandler(deps) :> IJobHandler
+    RAGVacuumJobHandler(deps, None) :> IJobHandler
+
+/// Factory. `composeRAG` constructs the handler with both the vector store and
+/// the optional sparse index (vacuuming sparse tombstones when the index
+/// implements `ISparseIndexLifecycle`) and registers it under
+/// `VacuumHandlerName` on the resolved scheduler at startup.
+let createWithSparse (deps: RAGVacuumDeps) (sparseIndex: ISparseIndex option) : IJobHandler =
+    RAGVacuumJobHandler(deps, sparseIndex) :> IJobHandler

@@ -223,10 +223,43 @@ let private structuralTests =
                 let bound =
                     sql.Contains "scope = @scope"
                     || (sql.Contains "VALUES (@scope" && sql.Contains "ON CONFLICT (scope, chunk_id)")
+                    || (sql.Contains "SELECT @scope," && sql.Contains "ON CONFLICT (scope, chunk_id)")
 
                 Expect.isTrue bound (sprintf "%s must bind one scope:\n%s" member' sql)
 
                 Expect.isFalse (sql.Contains "ANY(") (sprintf "%s must not take a scope array" member')
+        }
+
+        test "schema, search, batch, and lifecycle statements implement soft-delete tombstone parity" {
+            let schema = Sql.createSchema PostgresFullTextOptions.defaults
+            Expect.isTrue (schema.Contains "deleted_at timestamptz NULL") "schema declares deleted_at column"
+
+            Expect.isTrue
+                (schema.Contains "ADD COLUMN IF NOT EXISTS deleted_at timestamptz NULL")
+                "schema includes idempotent ALTER TABLE migration for existing tables"
+
+            let searchSql = Sql.search PostgresFullTextOptions.defaults
+            Expect.isTrue (searchSql.Contains "deleted_at IS NULL") "search excludes tombstoned rows"
+
+            let deleteSql = Sql.deleteChunk PostgresFullTextOptions.defaults
+            Expect.isTrue (deleteSql.Contains "UPDATE ") "DeleteChunk soft-deletes instead of hard-deleting"
+            Expect.isTrue (deleteSql.Contains "SET deleted_at = @deleted_at") "DeleteChunk stamps deleted_at"
+
+            let upsertBatchSql = Sql.upsertBatch PostgresFullTextOptions.defaults
+            Expect.isTrue (upsertBatchSql.Contains "unnest(") "UpsertBatch writes in one unnest statement"
+            Expect.isTrue (upsertBatchSql.Contains "deleted_at = NULL") "UpsertBatch clears tombstones on conflict"
+
+            let deleteBatchSql = Sql.deleteBatch PostgresFullTextOptions.defaults
+            Expect.isTrue (deleteBatchSql.Contains "UPDATE ") "DeleteBatch soft-deletes in one statement"
+            Expect.isTrue (deleteBatchSql.Contains "unnest(@chunk_ids::text[])") "DeleteBatch binds array via unnest"
+
+            let restoreSql = Sql.restoreChunk PostgresFullTextOptions.defaults
+            Expect.isTrue (restoreSql.Contains "SET deleted_at = NULL") "RestoreChunk clears deleted_at"
+            Expect.isTrue (restoreSql.Contains "deleted_at IS NOT NULL") "RestoreChunk touches only tombstoned rows"
+
+            let vacuumSql = Sql.vacuum PostgresFullTextOptions.defaults
+            Expect.isTrue (vacuumSql.Contains "DELETE FROM ") "Vacuum hard-deletes expired tombstones"
+            Expect.isTrue (vacuumSql.Contains "deleted_at < @older_than") "Vacuum honours retention cutoff"
         }
     ]
 

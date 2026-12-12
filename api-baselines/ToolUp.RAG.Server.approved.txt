@@ -314,6 +314,7 @@ ToolUp.RAG.RAGVacuumJobHandler (class)
 ToolUp.RAG.RAGVacuumJobHandler.DefaultVacuumCron : System.String (literal)
 ToolUp.RAG.RAGVacuumJobHandler.VacuumHandlerName : System.String (literal)
 ToolUp.RAG.RAGVacuumJobHandler.create(ToolUp.RAG.RAGVacuumJobHandler+RAGVacuumDeps) : ToolUp.Platform.Jobs.IJobHandler
+ToolUp.RAG.RAGVacuumJobHandler.createWithSparse(ToolUp.RAG.RAGVacuumJobHandler+RAGVacuumDeps, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Infra.ISparseIndex+ISparseIndex]) : ToolUp.Platform.Jobs.IJobHandler
 ToolUp.RAG.RAGVacuumJobHandler+RAGVacuumDeps (class)
 ToolUp.RAG.RAGVacuumJobHandler+RAGVacuumDeps..ctor(ToolUp.Platform.Infra.IVectorStore+IVectorStore, ToolUp.Platform.IEventStore, System.TimeSpan, ToolUp.Platform.ILogger)
 ToolUp.RAG.RAGVacuumJobHandler+RAGVacuumDeps.EventStore : ToolUp.Platform.IEventStore { get }
@@ -322,6 +323,7 @@ ToolUp.RAG.RAGVacuumJobHandler+RAGVacuumDeps.Retention : System.TimeSpan { get }
 ToolUp.RAG.RAGVacuumJobHandler+RAGVacuumDeps.VectorStore : ToolUp.Platform.Infra.IVectorStore+IVectorStore { get }
 ToolUp.RAG.RAGVacuumJobHandler+RAGVacuumJobHandler (class)
 ToolUp.RAG.RAGVacuumJobHandler+RAGVacuumJobHandler..ctor(ToolUp.RAG.RAGVacuumJobHandler+RAGVacuumDeps)
+ToolUp.RAG.RAGVacuumJobHandler+RAGVacuumJobHandler..ctor(ToolUp.RAG.RAGVacuumJobHandler+RAGVacuumDeps, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Infra.ISparseIndex+ISparseIndex])
 ToolUp.RAG.RagAuditEvents (class)
 ToolUp.RAG.RagAuditEvents.|RagAudit|_|(ToolUp.Platform.AuditEvent) : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.RAG.RagAuditEvents+RagAuditEvent]
 ToolUp.RAG.RagAuditEvents+KnowledgeIngestionDroppedPayload (class)

@@ -164,10 +164,11 @@ let tests =
                 "corrupt snapshot must be surfaced with the starting-empty warning"
         }
 
-        testAsync "a scope that holds no document has no snapshot at rest" {
-            // The index's snapshot of an empty scope is no rows, which deletes
-            // the blob: a scope-level delete survives a restart, and so does a
-            // scope emptied one chunk at a time.
+        testAsync "a scope that holds no document has no snapshot at rest once tombstones are vacuumed" {
+            // `DeleteByScope` hard-deletes the scope immediately, so its blob is
+            // removed on flush. `DeleteChunk` tombstones the chunk so
+            // `RestoreChunk` can survive a restart; once `Vacuum` purges the
+            // last tombstone, the emptied scope's snapshot blob is deleted too.
             let storage = InMemoryBlobStorage() :> IBlobStorage
             let wiped = Team(Guid.NewGuid().ToString "N")
             let emptied = Team(Guid.NewGuid().ToString "N")
@@ -193,13 +194,137 @@ let tests =
                 sparse.DeleteByScope wiped |> Async.RunSynchronously
                 sparse.DeleteChunk emptied "doc-1" |> Async.RunSynchronously
 
-            for scope in [ wiped; emptied ] do
-                let! present = storage.Exists("_rag", blobOf scope)
-                Expect.isFalse present $"the snapshot of the emptied scope {VectorScope.key scope} is deleted"
+            let! wipedPresent = storage.Exists("_rag", blobOf wiped)
+            Expect.isFalse wipedPresent "DeleteByScope removes the snapshot blob immediately"
+
+            let! tombstonedPresent = storage.Exists("_rag", blobOf emptied)
+            Expect.isTrue tombstonedPresent "DeleteChunk retains the tombstone in the snapshot for RestoreChunk"
+
+            do
+                use index = new InMemoryBM25Index(storage, flushIntervalMs = 60000)
+                let sparse = index :> ISparseIndex
+                let hidden = sparse.Search [ emptied ] "alpha" 10 |> Async.RunSynchronously
+                Expect.isEmpty hidden "tombstoned chunk stays hidden after restart"
+
+                let purged =
+                    SparseIndexLifecycle.vacuum sparse emptied (DateTimeOffset.UtcNow.AddHours 1.0)
+                    |> Async.RunSynchronously
+
+                Expect.equal purged 1 "Vacuum purges the tombstoned chunk"
+
+            let! afterVacuumPresent = storage.Exists("_rag", blobOf emptied)
+            Expect.isFalse afterVacuumPresent "the snapshot of the vacuumed empty scope is deleted"
 
             use index = new InMemoryBM25Index(storage, flushIntervalMs = 60000)
             let! results = (index :> ISparseIndex).Search [ wiped; emptied ] "alpha" 10
             Expect.isEmpty results "nothing comes back after a restart"
+        }
+
+        testAsync
+            "RetrievalPipeline.IndexBatch dispatches one ISparseIndexBatch.UpsertBatch call and falls back for ISparseIndex-only" {
+            let storage = InMemoryBlobStorage() :> IBlobStorage
+
+            use vs =
+                new ToolUp.RAG.InMemoryVectorStore.InMemoryVectorStore(storage, flushIntervalMs = 60000)
+
+            let scope = Team(Guid.NewGuid().ToString "N")
+
+            let embedder =
+                { new ToolUp.Platform.Infra.IEmbeddingProvider.IEmbeddingProvider with
+                    member _.ProviderId = "test"
+                    member _.ModelId = "unit"
+                    member _.Dimensions = 2
+                    member _.GenerateEmbedding _ = async.Return [| 1.0f; 0.0f |]
+
+                    member _.GenerateEmbeddings texts =
+                        async.Return(texts |> Seq.map (fun _ -> [| 1.0f; 0.0f |]) |> Seq.toArray)
+                }
+
+            let mutable batchCalls = 0
+            let mutable singleCalls = 0
+            let backing = new InMemoryBM25Index(storage, flushIntervalMs = 60000)
+            use _ = backing
+
+            let batchSpy =
+                { new ISparseIndex with
+                    member _.Upsert s id c = async {
+                        singleCalls <- singleCalls + 1
+                        do! (backing :> ISparseIndex).Upsert s id c
+                    }
+
+                    member _.Search scopes q k =
+                        (backing :> ISparseIndex).Search scopes q k
+
+                    member _.DeleteByScope s =
+                        (backing :> ISparseIndex).DeleteByScope s
+
+                    member _.DeleteChunk s id =
+                        (backing :> ISparseIndex).DeleteChunk s id
+
+                    member _.Erase(s, u, p, d) =
+                        (backing :> ISparseIndex).Erase(s, u, p, d)
+                  interface ISparseIndexBatch with
+                      member _.UpsertBatch s chunks = async {
+                          batchCalls <- batchCalls + 1
+                          do! (backing :> ISparseIndexBatch).UpsertBatch s chunks
+                      }
+
+                      member _.DeleteBatch s ids =
+                          (backing :> ISparseIndexBatch).DeleteBatch s ids
+                }
+
+            let pipeline =
+                ToolUp.RAG.RetrievalPipeline.RetrievalPipeline(vs, embedder, sparseIndex = batchSpy)
+
+            let batcher = pipeline :> ToolUp.RAG.RetrievalPipeline.IBatchIndexer
+            Expect.isTrue batcher.SupportsBatch "SupportsBatch is true when sparse index implements ISparseIndexBatch"
+
+            do!
+                batcher.IndexBatch
+                    [
+                        "d1:chunk:0", chunk "alpha batching one" Map.empty
+                        "d1:chunk:1", chunk "alpha batching two" Map.empty
+                        "d1:chunk:2", chunk "alpha batching three" Map.empty
+                    ]
+                    scope
+
+            Expect.equal batchCalls 1 "all three chunks go through one UpsertBatch call"
+            Expect.equal singleCalls 0 "no per-chunk Upsert calls issued"
+
+            // Fallback path for a custom ISparseIndex-only implementation.
+            let mutable fallbackSingleCalls = 0
+
+            let customOnly =
+                { new ISparseIndex with
+                    member _.Upsert _ _ _ = async { fallbackSingleCalls <- fallbackSingleCalls + 1 }
+                    member _.Search _ _ _ = async.Return []
+                    member _.DeleteByScope _ = async.Return()
+                    member _.DeleteChunk _ _ = async.Return()
+
+                    member _.Erase(_, _, _, _) =
+                        async.Return(
+                            Ok {
+                                HandlerName = "custom"
+                                RecordsAffected = 0
+                                Note = None
+                            }
+                        )
+                }
+
+            let fallbackPipeline =
+                ToolUp.RAG.RetrievalPipeline.RetrievalPipeline(vs, embedder, sparseIndex = customOnly)
+
+            let fallbackBatcher = fallbackPipeline :> ToolUp.RAG.RetrievalPipeline.IBatchIndexer
+
+            do!
+                fallbackBatcher.IndexBatch
+                    [
+                        "d2:chunk:0", chunk "beta one" Map.empty
+                        "d2:chunk:1", chunk "beta two" Map.empty
+                    ]
+                    scope
+
+            Expect.equal fallbackSingleCalls 2 "custom ISparseIndex-only falls back to per-chunk Upsert"
         }
 
         // The ISparseIndex contract pack, bound first to the

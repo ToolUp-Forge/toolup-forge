@@ -1731,12 +1731,16 @@ type RetrievalPipeline
             | None -> ()
         }
 
-    // The batched write path. Same stamp and
-    // the same sparse upsert as `Index`; the difference is one batched embed
-    // (a cache hit after the drainer's warm-up) and one `upsertBatch`, which
-    // reaches `IVectorStoreBatch.UpsertBatch` in a single round-trip.
+    // The batched write path. Same stamp and same sparse indexing as `Index`;
+    // the difference is one batched embed (a cache hit after the drainer's
+    // warm-up), one `upsertBatch` reaching `IVectorStoreBatch.UpsertBatch`,
+    // and one `SparseIndexBatch.upsertBatch` reaching
+    // `ISparseIndexBatch.UpsertBatch` when implemented (falling back to
+    // per-chunk `Upsert` for custom `ISparseIndex` implementations).
     interface IBatchIndexer with
-        member _.SupportsBatch = store :? IVectorStoreBatch
+        member _.SupportsBatch =
+            store :? IVectorStoreBatch
+            || (sparse |> Option.exists SparseIndexBatch.supportsBatch)
 
         member _.IndexBatch chunks scope = async {
             match chunks with
@@ -1761,7 +1765,8 @@ type RetrievalPipeline
 
                 match sparse with
                 | Some idx ->
-                    for chunkId, _, chunk in stamped do
-                        do! idx.Upsert scope chunkId chunk
+                    let sparseChunks = stamped |> List.map (fun (chunkId, _, chunk) -> chunkId, chunk)
+
+                    do! SparseIndexBatch.upsertBatch idx scope sparseChunks
                 | None -> ()
         }
