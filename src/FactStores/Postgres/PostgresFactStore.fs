@@ -114,6 +114,17 @@ open ToolUp.Platform.Compose
 // statement over every metric the slice carries (`IFactSliceRowRead`), split
 // by the metric column it projects: one read of the table for the slice.
 //
+// **A coarse-grain read is summed here.** The store offers
+// `IFactBucketRowRead`: the same visible heads, grouped by metric, subject
+// (to a depth, where named) and the ISO-week or calendar-month bucket each
+// period starts in, summed exactly in `numeric`. Each bucket carries every
+// contributor's id and classification column, so the caller's disclosure
+// gate judges each head as it would have judged its row, and no stored fact
+// is decoded. The store declines (and the caller sums the row read's heads)
+// wherever a grouped answer could differ: a straddling or overlapping head,
+// a row written before the classification column, a sum `decimal` would
+// round, and a summing grouping of a metric not declared additive.
+//
 // Only the top-k facts are read in full. A point read's listing order is
 // the contract's (hierarchy, metric, period start); ties, which the
 // contract leaves open, are broken by content address.
@@ -546,6 +557,77 @@ FROM ({visibleAt table aggregateColumns filter}) m"""
 WHERE m.magnitude IS NOT NULL
 ORDER BY m.magnitude {order}, m.fact_id COLLATE "C"
 LIMIT @k"""
+
+    // ─── Bucketed row read ───────────────────────────────────────────
+    //
+    // A metric's visible heads summed into the buckets of a period grain and
+    // grouped to a subject depth, over the same visible set `visibleAt`
+    // defines: one row per bucket and subject carries the exact sum, the
+    // oldest `as_of`, every contributor's id and classification, and the
+    // flags on which the store declines the read.
+
+    /// The visible rows, projected to what the bucketed read groups.
+    let internal bucketColumns =
+        "f.fact_id, f.hierarchy, f.path, f.magnitude, f.period_from_ticks, f.period_to_ticks, f.as_of_ticks, f.disclosure, f.period_label, f.metric"
+
+    /// `TimeSpan.TicksPerDay`.
+    [<Literal>]
+    let internal TicksPerDay = "864000000000"
+
+    /// The bucket of `grain` a row over `alias` falls in, as the expressions
+    /// of its start and end in ticks: the bucket its period's start day lies
+    /// in, as `FactPeriodGrain.bucketOf` places it. Day 0, 1 January of year
+    /// 1, is a Monday, so an ISO week starts on a day divisible by seven; a
+    /// calendar month is the proleptic Gregorian month PostgreSQL's dates and
+    /// .NET's share. `None` for a grain not offered.
+    let internal bucketBounds (grain: string) (alias: string) : (string * string) option =
+        let day = $"({alias}.period_from_ticks / {TicksPerDay})"
+
+        let ticksOf (date: string) =
+            $"(({date} - date '0001-01-01')::bigint * {TicksPerDay})"
+
+        match grain with
+        | FactPeriodGrain.Native -> Some($"{alias}.period_from_ticks", $"{alias}.period_to_ticks")
+        | FactPeriodGrain.IsoWeek ->
+            Some($"(({day} - {day} %% 7) * {TicksPerDay})", $"(({day} - {day} %% 7 + 7) * {TicksPerDay})")
+        | FactPeriodGrain.CalendarMonth ->
+            let start =
+                $"date_trunc('month', (date '0001-01-01' + {day}::int)::timestamp)::date"
+
+            Some(ticksOf start, ticksOf $"({start} + interval '1 month')::date")
+        | _ -> None
+
+    /// The heads `filter` admits at `@t`, grouped by metric, subject (the
+    /// path truncated to `@depth` where `byDepth`) and the bucket
+    /// `bucketBounds` names. Per group: the metric, hierarchy, subject path,
+    /// bucket start and end; the least and greatest period label and the
+    /// count of labels; the head count, the comparable count and the exact
+    /// sum; whether every partial sum is a `decimal` without rounding (as
+    /// `populationSummary` decides it); the oldest `as_of`; whether a head
+    /// straddles the bucket's end, whether two heads of one subject overlap
+    /// in it, whether a head has no classification column; and the
+    /// contributors' ids and classifications, by period start then content
+    /// address.
+    let internal bucketRows (table: string) (filter: RowFilter) (bounds: string * string) (byDepth: bool) : string =
+        let start, finish = bounds
+        let grouped = if byDepth then "v.path[1:@depth]" else "v.path"
+        let order = "g.period_from_ticks, g.fact_id COLLATE \"C\""
+
+        $"""SELECT g.metric, g.hierarchy, g.grouped, g.bucket_from, g.bucket_to,
+  min(g.period_label), max(g.period_label), count(g.period_label),
+  count(*), count(g.magnitude), sum(g.magnitude)::text,
+  coalesce(sum(abs(g.magnitude)) * power(10::numeric, max(scale(g.magnitude))) <= {DecimalMantissaMax}, true),
+  min(g.as_of_ticks),
+  coalesce(bool_or(g.period_to_ticks > g.bucket_to), false),
+  coalesce(bool_or(g.previous_to > g.period_from_ticks), false),
+  coalesce(bool_or(g.disclosure IS NULL), false),
+  array_agg(g.fact_id ORDER BY {order}),
+  array_agg(coalesce(g.disclosure, '') ORDER BY {order})
+FROM (
+  SELECT b.*, lag(b.period_to_ticks) OVER (PARTITION BY b.metric, b.hierarchy, b.path, b.bucket_from, b.bucket_to ORDER BY b.period_from_ticks, b.period_to_ticks) AS previous_to
+  FROM (SELECT v.*, {start} AS bucket_from, {finish} AS bucket_to, {grouped} AS grouped FROM ({visibleAt table bucketColumns filter}) v) b
+) g
+GROUP BY g.metric, g.hierarchy, g.grouped, g.bucket_from, g.bucket_to"""
 
     /// Every fact written by `@t` that passes `filter` — the full-history
     /// listing (`IncludeSuperseded`).
@@ -1148,6 +1230,151 @@ type PostgresFactStore
             return groups |> Option.map (List.exactlyOne >> snd)
         | None -> return None
     }
+
+    // ─── The bucketed row read ────────────────────────────────────────
+
+    // Whether the registry declares `metric` additive, the declaration a
+    // grouping that sums its heads needs.
+    let declaredAdditive (metric: MetricRef) : bool =
+        match
+            registry
+            |> Option.bind (fun r -> r.TryGetMetric metric.Value)
+            |> Option.bind _.RollUp
+        with
+        | Some(Additive _) -> true
+        | _ -> false
+
+    // Every bucket a bucketed reader holds, with its metric; `None` as soon as
+    // one is a bucket the store cannot answer exactly.
+    let readBucketRows (grain: string) (cmd: NpgsqlCommand) : Async<(string * FactBucketRow) list option> = async {
+        use! reader = cmd.ExecuteReaderAsync() |> Async.AwaitTask
+        let rows = ResizeArray<string * FactBucketRow>()
+
+        let rec loop () = async {
+            let! more = reader.ReadAsync() |> Async.AwaitTask
+
+            if not more then
+                return true
+            else
+                let heads = reader.GetInt64 8
+                let comparable = reader.GetInt64 9
+                let exact = reader.GetBoolean 11
+                let straddles = reader.GetBoolean 13
+                let overlaps = reader.GetBoolean 14
+                let unclassified = reader.GetBoolean 15
+                let labels = reader.GetInt64 7
+
+                let label =
+                    if grain <> FactPeriodGrain.Native then
+                        Ok(FactPeriodGrain.label grain (utc (reader.GetInt64 3)))
+                    elif labels = 0L then
+                        Ok None
+                    elif labels = heads && reader.GetString 5 = reader.GetString 6 then
+                        Ok(Some(reader.GetString 5))
+                    else
+                        Error()
+
+                match label with
+                | Ok label when
+                    not straddles
+                    && not overlaps
+                    && not unclassified
+                    && (exact || comparable < heads)
+                    ->
+                    let ids = reader.GetFieldValue<string[]> 16
+                    let classifications = reader.GetFieldValue<string[]> 17
+
+                    let row: FactBucketRow = {
+                        Subject = {
+                            Hierarchy = reader.GetString 1
+                            Path = reader.GetFieldValue<string[]> 2 |> List.ofArray
+                        }
+                        PeriodFrom = utc (reader.GetInt64 3)
+                        PeriodTo = utc (reader.GetInt64 4)
+                        Label = label
+                        Sum =
+                            if comparable = heads then
+                                Some(parseDecimal (reader.GetString 10))
+                            else
+                                None
+                        AsOf = utc (reader.GetInt64 12)
+                        Contributors =
+                            Array.map2
+                                (fun factId disclosure -> {
+                                    FactId = factId
+                                    Disclosure = disclosure
+                                })
+                                ids
+                                classifications
+                            |> List.ofArray
+                    }
+
+                    rows.Add((reader.GetString 0, row))
+
+                    return! loop ()
+                | _ -> return false
+        }
+
+        let! answered = loop ()
+        return if answered then Some(List.ofSeq rows) else None
+    }
+
+    // `IFactSliceRowRead`'s heads for each of `metrics`, summed into the
+    // buckets of `grouping` in one statement over the same visible heads at
+    // the same instant. Any query the row read declines, a grain not offered,
+    // a grouping that sums a metric not declared additive, a bucket the store
+    // cannot answer exactly and a fault met reading answer `None`.
+    let queryBucketRows
+        (scopeId: string)
+        (query: FactQuery)
+        (metrics: MetricRef list)
+        (grouping: FactBucketGrouping)
+        : Async<(MetricRef * FactBucketRow list) list option> =
+        async {
+            match query.Subject, query.Method, metrics, Sql.bucketBounds grouping.Grain "v" with
+            | None, Some method, _ :: _, Some bounds when
+                rowColumns
+                && not query.IncludeSuperseded
+                && (not (FactBucketGrouping.sums grouping) || List.forall declaredAdditive metrics)
+                ->
+                try
+                    let t = query.AsOf |> Option.defaultValue (clock().ToUniversalTime())
+                    let distinct = metrics |> List.map _.Value |> List.distinct
+
+                    let filter = {
+                        pointFilter query with
+                            Metric = None
+                            MetricAnyOf = Some distinct
+                            MethodIdentity = Some(Fact.methodIdentity method)
+                    }
+
+                    let! rows =
+                        withConnection (fun conn -> async {
+                            use cmd =
+                                command (Sql.bucketRows table filter bounds grouping.SubjectDepth.IsSome) conn null
+
+                            bindVisible scopeId t filter cmd
+                            grouping.SubjectDepth |> Option.iter (addInt cmd "depth")
+                            return! readBucketRows grouping.Grain cmd
+                        })
+
+                    return
+                        rows
+                        |> Option.map (fun rows ->
+                            let byMetric = rows |> List.groupBy fst |> Map.ofList
+
+                            metrics
+                            |> List.map (fun metric ->
+                                metric,
+                                byMetric
+                                |> Map.tryFind metric.Value
+                                |> Option.defaultValue []
+                                |> List.map snd
+                                |> List.sortBy (fun r -> r.Subject.Path, r.PeriodFrom)))
+                with _ ->
+                    return None
+            | _ -> return None
+        }
 
     // ─── Population read ──────────────────────────────────────────────
 
@@ -1890,6 +2117,12 @@ type PostgresFactStore
     interface IFactSliceRowRead with
         member _.QuerySliceRows(scope: ResolvedScope, query: FactQuery, metrics: MetricRef list) =
             querySliceRows scope.ScopeId query metrics
+
+    interface IFactBucketRowRead with
+        member _.QueryBucketRows
+            (scope: ResolvedScope, query: FactQuery, metrics: MetricRef list, grouping: FactBucketGrouping)
+            =
+            queryBucketRows scope.ScopeId query metrics grouping
 
     interface IFactStore with
 
