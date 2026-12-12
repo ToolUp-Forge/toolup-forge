@@ -42,8 +42,11 @@ open ToolUp.Platform.Compose
 // schema modes; the future-dated head; a point read at 300,000
 // subjects, whose touched-row count is read from the executed plan and
 // recorded; windowed reads, held to their window by the executed plan
-// and to the unbounded read's answer; and a batch write's lookups, held by
-// the executed plan to one index probe per id on a table never analysed.
+// and to the unbounded read's answer; a batch write's lookups, held by
+// the executed plan to one index probe per id on a table never analysed;
+// and the browse's slice read, counted from the driver's trace to one read
+// of the table for eight metrics and held cell for cell to the per-metric
+// read. The slice row read's pack binds the blob store on every run.
 // Unset (the fresh-checkout default) →
 // one Pending case, never Failed.
 
@@ -3488,3 +3491,472 @@ let tests =
             ptestCase "skipped — TOOLUP_TEST_POSTGRES not set" <| fun _ -> ()
         ]
     | conn -> liveTests conn
+
+// ─── The browse's slice read over the store ──────────────────────────
+//
+// A daily table of sixteen scalar columns over fifty skus, written through
+// the table writer as a deployment writes it, and read through the browse's
+// slice read. Its reads of the fact table are counted from the driver's own
+// trace: one per statement that selects from the table.
+
+[<Literal>]
+let private SliceTable = "toolup_facts_slice"
+
+let private sliceMetrics = [ for i in 1..16 -> sprintf "m%02d" i ]
+
+let private sliceTable: FactTableDefinition = {
+    dailyTable with
+        Id = "daily-metrics"
+        Columns =
+            sliceMetrics
+            |> List.map (fun m -> FactTableDefinition.column m FactTableValueShape.Scalar)
+        ProducingOperation = "metrics-rollup"
+}
+
+let private sliceRegistry: IMetricRegistry =
+    MetricRegistry.build [
+        for m in sliceMetrics ->
+            {
+                MetricRegistration.Module = "prices"
+                Definition = KernelFixtures.metric m m "count" "count" ""
+            }
+    ] [
+        {
+            SubjectRegistration.Module = "prices"
+            Definition = {
+                Id = "products"
+                Name = "Products"
+                Levels = [ "brand"; "sku" ]
+                Calendar = None
+            }
+        }
+    ]
+
+let private sliceTables: IFactTableRegistry =
+    FactTableRegistry.build [
+        {
+            FactTableRegistration.Module = "prices"
+            Definition = sliceTable
+        }
+    ] [ BindAllFactTables DefaultFactTableWriter.Destination ]
+
+/// The browse dependencies over `store` for the sixteen-column table.
+let private sliceDeps (store: IFactStore) (events: IEventStore) (clock: unit -> DateTime) =
+    let writer =
+        DefaultFactTableWriter.createWithClock
+            store
+            (InMemoryBlobStorage.InMemoryBlobStorage())
+            events
+            sliceTables
+            (Some sliceRegistry)
+            clock
+
+    writer,
+    ({
+        Tables = sliceTables
+        Writer = Some writer
+        Store = store
+        Gate = FactDisclosureGate(store, events)
+        Registry = Some sliceRegistry
+        Clock = clock
+        Views = None
+    }
+    : FactBrowseHandler.FactBrowseDeps)
+
+/// Every sku's row of each of `days`, each metric valued by `value`.
+let private sliceRows (skus: int) (days: int list) (value: int -> int -> int -> decimal) : FactTableRow list = [
+    for s in 1..skus do
+        for i in days ->
+            {
+                Subject = [ "acme"; sprintf "s%02d" s ]
+                Period = day i
+                Values =
+                    sliceMetrics
+                    |> List.mapi (fun m metric -> metric, KernelFixtures.scalar (value s i m))
+                    |> Map.ofList
+            }
+]
+
+/// One committed run of the sixteen-column table.
+let private writeSlice (writer: IFactTableWriter) (scope: ResolvedScope) (rows: FactTableRow list) = async {
+    match! writer.OpenRun(scope, sliceTable.Id) with
+    | Error e -> failtestf "open: %s" (FactTableWriteError.describe e)
+    | Ok opened ->
+        match! writer.WriteRows(scope, opened.RunId, rows) with
+        | Error e -> failtestf "write: %s" (FactTableWriteError.describe e)
+        | Ok _ ->
+            match! writer.Commit(scope, opened.RunId) with
+            | Error e -> failtestf "commit: %s" (FactTableWriteError.describe e)
+            | Ok _ -> ()
+}
+
+/// The slice of the last `periods` of `days` days, carrying `metrics`.
+let private lastSlice (days: int) (periods: int) (metrics: int) : FactSliceQuery = {
+    TableId = sliceTable.Id
+    PeriodFrom = dailyStart.AddDays(float (days - periods))
+    PeriodTo = dailyStart.AddDays(float days)
+    SubjectPrefix = []
+    Metrics = List.truncate metrics sliceMetrics
+}
+
+/// The statements the driver traces while it listens that select from
+/// `table`: a word match, so the table's taint index is not one of them.
+type private TableReads(table: string) =
+    let mutable reads = 0
+    let pattern = Text.RegularExpressions.Regex($@"\bFROM\s+{table}\b")
+
+    let textOf (activity: Diagnostics.Activity) =
+        [ "db.query.text"; "db.statement" ]
+        |> List.tryPick (fun tag ->
+            match activity.GetTagItem tag with
+            | :? string as text -> Some text
+            | _ -> None)
+        |> Option.defaultValue activity.DisplayName
+
+    let listener =
+        new Diagnostics.ActivityListener(
+            ShouldListenTo = (fun source -> source.Name = "Npgsql"),
+            Sample =
+                Diagnostics.SampleActivity<Diagnostics.ActivityContext>(fun _ ->
+                    Diagnostics.ActivitySamplingResult.AllDataAndRecorded),
+            ActivityStopped =
+                (fun activity ->
+                    if pattern.IsMatch(textOf activity) then
+                        Threading.Interlocked.Increment(&reads) |> ignore)
+        )
+
+    do Diagnostics.ActivitySource.AddActivityListener listener
+
+    /// The reads counted so far.
+    member _.Count = Threading.Volatile.Read(&reads)
+
+    interface IDisposable with
+        member _.Dispose() = listener.Dispose()
+
+/// A store's row reads as the browse sees them, counted: the store itself,
+/// offering the slice row read, and `SeriesOnly`, the same store offering
+/// only the series row read, as a store that predates the slice read does.
+type private CountedRowReads(inner: IFactStore) =
+    let store = inner
+    let mutable seriesCalls = 0
+    let mutable sliceCalls = 0
+
+    let series (scope, query) =
+        seriesCalls <- seriesCalls + 1
+        (inner :?> IFactSeriesRowRead).QuerySeriesRows(scope, query)
+
+    /// `QuerySeriesRows` calls so far.
+    member _.SeriesCalls = seriesCalls
+
+    /// `QuerySliceRows` calls so far.
+    member _.SliceCalls = sliceCalls
+
+    /// The same store, offering the series row read and not the slice row read.
+    member this.SeriesOnly: IFactStore =
+        { new IFactStore with
+            member _.Assert(scope, draft) = store.Assert(scope, draft)
+            member _.AssertBatch(scope, drafts) = store.AssertBatch(scope, drafts)
+            member _.Get(scope, factId) = store.Get(scope, factId)
+            member _.Query(scope, query) = store.Query(scope, query)
+
+            member _.QueryWithCompetition(scope, query) =
+                store.QueryWithCompetition(scope, query)
+
+            member _.QuerySupersessionChain(scope, factId) =
+                store.QuerySupersessionChain(scope, factId)
+
+            member _.QueryPopulation(scope, query) = store.QueryPopulation(scope, query)
+          interface IFactSeriesRowRead with
+              member _.QuerySeriesRows(scope, query) = series (scope, query)
+        }
+
+    interface IFactSliceRowRead with
+        member _.QuerySeriesRows(scope, query) = series (scope, query)
+
+        member _.QuerySliceRows(scope, query, metrics) =
+            sliceCalls <- sliceCalls + 1
+            (inner :?> IFactSliceRowRead).QuerySliceRows(scope, query, metrics)
+
+    interface IFactStore with
+        member _.Assert(scope, draft) = store.Assert(scope, draft)
+        member _.AssertBatch(scope, drafts) = store.AssertBatch(scope, drafts)
+        member _.Get(scope, factId) = store.Get(scope, factId)
+        member _.Query(scope, query) = store.Query(scope, query)
+
+        member _.QueryWithCompetition(scope, query) =
+            store.QueryWithCompetition(scope, query)
+
+        member _.QuerySupersessionChain(scope, factId) =
+            store.QuerySupersessionChain(scope, factId)
+
+        member _.QueryPopulation(scope, query) = store.QueryPopulation(scope, query)
+
+/// Eight metrics of the sixteen-column table over six skus and four days,
+/// asserted under the table's method: a competing method's head, a revised
+/// cell (its first value superseded), a removed row, a restricted cell, and
+/// an eighth metric that holds nothing.
+let private sliceCorpus (facts: IFactStore) (scope: ResolvedScope) = async {
+    let method = FactBrowseHandler.tableMethod sliceTable
+
+    let draft (metric: string) (sku: int) (i: int) (value: FactValue) (tag: string) : FactDraft = {
+        draftFor (sprintf "s%02d" sku) metric (sprintf "%s-%s-%d-%d" tag metric sku i) 0m with
+            Subject = {
+                Hierarchy = "products"
+                Path = [ "acme"; sprintf "s%02d" sku ]
+            }
+            Value = value
+            Period = day i
+            Method = method
+    }
+
+    let write (drafts: FactDraft list) = async {
+        match! facts.AssertBatch(scope, drafts) with
+        | Ok _ -> ()
+        | Error e -> failtestf "write: %s" (FactStoreError.describe e)
+    }
+
+    do!
+        write (
+            [
+                for metric in List.take 7 sliceMetrics do
+                    for sku in 1..6 do
+                        for i in 0..3 ->
+                            draft metric sku i (KernelFixtures.scalar (decimal (sku * 100 + i) + 0.5m)) "first"
+            ]
+            @ [
+                {
+                    draft "m01" 1 0 (KernelFixtures.scalar 99m) "other" with
+                        Method = Computed("other-rollup", "v1", sliceTable.Id)
+                }
+            ]
+        )
+
+    do!
+        write [
+            draft "m01" 1 2 (KernelFixtures.scalar 33.3m) "revised"
+            draft "m03" 2 3 (Absent "removed by fact-table run r2") "removed"
+            {
+                draft "m02" 3 1 (KernelFixtures.scalar 7m) "restricted" with
+                    Disclosure = Restricted "licence-x"
+            }
+        ]
+}
+
+/// The four days of the corpus, carrying the first eight metrics.
+let private corpusSlice: FactSliceQuery = {
+    TableId = sliceTable.Id
+    PeriodFrom = dailyStart
+    PeriodTo = dailyStart.AddDays 4.0
+    SubjectPrefix = []
+    Metrics = List.take 8 sliceMetrics
+}
+
+/// The corpus's slice read three ways over one store: in one call, a metric
+/// at a time through the series row read, and as facts. Each must be the
+/// same slice, cell for cell.
+let private threeWays (store: IFactStore) (events: IEventStore) (scope: ResolvedScope) =
+    let counted = CountedRowReads(store)
+    let _, deps = sliceDeps (counted :> IFactStore) events (fun () -> DateTime.UtcNow)
+    let gate = FactDisclosureGate(store, events)
+
+    let heldOnly =
+        { new IHeldFactDisclosureGate with
+            member _.CheckHeld(scope, principal, surface, factIds, held) =
+                (gate :> IHeldFactDisclosureGate).CheckHeld(scope, principal, surface, factIds, held)
+        }
+
+    let read (deps: FactBrowseHandler.FactBrowseDeps) =
+        match
+            FactBrowseHandler.querySlice deps scope "u" corpusSlice
+            |> Async.RunSynchronously
+        with
+        | Ok slice -> slice
+        | Error e -> failtestf "slice: %s" e
+
+    let oneCall = read { deps with Gate = gate }
+    let sliceCalls, seriesCalls = counted.SliceCalls, counted.SeriesCalls
+
+    let perMetric =
+        read {
+            deps with
+                Store = counted.SeriesOnly
+                Gate = gate
+        }
+
+    let asFacts = read { deps with Gate = heldOnly }
+
+    Expect.equal (sliceCalls, seriesCalls) (1, 0) "the slice read is one call where the store offers it"
+
+    Expect.equal
+        (counted.SliceCalls - sliceCalls, counted.SeriesCalls - seriesCalls)
+        (0, 8)
+        "a store offering only the series row read is read a metric at a time"
+
+    Expect.equal oneCall perMetric "the one-call slice is the per-metric slice, cell for cell"
+    Expect.equal oneCall asFacts "and the slice read as facts"
+    Expect.equal oneCall.CellCount (6 * 4 * 7) "six skus over four days of seven metrics; the eighth holds nothing"
+    Expect.equal oneCall.WithheldCount 1 "the restricted cell is withheld, and only it"
+    oneCall
+
+let private sliceOfflineTests =
+    testList "the browse slice read over the blob store" [
+
+        // The slice row read's pack, bound to the blob store with a surface at
+        // every size; the live list binds the PostgreSQL store to it.
+        IFactSliceRowReadContract.tests "BlobFactStore (metric surface)" (fun () ->
+            let store =
+                BlobFactStore.createWithSurface
+                    (InMemoryBlobStorage.InMemoryBlobStorage())
+                    (InMemoryEventStore.InMemoryEventStore())
+                    None
+                    (fun () -> DateTime.UtcNow)
+                    FactSurfaceOptions.always
+
+            {
+                Store = store
+                Rows =
+                    match box store with
+                    | :? IFactSliceRowRead as rows -> rows
+                    | _ -> failtest "the blob store does not offer the slice row read"
+                Scope = TestScope.resolved (newScope ())
+            })
+
+        testCaseAsync "the slice read is one call, and equals the per-metric read and the fact read, cell for cell"
+        <| async {
+            let events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
+
+            let store =
+                BlobFactStore.createWithSurface
+                    (InMemoryBlobStorage.InMemoryBlobStorage())
+                    events
+                    (Some sliceRegistry)
+                    (fun () -> DateTime.UtcNow)
+                    FactSurfaceOptions.always
+
+            let scope = TestScope.resolved (newScope ())
+            do! sliceCorpus store scope
+            threeWays store events scope |> ignore
+        }
+    ]
+
+let private sliceLiveTests (conn: string) =
+    let dataSource = NpgsqlDataSource.Create conn
+
+    let sliceOptions = {
+        PostgresFactStoreOptions.defaults with
+            Table = SliceTable
+    }
+
+    let sliceStore (events: IEventStore) =
+        PostgresFactStore.createWithDataSource dataSource sliceOptions events (Some sliceRegistry) (fun () ->
+            DateTime.UtcNow)
+
+    testList "the browse slice read over the PostgreSQL store (live)" [
+
+        IFactSliceRowReadContract.tests "PostgresFactStore" (fun () ->
+            let store = sliceStore (InMemoryEventStore.InMemoryEventStore())
+
+            {
+                Store = store
+                Rows =
+                    match box store with
+                    | :? IFactSliceRowRead as rows -> rows
+                    | _ -> failtest "the store does not offer the slice row read"
+                Scope = TestScope.resolved (newScope ())
+            })
+
+        testCaseAsync
+            "a slice of eight metrics reads the fact table once, and equals the per-metric read and the fact read, cell for cell"
+        <| async {
+            let events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
+            let store = sliceStore events
+            let scope = TestScope.resolved (newScope ())
+            do! sliceCorpus store scope
+
+            let _, deps = sliceDeps store events (fun () -> DateTime.UtcNow)
+            use reads = new TableReads(SliceTable)
+            let before = store.FactsDecoded
+
+            match
+                FactBrowseHandler.querySlice deps scope "u" corpusSlice
+                |> Async.RunSynchronously
+            with
+            | Ok slice -> Expect.equal slice.CellCount (6 * 4 * 7) "the corpus's cells"
+            | Error e -> failtestf "slice: %s" e
+
+            Expect.equal reads.Count 1 "one read of the fact table for eight metrics"
+
+            Expect.equal
+                (store.FactsDecoded - before)
+                1L
+                "and no stored fact decoded but the removed row's, which holds no magnitude"
+
+            threeWays store events scope |> ignore
+        }
+
+        testCaseAsync "a browse slice's reads of the fact table, by periods and metrics (recorded)"
+        <| async {
+            let events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
+            let store = sliceStore events
+            let writer, deps = sliceDeps store events (fun () -> DateTime.UtcNow)
+            let scope = TestScope.resolved (newScope ())
+            let days = 45
+            do! writeSlice writer scope (sliceRows 50 [ 0 .. days - 1 ] (fun s i m -> decimal (s * 1000 + i * 16 + m)))
+
+            let read (periods: int) (metrics: int) =
+                match
+                    FactBrowseHandler.querySlice deps scope "u" (lastSlice days periods metrics)
+                    |> Async.RunSynchronously
+                with
+                | Ok slice -> slice
+                | Error e -> failtestf "slice: %s" e
+
+            use reads = new TableReads(SliceTable)
+
+            for periods in [ 1; 30 ] do
+                for metrics in [ 1; 8; 16 ] do
+                    let slice = read periods metrics
+                    Expect.equal slice.CellCount (50 * periods * metrics) "every cell of the slice"
+
+                    let samples = [
+                        for _ in 1..9 ->
+                            let allocated = GC.GetTotalAllocatedBytes true
+                            let before = reads.Count
+                            let sw = Diagnostics.Stopwatch.StartNew()
+                            read periods metrics |> ignore
+
+                            sw.Elapsed.TotalMilliseconds,
+                            float (GC.GetTotalAllocatedBytes true - allocated) / 1024.0,
+                            reads.Count - before
+                    ]
+
+                    let median (xs: float list) = (List.sort xs)[xs.Length / 2]
+
+                    Expect.equal
+                        (samples |> List.map (fun (_, _, r) -> r) |> List.distinct)
+                        [ 1 ]
+                        $"a slice of {periods} period(s) and {metrics} metric(s) reads the fact table once"
+
+                    printfn
+                        "A slice of %d period(s) and %d metric(s), %d cells, read the fact table %d time(s), took a median %.2f ms and allocated %.0f KB"
+                        periods
+                        metrics
+                        slice.CellCount
+                        (samples |> List.map (fun (_, _, r) -> r) |> List.max)
+                        (median (samples |> List.map (fun (ms, _, _) -> ms)))
+                        (median (samples |> List.map (fun (_, kb, _) -> kb)))
+        }
+    ]
+
+[<Tests>]
+let sliceReadTests =
+    let live =
+        match Environment.GetEnvironmentVariable "TOOLUP_TEST_POSTGRES" with
+        | null
+        | "" ->
+            testList "the browse slice read over the PostgreSQL store (live)" [
+                ptestCase "skipped — TOOLUP_TEST_POSTGRES not set" <| fun _ -> ()
+            ]
+        | conn -> sliceLiveTests conn
+
+    testList "PostgresFactStore — the browse slice read" [ sliceOfflineTests; live ]
