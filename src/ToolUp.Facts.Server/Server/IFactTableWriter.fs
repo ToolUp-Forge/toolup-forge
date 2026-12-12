@@ -1555,8 +1555,8 @@ module internal FactTableRunClaim =
         let inProgress (holder: FactTableRunClaimRecord) =
             Error(FactTableRunInProgress(table.Id, holder.RunId))
 
-        match storage with
-        | :? IConditionalBlobStorage as cas ->
+        match ConditionalBlobStorage.tryOf storage with
+        | Some cas ->
             let rec attempt (remaining: int) = async {
                 let! current = async {
                     match! cas.DownloadWithETag(scopeId, name) with
@@ -2732,8 +2732,8 @@ module internal TaggedBlob =
         (scopeId: string)
         (name: string)
         : Async<Result<Read<'T>, FactTableWriteError>> =
-        match storage with
-        | :? IConditionalBlobStorage as cas ->
+        match ConditionalBlobStorage.tryOf storage with
+        | Some cas ->
             let found (bytes: byte[], etag: string) =
                 FactTableBlobIo.deserialize<'T> name bytes
                 |> Result.map (fun value -> {
@@ -2769,8 +2769,8 @@ module internal TaggedBlob =
         (over: ETagCondition option)
         : Async<Result<Written, FactTableWriteError>> =
         async {
-            match storage, over with
-            | (:? IConditionalBlobStorage as cas), Some condition ->
+            match ConditionalBlobStorage.tryOf storage, over with
+            | Some cas, Some condition ->
                 match! cas.UploadWithETag(scopeId, name, encode value, condition) with
                 | Ok etag -> return Ok(Landed(Some(IfMatch etag)))
                 | Error(ETagMismatch _) -> return Ok Moved
@@ -3110,8 +3110,8 @@ type internal FactTableCommitSteps
     // Take the run's fence for a commit call at `sequence`, before anything is
     // written under the sequence: over no fence, or over another call's.
     let holdFence (scopeId: string) (runId: string) (call: string) (sequence: int64) = async {
-        match storage with
-        | :? IConditionalBlobStorage ->
+        match ConditionalBlobStorage.tryOf storage with
+        | Some _ ->
             let name = layout.FenceName runId
             let mine = fenceOf call 1 (Some sequence) None
 
@@ -3307,8 +3307,8 @@ type internal FactTableCommitSteps
                 | Ok TaggedBlob.Moved -> return Error(FactTableStorageFailure(sprintf "'%s' kept moving" name))
         }
 
-        match storage with
-        | :? IConditionalBlobStorage as cas -> attempt cas TaggedBlob.Attempts
+        match ConditionalBlobStorage.tryOf storage with
+        | Some cas -> attempt cas TaggedBlob.Attempts
         | _ -> async {
             match marker with
             | Some marker ->
@@ -3605,8 +3605,8 @@ type internal FactTableCommitSteps
                     | FactTableRunStatus.Rejected _
                     | FactTableRunStatus.Abandoned _ -> return! found record
                     | FactTableRunStatus.Open ->
-                        match storage with
-                        | :? IConditionalBlobStorage -> return! prove 1
+                        match ConditionalBlobStorage.tryOf storage with
+                        | Some _ -> return! prove 1
                         | _ -> return! writeEnd status reason TaggedBlob.Attempts
         }
 

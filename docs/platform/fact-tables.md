@@ -811,10 +811,14 @@ or the index fails its digest check and the table cannot be read. A writer there
 record, never settles another run, and never issues a failed head write again: a commit whose head
 write fails answers a `FactTableStorageFailure`, and its retry lands. On such a store, run one
 committing writer per table: one replica commits, or commits to a table are serialised outside the
-store. A decorator
-that forwards `IConditionalBlobStorage` over a store that lacks it refuses every guarded write, and a
-run's open (its claim) is refused there before any commit. A store that claims conditional writes and
-does not honour them is not detected.
+store. The encrypting and resilient decorators say whether the store beneath them honours conditional
+writes (`IConditionalWriteCapability`), and both writers and the run claim take that one answer
+(`ConditionalBlobStorage.tryOf`): over a store without them, a decorated store takes the
+read-then-write path above, as the bare store does. A wrapper of a host's own that implements
+`IConditionalBlobStorage` implements `IConditionalWriteCapability` too; one that does not is taken at
+its word, and over a store without conditional writes it refuses every guarded write, and a run's open
+(its claim) is refused there before any commit. A store that claims conditional writes and does not
+honour them is not detected.
 
 ### Blocks: a series read of a delegated table
 

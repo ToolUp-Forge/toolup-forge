@@ -3596,8 +3596,8 @@ type DelegateTableWriter
     // A refresh of the fact tier was missed: the next commit to land
     // refreshes every period.
     let markMissed (scopeId: string) (table: FactTableDefinition) = async {
-        match storage with
-        | :? IConditionalBlobStorage ->
+        match ConditionalBlobStorage.tryOf storage with
+        | Some _ ->
             let! _ =
                 TaggedBlob.update storage scopeId (tables.IntentName table.Id) (fun found ->
                     match found with
@@ -3852,7 +3852,7 @@ type DelegateTableWriter
                             // On a store without conditional writes a record that
                             // reads as gone may be a read that failed: nothing is
                             // written over it.
-                            | None when not (storage :? IConditionalBlobStorage) ->
+                            | None when (ConditionalBlobStorage.tryOf storage).IsNone ->
                                 return
                                     Error(
                                         FactTableStorageFailure(
@@ -4048,7 +4048,7 @@ type DelegateTableWriter
                 let! built = async {
                     match current with
                     | None -> return Ok()
-                    | Some _ when not (storage :? IConditionalBlobStorage) -> return Ok()
+                    | Some _ when (ConditionalBlobStorage.tryOf storage).IsNone -> return Ok()
                     | Some state ->
                         match! loadRun scopeId state.Run.RunId with
                         | Error e -> return Error e

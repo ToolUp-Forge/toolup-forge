@@ -2218,6 +2218,110 @@ type private PlainScriptedStorage(inner: IBlobStorage, script: string -> string 
         member _.Erase(container, erasePrefix, policy, dryRun) =
             inner.Erase(container, erasePrefix, policy, dryRun)
 
+/// A decorator a writer reaches a store through, counting the calls that
+/// reach its conditional members, and saying what the store it wraps says
+/// about conditional writes.
+type private ConditionalCallCount(inner: IBlobStorage) =
+    let mutable calls = 0
+
+    let conditional () =
+        Threading.Interlocked.Increment(&calls) |> ignore
+        inner :?> IConditionalBlobStorage
+
+    /// The calls that reached the conditional members.
+    member _.Calls = calls
+
+    interface IConditionalWriteCapability with
+        member _.HonoursConditionalWrites = (ConditionalBlobStorage.tryOf inner).IsSome
+
+    interface IConditionalBlobStorage with
+        member _.DownloadWithETag(container, blobName) =
+            conditional().DownloadWithETag(container, blobName)
+
+        member _.UploadWithETag(container, blobName, content, condition) =
+            conditional().UploadWithETag(container, blobName, content, condition)
+
+    interface IBlobStorage with
+        member _.CanComposeFrom = inner.CanComposeFrom
+
+        member _.ComposeFrom(container, blobName, parts) =
+            inner.ComposeFrom(container, blobName, parts)
+
+        member _.Upload(container, blobName, content) =
+            inner.Upload(container, blobName, content)
+
+        member _.Download(container, blobName) = inner.Download(container, blobName)
+        member _.Delete(container, blobName) = inner.Delete(container, blobName)
+        member _.List(container, listPrefix) = inner.List(container, listPrefix)
+        member _.Exists(container, blobName) = inner.Exists(container, blobName)
+        member _.GetMetadata(container, blobName) = inner.GetMetadata(container, blobName)
+
+        member _.DownloadRange(container, blobName, offset, length) =
+            inner.DownloadRange(container, blobName, offset, length)
+
+        member _.Erase(container, erasePrefix, policy, dryRun) =
+            inner.Erase(container, erasePrefix, policy, dryRun)
+
+/// The resilient decorator over `inner`, retrying nothing.
+let private resilient (inner: IBlobStorage) =
+    ResilientBlobStorage.ResilientBlobStorage(inner, TransientFault.TransientFaultPolicy.identity) :> IBlobStorage
+
+/// The encrypting decorator over `inner`, with one key for every scope.
+let private encrypting (inner: IBlobStorage) =
+    let key: EncryptionTypes.EncryptionKey = {
+        KeyId = "shop/v1"
+        Material = Array.init 32 byte
+    }
+
+    let resolver =
+        { new BlobEncryption.IBlobEncryptionKeyResolver with
+            member _.ResolveKey _ = async.Return key
+
+            member _.ResolveKeyById keyId =
+                async.Return(
+                    if keyId = key.KeyId then
+                        Ok key
+                    else
+                        Error(EncryptionTypes.KeyResolutionError.KeyNotFound keyId)
+                )
+        }
+
+    EncryptedBlobStorage.EncryptedBlobStorage(inner, resolver) :> IBlobStorage
+
+/// A store without conditional writes.
+let private plainStore () =
+    PlainScriptedStorage(InMemoryBlobStorage.InMemoryBlobStorage(), (fun _ _ -> Pass)) :> IBlobStorage
+
+/// Whether the stores a host builds take conditional writes, as the writers
+/// and the run claim ask it.
+let conditionalWriteCapabilityTests =
+    let inMemory () =
+        InMemoryBlobStorage.InMemoryBlobStorage() :> IBlobStorage
+
+    testList "IFactTableWriter — whether a store takes conditional writes" [
+        for name, storeOf, honours in
+            [
+                "the in-memory store", inMemory, true
+                "a store without conditional writes", plainStore, false
+                "the resilient decorator over the in-memory store", (inMemory >> resilient), true
+                "the resilient decorator over a store without them", (plainStore >> resilient), false
+                "the encrypting decorator over the in-memory store", (inMemory >> encrypting), true
+                "the encrypting decorator over a store without them", (plainStore >> encrypting), false
+                "the encrypting decorator over the resilient one over a store without them",
+                (plainStore >> resilient >> encrypting),
+                false
+                "a store that offers them and says nothing more",
+                (fun () -> ScriptedStorage(inMemory (), (fun _ _ -> Pass)) :> IBlobStorage),
+                true
+            ] do
+            test (sprintf "%s %s" name (if honours then "takes them" else "takes none")) {
+                Expect.equal
+                    (ConditionalBlobStorage.tryOf (storeOf ())).IsSome
+                    honours
+                    "the one answer the writers and the run claim take"
+            }
+    ]
+
 /// The storage one writer reaches through: the first write whose name `pick`
 /// chooses is applied, then held until `Release`, then answered as failed:
 /// a write the store applied whose answer reaches the writer late.
@@ -3546,14 +3650,23 @@ type private EarlierIndexedHead = {
 let private plainStoreTests (writer: RaceWriter) =
     let root = writer.Root
 
-    let worldOver (script: string -> string -> Scripted) =
+    // `decorate`: the decorator the writer reaches the store through, if
+    // any. No call may reach its conditional members.
+    let worldOver (decorate: (IBlobStorage -> IBlobStorage) option) (script: string -> string -> Scripted) =
         let storage = InMemoryBlobStorage.InMemoryBlobStorage() :> IBlobStorage
         let plain = PlainScriptedStorage(storage, script)
+        let reached = decorate |> Option.map (fun d -> ConditionalCallCount(d plain))
+
+        let over =
+            match reached with
+            | Some counted -> counted :> IBlobStorage
+            | None -> plain :> IBlobStorage
+
         let events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
         let now = ref t0
         let table = dailyTable "sku-daily" FactTableHistoryMode.Replace
 
-        let w, _ = writer.Over plain storage events (fun () -> now.Value) [ table ] registry
+        let w, _ = writer.Over over storage events (fun () -> now.Value) [ table ] registry
 
         let scope = TestScope.resolved w.ScopeA
 
@@ -3574,17 +3687,22 @@ let private plainStoreTests (writer: RaceWriter) =
 
         let dayOne = staged 1 1m
         ok "commit day 1" (w.Writer.Commit(scope, dayOne.RunId)) |> ignore
-        storage, plain, events, now, table, w, scope, staged
+        over, plain, reached, events, now, table, w, scope, staged
 
     let recordName (runId: string) = sprintf "%sruns/%s.json" root runId
 
-    testList "DelegateTableWriter — a store without conditional writes" [
+    let noConditionalCall (reached: ConditionalCallCount option) =
+        reached
+        |> Option.iter (fun counted ->
+            Expect.equal counted.Calls 0 "no call reached the decorator's conditional members")
+
+    let cases (decorate: (IBlobStorage -> IBlobStorage) option) = [
 
         test "a commit over a run whose record cannot be read never writes that record or audits that run" {
             let failing = ref (fun (_: string) (_: string) -> Pass)
 
-            let storage, _, events, now, _, w, scope, staged =
-                worldOver (fun call name -> failing.Value call name)
+            let storage, _, reached, events, now, _, w, scope, staged =
+                worldOver decorate (fun call name -> failing.Value call name)
 
             let first = staged 2 10m
             now.Value <- t0.AddDays 2.0
@@ -3633,13 +3751,15 @@ let private plainStoreTests (writer: RaceWriter) =
                      ev.EventType = FactTableEvents.RunCommittedType
                      && ev.Payload.Contains first.RunId))
                 "the commit over it audits nothing of the first run"
+
+            noConditionalCall reached
         }
 
         test "a head write that fails is not issued again" {
             let failing = ref (fun (_: string) (_: string) -> Pass)
 
-            let storage, plain, _, _, table, w, scope, staged =
-                worldOver (fun call name -> failing.Value call name)
+            let storage, plain, reached, _, _, table, w, scope, staged =
+                worldOver decorate (fun call name -> failing.Value call name)
 
             let head = sprintf "%sheads/%s.json" root table.Id
             let run = staged 2 20m
@@ -3662,7 +3782,14 @@ let private plainStoreTests (writer: RaceWriter) =
 
             let retried = ok "the retry" (w.Writer.Commit(scope, run.RunId))
             Expect.equal retried.Watermark.Sequence 2L "the retry lands"
+            noConditionalCall reached
         }
+    ]
+
+    testList "DelegateTableWriter — a store without conditional writes" [
+        yield! cases None
+        testList "behind the resilient decorator" (cases (Some resilient))
+        testList "behind the encrypting decorator" (cases (Some encrypting))
     ]
 
 /// Two commits to one table, from two writers of it over one store, race
@@ -5548,6 +5675,34 @@ let private raceTests (writer: RaceWriter) =
                     finally
                         cleanup ()
                 }
+
+            // ─── A decorated store keeps its conditional writes ──────────
+
+            test "a commit behind a decorator over a store with conditional writes takes them" {
+                let storage, cleanup, _, now, table, writerOn, main, _, scope =
+                    sharedWorld FactTableHistoryMode.Replace
+
+                try
+                    let counted = ConditionalCallCount(resilient storage)
+                    let decorated, _ = writerOn (counted :> IBlobStorage)
+                    now.Value <- t0.AddDays 2.0
+                    let run = stagedOn decorated.Writer scope table 2 20m
+                    let landed = ok "the commit" (decorated.Writer.Commit(scope, run.RunId))
+                    Expect.equal landed.Watermark.Sequence 2L (sprintf "%s: the commit lands" binding)
+
+                    Expect.isGreaterThan
+                        counted.Calls
+                        0
+                        (sprintf "%s: the commit wrote through the decorator's conditional members" binding)
+
+                    Expect.equal
+                        ((ok "status" (main.Writer.Status(scope, table.Id))).LastCommit
+                         |> Option.map _.Watermark.Sequence)
+                        (Some 2L)
+                        (sprintf "%s: the other writer reads the head it wrote" binding)
+                finally
+                    cleanup ()
+            }
         ]
 
     testList "IFactTableWriter — a delegated table under two writers" [

@@ -2337,6 +2337,8 @@ ToolUp.Platform.BlobStorage+ComposeRefusal+NotSupported.reason : System.String {
 ToolUp.Platform.BlobStorage+ComposeRefusal+Tags (class)
 ToolUp.Platform.BlobStorage+ComposeRefusal+Tags.ComposeFailed : System.Int32 (literal)
 ToolUp.Platform.BlobStorage+ComposeRefusal+Tags.NotSupported : System.Int32 (literal)
+ToolUp.Platform.BlobStorage+ConditionalBlobStorage (class)
+ToolUp.Platform.BlobStorage+ConditionalBlobStorage.tryOf(ToolUp.Platform.BlobStorage+IBlobStorage) : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.BlobStorage+IConditionalBlobStorage]
 ToolUp.Platform.BlobStorage+ConditionalWriteError (class)
 ToolUp.Platform.BlobStorage+ConditionalWriteError.IsConditionalWriteFailure : System.Boolean { get }
 ToolUp.Platform.BlobStorage+ConditionalWriteError.IsETagMismatch : System.Boolean { get }
@@ -2372,6 +2374,8 @@ ToolUp.Platform.BlobStorage+IBlobStorage.Upload(System.String, System.String, Sy
 ToolUp.Platform.BlobStorage+IConditionalBlobStorage (interface)
 ToolUp.Platform.BlobStorage+IConditionalBlobStorage.DownloadWithETag(System.String, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[System.Tuple`2[System.Byte[], System.String], System.String]]
 ToolUp.Platform.BlobStorage+IConditionalBlobStorage.UploadWithETag(System.String, System.String, System.Byte[], ToolUp.Platform.BlobStorage+ETagCondition) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[System.String, ToolUp.Platform.BlobStorage+ConditionalWriteError]]
+ToolUp.Platform.BlobStorage+IConditionalWriteCapability (interface)
+ToolUp.Platform.BlobStorage+IConditionalWriteCapability.HonoursConditionalWrites : System.Boolean { get }
 ToolUp.Platform.BlobStorage+ISignedUrlBlobStorage (interface)
 ToolUp.Platform.BlobStorage+ISignedUrlBlobStorage.SignedUrl(System.String, System.String, System.TimeSpan) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[System.String, ToolUp.Platform.BlobStorage+SignedUrlRefusal]]
 ToolUp.Platform.BlobStorage+SignedUrlRefusal (class)

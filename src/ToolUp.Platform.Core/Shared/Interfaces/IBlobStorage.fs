@@ -21,7 +21,7 @@ type BlobMetadata = {
     ContentType: string option
 }
 
-/// Phase 741 — why a compose-from-parts did not produce an object.
+/// Why a compose-from-parts did not produce an object.
 /// Two answers, and they are not interchangeable:
 ///
 ///   * `NotSupported` — this implementation has no bounded-memory
@@ -86,7 +86,7 @@ type ComposeRefusal =
 /// (added weight must justify itself). Revisit only if a future provider
 /// cannot enforce isolation at the resolver boundary.
 ///
-/// **Amended 2026-10-29 (Phase 1060): the `container` parameter stays a string BY
+/// **Amended 2026-10-29: the `container` parameter stays a string BY
 /// DESIGN — not as a deferral.** It is the portability boundary: every
 /// implementation, first-party and companion, takes an opaque string, and the four
 /// reasons above still hold of THIS parameter — one chokepoint mints containers,
@@ -121,7 +121,7 @@ type IBlobStorage =
     /// `container` must be a scope-derived name (see type docs).
     abstract GetMetadata: container: string * blobName: string -> Async<Result<BlobMetadata, string>>
 
-    /// Phase 455 — bounded ranged read. Download at most `length` bytes
+    /// Bounded ranged read. Download at most `length` bytes
     /// starting at byte `offset`, without materialising the rest of the
     /// blob (cloud implementations issue a native HTTP range request;
     /// the local implementation seeks). `container` must be a
@@ -145,8 +145,8 @@ type IBlobStorage =
     /// fully-past offset and reads empty — the boundary an off-by-one
     /// lands on, so it is pinned by its own contract case.
     ///
-    /// **Why past-EOF is `Ok [||]` and not an error (Phase 733,
-    /// 2026-08-27 — decided, not inherited).** Every real object store
+    /// **Why past-EOF is `Ok [||]` and not an error (2026-08-27 —
+    /// decided, not inherited).** Every real object store
     /// answers a fully-past range with HTTP **416 / range-not-
     /// satisfiable**; only a local seek returns nothing naturally. The
     /// seam nonetheless keeps `Ok [||]` and requires each
@@ -190,7 +190,7 @@ type IBlobStorage =
     /// which is why it survived to the first armed parity run in all
     /// three companions at once. Unwrap before matching — match through
     /// the `ProviderException` pattern of `ToolUp.Platform.ProviderExceptions`
-    /// (Phase 972; the in-tree cloud companions each carried a
+    /// (the in-tree cloud companions each carried a
     /// private copy before it), which an architecture-fitness test now
     /// requires of every module that awaits through `Async.AwaitTask`.
     ///
@@ -214,7 +214,7 @@ type IBlobStorage =
     abstract DownloadRange:
         container: string * blobName: string * offset: int64 * length: int -> Async<Result<byte[], string>>
 
-    /// Phase 741 — does this implementation have a bounded-memory
+    /// Does this implementation have a bounded-memory
     /// multi-part commit primitive? A cheap, side-effect-free
     /// declaration, read BEFORE any work is done, so a caller with an
     /// O(object) fallback never pays for a walk it is about to repeat.
@@ -231,7 +231,7 @@ type IBlobStorage =
     /// which of two whole strategies to run before it reads a byte.
     abstract CanComposeFrom: bool
 
-    /// Phase 741 — concatenate objects ALREADY IN THIS STORE into one
+    /// Concatenate objects ALREADY IN THIS STORE into one
     /// target object, in the order given, without ever materialising the
     /// whole result. Returns the total byte length written.
     ///
@@ -274,7 +274,7 @@ type IBlobStorage =
     /// as everywhere else on this interface; target and sources share
     /// it, so a compose can never cross scopes.
     ///
-    /// **Encryption caveat:** the Phase 22 `EncryptedBlobStorage`
+    /// **Encryption caveat:** the `EncryptedBlobStorage`
     /// decorator refuses (whole-blob AES-GCM — concatenated ciphertext
     /// envelopes are not the envelope of the concatenated plaintext),
     /// exactly as it refuses ranged reads. Encrypted deployments commit
@@ -288,7 +288,7 @@ type IBlobStorage =
         container: string * targetBlobName: string * sourceBlobNames: string list ->
             Async<Result<int64, ComposeRefusal>>
 
-    /// Phase 9h — GDPR Article 17 erasure surface. Erase (or redact)
+    /// GDPR Article 17 erasure surface. Erase (or redact)
     /// every blob in `container` whose name starts with `prefix`,
     /// per `policy`:
     ///
@@ -322,7 +322,7 @@ type IBlobStorage =
         container: string * prefix: string * policy: ErasurePolicy * dryRun: bool ->
             Async<Result<ErasureSummary, ErasureError>>
 
-/// Phase 455 — shared download-then-slice fallback for
+/// Shared download-then-slice fallback for
 /// `IBlobStorage.DownloadRange`. Correct against the contract semantics
 /// but NOT cheap: it materialises the whole blob and slices. In-tree
 /// test doubles and custom implementations without a native range
@@ -354,7 +354,7 @@ let downloadRangeViaDownload
                     return Ok(Array.sub bytes start count)
     }
 
-/// Phase 741 — the one-line refusal every implementation without a
+/// The one-line refusal every implementation without a
 /// bounded multi-part commit primitive returns. Paired with
 /// `CanComposeFrom = false`; the two are the complete adoption for a
 /// custom `IBlobStorage` that does not want to compose.
@@ -369,7 +369,7 @@ let composeNotSupported (implementation: string) : Async<Result<int64, ComposeRe
         )
     )
 
-/// Phase 741 — shared download-then-concatenate-then-upload fallback for
+/// Shared download-then-concatenate-then-upload fallback for
 /// `IBlobStorage.ComposeFrom`. Correct against the contract semantics
 /// but NOT cheap: it materialises the whole result, which is the cost
 /// the member exists to avoid.
@@ -498,7 +498,7 @@ let eraseByPrefix
                             )
                         )
     }
-// ─── Phase 600 — conditional writes (the ETag seam) ──────────────────
+// ─── Conditional writes (the ETag seam) ─────────────────────────────
 //
 // Optional capability interface for backends that support optimistic
 // concurrency on blob writes. Deliberately NOT members on
@@ -506,11 +506,14 @@ let eraseByPrefix
 // custom stores) implement that interface, so new abstract members
 // would be a breaking consumer-facing sweep. Backends that support
 // conditional writes implement THIS interface alongside
-// `IBlobStorage`; consumers probe with a type-test —
+// `IBlobStorage`. A wrapper over another store offers it whatever it
+// wraps, and says through `IConditionalWriteCapability` whether the store
+// beneath honours it, so consumers ask through `ConditionalBlobStorage.tryOf`
+// rather than a type-test of their own —
 //
-//     match blobStorage with
-//     | :? IConditionalBlobStorage as cas -> // ETag-guarded path
-//     | _ -> // fallback: per-key serialisation (the standing interim guard)
+//     match ConditionalBlobStorage.tryOf blobStorage with
+//     | Some cas -> // ETag-guarded path
+//     | None -> // fallback: per-key serialisation (the standing interim guard)
 //
 // ETags are OPAQUE per-provider tokens — a content hash locally, the
 // native ETag / generation on cloud backends. Callers never parse
@@ -553,7 +556,30 @@ type IConditionalBlobStorage =
         container: string * blobName: string * content: byte[] * condition: ETagCondition ->
             Async<Result<string, ConditionalWriteError>>
 
-// ─── Phase 108 — time-bound direct-download URLs (the signing seam) ──
+/// Whether a store that offers `IConditionalBlobStorage` honours it. A
+/// wrapper over another store offers that interface whatever it wraps, and
+/// answers here for the store beneath it. A store that does not implement
+/// this interface honours the conditional writes it offers.
+type IConditionalWriteCapability =
+    /// `false` when every conditional call answers a failure, because the
+    /// store beneath offers no conditional writes.
+    abstract HonoursConditionalWrites: bool
+
+#if !FABLE_COMPILER
+/// The one answer to whether a store takes conditional writes.
+[<RequireQualifiedAccess>]
+module ConditionalBlobStorage =
+
+    /// The conditional writes `storage` honours: `None` for a store that
+    /// offers none, and for a wrapper over such a store.
+    let tryOf (storage: IBlobStorage) : IConditionalBlobStorage option =
+        match storage with
+        | :? IConditionalWriteCapability as capability when not capability.HonoursConditionalWrites -> None
+        | :? IConditionalBlobStorage as cas -> Some cas
+        | _ -> None
+#endif
+
+// ─── Time-bound direct-download URLs (the signing seam) ─────────────
 //
 // Streaming a multi-MB original through the server on every download is
 // wasteful once a deployment sits on object storage that can mint its

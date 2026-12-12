@@ -8,7 +8,7 @@ open ToolUp.Platform.BlobStorage
 open ToolUp.Platform.EncryptionTypes
 open ToolUp.Platform.Infra.BlobEncryption
 
-// ─── Phase 22 — EncryptedBlobStorage decorator ──────────────────────
+// ─── EncryptedBlobStorage decorator ─────────────────────────────────
 //
 // Wraps any `IBlobStorage` implementation and applies AES-GCM envelope
 // encryption transparently on `Upload` / `Download`. `List` / `Delete`
@@ -40,7 +40,7 @@ open ToolUp.Platform.Infra.BlobEncryption
 /// the underlying `StorageScope`: `_platform`, `user-{id}`, `team-{id}`
 /// and `session-{id}` recover their bare id; any other container is its
 /// own scope id — consistent with `IBlobStorage`'s scope-discipline
-/// contract. Phase 1060 — the reading is `ScopeKey`'s, kept byte-identical
+/// contract. The reading is `ScopeKey`'s, kept byte-identical
 /// to the one every encrypted blob at rest was keyed under, so the derived
 /// key material does not move.
 ///
@@ -189,17 +189,21 @@ let private decrypt (key: EncryptionKey) (nonce: byte[]) (tag: byte[]) (cipherte
 /// they don't touch ciphertext bytes and remain semantically identical
 /// to the inner storage.
 type EncryptedBlobStorage(inner: IBlobStorage, resolver: IBlobEncryptionKeyResolver) =
-    // Phase 600 — conditional-write forwarding. The etag tokens are
+    // Conditional-write forwarding. The etag tokens are
     // computed by the inner store over the CIPHERTEXT envelope — opaque
     // to callers either way, and stable between a `DownloadWithETag`
     // and the matching `IfMatch` upload because the stored bytes don't
     // change between the two. (Each re-encryption mints a fresh nonce,
     // so every conditional upload produces a new etag — exactly the
-    // version-token semantics CAS needs.)
+    // version-token semantics CAS needs.) The forwarding holds only over a
+    // store that honours conditional writes, and the decorator says which.
+    interface IConditionalWriteCapability with
+        member _.HonoursConditionalWrites = (ConditionalBlobStorage.tryOf inner).IsSome
+
     interface IConditionalBlobStorage with
         member _.DownloadWithETag(container, blobName) = async {
-            match inner with
-            | :? IConditionalBlobStorage as cas ->
+            match ConditionalBlobStorage.tryOf inner with
+            | Some cas ->
                 let! result = cas.DownloadWithETag(container, blobName)
 
                 match result with
@@ -216,17 +220,18 @@ type EncryptedBlobStorage(inner: IBlobStorage, resolver: IBlobEncryptionKeyResol
                             match decrypt key parsed.Nonce parsed.Tag parsed.Ciphertext with
                             | Ok plaintext -> return Ok(plaintext, etag)
                             | Error msg -> return Error msg
-            | _ -> return Error "underlying blob storage does not support conditional writes"
+            | None -> return Error "underlying blob storage does not support conditional writes"
         }
 
         member _.UploadWithETag(container, blobName, content, condition) = async {
-            match inner with
-            | :? IConditionalBlobStorage as cas ->
+            match ConditionalBlobStorage.tryOf inner with
+            | Some cas ->
                 let scope = scopeFromContainer container
                 let! key = resolver.ResolveKey scope
                 let envelope = encrypt key content
                 return! cas.UploadWithETag(container, blobName, envelope, condition)
-            | _ -> return Error(ConditionalWriteFailure "underlying blob storage does not support conditional writes")
+            | None ->
+                return Error(ConditionalWriteFailure "underlying blob storage does not support conditional writes")
         }
 
     interface IBlobStorage with
@@ -256,7 +261,7 @@ type EncryptedBlobStorage(inner: IBlobStorage, resolver: IBlobEncryptionKeyResol
                         | Error msg -> return Error msg
         }
 
-        // Phase 455 — honest refusal (the recorded 455.A verdict). The
+        // Honest refusal. The
         // envelope is whole-blob AES-GCM: a mid-blob byte range of
         // ciphertext is undecryptable (the AEAD tag authenticates the
         // whole message), and offsets into the plaintext don't line up
@@ -272,7 +277,7 @@ type EncryptedBlobStorage(inner: IBlobStorage, resolver: IBlobEncryptionKeyResol
                     "EncryptedBlobStorage does not support ranged reads: content is whole-blob AES-GCM encrypted, so a mid-blob range is undecryptable. Use Download for encrypted content."
         }
 
-        // Phase 741 — the same honest refusal, for the same reason one
+        // The same honest refusal, for the same reason one
         // layer along. Each stored part is its own AES-GCM envelope
         // (nonce + ciphertext + tag); concatenating the envelopes does
         // not produce the envelope of the concatenated plaintext, so a

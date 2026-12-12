@@ -8,7 +8,7 @@ open ToolUp.Platform
 open ToolUp.Platform.BlobStorage
 open ToolUp.Platform.Infra.TransientFault
 
-// ─── Phase 176 — IBlobStorage transient-fault decorator ──────────────
+// ─── IBlobStorage transient-fault decorator ─────────────────────────
 //
 // Wraps any `IBlobStorage` and routes every method through a shared
 // `TransientFaultRunner`. Pure decoration — no domain knowledge, no state
@@ -32,22 +32,27 @@ open ToolUp.Platform.Infra.TransientFault
 type ResilientBlobStorage(inner: IBlobStorage, policy: TransientFaultPolicy) =
     let runner = TransientFaultRunner policy
 
-    // Phase 600 — conditional-write forwarding. Reads route through the
+    // Conditional-write forwarding. Reads route through the
     // runner like every other method. Conditional UPLOADS deliberately
     // do NOT retry: after an ambiguous failure (timeout with the write
     // actually applied), a retry would observe its own write and report
     // a false `ETagMismatch` — the caller's read-retry loop is the
-    // correct recovery, not a transport-level replay.
+    // correct recovery, not a transport-level replay. The forwarding holds
+    // only over a store that honours conditional writes, and the decorator
+    // says which.
+    interface IConditionalWriteCapability with
+        member _.HonoursConditionalWrites = (ConditionalBlobStorage.tryOf inner).IsSome
+
     interface IConditionalBlobStorage with
         member _.DownloadWithETag(container, blobName) =
-            match inner with
-            | :? IConditionalBlobStorage as cas -> runner.Run(fun () -> cas.DownloadWithETag(container, blobName))
-            | _ -> async { return Error "underlying blob storage does not support conditional writes" }
+            match ConditionalBlobStorage.tryOf inner with
+            | Some cas -> runner.Run(fun () -> cas.DownloadWithETag(container, blobName))
+            | None -> async { return Error "underlying blob storage does not support conditional writes" }
 
         member _.UploadWithETag(container, blobName, content, condition) =
-            match inner with
-            | :? IConditionalBlobStorage as cas -> cas.UploadWithETag(container, blobName, content, condition)
-            | _ -> async {
+            match ConditionalBlobStorage.tryOf inner with
+            | Some cas -> cas.UploadWithETag(container, blobName, content, condition)
+            | None -> async {
                 return Error(ConditionalWriteFailure "underlying blob storage does not support conditional writes")
               }
 
@@ -61,7 +66,7 @@ type ResilientBlobStorage(inner: IBlobStorage, policy: TransientFaultPolicy) =
         member _.DownloadRange(container, blobName, offset, length) =
             runner.Run(fun () -> inner.DownloadRange(container, blobName, offset, length))
 
-        // Phase 741 — forward the inner store's declaration verbatim.
+        // Forward the inner store's declaration verbatim.
         // The decorator adds retries, never capability: answering
         // `true` over a store that cannot compose would put the media
         // library on a path guaranteed to refuse.

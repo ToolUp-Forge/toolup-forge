@@ -96,6 +96,7 @@ let private registeredTests =
             IFactTableWriterContract.delegatePassThrough
         IFactTableWriterContract.capabilityTests
         IFactTableWriterContract.delegatedRaceTests
+        IFactTableWriterContract.conditionalWriteCapabilityTests
         IFactTableWriterContract.exclusivityTests "DefaultFactTableWriter" IFactTableWriterContract.defaultWriterFactory
         IFactTableWriterContract.exclusivityTests "DelegateTableWriter" IFactTableWriterContract.delegateWriterFactory
         IFactTableWriterContract.exclusivityTests
