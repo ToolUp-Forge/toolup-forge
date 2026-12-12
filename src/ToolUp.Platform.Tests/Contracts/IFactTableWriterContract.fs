@@ -7260,6 +7260,95 @@ let defaultCommitPathTests =
                     cleanup ()
             }
 
+            test "two staging calls that read the same count, one parked at its batch write, stage every row once" {
+                let storage, cleanup, _, _, table, hostOn, host, scope =
+                    world FactTableHistoryMode.Replace
+
+                try
+                    let run = ok "open" (host.Writer.OpenRun(scope, table.Id, options = sliceOf 1))
+
+                    let pausing =
+                        PausingStorage(
+                            storage,
+                            (fun name -> name.StartsWith(layout.StagedPrefix run.RunId, StringComparison.Ordinal))
+                        )
+
+                    let parked = hostOn (pausing :> IBlobStorage) [ table ]
+
+                    let pending =
+                        Async.StartAsTask(parked.Writer.WriteRows(scope, run.RunId, [ dayRow 1 "acme" "a1" 10m ]))
+
+                    if not (pausing.Reached.Wait(TimeSpan.FromSeconds 30.0)) then
+                        failtest "the parked call never reached its batch write"
+
+                    let first =
+                        ok "the other call" (host.Writer.WriteRows(scope, run.RunId, [ dayRow 1 "acme" "a2" 11m ]))
+
+                    Expect.equal first.StagedRows 1 "the other call stages at the count both read"
+                    pausing.Release()
+
+                    if not (pending.Wait(TimeSpan.FromSeconds 30.0)) then
+                        failtest "the parked call did not finish"
+
+                    match pending.Result with
+                    | Ok record ->
+                        Expect.equal record.StagedRows 2 $"{binding}: the parked call stages at the next count"
+                    | Error e -> failtestf "%s: the parked call: %s" binding (FactTableWriteError.describe e)
+
+                    Expect.equal
+                        (listed storage scope (layout.StagedPrefix run.RunId)
+                         |> List.filter (fun name -> not (name.EndsWith("options.json", StringComparison.Ordinal)))
+                         |> List.length)
+                        2
+                        "two batches"
+
+                    let commit = ok "the commit" (host.Writer.Commit(scope, run.RunId))
+                    Expect.equal commit.Change.New 2 "every row, once"
+                    Expect.equal (revenueAt host scope "a1" 1) [ KernelFixtures.scalar 10m ] "the parked call's row"
+                    Expect.equal (revenueAt host scope "a2" 1) [ KernelFixtures.scalar 11m ] "the other call's row"
+                finally
+                    cleanup ()
+            }
+
+            test "a staging call's retry with the same rows at another decimal scale is refused as other rows" {
+                let storage, cleanup, _, _, table, hostOn, host, scope =
+                    world FactTableHistoryMode.Replace
+
+                try
+                    let run = ok "open" (host.Writer.OpenRun(scope, table.Id, options = sliceOf 1))
+
+                    let failing =
+                        hostOn
+                            (ScriptedStorage(
+                                storage,
+                                fun call name ->
+                                    if call = "write" && name = layout.RecordName run.RunId then
+                                        Fail
+                                    else
+                                        Pass
+                            )
+                            :> IBlobStorage)
+                            [ table ]
+
+                    Expect.isError
+                        (failing.Writer.WriteRows(scope, run.RunId, [ dayRow 1 "acme" "a1" 10m ])
+                         |> Async.RunSynchronously)
+                        "its record write fails after its batch landed"
+
+                    match
+                        host.Writer.WriteRows(scope, run.RunId, [ dayRow 1 "acme" "a1" 10.0m ])
+                        |> Async.RunSynchronously
+                    with
+                    | Error e ->
+                        Expect.stringContains
+                            (FactTableWriteError.describe e)
+                            "was written by another call of WriteRows"
+                            $"{binding}: equal values written at another scale are other bytes"
+                    | Ok r -> failtestf "%s: rows at another scale taken as the same call's: %A" binding r
+                finally
+                    cleanup ()
+            }
+
             test "a later commit removes what an attempt it passed over left under its sequence" {
                 let storage, cleanup, _, now, table, hostOn, host, scope =
                     world FactTableHistoryMode.Replace
