@@ -3703,16 +3703,7 @@ module private ViewInputs =
     let private on = [ "brand", "brand"; FactBrowseSlice.FromColumn, FactBrowseSlice.FromColumn ]
 
     let private seriesProjection (value: string list) =
-        Project(
-            [
-                FactBrowseSlice.SubjectColumn
-                FactBrowseSlice.PathColumn
-                FactBrowseSlice.FromColumn
-                FactBrowseSlice.ToColumn
-            ]
-            @ value
-            |> List.map (fun c -> c, c)
-        )
+        Project(ViewRegistry.seriesColumns @ value |> List.map (fun c -> c, c))
 
     /// A view over `table` answering the series columns and `value`.
     let viewOf (id: string) (table: string) (value: string list) (pipeline: Transform list) : FactViewDefinition = {
@@ -4884,13 +4875,6 @@ module private Grain =
             }
     ]
 
-    let private seriesColumns = [
-        FactBrowseSlice.SubjectColumn
-        FactBrowseSlice.PathColumn
-        FactBrowseSlice.FromColumn
-        FactBrowseSlice.ToColumn
-    ]
-
     let private viewOf (id: string) (columns: string list) (pipeline: Transform list) : FactViewDefinition = {
         Id = id
         Version = "1.0.0"
@@ -4898,7 +4882,7 @@ module private Grain =
         Table = daily.Id
         Parameters = []
         Columns =
-            seriesColumns @ columns
+            ViewRegistry.seriesColumns @ columns
             |> List.map (fun name -> {
                 Name = name
                 Description = sprintf "The view's %s." name
@@ -4907,7 +4891,7 @@ module private Grain =
     }
 
     let private project (columns: string list) =
-        Project((seriesColumns @ columns) |> List.map (fun c -> c, c))
+        Project((ViewRegistry.seriesColumns @ columns) |> List.map (fun c -> c, c))
 
     /// Revenue per order: the quotient of the two summed measures.
     let unitValue =
