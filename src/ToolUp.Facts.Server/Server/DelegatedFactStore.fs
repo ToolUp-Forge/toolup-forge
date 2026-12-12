@@ -3935,7 +3935,7 @@ type DelegateTableWriter
         =
         commits.EndWithProof
             scope.ScopeId
-            table
+            (Some table)
             runId
             status
             reason

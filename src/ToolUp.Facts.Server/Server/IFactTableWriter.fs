@@ -1034,14 +1034,149 @@ type internal FactTableStoredHead = {
     Sequence: int64
     /// The run that committed it.
     RunId: string
-    /// What that run committed.
+    /// What that run committed. A head written over conditional writes
+    /// (`RootDigest` set) is written before the commit's facts are asserted:
+    /// its receipt is a placeholder (`FactsWritten` 0, `BatchDigest` empty),
+    /// and the commit with its receipt is the run's record's once the run
+    /// reads `Committed`. A head written without them carries the receipt.
     Commit: FactTableCommit
     /// The committed rows by period, in period order: a head of the release
     /// before the period index.
     Periods: FactTablePeriodEntry list option
     /// The root of the table's period index (`FactTablePeriodIndex`).
     Index: string option
+    /// Unique to each write, so every write of the head mints a new etag on
+    /// a store that mints etags from the content. `null` in a head written
+    /// without conditional writes, or by an earlier release.
+    Stamp: string
+    /// The sequence from which every head write settled the run of the head
+    /// it replaced before replacing it; `None` where no head write proves it.
+    SettledFrom: int64 option
+    /// SHA-256 of the index root's bytes as written, which carry the commit's
+    /// settlement: set on a head written over conditional writes, whose
+    /// commit is settled (its facts asserted and its run recorded) after the
+    /// head moves.
+    RootDigest: string option
 }
+
+/// One column's drafting inputs, as the committing call declared them.
+type internal FactTableSettledColumn = {
+    Metric: string
+    Disclosure: FactTableDisclosure
+}
+
+/// The drafting inputs of a table as the committing call declared it: what
+/// a settle drafts from, whatever the settling host declares.
+type internal FactTableSettledDeclaration = {
+    TableId: string
+    ProducingOperation: string
+    SchemaVersion: int
+    Hierarchy: string
+    HistoryMode: FactTableHistoryMode
+    Columns: FactTableSettledColumn list
+}
+
+/// What recreating a run's record needs.
+type internal FactTableSettledRecord = {
+    OpenedAt: DateTime
+    BaseSequence: int64
+    SchemaVersion: int
+    RecordVersion: int
+}
+
+/// The head a commit replaced, as stored, and its run's receipt.
+type internal FactTableSettledBase = {
+    Head: FactTableStoredHead
+    FactsWritten: int
+    BatchDigest: string
+}
+
+/// Everything a call that did not make a commit needs to settle it that the
+/// head and the run's own staged blobs do not hold. Kept in the commit's
+/// index root, which the head binds by `RootDigest`.
+type internal FactTableSettlement = {
+    /// The release's way of deriving facts from rows: a settler of another
+    /// version asserts nothing.
+    DerivationVersion: int
+    /// `FactTableSettlement.draftsDigest` over the commit's drafts, in order.
+    Drafts: string
+    Declaration: FactTableSettledDeclaration
+    /// The run's options, as the commit honoured them.
+    Options: FactTableRunOptions
+    /// SHA-256 of the run's kept provenance as the commit read it; `None` for
+    /// a computed run, which keeps none.
+    Provenance: string option
+    /// The staged batches the commit read, by offset, in order.
+    Batches: int list
+    /// The rows the commit read.
+    Rows: int
+    Record: FactTableSettledRecord
+    /// The head the commit replaced; `None` for a table's first commit.
+    Base: FactTableSettledBase option
+}
+
+/// How a settlement is made and checked.
+module internal FactTableSettlement =
+
+    /// The version of the derivation of facts from rows this release makes.
+    /// Raise it with any change to what a commit's drafts are for given rows:
+    /// a commit left unsettled is then refused by a release of another
+    /// version, never settled with other facts.
+    [<Literal>]
+    let DerivationVersion = 1
+
+    /// SHA-256 of bytes, as lowercase hex.
+    let sha256 (bytes: byte[]) : string =
+        Convert.ToHexString(Security.Cryptography.SHA256.HashData bytes).ToLowerInvariant()
+
+    /// The digest over drafts in order: each draft's content address, and
+    /// what the address leaves out that the stored fact keeps.
+    let draftsDigest (drafts: FactDraft list) : string =
+        CanonicalFrame.digest [
+            "fact-table-drafts"
+            for draft in drafts do
+                (FactWrite.address draft).FactId
+                FactTableBlobIo.serialize draft.Disclosure
+                defaultArg draft.Evidence.ResultRef ""
+                defaultArg draft.Evidence.TriggerRef ""
+                Fact.valueHash draft.Value
+        ]
+
+    /// The declaration of `table`, as a settlement keeps it.
+    let declare (table: FactTableDefinition) : FactTableSettledDeclaration = {
+        TableId = table.Id
+        ProducingOperation = table.ProducingOperation
+        SchemaVersion = table.SchemaVersion
+        Hierarchy = table.Hierarchy
+        HistoryMode = table.HistoryMode
+        Columns =
+            table.Columns
+            |> List.map (fun c -> {
+                Metric = c.Metric
+                Disclosure = FactTableDefinition.columnDisclosure table c
+            })
+    }
+
+    /// `host`'s table with the drafting inputs of the declaration: what a
+    /// settle drafts and reads rows by.
+    let asTable (host: FactTableDefinition) (declared: FactTableSettledDeclaration) : FactTableDefinition =
+        let shapes = host.Columns |> List.map (fun c -> c.Metric, c.Shape) |> Map.ofList
+
+        {
+            host with
+                Id = declared.TableId
+                ProducingOperation = declared.ProducingOperation
+                SchemaVersion = declared.SchemaVersion
+                Hierarchy = declared.Hierarchy
+                HistoryMode = declared.HistoryMode
+                Columns =
+                    declared.Columns
+                    |> List.map (fun c -> {
+                        Metric = c.Metric
+                        Shape = shapes |> Map.tryFind c.Metric |> Option.defaultValue FactTableValueShape.Scalar
+                        Disclosure = Some c.Disclosure
+                    })
+        }
 
 /// A table's committed rows kept by period. Each commit keeps the rows it
 /// writes in chunks named for its sequence, a period never split across two
@@ -1184,6 +1319,9 @@ type internal FactTableIndexRoot = {
     /// The index blobs the writing commit stopped naming: the next commit
     /// deletes them, so a reader of the head before it can still finish.
     Retired: string list
+    /// What settles the writing commit, where its head moved before its
+    /// facts were asserted; `None` otherwise.
+    Settlement: FactTableSettlement option
 }
 
 /// One range's part of a table's period index.
@@ -1453,7 +1591,11 @@ module internal FactTablePeriodIndex =
 
             Ok {
                 RootName = rootName prefix sequence
-                Root = { Ranges = ranges; Retired = retired }
+                Root = {
+                    Ranges = ranges
+                    Retired = retired
+                    Settlement = None
+                }
                 Parts = List.map snd parts
                 Digest = digestOf tableId ranges
                 Unnamed =
@@ -3435,10 +3577,12 @@ type internal FactTableCommitSteps
     /// the call whose record write moved it, the audit and the reclaim; a run
     /// found ended is completed. What cannot be proved is answered as not
     /// known, and nothing is written. A head that names the run is settled by
-    /// `settle`.
+    /// `settle`. A run of a table this host does not declare (`table` is
+    /// `None`) ends under the same proof, with no audit and no completion:
+    /// its reclaim alone follows its record.
     member _.EndWithProof
         (scopeId: string)
-        (table: FactTableDefinition)
+        (table: FactTableDefinition option)
         (runId: string)
         (status: string)
         (reason: string)
@@ -3458,7 +3602,9 @@ type internal FactTableCommitSteps
 
             // A record found ended: completed, and answered as it reads.
             let found (record: FactTableRunRecord) = async {
-                do! complete scopeId table record
+                match table with
+                | Some table -> do! complete scopeId table record
+                | None -> ()
 
                 match record.Status with
                 | FactTableRunStatus.Committed c -> return Ok(FactTableRunEnd.Committed c)
@@ -3480,8 +3626,12 @@ type internal FactTableCommitSteps
                             match! moveRecord scopeId read closed with
                             | Error e -> return Error e
                             | Ok true ->
-                                let! failure = ended scopeId table closed None
-                                raiseKept failure
+                                match table with
+                                | Some table ->
+                                    let! failure = ended scopeId table closed None
+                                    raiseKept failure
+                                | None -> do! followEnd scopeId closed
+
                                 return Ok(FactTableRunEnd.Ended closed)
                             | Ok false when remaining > 1 -> return! writeEnd status reason (remaining - 1)
                             | Ok false ->
@@ -3806,6 +3956,23 @@ type FactTableWriterDecorator(inner: IFactTableWriter) =
         member _.RunRecords(scope, tableId, runIds) =
             FactTableRunObservation.records inner scope tableId runIds
 
+/// What a commit of the default writer writes at its sequence, and the facts
+/// it asserts: worked out from the rows, the run's options and provenance,
+/// and the rows of the head it replaces, with no read of its own.
+type internal FactTableCommitPlan = {
+    Written: FactTableSnapshot
+    /// Each chunk's name, its rows and the entries naming it.
+    Chunks: (string * FactTableSnapshotRow list * FactTablePeriodEntry list) list
+    Index: FactTableIndexWrite
+    Watermark: FactTableWatermark
+    Change: FactTableChangeSummary
+    Drafts: FactDraft list
+    /// What the head no longer names once the commit is settled: the chunks
+    /// of the periods it replaced (or a carried whole-table snapshot), and
+    /// the index blobs the commit before it retired.
+    Gone: string list
+}
+
 /// The default `IFactTableWriter`, over the composed `IFactStore` — so a
 /// declared table is usable before any dedicated table store is composed,
 /// and its rows are ordinary facts every population and point read already
@@ -3829,13 +3996,20 @@ type FactTableWriterDecorator(inner: IFactTableWriter) =
 ///
 /// **What "atomic" means here.** Validation is all-or-nothing and runs
 /// before the first write: a rejected run writes no fact. The facts of an
-/// accepted run go through one `AssertBatch`, and the table's current run —
-/// its head, which names its committed rows by period, and its change
-/// summary — moves in one write after that batch succeeds. A storage failure
-/// part-way through the batch leaves the head where it was and the run open;
-/// the facts already written are content-addressed, so re-committing is
-/// exact (the batch write's posture). A deployment wanting a single physical
-/// transaction composes a table store behind this seam.
+/// accepted run go through one `AssertBatch`. On a store whose conditional
+/// writes are honoured, the table's current run — its head, which names its
+/// committed rows by period and binds the commit's settlement — moves in one
+/// write over the head the commit read, and the batch follows: the commit is
+/// settled (its facts asserted, its run recorded `Committed`) by the
+/// committing call, or by the next call that meets the head, which rebuilds
+/// the batch from the settlement and checks it against the drafts digest
+/// before asserting it. No head moves past a commit that is not settled. On
+/// a store without them, the batch is asserted first and the head moves
+/// after it succeeds; a storage failure part-way through the batch leaves the
+/// head where it was and the run open. The facts already written are
+/// content-addressed, so re-committing is exact (the batch write's posture).
+/// A deployment wanting a single physical transaction composes a table store
+/// behind this seam.
 ///
 /// **Size.** Correct at any size. The committed rows are kept by period
 /// (`FactTablePeriodLayout`), so a run that declares a period slice reads and
@@ -3852,9 +4026,11 @@ type FactTableWriterDecorator(inner: IFactTableWriter) =
 /// backing stores (rule 4). A table takes one open run per scope
 /// (`FactTableRunClaim`). Two runs of one table committing
 /// concurrently — possible only once one has outlived the table's cadence —
-/// are serialised by the base-sequence check: the later one is refused as
-/// `FactTableCommitConflict`, within the precision of the backing blob
-/// store's read-then-write (no compare-and-swap is assumed of it).
+/// are serialised, on a store with conditional writes, by the table's commit
+/// intent and the head write made over the head each read: one lands, and
+/// the other is refused as `FactTableCommitConflict` once it is proved never
+/// to land. On a store without them, by the base-sequence check, within the
+/// precision of the store's read-then-write.
 type DefaultFactTableWriter
     (
         facts: IFactStore,
@@ -4007,15 +4183,18 @@ type DefaultFactTableWriter
         ()
     }
 
-    let stagedRows (scopeId: string) (runId: string) : Async<Result<FactTableRow list, FactTableWriteError>> = async {
-        let! names = storage.List(scopeId, rowsPrefix runId)
+    // The rows a run staged, by batch: each batch's offset and its rows, in
+    // staging order.
+    let stagedRows (scopeId: string) (runId: string) = async {
+        let prefix = rowsPrefix runId
+        let! names = storage.List(scopeId, prefix)
 
-        let rec load (remaining: string list) (acc: FactTableRow list list) = async {
+        let rec load (remaining: string list) (acc: (int * FactTableRow list) list) = async {
             match remaining with
-            | [] -> return Ok(acc |> List.rev |> List.concat)
+            | [] -> return Ok(List.rev acc)
             | name :: rest ->
                 match! FactTableBlobIo.tryGet<FactTableRow list> storage scopeId name with
-                | Ok(Some rows) -> return! load rest (rows :: acc)
+                | Ok(Some rows) -> return! load rest ((int (name.Substring(prefix.Length, 10)), rows) :: acc)
                 | Ok None -> return! load rest acc
                 | Error e -> return Error e
         }
@@ -4096,23 +4275,863 @@ type DefaultFactTableWriter
         present @ absences
         |> List.map (FactTableRunOptions.rewrite options >> FactTableRunProvenance.rewrite provenance)
 
-    let reject
+    // Where a commit holds its table's next sequence, and where a run's
+    // fence says which call of it may write the head.
+    let intentName (tableId: string) =
+        sprintf "%scommitting/%s.json" root tableId
+
+    let fenceName (runId: string) = sprintf "%sfences/%s.json" root runId
+
+    let steps =
+        FactTableCommitSteps(
+            storage,
+            {
+                Root = root
+                RecordName = recordName
+                StagedPrefix = rowsPrefix
+                IntentName = intentName
+                FenceName = fenceName
+            },
+            (fun scopeId runId -> FactTableRunRecordIo.tryGet storage scopeId (recordName runId)),
+            now,
+            events,
+            audit,
+            (fun scopeId _ -> endRun scopeId)
+        )
+
+    // How the shared commit steps read the head. A head covers a run's base
+    // when every head write from that base on settled the run of the head it
+    // replaced.
+    let headSight: FactTableHeadSight<FactTableStoredHead> = {
+        RunOf = _.RunId
+        SequenceOf = _.Sequence
+        Covers =
+            fun head baseSequence ->
+                match head.SettledFrom with
+                | Some from -> from <= baseSequence
+                | None -> false
+        Restamp =
+            fun head -> {
+                head with
+                    Stamp = TaggedBlob.nonce ()
+            }
+    }
+
+    let failed (detail: string) = Error(FactTableStorageFailure detail)
+
+    let handUndo =
+        "write the table's head back by hand, as 'A commit the fact store refuses' in the fact-table documentation describes"
+
+    // The fact store refuses the facts of a commit whose head has landed.
+    let storeRefusal (tableId: string) (runId: string) (sequence: int64) (refusal: string) =
+        failed (
+            sprintf
+                "fact table '%s': the commit of run %s at sequence %d has landed, but the fact store refuses its facts (%s); repair what it names. Every commit to the table is refused until the fact store accepts them, so open no run of the table until then; the next call then finishes the commit. A host that cannot repair the store may %s"
+                tableId
+                runId
+                sequence
+                refusal
+                handUndo
+        )
+
+    // A landed commit made by a release that derives its facts differently.
+    let derivationRefusal (tableId: string) (runId: string) (sequence: int64) (version: int) =
+        failed (
+            sprintf
+                "fact table '%s': the commit of run %s at sequence %d was made by a release that derives facts differently (derivation %d; this release derives %d), and is not settled; nothing was asserted. Finish it from that release, or %s"
+                tableId
+                runId
+                sequence
+                version
+                FactTableSettlement.DerivationVersion
+                handUndo
+        )
+
+    // What a landed commit is settled from does not match what it keeps.
+    let digestRefusal (tableId: string) (runId: string) (sequence: int64) (what: string) =
+        failed (
+            sprintf
+                "fact table '%s': %s, so the commit of run %s at sequence %d is not settled; nothing was asserted. Restore the blob as the commit wrote it, or %s"
+                tableId
+                what
+                runId
+                sequence
+                handUndo
+        )
+
+    // A blob a landed commit is settled from could not be read.
+    let absentInput (tableId: string) (runId: string) (sequence: int64) (name: string) =
+        failed (
+            sprintf
+                "fact table '%s': '%s', which the commit of run %s at sequence %d is settled from, could not be read; nothing was asserted: run the commit again. If every retry answers this, the blob is gone: restore it, or %s"
+                tableId
+                name
+                runId
+                sequence
+                handUndo
+        )
+
+    // A head of this release whose run reads ended: only a host of an
+    // earlier release, or a hand edit, ends a run whose head landed.
+    let endedUnderHead (tableId: string) (runId: string) (sequence: int64) (status: FactTableRunStatus) =
+        failed (
+            sprintf
+                "fact table '%s': its head names the commit of run %s at sequence %d, whose record reads %s; a host of an earlier release or a hand edit ended it after the commit landed. Repair: %s, skipping the abandon step"
+                tableId
+                runId
+                sequence
+                (FactTableRun.statusName status)
+                handUndo
+        )
+
+    // A head that names a commit this host cannot settle: `why` it cannot,
+    // and `finish` where it is settled from. Nothing is written.
+    let cannotSettle (tableId: string) (runId: string) (sequence: int64) (why: string) (finish: string) =
+        failed (
+            sprintf
+                "fact table '%s': its head names the commit of run %s at sequence %d, not yet settled; %s and cannot settle it. %s"
+                tableId
+                runId
+                sequence
+                why
+                finish
+        )
+
+    // A head written under conditional writes and not settled, met by a host
+    // that sees the store without them.
+    let unsettledHere (tableId: string) (runId: string) (sequence: int64) =
+        cannotSettle
+            tableId
+            runId
+            sequence
+            "it was written under conditional writes, and this host sees the store without them"
+            "Settle it from a host whose store honours conditional writes"
+
+    // A head that names a run of a table this host does not declare.
+    let undeclaredHere (tableId: string) (runId: string) (sequence: int64) =
+        cannotSettle
+            tableId
+            runId
+            sequence
+            "this host does not declare the table"
+            "A host that declares the table must finish the commit"
+
+    // The periods a commit over `head` builds on: the ranges of its period
+    // index the slice and the rows starting at `starts` meet. A head of the
+    // release before the index holds every period itself; one an earlier
+    // release wrote names a whole-table snapshot instead, read once, which
+    // the commit carries into periods.
+    let heldOver
         (scopeId: string)
+        (table: FactTableDefinition)
+        (head: FactTableStoredHead option)
+        (slice: TemporalExtent option)
+        (starts: DateTime list)
+        =
+        async {
+            match head with
+            | None -> return Ok(FactTablePeriodIndex.unindexed [], None)
+            | Some h ->
+                match h.Index, h.Periods with
+                | Some index, _ ->
+                    let! held =
+                        FactTablePeriodIndex.held
+                            storage
+                            scopeId
+                            table.Id
+                            (indexPrefix table.Id)
+                            index
+                            h.Commit.Watermark.ContentDigest
+                            slice
+                            starts
+
+                    return held |> Result.map (fun held -> held, None)
+                | None, Some periods -> return Ok(FactTablePeriodIndex.unindexed periods, None)
+                | None, None ->
+                    let name = snapshotName table.Id h.Sequence
+
+                    match! FactTableBlobIo.tryGet<FactTableSnapshot> storage scopeId name with
+                    | Ok(Some snapshot) ->
+                        let periods =
+                            FactTablePeriodLayout.chunk h.Sequence periodOf FactTableSnapshot.periodDigest snapshot.Rows
+                            |> List.collect (fun (_, _, entries) -> entries)
+
+                        return Ok(FactTablePeriodIndex.unindexed periods, Some snapshot)
+                    // A head names its snapshot: a missing one is never read
+                    // as an empty table, which would withdraw nothing and drop
+                    // every carried row.
+                    | Ok None -> return failed (sprintf "the table's current snapshot '%s' is missing" name)
+                    | Error e -> return Error e
+        }
+
+    // Where the rows of a commit at `sequence` start.
+    let startsOf (table: FactTableDefinition) (sequence: int64) (rows: FactTableRow list) =
+        (FactTableSnapshot.ofRows table sequence rows).Rows |> List.map _.From
+
+    // What a commit at `next` over `head` writes and asserts, from the
+    // periods `held` it builds on: the rows it replaces are read from their
+    // chunks (or the carried snapshot), and its facts are drafted under the
+    // watermark `watermarkOf` gives for its index's digest.
+    let planOver
+        (scopeId: string)
+        (table: FactTableDefinition)
+        (runId: string)
+        (provenance: FactTableRunProvenance)
+        (options: FactTableRunOptions)
+        (rows: FactTableRow list)
+        (head: FactTableStoredHead option)
+        (held: FactTableIndexHeld, legacy: FactTableSnapshot option)
+        (next: int64)
+        (watermarkOf: string -> FactTableWatermark)
+        : Async<Result<FactTableCommitPlan, FactTableWriteError>> =
+        async {
+            let written = FactTableSnapshot.ofRows table next rows
+
+            // The rows the run replaces: the whole table, or the committed
+            // rows inside its slice. Only their periods are read.
+            let replacing, carried =
+                held.Entries |> List.partition (FactTablePeriodLayout.inSlice options.Slice)
+
+            let replacingPeriods = replacing |> List.map (fun e -> e.From, e.To) |> Set.ofList
+            let inSlice = periodOf >> replacingPeriods.Contains
+
+            let! replacedRows =
+                match legacy with
+                | Some snapshot -> async { return Ok(snapshot.Rows |> List.filter inSlice) }
+                | None -> FactTablePeriodLayout.read storage scopeId (chunkName table.Id) periodOf replacing
+
+            match replacedRows with
+            | Error e -> return Error e
+            | Ok replacedRows ->
+                // The chunks the commit keeps: the run's rows, and the carried
+                // rows of a whole-table snapshot. Every other carried period
+                // keeps its chunk.
+                let carriedRows, kept =
+                    match legacy with
+                    | Some snapshot -> snapshot.Rows |> List.filter (inSlice >> not), []
+                    | None -> [], carried
+
+                let chunks =
+                    FactTablePeriodLayout.chunk
+                        next
+                        periodOf
+                        FactTableSnapshot.periodDigest
+                        (carriedRows @ written.Rows)
+
+                let committedPeriods =
+                    kept @ (chunks |> List.collect (fun (_, _, entries) -> entries))
+                    |> List.sortBy (fun e -> e.From, e.To)
+
+                match FactTablePeriodIndex.build table.Id (indexPrefix table.Id) next held committedPeriods with
+                | Error e -> return Error e
+                | Ok index ->
+                    let replaced =
+                        head
+                        |> Option.map (fun h -> {
+                            TableId = table.Id
+                            Sequence = h.Sequence
+                            Rows = replacedRows
+                        })
+
+                    let watermark = watermarkOf index.Digest
+                    let removed = FactTableSnapshot.removedRows replaced written
+
+                    let retired =
+                        held.Root
+                        |> Option.map (fun (_, root) -> root.Retired)
+                        |> Option.defaultValue []
+
+                    return
+                        Ok {
+                            Written = written
+                            Chunks = chunks
+                            Index = index
+                            Watermark = watermark
+                            Change = FactTableSnapshot.changes table.Hierarchy replaced written
+                            Drafts = draftsFor table runId provenance options watermark rows removed
+                            Gone =
+                                match legacy, head with
+                                | Some _, Some h -> snapshotName table.Id h.Sequence :: retired
+                                | _ -> (index.Unnamed |> List.map (chunkName table.Id)) @ retired
+                        }
+        }
+
+    // What the mover of a settled commit at `sequence` over `baseSequence`
+    // deletes: what the head no longer names (`gone`), and what every attempt
+    // at a sequence the commit passed over wrote. Such an attempt wrote over
+    // a head that has since moved, so it can never land. A refused delete
+    // leaves bytes nothing reads, and nothing here fails the commit.
+    let tidy (scopeId: string) (tableId: string) (gone: string list) (baseSequence: int64) (sequence: int64) = async {
+        try
+            let! skipped =
+                [ baseSequence + 1L .. sequence - 1L ]
+                |> List.map (fun skipped -> async {
+                    let! chunks = storage.List(scopeId, sprintf "%speriods/%s/%d-" root tableId skipped)
+                    let! parts = storage.List(scopeId, sprintf "%s%020d/" (indexPrefix tableId) skipped)
+                    return chunks @ parts @ [ FactTablePeriodIndex.rootName (indexPrefix tableId) skipped ]
+                })
+                |> Async.Sequential
+
+            for name in gone @ List.concat skipped do
+                let! _ = storage.Delete(scopeId, name) // best-effort-write: what the head no longer names is read by nothing
+                ()
+        with _ ->
+            ()
+    }
+
+    // The provenance a settlement keeps the digest of: none for a computed
+    // run, which keeps nothing a settle needs.
+    let provenanceDigest (provenance: FactTableRunProvenance) =
+        match provenance with
+        | ComputedRun -> None
+        | imported -> Some(FactTableSettlement.sha256 (Text.Encoding.UTF8.GetBytes(FactTableBlobIo.serialize imported)))
+
+    // Settle the landed commit `head` names, whose head moved before its
+    // facts were asserted: its facts asserted, its run recorded `Committed`,
+    // and, by the call whose record write moved the run, what the head no
+    // longer names deleted and the run's end followed. The committing call
+    // hands its plan, its settlement and the record it read (`own`); any other
+    // call rebuilds the plan from the settlement the head binds, the run's
+    // staged rows and the base the settlement keeps, and asserts it only when
+    // its digest is the one the settlement keeps. Every failure before the
+    // record moves, a raise included, is an answer: nothing is deleted, no
+    // record is written, and the run stays open.
+    let settle
+        (scope: ResolvedScope)
+        (host: FactTableDefinition)
+        (head: FactTableStoredHead)
+        (own: (FactTableCommitPlan * FactTableSettlement * TaggedBlob.Read<FactTableRunRecord>) option)
+        : Async<Result<FactTableCommit, FactTableWriteError>> =
+        let scopeId = scope.ScopeId
+        let runId = head.RunId
+        let sequence = head.Sequence
+
+        // A record found ended: a committed run is completed and answers its
+        // commit.
+        let answered (record: FactTableRunRecord) = async {
+            match record.Status with
+            | FactTableRunStatus.Committed c ->
+                do! steps.Complete scopeId host record
+                return Ok c
+            | status -> return endedUnderHead host.Id runId sequence status
+        }
+
+        // What could not be read is answered by the record when another call
+        // settled the commit meanwhile: its mover, or the sweep, may have
+        // removed it.
+        let unread (failure: Result<FactTableCommit, FactTableWriteError>) = async {
+            match! steps.RecordOver scopeId runId with
+            | Ok({
+                     Value = Some({
+                                      Status = FactTableRunStatus.Committed _
+                                  } as record)
+                 }) -> return! answered record
+            | _ -> return failure
+        }
+
+        // The plan, settlement and record read of a call that did not make
+        // the commit, or the answer that stops it.
+        let rebuild () = async {
+            match! steps.RecordOver scopeId runId with
+            | Error e -> return Error(Error e)
+            | Ok first ->
+                match first.Value with
+                | Some record when record.Status <> FactTableRunStatus.Open ->
+                    let! answer = answered record
+                    return Error answer
+                | _ ->
+                    // A staged input of the commit that could not be read. With
+                    // the run's record there, a failure the next call retries.
+                    // With the record gone too, the run's record had read
+                    // `Committed`: only the sweep removes a run's staged inputs,
+                    // only once its record is ended, and a run whose head
+                    // landed ends only as `Committed`. Its commit was settled.
+                    // The record is recreated as committed, with the receipt
+                    // the head carries, and nothing is asserted; this call is
+                    // not the mover, so nothing is deleted.
+                    let swept (settlement: FactTableSettlement) (name: string) = async {
+                        match first.Value with
+                        | Some _ -> return! unread (absentInput host.Id runId sequence name)
+                        | None ->
+                            let recreated = {
+                                FactTableRun.opened
+                                    settlement.Declaration.TableId
+                                    runId
+                                    settlement.Record.SchemaVersion
+                                    settlement.Record.OpenedAt
+                                    settlement.Record.BaseSequence
+                                    (FactTableRunOptions.toRun settlement.Options) with
+                                    Status = FactTableRunStatus.Committed head.Commit
+                                    RecordVersion = FactTableRunRecord.CurrentVersion
+                                    StagedRows = settlement.Rows
+                            }
+
+                            match! steps.MoveRecord scopeId first recreated with
+                            | Error e -> return Error e
+                            | Ok true ->
+                                Diagnostics.Trace.TraceWarning(
+                                    sprintf
+                                        "fact table '%s': the record of run %s, whose commit at sequence %d the head names, was missing, and the run's staged input '%s' had been swept, as it is only once the run's record reads committed; the record was recreated as committed and no fact was asserted"
+                                        host.Id
+                                        runId
+                                        sequence
+                                        name
+                                )
+
+                                return Ok head.Commit
+                            | Ok false -> return! unread (absentInput host.Id runId sequence name)
+                    }
+
+                    match head.Index with
+                    | None -> return Error(digestRefusal host.Id runId sequence "the table's head names no index root")
+                    | Some rootName ->
+                        match! FactTableBlobIo.tryDownload storage scopeId rootName with
+                        | Error e -> return Error(Error e)
+                        | Ok None ->
+                            let! answer = unread (absentInput host.Id runId sequence rootName)
+                            return Error answer
+                        | Ok(Some bytes) when Some(FactTableSettlement.sha256 bytes) <> head.RootDigest ->
+                            return
+                                Error(
+                                    digestRefusal
+                                        host.Id
+                                        runId
+                                        sequence
+                                        (sprintf "the index root '%s' is not the one its head commits to" rootName)
+                                )
+                        | Ok(Some bytes) ->
+                            match FactTableBlobIo.deserialize<FactTableIndexRoot> rootName bytes with
+                            | Error e -> return Error(Error e)
+                            | Ok root ->
+                                match root.Settlement with
+                                | None ->
+                                    return
+                                        Error(
+                                            digestRefusal
+                                                host.Id
+                                                runId
+                                                sequence
+                                                (sprintf "the index root '%s' keeps no settlement" rootName)
+                                        )
+                                | Some settlement when
+                                    settlement.DerivationVersion <> FactTableSettlement.DerivationVersion
+                                    ->
+                                    return Error(derivationRefusal host.Id runId sequence settlement.DerivationVersion)
+                                | Some settlement ->
+                                    // Exactly the batches the commit read.
+                                    let rec batches (remaining: int list) acc = async {
+                                        match remaining with
+                                        | [] -> return Ok(acc |> List.rev |> List.concat)
+                                        | offset :: rest ->
+                                            let name = batchName runId offset
+
+                                            match! FactTableBlobIo.tryGet<FactTableRow list> storage scopeId name with
+                                            | Error e -> return Error(Error e)
+                                            | Ok None ->
+                                                let! answer = swept settlement name
+                                                return Error answer
+                                            | Ok(Some rows) -> return! batches rest (rows :: acc)
+                                    }
+
+                                    let provenanceName = FactTableRunProvenance.blobName runId
+
+                                    let! provenance = async {
+                                        match settlement.Provenance with
+                                        | None -> return Ok ComputedRun
+                                        | Some digest ->
+                                            match!
+                                                FactTableBlobIo.tryGet<FactTableRunProvenance>
+                                                    storage
+                                                    scopeId
+                                                    provenanceName
+                                            with
+                                            | Error e -> return Error(Error e)
+                                            | Ok None ->
+                                                let! answer = swept settlement provenanceName
+                                                return Error answer
+                                            | Ok(Some kept) when provenanceDigest kept = Some digest -> return Ok kept
+                                            | Ok(Some _) ->
+                                                return
+                                                    Error(
+                                                        digestRefusal
+                                                            host.Id
+                                                            runId
+                                                            sequence
+                                                            (sprintf
+                                                                "the run's provenance '%s' is not the one its commit read"
+                                                                provenanceName)
+                                                    )
+                                    }
+
+                                    match! batches settlement.Batches [] with
+                                    | Error answer -> return Error answer
+                                    | Ok rows when rows.Length <> settlement.Rows ->
+                                        return
+                                            Error(
+                                                digestRefusal
+                                                    host.Id
+                                                    runId
+                                                    sequence
+                                                    (sprintf
+                                                        "the run's staged rows hold %d row(s) where its commit read %d"
+                                                        rows.Length
+                                                        settlement.Rows)
+                                            )
+                                    | Ok rows ->
+                                        match provenance with
+                                        | Error answer -> return Error answer
+                                        | Ok provenance ->
+                                            let table = FactTableSettlement.asTable host settlement.Declaration
+                                            let baseHead = settlement.Base |> Option.map _.Head
+
+                                            let! held =
+                                                heldOver
+                                                    scopeId
+                                                    table
+                                                    baseHead
+                                                    settlement.Options.Slice
+                                                    (startsOf table sequence rows)
+
+                                            let! planned = async {
+                                                match held with
+                                                | Error e -> return Error e
+                                                | Ok held ->
+                                                    return!
+                                                        planOver
+                                                            scopeId
+                                                            table
+                                                            runId
+                                                            provenance
+                                                            settlement.Options
+                                                            rows
+                                                            baseHead
+                                                            held
+                                                            sequence
+                                                            (fun _ -> head.Commit.Watermark)
+                                            }
+
+                                            match planned with
+                                            | Error e ->
+                                                let! answer = unread (Error e)
+                                                return Error answer
+                                            | Ok plan ->
+                                                // Diagnostic only: the drafts digest decides.
+                                                if plan.Index.Digest <> head.Commit.Watermark.ContentDigest then
+                                                    Diagnostics.Trace.TraceWarning(
+                                                        sprintf
+                                                            "fact table '%s': the period index rebuilt for the commit of run %s at sequence %d differs from the one its head names"
+                                                            host.Id
+                                                            runId
+                                                            sequence
+                                                    )
+
+                                                if
+                                                    FactTableSettlement.draftsDigest plan.Drafts <> settlement.Drafts
+                                                then
+                                                    return
+                                                        Error(
+                                                            digestRefusal
+                                                                host.Id
+                                                                runId
+                                                                sequence
+                                                                "the facts rebuilt for the commit do not match the digest its settlement keeps"
+                                                        )
+                                                else
+                                                    // The inputs were read while the record
+                                                    // stood as first read: no sweep of the run
+                                                    // had started.
+                                                    match! steps.RecordOver scopeId runId with
+                                                    | Error e -> return Error(Error e)
+                                                    | Ok second when
+                                                        second.Over = first.Over
+                                                        && second.Value.IsSome = first.Value.IsSome
+                                                        ->
+                                                        return Ok(plan, settlement, second)
+                                                    | Ok({ Value = Some record }) when
+                                                        record.Status <> FactTableRunStatus.Open
+                                                        ->
+                                                        let! answer = answered record
+                                                        return Error answer
+                                                    | Ok _ ->
+                                                        return
+                                                            Error(
+                                                                failed (
+                                                                    sprintf
+                                                                        "the record of run %s moved while its commit was settled; run the commit again"
+                                                                        runId
+                                                                )
+                                                            )
+        }
+
+        // Assert, then move the record to `Committed` over the record read.
+        let assertAndRecord (plan: FactTableCommitPlan, settlement: FactTableSettlement, read) = async {
+            match! facts.AssertBatch(scope, plan.Drafts) with
+            | Error(StorageFault _ as e) ->
+                return
+                    Error(
+                        failed (
+                            sprintf
+                                "fact table '%s': the facts of the commit of run %s at sequence %d could not be written (%s); the commit has landed: run the commit again, and the next call finishes it"
+                                host.Id
+                                runId
+                                sequence
+                                (FactStoreError.describe e)
+                        )
+                    )
+            | Error e -> return Error(storeRefusal host.Id runId sequence (FactStoreError.describe e))
+            | Ok receipt ->
+                let commit = {
+                    head.Commit with
+                        FactsWritten = receipt.AssertedCount + receipt.SupersedingCount
+                        BatchDigest = receipt.Digest
+                }
+
+                // The record as committed: with the options the commit
+                // honoured, and the rows it read.
+                let committedFrom (record: FactTableRunRecord) = {
+                    record with
+                        Status = FactTableRunStatus.Committed commit
+                        Options = FactTableRunOptions.toRun settlement.Options
+                        RecordVersion = FactTableRunRecord.CurrentVersion
+                        StagedRows = settlement.Rows
+                }
+
+                // A record that is gone, recreated from the settlement.
+                let recreated () =
+                    FactTableRun.opened
+                        settlement.Declaration.TableId
+                        runId
+                        settlement.Record.SchemaVersion
+                        settlement.Record.OpenedAt
+                        settlement.Record.BaseSequence
+                        (FactTableRunOptions.toRun settlement.Options)
+
+                let rec move (read: TaggedBlob.Read<FactTableRunRecord>) (remaining: int) = async {
+                    match read.Value with
+                    | Some record when record.Status <> FactTableRunStatus.Open -> return Ok(record, None)
+                    | value ->
+                        let next = committedFrom (defaultArg value (recreated ()))
+
+                        match! steps.MoveRecord scopeId read next with
+                        | Error e -> return Error e
+                        | Ok true -> return Ok(next, Some commit)
+                        | Ok false when remaining > 1 ->
+                            match! steps.RecordOver scopeId runId with
+                            | Error e -> return Error e
+                            | Ok again -> return! move again (remaining - 1)
+                        | Ok false -> return failed (sprintf "the record of run %s kept moving" runId)
+                }
+
+                match! move read TaggedBlob.Attempts with
+                | Error e -> return Error(Error e)
+                | Ok(record, moved) -> return Ok(plan, settlement, record, moved)
+        }
+
+        async {
+            let! outcome = async {
+                try
+                    let! planned = async {
+                        match own with
+                        | Some own -> return Ok own
+                        | None -> return! rebuild ()
+                    }
+
+                    match planned with
+                    | Error answer -> return Error answer
+                    | Ok planned -> return! assertAndRecord planned
+                with ex ->
+                    return
+                        Error(
+                            failed (
+                                sprintf
+                                    "fact table '%s': the settle of the commit of run %s at sequence %d failed (%s); nothing was deleted: run the commit again"
+                                    host.Id
+                                    runId
+                                    sequence
+                                    ex.Message
+                            )
+                        )
+            }
+
+            match outcome with
+            | Error answer -> return answer
+            // This call's write moved the record: it is the mover.
+            | Ok(plan, settlement, record, Some commit) ->
+                do! tidy scopeId host.Id plan.Gone settlement.Record.BaseSequence sequence
+                let! failure = steps.Ended scopeId host record None
+                steps.RaiseKept failure
+                return Ok commit
+            | Ok(_, _, record, None) -> return! answered record
+        }
+
+    // A head an earlier release wrote names this run, whose record reads
+    // open: that release asserted the run's facts before it swapped the head,
+    // and its record write failed after. The record is written `Committed`
+    // from the head's commit, which holds the commit's receipt.
+    let settleEarlier (scope: ResolvedScope) (host: FactTableDefinition) (head: FactTableStoredHead) = async {
+        let scopeId = scope.ScopeId
+
+        match! steps.RecordOver scopeId head.RunId with
+        | Error e -> return Error e
+        | Ok read ->
+            match read.Value with
+            | None -> return failed (sprintf "the record of run %s could not be read; run the commit again" head.RunId)
+            | Some record ->
+                match FactTableRun.tryOpen record with
+                | Error _ ->
+                    match record.Status with
+                    | FactTableRunStatus.Committed c ->
+                        do! steps.Complete scopeId host record
+                        return Ok c
+                    | _ -> return Error(FactTableRunUnknown head.RunId)
+                | Ok opened ->
+                    match! optionsOf scopeId record with
+                    | Error e -> return Error e
+                    | Ok options ->
+                        let committed = {
+                            FactTableRun.commit head.Commit opened with
+                                Options = FactTableRunOptions.toRun options
+                                RecordVersion = FactTableRunRecord.CurrentVersion
+                        }
+
+                        match! steps.MoveRecord scopeId read committed with
+                        | Error e -> return Error e
+                        | Ok true ->
+                            let! failure = steps.Ended scopeId host committed None
+                            steps.RaiseKept failure
+                            return Ok head.Commit
+                        | Ok false ->
+                            return
+                                failed (
+                                    sprintf
+                                        "the record of run %s moved while its commit was recorded; run the commit again"
+                                        head.RunId
+                                )
+    }
+
+    // Settle the landed commit a head names, of whichever release.
+    let settleHead (scope: ResolvedScope) (host: FactTableDefinition) (head: FactTableStoredHead) =
+        match head.RootDigest with
+        | Some _ -> settle scope host head None
+        | None -> settleEarlier scope host head
+
+    // End a run that has not committed, once it is proved that no call of it
+    // can move the head; a head that names the run settles it. A run of a
+    // table this host does not declare (`table` is `None`) ends under the same
+    // proof, and a head that names it is refused: only a host that declares
+    // the table settles its commit.
+    let endWithProof
+        (scope: ResolvedScope)
+        (tableId: string)
+        (table: FactTableDefinition option)
+        (runId: string)
+        (status: string)
+        (reason: string)
+        =
+        steps.EndWithProof scope.ScopeId table runId status reason (headName tableId) headSight (fun head ->
+            match table with
+            | Some table -> settleHead scope table head
+            | None -> async { return undeclaredHere tableId head.RunId head.Sequence })
+
+    // Refuse a run at its commit, once it is proved never to land: a run that
+    // has committed answers its commit, and one whose end cannot be proved is
+    // left open and answers the refusal.
+    let reject
+        (scope: ResolvedScope)
         (table: FactTableDefinition)
         (run: OpenFactTableRun)
         (error: FactTableWriteError)
-        : Async<Result<FactTableCommit, FactTableWriteError>> =
+        =
         async {
-            let reason = FactTableWriteError.describe error
-            let closed = FactTableRun.reject reason run
-
-            match! putRecord scopeId closed with
+            match!
+                endWithProof
+                    scope
+                    table.Id
+                    (Some table)
+                    run.Record.RunId
+                    "Rejected"
+                    (FactTableWriteError.describe error)
+            with
             | Error e -> return Error e
-            | Ok() ->
-                do! endRun scopeId
-                do! audit scopeId table closed FactTableEvents.RunRejectedType "Rejected" None (Some reason)
-                return Error error
+            | Ok(FactTableRunEnd.Committed commit) -> return Ok commit
+            | Ok _ -> return Error error
         }
+
+    // The run of a head written under conditional writes must read
+    // `Committed` before anything is built over the head: a head this host
+    // cannot settle (it sees the store without conditional writes) is refused.
+    let settledHere (scopeId: string) (tableId: string) (head: FactTableStoredHead option) = async {
+        match head with
+        | Some h when h.RootDigest.IsSome ->
+            match! FactTableRunRecordIo.tryGet storage scopeId (recordName h.RunId) with
+            | Error e -> return Error e
+            | Ok(Some({
+                          Status = FactTableRunStatus.Committed _
+                      })) -> return Ok()
+            | Ok _ -> return unsettledHere tableId h.RunId h.Sequence
+        | _ -> return Ok()
+    }
+
+    // The base a commit over `head` replaces, its commit settled first: a
+    // head of this release whose run does not read `Committed` is settled
+    // here, so no head moves past a commit that is not settled. A head an
+    // earlier release wrote, or one written without conditional writes, was
+    // settled before it moved.
+    let settledBase (scope: ResolvedScope) (table: FactTableDefinition) (head: FactTableStoredHead option) = async {
+        let baseOf (h: FactTableStoredHead) (c: FactTableCommit) =
+            Some {
+                Head = h
+                FactsWritten = c.FactsWritten
+                BatchDigest = c.BatchDigest
+            }
+
+        match head with
+        | None -> return Ok None
+        | Some h when h.RootDigest.IsNone -> return Ok(baseOf h h.Commit)
+        | Some h ->
+            match! FactTableRunRecordIo.tryGet storage scope.ScopeId (recordName h.RunId) with
+            | Error e -> return Error e
+            | Ok(Some({
+                          Status = FactTableRunStatus.Committed c
+                      })) -> return Ok(baseOf h c)
+            | Ok(Some({
+                          Status = FactTableRunStatus.Rejected _ | FactTableRunStatus.Abandoned _
+                      } as ended)) -> return endedUnderHead table.Id h.RunId h.Sequence ended.Status
+            | Ok _ ->
+                match! settle scope table h None with
+                | Error e -> return Error e
+                | Ok c -> return Ok(baseOf h c)
+    }
+
+    // The run's staged rows, its provenance and its options, as a commit
+    // reads them.
+    let inputsOf (scopeId: string) (run: FactTableRunRecord) = async {
+        match! stagedRows scopeId run.RunId with
+        | Error e -> return Error e
+        | Ok batches ->
+            match! FactTableRunProvenance.read storage scopeId (FactTableRunProvenance.blobName run.RunId) with
+            | Error e -> return Error e
+            | Ok provenance ->
+                match! optionsOf scopeId run with
+                | Error e -> return Error e
+                | Ok options -> return Ok(batches, provenance, options)
+    }
+
+    // The refusal of a run whose committed rows its slice would split, or
+    // none, answered from the index.
+    let splitBy (options: FactTableRunOptions) (held: FactTableIndexHeld) =
+        match held.Entries |> List.filter (FactTablePeriodLayout.splits options.Slice) with
+        | first :: _ as split ->
+            sprintf
+                "the slice splits %d committed row(s) in %d period(s), the first %s; a slice must contain each committed row it overlaps"
+                (split |> List.sumBy _.Rows)
+                split.Length
+                (FactTablePeriodLayout.periodText first)
+            |> Some
+        | [] -> None
+
+    let factsRefused (e: FactStoreError) =
+        Error(FactTableStorageFailure(sprintf "the fact store refused the run's facts: %s" (FactStoreError.describe e)))
 
     interface IFactTableWriter with
 
@@ -4217,250 +5236,111 @@ type DefaultFactTableWriter
         member _.Commit(scope: ResolvedScope, runId) = async {
             let scopeId = scope.ScopeId
 
-            match! openRun scopeId runId with
+            // Read with its etag: the record write that settles the commit is
+            // made over this read.
+            match! steps.RecordOver scopeId runId with
             | Error e -> return Error e
-            | Ok opened ->
-                let run = opened.Record
+            | Ok({ Value = None }) -> return Error(FactTableRunUnknown runId)
+            | Ok({ Value = Some run } as known) ->
+                match FactTableRun.tryOpen run, declared run.TableId with
+                // Ended: completed, and a committed run answers its commit.
+                | Error refused, Ok table ->
+                    do! steps.Complete scopeId table run
 
-                match declared run.TableId with
-                | Error e -> return Error e
-                | Ok table ->
-                    // The head is read again, not taken from the open: this
-                    // read is what detects a concurrent writer. The claim
-                    // keeps a second run out only while this one is within
-                    // its cadence, and on a store without conditional writes
-                    // only within its read-then-write, so a run that outlived
-                    // its claim is refused here rather than overwriting.
-                    match! currentSequence scopeId table.Id with
-                    | Error e -> return Error e
-                    | Ok(sequence, head) ->
-                        if sequence <> run.BaseSequence then
-                            return!
-                                reject scopeId table opened (FactTableCommitConflict(runId, run.BaseSequence, sequence))
-                        else
-                            let! staged = async {
-                                match! stagedRows scopeId runId with
-                                | Error e -> return Error e
-                                | Ok rows ->
-                                    match!
-                                        FactTableRunProvenance.read
-                                            storage
-                                            scopeId
-                                            (FactTableRunProvenance.blobName runId)
-                                    with
-                                    | Error e -> return Error e
-                                    | Ok provenance ->
-                                        match! optionsOf scopeId run with
-                                        | Error e -> return Error e
-                                        | Ok options -> return Ok(rows, provenance, options)
-                            }
+                    match run.Status with
+                    | FactTableRunStatus.Committed c -> return Ok c
+                    | _ -> return Error(FactTableWriteError.ofTransition refused)
+                | Error refused, Error _ -> return Error(FactTableWriteError.ofTransition refused)
+                | Ok _, Error e -> return Error e
+                | Ok opened, Ok table ->
+                    let name = headName table.Id
 
-                            match staged with
+                    match ConditionalBlobStorage.tryOf storage with
+                    | None ->
+                        // Without conditional writes: the base-sequence check,
+                        // the facts, then the head, as before them.
+                        match! currentSequence scopeId table.Id with
+                        | Error e -> return Error e
+                        | Ok(sequence, head) ->
+                            match! settledHere scopeId table.Id head with
                             | Error e -> return Error e
-                            | Ok(rows, provenance, options) ->
-                                let defects =
-                                    FactTableValidation.defects table (hierarchyOf table) (List.indexed rows)
-                                    @ FactTableValidation.outsideSlice table options.Slice (List.indexed rows)
-                                    |> List.sortBy _.Position
+                            | Ok() when sequence <> run.BaseSequence ->
+                                return!
+                                    reject
+                                        scope
+                                        table
+                                        opened
+                                        (FactTableCommitConflict(runId, run.BaseSequence, sequence))
+                            | Ok() ->
+                                match! inputsOf scopeId run with
+                                | Error e -> return Error e
+                                | Ok(batches, provenance, options) ->
+                                    let rows = batches |> List.collect snd
 
-                                match defects with
-                                | _ :: _ as defects ->
-                                    return! reject scopeId table opened (FactTableRowsRejected(runId, defects))
-                                | [] ->
-                                    let next = sequence + 1L
-                                    let written = FactTableSnapshot.ofRows table next rows
+                                    let defects =
+                                        FactTableValidation.defects table (hierarchyOf table) (List.indexed rows)
+                                        @ FactTableValidation.outsideSlice table options.Slice (List.indexed rows)
+                                        |> List.sortBy _.Position
 
-                                    // The table's committed rows by period: the
-                                    // ranges of its period index the run's slice
-                                    // and rows meet. A head of the release before
-                                    // the index holds every period itself; one an
-                                    // earlier release wrote names a whole-table
-                                    // snapshot instead: it is read once, and this
-                                    // commit carries the rows it keeps into
-                                    // periods.
-                                    let! held = async {
-                                        match head with
-                                        | None -> return Ok(FactTablePeriodIndex.unindexed [], None)
-                                        | Some h ->
-                                            match h.Index, h.Periods with
-                                            | Some index, _ ->
-                                                let! held =
-                                                    FactTablePeriodIndex.held
-                                                        storage
+                                    match defects with
+                                    | _ :: _ as defects ->
+                                        return! reject scope table opened (FactTableRowsRejected(runId, defects))
+                                    | [] ->
+                                        let next = sequence + 1L
+
+                                        match! heldOver scopeId table head options.Slice (startsOf table next rows) with
+                                        | Error e -> return Error e
+                                        | Ok held ->
+                                            match splitBy options (fst held) with
+                                            | Some reason ->
+                                                return!
+                                                    reject
+                                                        scope
+                                                        table
+                                                        opened
+                                                        (FactTableRunOptionsRefused(table.Id, reason))
+                                            | None ->
+                                                let committedAt = now ()
+
+                                                let! planned =
+                                                    planOver
                                                         scopeId
-                                                        table.Id
-                                                        (indexPrefix table.Id)
-                                                        index
-                                                        h.Commit.Watermark.ContentDigest
-                                                        options.Slice
-                                                        (written.Rows |> List.map _.From)
-
-                                                return held |> Result.map (fun held -> held, None)
-                                            | None, Some periods ->
-                                                return Ok(FactTablePeriodIndex.unindexed periods, None)
-                                            | None, None ->
-                                                let name = snapshotName table.Id h.Sequence
-
-                                                match!
-                                                    FactTableBlobIo.tryGet<FactTableSnapshot> storage scopeId name
-                                                with
-                                                | Ok(Some snapshot) ->
-                                                    let periods =
-                                                        FactTablePeriodLayout.chunk
-                                                            h.Sequence
-                                                            periodOf
-                                                            FactTableSnapshot.periodDigest
-                                                            snapshot.Rows
-                                                        |> List.collect (fun (_, _, entries) -> entries)
-
-                                                    return Ok(FactTablePeriodIndex.unindexed periods, Some snapshot)
-                                                // A head names its snapshot: a missing one is
-                                                // never read as an empty table, which would
-                                                // withdraw nothing and drop every carried row.
-                                                | Ok None ->
-                                                    return
-                                                        Error(
-                                                            FactTableStorageFailure(
-                                                                sprintf
-                                                                    "the table's current snapshot '%s' is missing"
-                                                                    name
-                                                            )
-                                                        )
-                                                | Error e -> return Error e
-                                    }
-
-                                    match held with
-                                    | Error e -> return Error e
-                                    | Ok(held, legacy) ->
-                                        let periods = held.Entries
-
-                                        // A committed row the slice would split refuses
-                                        // the run, answered from the index.
-                                        match periods |> List.filter (FactTablePeriodLayout.splits options.Slice) with
-                                        | first :: _ as split ->
-                                            let reason =
-                                                sprintf
-                                                    "the slice splits %d committed row(s) in %d period(s), the first %s; a slice must contain each committed row it overlaps"
-                                                    (split |> List.sumBy _.Rows)
-                                                    split.Length
-                                                    (FactTablePeriodLayout.periodText first)
-
-                                            return!
-                                                reject
-                                                    scopeId
-                                                    table
-                                                    opened
-                                                    (FactTableRunOptionsRefused(table.Id, reason))
-                                        | [] ->
-                                            // The rows the run replaces: the whole table,
-                                            // or the committed rows inside its slice. Only
-                                            // their periods are read.
-                                            let replacing, carried =
-                                                periods |> List.partition (FactTablePeriodLayout.inSlice options.Slice)
-
-                                            let replacingPeriods =
-                                                replacing |> List.map (fun e -> e.From, e.To) |> Set.ofList
-
-                                            let inSlice = periodOf >> replacingPeriods.Contains
-
-                                            let! replacedRows =
-                                                match legacy with
-                                                | Some snapshot -> async {
-                                                    return Ok(snapshot.Rows |> List.filter inSlice)
-                                                  }
-                                                | None ->
-                                                    FactTablePeriodLayout.read
-                                                        storage
-                                                        scopeId
-                                                        (chunkName table.Id)
-                                                        periodOf
-                                                        replacing
-
-                                            match replacedRows with
-                                            | Error e -> return Error e
-                                            | Ok replacedRows ->
-                                                // The chunks this commit keeps: the run's rows,
-                                                // and the carried rows of a whole-table snapshot.
-                                                // Every other carried period keeps its chunk.
-                                                let carriedRows, kept =
-                                                    match legacy with
-                                                    | Some snapshot -> snapshot.Rows |> List.filter (inSlice >> not), []
-                                                    | None -> [], carried
-
-                                                let chunks =
-                                                    FactTablePeriodLayout.chunk
-                                                        next
-                                                        periodOf
-                                                        FactTableSnapshot.periodDigest
-                                                        (carriedRows @ written.Rows)
-
-                                                let committedPeriods =
-                                                    kept @ (chunks |> List.collect (fun (_, _, entries) -> entries))
-                                                    |> List.sortBy (fun e -> e.From, e.To)
-
-                                                match
-                                                    FactTablePeriodIndex.build
-                                                        table.Id
-                                                        (indexPrefix table.Id)
-                                                        next
-                                                        held
-                                                        committedPeriods
-                                                with
-                                                | Error e -> return Error e
-                                                | Ok index ->
-                                                    let replaced =
+                                                        table
+                                                        runId
+                                                        provenance
+                                                        options
+                                                        rows
                                                         head
-                                                        |> Option.map (fun h -> {
+                                                        held
+                                                        next
+                                                        (fun digest -> {
                                                             TableId = table.Id
-                                                            Sequence = h.Sequence
-                                                            Rows = replacedRows
+                                                            Sequence = next
+                                                            CommittedAt = committedAt
+                                                            ContentDigest = digest
                                                         })
 
-                                                    let committedAt = now ()
-
-                                                    let watermark: FactTableWatermark = {
-                                                        TableId = table.Id
-                                                        Sequence = next
-                                                        CommittedAt = committedAt
-                                                        ContentDigest = index.Digest
-                                                    }
-
-                                                    let removed = FactTableSnapshot.removedRows replaced written
-
-                                                    let drafts =
-                                                        draftsFor table runId provenance options watermark rows removed
-
+                                                match planned with
+                                                | Error e -> return Error e
+                                                | Ok plan ->
                                                     // A chunk or index blob this commit wrote is
                                                     // read by nothing once the commit has failed,
                                                     // and neither is one the head no longer names.
                                                     let discard (names: string list) = async {
                                                         for name in names do
                                                             let! _ = storage.Delete(scopeId, name) // best-effort-write: an unnamed blob is read by nothing; the head still names the table's index
-
                                                             ()
                                                     }
 
-                                                    match! facts.AssertBatch(scope, drafts) with
-                                                    | Error e ->
-                                                        return
-                                                            Error(
-                                                                FactTableStorageFailure(
-                                                                    sprintf
-                                                                        "the fact store refused the run's facts: %s"
-                                                                        (FactStoreError.describe e)
-                                                                )
-                                                            )
+                                                    match! facts.AssertBatch(scope, plan.Drafts) with
+                                                    | Error e -> return factsRefused e
                                                     | Ok receipt ->
                                                         let commit: FactTableCommit = {
-                                                            Watermark = watermark
+                                                            Watermark = plan.Watermark
                                                             RowCount = rows.Length
                                                             FactsWritten =
                                                                 receipt.AssertedCount + receipt.SupersedingCount
-                                                            Change =
-                                                                FactTableSnapshot.changes
-                                                                    table.Hierarchy
-                                                                    replaced
-                                                                    written
+                                                            Change = plan.Change
                                                             BatchDigest = receipt.Digest
                                                         }
 
@@ -4479,18 +5359,21 @@ type DefaultFactTableWriter
                                                             RunId = runId
                                                             Commit = commit
                                                             Periods = None
-                                                            Index = Some index.RootName
+                                                            Index = Some plan.Index.RootName
+                                                            Stamp = null
+                                                            SettledFrom = None
+                                                            RootDigest = None
                                                         }
 
                                                         let rec writeChunks remaining = async {
                                                             match remaining with
                                                             | [] -> return Ok()
-                                                            | (name, chunkRows: FactTableSnapshotRow list, _) :: rest ->
+                                                            | (chunk, chunkRows: FactTableSnapshotRow list, _) :: rest ->
                                                                 match!
                                                                     FactTableBlobIo.put
                                                                         storage
                                                                         scopeId
-                                                                        (chunkName table.Id name)
+                                                                        (chunkName table.Id chunk)
                                                                         chunkRows
                                                                 with
                                                                 | Error e -> return Error e
@@ -4498,27 +5381,26 @@ type DefaultFactTableWriter
                                                         }
 
                                                         let wrote =
-                                                            (chunks
-                                                             |> List.map (fun (name, _, _) -> chunkName table.Id name))
-                                                            @ FactTablePeriodIndex.written index
+                                                            (plan.Chunks
+                                                             |> List.map (fun (chunk, _, _) -> chunkName table.Id chunk))
+                                                            @ FactTablePeriodIndex.written plan.Index
 
                                                         // The swap: the table's current run moves here,
                                                         // its index with it, in one write.
                                                         let! swapped = async {
-                                                            match! writeChunks chunks with
+                                                            match! writeChunks plan.Chunks with
                                                             | Error e -> return Error e
                                                             | Ok() ->
                                                                 match!
-                                                                    FactTablePeriodIndex.write storage scopeId index
+                                                                    FactTablePeriodIndex.write
+                                                                        storage
+                                                                        scopeId
+                                                                        plan.Index
                                                                 with
                                                                 | Error e -> return Error e
                                                                 | Ok() ->
                                                                     return!
-                                                                        FactTableBlobIo.put
-                                                                            storage
-                                                                            scopeId
-                                                                            (headName table.Id)
-                                                                            newHead
+                                                                        FactTableBlobIo.put storage scopeId name newHead
                                                         }
 
                                                         match swapped with
@@ -4530,28 +5412,9 @@ type DefaultFactTableWriter
                                                             | Error e -> return Error e
                                                             | Ok() ->
                                                                 // What the head no longer names is read by
-                                                                // nothing: the chunks of the periods replaced,
-                                                                // a carried whole-table snapshot, and the
-                                                                // index blobs the commit before this one
-                                                                // retired. A refused delete leaves bytes
+                                                                // nothing. A refused delete leaves bytes
                                                                 // nothing reads; the commit stands.
-                                                                let retired =
-                                                                    held.Root
-                                                                    |> Option.map (fun (_, root) -> root.Retired)
-                                                                    |> Option.defaultValue []
-
-                                                                match legacy, head with
-                                                                | Some _, Some h ->
-                                                                    do!
-                                                                        discard (
-                                                                            snapshotName table.Id h.Sequence :: retired
-                                                                        )
-                                                                | _ ->
-                                                                    do!
-                                                                        (index.Unnamed |> List.map (chunkName table.Id))
-                                                                        @ retired
-                                                                        |> discard
-
+                                                                do! discard plan.Gone
                                                                 do! endRun scopeId
 
                                                                 do!
@@ -4565,28 +5428,477 @@ type DefaultFactTableWriter
                                                                         None
 
                                                                 return Ok commit
+                    | Some _ ->
+                        let call = TaggedBlob.nonce ()
+
+                        // Read again, not taken from the open: this read is
+                        // what detects a concurrent writer, and what the head
+                        // write is made over. A table that had a head when the
+                        // run opened and reads as having none proves nothing:
+                        // it is read once more.
+                        let! based = async {
+                            match! TaggedBlob.tryGet<FactTableStoredHead> storage scopeId name with
+                            | Ok({ Value = None }) when run.BaseSequence > 0L ->
+                                return! TaggedBlob.tryGet<FactTableStoredHead> storage scopeId name
+                            | read -> return read
+                        }
+
+                        match based with
+                        | Error e -> return Error e
+                        | Ok based ->
+                            let head = based.Value
+                            let sequence = head |> Option.map _.Sequence |> Option.defaultValue 0L
+
+                            match head with
+                            // The head is this run's: a call of it landed and
+                            // stopped before the commit was settled.
+                            | Some h when h.RunId = runId -> return! settleHead scope table h
+                            // A head read before the run's base was read wrong,
+                            // or removed by a host: it proves nothing.
+                            | _ when sequence < run.BaseSequence ->
+                                return
+                                    failed (
+                                        sprintf
+                                            "the head of table '%s' reads at commit %d, before run %s's base %d: the read failed, or the head was removed; nothing was changed: run the commit again"
+                                            table.Id
+                                            sequence
+                                            runId
+                                            run.BaseSequence
+                                    )
+                            | _ when sequence <> run.BaseSequence ->
+                                return!
+                                    reject
+                                        scope
+                                        table
+                                        opened
+                                        (FactTableCommitConflict(runId, run.BaseSequence, sequence))
+                            | _ ->
+                                match! settledBase scope table head with
+                                | Error e -> return Error e
+                                | Ok replacedBase ->
+                                    match! inputsOf scopeId run with
+                                    | Error e -> return Error e
+                                    | Ok(batches, provenance, options) ->
+                                        let rows = batches |> List.collect snd
+
+                                        let defects =
+                                            FactTableValidation.defects table (hierarchyOf table) (List.indexed rows)
+                                            @ FactTableValidation.outsideSlice table options.Slice (List.indexed rows)
+                                            |> List.sortBy _.Position
+
+                                        match defects with
+                                        | _ :: _ as defects ->
+                                            return! reject scope table opened (FactTableRowsRejected(runId, defects))
+                                        | [] ->
+                                            match!
+                                                heldOver
+                                                    scopeId
+                                                    table
+                                                    head
+                                                    options.Slice
+                                                    (startsOf table (sequence + 1L) rows)
+                                            with
+                                            | Error e -> return Error e
+                                            | Ok held ->
+                                                match splitBy options (fst held) with
+                                                | Some reason ->
+                                                    return!
+                                                        reject
+                                                            scope
+                                                            table
+                                                            opened
+                                                            (FactTableRunOptionsRefused(table.Id, reason))
+                                                | None ->
+                                                    let committedAt = now ()
+
+                                                    let planAt (next: int64) =
+                                                        planOver
+                                                            scopeId
+                                                            table
+                                                            runId
+                                                            provenance
+                                                            options
+                                                            rows
+                                                            head
+                                                            held
+                                                            next
+                                                            (fun digest -> {
+                                                                TableId = table.Id
+                                                                Sequence = next
+                                                                CommittedAt = committedAt
+                                                                ContentDigest = digest
+                                                            })
+
+                                                    // Drafted over the sequence after the head,
+                                                    // and refused before anything is taken when
+                                                    // the fact store would refuse them whatever
+                                                    // it holds.
+                                                    match! planAt (sequence + 1L) with
+                                                    | Error e -> return Error e
+                                                    | Ok provisional ->
+                                                        match
+                                                            FactWrite.prepare WriteShape.BatchAssert provisional.Drafts
+                                                        with
+                                                        | Error e -> return factsRefused e
+                                                        | Ok _ ->
+                                                            match! steps.Intend scopeId table runId sequence None with
+                                                            | Error(FactTableCommitConflict _ as conflict) ->
+                                                                return! reject scope table opened conflict
+                                                            | Error e -> return Error e
+                                                            | Ok(next, holding, missed, _) ->
+                                                                // Drafted again where the intent took a
+                                                                // later sequence, and refused again before
+                                                                // anything is written under it.
+                                                                let! planned = async {
+                                                                    if next = provisional.Watermark.Sequence then
+                                                                        return Ok provisional
+                                                                    else
+                                                                        match! planAt next with
+                                                                        | Error e -> return Error e
+                                                                        | Ok plan ->
+                                                                            match
+                                                                                FactWrite.prepare
+                                                                                    WriteShape.BatchAssert
+                                                                                    plan.Drafts
+                                                                            with
+                                                                            | Error e -> return factsRefused e
+                                                                            | Ok _ -> return Ok plan
+                                                                }
+
+                                                                match planned with
+                                                                | Error e ->
+                                                                    do!
+                                                                        steps.Burn
+                                                                            scopeId
+                                                                            table
+                                                                            runId
+                                                                            next
+                                                                            missed
+                                                                            holding
+
+                                                                    return Error e
+                                                                | Ok plan ->
+                                                                    match! steps.HoldFence scopeId runId call next with
+                                                                    // Nothing is written under the sequence, and
+                                                                    // no head write was issued: it is burned.
+                                                                    | FactTableFenceHold.NotHeld why ->
+                                                                        do!
+                                                                            steps.Burn
+                                                                                scopeId
+                                                                                table
+                                                                                runId
+                                                                                next
+                                                                                missed
+                                                                                holding
+
+                                                                        return
+                                                                            failed (
+                                                                                sprintf
+                                                                                    "the commit of run %s could not hold the run's fence (%s); nothing was written: run the commit again"
+                                                                                    runId
+                                                                                    why
+                                                                            )
+                                                                    | FactTableFenceHold.Ended(status, reason) ->
+                                                                        do!
+                                                                            steps.Burn
+                                                                                scopeId
+                                                                                table
+                                                                                runId
+                                                                                next
+                                                                                missed
+                                                                                holding
+
+                                                                        let! _ =
+                                                                            endWithProof
+                                                                                scope
+                                                                                table.Id
+                                                                                (Some table)
+                                                                                runId
+                                                                                status
+                                                                                reason
+
+                                                                        return
+                                                                            Error(
+                                                                                FactTableWriteError.ofTransition {
+                                                                                    FactTableRunTransitionError.RunId =
+                                                                                        runId
+                                                                                    Status = status
+                                                                                }
+                                                                            )
+                                                                    | FactTableFenceHold.Holding fenced ->
+                                                                        let settlement: FactTableSettlement = {
+                                                                            DerivationVersion =
+                                                                                FactTableSettlement.DerivationVersion
+                                                                            Drafts =
+                                                                                FactTableSettlement.draftsDigest
+                                                                                    plan.Drafts
+                                                                            Declaration =
+                                                                                FactTableSettlement.declare table
+                                                                            Options = options
+                                                                            Provenance = provenanceDigest provenance
+                                                                            Batches = batches |> List.map fst
+                                                                            Rows = rows.Length
+                                                                            Record = {
+                                                                                OpenedAt = run.OpenedAt
+                                                                                BaseSequence = run.BaseSequence
+                                                                                SchemaVersion = run.SchemaVersion
+                                                                                RecordVersion = run.RecordVersion
+                                                                            }
+                                                                            Base = replacedBase
+                                                                        }
+
+                                                                        // The root carries the settlement, and the
+                                                                        // head binds the root's bytes.
+                                                                        let rootBytes =
+                                                                            Text.Encoding.UTF8.GetBytes(
+                                                                                FactTableBlobIo.serialize {
+                                                                                    plan.Index.Root with
+                                                                                        Settlement = Some settlement
+                                                                                }
+                                                                            )
+
+                                                                        // Every head write over this one settled the
+                                                                        // head it replaced, from the sequence the head
+                                                                        // it replaces says, or from here.
+                                                                        let settledFrom =
+                                                                            match head with
+                                                                            | None -> Some run.BaseSequence
+                                                                            | Some h ->
+                                                                                match h.SettledFrom with
+                                                                                | Some from -> Some from
+                                                                                | None -> Some h.Sequence
+
+                                                                        // Written before the facts are asserted:
+                                                                        // the receipt is the run record's, once
+                                                                        // the commit is settled.
+                                                                        let landed: FactTableStoredHead = {
+                                                                            Sequence = next
+                                                                            RunId = runId
+                                                                            Commit = {
+                                                                                Watermark = plan.Watermark
+                                                                                RowCount = rows.Length
+                                                                                FactsWritten = 0
+                                                                                Change = plan.Change
+                                                                                BatchDigest = ""
+                                                                            }
+                                                                            Periods = None
+                                                                            Index = Some plan.Index.RootName
+                                                                            Stamp = TaggedBlob.nonce ()
+                                                                            SettledFrom = settledFrom
+                                                                            RootDigest =
+                                                                                Some(
+                                                                                    FactTableSettlement.sha256 rootBytes
+                                                                                )
+                                                                        }
+
+                                                                        // What this attempt writes under its
+                                                                        // sequence: deleted only once it is proved
+                                                                        // never to land.
+                                                                        let wrote =
+                                                                            (plan.Chunks
+                                                                             |> List.map (fun (chunk, _, _) ->
+                                                                                 chunkName table.Id chunk))
+                                                                            @ FactTablePeriodIndex.written plan.Index
+
+                                                                        let dead () = async {
+                                                                            try
+                                                                                for blob in wrote do
+                                                                                    let! _ =
+                                                                                        storage.Delete(scopeId, blob) // best-effort-write: a blob of an attempt that never lands is read by nothing
+
+                                                                                    ()
+
+                                                                                do!
+                                                                                    steps.Burn
+                                                                                        scopeId
+                                                                                        table
+                                                                                        runId
+                                                                                        next
+                                                                                        missed
+                                                                                        holding
+                                                                            with _ ->
+                                                                                ()
+                                                                        }
+
+                                                                        let settleLanding () =
+                                                                            settle
+                                                                                scope
+                                                                                table
+                                                                                landed
+                                                                                (Some(plan, settlement, known))
+
+                                                                        let attempt
+                                                                            : FactTableHeadAttempt<FactTableStoredHead> = {
+                                                                            ScopeId = scopeId
+                                                                            TableId = table.Id
+                                                                            HeadName = name
+                                                                            Sight = headSight
+                                                                            RunId = runId
+                                                                            BaseSequence = run.BaseSequence
+                                                                            Sequence = next
+                                                                            HeadOver = based.Over
+                                                                            Call = call
+                                                                            Landed = settleLanding
+                                                                            LandedOther = settleHead scope table
+                                                                            Dead = dead
+                                                                            Refuse = reject scope table opened
+                                                                        }
+
+                                                                        let rec issue
+                                                                            (count: int)
+                                                                            (fence: ETagCondition option)
+                                                                            =
+                                                                            async {
+                                                                                let! swapped = async {
+                                                                                    try
+                                                                                        return!
+                                                                                            TaggedBlob.put
+                                                                                                storage
+                                                                                                scopeId
+                                                                                                name
+                                                                                                {
+                                                                                                    landed with
+                                                                                                        Stamp =
+                                                                                                            TaggedBlob
+                                                                                                                .nonce ()
+                                                                                                }
+                                                                                                based.Over
+                                                                                    with ex ->
+                                                                                        return
+                                                                                            Error(
+                                                                                                FactTableStorageFailure
+                                                                                                    ex.Message
+                                                                                            )
+                                                                                }
+
+                                                                                match swapped with
+                                                                                | Ok(TaggedBlob.Landed _) ->
+                                                                                    return! settleLanding ()
+                                                                                | _ ->
+                                                                                    return!
+                                                                                        steps.Classify
+                                                                                            attempt
+                                                                                            issue
+                                                                                            count
+                                                                                            fence
+                                                                            }
+
+                                                                        let rec writeAll
+                                                                            (remaining: (string * byte[]) list)
+                                                                            =
+                                                                            async {
+                                                                                match remaining with
+                                                                                | [] -> return Ok()
+                                                                                | (blob, bytes) :: rest ->
+                                                                                    match!
+                                                                                        storage.Upload(
+                                                                                            scopeId,
+                                                                                            blob,
+                                                                                            bytes
+                                                                                        )
+                                                                                    with
+                                                                                    | Error e ->
+                                                                                        return
+                                                                                            failed (
+                                                                                                sprintf
+                                                                                                    "write of '%s' failed: %s"
+                                                                                                    blob
+                                                                                                    e
+                                                                                            )
+                                                                                    | Ok _ -> return! writeAll rest
+                                                                            }
+
+                                                                        let encoded (value: 'T) =
+                                                                            Text.Encoding.UTF8.GetBytes(
+                                                                                FactTableBlobIo.serialize value
+                                                                            )
+
+                                                                        // The chunks, the index's parts, then its
+                                                                        // root: what the head write names.
+                                                                        let writes = [
+                                                                            for chunk, chunkRows, _ in plan.Chunks do
+                                                                                chunkName table.Id chunk,
+                                                                                encoded chunkRows
+                                                                            for part, value in plan.Index.Parts do
+                                                                                part, encoded value
+                                                                            plan.Index.RootName, rootBytes
+                                                                        ]
+
+                                                                        let! uploaded = async {
+                                                                            try
+                                                                                return! writeAll writes
+                                                                            with ex ->
+                                                                                return
+                                                                                    Error(
+                                                                                        FactTableStorageFailure
+                                                                                            ex.Message
+                                                                                    )
+                                                                        }
+
+                                                                        match uploaded with
+                                                                        // Written before any head write was issued:
+                                                                        // the attempt can never land.
+                                                                        | Error e ->
+                                                                            do! dead ()
+                                                                            return Error e
+                                                                        | Ok() -> return! issue 1 fenced
         }
 
         member _.Abandon(scope: ResolvedScope, runId, reason) = async {
             let scopeId = scope.ScopeId
 
-            match! openRun scopeId runId with
+            match! steps.RecordOver scopeId runId with
             | Error e -> return Error e
-            | Ok opened ->
-                let run = opened.Record
-                let closed = FactTableRun.abandon reason opened
+            | Ok({ Value = None }) -> return Error(FactTableRunUnknown runId)
+            | Ok({ Value = Some run }) ->
+                let refusal (record: FactTableRunRecord) =
+                    Error(
+                        FactTableWriteError.ofTransition {
+                            FactTableRunTransitionError.RunId = runId
+                            Status = FactTableRun.statusName record.Status
+                        }
+                    )
 
-                match! putRecord scopeId closed with
-                | Error e -> return Error e
-                | Ok() ->
-                    do! endRun scopeId
+                match FactTableRun.tryOpen run, tables.TryGetTable run.TableId with
+                | Error _, Some table ->
+                    do! steps.Complete scopeId table run
+                    return refusal run
+                | Error _, None -> return refusal run
+                | Ok _, table ->
+                    let! here = async {
+                        match ConditionalBlobStorage.tryOf storage with
+                        | Some _ -> return Ok()
+                        | None ->
+                            match! currentSequence scopeId run.TableId with
+                            | Error e -> return Error e
+                            | Ok(_, head) -> return! settledHere scopeId run.TableId head
+                    }
 
-                    match tables.TryGetTable run.TableId with
-                    | Some table ->
-                        do! audit scopeId table closed FactTableEvents.RunAbandonedType "Abandoned" None (Some reason)
-                    | None -> ()
-
-                    return Ok closed
+                    match here with
+                    | Error e -> return Error e
+                    | Ok() ->
+                        // Ended only once no call of the run can move the head,
+                        // whether or not this host declares the table.
+                        match! endWithProof scope run.TableId table runId "Abandoned" reason with
+                        | Error e -> return Error e
+                        | Ok(FactTableRunEnd.Ended({
+                                                       Status = FactTableRunStatus.Abandoned _
+                                                   } as closed)) -> return Ok closed
+                        | Ok(FactTableRunEnd.Ended other) -> return refusal other
+                        | Ok(FactTableRunEnd.Committed commit) ->
+                            return
+                                refusal {
+                                    run with
+                                        Status = FactTableRunStatus.Committed commit
+                                }
+                        | Ok(FactTableRunEnd.Unknown why) ->
+                            return
+                                failed (
+                                    sprintf
+                                        "run %s is not abandoned: whether a commit of it can still land is not known (%s); abandon it again, or commit it, and read the answer"
+                                        runId
+                                        why
+                                )
         }
 
         member _.Runs(scope: ResolvedScope, tableId) = async {
@@ -4615,7 +5927,26 @@ type DefaultFactTableWriter
                     | Error e -> return Error e
                     | Ok latest ->
                         let at = now ()
-                        let lastCommit = head |> Option.map _.Commit
+                        // A head written before its facts were asserted
+                        // carries a placeholder receipt: the commit with its
+                        // receipt is the head's run's, once it reads
+                        // `Committed`.
+                        let! lastCommit = async {
+                            match head with
+                            | Some h when h.RootDigest.IsSome ->
+                                let! record = async {
+                                    match latest with
+                                    | Some r when r.RunId = h.RunId -> return Ok(Some r)
+                                    | _ -> return! FactTableRunRecordIo.tryGet storage scopeId (recordName h.RunId)
+                                }
+
+                                match record with
+                                | Ok(Some({
+                                              Status = FactTableRunStatus.Committed c
+                                          })) -> return Some c
+                                | _ -> return Some h.Commit
+                            | _ -> return head |> Option.map _.Commit
+                        }
 
                         let status: FactTableStatus = {
                             TableId = table.Id
