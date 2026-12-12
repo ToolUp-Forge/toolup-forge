@@ -338,6 +338,30 @@ type IFactSeriesRowRead =
     /// `None` when the store cannot answer it identically.
     abstract QuerySeriesRows: scope: ResolvedScope * query: FactQuery -> Async<FactSurfaceRow list option>
 
+/// A series row read of several metrics in one call: the browse's slice read
+/// takes this form when the store offers it, and asks `QuerySeriesRows` a
+/// metric at a time otherwise. A store tells the browse it offers it by
+/// implementing it; one that implements only `IFactSeriesRowRead` is read
+/// per metric, as before.
+///
+/// **The contract.** `Some groups` holds one group per entry of `metrics`, in
+/// that order, each the metric paired with exactly `QuerySeriesRows`'s answer
+/// to `{ query with Metric = Some metric }`: `Query`'s facts for that metric
+/// as rows, in `Query`'s order, so the caller splits the answer by metric
+/// without sorting it again. `query.Metric` is not read. `None` is "this store
+/// cannot answer every one of these queries identically from its rows", and
+/// the caller asks per metric; a store may decline any call, and may answer a
+/// fault met while reading with `None`.
+type IFactSliceRowRead =
+    inherit IFactSeriesRowRead
+
+    /// The rows `QuerySeriesRows` would return for each of `metrics` under
+    /// `query`, grouped by metric in the order named; `None` when the store
+    /// cannot answer them all identically.
+    abstract QuerySliceRows:
+        scope: ResolvedScope * query: FactQuery * metrics: MetricRef list ->
+            Async<(MetricRef * FactSurfaceRow list) list option>
+
 /// A fact-store `Error` raised by a caller whose own signature has no
 /// failure channel to carry it in. Raised, never swallowed: a fault the
 /// caller cannot report is still not an absence.
