@@ -26,12 +26,13 @@ open ToolUp.Platform.Compose
 //      read our reports"; a confined reader refused on a page that is not
 //      a publication is recorded under `_platform`.
 //   2. `PublicationRead.latestNarrative` — the latest narrative a tagged
-//      run published in the publishing scope, read only after the page's
-//      audience admits the reader, and served only while the disclosure
-//      gate clears every fact it cites at `FactNarrativePublication` (a fact
-//      reclassified since the run published withholds the narrative, and so
-//      does any cited fact when no gate is composed — the publication
-//      door's refusal posture, never a silent redaction).
+//      run published in the publishing scope, and `narrativeById`, the one
+//      stored there under an id, read only after the page's audience admits
+//      the reader, and served only while the disclosure gate clears every
+//      fact it cites at `FactNarrativePublication` (a fact reclassified since
+//      the run published withholds the narrative, and so does any cited fact
+//      when no gate is composed — the publication door's refusal posture,
+//      never a silent redaction).
 //
 // The reader never gains the publishing scope: nothing here hands it an
 // `AccessContext` for that scope. The read is the SDK's, made on the
@@ -161,21 +162,57 @@ module PublicationAudit =
             | _ -> Some "a publication reader may read its publications only"
     }
 
-/// The outcome of reading a publication's latest narrative.
+/// The outcome of reading a publication's narrative: the latest one its run
+/// published, or the one stored under an id.
 [<RequireQualifiedAccess>]
 type PublicationNarrative =
-    /// The latest narrative, every cited fact still disclosable.
+    /// The narrative, every cited fact still disclosable.
     | Served of id: NarrativeId * document: NarrativeDocument
     /// The audience admits the reader; the run has published nothing in
-    /// the publishing scope yet.
+    /// the publishing scope yet, or nothing of the run is stored there under
+    /// the id asked for.
     | NothingPublished
-    /// The latest narrative cites facts the disclosure gate now denies at
+    /// The narrative cites facts the disclosure gate now denies at
     /// `FactNarrativePublication`, or that no gate is composed to clear
     /// (`PublicationRead.NoDisclosureGateRef`) — `(factId, policyRef)`,
     /// never a value.
     | Withheld of denied: (string * string) list
     /// The audience does not admit the reader (401 / 403).
     | Refused of AudienceDecision
+
+/// Which narrative of a run a read finds in one scope: the newest carrying
+/// the run's tag, or the one stored under an id when it carries that tag.
+[<RequireQualifiedAccess>]
+type internal NarrativeLookup =
+    | Latest of tag: string
+    | ById of tag: string * id: string
+
+module internal NarrativeLookup =
+
+    /// The stored id `value` names: a `NarrativeId` in its canonical form,
+    /// lowercase and hyphenated as `string id` writes it. Any other spelling
+    /// names nothing, so a narrative has one address.
+    let private storedId (value: string) : NarrativeId option =
+        match Guid.TryParseExact(value, "D") with
+        | true, id when id.ToString("D") = value -> Some id
+        | _ -> None
+
+    /// The entry `lookup` finds in `scope`. The store answers from `scope`
+    /// alone, so an id stored in any other scope finds nothing; an entry not
+    /// carrying the run's tag is another run's, and is not found either.
+    let find (store: INarrativeStore) (scope: string) (lookup: NarrativeLookup) : Async<NarrativeEntry option> = async {
+        match lookup with
+        | NarrativeLookup.Latest tag ->
+            match! store.ListByTag(scope, 1, Some tag) with
+            | info :: _ -> return! store.Get(scope, info.Id)
+            | [] -> return None
+        | NarrativeLookup.ById(tag, value) ->
+            match storedId value with
+            | Some id ->
+                let! entry = store.Get(scope, id)
+                return entry |> Option.filter (fun found -> List.contains tag found.Tags)
+            | None -> return None
+    }
 
 module PublicationRead =
 
@@ -184,6 +221,81 @@ module PublicationRead =
     /// `FactNarrativePublication`, so nothing cited is served.
     [<Literal>]
     let NoDisclosureGateRef = "no-disclosure-gate"
+
+    let private narrativeRow (reader: AccessContext) (audience: PublicationAudience) slug outcome narrativeId detail = {
+        ReaderId = reader.UserId
+        PublishingScope = audience.PublishingScope
+        Slug = slug
+        Outcome = outcome
+        NarrativeId = narrativeId
+        Detail = detail
+    }
+
+    /// The read behind `latestNarrative` and `narrativeById`, finding the
+    /// narrative by `lookup`.
+    let internal read
+        (lookup: NarrativeLookup)
+        (store: INarrativeStore)
+        (disclosure: (IFactDisclosureGate * ResolvedScope option) option)
+        (events: IEventStore option)
+        (audience: PublicationAudience)
+        (slug: string)
+        (reader: AccessContext)
+        : Async<PublicationNarrative> =
+        async {
+            let row = narrativeRow reader audience slug
+
+            match AudienceGate.evaluate reader (PageAudience.Publication audience) with
+            | AudienceDecision.Allow ->
+                let scope = audience.PublishingScope
+
+                match! NarrativeLookup.find store scope lookup with
+                | None ->
+                    do! PublicationAudit.record events (row "nothing-published" None None)
+                    return PublicationNarrative.NothingPublished
+                | Some entry ->
+                    let! denied = async {
+                        match disclosure, NarrativeFacts.factRefs entry.Document |> Set.toList with
+                        | _, [] -> return []
+                        | None, refs -> return refs |> List.map (fun factId -> factId, NoDisclosureGateRef)
+                        | Some(gate, publishing), refs ->
+                            let! verdicts =
+                                match publishing with
+                                | Some resolved when resolved.ScopeId = scope ->
+                                    gate.Check(resolved, reader.UserId, FactNarrativePublication, refs)
+                                | _ -> async.Return Map.empty
+
+                            // Fail-closed: a ref without an affirmative
+                            // verdict is denied.
+                            return
+                                refs
+                                |> List.choose (fun factId ->
+                                    match Map.tryFind factId verdicts with
+                                    | Some FactDisclosable -> None
+                                    | Some(FactNotDisclosable policyRef) -> Some(factId, policyRef)
+                                    | None -> Some(factId, "unknown-fact"))
+                    }
+
+                    let narrativeId = Some(string entry.Id)
+
+                    match denied with
+                    | [] ->
+                        do! PublicationAudit.record events (row "read" narrativeId None)
+                        return PublicationNarrative.Served(entry.Id, entry.Document)
+                    | denied ->
+                        let detail =
+                            denied
+                            |> List.map (fun (factId, policyRef) -> sprintf "%s (policy %s)" factId policyRef)
+                            |> String.concat "; "
+
+                        do!
+                            PublicationAudit.record
+                                events
+                                (row "withheld" narrativeId (Some("not disclosable: " + detail)))
+
+                        return PublicationNarrative.Withheld denied
+            | decision -> return PublicationNarrative.Refused decision
+        }
 
     /// The latest narrative tagged `tag` in `audience.PublishingScope`,
     /// for `reader` on the page `slug`.
@@ -221,72 +333,64 @@ module PublicationRead =
         (tag: string)
         (reader: AccessContext)
         : Async<PublicationNarrative> =
-        async {
-            let row outcome narrativeId detail = {
-                ReaderId = reader.UserId
-                PublishingScope = audience.PublishingScope
-                Slug = slug
-                Outcome = outcome
-                NarrativeId = narrativeId
-                Detail = detail
-            }
+        read (NarrativeLookup.Latest tag) store disclosure events audience slug reader
 
+    /// The narrative stored under `id` in `audience.PublishingScope`, when
+    /// it carries `tag`, for `reader` on the page `slug`: the read
+    /// `latestNarrative` makes — the audience first, the publishing scope,
+    /// the disclosure re-check, the audit row — of one narrative chosen by
+    /// its stored id, whatever its run published after it. `id` is a
+    /// `NarrativeId` in its canonical form (`string id`). An id stored in
+    /// another scope, one of another run, one naming nothing and one not
+    /// well-formed all answer `NothingPublished`, audited alike, so the
+    /// answer never says which it was.
+    let narrativeById
+        (store: INarrativeStore)
+        (disclosure: (IFactDisclosureGate * ResolvedScope option) option)
+        (events: IEventStore option)
+        (audience: PublicationAudience)
+        (slug: string)
+        (tag: string)
+        (id: string)
+        (reader: AccessContext)
+        : Async<PublicationNarrative> =
+        read (NarrativeLookup.ById(tag, id)) store disclosure events audience slug reader
+
+    /// `read` over the services composed in `services`.
+    let internal readIn
+        (services: IServiceProvider)
+        (publishing: ResolvedScope option)
+        (audience: PublicationAudience)
+        (slug: string)
+        (lookup: NarrativeLookup)
+        (reader: AccessContext)
+        : Async<PublicationNarrative> =
+        let events = PublicationAudit.eventsIn services
+
+        let disclosure =
+            match services.GetService(typeof<IFactDisclosureGate>) with
+            | :? IFactDisclosureGate as g -> Some(g, publishing)
+            | _ -> None
+
+        match services.GetService(typeof<INarrativeStore>) with
+        | :? INarrativeStore as store -> read lookup store disclosure events audience slug reader
+        | _ -> async {
             match AudienceGate.evaluate reader (PageAudience.Publication audience) with
             | AudienceDecision.Allow ->
-                let scope = audience.PublishingScope
+                do!
+                    PublicationAudit.record
+                        events
+                        (narrativeRow
+                            reader
+                            audience
+                            slug
+                            "nothing-published"
+                            None
+                            (Some "no narrative store is composed"))
 
-                match! store.ListByTag(scope, 1, Some tag) with
-                | [] ->
-                    do! PublicationAudit.record events (row "nothing-published" None None)
-                    return PublicationNarrative.NothingPublished
-                | info :: _ ->
-                    match! store.Get(scope, info.Id) with
-                    | None ->
-                        do! PublicationAudit.record events (row "nothing-published" None None)
-                        return PublicationNarrative.NothingPublished
-                    | Some entry ->
-                        let! denied = async {
-                            match disclosure, NarrativeFacts.factRefs entry.Document |> Set.toList with
-                            | _, [] -> return []
-                            | None, refs -> return refs |> List.map (fun factId -> factId, NoDisclosureGateRef)
-                            | Some(gate, publishing), refs ->
-                                let! verdicts =
-                                    match publishing with
-                                    | Some resolved when resolved.ScopeId = scope ->
-                                        gate.Check(resolved, reader.UserId, FactNarrativePublication, refs)
-                                    | _ -> async.Return Map.empty
-
-                                // Fail-closed: a ref without an affirmative
-                                // verdict is denied.
-                                return
-                                    refs
-                                    |> List.choose (fun factId ->
-                                        match Map.tryFind factId verdicts with
-                                        | Some FactDisclosable -> None
-                                        | Some(FactNotDisclosable policyRef) -> Some(factId, policyRef)
-                                        | None -> Some(factId, "unknown-fact"))
-                        }
-
-                        let narrativeId = Some(string entry.Id)
-
-                        match denied with
-                        | [] ->
-                            do! PublicationAudit.record events (row "read" narrativeId None)
-                            return PublicationNarrative.Served(entry.Id, entry.Document)
-                        | denied ->
-                            let detail =
-                                denied
-                                |> List.map (fun (factId, policyRef) -> sprintf "%s (policy %s)" factId policyRef)
-                                |> String.concat "; "
-
-                            do!
-                                PublicationAudit.record
-                                    events
-                                    (row "withheld" narrativeId (Some("not disclosable: " + detail)))
-
-                            return PublicationNarrative.Withheld denied
+                return PublicationNarrative.NothingPublished
             | decision -> return PublicationNarrative.Refused decision
-        }
+          }
 
     /// `latestNarrative` over the services composed in `services`: the
     /// `INarrativeStore` (none composed ⇒ `NothingPublished`, audited), the
@@ -302,31 +406,20 @@ module PublicationRead =
         (tag: string)
         (reader: AccessContext)
         : Async<PublicationNarrative> =
-        let events = PublicationAudit.eventsIn services
+        readIn services publishing audience slug (NarrativeLookup.Latest tag) reader
 
-        let disclosure =
-            match services.GetService(typeof<IFactDisclosureGate>) with
-            | :? IFactDisclosureGate as g -> Some(g, publishing)
-            | _ -> None
-
-        match services.GetService(typeof<INarrativeStore>) with
-        | :? INarrativeStore as store -> latestNarrative store disclosure events audience slug tag reader
-        | _ -> async {
-            match AudienceGate.evaluate reader (PageAudience.Publication audience) with
-            | AudienceDecision.Allow ->
-                do!
-                    PublicationAudit.record events {
-                        ReaderId = reader.UserId
-                        PublishingScope = audience.PublishingScope
-                        Slug = slug
-                        Outcome = "nothing-published"
-                        NarrativeId = None
-                        Detail = Some "no narrative store is composed"
-                    }
-
-                return PublicationNarrative.NothingPublished
-            | decision -> return PublicationNarrative.Refused decision
-          }
+    /// `narrativeById` over the services composed in `services`, as
+    /// `latestNarrativeIn` is `latestNarrative` over them.
+    let narrativeByIdIn
+        (services: IServiceProvider)
+        (publishing: ResolvedScope option)
+        (audience: PublicationAudience)
+        (slug: string)
+        (tag: string)
+        (id: string)
+        (reader: AccessContext)
+        : Async<PublicationNarrative> =
+        readIn services publishing audience slug (NarrativeLookup.ById(tag, id)) reader
 
 /// The reader roles a publishing scope's publications declare,
 /// read off the pages the content API lists. The platform's publication

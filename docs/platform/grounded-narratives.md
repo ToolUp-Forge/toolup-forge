@@ -843,7 +843,8 @@ run that the next delivery overtakes still publishes under the day it started fo
 blank one, fails the run (`GroundedNarrativeFailed`, "the run's address failed") and nothing is published. A definition
 with no address publishes as before, with the run's own tag beside `grounded`.
 
-A declared page reads it by a route capture: `ServedNarrative.Capture` names the capture whose value is the address.
+A declared page reads it by a route capture: `ServedNarrative.Capture` names the capture whose value is the address
+(`NarrativeCapture.ByAddress`).
 
 ```fsharp skip=fragment
 {
@@ -856,7 +857,7 @@ A declared page reads it by a route capture: `ServedNarrative.Capture` names the
     Body = fun _ -> Html ""
     Narrative = Some {
         Run = "daily-trading-summary"
-        Capture = Some "date"
+        Capture = Some(NarrativeCapture.ByAddress "date")
         Body = fun _ document -> Narrative document
         PublishingPrincipal = Some "svc-publisher"
     }
@@ -869,6 +870,16 @@ any page, so the answer never says whether anything was published for that day. 
 does not have. The page's `Id` reaches its layout as frontmatter (`DeclaredPages.idOf`), so a layout knows which page
 it frames without matching the route. In the composition profile these are `groundedNarrative.address` and
 `pageCapture` (§P3.4, §P4.23) and a `pageRef`'s `id` (§P3.3).
+
+A page can also serve one narrative by its stored id, so every published report keeps an address of its own when a
+newer one is published, including a narrative published before its run had an address. `Capture = Some(NarrativeCapture.ById "id")`
+on a route such as `reports/by-id/{id}` reads the capture's value as the `NarrativeId` the store assigned, written as
+`string id` writes it. The read is the same one: on a `Publication` page `PublicationRead.narrativeByIdIn` judges the
+audience, reads the publishing scope, re-checks disclosure and audits the read, and on any other page the reader's own
+scope is read once the audience admits the reader. The narrative must be the page's run's. An id stored in another
+scope, one of another run, one naming nothing and one not well-formed all answer as a missing page does, and each is
+audited as `nothing-published`, so no answer says which it was. Compose refuses a `ById` capture the route does not
+have. The migration is `docs/migrations/1602-a-declared-page-serves-a-narrative-by-id.md`.
 
 ### The grounding certificate
 

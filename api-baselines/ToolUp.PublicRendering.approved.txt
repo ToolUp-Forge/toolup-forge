@@ -396,6 +396,19 @@ ToolUp.PublicRendering.MintPreviewLinkRequestModule.withAttribution(System.Strin
 ToolUp.PublicRendering.MintPreviewLinkRequestModule.withTtl(System.TimeSpan, ToolUp.PublicRendering.MintPreviewLinkRequest) : ToolUp.PublicRendering.MintPreviewLinkRequest
 ToolUp.PublicRendering.MultiSiteConfigValidator (class)
 ToolUp.PublicRendering.MultiSiteConfigValidator..ctor(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.PublicRendering.PublicSiteDef], Microsoft.FSharp.Collections.FSharpMap`2[ToolUp.PublicRendering.LayoutName, Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.PublicRendering.PublicPage, Giraffe.ViewEngine.HtmlElements+XmlNode]], Microsoft.FSharp.Core.FSharpOption`1[System.TimeSpan])
+ToolUp.PublicRendering.NarrativeCapture (class)
+ToolUp.PublicRendering.NarrativeCapture.IsByAddress : System.Boolean { get }
+ToolUp.PublicRendering.NarrativeCapture.IsById : System.Boolean { get }
+ToolUp.PublicRendering.NarrativeCapture.Tag : System.Int32 { get }
+ToolUp.PublicRendering.NarrativeCapture+ByAddress (class)
+ToolUp.PublicRendering.NarrativeCapture+ByAddress.capture : System.String { get }
+ToolUp.PublicRendering.NarrativeCapture+ById (class)
+ToolUp.PublicRendering.NarrativeCapture+ById.capture : System.String { get }
+ToolUp.PublicRendering.NarrativeCapture+Tags (class)
+ToolUp.PublicRendering.NarrativeCapture+Tags.ByAddress : System.Int32 (literal)
+ToolUp.PublicRendering.NarrativeCapture+Tags.ById : System.Int32 (literal)
+ToolUp.PublicRendering.NarrativeCaptureModule (class)
+ToolUp.PublicRendering.NarrativeCaptureModule.name(ToolUp.PublicRendering.NarrativeCapture) : System.String
 ToolUp.PublicRendering.NarrativeCharts (class)
 ToolUp.PublicRendering.NarrativeCharts.ComponentName : System.String (literal)
 ToolUp.PublicRendering.NarrativeCharts.registry : Microsoft.FSharp.Collections.FSharpMap`2[System.String, Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.String], Giraffe.ViewEngine.HtmlElements+XmlNode]] { get }
@@ -847,6 +860,8 @@ ToolUp.PublicRendering.PublicationRead (class)
 ToolUp.PublicRendering.PublicationRead.NoDisclosureGateRef : System.String (literal)
 ToolUp.PublicRendering.PublicationRead.latestNarrative(ToolUp.Platform.Compose.INarrativeStore, Microsoft.FSharp.Core.FSharpOption`1[System.Tuple`2[ToolUp.Platform.VectorKnowledgeTypes+IFactDisclosureGate, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.ResolvedScope]]], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.IEventStore], ToolUp.PublicRendering.PublicationAudience, System.String, System.String, ToolUp.Platform.AccessContext) : Microsoft.FSharp.Control.FSharpAsync`1[ToolUp.PublicRendering.PublicationNarrative]
 ToolUp.PublicRendering.PublicationRead.latestNarrativeIn(System.IServiceProvider, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.ResolvedScope], ToolUp.PublicRendering.PublicationAudience, System.String, System.String, ToolUp.Platform.AccessContext) : Microsoft.FSharp.Control.FSharpAsync`1[ToolUp.PublicRendering.PublicationNarrative]
+ToolUp.PublicRendering.PublicationRead.narrativeById(ToolUp.Platform.Compose.INarrativeStore, Microsoft.FSharp.Core.FSharpOption`1[System.Tuple`2[ToolUp.Platform.VectorKnowledgeTypes+IFactDisclosureGate, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.ResolvedScope]]], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.IEventStore], ToolUp.PublicRendering.PublicationAudience, System.String, System.String, System.String, ToolUp.Platform.AccessContext) : Microsoft.FSharp.Control.FSharpAsync`1[ToolUp.PublicRendering.PublicationNarrative]
+ToolUp.PublicRendering.PublicationRead.narrativeByIdIn(System.IServiceProvider, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.ResolvedScope], ToolUp.PublicRendering.PublicationAudience, System.String, System.String, System.String, ToolUp.Platform.AccessContext) : Microsoft.FSharp.Control.FSharpAsync`1[ToolUp.PublicRendering.PublicationNarrative]
 ToolUp.PublicRendering.PublicationReaderRoles (class)
 ToolUp.PublicRendering.PublicationReaderRoles.declaredIn(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.PublicRendering.PublicPage], System.String) : Microsoft.FSharp.Collections.FSharpList`1[System.String]
 ToolUp.PublicRendering.PublicationReaderRoles.fromApi(ToolUp.PublicRendering.IPublicContentApi) : ToolUp.Platform.Scope.IPublicationReaderRoleSource
@@ -1031,9 +1046,9 @@ ToolUp.PublicRendering.SemanticSearchConfigModule.withTopK(System.Int32, ToolUp.
 ToolUp.PublicRendering.SemanticSearchHandler (class)
 ToolUp.PublicRendering.SemanticSearchHandler.handle(ToolUp.PublicRendering.SemanticSearchConfig, ToolUp.Platform.Infra.IRetrievalPipeline+IRetrievalPipeline, Microsoft.FSharp.Collections.FSharpMap`2[ToolUp.PublicRendering.LayoutName, Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.PublicRendering.PublicPage, Giraffe.ViewEngine.HtmlElements+XmlNode]], Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.AspNetCore.Http.HttpContext, System.Threading.Tasks.Task`1[Microsoft.FSharp.Core.FSharpOption`1[Microsoft.AspNetCore.Http.HttpContext]]], Microsoft.AspNetCore.Http.HttpContext) : System.Threading.Tasks.Task`1[Microsoft.FSharp.Core.FSharpOption`1[Microsoft.AspNetCore.Http.HttpContext]]
 ToolUp.PublicRendering.ServedNarrative (class)
-ToolUp.PublicRendering.ServedNarrative..ctor(System.String, Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.String], Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Platform.Narrative.NarrativeDocument, ToolUp.PublicRendering.ContentBody]], Microsoft.FSharp.Core.FSharpOption`1[System.String])
+ToolUp.PublicRendering.ServedNarrative..ctor(System.String, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.PublicRendering.NarrativeCapture], Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.String], Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Platform.Narrative.NarrativeDocument, ToolUp.PublicRendering.ContentBody]], Microsoft.FSharp.Core.FSharpOption`1[System.String])
 ToolUp.PublicRendering.ServedNarrative.Body : Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.String], Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Platform.Narrative.NarrativeDocument, ToolUp.PublicRendering.ContentBody]] { get }
-ToolUp.PublicRendering.ServedNarrative.Capture : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
+ToolUp.PublicRendering.ServedNarrative.Capture : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.PublicRendering.NarrativeCapture] { get }
 ToolUp.PublicRendering.ServedNarrative.PublishingPrincipal : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
 ToolUp.PublicRendering.ServedNarrative.Run : System.String { get }
 ToolUp.PublicRendering.ServerHostStateProjection (interface)
