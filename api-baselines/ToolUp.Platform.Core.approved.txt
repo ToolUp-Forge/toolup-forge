@@ -10654,7 +10654,10 @@ ToolUp.Platform.Narrative.NarrativeElement+Tags.Video : System.Int32 (literal)
 ToolUp.Platform.Narrative.NarrativeElement+Video (class)
 ToolUp.Platform.Narrative.NarrativeElement+Video.Item : ToolUp.Platform.Narrative.VideoSpec { get }
 ToolUp.Platform.Narrative.NarrativeFacts (class)
+ToolUp.Platform.Narrative.NarrativeFacts.FactRefsProp : System.String (literal)
+ToolUp.Platform.Narrative.NarrativeFacts.WithheldProp : System.String (literal)
 ToolUp.Platform.Narrative.NarrativeFacts.cites(System.String, ToolUp.Platform.Narrative.NarrativeDocument) : System.Boolean
+ToolUp.Platform.Narrative.NarrativeFacts.componentReferences(System.String) : Microsoft.FSharp.Collections.FSharpList`1[System.String]
 ToolUp.Platform.Narrative.NarrativeFacts.factRefs(ToolUp.Platform.Narrative.NarrativeDocument) : Microsoft.FSharp.Collections.FSharpSet`1[System.String]
 ToolUp.Platform.Narrative.NarrativeFacts.factRefsInElement(ToolUp.Platform.Narrative.NarrativeElement) : Microsoft.FSharp.Collections.FSharpList`1[System.String]
 ToolUp.Platform.Narrative.NarrativeFacts.factRefsInSection(ToolUp.Platform.Narrative.NarrativeSection) : Microsoft.FSharp.Collections.FSharpSet`1[System.String]
@@ -10664,6 +10667,52 @@ ToolUp.Platform.Narrative.NarrativeFacts.redactDeniedFacts(Microsoft.FSharp.Coll
 ToolUp.Platform.Narrative.NarrativeFacts.redactElement(Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.String], ToolUp.Platform.Narrative.NarrativeElement) : ToolUp.Platform.Narrative.NarrativeElement
 ToolUp.Platform.Narrative.NarrativeFacts.redactSpan(Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.String], ToolUp.Platform.Narrative.InlineSpan) : ToolUp.Platform.Narrative.InlineSpan
 ToolUp.Platform.Narrative.NarrativeFacts.staleFlags(Microsoft.FSharp.Collections.FSharpMap`2[System.String, Microsoft.FSharp.Core.FSharpOption`1[System.String]], ToolUp.Platform.Narrative.NarrativeDocument) : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Narrative.NarrativeFacts+StaleNarrativeFlag]
+ToolUp.Platform.Narrative.NarrativeFacts+CitationRef (class)
+ToolUp.Platform.Narrative.NarrativeFacts+CitationRef.IsCalc : System.Boolean { get }
+ToolUp.Platform.Narrative.NarrativeFacts+CitationRef.IsFact : System.Boolean { get }
+ToolUp.Platform.Narrative.NarrativeFacts+CitationRef.IsForecast : System.Boolean { get }
+ToolUp.Platform.Narrative.NarrativeFacts+CitationRef.IsKnowledge : System.Boolean { get }
+ToolUp.Platform.Narrative.NarrativeFacts+CitationRef.IsModelledFact : System.Boolean { get }
+ToolUp.Platform.Narrative.NarrativeFacts+CitationRef.IsSession : System.Boolean { get }
+ToolUp.Platform.Narrative.NarrativeFacts+CitationRef.IsView : System.Boolean { get }
+ToolUp.Platform.Narrative.NarrativeFacts+CitationRef.Tag : System.Int32 { get }
+ToolUp.Platform.Narrative.NarrativeFacts+CitationRef+Calc (class)
+ToolUp.Platform.Narrative.NarrativeFacts+CitationRef+Calc.id : System.String { get }
+ToolUp.Platform.Narrative.NarrativeFacts+CitationRef+Fact (class)
+ToolUp.Platform.Narrative.NarrativeFacts+CitationRef+Fact.factId : System.String { get }
+ToolUp.Platform.Narrative.NarrativeFacts+CitationRef+Forecast (class)
+ToolUp.Platform.Narrative.NarrativeFacts+CitationRef+Forecast.id : System.String { get }
+ToolUp.Platform.Narrative.NarrativeFacts+CitationRef+Knowledge (class)
+ToolUp.Platform.Narrative.NarrativeFacts+CitationRef+Knowledge.id : System.String { get }
+ToolUp.Platform.Narrative.NarrativeFacts+CitationRef+ModelledFact (class)
+ToolUp.Platform.Narrative.NarrativeFacts+CitationRef+ModelledFact.id : System.String { get }
+ToolUp.Platform.Narrative.NarrativeFacts+CitationRef+Session (class)
+ToolUp.Platform.Narrative.NarrativeFacts+CitationRef+Session.commitment : System.String { get }
+ToolUp.Platform.Narrative.NarrativeFacts+CitationRef+Session.sessionId : System.String { get }
+ToolUp.Platform.Narrative.NarrativeFacts+CitationRef+Tags (class)
+ToolUp.Platform.Narrative.NarrativeFacts+CitationRef+Tags.Calc : System.Int32 (literal)
+ToolUp.Platform.Narrative.NarrativeFacts+CitationRef+Tags.Fact : System.Int32 (literal)
+ToolUp.Platform.Narrative.NarrativeFacts+CitationRef+Tags.Forecast : System.Int32 (literal)
+ToolUp.Platform.Narrative.NarrativeFacts+CitationRef+Tags.Knowledge : System.Int32 (literal)
+ToolUp.Platform.Narrative.NarrativeFacts+CitationRef+Tags.ModelledFact : System.Int32 (literal)
+ToolUp.Platform.Narrative.NarrativeFacts+CitationRef+Tags.Session : System.Int32 (literal)
+ToolUp.Platform.Narrative.NarrativeFacts+CitationRef+Tags.View : System.Int32 (literal)
+ToolUp.Platform.Narrative.NarrativeFacts+CitationRef+View (class)
+ToolUp.Platform.Narrative.NarrativeFacts+CitationRef+View.id : System.String { get }
+ToolUp.Platform.Narrative.NarrativeFacts+CitationRefModule (class)
+ToolUp.Platform.Narrative.NarrativeFacts+CitationRefModule.CalcKind : System.String (literal)
+ToolUp.Platform.Narrative.NarrativeFacts+CitationRefModule.FactKind : System.String (literal)
+ToolUp.Platform.Narrative.NarrativeFacts+CitationRefModule.ForecastKind : System.String (literal)
+ToolUp.Platform.Narrative.NarrativeFacts+CitationRefModule.KnowledgeKind : System.String (literal)
+ToolUp.Platform.Narrative.NarrativeFacts+CitationRefModule.ModelledFactKind : System.String (literal)
+ToolUp.Platform.Narrative.NarrativeFacts+CitationRefModule.SessionKind : System.String (literal)
+ToolUp.Platform.Narrative.NarrativeFacts+CitationRefModule.ViewKind : System.String (literal)
+ToolUp.Platform.Narrative.NarrativeFacts+CitationRefModule.decodeMetadata(System.String) : Microsoft.FSharp.Collections.FSharpList`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Platform.Narrative.NarrativeFacts+CitationRef, System.String]]
+ToolUp.Platform.Narrative.NarrativeFacts+CitationRefModule.encodeMetadata(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Narrative.NarrativeFacts+CitationRef]) : System.String
+ToolUp.Platform.Narrative.NarrativeFacts+CitationRefModule.kind(ToolUp.Platform.Narrative.NarrativeFacts+CitationRef) : System.String
+ToolUp.Platform.Narrative.NarrativeFacts+CitationRefModule.parseAll(System.Collections.Generic.IEnumerable`1[System.String]) : System.Tuple`2[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Narrative.NarrativeFacts+CitationRef], Microsoft.FSharp.Collections.FSharpList`1[System.String]]
+ToolUp.Platform.Narrative.NarrativeFacts+CitationRefModule.render(ToolUp.Platform.Narrative.NarrativeFacts+CitationRef) : System.String
+ToolUp.Platform.Narrative.NarrativeFacts+CitationRefModule.tryParse(System.String) : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Narrative.NarrativeFacts+CitationRef]
 ToolUp.Platform.Narrative.NarrativeFacts+StaleNarrativeFlag (class)
 ToolUp.Platform.Narrative.NarrativeFacts+StaleNarrativeFlag..ctor(System.String, Microsoft.FSharp.Core.FSharpOption`1[System.String])
 ToolUp.Platform.Narrative.NarrativeFacts+StaleNarrativeFlag.SupersededByFactId : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }

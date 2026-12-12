@@ -170,6 +170,7 @@ let private registeredTests =
         DataSubjectRequestTests.previewHolderTests
         PostgresFactStoreTests.offlineTests
         PostgresFactStoreTests.tests
+        PostgresFactStoreTests.taintRekeyTests
         ModelledFactStoreTests.tests
         ModelledFactStoreTests.liveListTests
         TransactionalDispatcherTests.tests

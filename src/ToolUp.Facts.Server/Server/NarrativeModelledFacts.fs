@@ -125,7 +125,8 @@ module ModelledFactCitation =
     /// The reference kind of a published model output: a narrative cites one
     /// as `mfact:<modelled fact id>`.
     [<Literal>]
-    let ReferenceKind = "mfact"
+    let ReferenceKind =
+        ToolUp.Platform.Narrative.NarrativeFacts.CitationRef.ModelledFactKind
 
     /// The kind a modelled fact's admission carries in a grounding
     /// certificate: the record's own kind on the wire.

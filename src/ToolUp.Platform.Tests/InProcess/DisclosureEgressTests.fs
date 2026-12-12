@@ -561,7 +561,9 @@ let private mkKbDeps (storage: IBlobStorage) (gate: IFactDisclosureGate option) 
     DataObjectStore = None
     // Phase 515 — no scanner composed: the pre-515 upload path.
     ContentScanner = None
-    DisclosureGate = gate |> Option.map (fun g -> g, TestScope.resolved container)
+    DisclosureGate =
+        gate
+        |> Option.map (fun g -> CitationDisclosure.ofFactGate g, TestScope.resolved container)
     UrlFetcher = None
 }
 

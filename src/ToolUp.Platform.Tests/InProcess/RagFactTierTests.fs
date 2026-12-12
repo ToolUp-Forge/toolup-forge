@@ -3,7 +3,7 @@
 
 module ToolUp.Platform.Tests.InProcess.RagFactTierTests
 
-// ─── Phase 986 — the fact tier on a RAG app, push door armed ─────────
+// ─── The fact tier on a RAG app, push door armed ─────────────────────
 //
 // Composing the fact store used to arm only the tool door in a real RAG
 // app. The answer planner looked for a bare `IAIProvider`; the AI tier
@@ -47,6 +47,9 @@ open ToolUp.Platform.Infra
 open ToolUp.Platform.Infra.Metrics
 open ToolUp.Platform.Config
 open ToolUp.Platform.Compose
+open ToolUp.Platform.Narrative
+
+module Doors = ToolUp.Platform.Tests.InProcess.CitationDoorFixtures
 
 // ── Fixtures ──────────────────────────────────────────────────────
 
@@ -695,5 +698,141 @@ let reachabilityTests =
         }
     ]
 
+// ─── The citation gate the derived-corpus door judges by ─────────────
+//
+// The fact tier registers its grounding gate as the citation gate, and
+// retrieval judges every citation a derived chunk carries through it: the
+// Facts a chart binds as a span's, and a session's query commitment by a
+// verifier the deployment registers, failing closed while there is none.
+
+let private factTierApp () =
+    ragApp (RecordingFactory(CompilingProvider "{}"))
+    |> RagOptions.withFacts (
+        FactsCompose.withOptions {
+            FactsComposeOptions.defaults with
+                EnableStore = true
+        }
+    )
+    |> deploy (InMemoryBlobStorage() :> IBlobStorage)
+
+let private sessionCommitment =
+    NarrativeFacts.CitationRef.Session("sess-1", "c0ffee")
+
+/// A verifier that holds every session commitment `Disclosable`.
+let private acceptingVerifier =
+    { new ISessionCitationVerifier with
+        member _.Verify(_, _, _, _, _) =
+            async.Return CitationVerdict.Disclosable
+    }
+
+let citationGateTests =
+    testList "the citation gate retrieval judges derived chunks by" [
+
+        test
+            "the fact tier composes its grounding gate as the citation gate, a session failing closed without a verifier" {
+            let storage = InMemoryBlobStorage() :> IBlobStorage
+            let services, sp = build storage (factTierApp ())
+            let gate = sp.GetService<ICitationDisclosureGate>()
+
+            Expect.isNotNull (box gate) "the citation gate is composed"
+
+            Expect.isTrue
+                (obj.ReferenceEquals(gate, sp.GetService<INarrativeGroundingGate>()))
+                "and it is the grounding gate itself"
+
+            let judge (gate: ICitationDisclosureGate) =
+                gate.Disclose(teamScope "t1", "ann", FactRetrieval, [ sessionCommitment ])
+                |> Async.RunSynchronously
+                |> Map.find sessionCommitment
+
+            Expect.equal (judge gate) CitationVerdict.SessionVerifierUncomposed "no verifier: fails closed"
+
+            services.AddSingleton<ISessionCitationVerifier>(acceptingVerifier) |> ignore
+            use verified = services.BuildServiceProvider()
+
+            Expect.equal
+                (judge (verified.GetRequiredService<ICitationDisclosureGate>()))
+                CitationVerdict.Disclosable
+                "a registered verifier judges the commitment"
+        }
+
+        testCaseAsync "a session commitment parses, and fails closed at both doors until a verifier is composed"
+        <| async {
+            let scope = teamScope "t1"
+            let facts = Doors.presetFacts Map.empty
+            let reference = NarrativeFacts.CitationRef.render sessionCommitment
+
+            Expect.equal (NarrativeFacts.CitationRef.tryParse reference) (Some sessionCommitment) "it parses"
+
+            for gate in
+                [
+                    None
+                    Some(CitationDisclosure.ofFactGate facts)
+                    Some(Doors.factTierGate facts [])
+                ] do
+                let! doors = Doors.throughBothDoors gate scope "ann" "12" reference
+
+                match doors.Committed with
+                | Error reason -> Expect.stringContains reason "no session verifier" "refused, saying why"
+                | Ok _ -> failtest "a session commitment was committed with no verifier composed"
+
+                Expect.isFalse doors.Retrieved "and its chunk is not retrieved"
+
+            let verified =
+                CitationDisclosure.withSessions (Some acceptingVerifier) (Doors.factTierGate facts [])
+
+            let! doors = Doors.throughBothDoors (Some verified) scope "ann" "12" reference
+            Expect.isOk doors.Committed "committed once a verifier admits it"
+            Expect.isTrue doors.Retrieved "and retrieved"
+        }
+
+        testCaseAsync "a restricted Fact bound only by a chart is withheld at both doors"
+        <| async {
+            let scope = teamScope "t1"
+
+            let gate =
+                Doors.factTierGate
+                    (Doors.presetFacts (
+                        Map.ofList [ "f-open", FactDisclosable; "f-secret", FactNotDisclosable "Internal" ]
+                    ))
+                    []
+                |> Some
+
+            let chart refs =
+                Doors.narrative [
+                    Paragraph [ Text "Revenue by brand." ]
+                    Card {
+                        Heading = None
+                        Image = None
+                        Body = [ Component("bar-chart", Map.ofList [ NarrativeFacts.FactRefsProp, refs ]) ]
+                    }
+                ]
+
+            let! restricted = Doors.commit (Doors.kbDeps gate scope "ann") (chart "f-open, f-secret")
+
+            match restricted with
+            | Error reason -> Expect.stringContains reason "f-secret (policy Internal)" "refused, naming the bound fact"
+            | Ok _ -> failtest "a chart binding a restricted fact was committed"
+
+            let! permitted = Doors.commit (Doors.kbDeps gate scope "ann") (chart "f-open")
+
+            match permitted with
+            | Ok chunks ->
+                Expect.contains chunks (Some "f-open") "the chart's binding is carried into the chunk's citations"
+            | Error reason -> failtestf "a chart binding a disclosable fact was refused: %s" reason
+
+            let! retrieved =
+                Doors.retrieve None gate scope "ann" [ "open", Some "f-open"; "secret", Some "f-open,f-secret" ]
+
+            Expect.equal retrieved [ "open" ] "the chunk citing the restricted fact is dropped"
+        }
+    ]
+
 let tests =
-    testList "Phase 986 RAG fact tier" [ compositionTests; pushDoorTests; warningTests; reachabilityTests ]
+    testList "Phase 986 RAG fact tier" [
+        compositionTests
+        pushDoorTests
+        warningTests
+        reachabilityTests
+        citationGateTests
+    ]

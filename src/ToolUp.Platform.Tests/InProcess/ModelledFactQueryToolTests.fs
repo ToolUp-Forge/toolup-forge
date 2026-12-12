@@ -13,12 +13,15 @@ open ToolUp.Platform
 open ToolUp.Platform.BlobStorage
 open ToolUp.Platform.Compose
 open ToolUp.Platform.Infra
+open ToolUp.Platform.Narrative
 open ToolUp.Platform.Scope.StorageScopeResolver
 open ToolUp.Platform.VectorKnowledgeTypes
 open ToolUp.Platform.Tests
 open ToolUp.Platform.Tests.Contracts
 open ToolUp.Platform.Tests.Contracts.IModelledFactStoreContract.Fixtures
 open ToolUp.Facts
+
+module Doors = ToolUp.Platform.Tests.InProcess.CitationDoorFixtures
 
 // ─── The assistant's modelled-fact tools ─────────────────────────────
 //
@@ -767,8 +770,54 @@ let private scopedKindHarness () : IScopedCitableReferenceKindContract.ScopedCit
         Unresolved = [ elsewhere.ModelledFactId; "no-such-record" ]
     }
 
+/// A modelled figure is judged at the knowledge-base commit and at
+/// retrieval by the modelled-fact kind the fact tier composes, so each door
+/// admits a published record the reader may see and withholds a restricted one.
+let private doorTests =
+    testList "the doors past publication" [
+
+        testCaseAsync "a published modelled figure passes both doors, and a restricted one neither"
+        <| async {
+            let f = fixture ()
+
+            let current =
+                publish f [ modelled "s1" "revenue" 0 1_248_300m shopModel ] |> List.exactlyOne
+
+            let restricted =
+                publish f [
+                    {
+                        modelled "s2" "revenue" 0 990_000m shopModel with
+                            Disclosure = Restricted "board-only"
+                    }
+                ]
+                |> List.exactlyOne
+
+            let gate =
+                Doors.factTierGate f.Disclosure [
+                    ModelledFactCitation.kind f.Modelled f.Disclosure :> ICitableReferenceKind
+                ]
+                |> Some
+
+            let cite (record: ModelledFact) =
+                NarrativeFacts.CitationRef.render (NarrativeFacts.CitationRef.ModelledFact record.ModelledFactId)
+
+            let! permitted = Doors.throughBothDoors gate f.Scope "reader" "1,248,300" (cite current)
+            Expect.isOk permitted.Committed "committed"
+            Expect.isTrue permitted.Retrieved "and retrieved"
+
+            let! withheld = Doors.throughBothDoors gate f.Scope "reader" "990,000" (cite restricted)
+
+            match withheld.Committed with
+            | Error reason -> Expect.stringContains reason "board-only" "refused under the record's policy"
+            | Ok _ -> failtest "a restricted modelled figure was committed"
+
+            Expect.isFalse withheld.Retrieved "and its chunk is not retrieved"
+        }
+    ]
+
 let tests =
     testList "Phase 1527 modelled-fact tools" [
+        doorTests
         IScopedCitableReferenceKindContract.tests "ModelledFactCitation.composed" scopedKindHarness
         narrativeTests
         declarationTests

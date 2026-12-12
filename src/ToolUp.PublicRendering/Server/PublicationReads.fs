@@ -27,10 +27,11 @@ open ToolUp.Platform.Compose
 //      a publication is recorded under `_platform`.
 //   2. `PublicationRead.latestNarrative` — the latest narrative a tagged
 //      run published in the publishing scope, read only after the page's
-//      audience admits the reader, and served only while every fact it
-//      cites is still disclosable at `FactNarrativePublication` (a fact
-//      reclassified since the run published withholds the narrative — the
-//      publication door's refusal posture, never a silent redaction).
+//      audience admits the reader, and served only while the disclosure
+//      gate clears every fact it cites at `FactNarrativePublication` (a fact
+//      reclassified since the run published withholds the narrative, and so
+//      does any cited fact when no gate is composed — the publication
+//      door's refusal posture, never a silent redaction).
 //
 // The reader never gains the publishing scope: nothing here hands it an
 // `AccessContext` for that scope. The read is the SDK's, made on the
@@ -74,8 +75,9 @@ module PublicationAudit =
     [<Literal>]
     let RefusedType = "PublicationRefused"
 
-    /// The narrative was withheld because a fact it cites is no longer
-    /// disclosable at `FactNarrativePublication`.
+    /// The narrative was withheld because a fact it cites is not
+    /// disclosable at `FactNarrativePublication`, or no gate is composed to
+    /// clear it.
     [<Literal>]
     let WithheldType = "PublicationWithheld"
 
@@ -168,12 +170,20 @@ type PublicationNarrative =
     /// the publishing scope yet.
     | NothingPublished
     /// The latest narrative cites facts the disclosure gate now denies at
-    /// `FactNarrativePublication` — `(factId, policyRef)`, never a value.
+    /// `FactNarrativePublication`, or that no gate is composed to clear
+    /// (`PublicationRead.NoDisclosureGateRef`) — `(factId, policyRef)`,
+    /// never a value.
     | Withheld of denied: (string * string) list
     /// The audience does not admit the reader (401 / 403).
     | Refused of AudienceDecision
 
 module PublicationRead =
+
+    /// The policy ref every cited fact is withheld under when no
+    /// `IFactDisclosureGate` is composed: nothing can clear a fact for
+    /// `FactNarrativePublication`, so nothing cited is served.
+    [<Literal>]
+    let NoDisclosureGateRef = "no-disclosure-gate"
 
     /// The latest narrative tagged `tag` in `audience.PublishingScope`,
     /// for `reader` on the page `slug`.
@@ -189,8 +199,11 @@ module PublicationRead =
     ///    `DeclaredPrincipalResolver`), never one built from the page's
     ///    string — with the reader as principal; any deny withholds the whole
     ///    narrative, and a narrative citing facts with no resolved publishing
-    ///    scope (or one naming another shard) is withheld whole. No
-    ///    gate composed ⇒ no classified facts to deny (GP 13).
+    ///    scope (or one naming another shard) is withheld whole. A cited
+    ///    fact is served only on an affirmative verdict, so with no gate
+    ///    composed (`disclosure = None`) every cited fact is denied under
+    ///    `NoDisclosureGateRef` and the narrative is withheld; a narrative
+    ///    citing no fact needs no gate and is served.
     /// 4. Every READ is audited (`PublicationAudit`) — served, withheld, or
     ///    nothing published — naming the reader, the publishing scope, the
     ///    page and the narrative. A refusal reads nothing and records
@@ -234,8 +247,8 @@ module PublicationRead =
                     | Some entry ->
                         let! denied = async {
                             match disclosure, NarrativeFacts.factRefs entry.Document |> Set.toList with
-                            | None, _
                             | _, [] -> return []
+                            | None, refs -> return refs |> List.map (fun factId -> factId, NoDisclosureGateRef)
                             | Some(gate, publishing), refs ->
                                 let! verdicts =
                                     match publishing with
@@ -277,7 +290,8 @@ module PublicationRead =
 
     /// `latestNarrative` over the services composed in `services`: the
     /// `INarrativeStore` (none composed ⇒ `NothingPublished`, audited), the
-    /// `IFactDisclosureGate` and the `IEventStore`, when present.
+    /// `IFactDisclosureGate` (none composed ⇒ a fact-citing narrative is
+    /// withheld) and the `IEventStore`, when present.
     /// `publishing` is the resolved publishing scope the disclosure check
     /// runs in (see `latestNarrative`).
     let latestNarrativeIn

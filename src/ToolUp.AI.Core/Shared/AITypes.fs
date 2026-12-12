@@ -68,7 +68,8 @@ type NumericVerdict =
 type ComparisonKind =
     /// `a - b`.
     | Difference
-    /// `(a - b) / b`.
+    /// `(a - b) / b`; of one subject over two ordered periods, `(later -
+    /// earlier) / |earlier|` alone.
     | PercentageChange
     /// `a / b`, stated as a plain number: two Facts of one metric, or of two
     /// different metrics (revenue over orders, an average order value).

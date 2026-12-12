@@ -267,6 +267,7 @@ ToolUp.Facts.Presentation.PresentationRequestModule.toQueries(System.Int32, Tool
 ToolUp.Facts.Presentation.PresentationRequestModule.tryKind(System.String) : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.Presentation.PresentationKind]
 ToolUp.Facts.Presentation.PresentationRequestModule.validate(ToolUp.Facts.Presentation.PresentationRequest) : Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.Presentation.PresentationRequest, ToolUp.Facts.Presentation.PresentationRequestError]
 ToolUp.Facts.Presentation.Provenance (class)
+ToolUp.Facts.Presentation.Provenance.citations(ToolUp.Platform.AI.BlockProvenance) : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Narrative.NarrativeFacts+CitationRef]
 ToolUp.Facts.Presentation.Provenance.ofAnswers(ToolUp.Facts.Presentation.PresentationRequest, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.Presentation.SeriesAnswer]) : ToolUp.Platform.AI.BlockProvenance
 ToolUp.Facts.Presentation.SeriesAnswer (class)
 ToolUp.Facts.Presentation.SeriesAnswer.IsAnswered : System.Boolean { get }
