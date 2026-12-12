@@ -319,25 +319,52 @@ module internal Consolidation =
         PublicationStorageFailure(FactTableWriteError.describe e)
 
     /// The origins the target's ledger holds for a table.
+    ///
+    /// A listed entry that reads as absent is listed again: an entry a
+    /// concurrent consolidation removed between the two calls is gone from
+    /// the second listing and is passed over. One still listed is a read that
+    /// failed (a failed read and a missing blob can answer alike at this
+    /// seam), never an origin to leave out of the table.
     let ledger
         (deps: FactPublicationDeps)
         (targetScopeId: string)
         (tableId: string)
         : Async<Result<PublishedOrigin list, PublicationRefusal>> =
         async {
-            let! names = deps.Storage.List(targetScopeId, PublicationLedger.originPrefix tableId)
+            let prefix = PublicationLedger.originPrefix tableId
+            let! names = deps.Storage.List(targetScopeId, prefix)
 
-            let rec load (remaining: string list) (acc: PublishedOrigin list) = async {
+            let rec load (relisted: Set<string> option) (remaining: string list) (acc: PublishedOrigin list) = async {
                 match remaining with
                 | [] -> return Ok(List.rev acc)
                 | name :: rest ->
                     match! FactTableBlobIo.tryGet<PublishedOrigin> deps.Storage targetScopeId name with
-                    | Ok(Some origin) -> return! load rest (origin :: acc)
-                    | Ok None -> return! load rest acc
+                    | Ok(Some origin) -> return! load relisted rest (origin :: acc)
+                    | Ok None ->
+                        let! current = async {
+                            match relisted with
+                            | Some current -> return current
+                            | None ->
+                                let! again = deps.Storage.List(targetScopeId, prefix)
+                                return Set.ofList again
+                        }
+
+                        if current.Contains name then
+                            return
+                                Error(
+                                    PublicationStorageFailure(
+                                        sprintf
+                                            "the ledger entry '%s' of table %s is listed but could not be read; the read can be retried"
+                                            name
+                                            tableId
+                                    )
+                                )
+                        else
+                            return! load (Some current) rest acc
                     | Error e -> return Error(storageFailure e)
             }
 
-            return! load (names |> List.filter (fun n -> n.EndsWith ".json") |> List.sort) []
+            return! load None (names |> List.filter (fun n -> n.EndsWith ".json") |> List.sort) []
         }
 
     /// Why an origin's grant no longer publishes, or `None` while in force.

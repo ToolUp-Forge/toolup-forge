@@ -2090,6 +2090,127 @@ let private publicationReadTests =
         }
     ]
 
+// ─── A listed ledger entry that reads absent ─────────────────────────
+//
+// A read that fails twice reads as an absent blob at the storage seam, so a
+// listed entry that reads absent is listed again: still listed, it is a read
+// that failed and the consolidation fails, retryably, rather than dropping
+// that origin's rows; gone from the second listing, a concurrent
+// consolidation removed it and it is passed over.
+
+/// The publication service's storage, with the reads of chosen names
+/// failed: `unreadable` names fail their download and answer `Exists` false,
+/// as the cloud bindings do on a fault; `vanishing` names are deleted at
+/// their first download, which then fails, as a concurrent removal would.
+type private LedgerReadStorage(inner: BlobStorage.IBlobStorage, unreadable: string -> bool, vanishing: string -> bool) =
+    interface BlobStorage.IBlobStorage with
+        member _.CanComposeFrom = false
+
+        member _.ComposeFrom(_, _, _) =
+            BlobStorage.composeNotSupported "test double"
+
+        member _.Upload(container, blobName, content) =
+            inner.Upload(container, blobName, content)
+
+        member _.Download(container, blobName) = async {
+            if unreadable blobName then
+                return Error "injected read failure"
+            elif vanishing blobName then
+                let! _ = inner.Delete(container, blobName)
+                return Error "injected read failure"
+            else
+                return! inner.Download(container, blobName)
+        }
+
+        member _.Delete(container, blobName) = inner.Delete(container, blobName)
+        member _.List(container, prefix) = inner.List(container, prefix)
+
+        member _.Exists(container, blobName) =
+            if unreadable blobName then
+                async.Return false
+            else
+                inner.Exists(container, blobName)
+
+        member _.GetMetadata(container, blobName) = inner.GetMetadata(container, blobName)
+
+        member _.DownloadRange(container, blobName, offset, length) =
+            inner.DownloadRange(container, blobName, offset, length)
+
+        member _.Erase(container, prefix, policy, dryRun) =
+            inner.Erase(container, prefix, policy, dryRun)
+
+let private ledgerReadWorld (delegateTarget: bool) (unreadable: string -> bool) (vanishing: string -> bool) : World =
+    worldWith {
+        defaults with
+            DelegateTarget = delegateTarget
+            PublicationStorage =
+                fun inner -> LedgerReadStorage(inner, unreadable, vanishing) :> BlobStorage.IBlobStorage
+    }
+
+let private ledgerReadTests =
+    testList "a listed ledger entry that reads absent" [
+        for name, delegateTarget in [ "default target", false; "delegate target", true ] do
+            test $"{name}: one still listed fails the refresh retryably, and the origin's rows stay" {
+                let mutable failing = false
+                let northEntry = PublicationLedger.originName groupSales.Id north
+
+                let w =
+                    ledgerReadWorld delegateTarget (fun entry -> failing && entry = northEntry) (fun _ -> false)
+
+                commitSource w north [ row "sku-1" 100m 10m ]
+                commitSource w south [ row "sku-1" 200m 20m ]
+                published w north (grantInForce w north).GrantId |> ignore
+                published w south (grantInForce w south).GrantId |> ignore
+
+                failing <- true
+
+                match w.Publication.Refresh(teamScope group, groupSales.Id) |> Async.RunSynchronously with
+                | Error(PublicationStorageFailure detail) ->
+                    Expect.stringContains detail northEntry "the refusal names the entry"
+                    Expect.stringContains detail "retried" "and says the read can be retried"
+                | other -> failtestf "a listed entry that reads absent must fail the refresh, got %A" other
+
+                Expect.equal (population w (Some [ north ])).Ranked.Length 1 "the origin's rows were not dropped"
+
+                failing <- false
+
+                match w.Publication.Refresh(teamScope group, groupSales.Id) |> Async.RunSynchronously with
+                | Ok _ -> ()
+                | Error e -> failtestf "the retry: %s" (PublicationRefusal.describe e)
+
+                Expect.equal (population w (Some [ north ])).Ranked.Length 1 "the retry keeps the origin"
+                Expect.equal (population w (Some [ south ])).Ranked.Length 1 "and the other"
+            }
+
+            test $"{name}: one removed between the listing and the read is passed over" {
+                let mutable racing = false
+                let northEntry = PublicationLedger.originName groupSales.Id north
+
+                let w =
+                    ledgerReadWorld delegateTarget (fun _ -> false) (fun entry -> racing && entry = northEntry)
+
+                commitSource w north [ row "sku-1" 100m 10m ]
+                commitSource w south [ row "sku-1" 200m 20m ]
+                let fromNorth = grantInForce w north
+                published w north fromNorth.GrantId |> ignore
+                published w south (grantInForce w south).GrantId |> ignore
+
+                asUser "ann" north (w.Publication.Revoke(teamScope north, fromNorth.GrantId))
+                |> Result.defaultWith (fun e -> failtestf "revoke: %s" (PublicationRefusal.describe e))
+                |> ignore
+
+                racing <- true
+
+                match w.Publication.Refresh(teamScope group, groupSales.Id) |> Async.RunSynchronously with
+                | Ok _ -> ()
+                | Error e ->
+                    failtestf "an entry removed concurrently is not a failure: %s" (PublicationRefusal.describe e)
+
+                Expect.isFalse (List.contains northEntry (ledgerBlobs w group)) "the entry is gone"
+                Expect.equal (population w (Some [ south ])).Ranked.Length 1 "the origin in force is untouched"
+            }
+    ]
+
 let tests =
     testList "Phase 897 — team-to-team fact publication" [
         consolidationTests
@@ -2102,6 +2223,7 @@ let tests =
         delegateTargetTests
         startupTests
         publicationReadTests
+        ledgerReadTests
     ]
 
 // ─── A refused ledger delete is the consolidation's failure ──────────
