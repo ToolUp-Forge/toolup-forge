@@ -23,7 +23,7 @@ open ToolUp.Platform.Jobs
 // Makes the chat turn ONE implementation with two sinks: the
 // typed `AIStreamingApi.StreamChatV2` (per-call SSE, `event: chunk`
 // frames) and the legacy `SubmitMessage` + `/api/ai/events` pair (the
-// per-user push channel toolup-app's AI side panel reads with
+// per-user push channel a consumer's AI side panel reads with
 // `EventSource.onmessage`). The acceptance is that the legacy channel
 // carries EXACTLY the bytes it carried before — a consumer that never
 // adopts the typed endpoint must see no change.
@@ -31,8 +31,8 @@ open ToolUp.Platform.Jobs
 // These tests pin that claim at the wire, in three parts:
 //
 //   1. the legacy frames for a representative turn are a LITERAL golden
-//      string, recorded from the pre-69c.F code before the handler was
-//      touched (a refactor that changes one byte of the legacy framing
+//      string, recorded from the code before the handler was made one
+//      implementation (a refactor that changes one byte of the legacy framing
 //      fails here);
 //   2. the typed channel's `data:` payloads for the same events are the
 //      legacy `data:` payloads byte-for-byte — both sides serialise with
@@ -41,7 +41,7 @@ open ToolUp.Platform.Jobs
 //   3. one producer driven through the `AsyncStream.fromCallback` bridge
 //      (the typed shape) and through the legacy sink (`SSEHandler.sendEvent`)
 //      delivers the same event sequence to both — which is the
-//      structural fact 69c.F relies on when `SubmitMessage` and
+//      structural fact the one implementation relies on when `SubmitMessage` and
 //      `StreamChatV2` share the turn and differ only in the sink.
 
 /// Records every frame the manager writes to one connection.
@@ -139,7 +139,7 @@ let private typedPayload (e: AIStreamEvent) : string = JsonSerializer.Serialize(
 // ─── The golden bytes ───────────────────────────────────────────────────
 //
 // Recorded from `SSEHandler.sendEvent` at forge ff8e323c (2026-09-15),
-// BEFORE Phase 69c.F touched `AIAssistantHandler`. Do not regenerate this
+// BEFORE `AIAssistantHandler` was made one implementation. Do not regenerate this
 // from the code under test: the value IS the contract the legacy client
 // reads, and a change here is a wire break for every `/api/ai/events`
 // consumer.
@@ -159,7 +159,7 @@ let private legacyGolden =
 // default `message` frame, framed exactly as every other event. The part is
 // the conversation record's own encoding of an `AIContentPart` (the same
 // `FableConverters` writer), so a client parses it with the decoder that
-// already reads a persisted block (Phase 1128). Recorded from
+// already reads a persisted block. Recorded from
 // `SSEHandler.sendEvent` when the event was added; like the goldens above,
 // a change here is a wire break.
 
@@ -179,6 +179,7 @@ let private blockPart =
             TableId = "daily-trade"
             Metric = "revenue"
             Period = "2026-10-26"
+            ViewCitations = Some []
         }
     )
 
@@ -194,7 +195,7 @@ let private blockTurn: AIStreamEvent list = [
 let private blockGolden =
     "data: {\"ToolCallStarted\":[\"0a3d3e4c-1a2b-4c5d-8e9f-000000000001\",\"render_table\",\"0a3d3e4c-1a2b-4c5d-8e9f-000000000003\"]}\n\n"
     + "data: {\"ToolCallCompleted\":[\"0a3d3e4c-1a2b-4c5d-8e9f-000000000001\",\"0a3d3e4c-1a2b-4c5d-8e9f-000000000003\",\"{\\\"n\\\":1}\"]}\n\n"
-    + "data: {\"BlockAttached\":[\"0a3d3e4c-1a2b-4c5d-8e9f-000000000001\",{\"BlockPart\":[\"{\\\"kind\\\":\\\"table\\\",\\\"rows\\\":[[\\\"north\\\",120]]}\",{\"Kind\":\"table\",\"Request\":\"{\\\"kind\\\":\\\"table\\\",\\\"tableId\\\":\\\"daily-trade\\\"}\",\"FactIds\":[\"fact-0001\"],\"Withheld\":[{\"PolicyRef\":\"trade-figures\",\"Count\":2}],\"TableId\":\"daily-trade\",\"Metric\":\"revenue\",\"Period\":\"2026-10-26\"}]}]}\n\n"
+    + "data: {\"BlockAttached\":[\"0a3d3e4c-1a2b-4c5d-8e9f-000000000001\",{\"BlockPart\":[\"{\\\"kind\\\":\\\"table\\\",\\\"rows\\\":[[\\\"north\\\",120]]}\",{\"Kind\":\"table\",\"Request\":\"{\\\"kind\\\":\\\"table\\\",\\\"tableId\\\":\\\"daily-trade\\\"}\",\"FactIds\":[\"fact-0001\"],\"Withheld\":[{\"PolicyRef\":\"trade-figures\",\"Count\":2}],\"TableId\":\"daily-trade\",\"Metric\":\"revenue\",\"Period\":\"2026-10-26\",\"ViewCitations\":[]}]}]}\n\n"
     + "data: {\"MessageComplete\":[\"0a3d3e4c-1a2b-4c5d-8e9f-000000000001\",\"0a3d3e4c-1a2b-4c5d-8e9f-000000000004\"]}\n\n"
 
 let private refusedGolden =

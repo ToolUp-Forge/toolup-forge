@@ -424,8 +424,11 @@ module RenderTools =
     /// The `view:` references a request over a view drew: one per point that
     /// carries a published number, minted by `ViewRegistry.citationOf` on the
     /// series it was read in, so a figure the assistant states from it is read
-    /// again for the turn's reader by the answer gate. Empty for a request
-    /// over its table.
+    /// again for the turn's reader by the answer gate, and a block drawn from
+    /// it is cited by them wherever it is judged
+    /// (`BlockProvenance.ViewCitations`). A withheld point, a point with no
+    /// number and a bucket of a coarser period grain mint none. Empty for a
+    /// request over its table.
     let viewReferences (request: PresentationRequest) (answers: SeriesAnswer list) : string list =
         match request.View with
         | None -> []
@@ -441,10 +444,10 @@ module RenderTools =
     /// The text the model reads: the summary; for a request over a view, the
     /// summary and the references its points are cited by, as JSON. A
     /// reference names a point and never its value.
-    let private answerText (request: PresentationRequest) (answers: SeriesAnswer list) (said: string) : string =
+    let private answerText (references: string list) (said: string) : string =
         let jstr = ToolUp.Remoting.Json.JsonValue.String
 
-        match viewReferences request answers with
+        match references with
         | [] -> said
         | references ->
             ToolUp.Remoting.Json.JsonValue.Object [|
@@ -580,9 +583,16 @@ module RenderTools =
                         match Presentation.build<unit> request answers with
                         | Error defect -> return refusal tool (PresentationDefect.describe defect)
                         | Ok block ->
+                            let references = viewReferences request answers
+
+                            let provenance = {
+                                block.Provenance with
+                                    ViewCitations = Some references
+                            }
+
                             return {
-                                Text = answerText request answers (summary request answers block.Provenance)
-                                Parts = [ BlockPart(Fuaran.UI.Generated.encodeNode block.Node, block.Provenance) ]
+                                Text = answerText references (summary request answers provenance)
+                                Parts = [ BlockPart(Fuaran.UI.Generated.encodeNode block.Node, provenance) ]
                             }
         }
 

@@ -2528,6 +2528,7 @@ module LayoutTools =
                 TableId = String.concat ", " readSet.Tables
                 Metric = readSet.Metrics |> List.map snd |> List.distinct |> String.concat ", "
                 Period = ""
+                ViewCitations = Some(read |> List.collect _.ViewCitations |> List.distinct)
             }
 
             let withheldText =

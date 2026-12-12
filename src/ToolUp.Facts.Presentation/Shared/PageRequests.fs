@@ -96,6 +96,10 @@ type PageResolution = {
     /// The run stamp of the slice a pipeline request read; `None` for a
     /// presentation request, or when the table had committed no run.
     RunStamp: string option
+    /// The `view:` reference of each point a presentation request over a
+    /// view drew, each once, in the order read
+    /// (`BlockProvenance.ViewCitations`); empty for a read of a table.
+    ViewCitations: string list
 }
 
 /// The canonical JSON of a page request.
@@ -379,6 +383,9 @@ module PageResolution =
             match resolution.RunStamp with
             | Some stamp -> "runStamp", JStr stamp
             | None -> ()
+            match resolution.ViewCitations with
+            | [] -> ()
+            | references -> "viewCitations", texts references
         ]
 
     /// The resolution's canonical text: what every entry point answers, so
