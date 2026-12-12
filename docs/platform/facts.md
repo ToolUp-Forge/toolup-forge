@@ -955,9 +955,10 @@ arguments in place of reading its table's metric column, and `Metric` then names
 result column to draw.
 
 - **One evaluation.** The browse resolves the view (`FactBrowseDeps.Views`, an
-  `IFactViewSeriesReader`), reads the view's table and every table it joins through
-  `QuerySlice` for the same caller over the request's period range and subject prefix, and
-  evaluates it with `ViewRegistry.evaluate`, the evaluation the view's tool runs. The
+  `IFactViewSeriesReader`), reads the view's table and every table it joins for the same
+  caller over the request's period range and subject prefix (through the server's own
+  view-input read, below), and evaluates it with `ViewRegistry.evaluate`, the evaluation
+  the view's tool runs. The
   series carries the view's id and version, the pipeline hash and the model hash
   (`FactSeries.View`), so a page's figure and an answer's figure can be shown to be one
   evaluation.
@@ -985,6 +986,42 @@ result column to draw.
 A deployment composes the reader once, over the views `ViewRegistry.registerOrRefuse`
 answers: `ViewRegistry.withSeries views`. With no fact store composed, or no view, it
 changes nothing.
+
+#### A view reads only what it reads, under the server's own ceiling (Phase 1581)
+
+A view is evaluated on the server, so its input is not the browser's slice. Each table a
+view reads, its own and each it joins, is read through `FactBrowseHandler.viewInputs`: the
+same heads, the same gate at the same door and the same cells as `QuerySlice`, with three
+differences.
+
+- **Only the metrics the view reads.** The read names the metric columns an output
+  column's lineage reads (the lineage `evaluate_pipeline` judges withheld marks and fact
+  ids by), and any column a step names, which must be present whether or not an output
+  depends on it. A table none of whose metrics is read is read by its first metric: a
+  slice's rows are its heads, and the table writer writes every column of every row, so
+  one metric carries the table's rows. The narrowing is kept only when the pipeline walks
+  the narrowed slices to the same outputs over the same lineage; otherwise, and for a
+  view whose lineage cannot be walked, every metric is read. A step that reads every
+  column, a `Distinct` before the view projects, reads every metric.
+- **Ranked only where it is read.** The population ranking (`m/rank_desc`,
+  `m/rank_asc`) is computed only for a metric whose ranking columns the view reads; every
+  other ranking cell is null.
+- **The server's ceiling, not the browser's.** One table's read is bounded by
+  `FactBrowseHandler.MaxViewInputCells` (1,000,000 heads across the metrics it names),
+  independent of `FactBrowseApi.MaxSliceCells` (25,000), which still bounds the browser
+  slice exactly as before. A roll-up whose input is 120,000 cells and whose output is a
+  chart is served; the point cap (`MaxSeriesPoints`) still bounds what is answered. A read
+  past the ceiling is refused naming the table, the count and the ceiling.
+
+What a reader sees is unchanged: the points, their values, withheld marks and counts, the
+view's identity, and a `view:` citation's re-check verdict, value and input trace are each
+the same as reading every table whole. A `view:` citation re-checked through
+`ViewRegistry.citations` reads the same way. One verdict is narrower: a re-check of a
+point the view no longer draws reads as withheld only when a withheld fact of a metric the
+view reads stands where the point stood; a withheld fact of a metric it never reads is not
+why the point is missing, and the point is refused as no longer on the view.
+`ViewRegistry.series` and `ViewRegistry.recheck` keep their signatures and read every table
+whole through the slice read they are handed.
 
 **Stored pipeline blocks re-run under the profile.** A page request holding a pipeline
 re-runs through `PipelineAnsweringTool.rerunUnder` with the deployment's registered
