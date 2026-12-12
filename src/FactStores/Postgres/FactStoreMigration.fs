@@ -341,17 +341,20 @@ ON CONFLICT (scope) DO UPDATE SET source = EXCLUDED.source, source_digest = EXCL
         $"SELECT fact_id, lineage_hash, as_of_ticks, supersedes, is_head, payload FROM {table} WHERE scope = @scope"
 
     /// Re-key one row: its id, its supersession link and its
-    /// payload, which carries both.
+    /// payload, which carries both. Like every per-row statement here it
+    /// finds the row by its key whatever the table's statistics say
+    /// (`Sql.scopeOnce`), so a scope the statistics have not counted is not
+    /// walked once per row.
     let rekeyRow (table: string) =
-        $"UPDATE {table} SET fact_id = @to, supersedes = @supersedes, payload = @payload WHERE scope = @scope AND fact_id = @from"
+        $"UPDATE {table} SET fact_id = @to, supersedes = @supersedes, payload = @payload WHERE scope = {Sql.scopeOnce} AND fact_id = @from"
 
     /// Drop a row whose migrated fact is already stored.
     let deleteRow (table: string) =
-        $"DELETE FROM {table} WHERE scope = @scope AND fact_id = @from"
+        $"DELETE FROM {table} WHERE scope = {Sql.scopeOnce} AND fact_id = @from"
 
     /// Move every row of one scope carrying lineage hash `@from` to `@to`.
     let internal relineage (table: string) =
-        $"UPDATE {table} SET lineage_hash = @to WHERE scope = @scope AND lineage_hash = @from"
+        $"UPDATE {table} SET lineage_hash = @to WHERE scope = {Sql.scopeOnce} AND lineage_hash = @from"
 
     /// Drop the scope's disclosure-taint nodes held under `@ids`.
     let internal deleteTaintNodes (table: string) =

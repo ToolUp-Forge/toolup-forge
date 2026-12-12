@@ -822,7 +822,7 @@ let internal buffersRead (planJson: string) : int64 =
 
 /// The executed plan of a statement that takes the scope and the parameters
 /// `bind` adds; rolled back, so a write changes nothing.
-let private explainBound (dataSource: NpgsqlDataSource) (scope: string) (sql: string) (bind: NpgsqlCommand -> unit) = async {
+let internal explainBound (dataSource: NpgsqlDataSource) (scope: string) (sql: string) (bind: NpgsqlCommand -> unit) = async {
     use! conn = dataSource.OpenConnectionAsync().AsTask() |> Async.AwaitTask
     use! tx = conn.BeginTransactionAsync().AsTask() |> Async.AwaitTask
 
@@ -888,6 +888,34 @@ let internal scanNodes (planJson: string) : (string * string) list =
         walk (entry.GetProperty "Plan")
 
     List.ofSeq found
+
+
+/// The rows every join of a plan compared and discarded (its "Rows Removed by
+/// Join Filter"): a nested loop whose inner side is not probed by key pays
+/// one comparison per pair of rows.
+let internal joinFilterRows (planJson: string) : int64 =
+    use doc = JsonDocument.Parse planJson
+
+    let rec walk (node: JsonElement) : int64 =
+        let children =
+            match node.TryGetProperty "Plans" with
+            | true, plans -> plans.EnumerateArray() |> Seq.sumBy walk
+            | _ -> 0L
+
+        planCount node "Rows Removed by Join Filter" + children
+
+    doc.RootElement.EnumerateArray()
+    |> Seq.sumBy (fun entry -> walk (entry.GetProperty "Plan"))
+
+/// What a plan of `statement` examined: the indexes it read, the rows its
+/// scans touched, whether one was sequential, and the pages its scans read;
+/// printed, so a failing case shows its plan's figures.
+let internal planFigures (statement: string) (plan: string) =
+    let indexes = scanNodes plan |> List.map snd |> List.filter (fun i -> i <> "")
+    let rows, sequential = touchedRows plan
+    let pages = buffersRead plan
+    printfn "Unseen scope: the %s examined %d rows (%d buffers); indexes %A" statement rows pages indexes
+    indexes, rows, sequential, pages
 
 /// The population index cases: subjects x weekly periods of
 /// one metric, so the latest week is one 52nd of the scope's history.
@@ -1970,7 +1998,7 @@ let private liveTests (conn: string) =
     // at one transaction time, which leaves the index on (scope, as_of_ticks)
     // a fraction of the primary key's size. Answers the scope.
     let unseenScope (table: string) = async {
-        do! execute (sprintf "DROP TABLE IF EXISTS %s CASCADE" table)
+        do! execute (sprintf "DROP TABLE IF EXISTS %s, %s_taint CASCADE" table table)
 
         use _ =
             PostgresFactStore.createWithDataSource
@@ -3256,17 +3284,7 @@ let private liveTests (conn: string) =
                     ]
                     |> List.map (fun (statement, sql, name, value, index) -> async {
                         let! plan = explain sql name value
-                        let indexes = scanNodes plan |> List.map snd |> List.filter (fun i -> i <> "")
-                        let rows, sequential = touchedRows plan
-                        let pages = buffersRead plan
-
-                        printfn
-                            "Unseen scope: the %s examined %d rows (%d buffers); indexes %A"
-                            statement
-                            rows
-                            pages
-                            indexes
-
+                        let indexes, rows, sequential, pages = planFigures statement plan
                         return statement, index, indexes, rows, sequential, pages
                     })
                     |> Async.Sequential
@@ -3274,6 +3292,176 @@ let private liveTests (conn: string) =
                 for statement, index, indexes, rows, sequential, pages in measured do
                     Expect.isFalse sequential (statement + ": no sequential scan")
                     Expect.equal indexes [ index ] (statement + ": the index on (scope, key) answers it")
+                    Expect.equal rows 1L (statement + ": the one stored row, and no other, is examined")
+                    Expect.isLessThanOrEqual pages 10L (statement + ": a few pages, not the scope's")
+
+                do! execute (sprintf "DROP TABLE IF EXISTS %s CASCADE" table)
+            }
+
+            testCaseAsync
+                "an as-of read in a scope the statistics have not seen probes each superseded fact's successor by key"
+            <| async {
+                let table = TestTable + "_unseen_asof"
+                let! scope = unseenScope table
+
+                // The scope's first 10,000 facts are superseded after the
+                // read's instant (42 < 50 < 100), so the read answers every
+                // one of them from history and asks of each whether a
+                // successor was written by then.
+                do!
+                    execute (
+                        sprintf
+                            "UPDATE %s SET is_head = false WHERE scope = '%s' AND fact_id IN (SELECT md5('f' || i) FROM generate_series(1, 10000) i)"
+                            table
+                            scope
+                    )
+
+                do!
+                    execute (
+                        sprintf
+                            "INSERT INTO %s (scope, fact_id, hierarchy, path, metric, period_from_ticks, period_to_ticks, method_identity, lineage_hash, as_of_ticks, as_of, supersedes, is_head, magnitude, payload) SELECT '%s', md5('g' || i), 'geography', ARRAY['s' || i], 'load', i, i + 864000000000, 'rollup', md5('l' || '%s' || i), 100, now(), md5('f' || i), true, i, '{}' FROM generate_series(1, 10000) i"
+                            table
+                            scope
+                            scope
+                    )
+
+                // The statement as the store issues it, from its list of the
+                // statements that bind the scope.
+                let! plan =
+                    explainBound
+                        dataSource
+                        scope
+                        (Sql.scopeBoundStatements table |> List.find _.Contains("UNION ALL"))
+                        (fun cmd -> cmd.Parameters.AddWithValue("t", 50L) |> ignore)
+
+                let indexes, rows, sequential, pages = planFigures "as-of read" plan
+                let compared = joinFilterRows plan
+                printfn "Unseen scope: the as-of read's joins discarded %d rows" compared
+
+                use doc = JsonDocument.Parse plan
+                let answered = planCount (doc.RootElement[0].GetProperty "Plan") "Actual Rows"
+
+                Expect.equal answered 20_000L "every fact of the scope is visible at the instant"
+                Expect.isFalse sequential "no sequential scan"
+
+                Expect.contains indexes (table + "_succ_idx") "the successor check reads the supersession index"
+
+                Expect.isLessThanOrEqual
+                    rows
+                    100_000L
+                    "each fact is examined a bounded number of times, not once per superseded fact"
+
+                Expect.isLessThanOrEqual pages 200_000L "the pages of a few probes per fact, not of the scope per fact"
+
+                Expect.isLessThanOrEqual
+                    compared
+                    20_000L
+                    "the successor check is not a comparison of every superseded fact with every row of the scope"
+
+                do! execute (sprintf "DROP TABLE IF EXISTS %s CASCADE" table)
+            }
+
+            testCaseAsync
+                "the facts without a taint node in a scope the statistics have not seen probe the taint index by key"
+            <| async {
+                let table = TestTable + "_unseen_taint"
+                let! scope = unseenScope table
+                do! execute (sprintf "ALTER TABLE %s_taint SET (autovacuum_enabled = false)" table)
+
+                // The taint index's statistics are gathered over the other
+                // scopes' nodes; half the scope under test is given one after.
+                do!
+                    execute (
+                        sprintf
+                            "INSERT INTO %s_taint (scope, fact_id, node) SELECT scope, fact_id, '{}' FROM %s WHERE scope LIKE 'team-%%'"
+                            table
+                            table
+                    )
+
+                do! execute (sprintf "ANALYZE %s_taint" table)
+
+                do!
+                    execute (
+                        sprintf
+                            "INSERT INTO %s_taint (scope, fact_id, node) SELECT scope, fact_id, '{}' FROM %s WHERE scope = '%s' AND right(fact_id, 1) < '8'"
+                            table
+                            table
+                            scope
+                    )
+
+                // The statement as the store issues it, from its list of the
+                // statements that bind the scope.
+                let! plan =
+                    explainBound
+                        dataSource
+                        scope
+                        (Sql.scopeBoundStatements table |> List.find _.Contains(table + "_taint t"))
+                        ignore
+
+                let indexes, rows, sequential, pages = planFigures "taint gap read" plan
+                let compared = joinFilterRows plan
+                printfn "Unseen scope: the taint gap read's joins discarded %d rows" compared
+
+                Expect.isFalse sequential "no sequential scan"
+                Expect.contains indexes (table + "_taint_pkey") "the taint index answers the check"
+
+                Expect.isLessThanOrEqual
+                    rows
+                    60_000L
+                    "each fact is examined a bounded number of times, not once per taint node"
+
+                Expect.isLessThanOrEqual pages 120_000L "the pages of one probe per fact, not of the scope per fact"
+
+                Expect.isLessThanOrEqual
+                    compared
+                    20_000L
+                    "the check is not a comparison of every fact with every taint node of the scope"
+
+                do! execute (sprintf "DROP TABLE IF EXISTS %s, %s_taint CASCADE" table table)
+            }
+
+            testCaseAsync
+                "the migration's re-key, drop and re-lineage of one row in a scope the statistics have not seen probe by key"
+            <| async {
+                let table = TestTable + "_unseen_migrate"
+                let! scope = unseenScope table
+
+                let md5 (text: string) =
+                    Convert.ToHexStringLower(Security.Cryptography.MD5.HashData(Encoding.UTF8.GetBytes text))
+
+                let text (name: string) (value: string) (cmd: NpgsqlCommand) =
+                    cmd.Parameters.AddWithValue(name, value) |> ignore
+
+                // Measured before judged, so a failure shows each plan.
+                let! measured =
+                    [
+                        "re-key of a row",
+                        MigrationSql.rekeyRow table,
+                        (fun cmd ->
+                            text "from" (md5 "f5") cmd
+                            text "to" (md5 "rekeyed") cmd
+                            text "supersedes" "" cmd
+                            text "payload" "{}" cmd),
+                        table + "_pkey"
+                        "drop of a row", MigrationSql.deleteRow table, text "from" (md5 "f6"), table + "_pkey"
+                        "re-lineage of a lineage",
+                        MigrationSql.scopeBoundStatements table
+                        |> List.find _.Contains("SET lineage_hash"),
+                        (fun cmd ->
+                            text "from" (md5 ("l" + scope + "7")) cmd
+                            text "to" (md5 "relineaged") cmd),
+                        table + "_lineage_idx"
+                    ]
+                    |> List.map (fun (statement, sql, bind, index) -> async {
+                        let! plan = explainBound dataSource scope sql bind
+                        let indexes, rows, sequential, pages = planFigures statement plan
+                        return statement, index, indexes, rows, sequential, pages
+                    })
+                    |> Async.Sequential
+
+                for statement, index, indexes, rows, sequential, pages in measured do
+                    Expect.isFalse sequential (statement + ": no sequential scan")
+                    Expect.equal indexes [ index ] (statement + ": the index on (scope, key) finds the row")
                     Expect.equal rows 1L (statement + ": the one stored row, and no other, is examined")
                     Expect.isLessThanOrEqual pages 10L (statement + ": a few pages, not the scope's")
 
