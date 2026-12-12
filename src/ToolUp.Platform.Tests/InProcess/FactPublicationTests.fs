@@ -1903,7 +1903,8 @@ let startupTests =
 // it cites has an affirmative verdict at `FactNarrativePublication`. With no
 // disclosure gate composed there is nothing to give one, so a narrative
 // citing any fact is withheld whole, each fact named under
-// `PublicationRead.NoDisclosureGateRef`; a narrative citing none is served.
+// `FactDisclosureVerdict.NoDisclosureGateRef`, the marker every door names;
+// a narrative citing none is served.
 
 let private boardReaders: ToolUp.PublicRendering.PublicationAudience = {
     Readers = [ "board-readers" ]
@@ -1980,7 +1981,7 @@ let private publicationReadTests =
             | ToolUp.PublicRendering.PublicationNarrative.Withheld denied ->
                 Expect.equal
                     denied
-                    [ "fact-rev", ToolUp.PublicRendering.PublicationRead.NoDisclosureGateRef ]
+                    [ "fact-rev", FactDisclosureVerdict.NoDisclosureGateRef ]
                     "every cited fact, under the no-gate policy ref"
             | other -> failtestf "a cited fact with no gate to clear it must withhold, got %A" other
 
@@ -1990,10 +1991,7 @@ let private publicationReadTests =
                 Expect.equal outcome "withheld" "the outcome"
                 Expect.stringContains detail "fact-rev" "names the fact"
 
-                Expect.stringContains
-                    detail
-                    ToolUp.PublicRendering.PublicationRead.NoDisclosureGateRef
-                    "names why: no gate is composed"
+                Expect.stringContains detail FactDisclosureVerdict.NoDisclosureGateRef "names why: no gate is composed"
 
                 Expect.isFalse (detail.Contains "1,204") "never the value"
             | rows -> failtestf "expected one audit row, got %A" rows
@@ -2045,7 +2043,7 @@ let private publicationReadTests =
             | ToolUp.PublicRendering.PublicationNarrative.Withheld denied ->
                 Expect.equal
                     denied
-                    [ "fact-rev", ToolUp.PublicRendering.PublicationRead.NoDisclosureGateRef ]
+                    [ "fact-rev", FactDisclosureVerdict.NoDisclosureGateRef ]
                     "the composed read takes the same closed default"
             | other -> failtestf "expected Withheld, got %A" other
         }
@@ -2087,6 +2085,18 @@ let private publicationReadTests =
             | ToolUp.PublicRendering.PublicationNarrative.Withheld denied ->
                 Expect.equal denied [ "fact-rev", "Restricted:board-only" ] "the gate's own policy ref"
             | other -> failtestf "a denied fact withholds, got %A" other
+        }
+
+        test "the no-gate marker has one definition, and the page and digest names read it" {
+            Expect.equal
+                ToolUp.PublicRendering.PublicationRead.NoDisclosureGateRef
+                FactDisclosureVerdict.NoDisclosureGateRef
+                "a published page names the one marker"
+
+            Expect.equal
+                ToolUp.Reporting.SubscriptionDigest.NoDisclosureGateRef
+                FactDisclosureVerdict.NoDisclosureGateRef
+                "so does a scheduled digest"
         }
     ]
 

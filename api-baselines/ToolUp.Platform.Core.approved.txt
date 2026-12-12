@@ -15628,6 +15628,7 @@ ToolUp.Platform.VectorKnowledgeTypes+FactDisclosureVerdict+Tags (class)
 ToolUp.Platform.VectorKnowledgeTypes+FactDisclosureVerdict+Tags.FactDisclosable : System.Int32 (literal)
 ToolUp.Platform.VectorKnowledgeTypes+FactDisclosureVerdict+Tags.FactNotDisclosable : System.Int32 (literal)
 ToolUp.Platform.VectorKnowledgeTypes+FactDisclosureVerdictModule (class)
+ToolUp.Platform.VectorKnowledgeTypes+FactDisclosureVerdictModule.NoDisclosureGateRef : System.String (literal)
 ToolUp.Platform.VectorKnowledgeTypes+FactDisclosureVerdictModule.refusalText(System.String) : System.String
 ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface (class)
 ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface.FactBrowse : ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface { get }

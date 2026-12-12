@@ -333,6 +333,51 @@ let private bodiesOf (email: EmailEnvelope) =
     | InlineEmail(_, text, Some html) -> text, html
     | other -> failtestf "expected an inline email with an HTML body, got %A" other
 
+// ─── Report rendering with no disclosure gate composed ───────────────
+//
+// A rendered report is a fact egress surface whether or not the deployment
+// composes a gate. With none, nothing can clear a cited figure, so each is
+// withheld under the marker the published page and the email digest name,
+// through the same redaction the gated door applies. A narrative citing
+// nothing, and a value that is not a narrative, render as before.
+
+let private markdownAnchor: ReportTemplate = {
+    anchorTemplate with
+        Id = "markdown-anchor"
+        Format = Markdown
+        Body = Encoding.UTF8.GetBytes "{{body}}"
+}
+
+let private ungatedMarkdownApi () =
+    let templates = InMemoryTemplateStore()
+    templates.Seed(scopeId, markdownAnchor)
+
+    ReportApiHandler.create
+        "operator"
+        templates
+        (ReportingCompose.buildDefaultRegistry ())
+        (fun _ _ _ -> async { return Ok("unused", 1) })
+        (fun _ -> async { return () })
+        ReportApiConfig.defaults
+        scopeId
+
+let private renderMarkdown (api: IReportApi) (values: Map<string, PlaceholderValue>) =
+    match api.Render(markdownAnchor.Id, values) |> Async.RunSynchronously with
+    | Ok(RenderedInline(bytes, _)) -> Encoding.UTF8.GetString bytes
+    | other -> failtestf "expected an inline markdown render, got %A" other
+
+let private factFreeNarrative: NarrativeDocument = {
+    structuredNarrative with
+        Sections = [
+            {
+                Id = "findings"
+                Heading = "Findings"
+                Subheading = None
+                Elements = [ NarrativeElement.Paragraph [ InlineSpan.Text "Revenue held up." ] ]
+            }
+        ]
+}
+
 [<Tests>]
 let tests =
     testList "Phase 575 spillover — the Docx narrative egress path" [
@@ -439,38 +484,11 @@ let tests =
             Expect.stringContains (allText bytes) "just text" "a scalar substitution is unaffected"
 
             // The Markdown renderer declares no structural expansion, so
-            // a narrative bound for it still flattens — the pre-534
-            // behaviour, byte for byte (GP 11).
-            let markdownTemplate = {
-                anchorTemplate with
-                    Id = "markdown-anchor"
-                    Format = Markdown
-                    Body = Encoding.UTF8.GetBytes "{{body}}"
-            }
-
-            let templates = InMemoryTemplateStore()
-            templates.Seed(scopeId, markdownTemplate)
-
-            let markdownApi =
-                ReportApiHandler.create
-                    "operator"
-                    templates
-                    (ReportingCompose.buildDefaultRegistry ())
-                    (fun _ _ _ -> async { return Ok("unused", 1) })
-                    (fun _ -> async { return () })
-                    ReportApiConfig.defaults
-                    scopeId
-
-            match
-                markdownApi.Render(markdownTemplate.Id, Map [ "body", NarrativeValue structuredNarrative ])
-                |> Async.RunSynchronously
-            with
-            | Ok(RenderedInline(bytes, _)) ->
-                Expect.stringContains
-                    (Encoding.UTF8.GetString bytes)
-                    "Revenue held up."
-                    "the markdown path still renders the narrative as text"
-            | other -> failtestf "expected an inline markdown render, got %A" other
+            // a narrative bound for it still flattens to text (GP 11).
+            Expect.stringContains
+                (renderMarkdown (ungatedMarkdownApi ()) (Map [ "body", NarrativeValue structuredNarrative ]))
+                "Revenue held up."
+                "the markdown path still renders the narrative as text"
         }
 
         test "a figure under a policy that does not name the email surface never reaches the sink, in text or HTML" {
@@ -519,8 +537,73 @@ let tests =
 
                 Expect.stringContains
                     body
-                    $"[not disclosable under policy {SubscriptionDigest.NoDisclosureGateRef}]"
+                    $"[not disclosable under policy {FactDisclosureVerdict.NoDisclosureGateRef}]"
                     "naming why"
+        }
+
+        test "with no disclosure gate composed, the scheduled report's file withholds each cited figure" {
+            let _, _, stored = digestRunUnder None
+
+            Expect.isFalse (stored.Contains "1.2m") "the figure is withheld from the stored report"
+
+            Expect.stringContains
+                stored
+                (NarrativeFacts.notDisclosableMarker FactDisclosureVerdict.NoDisclosureGateRef)
+                "naming why, with the marker every door uses"
+
+            Expect.stringContains stored "Revenue held up." "the prose the figure sits in still renders"
+        }
+
+        test "a report rendered through the report API withholds each cited figure, structurally" {
+            let api = apiOver (DocxReportRenderer.create ()) None
+
+            let text =
+                allText (renderThroughApi api (Map [ "body", NarrativeValue structuredNarrative ]))
+
+            Expect.isFalse (text.Contains "1.2m") "the cited figure is withheld"
+
+            Expect.stringContains
+                text
+                (NarrativeFacts.notDisclosableMarker FactDisclosureVerdict.NoDisclosureGateRef)
+                "it was replaced by the marker naming why"
+
+            Expect.stringContains text "Withheld values" "the withheld-values section the gated door appends"
+            Expect.stringContains text "fact-revenue" "naming the withheld fact"
+            Expect.stringContains text "Revenue held up." "the prose the figure sits in still renders"
+        }
+
+        test "a report rendered as text withholds each cited figure" {
+            let text =
+                renderMarkdown (ungatedMarkdownApi ()) (Map [ "body", NarrativeValue structuredNarrative ])
+
+            Expect.isFalse (text.Contains "1.2m") "the cited figure is withheld"
+
+            Expect.stringContains
+                text
+                (NarrativeFacts.notDisclosableMarker FactDisclosureVerdict.NoDisclosureGateRef)
+                "naming why"
+
+            Expect.stringContains text "Withheld values" "with the withheld-values section"
+        }
+
+        test "a narrative citing nothing renders as before: byte-identical to its own projection" {
+            let api = ungatedMarkdownApi ()
+
+            let asNarrative =
+                renderMarkdown api (Map [ "body", NarrativeValue factFreeNarrative ])
+
+            let asText =
+                renderMarkdown api (Map [ "body", TextValue(NarrativeMarkdown.render factFreeNarrative) ])
+
+            Expect.equal asNarrative asText "nothing cited, nothing withheld, nothing appended"
+            Expect.isFalse (asNarrative.Contains "Withheld values") "no withheld-values section"
+        }
+
+        test "a value that is not a narrative renders as before" {
+            let text =
+                renderMarkdown (ungatedMarkdownApi ()) (Map [ "body", TextValue "1.2m as typed" ])
+
+            Expect.equal text "1.2m as typed" "a scalar substitution is not a citation"
         }
     ]
 
