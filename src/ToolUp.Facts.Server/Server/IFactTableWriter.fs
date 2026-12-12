@@ -6096,10 +6096,51 @@ type DefaultFactTableWriter
                     | Error e -> return Error e
                     | Ok latest ->
                         let at = now ()
+
                         // A head written before its facts were asserted
-                        // carries a placeholder receipt: the commit with its
-                        // receipt is the head's run's, once it reads
-                        // `Committed`.
+                        // carries a placeholder receipt, and its facts are
+                        // not all in the fact tier until its run reads
+                        // `Committed`. Until then the table's last commit is
+                        // the one the head replaced, which the commit's
+                        // settlement keeps with its receipt: none for a
+                        // table's first commit.
+                        let settledBefore (h: FactTableStoredHead) = async {
+                            let unreadable (why: string) =
+                                failed (
+                                    sprintf
+                                        "fact table '%s': its head at sequence %d is not settled, and %s; the table's last settled commit cannot be read"
+                                        table.Id
+                                        h.Sequence
+                                        why
+                                )
+
+                            match FactTableStoredHead.indexOf h with
+                            | None -> return unreadable "it names no index root"
+                            | Some rootName ->
+                                match! FactTableBlobIo.tryDownload storage scopeId rootName with
+                                | Error e -> return Error e
+                                | Ok None ->
+                                    return unreadable (sprintf "the index root '%s' it names is missing" rootName)
+                                | Ok(Some bytes) when Some(FactTableSettlement.sha256 bytes) <> h.RootDigest ->
+                                    return
+                                        unreadable (sprintf "the index root '%s' is not the one it commits to" rootName)
+                                | Ok(Some bytes) ->
+                                    match FactTableBlobIo.deserialize<FactTableIndexRoot> rootName bytes with
+                                    | Error e -> return Error e
+                                    | Ok({ Settlement = Some settlement }) ->
+                                        return
+                                            Ok(
+                                                settlement.Base
+                                                |> Option.map (fun b -> {
+                                                    b.Head.Commit with
+                                                        FactsWritten = b.FactsWritten
+                                                        BatchDigest = b.BatchDigest
+                                                })
+                                            )
+                                    | Ok _ ->
+                                        return unreadable (sprintf "the index root '%s' keeps no settlement" rootName)
+                        }
+
                         let! lastCommit = async {
                             match head with
                             | Some h when h.RootDigest.IsSome ->
@@ -6110,26 +6151,30 @@ type DefaultFactTableWriter
                                 }
 
                                 match record with
+                                | Error e -> return Error e
                                 | Ok(Some({
                                               Status = FactTableRunStatus.Committed c
-                                          })) -> return Some c
-                                | _ -> return Some h.Commit
-                            | _ -> return head |> Option.map _.Commit
+                                          })) -> return Ok(Some c)
+                                | Ok _ -> return! settledBefore h
+                            | _ -> return Ok(head |> Option.map _.Commit)
                         }
 
-                        let status: FactTableStatus = {
-                            TableId = table.Id
-                            Freshness =
-                                FactTableFreshness.derive
-                                    table.RefreshCadence
-                                    at
-                                    (lastCommit |> Option.map _.Watermark.CommittedAt)
-                            LastCommit = lastCommit
-                            LatestRun = latest
-                            LatestRunOutcome = latest |> Option.map (FactTableRun.outcome table at)
-                        }
+                        match lastCommit with
+                        | Error e -> return Error e
+                        | Ok lastCommit ->
+                            let status: FactTableStatus = {
+                                TableId = table.Id
+                                Freshness =
+                                    FactTableFreshness.derive
+                                        table.RefreshCadence
+                                        at
+                                        (lastCommit |> Option.map _.Watermark.CommittedAt)
+                                LastCommit = lastCommit
+                                LatestRun = latest
+                                LatestRunOutcome = latest |> Option.map (FactTableRun.outcome table at)
+                            }
 
-                        return Ok status
+                            return Ok status
         }
 
     interface IFactTableOrphanSweep with

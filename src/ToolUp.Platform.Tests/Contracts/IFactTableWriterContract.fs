@@ -6364,22 +6364,54 @@ let defaultCommitPathTests =
                     cleanup ()
             }
 
-            test "the status answers the commit its run's record holds, and the head's own until it is settled" {
-                let storage, cleanup, blocked, now, table, _, host, scope =
+            test "the status answers the last settled commit until the head's commit is settled, and that commit after" {
+                let storage, cleanup, blocked, _, table, _, host, scope =
                     world FactTableHistoryMode.Replace
 
                 try
-                    let landed = stagedDay host scope table 1 10m
-                    landUnsettled host scope blocked landed.RunId
-                    let _, head = headOf storage scope table
-
                     let status () =
                         (ok "status" (host.Writer.Status(scope, table.Id))).LastCommit
 
-                    Expect.equal (status ()) (Some head.Commit) "unsettled: the head's commit"
+                    // A table's first commit, landed and not settled: no
+                    // commit yet.
+                    let first = stagedDay host scope table 1 10m
+                    landUnsettled host scope blocked first.RunId
+                    Expect.isNone (status ()) $"{binding}: a first commit not settled is no commit yet"
+                    let based = ok "the first commit, settled" (host.Writer.Commit(scope, first.RunId))
+                    Expect.equal (status ()) (Some based) "settled: the record's commit"
+
+                    // The next commit, landed and not settled: the one it
+                    // replaced, with its receipt.
+                    let landed = stagedDay host scope table 2 20m
+                    landUnsettled host scope blocked landed.RunId
+                    let _, head = headOf storage scope table
+                    Expect.equal head.Commit.FactsWritten 0 "the head carries no receipt"
+                    Expect.equal (status ()) (Some based) "unsettled: the commit it replaced"
+
+                    // The root it names is missing: a failure naming it,
+                    // never the head's commit.
+                    let root =
+                        match
+                            FactTableBlobIo.tryGet<FactTableStoredHead> storage scope.ScopeId (layout.HeadName table.Id)
+                            |> Async.RunSynchronously
+                        with
+                        | Ok(Some stored) -> Option.get (FactTableStoredHead.indexOf stored)
+                        | other -> failtestf "the head: %A" other
+
+                    let bytes =
+                        match FactTableBlobIo.tryDownload storage scope.ScopeId root |> Async.RunSynchronously with
+                        | Ok(Some bytes) -> bytes
+                        | other -> failtestf "the root: %A" other
+
+                    storage.Delete(scope.ScopeId, root) |> Async.RunSynchronously |> ignore
+
+                    match host.Writer.Status(scope, table.Id) |> Async.RunSynchronously with
+                    | Error e -> Expect.stringContains (FactTableWriteError.describe e) root "the root is named"
+                    | Ok s -> failtestf "%s: a status over a missing root: %A" binding s.LastCommit
+
+                    storage.Upload(scope.ScopeId, root, bytes) |> Async.RunSynchronously |> ignore
                     let commit = ok "the retry" (host.Writer.Commit(scope, landed.RunId))
                     Expect.isGreaterThan commit.FactsWritten 0 "the settled commit counts its facts"
-                    Expect.equal head.Commit.FactsWritten 0 "the head carries no receipt"
                     Expect.equal (status ()) (Some commit) "settled: the record's commit"
                 finally
                     cleanup ()
@@ -6585,6 +6617,11 @@ let defaultCommitPathTests =
                     let next = stagedDay host scope table 2 20m
                     named "the next commit" ((fresh ()).Writer.Commit(scope, next.RunId) |> Async.RunSynchronously)
                     isOpen storage scope landed.RunId
+
+                    Expect.equal
+                        (ok "the status" ((fresh ()).Writer.Status(scope, table.Id))).LastCommit
+                        (Some(committedOf storage scope first.RunId))
+                        "while the commit is refused, the status answers the commit it replaced"
 
                     // Repaired: the next call settles the commit, and the
                     // table carries on.
