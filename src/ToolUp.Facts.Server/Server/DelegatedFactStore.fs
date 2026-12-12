@@ -3794,7 +3794,7 @@ type DelegateTableWriter
                                 Error(
                                     FactTableStorageFailure(
                                         sprintf
-                                            "the commit intent '%s' could not be read (%s); run the commit again. A read that fails on every retry (an intent the store cannot decrypt reads so) is a damaged intent: remove it only once every writer of table '%s' has stopped"
+                                            "the commit intent '%s' could not be read (%s); run the commit again. A read that fails on every retry (an intent the store cannot decrypt reads so) is a damaged intent: remove it only once every writer of table '%s' has stopped and every write a stopped commit issued has drained"
                                             name
                                             e
                                             table.Id
@@ -3858,7 +3858,7 @@ type DelegateTableWriter
                             Error(
                                 FactTableStorageFailure(
                                     sprintf
-                                        "the record of run %s, which holds sequence %d of table '%s', could not be read; run the commit again. If every retry answers this, the record is gone: remove '%s' once every writer of table '%s' has stopped"
+                                        "the record of run %s, which holds sequence %d of table '%s', could not be read; run the commit again. If every retry answers this, the record is gone: remove '%s' once every writer of table '%s' has stopped and every write a stopped commit issued has drained"
                                         intent.Run
                                         intent.Sequence
                                         table.Id
@@ -4004,10 +4004,11 @@ type DelegateTableWriter
     }
 
     // What a settled commit at `sequence` over `baseSequence` leaves the table
-    // to reclaim, derived from the head alone, so whichever call settles the
-    // commit reclaims it: what the commit's base retired, and what every
-    // attempt the commit passed over wrote. A refused delete leaves bytes
-    // nothing reads, and nothing here fails the commit.
+    // to reclaim: what the commit's base retired, and what every attempt the
+    // commit passed over wrote. It runs in the call whose write moved the
+    // run's record, from a base that call knows; a refused delete, or a call
+    // that stops first, leaves bytes nothing reads, and nothing here fails
+    // the commit.
     // The landing call knows what the base retired (`known`); any other call
     // reads it from the base's root.
     let tidyAfter
