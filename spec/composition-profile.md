@@ -1,6 +1,6 @@
 # forge composition profile — `server-app-host`
 
-**Profile version 8.9.** forge's evaluator profile of the **App-composition wire specification, format version 1**
+**Profile version 8.10.** forge's evaluator profile of the **App-composition wire specification, format version 1**
 (<https://github.com/Fuaran-Build/fuaran-app-composition-specification>, cited throughout as *core*). Sections §P1–§P9 are **normative** within this profile. §P0 and Appendix P-A
 are not.
 
@@ -47,7 +47,7 @@ Each shape this profile fills in is the core's, cited by its section: the root (
 | | |
 |---|---|
 | Profile identifier | `server-app-host` |
-| Profile version | 8.9 |
+| Profile version | 8.10 |
 | Profile kind | vocabulary (core §8.6) |
 | Core | App-composition wire specification, format version 1 — <https://github.com/Fuaran-Build/fuaran-app-composition-specification> |
 | Core version | 1 |
@@ -718,6 +718,19 @@ signs with a composed signer refuses to start without it, and in any run one who
 token, node kind, member or refusal class changes, and the environment profile's data gains one setting. It is
 additive: every 8.8 composition encodes byte for byte as before and is valid at 8.9 with the same verdict and the same
 meaning; a deployment whose fact tier signs outside a local loopback run supplies the setting.
+
+**8.9 → 8.10 lets a subscription name its operational recipients by a setting, additively.** Until 8.10 a
+`standingSubscription` addressed to an audience listed its `operationalRecipients` as identities, so who is told of a
+failed run was fixed in the composition, and two deployments of one composition could tell different people only by
+editing it. 8.10 adds the OPTIONAL member `operationalRecipientsSetting` to §P3.14, the name of a setting a host reads
+those identities from when it starts, and states it among the settings a composition names (§P9.5). It stands only beside
+`audience`, as the list does, under the class the list already had (§P4.105, `subscription-operational-recipients-unfit`),
+and one rule and its class are added: a subscription gives its operational recipients one way, never both (§P4.122,
+`subscription-operational-recipients-twice`). A setting the host finds absent or naming nobody is a start-up finding, not
+a refusal: the run's failures are then recorded on the run and in the audit trail only, as for a subscription naming
+none. The environment profile's data gains no setting, since the setting's name is the composition's. It is additive:
+every 8.9 composition carries no `operationalRecipientsSetting`, so it encodes byte for byte as before and is valid at
+8.10 with the same verdict and the same meaning.
 
 ## §P2. Token vocabularies
 
@@ -2080,6 +2093,7 @@ it may do with one setting.
 | `recipients` | array of string | REQUIRED unless `audience` is present, never empty; absent beside `audience` (7.17, §P4.48) |
 | `audience` | string | OPTIONAL (7.17); absent when the subscription names its recipients |
 | `operationalRecipients` | array of string | OPTIONAL (7.17); carried only beside `audience`; non-empty when present |
+| `operationalRecipientsSetting` | string | OPTIONAL (8.10); carried only beside `audience`, never beside `operationalRecipients` (§P4.105, §P4.122) |
 | `format` | profile token (§P2.18) | REQUIRED |
 | `digest` | digest object | OPTIONAL (7.7); absent when the email carries only where to read the report |
 
@@ -2104,6 +2118,21 @@ addresses it reads are used for that send only and are recorded nowhere; the run
 and the number of readers reached. `operationalRecipients` (7.17) names the identities told when such a run fails, so
 that a failure is never announced to the audience; a subscription naming none records its failure on the run and in the
 audit trail only. A subscription to named `recipients` is told its failures as before 7.17.
+
+`operationalRecipientsSetting` (8.10) names the **setting** those identities are read from when the host starts, instead
+of listing them, so that two deployments of one composition can tell different people. It names a place, never a value,
+as `userIdSetting` does (§P3.13): a deployment's environment contract declares the entry (§P9.5), and no identity is
+carried by the composition. The value is the identities separated by `,`, each the form an entry of
+`operationalRecipients` takes, with its surrounding whitespace dropped and a blank entry skipped. A host:
+
+- reads the setting once, when it starts, and a change takes effect at the next start;
+- then treats the subscription exactly as it treats one whose `operationalRecipients` lists those identities: the same
+  identities are told of a failed run, through the same address book;
+- states a start-up finding naming the subscription and the setting when the setting has no value or its value names
+  nobody, and starts all the same: the subscription then names no operational recipient, so its failures are recorded on
+  the run and in the audit trail only, and none is dropped unrecorded.
+
+A subscription gives its operational recipients one way: by the list, by the setting, or not at all (§P4.122).
 
 A subscription binding no parameter omits `parameters`, and an empty `parameters` array is a malformed
 node. A subscription carries exactly one of `recipients` and `audience` (§P4.48): one carrying both says two
@@ -3736,6 +3765,11 @@ subscription to named recipients tells them its failures; an empty list is "no o
 way, and the absent member already says it. A subscription §P4.48 refuses for carrying both `recipients` and `audience`
 is not also refused here.
 
+`operationalRecipientsSetting` (8.10) stands only beside `audience` too, for the same reason, and is a name in §P4.26's
+grammar for `keyEnv`, a letter or `_`, then letters, digits and `_`, so that an environment can carry it; one beside
+`recipients`, or a name no environment can hold, is refused under this class. A subscription giving its operational
+recipients both ways is §P4.122's, and not also refused here.
+
 ### §P4.106 A forecast's metrics are a declared table's — `forecast-metric-undeclared`
 
 Every entry of a `forecasts` declaration's `metrics` is the `metric` of a column of the `definition` of a fact table
@@ -3885,6 +3919,15 @@ gate, and without a fact tier there is no gate: the tools would either hand out 
 everything, and neither is what the composition names. The store itself needs no fact tier. A node §P4.120 refuses is
 not also refused here. Refused once.
 
+### §P4.122 Operational recipients are given one way — `subscription-operational-recipients-twice`
+
+A `standingSubscription` addressed to an `audience` carries at most one of `operationalRecipients` and
+`operationalRecipientsSetting` (8.10). Carrying both says two things about who is told of a failed run, and a host would
+have to choose one and ignore the other, so the subscription is refused rather than read as either. Carrying neither is
+admitted: a failure is then recorded on the run and in the audit trail only (§P3.14). A subscription §P4.48 refuses for
+carrying both `recipients` and `audience`, and one §P4.105 refuses for carrying either member beside no audience, is not
+also refused here. Refused once per subscription.
+
 ## §P5. Extension
 
 This profile registers no extension declaration of its own. The core registry (core §7.4) applies
@@ -3907,7 +3950,7 @@ the profile by name. It carries every `core` obligation (core §2.1) and additio
   `referenceData`, `dataDelivery`, `entityReads`, `reportTemplate`, `reportProducer`,
   `subscriptionPrincipal`, `standingSubscription`, `factBrowse`, `theme`, `uiControl`, `datasetModel`,
   `storedPage`, `knowledgeCollection`, `answerGate`, `forecasts`, `narrativeLearning`, `delegateFacts`, `declassificationRoutine` and `modelledFacts` (§P3), and the `content` member of `layoutRef` and `pageRef` (§P3.18);
-- enforces §P4.1–§P4.3, §P4.5, §P4.7–§P4.55 and §P4.57–§P4.121, builds each project the root declares as §P4.56 obliges,
+- enforces §P4.1–§P4.3, §P4.5, §P4.7–§P4.55 and §P4.57–§P4.122, builds each project the root declares as §P4.56 obliges,
   checks an assistant's answers in the mode a declared answer gate names as §P3.22 obliges,
   declares a composition's forecasts and builds their calendar from its dataset as §P3.23 obliges,
   learns from its narratives' refused claims where a learning loop is declared, as §P3.24 obliges,
@@ -3935,7 +3978,9 @@ vectors state the deployment they start under: a manifest entry's `environment` 
 value, and a setting it does not list has no value. A claim to this profile reads a principal's setting, and a stored
 page's signing-key setting, from there when it runs the vector. The round-trip vectors whose principals name a setting,
 and those that store a page, carry an `environment` too, and it supplies every setting a start reads, so the ones that
-do not are the rejects. Each value in a vector is synthetic.
+do not are the rejects. The accepted vector whose subscription names its operational recipients by a setting carries an
+`environment` too, supplying that setting; one a start finds absent is a finding and not a reject (§P3.14). Each value in
+a vector is synthetic.
 
 **A vector that names its units' templates.** §P4.97 is answered against the unit versions an application composes,
 not by the composition, so a vector whose narrative carries `template` states the templates those versions publish: its
@@ -4418,12 +4463,13 @@ itself before it runs a check.
 
 ### §P9.5 Settings a composition names
 
-Three members of this profile name a setting rather than carry a value: `keyEnv` (§P3.5), `userIdSetting` (§P3.13)
-and `signingKeySetting` (§P3.20). The setting's name is the composition's, so the data cannot list it; a contract
-resolved for a composition that carries one of these members declares the named setting itself, `required`, supplied by
-the `operator`, and, for `keyEnv` and `signingKeySetting`, as a secret whose slot is the setting's name. This is the
-entry the sections above mean by the deployment's environment contract. The host reads it once, at start, and a start
-with a required one unset is refused as each section says.
+Four members of this profile name a setting rather than carry a value: `keyEnv` (§P3.5), `userIdSetting` (§P3.13),
+`signingKeySetting` (§P3.20) and `operationalRecipientsSetting` (§P3.14). The setting's name is the composition's, so the
+data cannot list it; a contract resolved for a composition that carries one of these members declares the named setting
+itself, supplied by the `operator`: `required` for the first three, and, for `keyEnv` and `signingKeySetting`, as a
+secret whose slot is the setting's name; not required for `operationalRecipientsSetting`, whose absence is a start-up
+finding rather than a refused start. This is the entry the sections above mean by the deployment's environment contract.
+The host reads it once, at start, and a start with a required one unset is refused as each section says.
 
 ### §P9.6 Postures
 
