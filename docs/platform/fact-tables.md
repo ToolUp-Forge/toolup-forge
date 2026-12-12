@@ -677,7 +677,10 @@ or the head, read, says it cannot land.
 - **What a run's end owes is finished by the next call that touches the run.** The call whose record
   write lands writes the run's audit first, then the pointers and standing kept beside the record and
   the reclaim of the run's staged rows, whether or not the audit was written; an audit the event store
-  refused is then the call's answer (an exception), so the host runs the call again. A call that finds
+  refused is then the call's answer (an exception). Running that call again audits the run when the
+  call is the run's own (its `Commit` or `Abandon`). When another run's commit settled it, running that
+  commit again finds the run `Committed` and passes it, and the run stays unaudited until a call of
+  the run itself is made. A call that finds
   the record already ended (a retry of `Commit` or `Abandon`, an end of the run, or a settler whose own
   record write was refused) does what the call that ended it may not have: the pointers and standing,
   the reclaim, and the audit when the audit log holds none for the run. So a run whose process stopped
@@ -689,9 +692,11 @@ or the head, read, says it cannot land.
   its retention policy removes old events).
 - **The fact tier's refresh ends on the head it saw last.** After a refresh, the settler reads the head
   again; if it moved, it refreshes every period from the newer head, until the head stays still. A
-  refresh that fails or raises, or a head that cannot be read after it, marks the intent, and the next commit
-  refreshes every period; the mark is for a refresh that was tried and failed. Until that commit, the
-  fact tier can lag the head.
+  refresh that fails or raises, or a head read after it that answers a failure, marks the intent, and
+  the next commit refreshes every period; the mark is for a refresh that was tried and failed. Until
+  that commit, the fact tier can lag the head. A head read that raises, before the refresh or after
+  it, marks nothing: the settle stops with the exception, the run's record stays `Open`, and the next
+  call that finds the run settles it.
 
 **A run's end is proved.** `Abandon` of a run, and a commit's refusal, write the run's fence as ended
 and its record `Abandoned` or `Rejected` only when no call of it can land: the fence was never held, or
@@ -727,14 +732,16 @@ be a sequence an earlier attempt gave up. Removed while a commit is running, it 
 the next take one sequence: both write the same names, one head lands, and the other's discard
 deletes the chunks and index the landed head names, so the table cannot be read.
 
-**What can be left behind.** What a commit wrote is deleted when it is proved never to land, and a
-sequence a landed commit passed over is deleted by it. What a commit leaves when its process stops,
-when its own deletes are refused or the listing that finds them fails, when its outcome is not known,
-or when a write it issued is applied after the commit that landed past it deleted that sequence, stays
-under a sequence no head names. So does what only the call that moved a landed run's record deletes,
-when it stops after that write: the chunks its commit stopped naming, and a table carried over from
-the earlier layout's whole images; and what a recreated record's base retired, when no commit record
-names that base. No reader is sent there, and nothing
+**What can be left behind.** What a commit wrote is deleted when it is proved never to land. Of a
+landed commit, the landing call deletes the chunks its commit stopped naming and a table carried over
+from the earlier layout's whole images, whether or not it moved the run's record; the call whose
+write moved the record deletes the index parts the commit's base retired and what the sequences the
+commit passed over wrote. What a commit leaves when its process stops, when its own deletes are
+refused or the listing that finds them fails, when its outcome is not known, or when a write it issued
+is applied after the commit that landed past it deleted that sequence, stays under a sequence no head
+names. So do those deletes when the call that owes them stops first or has them refused: no other call
+makes them, and a retry that finds the record `Committed` does not; nor does any call delete what a
+recreated record's base retired, when no commit record names that base. No reader is sent there, and nothing
 removes it: the orphan sweep reclaims staged rows, provenance and methods, not chunks, index blobs or
 commit records. It costs storage only. Sequences are therefore
 contiguous except after a commit that failed, stopped or was passed over: a watermark names its own
@@ -750,8 +757,10 @@ etag is one request as it is on Azure Blob Storage and Amazon S3, a commit makes
 one of the release before: a read and a write of the intent, a write of the fence, a read of the record
 of the run its head names, and a read of the head after the refresh, less the refresh mark's existence
 check, now carried in the intent. Its own run's record is read once, with its etag, and written over
-that read. A run with imported certificates makes four more too. A read of a table makes no more
-requests than it did: a run's provenance and the table's lineages are kept once read. On Google Cloud
+that read. A run with imported certificates makes four more too. A warm read of a table makes no more
+requests than it did: a run's provenance and the table's lineages are kept once read. The first read in
+a process makes up to two more, once per current run: the lineages read also reads the current run's
+provenance. On Google Cloud
 Storage, where a read with its etag is two requests, a commit makes about seven more, and `WriteRows`
 one more. `Abandon` and a refusal each write the fence once more. The intent is about 135 bytes and the
 fence about 100, and the head grows by about 60. A failed or refused commit pays for its re-reads. A
