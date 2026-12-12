@@ -2598,6 +2598,105 @@ let audienceFindings (p: Profile) (read: string -> JsonElement) : string list = 
         "no accepted vector names a subscription's operational recipients by a setting, so §P3.14's setting form went untested"
 ]
 
+// ── 3k2. a subscription's page ───────────────────────────────────────
+
+/// §P4.123, as (subscription id, fault): each subscription naming a page its producer's narrative does not serve as its
+/// latest or by permalink. `undeclared` is a page that narrative does not serve at all; `dated` one it serves dated. A
+/// subscription whose producer, or that producer's narrative, is undeclared is §P4.46's and is not judged here.
+let private subscriptionPageFaults (doc: JsonElement) : (string * string) list = [
+    let byId kind =
+        nodesOfKind kind doc
+        |> List.choose (fun n -> str "id" n |> Option.map (fun id -> id, n))
+        |> Map.ofList
+
+    let producers = byId "reportProducer"
+    let narratives = byId "groundedNarrative"
+
+    for n in nodesOfKind "standingSubscription" doc do
+        match str "page" n with
+        | None -> ()
+        | Some page ->
+            let narrative =
+                str "producer" n
+                |> Option.bind producers.TryFind
+                |> Option.bind (str "narrative")
+                |> Option.bind narratives.TryFind
+
+            match narrative with
+            | None -> ()
+            | Some narrative ->
+                let id = str "id" n |> Option.defaultValue "?"
+
+                match servedPages narrative |> List.tryFind (fun (served, _, _) -> served = page) with
+                | Some(_, ("latest" | "permalink"), _) -> ()
+                | Some _ -> id, "dated"
+                | None -> id, "undeclared"
+]
+
+/// §P4.123, executed over every vector with `read` supplying each composition. A vector refused as
+/// `subscription-page-undeclared` must fail it and every other vector's subscriptions must meet it; the rejects must
+/// exhibit both faults, an accepted vector must link a subscription by permalink and one at a latest page, and the
+/// registry must list the class, so a vector accepted or refused for the wrong reason goes red.
+let subscriptionPageFindings (p: Profile) (read: string -> JsonElement) : string list = [
+    let rule = "subscription-page-undeclared"
+    let exhibited = Collections.Generic.HashSet<string>()
+    let linked = Collections.Generic.HashSet<string>()
+
+    for e in vectorEntries p do
+        let id = str "id" e |> Option.defaultValue "?"
+        let doc = read (str "file" e |> Option.defaultValue "")
+        let faults = subscriptionPageFaults doc
+
+        match str "reject" e with
+        | Some r when r = rule ->
+            if faults.IsEmpty then
+                sprintf "%s: refused as %s, and its subscriptions name only pages their narratives serve" id rule
+
+            for _, fault in faults do
+                exhibited.Add fault |> ignore
+        | _ ->
+            for subscription, fault in faults do
+                sprintf "%s: %s refuses subscription %s (%s), and the vector does not say so" id rule subscription fault
+
+            if str "kind" e = Some "round-trip" || str "kind" e = Some "accept" then
+                let producers =
+                    nodesOfKind "reportProducer" doc
+                    |> List.choose (fun n -> Option.map2 (fun i v -> i, v) (str "id" n) (str "narrative" n))
+                    |> Map.ofList
+
+                let narratives =
+                    nodesOfKind "groundedNarrative" doc
+                    |> List.choose (fun n -> str "id" n |> Option.map (fun i -> i, n))
+                    |> Map.ofList
+
+                for n in nodesOfKind "standingSubscription" doc do
+                    match
+                        str "page" n,
+                        str "producer" n
+                        |> Option.bind producers.TryFind
+                        |> Option.bind narratives.TryFind
+                    with
+                    | Some page, Some narrative ->
+                        for served, form, _ in servedPages narrative do
+                            if served = page then
+                                linked.Add form |> ignore
+                    | _ -> ()
+
+    for fault in [ "undeclared"; "dated" ] do
+        if not (exhibited.Contains fault) then
+            sprintf
+                "no %s vector names a page its producer's narrative serves %s, so that clause went untested"
+                rule
+                fault
+
+    for form in [ "permalink"; "latest" ] do
+        if not (linked.Contains form) then
+            sprintf "no accepted vector links a subscription to a %s page, so §P3.14's page went untested for it" form
+
+    if not (List.contains rule (strings (prop "refusalClasses" p.Registry))) then
+        sprintf "the registry does not list %s, which the document refuses a subscription's page under" rule
+]
+
 // ── 3l. a composition's declared forecasts ───────────────────────────
 
 /// The classes a `forecasts` node is refused under (§P4.106 to §P4.109).
@@ -4809,6 +4908,7 @@ let surfaceFindings (p: Profile) (surface: Surface) : string list = [
             "standingSubscription.audience"
             "standingSubscription.operationalRecipients"
             "standingSubscription.operationalRecipientsSetting"
+            "standingSubscription.page"
         ] do
         let node, name =
             match path.Split '.' with
@@ -6760,6 +6860,11 @@ let tests =
             expectNone (audienceFindings p (readVector p))
         }
 
+        test "a subscription names only a page its producer's narrative serves as its latest or by permalink" {
+            let p = load ()
+            expectNone (subscriptionPageFindings p (readVector p))
+        }
+
         test "a forecast names a declared table's metric, a fitted one a declared calendar, and forge declares them all" {
             let p = load ()
             expectNone (forecastFindings p (readVector p))
@@ -6896,6 +7001,7 @@ let tests =
             let modelledWith = edited modelledFactsFindings
             let zoneWith = edited scheduleZoneFindings
             let addresseeWith = edited audienceFindings
+            let subscriptionPageWith = edited subscriptionPageFindings
             let forecastWith = edited forecastFindings
             let navigationWith = edited navigationFindings
             let learningWith = edited narrativeLearningFindings
@@ -7226,6 +7332,40 @@ let tests =
                     "reject-subscription-operational-recipients-unfit-setting"
                     "\"recipients\":[\"u-reader\"]"
                     "\"audience\":\"board\""
+                "the accepted permalink subscription's page moved to the dated page",
+                subscriptionPageWith
+                    "subscription-page"
+                    "\"page\":\"insights-permalink\",\"id\":\"daily-insights-mail\""
+                    "\"page\":\"insights-day\",\"id\":\"daily-insights-mail\""
+                "the accepted latest subscription's page moved to another narrative's",
+                subscriptionPageWith
+                    "subscription-page"
+                    "\"page\":\"insights-latest\",\"id\":\"daily-insights-evening\""
+                    "\"page\":\"board\",\"id\":\"daily-insights-evening\""
+                "the undeclared-page vector's page moved to the permalink page",
+                subscriptionPageWith
+                    "reject-subscription-page-undeclared"
+                    "\"page\":\"board\",\"id\":\"daily-insights-mail\""
+                    "\"page\":\"insights-permalink\",\"id\":\"daily-insights-mail\""
+                "the dated-page vector's page moved to the latest page",
+                subscriptionPageWith
+                    "reject-subscription-page-undeclared-dated"
+                    "\"page\":\"insights-day\",\"id\":\"daily-insights-mail\""
+                    "\"page\":\"insights-latest\",\"id\":\"daily-insights-mail\""
+                "the page class dropped from the registry",
+                subscriptionPageFindings
+                    {
+                        p with
+                            Registry =
+                                JsonDocument
+                                    .Parse(
+                                        p.Registry
+                                            .GetRawText()
+                                            .Replace("\"subscription-page-undeclared\"", "\"planted-class\"")
+                                    )
+                                    .RootElement
+                    }
+                    (readVector p)
                 "an addressing class dropped from the registry",
                 audienceFindings
                     {

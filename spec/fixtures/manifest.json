@@ -3,7 +3,7 @@
   "formatVersion": 1,
   "profile": "server-app-host",
   "profileKind": "vocabulary",
-  "profileVersion": "8.12",
+  "profileVersion": "8.13",
   "registry": "../registry.json",
   "conformanceFamilies": [
     "document",
@@ -3235,6 +3235,40 @@
       "reject": "subscription-operational-recipients-unfit",
       "detect": "profile",
       "description": "A subscription to named recipients naming its operational recipients by a setting, which stands only beside an audience as the list does (section P4.105, widened at 8.10). Its recipients are non-empty and it names no audience, so section P4.48 is met."
+    },
+    {
+      "id": "profile-server-app-host/subscription-page",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "round-trip",
+      "file": "profile-server-app-host/subscription-page.json",
+      "sha256": "49a618dfb5c85693ac2529f1472a060aac8f850a8ed9e9f0d6bfa42d6c3292c7",
+      "description": "The three-page narrative of the 8.12 pages vector delivered by two standing subscriptions over one producer through an Smtp transactionalSink, each naming the page its report is read at (8.13, sections P3.14 and P4.123): the morning one the narrative's permalink page insights/by-id/{id}, whose link names the stored id of the narrative each delivery announces, and the evening one its latest page insights/latest. The page member is written last, in section P3.14's order. Every rule is met; a composition without the member encodes byte for byte as at 8.12."
+    },
+    {
+      "id": "profile-server-app-host/reject-subscription-page-undeclared",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-subscription-page-undeclared.json",
+      "sha256": "f240cfdf2a277b76735cbc69ff93717196a9c2869e11a9d234c085d2233bfdd8",
+      "reject": "subscription-page-undeclared",
+      "detect": "profile",
+      "description": "The morning subscription of the subscription-page vector naming the page board, which the composition declares and another narrative serves, not the narrative of the subscription's producer (section P4.123, 8.13). Every other rule is met; a link to it would open a report other than the one the delivery announces."
+    },
+    {
+      "id": "profile-server-app-host/reject-subscription-page-undeclared-dated",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-subscription-page-undeclared-dated.json",
+      "sha256": "8f9799e96057e00b790de48f1ea6da16ffb50375df164af33593cff816dca123",
+      "reject": "subscription-page-undeclared",
+      "detect": "profile",
+      "description": "The morning subscription of the subscription-page vector naming insights/{date}, the page its producer's narrative serves dated (section P4.123, 8.13). The narrative declares the page, but it selects by an address the delivery does not carry, so a link to it could name no value."
     },
     {
       "id": "profile-server-app-host/forecasts",

@@ -1,6 +1,6 @@
 # forge composition profile — `server-app-host`
 
-**Profile version 8.12.** forge's evaluator profile of the **App-composition wire specification, format version 1**
+**Profile version 8.13.** forge's evaluator profile of the **App-composition wire specification, format version 1**
 (<https://github.com/Fuaran-Build/fuaran-app-composition-specification>, cited throughout as *core*). Sections §P1–§P9 are **normative** within this profile. §P0 and Appendix P-A
 are not.
 
@@ -47,7 +47,7 @@ Each shape this profile fills in is the core's, cited by its section: the root (
 | | |
 |---|---|
 | Profile identifier | `server-app-host` |
-| Profile version | 8.12 |
+| Profile version | 8.13 |
 | Profile kind | vocabulary (core §8.6) |
 | Core | App-composition wire specification, format version 1 — <https://github.com/Fuaran-Build/fuaran-app-composition-specification> |
 | Core version | 1 |
@@ -761,6 +761,18 @@ does not carry, and one page named by two narratives stay `narrative-page-invali
 under no address is `narrative-malformed` (§P4.24), as `pageCapture` without one is; and §P4.22 and §P4.99 read each page
 of the set as they read `page`. Every 8.11 composition carries no `pages`, so it encodes byte for byte as before and is
 valid at 8.12 with the same verdict and the same meaning, and a host serves its pages as before.
+
+**8.12 → 8.13 lets a standing subscription name the page its report is read at, additively.** Until 8.13 a delivered
+report said that it existed and, unless the host's own producer named a path, gave no way to open it: a composition
+could not ask for the link. 8.13 adds the OPTIONAL member `page` to §P3.14, the `id` of a page the narrative of the
+subscription's producer serves, and a host links the delivery to it under the deployment's `PublicBaseUrl` (§P2.5.4).
+A permalink page is linked by the stored id of the narrative the delivery announces, so the link opens that narrative
+whatever is published after it; a latest page is linked at its route. A deployment with no public base URL delivers no
+link, and its host says so when it starts. One rule and its class are added: a subscription names only a page its
+producer's narrative serves as its latest or by permalink (§P4.123, `subscription-page-undeclared`); a dated page is
+refused there too, since a delivery carries no address to select it by. Every 8.12 composition carries no `page` on a
+subscription, so it encodes byte for byte as before and is valid at 8.13 with the same verdict and the same meaning, and
+a host delivers its subscriptions as before.
 
 ## §P2. Token vocabularies
 
@@ -2161,6 +2173,7 @@ it may do with one setting.
 | `operationalRecipientsSetting` | string | OPTIONAL (8.10); carried only beside `audience`, never beside `operationalRecipients` (§P4.105, §P4.122) |
 | `format` | profile token (§P2.18) | REQUIRED |
 | `digest` | digest object | OPTIONAL (7.7); absent when the email carries only where to read the report |
+| `page` | string | OPTIONAL (8.13); absent when the delivery links to no page (§P4.123) |
 
 A parameter object is `{ "name": string, "value": string }`, both REQUIRED, in that order.
 
@@ -2198,6 +2211,22 @@ carried by the composition. The value is the identities separated by `,`, each t
   the run and in the audit trail only, and none is dropped unrecorded.
 
 A subscription gives its operational recipients one way: by the list, by the setting, or not at all (§P4.122).
+
+`page`, when present (8.13), is the `id` of the page the subscription's report is read at: a `pageRef` the
+`groundedNarrative` its producer names (§P3.12) serves as its latest narrative, by its `page` without `pageCapture` or a
+`latest` entry of its `pages`, or by permalink, a `permalink` entry of its `pages` (§P3.4, §P4.123). A host puts in each
+delivery a link to that page under the deployment's `PublicBaseUrl` (§P2.5.4):
+
+- a latest page is linked at its route, and opens the run's newest narrative;
+- a permalink page is linked at its route with its capture filled by the id under which the narrative the delivery
+  announces is stored, so the link opens that narrative whatever the run publishes after it, and never whatever is
+  newest when the message is opened;
+- with no public base URL the delivery carries no link, and a host never invents a host name. It states a start-up
+  finding naming the subscription and the setting `PublicBaseUrl` when it starts, and starts all the same; the
+  subscription then delivers as one naming no page does.
+
+A subscription naming no page delivers exactly what it delivered before 8.13. A page changes where the delivery points,
+never what the subscription reports, stores or skips.
 
 A subscription binding no parameter omits `parameters`, and an empty `parameters` array is a malformed
 node. A subscription carries exactly one of `recipients` and `audience` (§P4.48): one carrying both says two
@@ -4009,6 +4038,18 @@ admitted: a failure is then recorded on the run and in the audit trail only (§P
 carrying both `recipients` and `audience`, and one §P4.105 refuses for carrying either member beside no audience, is not
 also refused here. Refused once per subscription.
 
+### §P4.123 A subscription's page is one its producer's narrative serves — `subscription-page-undeclared`
+
+A `standingSubscription`'s `page` (8.13) is the `id` of a `pageRef` that the `groundedNarrative` named by its
+`producer`'s `narrative` serves as its latest narrative or by permalink: the narrative's `page` when it carries no
+`pageCapture`, or the `page` of a `latest` or `permalink` entry of its `pages` (§P3.4). Any other page is refused,
+naming the subscription and the page: a page no declared narrative serves, one another narrative serves, and a page the
+producer's narrative serves dated, by `pageCapture` or a `dated` entry. A link to a page the narrative does not serve
+would open something other than the report the delivery announces; and a dated page selects by an address the delivery
+does not carry, so its link could name no value, while the permalink page names the delivered narrative itself. A
+subscription whose `producer` names no `reportProducer`, or whose producer's
+`narrative` names no `groundedNarrative`, is §P4.46's, and is not also refused here. Refused once per subscription.
+
 ## §P5. Extension
 
 This profile registers no extension declaration of its own. The core registry (core §7.4) applies
@@ -4031,7 +4072,7 @@ the profile by name. It carries every `core` obligation (core §2.1) and additio
   `referenceData`, `dataDelivery`, `entityReads`, `reportTemplate`, `reportProducer`,
   `subscriptionPrincipal`, `standingSubscription`, `factBrowse`, `theme`, `uiControl`, `datasetModel`,
   `storedPage`, `knowledgeCollection`, `answerGate`, `forecasts`, `narrativeLearning`, `delegateFacts`, `declassificationRoutine` and `modelledFacts` (§P3), and the `content` member of `layoutRef` and `pageRef` (§P3.18);
-- enforces §P4.1–§P4.3, §P4.5, §P4.7–§P4.55 and §P4.57–§P4.122, builds each project the root declares as §P4.56 obliges,
+- enforces §P4.1–§P4.3, §P4.5, §P4.7–§P4.55 and §P4.57–§P4.123, builds each project the root declares as §P4.56 obliges,
   checks an assistant's answers in the mode a declared answer gate names as §P3.22 obliges,
   declares a composition's forecasts and builds their calendar from its dataset as §P3.23 obliges,
   learns from its narratives' refused claims where a learning loop is declared, as §P3.24 obliges,
