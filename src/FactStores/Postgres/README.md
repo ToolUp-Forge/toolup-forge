@@ -233,8 +233,11 @@ and the test pack asserts each one binds it.
   that leads with the scope tied with the primary key, and the smallest won:
   on PostgreSQL 16 a write's already-stored check of 20,000 ids walked the
   scope's 20,000 rows once per id, 50 s, where the primary key answers in
-  milliseconds. The as-of read's fetch of superseded facts by id binds it the
-  same way.
+  milliseconds. The as-of read's fetch of superseded facts by id, the read of
+  one fact by id and the read of one lineage bind it the same way: on
+  PostgreSQL 17 either single read of a scope written after the last
+  `ANALYZE` examined the scope's 20,000 rows (590 buffers) through the span
+  index, where the primary key or the lineage index examines one.
 - **Batches are all-or-nothing.** A malformed batch is refused before any
   write, naming offenders by position (the `BlobFactStore` message); a
   storage failure rolls the whole batch back.

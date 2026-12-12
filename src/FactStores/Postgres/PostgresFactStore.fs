@@ -548,9 +548,10 @@ LIMIT @k"""
         let clauses = filterClauses table "f" filter
         $"SELECT f.payload, f.fact_id FROM {table} f WHERE f.scope = @scope AND f.as_of_ticks <= @t{clauses}"
 
-    /// One fact by content address.
+    /// One fact by content address, from the primary key whatever the
+    /// table's statistics say (`scopeOnce`).
     let getById (table: string) =
-        $"SELECT payload, fact_id FROM {table} WHERE scope = @scope AND fact_id = @fact_id"
+        $"SELECT payload, fact_id FROM {table} WHERE scope = {scopeOnce} AND fact_id = @fact_id"
 
     /// The rows of the scope whose `key` is one of the array `@keys`,
     /// projected to `columns`: one probe per element, each a lateral
@@ -582,9 +583,10 @@ LIMIT @k"""
     let headsOf (table: string) =
         probeEach table [ "payload"; "fact_id" ] "lineages" "lineage_hash" " AND r.is_head"
 
-    /// Every fact of one lineage.
+    /// Every fact of one lineage, from the lineage index whatever the
+    /// table's statistics say (`scopeOnce`).
     let lineage (table: string) =
-        $"SELECT payload, fact_id FROM {table} WHERE scope = @scope AND lineage_hash = @lineage"
+        $"SELECT payload, fact_id FROM {table} WHERE scope = {scopeOnce} AND lineage_hash = @lineage"
 
     /// Clear the head flag of heads a batch superseded — conditional on
     /// the flag still being set, so a head a concurrent writer already

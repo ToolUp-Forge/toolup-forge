@@ -820,9 +820,24 @@ let internal buffersRead (planJson: string) : int64 =
         else
             pages plan)
 
+/// The executed plan of a statement that takes the scope and the parameters
+/// `bind` adds; rolled back, so a write changes nothing.
+let private explainBound (dataSource: NpgsqlDataSource) (scope: string) (sql: string) (bind: NpgsqlCommand -> unit) = async {
+    use! conn = dataSource.OpenConnectionAsync().AsTask() |> Async.AwaitTask
+    use! tx = conn.BeginTransactionAsync().AsTask() |> Async.AwaitTask
+
+    use cmd =
+        new NpgsqlCommand("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + sql, conn, tx)
+
+    cmd.Parameters.AddWithValue("scope", scope) |> ignore
+    bind cmd
+    let! plan = cmd.ExecuteScalarAsync() |> Async.AwaitTask
+    do! tx.RollbackAsync() |> Async.AwaitTask
+    return string plan
+}
+
 /// The executed plan of a statement that takes the scope and one text-array
-/// parameter `name`, bound as the stores bind it; rolled back, so a write
-/// changes nothing.
+/// parameter `name`, bound as the stores bind it.
 let internal explainList
     (dataSource: NpgsqlDataSource)
     (scope: string)
@@ -830,15 +845,7 @@ let internal explainList
     (name: string)
     (values: string list)
     =
-    async {
-        use! conn = dataSource.OpenConnectionAsync().AsTask() |> Async.AwaitTask
-        use! tx = conn.BeginTransactionAsync().AsTask() |> Async.AwaitTask
-
-        use cmd =
-            new NpgsqlCommand("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + sql, conn, tx)
-
-        cmd.Parameters.AddWithValue("scope", scope) |> ignore
-
+    explainBound dataSource scope sql (fun cmd ->
         cmd.Parameters.Add(
             NpgsqlParameter(
                 name,
@@ -846,12 +853,12 @@ let internal explainList
                 Value = Array.ofList values
             )
         )
-        |> ignore
+        |> ignore)
 
-        let! plan = cmd.ExecuteScalarAsync() |> Async.AwaitTask
-        do! tx.RollbackAsync() |> Async.AwaitTask
-        return string plan
-    }
+/// The executed plan of a statement that takes the scope and one text
+/// parameter `name`.
+let internal explainOne (dataSource: NpgsqlDataSource) (scope: string) (sql: string) (name: string) (value: string) =
+    explainBound dataSource scope sql (fun cmd -> cmd.Parameters.AddWithValue(name, value) |> ignore)
 
 /// Every scan node of an executed plan as (node type, index
 /// name), so a case can say WHICH index answered and whether it was
@@ -1955,6 +1962,49 @@ let private liveTests (conn: string) =
         use cmd = dataSource.CreateCommand sql
         let! _ = cmd.ExecuteNonQueryAsync() |> Async.AwaitTask
         ()
+    }
+
+    // A table whose statistics were gathered while it held a few small
+    // scopes, every one of them in the most-common list, so a scope written
+    // after is costed as about one row; then 20,000 rows in that scope, all
+    // at one transaction time, which leaves the index on (scope, as_of_ticks)
+    // a fraction of the primary key's size. Answers the scope.
+    let unseenScope (table: string) = async {
+        do! execute (sprintf "DROP TABLE IF EXISTS %s CASCADE" table)
+
+        use _ =
+            PostgresFactStore.createWithDataSource
+                dataSource
+                { liveOptions with Table = table }
+                (events ())
+                None
+                (fun () -> DateTime.UtcNow)
+
+        do! execute (sprintf "ALTER TABLE %s SET (autovacuum_enabled = false)" table)
+
+        // Rows in the table's own shape, written in SQL: the plan of
+        // the lookups is under test, not the write.
+        let load (scopeOf: string) (asOf: string) (count: int) = async {
+            use cmd =
+                dataSource.CreateCommand(
+                    sprintf
+                        "INSERT INTO %s (scope, fact_id, hierarchy, path, metric, period_from_ticks, period_to_ticks, method_identity, lineage_hash, as_of_ticks, as_of, supersedes, is_head, magnitude, payload) SELECT %s, md5('f' || i), 'geography', ARRAY['s' || i], 'load', i, i + 864000000000, 'rollup', md5('l' || %s || i), %s, now(), NULL, true, i, '{}' FROM generate_series(1, @count) i"
+                        table
+                        scopeOf
+                        scopeOf
+                        asOf
+                )
+
+            cmd.Parameters.AddWithValue("count", count) |> ignore
+            let! _ = cmd.ExecuteNonQueryAsync() |> Async.AwaitTask
+            return ()
+        }
+
+        do! load "'team-' || (i % 50)" "i" 550
+        do! execute (sprintf "ANALYZE %s" table)
+        let scope = "unseen-" + Guid.NewGuid().ToString("N").Substring(0, 12)
+        do! load (sprintf "'%s'" scope) "42" 20_000
+        return scope
     }
 
     let writerFactory =
@@ -3143,47 +3193,7 @@ let private liveTests (conn: string) =
                 "a write's lookups by id in a scope the statistics have not seen probe the primary key or the head index"
             <| async {
                 let table = TestTable + "_unseen"
-                do! execute (sprintf "DROP TABLE IF EXISTS %s CASCADE" table)
-
-                use _ =
-                    PostgresFactStore.createWithDataSource
-                        dataSource
-                        { liveOptions with Table = table }
-                        (events ())
-                        None
-                        (fun () -> DateTime.UtcNow)
-
-                do! execute (sprintf "ALTER TABLE %s SET (autovacuum_enabled = false)" table)
-
-                // Rows in the table's own shape, written in SQL: the plan of
-                // the lookups is under test, not the write.
-                let load (scopeOf: string) (asOf: string) (count: int) = async {
-                    use cmd =
-                        dataSource.CreateCommand(
-                            sprintf
-                                "INSERT INTO %s (scope, fact_id, hierarchy, path, metric, period_from_ticks, period_to_ticks, method_identity, lineage_hash, as_of_ticks, as_of, supersedes, is_head, magnitude, payload) SELECT %s, md5('f' || i), 'geography', ARRAY['s' || i], 'load', i, i + 864000000000, 'rollup', md5('l' || %s || i), %s, now(), NULL, true, i, '{}' FROM generate_series(1, @count) i"
-                                table
-                                scopeOf
-                                scopeOf
-                                asOf
-                        )
-
-                    cmd.Parameters.AddWithValue("count", count) |> ignore
-                    let! _ = cmd.ExecuteNonQueryAsync() |> Async.AwaitTask
-                    return ()
-                }
-
-                // The statistics are gathered while the table holds a few
-                // small scopes, every one of them in the most-common list, so
-                // a scope written after is costed as about one row. The scope
-                // under test is then written as one batch, all at one
-                // transaction time, which leaves the index on (scope,
-                // as_of_ticks) a fraction of the primary key's size.
-                do! load "'team-' || (i % 50)" "i" 550
-                do! execute (sprintf "ANALYZE %s" table)
-                let scope = "unseen-" + Guid.NewGuid().ToString("N").Substring(0, 12)
-                do! load (sprintf "'%s'" scope) "42" 20_000
-
+                let! scope = unseenScope table
                 let ids = [ for _ in 1..200 -> Guid.NewGuid().ToString("N") ]
                 let explain = explainList dataSource scope
                 let probes = set [ table + "_pkey"; table + "_head_idx" ]
@@ -3218,6 +3228,54 @@ let private liveTests (conn: string) =
                         rows
                         (int64 (2 * ids.Length))
                         (statement + ": a bounded number of rows per id")
+
+                do! execute (sprintf "DROP TABLE IF EXISTS %s CASCADE" table)
+            }
+
+            testCaseAsync
+                "a read of one fact or one lineage in a scope the statistics have not seen probes the primary key or the lineage index"
+            <| async {
+                let table = TestTable + "_unseen_one"
+                let! scope = unseenScope table
+
+                let md5 (text: string) =
+                    Convert.ToHexStringLower(Security.Cryptography.MD5.HashData(Encoding.UTF8.GetBytes text))
+
+                let explain = explainOne dataSource scope
+
+                // Both are measured before either is judged, so a failure
+                // shows each statement's plan.
+                let! measured =
+                    [
+                        "read by id", Sql.getById table, "fact_id", md5 "f5", table + "_pkey"
+                        "read of a lineage",
+                        Sql.lineage table,
+                        "lineage",
+                        md5 ("l" + scope + "5"),
+                        table + "_lineage_idx"
+                    ]
+                    |> List.map (fun (statement, sql, name, value, index) -> async {
+                        let! plan = explain sql name value
+                        let indexes = scanNodes plan |> List.map snd |> List.filter (fun i -> i <> "")
+                        let rows, sequential = touchedRows plan
+                        let pages = buffersRead plan
+
+                        printfn
+                            "Unseen scope: the %s examined %d rows (%d buffers); indexes %A"
+                            statement
+                            rows
+                            pages
+                            indexes
+
+                        return statement, index, indexes, rows, sequential, pages
+                    })
+                    |> Async.Sequential
+
+                for statement, index, indexes, rows, sequential, pages in measured do
+                    Expect.isFalse sequential (statement + ": no sequential scan")
+                    Expect.equal indexes [ index ] (statement + ": the index on (scope, key) answers it")
+                    Expect.equal rows 1L (statement + ": the one stored row, and no other, is examined")
+                    Expect.isLessThanOrEqual pages 10L (statement + ": a few pages, not the scope's")
 
                 do! execute (sprintf "DROP TABLE IF EXISTS %s CASCADE" table)
             }
