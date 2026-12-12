@@ -16,8 +16,8 @@ module ToolUp.Platform.ConfigKeys
 [<Literal>]
 let PlatformModuleKey = "_platform"
 
-/// Field keys for the SDK-shipped per-team branding fields
-/// (Phase 5e). These live on the reserved `_platform` schema — the
+/// Field keys for the SDK-shipped per-team branding fields.
+/// These live on the reserved `_platform` schema — the
 /// existing Platform Defaults admin tab — and are merged in by
 /// `compose` only when the deployment is team-scoped. The client
 /// shell resolves them via `Branding.resolve` against the prefetched
@@ -38,7 +38,7 @@ module BrandingKeys =
     [<Literal>]
     let FaviconUrl = "faviconUrl"
 
-    // Phase 223 — full allow-listed palette (colours only; never fonts or
+    // Full allow-listed palette (colours only; never fonts or
     // component shape). Each drives the matching client-toolkit/shell theming
     // token at :root, so a team's override re-skins the whole client surface.
     [<Literal>]
@@ -81,11 +81,11 @@ module NotificationPrefsKeys =
     [<Literal>]
     let PushEnabled = "push.enabled"
 
-    /// Phase 827 — team-wide kill switch for transactional WhatsApp.
+    /// Team-wide kill switch for transactional WhatsApp.
     [<Literal>]
     let WhatsAppEnabled = "whatsapp.enabled"
 
-    /// Phase 30d — per-scope upper bound on
+    /// Per-scope upper bound on
     /// `IDataCatalog.GetSyntheticSample`'s row `count`.
     /// `ModulePermission.SchemaOnly` partner-sandbox callers cannot
     /// exceed this value (the catalog gate clamps before generation).
@@ -139,7 +139,7 @@ type ConfigKeyType =
     /// to the descriptor's `Default`.
     | EnumKey of choices: string list
 
-/// Phase 719 — the token set the enabled/disabled reader family accepts,
+/// The token set the enabled/disabled reader family accepts,
 /// declared once because the readers accept it once.
 ///
 /// `ServerConfig.fromEnv`'s `enabledDisabledTokens` maps six spellings
@@ -435,7 +435,7 @@ let EscapeHatchCategory = "Security preflight escape hatches"
 [<Literal>]
 let ManifestSchemaProperty = "$schema"
 
-/// Phase 700 — the second non-registry property a deployment
+/// The second non-registry property a deployment
 /// configuration manifest may carry: the name of the configuration
 /// profile it imports.
 ///
@@ -611,7 +611,7 @@ module Names =
     let acceptInviteByEmailWithoutDirectory =
         "TOOLUP_ACCEPT_INVITE_BY_EMAIL_WITHOUT_DIRECTORY"
 
-    // --- Phase 547.C: inviter notification on pending-invite expiry ---
+    // --- inviter notification on pending-invite expiry ---
     [<Literal>]
     let notifyInviterOnInviteExpiry = "TOOLUP_NOTIFY_INVITER_ON_INVITE_EXPIRY"
 
@@ -623,11 +623,11 @@ module Names =
     let acceptInMemoryOAuthStateMultiInstance =
         "TOOLUP_ACCEPT_INMEMORY_OAUTH_STATE_MULTI_INSTANCE"
 
-    // --- Phase 460: share-token signing-key governance ---
+    // --- share-token signing-key governance ---
     [<Literal>]
     let acceptEphemeralShareTokenKey = "TOOLUP_ACCEPT_EPHEMERAL_SHARE_TOKEN_KEY"
 
-    // --- Phase 689: keys previously read with no descriptor ---
+    // --- keys previously read with no descriptor ---
     [<Literal>]
     let shareTokenStore = "TOOLUP_SHARE_TOKEN_STORE"
 
@@ -724,7 +724,7 @@ module Names =
     [<Literal>]
     let teamCreationPolicy = "TOOLUP_TEAM_CREATION_POLICY"
 
-    // --- Phase 549: direct-add membership existence proof ---
+    // --- direct-add membership existence proof ---
     [<Literal>]
     let requireDirectoryProofForDirectAdd =
         "TOOLUP_REQUIRE_DIRECTORY_PROOF_FOR_DIRECT_ADD"
@@ -757,7 +757,7 @@ module Names =
     let acceptPlaintextSecretsInAuthMode =
         "TOOLUP_ACCEPT_PLAINTEXT_SECRETS_IN_AUTH_MODE"
 
-    /// Phase 457 — the second spelling of the acknowledgement above, and
+    /// The second spelling of the acknowledgement above, and
     /// deliberately not a second FACT: both feed the one
     /// `ServerConfig.RiskAcknowledgements.AcceptPlaintextSecretsWhenAuthRequired` field, so the
     /// three plaintext-secret validators cannot disagree about whether an
@@ -896,7 +896,7 @@ module Names =
     [<Literal>]
     let ragRefuseOnIndexCorruption = "TOOLUP_RAG_REFUSE_ON_INDEX_CORRUPTION"
 
-    // Phase 671 — the embedding-provider cluster read by
+    // The embedding-provider cluster read by
     // `EmbeddingProviderEnv.fromEnv` and the companions it resolves.
     // The API key is NOT here and never will be: an API-keyed embedding
     // companion reads its key through `ISecretStore`, not the
@@ -924,6 +924,12 @@ module Names =
 
     [<Literal>]
     let azureKeyVaultUrl = "TOOLUP_AZURE_KEY_VAULT_URL"
+
+    /// The key id of the signer grounding certificates are signed with. A
+    /// fact-tier deployment outside a local loopback run that composes a
+    /// signer refuses to start without it.
+    [<Literal>]
+    let groundingCertificateSigningKey = "TOOLUP_GROUNDING_CERTIFICATE_SIGNING_KEY"
 
     [<Literal>]
     let gcpProjectId = "TOOLUP_GCP_PROJECT_ID"
@@ -1048,15 +1054,15 @@ module Names =
     [<Literal>]
     let sendGridEndpoint = "TOOLUP_SENDGRID_ENDPOINT"
 
-    /// Phase 6f.C — the Meta WhatsApp Business Cloud sink's phone number id.
+    /// The Meta WhatsApp Business Cloud sink's phone number id.
     [<Literal>]
     let metaWhatsAppPhoneNumberId = "TOOLUP_META_WHATSAPP_PHONE_NUMBER_ID"
 
-    /// Phase 6f.C — Graph API version override for the Meta WhatsApp sink.
+    /// Graph API version override for the Meta WhatsApp sink.
     [<Literal>]
     let metaWhatsAppGraphApiVersion = "TOOLUP_META_WHATSAPP_GRAPH_API_VERSION"
 
-    /// Phase 6f.C — Graph API base-URL override for the Meta WhatsApp sink.
+    /// Graph API base-URL override for the Meta WhatsApp sink.
     [<Literal>]
     let metaWhatsAppEndpoint = "TOOLUP_META_WHATSAPP_ENDPOINT"
 
@@ -1069,11 +1075,11 @@ module Names =
     [<Literal>]
     let twilioEndpoint = "TOOLUP_TWILIO_ENDPOINT"
 
-    /// WhatsApp sender number (E.164) for the Twilio WhatsApp sink (Phase 6f.B).
+    /// WhatsApp sender number (E.164) for the Twilio WhatsApp sink.
     [<Literal>]
     let twilioWhatsAppFrom = "TOOLUP_TWILIO_WHATSAPP_FROM"
 
-    /// Template-name to Twilio content-SID map for the Twilio WhatsApp sink (Phase 6f.B).
+    /// Template-name to Twilio content-SID map for the Twilio WhatsApp sink.
     [<Literal>]
     let twilioWhatsAppContentSids = "TOOLUP_TWILIO_WHATSAPP_CONTENT_SIDS"
 
@@ -1122,7 +1128,7 @@ module Names =
     let pgvectorConnectionString = "TOOLUP_PGVECTOR_CONNECTION_STRING"
 
     /// Test- and evaluation-only: the live PostgreSQL connection string for
-    /// the full-text keyword-index companion (Phase 893).
+    /// the full-text keyword-index companion.
     [<Literal>]
     let pgFullTextConnectionString = "TOOLUP_PG_FULLTEXT_CONNECTION_STRING"
 
@@ -1135,7 +1141,7 @@ module Names =
     [<Literal>]
     let regenConfigReference = "TOOLUP_REGEN_CONFIG_REFERENCE"
 
-    // Phase 213 — the Core-Web-Vitals budget gate's three inputs. Build-time
+    // The Core-Web-Vitals budget gate's three inputs. Build-time
     // only: the VerifyCoreWebVitalsBudget target reads them, and a running
     // deployment never consults any of the three.
 
@@ -1148,7 +1154,7 @@ module Names =
     [<Literal>]
     let cwvServerMetrics = "TOOLUP_CWV_SERVER_METRICS"
 
-    // Phase 192 — the cold-start / hot-path perf-budget gate's two inputs.
+    // The cold-start / hot-path perf-budget gate's two inputs.
     // Build-time only, exactly as the three above: the VerifyPerfBudget
     // target reads them, and a running deployment never consults either.
 
@@ -1158,7 +1164,7 @@ module Names =
     [<Literal>]
     let perfMeasurements = "TOOLUP_PERF_MEASUREMENTS"
 
-    // Phase 831 — the Microsoft Graph calendar-bridge companion's
+    // The Microsoft Graph calendar-bridge companion's
     // settings. The client secret and the webhook client-state secret are
     // NOT here: both resolve per call through ISecretStore.
 
@@ -1182,7 +1188,7 @@ module Names =
     [<Literal>]
     let msGraphCalendarEndpoint = "TOOLUP_MSGRAPH_CALENDAR_ENDPOINT"
 
-    // Phase 20a — the CalDAV calendar-bridge companion's settings. The
+    // The CalDAV calendar-bridge companion's settings. The
     // password / app-password is NOT here: it resolves per call through
     // ISecretStore, so rotation flows through without a restart.
 
@@ -1198,7 +1204,7 @@ module Names =
     [<Literal>]
     let calDavEndpoint = "TOOLUP_CALDAV_ENDPOINT"
 
-    // Phase 514 — the conversation eval harness's live arms. Eval-time
+    // The conversation eval harness's live arms. Eval-time
     // only: `ToolUp.AI.Evaluation` reads them, and a running deployment
     // never consults any of the four.
 
@@ -1454,7 +1460,7 @@ let keys: ConfigKey list = [
         EnvVar = Names.logLevel
         Description =
             "Floor for the default ConsoleLogger. Error is never silenced. An unrecognised value warns and uses Info."
-        // Phase 719 — `LogLevel.tryParse` also takes `trace` and
+        // `LogLevel.tryParse` also takes `trace` and
         // `warning`, and compares lowercased. Declared lowercase like
         // every other enum in the registry, so the generated schema
         // states the canonical spelling the readers normalise to.
@@ -1585,8 +1591,8 @@ let keys: ConfigKey list = [
     {
         EnvVar = Names.distributedLock
         Description =
-            "Phase 9i — selects the IDistributedLock backend (the SDK-wide cross-instance lease primitive). 'redis' requires TOOLUP_REDIS_CONNECTION; unset uses InProcessDistributedLock, which is correct for a single instance and excludes nothing across replicas. Read by DistributedLockSelection.fromEnv, which the composition root threads its companion resolvers into."
-        // Phase 719 — `DistributedLockSelection.fromEnv` also takes the
+            "Selects the IDistributedLock backend (the SDK-wide cross-instance lease primitive). 'redis' requires TOOLUP_REDIS_CONNECTION; unset uses InProcessDistributedLock, which is correct for a single instance and excludes nothing across replicas. Read by DistributedLockSelection.fromEnv, which the composition root threads its companion resolvers into."
+        // `DistributedLockSelection.fromEnv` also takes the
         // hyphenated spelling.
         Kind = ConfigKeyKind.EnumKey([ "inprocess"; "in-process"; "redis" ], Direction.Permissive, Some "inprocess")
         IsSecret = false
@@ -2430,7 +2436,7 @@ let keys: ConfigKey list = [
         EnvVar = Names.authCookieIssuance
         Description =
             "Issues the platform auth cookie alongside the bearer token, so SSE can authenticate without a query parameter."
-        // Phase 719 — `parseAuthCookieIssuance` reads its own list, which
+        // `parseAuthCookieIssuance` reads its own list, which
         // takes the numeric spellings and not `yes` / `no`. Declared as
         // the reader has it rather than as the shared family, so the
         // schema neither refuses `1` nor offers `yes`.
@@ -2470,7 +2476,7 @@ let keys: ConfigKey list = [
         EnvVar = Names.requireDirectoryProofForDirectAdd
         Description =
             "Requires a directory existence proof before a direct member add writes a membership row (refuses unknown ids; needs an IUserDirectory)."
-        // Phase 549 gave this key its own list deliberately:
+        // This key has its own list deliberately:
         // it takes the boolean spellings an operator reaches for on a
         // `REQUIRE_*` variable AS WELL AS the enabled/disabled family.
         // Ten tokens, declared because ten are read.
@@ -3013,6 +3019,15 @@ let keys: ConfigKey list = [
         Seal = SealPosture.SealValue
     }
     {
+        EnvVar = Names.groundingCertificateSigningKey
+        Description =
+            "Key id of the IArtefactSigner that signs grounding certificates, as its KeyId reports it: an ISecretStore key id for the in-process signer, or the key name or id a key-management signer is built over. Unset, a local loopback run keeps the development signer its composition provides; outside one, a host with a fact tier and a composed signer refuses to start."
+        Kind = ConfigKeyKind.StringKey None
+        IsSecret = false
+        Category = "Storage & secrets"
+        Seal = SealPosture.SealValue
+    }
+    {
         EnvVar = Names.gcpProjectId
         Description = "GCP project id for the Secret Manager and Cloud Storage companions."
         Kind = ConfigKeyKind.StringKey None
@@ -3357,7 +3372,7 @@ let keys: ConfigKey list = [
         Category = ToolingCategory
         Seal = SealPosture.Unsealed "read by build, test and analyzer tooling, never by a running server"
     }
-    // --- Phase 831: the Microsoft Graph calendar bridge ---
+    // --- the Microsoft Graph calendar bridge ---
     {
         EnvVar = Names.msGraphCalendarClientId
         Description =
@@ -3394,7 +3409,7 @@ let keys: ConfigKey list = [
         Category = "Platform subsystems"
         Seal = SealPosture.SealValue
     }
-    // --- Phase 20a: the CalDAV calendar bridge ---
+    // --- the CalDAV calendar bridge ---
     {
         EnvVar = Names.calDavUrl
         Description =
@@ -3421,7 +3436,7 @@ let keys: ConfigKey list = [
         Category = "Platform subsystems"
         Seal = SealPosture.SealValue
     }
-    // --- Phase 514: the conversation eval harness's live arms ---
+    // --- the conversation eval harness's live arms ---
     {
         EnvVar = Names.aiEvalProvider
         Description =
@@ -3485,7 +3500,7 @@ let key (envVar: string) : ConfigKey =
 /// and a manifest naming a registered-but-unbindable key warns at startup
 /// naming the migration it waits on.
 ///
-/// This is the Phase 71.A `ServerConfig.fromEnv` cluster — the largest
+/// This is the `ServerConfig.fromEnv` cluster — the largest
 /// single reader in the SDK, migrated wholesale because its ~40 private
 /// parsers all funnel through one env-read helper. The remaining
 /// `*FromEnv` readers and env-reading validators migrate in family
@@ -3501,7 +3516,7 @@ let key (envVar: string) : ConfigKey =
 /// reason. **`TOOLUP_CONFIG_FILE`**: a manifest cannot name its own
 /// location, which is already resolved by the time the file is read, so
 /// the loader refuses that key by name rather than warning about a
-/// migration that will never come. **`TOOLUP_PROFILE`** (Phase 700): the
+/// migration that will never come. **`TOOLUP_PROFILE`**: the
 /// same shape one rung lower — a manifest states the profile it imports
 /// with its `"$profile"` entry, and admitting the env-var spelling as
 /// well would be two ways to say one thing.
@@ -3566,6 +3581,7 @@ let manifestBindable: Set<string> =
         Names.eventStore
         Names.eventTriggerCatchUp
         Names.externalContactStore
+        Names.groundingCertificateSigningKey
         Names.healthStateTracking
         Names.includePlatformDefaults
         Names.initialPlatformAdmin
@@ -3640,6 +3656,16 @@ let manifestBindable: Set<string> =
 /// manifest. Drives the generated reference's column and the loader's
 /// registered-but-not-yet-bindable warning.
 let isManifestBindable (envVar: string) : bool = Set.contains envVar manifestBindable
+
+/// The keys whose requirement depends on where the host runs: optional in a
+/// local loopback run, required outside one when the composition needs them.
+/// No reader refuses them as it resolves the configuration; a configuration
+/// validator the composition registers judges each at start, so the boot
+/// preflight and `--validate-config` report it. The environment profile
+/// states each with a rule naming its `validate-config` check rather than as
+/// `required`, since whether it is required is not a fact of the key alone.
+let judgedByPosture: Set<string> =
+    Set.ofList [ Names.groundingCertificateSigningKey ]
 
 /// The keys read by the build, test and analyzer tooling rather than by a
 /// running server — **derived** from `ToolingCategory`, never listed a
@@ -3802,7 +3828,7 @@ let intKeyRuleFor (envVar: string) : IntKeyRule =
     |> Option.bind intKeyRuleOf
     |> Option.defaultValue (IntKeyRule.unconstrained envVar)
 
-// ─── Phase 700 — configuration profiles ──────────────────────────────
+// ─── Configuration profiles ──────────────────────────────────────────
 //
 // The operator surface is ~180 keys. Almost none of them are chosen
 // independently: a deployment behind a load balancer needs a
@@ -3870,7 +3896,7 @@ let builtInProfiles: ConfigProfile list = [
         Requires = []
         Values = [
             Names.replicaCount, "1"
-            // Phase 719 — `inprocess`, not `inmemory`. The bundle shipped
+            // `inprocess`, not `inmemory`. The bundle shipped
             // a token `NotificationChannel.fromEnv` has never accepted:
             // it fell through the resolver lookup, warned "not
             // recognised", and landed on the in-process channel by the
@@ -3879,7 +3905,7 @@ let builtInProfiles: ConfigProfile list = [
             // corrected declaration made it visible.
             Names.notificationChannel, "inprocess"
             Names.distributedLock, "inprocess"
-            // Phase 719 — lowercase, with the rest of the registry. The
+            // Lowercase, with the rest of the registry. The
             // reader compared case-insensitively either way; the schema's
             // `enum` does not.
             Names.logLevel, "debug"
@@ -4039,7 +4065,7 @@ module ReferenceDoc =
     open System
     open System.Text
 
-    /// Phase 465 — an int key renders its declared value contract beside
+    /// An int key renders its declared value contract beside
     /// the type, from the same `intKeyRules` row the preflight refuses
     /// against. The descriptor rather than its `Type` is the argument
     /// because the rule is keyed by name; the alternative is an operator
@@ -4115,7 +4141,7 @@ module ReferenceDoc =
 
         sb.AppendLine "" |> ignore
 
-        // Phase 700 — the profiles, rendered from the same registry data
+        // The profiles, rendered from the same registry data
         // as everything else above. A bundle stated in a doc and defined
         // in code would be two sources of truth for one fact; this is the
         // projection of the definition.
@@ -4197,7 +4223,7 @@ module ReferenceDoc =
                 // column says "never" rather than "no" — the two are
                 // different facts and an operator reading "no" would
                 // reasonably wait for a migration that will never come.
-                // Phase 698 — a TOOLING key reads `n/a`, not `pending`.
+                // A TOOLING key reads `n/a`, not `pending`.
                 // `pending` promises a reader that will migrate; for a key
                 // the build, the test run or the analyzer reads and no
                 // server ever does, no such reader exists and the promise
@@ -4347,7 +4373,7 @@ module ConfigSchema =
                 string c)
         |> String.concat ""
 
-    /// Phase 719 — the instance constraint for an integer-valued key,
+    /// The instance constraint for an integer-valued key,
     /// read off the SAME `intKeyRules` row the preflight refuses against
     /// and the reference doc's Type column describes.
     ///
@@ -4358,7 +4384,7 @@ module ConfigSchema =
     /// fractional value `TOOLUP_STORE_EVICTION_MINUTES` accepts because
     /// its reader is `Double.TryParse` — so an editor validating a
     /// manifest flagged the value the deployment was already running on.
-    /// Phase 465 declared both facts; nothing read them here.
+    /// The registry declared both facts; nothing read them here.
     ///
     /// The pattern constrains only the STRING arm (a `pattern` keyword
     /// ignores every non-string instance), which is why `3` stays valid
@@ -4463,7 +4489,7 @@ module ConfigSchema =
                     "Optional pointer to this schema, so an editor validates the manifest as it is typed. Tolerated by the loader and never bound to a config key."
             ]
 
-        // Phase 700 — the second tolerated non-registry property.
+        // The second tolerated non-registry property.
         // `additionalProperties: false` means an omitted property is an
         // editor error, so the schema has to admit `$profile` or it would
         // flag the very selection the reference doc tells operators to
@@ -4491,7 +4517,7 @@ module ConfigSchema =
 
         let description =
             sprintf
-                "A ToolUp deployment configuration manifest: one JSON file of canonical TOOLUP_* keys, resolved one rung below the environment, optionally importing a named configuration profile via $profile (which resolves one rung below the manifest, so every key set here beats it). It lists the %d keys a manifest may set today — a secret key is refused outright (set the environment variable instead), and a registered key whose reader has not migrated to the config-resolution seam is omitted until it can be honoured. Enum values are every spelling the key's reader accepts, alias spellings included (Phase 719 closed the gap where some were accepted but undeclared); the readers also compare case-insensitively, so a value flagged here for its LETTER CASE alone still boots — write it as listed. Full descriptions, defaults and per-key manifest status: docs/reference/config-reference.md."
+                "A ToolUp deployment configuration manifest: one JSON file of canonical TOOLUP_* keys, resolved one rung below the environment, optionally importing a named configuration profile via $profile (which resolves one rung below the manifest, so every key set here beats it). It lists the %d keys a manifest may set today — a secret key is refused outright (set the environment variable instead), and a registered key whose reader has not migrated to the config-resolution seam is omitted until it can be honoured. Enum values are every spelling the key's reader accepts, alias spellings included; the readers also compare case-insensitively, so a value flagged here for its LETTER CASE alone still boots — write it as listed. Full descriptions, defaults and per-key manifest status: docs/reference/config-reference.md."
                 bindable.Length
 
         let sb = StringBuilder()
@@ -4522,7 +4548,7 @@ module ConfigSchema =
         // committed bytes are identical on every platform.
         sb.ToString()
 
-/// Phase 765 — the registry's third projection, and the only one that is
+/// The registry's third projection, and the only one that is
 /// a COLUMN rather than a whole file.
 ///
 /// `docs/operations/env-vars.md` is the operator-facing page, and it is
@@ -4531,7 +4557,7 @@ module ConfigSchema =
 /// does not hold — the `ServerConfig` field the value binds to, and the
 /// reader's parse contract (`Positive integer 1–65535; out-of-range →
 /// fail loud`). Generating the page outright would delete both; leaving
-/// it entirely hand-authored is what let Phase 9m.C move
+/// it entirely hand-authored is what let a change move
 /// `TOOLUP_TRACE_CATEGORIES`'s description in the registry while the
 /// operations table went on describing it in one stale sentence.
 ///

@@ -3220,6 +3220,7 @@ ToolUp.Platform.ConfigKeys.intKeyRuleFor(System.String) : ToolUp.Platform.Config
 ToolUp.Platform.ConfigKeys.intKeyRules : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.ConfigKeys+IntKeyRule] { get }
 ToolUp.Platform.ConfigKeys.isManifestBindable(System.String) : System.Boolean
 ToolUp.Platform.ConfigKeys.isToolingKey(System.String) : System.Boolean
+ToolUp.Platform.ConfigKeys.judgedByPosture : Microsoft.FSharp.Collections.FSharpSet`1[System.String] { get }
 ToolUp.Platform.ConfigKeys.key(System.String) : ToolUp.Platform.ConfigKeys+ConfigKey
 ToolUp.Platform.ConfigKeys.keys : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.ConfigKeys+ConfigKey] { get }
 ToolUp.Platform.ConfigKeys.manifestBindable : Microsoft.FSharp.Collections.FSharpSet`1[System.String] { get }
@@ -3454,6 +3455,7 @@ ToolUp.Platform.ConfigKeys+Names.githubCacheTtlSeconds : System.String (literal)
 ToolUp.Platform.ConfigKeys+Names.githubClientId : System.String (literal)
 ToolUp.Platform.ConfigKeys+Names.githubFetchPrimaryEmail : System.String (literal)
 ToolUp.Platform.ConfigKeys+Names.githubUserAgent : System.String (literal)
+ToolUp.Platform.ConfigKeys+Names.groundingCertificateSigningKey : System.String (literal)
 ToolUp.Platform.ConfigKeys+Names.healthStateTracking : System.String (literal)
 ToolUp.Platform.ConfigKeys+Names.includePlatformDefaults : System.String (literal)
 ToolUp.Platform.ConfigKeys+Names.initialPlatformAdmin : System.String (literal)

@@ -386,6 +386,77 @@ type internal DisclosureReachGuard(requiresAuth: bool, services: IServiceCollect
             | _ -> return ConfigValidation.ValidationResult.Ok
         }
 
+/// Refuses to start a host outside a local loopback run whose fact tier
+/// signs grounding certificates with a composed `IArtefactSigner` and names
+/// no signing key (`TOOLUP_GROUNDING_CERTIFICATE_SIGNING_KEY`), and, in any
+/// run, one whose named key is not the key the composed signer reports. A
+/// local loopback run with the key unset keeps the development signer its
+/// composition provides; a fact tier with no signer composed issues no
+/// signed certificate, so it needs no key. `posture` answers, when the
+/// guard runs, why the host is not a local loopback run (empty for one);
+/// `signingKey` reads the setting. An instance deciding when it runs from
+/// the service collection as finally assembled, so the signer may be
+/// composed before or after the fact tier.
+type internal GroundingCertificateSignerGuard
+    (posture: unit -> string list, signingKey: unit -> string option, services: IServiceCollection) =
+
+    interface ConfigValidation.IConfigValidator with
+        member _.Name = "grounding-certificate-signer"
+        member _.Timeout = ConfigValidation.IConfigValidator.defaultTimeout
+
+        member _.Validate() = async {
+            let setting = ConfigKeys.Names.groundingCertificateSigningKey
+
+            // The signer the issuer resolves: the last unkeyed registration,
+            // as a built provider answers. Its key id is readable only from an
+            // instance registration; a factory's is judged by presence alone.
+            let signer =
+                services
+                |> Seq.filter (fun d ->
+                    d.ServiceType = typeof<ToolUp.ArtefactSigning.IArtefactSigner>
+                    && not d.IsKeyedService)
+                |> Seq.tryLast
+
+            let reported =
+                signer
+                |> Option.bind (fun d ->
+                    match d.ImplementationInstance with
+                    | :? ToolUp.ArtefactSigning.IArtefactSigner as instance -> Some(instance.KeyId())
+                    | _ -> None)
+
+            let declared =
+                signingKey ()
+                |> Option.map _.Trim()
+                |> Option.filter (String.IsNullOrEmpty >> not)
+
+            match signer, declared, reported with
+            | None, _, _ -> return ConfigValidation.ValidationResult.Ok
+            | Some _, Some key, Some actual when actual <> key ->
+                return
+                    ConfigValidation.ValidationResult.Error(
+                        sprintf
+                            "%s names the key '%s', and the composed IArtefactSigner signs grounding certificates with the key '%s', so a verifier told to trust the named key would reject every certificate. Remedy: build the signer over '%s', or set %s to the key the signer reports."
+                            setting
+                            key
+                            actual
+                            key
+                            setting
+                    )
+            | Some _, Some _, _ -> return ConfigValidation.ValidationResult.Ok
+            | Some _, None, _ ->
+                match posture () with
+                | [] -> return ConfigValidation.ValidationResult.Ok
+                | reasons ->
+                    return
+                        ConfigValidation.ValidationResult.Error(
+                            sprintf
+                                "%s is unset, and this host signs grounding certificates with a composed IArtefactSigner outside a local loopback run: %s. A deployed host states the key its certificates are signed with, so a verifier knows which public key to trust; only a local loopback run keeps the development signer unnamed. Remedy: set %s to the key id of the signer the composition root composes (the ISecretStore key id of the in-process signer, or the key name or id of a key-management signer) and build that signer over it. See docs/migrations/1585-grounding-certificate-signing-key.md."
+                                setting
+                                (String.concat "; " reasons)
+                                setting
+                        )
+        }
+
 module FactsCompose =
 
     /// The Facts companion's identity; every registration it
@@ -783,6 +854,58 @@ module FactsCompose =
                 DisclosureReachGuard(requiresAuth, services) :> ConfigValidation.IConfigValidator
             )
 
+    /// Why a host is not a local loopback run, as the signer guard quotes
+    /// it: the deployed posture the listener's preflight recognises (a
+    /// container, a Kubernetes pod, more than one replica), a listener bound
+    /// off loopback, or a public base URL. Empty for a local loopback run.
+    let private notLocalLoopback (config: ServerConfig) : string list = [
+        yield! ServerBinding.deployedSignals config ServerBinding.envValue
+
+        let bound =
+            ConfigResolution.tryValue ConfigKeys.Names.serverBindAddress
+            |> Option.filter (String.IsNullOrWhiteSpace >> not)
+            |> Option.orElse config.BindAddress
+            |> Option.map (fun raw ->
+                match ServerBinding.parseBindAddress raw with
+                | Ok address -> address
+                | Error _ -> raw.Trim())
+
+        let loopback (address: string) =
+            match Net.IPAddress.TryParse address with
+            | true, ip -> Net.IPAddress.IsLoopback ip
+            | _ -> address = "localhost"
+
+        match bound with
+        | Some address when not (loopback address) ->
+            sprintf "the listener binds %s, off loopback (SERVER_BIND_ADDRESS / ServerConfig.BindAddress)" address
+        | _ -> ()
+
+        match config.PublicBaseUrl with
+        | Some url when not (String.IsNullOrWhiteSpace url) ->
+            sprintf "ServerConfig.PublicBaseUrl = %s (a public surface)" url
+        | _ -> ()
+    ]
+
+    // Once per collection, like the question-compiler guard below.
+    let private registerSignerGuard (config: ServerConfig) (services: IServiceCollection) : IServiceCollection =
+        let present =
+            services
+            |> Seq.exists (fun d ->
+                not d.IsKeyedService
+                && (d.ImplementationInstance :? GroundingCertificateSignerGuard))
+
+        if present then
+            services
+        else
+            services.AddSingleton<ConfigValidation.IConfigValidator>(
+                GroundingCertificateSignerGuard(
+                    (fun () -> notLocalLoopback config),
+                    (fun () -> ConfigResolution.tryValue ConfigKeys.Names.groundingCertificateSigningKey),
+                    services
+                )
+                :> ConfigValidation.IConfigValidator
+            )
+
     // Once per collection: validator names are unique at preflight, and a
     // composition that applies the fact tier twice must not refuse to start
     // over a duplicate warning.
@@ -950,6 +1073,8 @@ module FactsCompose =
                 |> registerQuestionCompilerGuard
                 // The withholding-surfaces-over-a-plain-configuration finding.
                 |> registerDisclosureReachGuard (DeploymentConfig.requiresAnyAuth app.Config)
+                // The grounding-certificate signing key outside a local loopback run.
+                |> registerSignerGuard app.Config
                 // The undescribed-declarations report (information only).
                 |> FactDeclarationsValidatorRegistration.register
 

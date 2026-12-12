@@ -3,7 +3,7 @@
   "formatVersion": 1,
   "profile": "server-app-host",
   "profileKind": "vocabulary",
-  "profileVersion": "8.8",
+  "profileVersion": "8.9",
   "registry": "../registry.json",
   "conformanceFamilies": [
     "document",
