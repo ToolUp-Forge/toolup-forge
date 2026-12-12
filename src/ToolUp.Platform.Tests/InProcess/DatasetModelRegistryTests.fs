@@ -24,6 +24,10 @@ module ToolUp.Platform.Tests.InProcess.DatasetModelRegistryTests
 //   5. **What the assistant reads.** `describe_dataset_model` answers from the
 //      caller's projection: a table the gate withholds whole is not named, and
 //      every table carries its own description, modelled or not.
+//   6. **What the policy refuses.** Admitted through `Fuaran.DB`'s policy
+//      over a registered model, a derivation branching on a column granted
+//      only in aggregate is refused at its step, and the aggregate over that
+//      column is admitted.
 
 open System
 open Expecto
@@ -1221,5 +1225,90 @@ let private tests5 =
         }
     ]
 
+/// A registered model with a read limit beside it, so the policy's verdict on
+/// a pipeline is decided by its column grants rather than by an undeclared
+/// ceiling or group floor.
+let private limitedModelOf (registry: DatasetModelRegistry) : Fuaran.DB.ModelNode =
+    let m = (List.exactlyOne registry.Models).Model
+
+    let limit: Fuaran.DB.ModelNode = {
+        Id = "limit:read"
+        Kind =
+            Fuaran.DB.NodeKind.Limit {
+                Name = "read"
+                MaxRows = 1000
+                MaxJoins = Some 0
+                MaxGroupKeys = Some 2
+                MinGroupSize = Some 2
+                TimeoutSeconds = Some 30
+            }
+        Children = []
+    }
+
+    {
+        m with
+            Children = m.Children @ [ limit ]
+    }
+
+/// A caller who may read the trade table's revenue only in aggregate, and its
+/// rows' existence row by row.
+let private aggregateReader: Fuaran.DB.Subject = {
+    Principal = "aggregate-reader"
+    Attributes = Map.empty
+    Grants = [
+        {
+            Classification = "surfaceable"
+            Level = Fuaran.DB.GrantLevel.Aggregate
+        }
+        {
+            Classification = DatasetModelRegistry.existenceClass trade.Id
+            Level = Fuaran.DB.GrantLevel.RowLevel
+        }
+    ]
+}
+
+let private perSubject (aggregate: Agg) : Transform list = [
+    GroupBy([ FactBrowseSlice.SubjectColumn ], [ aggregate ])
+    Limit(Slot.Lit 100, Slot.Lit 0)
+]
+
+let private tests6 =
+    testList "What the dataset model's policy refuses" [
+
+        test "a derived column branching on an aggregate-only column is refused at its derivation" {
+            let model = limitedModelOf (registryOf (composition model described []))
+
+            let branching =
+                Derive("high", Case([ Binary(Gt, Col "revenue", Lit(Decimal "100")), Lit(Int 1) ], Lit(Int 0)))
+                :: perSubject {
+                    Name = "highs"
+                    Fn = Sum
+                    Of = "high"
+                }
+
+            match Fuaran.DB.Policy.admit model aggregateReader (Ref trade.Id) branching with
+            | Error(Fuaran.DB.PolicyRefusal.AggregateOnly(Fuaran.DB.PolicySite.Step 1, column, _) as refusal) ->
+                Expect.equal (column.Table, column.Column) (trade.Id, "revenue") "the branch input is named"
+                Expect.equal (Fuaran.DB.Policy.code refusal) "DB-GRANT-AGGREGATE-ONLY" "its refusal code"
+            | Error other -> failtestf "refused for another reason: %s" (Fuaran.DB.Policy.describe other)
+            | Ok _ -> failtest "a per-row branch on an aggregate-only column was admitted"
+        }
+
+        test "an aggregate over the aggregate-only column stays admitted" {
+            let model = limitedModelOf (registryOf (composition model described []))
+
+            let summed =
+                perSubject {
+                    Name = "total"
+                    Fn = Sum
+                    Of = "revenue"
+                }
+
+            match Fuaran.DB.Policy.admit model aggregateReader (Ref trade.Id) summed with
+            | Ok _ -> ()
+            | Error refusal -> failtestf "refused: %s" (Fuaran.DB.Policy.describe refusal)
+        }
+    ]
+
 let tests =
-    testList "Dataset model and views" [ tests1; tests2; tests3; tests4; tests5 ]
+    testList "Dataset model and views" [ tests1; tests2; tests3; tests4; tests5; tests6 ]
