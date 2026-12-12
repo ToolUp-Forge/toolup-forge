@@ -5,6 +5,7 @@ namespace ToolUp.Facts.Presentation
 
 open ToolUp.Platform.AI
 open ToolUp.Facts
+open ToolUp.Platform.Narrative
 
 /// What a series read answered for one metric: the gated series, or the
 /// read's refusal verbatim (over the point cap it names the count and the cap).
@@ -62,3 +63,10 @@ module Provenance =
             Metric = String.concat "," request.Metrics
             Period = PresentationRequest.periodText request
         }
+
+    /// The citations a block's provenance carries, as the doors past
+    /// publication judge a narrative's: each fact id it served, once, in the
+    /// order it was served. A point read through a view has no fact id and
+    /// contributes none here.
+    let citations (provenance: BlockProvenance) : NarrativeFacts.CitationRef list =
+        provenance.FactIds |> List.distinct |> List.map NarrativeFacts.CitationRef.Fact

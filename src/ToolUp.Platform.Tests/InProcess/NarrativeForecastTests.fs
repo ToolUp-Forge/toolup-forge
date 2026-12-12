@@ -23,6 +23,8 @@ open ToolUp.Platform.Audit
 open ToolUp.Platform.Compose
 open ToolUp.Platform.Testing
 
+module Doors = ToolUp.Platform.Tests.InProcess.CitationDoorFixtures
+
 // ─── Declared narrative forecasts ───────────────────────────
 //
 // A grounded report states a forecast only as a `fcst:` reference the server
@@ -2076,8 +2078,50 @@ let permittedHistoryTests =
         }
     ]
 
+let doorTests =
+    testList "the doors past publication" [
+
+        testCaseAsync
+            "a forecast a routine declassified commits and is retrieved, and is withheld at both without the routine"
+        <| async {
+            let f = sealedFixture [ forecastRoutine [ supplier ] ]
+
+            let record =
+                match computeSealed f with
+                | Ok record -> record
+                | Error refusal -> failtestf "must be admitted, got %s" (ForecastRefusal.describe refusal)
+
+            let gateUnder disclosure =
+                FactNarrativeGroundingGate.createWithDeclarations
+                    NarrativeCalculations.empty
+                    forecasts
+                    f.Store
+                    disclosure
+                    None
+                    []
+                    Doors.noIssuer
+                :?> ICitationDisclosureGate
+
+            let! declassified =
+                Doors.throughBothDoors (Some(gateUnder f.Disclosure)) f.Scope "analyst" "projected" record.Reference
+
+            Expect.isOk declassified.Committed "committed under the routine"
+            Expect.isTrue declassified.Retrieved "and retrieved"
+
+            let unaccepted =
+                FactDisclosureGate.createWithTaint (sealedTaint []) f.Store f.Events
+
+            let! sealedOff =
+                Doors.throughBothDoors (Some(gateUnder unaccepted)) f.Scope "analyst" "projected" record.Reference
+
+            Expect.isError sealedOff.Committed "refused with no routine the supplier accepted"
+            Expect.isFalse sealedOff.Retrieved "and its chunk is not retrieved"
+        }
+    ]
+
 let tests =
     testList "declared narrative forecasts" [
+        doorTests
         declarationTests
         differentialTests
         gateTests

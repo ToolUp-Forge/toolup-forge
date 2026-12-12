@@ -335,6 +335,8 @@
         <Compile Include="InProcess\SitemapSearchIndexTests.fs" />
         <Compile Include="InProcess\PublicEnumerationGateTests.fs" />
         <Compile Include="InProcess\NarrativeFromDataTests.fs" />
+        <Compile Include="Contracts\ICitationDisclosureGateContract.fs" />
+        <Compile Include="InProcess\CitationDoorFixtures.fs" />
         <Compile Include="InProcess\NarrativeFactsTests.fs" />
         <Compile Include="InProcess\NarrativeChartsTests.fs" />
         <Compile Include="InProcess\DeckExportSeamTests.fs" />

@@ -53,6 +53,7 @@ open ToolUp.Platform.Testing
 
 module Dm = ToolUp.Platform.Tests.InProcess.DatasetModelRegistryTests
 module Rf = ToolUp.Platform.Tests.InProcess.FactRenderToolTests.RenderFixtures
+module Doors = ToolUp.Platform.Tests.InProcess.CitationDoorFixtures
 
 // ─── Fixtures ───────────────────────────────────────────────────────
 
@@ -714,8 +715,50 @@ let private contractTests =
         IScopedCitableReferenceKindContract.tests "ViewRegistry.citations" scopedHarness
     ]
 
+// ─── The doors past publication ─────────────────────────────────────
+//
+// A view citation is judged at the knowledge-base commit and at retrieval
+// by the view kind's own recheck, so each door admits exactly what the
+// recheck finds current for the reader and nothing it does not.
+
+let private doorTests =
+    testList "the doors past publication" [
+
+        testCaseAsync "a view citation passes both doors exactly when its recheck finds it current"
+        <| async {
+            let vw = viewWorld ()
+            let reference, point = minted vw "trade_revenue" "revenue" "s2" 1
+
+            let gate = gateOf vw [ kindOf vw ] :?> ICitationDisclosureGate |> Some
+
+            let holds () =
+                match recheck vw reference with
+                | ViewCitationHolds _ -> true
+                | _ -> false
+
+            Expect.isTrue (holds ()) "the recheck finds the minted point current"
+
+            let! permitted = Doors.throughBothDoors gate vw.World.Scope "reader" (Option.get point.Rendering) reference
+
+            Expect.isOk permitted.Committed "committed as the recheck admits it"
+            Expect.isTrue permitted.Retrieved "and retrieved"
+
+            vw.World.Gate.Deny [ factIdOf vw "s2" 1 ]
+            Expect.isFalse (holds ()) "the recheck no longer finds it current"
+
+            let! denied = Doors.throughBothDoors gate vw.World.Scope "reader" (Option.get point.Rendering) reference
+
+            match denied.Committed with
+            | Error reason -> Expect.stringContains reason reference "the refusal names the reference"
+            | Ok _ -> failtest "a view point withheld from the reader was committed"
+
+            Expect.isFalse denied.Retrieved "and its chunk is not retrieved"
+        }
+    ]
+
 let tests =
     testList "A grounded narrative cites a figure read through a declared view" [
+        doorTests
         contractTests
         beforeTests
         citingTests

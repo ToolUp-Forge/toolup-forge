@@ -128,15 +128,17 @@ type KnowledgeApiDeps = {
     /// written (GP 11 / GP 13). `Policies.Scan` says what an unavailable
     /// scanner means.
     ContentScanner: IContentScanner option
-    /// The fact-disclosure egress gate, registered in DI by
-    /// the fact companion's compose whenever the fact store is enabled.
-    /// `ingestNarrative` refuses to commit a narrative whose Metric spans
-    /// reference facts the gate denies at the `FactNarrativePublication`
-    /// surface. `None` (no fact store composed) ⇒ the commit path is
-    /// byte-identical (GP 13). The gate judges in the resolved scope
-    /// paired with it — the request's, or the one a server-side producer
-    /// committed under — never one derived from a string.
-    DisclosureGate: (IFactDisclosureGate * ResolvedScope) option
+    /// The citation-disclosure egress gate: the fact tier's
+    /// `ICitationDisclosureGate`, registered beside its grounding gate, else a
+    /// composed `IFactDisclosureGate` judging Facts alone
+    /// (`CitationDisclosure.ofFactGate`). `ingestNarrative` refuses to commit
+    /// a narrative citing anything the gate does not admit at the
+    /// `FactNarrativePublication` surface. `None` (no fact store composed) ⇒
+    /// a narrative citing only Facts commits as it always has (GP 13), and
+    /// one citing any other kind is refused. The gate judges in the resolved
+    /// scope paired with it — the request's, or the one a server-side
+    /// producer committed under — never one derived from a string.
+    DisclosureGate: (ICitationDisclosureGate * ResolvedScope) option
     /// The transport behind an allowlisted URL fetch, registered alongside
     /// the allowlist by `withUrlIngestion` (or replaced by
     /// `withUrlContentFetcher`). `None` when URL ingestion was never
@@ -351,7 +353,10 @@ module KnowledgeApiDeps =
             DataObjectStore = dataObjectStore
             ContentScanner = ServiceComposition.tryService<IContentScanner> services
             DisclosureGate =
-                ServiceComposition.tryService<IFactDisclosureGate> services
+                ServiceComposition.tryService<ICitationDisclosureGate> services
+                |> Option.orElseWith (fun () ->
+                    ServiceComposition.tryService<IFactDisclosureGate> services
+                    |> Option.map CitationDisclosure.ofFactGate)
                 |> Option.map (fun gate -> gate, factScope)
             UrlFetcher = ServiceComposition.tryService<KnowledgeBase.ServerBulkImport.IUrlContentFetcher> services
         }

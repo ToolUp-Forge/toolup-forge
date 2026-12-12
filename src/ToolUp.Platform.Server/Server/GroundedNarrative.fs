@@ -98,7 +98,7 @@ module AuthorisedCalculation =
     /// The fact tier resolves it itself, so a deployment never registers an
     /// `ICitableReferenceKind` of this name.
     [<Literal>]
-    let ReferenceKind = "calc"
+    let ReferenceKind = NarrativeFacts.CitationRef.CalcKind
 
     /// The narrative tool the model requests a calculation with.
     [<Literal>]
@@ -116,7 +116,7 @@ module DeclaredForecast =
     /// The fact tier resolves it itself, so a deployment never registers an
     /// `ICitableReferenceKind` of this name.
     [<Literal>]
-    let ReferenceKind = "fcst"
+    let ReferenceKind = NarrativeFacts.CitationRef.ForecastKind
 
     /// The narrative tool the model requests a forecast with.
     [<Literal>]
@@ -125,6 +125,188 @@ module DeclaredForecast =
     /// The kind a forecast's admission carries in a grounding certificate.
     [<Literal>]
     let AdmissionKind = "forecast"
+
+/// What a door decides for one citation a narrative carries past it. Only
+/// `Disclosable` admits; every other verdict withholds, so a door that cannot
+/// judge a kind fails closed on it.
+[<RequireQualifiedAccess>]
+type CitationVerdict =
+    /// The reference resolves and the surface may disclose it.
+    | Disclosable
+    /// The reference exists and the surface may not disclose it.
+    | Withheld of policyRef: string
+    /// The reference has been replaced; nothing judged the replaced figure.
+    | Superseded
+    /// The reference does not resolve.
+    | Unresolved
+    /// No resolver for the reference's kind is composed.
+    | KindUncomposed of kind: string
+    /// A session query commitment, and no session verifier is composed.
+    | SessionVerifierUncomposed
+
+/// The verifier of a session's query commitments
+/// (`session:<session id>:<commitment>`). Optional: with none composed every
+/// session citation is `SessionVerifierUncomposed`, so a narrative citing one
+/// is refused at the knowledge-base commit and withheld at retrieval.
+///
+/// GP 12 audit: identity by value (strings and records), async at the
+/// boundary, no callbacks, no state between calls.
+type ISessionCitationVerifier =
+    /// Judge the commitment `commitment` of session `sessionId` for
+    /// `principal` in `scope` at `surface`.
+    abstract Verify:
+        scope: ResolvedScope * principal: string * surface: FactEgressSurface * sessionId: string * commitment: string ->
+            Async<CitationVerdict>
+
+/// The disclosure judgement of every kind a narrative cites, for the doors a
+/// narrative passes after it is written: the knowledge-base commit and the
+/// retrieval of the chunks it was indexed as. Each kind is judged by its own
+/// authority — a Fact by the disclosure gate, a calculation or a forecast
+/// derived again at the surface (a declassification routine honoured as the
+/// derivation honours it), a published model output, a view point or a
+/// knowledge passage read again for the principal. Registered by the fact tier
+/// beside its grounding gate.
+///
+/// Laws: every citation asked about has exactly one verdict; a citation of a
+/// kind the gate cannot judge is `KindUncomposed` (a session commitment
+/// `SessionVerifierUncomposed`), never `Disclosable`.
+///
+/// GP 12 audit: identity by value (strings and records), async at the
+/// boundary, no callbacks, no state between calls.
+type ICitationDisclosureGate =
+    /// Judge each of `citations` for `principal` in `scope` at `surface`.
+    abstract Disclose:
+        scope: ResolvedScope *
+        principal: string *
+        surface: FactEgressSurface *
+        citations: NarrativeFacts.CitationRef list ->
+            Async<Map<NarrativeFacts.CitationRef, CitationVerdict>>
+
+/// Building, combining and reading citation verdicts.
+[<RequireQualifiedAccess>]
+module CitationDisclosure =
+
+    /// The verdict of a citation whose kind no composed resolver judges.
+    let uncomposed (citation: NarrativeFacts.CitationRef) : CitationVerdict =
+        match citation with
+        | NarrativeFacts.CitationRef.Session _ -> CitationVerdict.SessionVerifierUncomposed
+        | other -> CitationVerdict.KindUncomposed(NarrativeFacts.CitationRef.kind other)
+
+    /// The verdict of a citation where no gate is composed at all: a Fact has
+    /// nothing to classify it and is admitted, as a deployment with no fact
+    /// tier always admitted it (GP 13); every other kind fails closed.
+    let ungated (citation: NarrativeFacts.CitationRef) : CitationVerdict =
+        match citation with
+        | NarrativeFacts.CitationRef.Fact _ -> CitationVerdict.Disclosable
+        | other -> uncomposed other
+
+    /// The verdict `verdicts` holds for `citation`; a citation the map does
+    /// not hold is `Unresolved` (default-deny).
+    let verdictFor
+        (verdicts: Map<NarrativeFacts.CitationRef, CitationVerdict>)
+        (citation: NarrativeFacts.CitationRef)
+        : CitationVerdict =
+        verdicts.TryFind citation |> Option.defaultValue CitationVerdict.Unresolved
+
+    /// Why a citation was not admitted, naming its reference and any policy,
+    /// never a value.
+    let describe (citation: NarrativeFacts.CitationRef) (verdict: CitationVerdict) : string =
+        let reference = NarrativeFacts.CitationRef.render citation
+
+        match verdict with
+        | CitationVerdict.Disclosable -> sprintf "%s (disclosable)" reference
+        | CitationVerdict.Withheld policyRef -> sprintf "%s (policy %s)" reference policyRef
+        | CitationVerdict.Superseded -> sprintf "%s (superseded)" reference
+        | CitationVerdict.Unresolved -> sprintf "%s (does not resolve)" reference
+        | CitationVerdict.KindUncomposed kind -> sprintf "%s (no resolver for kind '%s' is composed)" reference kind
+        | CitationVerdict.SessionVerifierUncomposed -> sprintf "%s (no session verifier is composed)" reference
+
+    /// The gate that judges Facts through `facts` and no other kind: what a
+    /// composition holding a disclosure gate and no fact tier's citation gate
+    /// judges with.
+    let ofFactGate (facts: IFactDisclosureGate) : ICitationDisclosureGate =
+        { new ICitationDisclosureGate with
+            member _.Disclose(scope, principal, surface, citations) = async {
+                let citations = List.distinct citations
+
+                let factIds =
+                    citations
+                    |> List.choose (function
+                        | NarrativeFacts.CitationRef.Fact id -> Some id
+                        | _ -> None)
+
+                let! verdicts =
+                    match factIds with
+                    | [] -> async.Return Map.empty
+                    | ids -> facts.Check(scope, principal, surface, ids)
+
+                return
+                    citations
+                    |> List.map (fun citation ->
+                        citation,
+                        match citation with
+                        | NarrativeFacts.CitationRef.Fact id ->
+                            match verdicts.TryFind id with
+                            | Some FactDisclosable -> CitationVerdict.Disclosable
+                            | Some(FactNotDisclosable policyRef) -> CitationVerdict.Withheld policyRef
+                            | None -> CitationVerdict.Unresolved
+                        | other -> uncomposed other)
+                    |> Map.ofList
+            }
+        }
+
+    /// `gate` with its session citations judged by `sessions` when one is
+    /// composed; `gate` itself when none is.
+    let withSessions
+        (sessions: ISessionCitationVerifier option)
+        (gate: ICitationDisclosureGate)
+        : ICitationDisclosureGate =
+        match sessions with
+        | None -> gate
+        | Some verifier ->
+            { new ICitationDisclosureGate with
+                member _.Disclose(scope, principal, surface, citations) = async {
+                    let sessionCitations, others =
+                        citations
+                        |> List.distinct
+                        |> List.partition (function
+                            | NarrativeFacts.CitationRef.Session _ -> true
+                            | _ -> false)
+
+                    let! judged =
+                        match others with
+                        | [] -> async.Return Map.empty
+                        | others -> gate.Disclose(scope, principal, surface, others)
+
+                    let! verified =
+                        sessionCitations
+                        |> List.map (fun citation -> async {
+                            match citation with
+                            | NarrativeFacts.CitationRef.Session(sessionId, commitment) ->
+                                let! verdict = verifier.Verify(scope, principal, surface, sessionId, commitment)
+                                return citation, verdict
+                            | other -> return other, uncomposed other
+                        })
+                        |> Async.Sequential
+
+                    return verified |> Array.fold (fun acc (c, v) -> Map.add c v acc) judged
+                }
+            }
+
+    /// Each of `citations` judged by `gate` in the scope paired with it, or
+    /// `ungated` when no gate is composed.
+    let judge
+        (gate: (ICitationDisclosureGate * ResolvedScope) option)
+        (principal: string)
+        (surface: FactEgressSurface)
+        (citations: NarrativeFacts.CitationRef list)
+        : Async<Map<NarrativeFacts.CitationRef, CitationVerdict>> =
+        async {
+            match gate, List.distinct citations with
+            | _, [] -> return Map.empty
+            | None, citations -> return citations |> List.map (fun c -> c, ungated c) |> Map.ofList
+            | Some(gate, scope), citations -> return! gate.Disclose(scope, principal, surface, citations)
+        }
 
 /// A grounding certificate issued over a published grounded narrative: the
 /// narrative id at its root and a `CitesFact` edge to every Fact it cites.

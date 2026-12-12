@@ -239,7 +239,7 @@ module ViewCitation =
     /// The reference kind of a figure read through a declared view, and the
     /// kind its certificate admission carries.
     [<Literal>]
-    let ReferenceKind = "view"
+    let ReferenceKind = NarrativeFacts.CitationRef.ViewKind
 
     /// The view's id, then its version.
     [<Literal>]
@@ -343,7 +343,7 @@ module NarrativeGrounding =
 
     /// The `Component` prop carrying the references a chart draws from.
     [<Literal>]
-    let FactRefsProp = "factRefs"
+    let FactRefsProp = NarrativeFacts.FactRefsProp
 
     /// English cardinals, scale words and multiplicatives
     /// (`GroundingGrammar.englishNumberWords`).
@@ -490,10 +490,6 @@ module NarrativeGrounding =
     let private optProse (loc: string) (text: string option) : Claim list =
         text |> Option.map (fun t -> ProseClaim(loc, t)) |> Option.toList
 
-    let private splitRefs (value: string) : string list =
-        value.Split([| ','; ' '; ';'; '\n'; '\r'; '\t' |], StringSplitOptions.RemoveEmptyEntries)
-        |> List.ofArray
-
     /// Where a claim sits: its section, the element that holds it (by that
     /// element's location) and the element that follows it there.
     type private ClaimContext = {
@@ -604,7 +600,8 @@ module NarrativeGrounding =
             |> Map.toList
             |> List.collect (fun (key, value) ->
                 if key = FactRefsProp then
-                    splitRefs value |> List.map (fun r -> CitationClaim(loc, r))
+                    NarrativeFacts.componentReferences value
+                    |> List.map (fun r -> CitationClaim(loc, r))
                 elif key = AxisProp then
                     value.Split([| ','; '\n'; '\r' |], StringSplitOptions.RemoveEmptyEntries)
                     |> List.ofArray
@@ -1438,6 +1435,81 @@ type FactNarrativeGroundingGate
                 publishedRecords
         }
 
+    /// A resolution as a door past publication reads it: a current figure (a
+    /// forecast's statement included) admits; everything else withholds.
+    let verdictOf (resolution: GroundingResolution) : CitationVerdict =
+        match resolution with
+        | GroundingCurrent _
+        | GroundingForecast _ -> CitationVerdict.Disclosable
+        | GroundingWithheld policyRef -> CitationVerdict.Withheld policyRef
+        | GroundingSuperseded _ -> CitationVerdict.Superseded
+        | GroundingUnresolved -> CitationVerdict.Unresolved
+        | GroundingUnregisteredKind kind -> CitationVerdict.KindUncomposed kind
+
+    /// Each citation judged at `surface` by the authority its kind names: a
+    /// Fact by the disclosure gate alone, every other kind read again exactly
+    /// as the check reads it. A kind this gate holds no resolver for, and a
+    /// session commitment, is not judged (`CitationDisclosure.uncomposed`).
+    let disclose
+        (scope: ResolvedScope)
+        (principal: string)
+        (surface: FactEgressSurface)
+        (citations: NarrativeFacts.CitationRef list)
+        =
+        async {
+            let citations = List.distinct citations
+
+            // A Fact is judged by the disclosure gate alone, as the fact gate's
+            // own citation gate judges it.
+            let! facts =
+                match
+                    citations
+                    |> List.filter (function
+                        | NarrativeFacts.CitationRef.Fact _ -> true
+                        | _ -> false)
+                with
+                | [] -> async.Return Map.empty
+                | cited -> (CitationDisclosure.ofFactGate disclosure).Disclose(scope, principal, surface, cited)
+
+            let reread (citation: NarrativeFacts.CitationRef) resolve = async {
+                let! (_, resolution, _) = resolve scope principal surface (NarrativeFacts.CitationRef.render citation)
+                return verdictOf resolution
+            }
+
+            let! judged =
+                citations
+                |> List.map (fun citation -> async {
+                    let reference = NarrativeFacts.CitationRef.render citation
+
+                    let! verdict =
+                        match citation with
+                        | NarrativeFacts.CitationRef.Fact _ ->
+                            async.Return(CitationDisclosure.verdictFor facts citation)
+                        | NarrativeFacts.CitationRef.Calc _ when isCalculation reference ->
+                            reread citation resolveCalculation
+                        | NarrativeFacts.CitationRef.Forecast _ when isModelForecast reference ->
+                            reread citation resolveModelForecast
+                        | NarrativeFacts.CitationRef.Forecast _ when isForecast reference ->
+                            reread citation resolveForecast
+                        | NarrativeFacts.CitationRef.ModelledFact _ when isModelledFact reference ->
+                            reread citation resolveModelledFact
+                        | NarrativeFacts.CitationRef.View _ when isView reference -> reread citation resolveView
+                        | NarrativeFacts.CitationRef.Knowledge _ when
+                            kindsByName.ContainsKey NarrativeFacts.CitationRef.KnowledgeKind
+                              ->
+                              async {
+                                  let! _, resolution = resolveDeclared scope.ScopeId principal reference
+                                  return verdictOf resolution
+                              }
+                        | other -> async.Return(CitationDisclosure.uncomposed other)
+
+                    return citation, verdict
+                })
+                |> Async.Sequential
+
+            return Map.ofArray judged
+        }
+
     let checkWith
         (scope: ResolvedScope)
         (principal: string)
@@ -1604,6 +1676,10 @@ type FactNarrativeGroundingGate
                             citedFactIds
                             (AdmittedNarrativeCertificate(narrativeId, citedFactIds, admissions))
         }
+
+    interface ICitationDisclosureGate with
+        member _.Disclose(scope, principal, surface, citations) =
+            disclose scope principal surface citations
 
     interface INarrativeGroundingGate with
         member _.Check(scope, principal, surface, document) =
