@@ -456,6 +456,12 @@ let private migrationOfflineTests =
         }
     ]
 
+/// Whether a statement compares the scope with the bound `@scope`, as a
+/// parameter or as the sub-select a probe by key binds it through.
+let internal bindsScope (statement: string) =
+    statement.Contains "scope = @scope"
+    || statement.Contains "scope = (SELECT @scope)"
+
 let offlineTests =
     testList "Phase 888 — PostgresFactStore (no database)" [
 
@@ -485,7 +491,7 @@ let offlineTests =
             Expect.isGreaterThanOrEqual (List.length statements) 8 "every read and write shape is enumerated"
 
             for statement in statements do
-                Expect.stringContains statement "scope = @scope" "the statement binds the scope"
+                Expect.isTrue (bindsScope statement) (sprintf "the statement binds the scope: %s" statement)
 
             Expect.stringStarts
                 (Sql.copyIn "toolup_facts")
@@ -747,7 +753,7 @@ let private liveOptions = {
 }
 
 /// A plan node's count named `name`, or zero where the node has none.
-let private planCount (node: JsonElement) (name: string) =
+let internal planCount (node: JsonElement) (name: string) =
     match node.TryGetProperty name with
     | true, v -> v.GetInt64()
     | _ -> 0L
@@ -757,7 +763,7 @@ let private planCount (node: JsonElement) (name: string) =
 /// was a sequential scan. A scan of a sub-select's output, a function's or
 /// a CTE's reads no table row, so it is not counted (the
 /// population summary's UNION branches plan as sub-query scans).
-let private touchedRows (planJson: string) : int64 * bool =
+let internal touchedRows (planJson: string) : int64 * bool =
     use doc = JsonDocument.Parse planJson
     let mutable touched = 0L
     let mutable sequential = false
@@ -799,7 +805,7 @@ let private touchedRows (planJson: string) : int64 * bool =
 /// touched can undercount the index it walked; the pages it read cannot.
 /// A write's root also counts the pages its writes touched, so for a write
 /// the count is its inputs': the nodes that found the rows it writes.
-let private buffersRead (planJson: string) : int64 =
+let internal buffersRead (planJson: string) : int64 =
     use doc = JsonDocument.Parse planJson
 
     let pages (node: JsonElement) =
@@ -814,10 +820,43 @@ let private buffersRead (planJson: string) : int64 =
         else
             pages plan)
 
+/// The executed plan of a statement that takes the scope and one text-array
+/// parameter `name`, bound as the stores bind it; rolled back, so a write
+/// changes nothing.
+let internal explainList
+    (dataSource: NpgsqlDataSource)
+    (scope: string)
+    (sql: string)
+    (name: string)
+    (values: string list)
+    =
+    async {
+        use! conn = dataSource.OpenConnectionAsync().AsTask() |> Async.AwaitTask
+        use! tx = conn.BeginTransactionAsync().AsTask() |> Async.AwaitTask
+
+        use cmd =
+            new NpgsqlCommand("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + sql, conn, tx)
+
+        cmd.Parameters.AddWithValue("scope", scope) |> ignore
+
+        cmd.Parameters.Add(
+            NpgsqlParameter(
+                name,
+                NpgsqlTypes.NpgsqlDbType.Array ||| NpgsqlTypes.NpgsqlDbType.Text,
+                Value = Array.ofList values
+            )
+        )
+        |> ignore
+
+        let! plan = cmd.ExecuteScalarAsync() |> Async.AwaitTask
+        do! tx.RollbackAsync() |> Async.AwaitTask
+        return string plan
+    }
+
 /// Every scan node of an executed plan as (node type, index
 /// name), so a case can say WHICH index answered and whether it was
 /// index-only.
-let private scanNodes (planJson: string) : (string * string) list =
+let internal scanNodes (planJson: string) : (string * string) list =
     use doc = JsonDocument.Parse planJson
     let found = ResizeArray<string * string>()
 
@@ -2758,17 +2797,67 @@ let private liveTests (conn: string) =
                         }
                     )
 
-                // The longest period is an index condition only where the
-                // bound asks for it (any index may answer this small table).
-                Expect.stringContains
-                    plan
-                    "period_to_ticks - period_from_ticks"
-                    "the bounded read asks for the metric's longest period"
+                let query = {
+                    FactQuery.forSubjectMetric (subject "u1") (MetricRef "mixed") with
+                        PeriodOverlaps = Some(days 100 30)
+                }
+
+                // What holds whichever way the server shapes the plan (on a
+                // table this small, PostgreSQL 16 aggregates the span index's
+                // rows where 17 reads one): the longest period is looked up
+                // from the span index, and the read's range is closed at both
+                // ends by it.
+                let lookupAndBound (plan: string) =
+                    use doc = JsonDocument.Parse plan
+                    let mutable lookup = false
+                    let conditions = ResizeArray<string>()
+
+                    let rec walk (inInitPlan: bool) (node: JsonElement) =
+                        let initPlan =
+                            inInitPlan
+                            || (match node.TryGetProperty "Subplan Name" with
+                                | true, name -> name.GetString().StartsWith "InitPlan"
+                                | _ -> false)
+
+                        match node.TryGetProperty "Index Name" with
+                        | true, index when initPlan && index.GetString() = table + "_span_idx" -> lookup <- true
+                        | _ -> ()
+
+                        for name in [ "Index Cond"; "Filter" ] do
+                            match node.TryGetProperty name with
+                            | true, condition -> conditions.Add(condition.GetString())
+                            | _ -> ()
+
+                        match node.TryGetProperty "Plans" with
+                        | true, plans ->
+                            for child in plans.EnumerateArray() do
+                                walk initPlan child
+                        | _ -> ()
+
+                    for entry in doc.RootElement.EnumerateArray() do
+                        walk false (entry.GetProperty "Plan")
+
+                    let closes (bound: string) =
+                        conditions |> Seq.exists (fun c -> c.Contains bound)
+
+                    lookup, closes "period_from_ticks > (" && closes "period_to_ticks < ("
+
+                let! plan = bounded.ExplainQuery(scope, query)
+                let lookup, closed = lookupAndBound plan
+                Expect.isTrue lookup "the bounded read looks up the metric's longest period in the span index"
+                Expect.isTrue closed "and closes the read's range at both ends by it"
 
                 let! withBound = answers bounded
 
                 do! execute (sprintf "DROP INDEX %s_span_idx" table)
                 let unbounded, _ = traced (fun () -> over VerifyOnly)
+
+                // The falsifier: without the index neither holds.
+                let! unboundedPlan = unbounded.ExplainQuery(scope, query)
+                let unboundedLookup, unboundedClosed = lookupAndBound unboundedPlan
+                Expect.isFalse unboundedLookup "without the index no longest period is looked up"
+                Expect.isFalse unboundedClosed "and the read's range is not closed by one"
+
                 let! withoutBound = answers unbounded
 
                 let nonEmpty = withBound |> List.filter (fun a -> a <> "[]") |> List.length
@@ -2852,31 +2941,7 @@ let private liveTests (conn: string) =
                     return List.ofSeq found
                 }
 
-                // The executed plan of one of the write's statements, its
-                // list bound as the write binds it; rolled back, so the clear
-                // changes nothing.
-                let explain (sql: string) (name: string) (values: string list) = async {
-                    use! conn = dataSource.OpenConnectionAsync().AsTask() |> Async.AwaitTask
-                    use! tx = conn.BeginTransactionAsync().AsTask() |> Async.AwaitTask
-
-                    use cmd =
-                        new NpgsqlCommand("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + sql, conn, tx)
-
-                    cmd.Parameters.AddWithValue("scope", scope) |> ignore
-
-                    cmd.Parameters.Add(
-                        NpgsqlParameter(
-                            name,
-                            NpgsqlTypes.NpgsqlDbType.Array ||| NpgsqlTypes.NpgsqlDbType.Text,
-                            Value = Array.ofList values
-                        )
-                    )
-                    |> ignore
-
-                    let! plan = cmd.ExecuteScalarAsync() |> Async.AwaitTask
-                    do! tx.RollbackAsync() |> Async.AwaitTask
-                    return string plan
-                }
+                let explain = explainList dataSource scope
 
                 // The five lookups of a batch write over the heads of `first`
                 // onwards: a first write (none stored) and a second over the
@@ -3002,6 +3067,159 @@ let private liveTests (conn: string) =
                 }
 
                 Expect.equal superseded (int64 (2 * batch)) "each second write superseded its batch's heads"
+            }
+
+            testCaseAsync
+                "a start-up that builds the span index waits for a transaction already open, past the data source's command timeout"
+            <| async {
+                let table = TestTable + "_slowstart"
+                do! execute (sprintf "DROP TABLE IF EXISTS %s CASCADE" table)
+                let options = { liveOptions with Table = table }
+
+                let build (source: NpgsqlDataSource) =
+                    PostgresFactStore.createWithDataSource source options (events ()) None (fun () -> DateTime.UtcNow)
+
+                (build dataSource :> IDisposable).Dispose()
+                do! execute (sprintf "DROP INDEX %s_span_idx" table)
+
+                // A transaction holding a snapshot: a CONCURRENTLY build
+                // waits for it to end before the index is valid.
+                use! holder = dataSource.OpenConnectionAsync().AsTask() |> Async.AwaitTask
+
+                use! held =
+                    holder.BeginTransactionAsync(Data.IsolationLevel.RepeatableRead).AsTask()
+                    |> Async.AwaitTask
+
+                use snapshot = new NpgsqlCommand("SELECT 1", holder, held)
+                let! _ = snapshot.ExecuteScalarAsync() |> Async.AwaitTask
+
+                use short =
+                    NpgsqlDataSource.Create(NpgsqlConnectionStringBuilder(conn, CommandTimeout = 1).ConnectionString)
+
+                let! release =
+                    Async.StartChild(
+                        async {
+                            do! Async.Sleep 4_000
+                            do! held.CommitAsync() |> Async.AwaitTask
+                        }
+                    )
+
+                let clock = Diagnostics.Stopwatch.StartNew()
+
+                let started =
+                    try
+                        Ok(build short)
+                    with ex ->
+                        Error ex.Message
+
+                let waited = clock.Elapsed
+                do! release
+
+                match started with
+                | Ok store -> (store :> IDisposable).Dispose()
+                | Error message -> failtestf "the start-up failed instead of waiting: %s" message
+
+                Expect.isGreaterThan
+                    waited
+                    (TimeSpan.FromSeconds 2.0)
+                    "the build waited for the open transaction, beyond the one-second command timeout"
+
+                let! valid = async {
+                    use cmd =
+                        dataSource.CreateCommand(
+                            "SELECT indisvalid FROM pg_index WHERE indexrelid = to_regclass(@index)"
+                        )
+
+                    cmd.Parameters.AddWithValue("index", table + "_span_idx") |> ignore
+                    let! found = cmd.ExecuteScalarAsync() |> Async.AwaitTask
+                    return found = box true
+                }
+
+                Expect.isTrue valid "the span index was built and is valid"
+                do! execute (sprintf "DROP TABLE IF EXISTS %s CASCADE" table)
+            }
+
+            testCaseAsync
+                "a write's lookups by id in a scope the statistics have not seen probe the primary key or the head index"
+            <| async {
+                let table = TestTable + "_unseen"
+                do! execute (sprintf "DROP TABLE IF EXISTS %s CASCADE" table)
+
+                use _ =
+                    PostgresFactStore.createWithDataSource
+                        dataSource
+                        { liveOptions with Table = table }
+                        (events ())
+                        None
+                        (fun () -> DateTime.UtcNow)
+
+                do! execute (sprintf "ALTER TABLE %s SET (autovacuum_enabled = false)" table)
+
+                // Rows in the table's own shape, written in SQL: the plan of
+                // the lookups is under test, not the write.
+                let load (scopeOf: string) (asOf: string) (count: int) = async {
+                    use cmd =
+                        dataSource.CreateCommand(
+                            sprintf
+                                "INSERT INTO %s (scope, fact_id, hierarchy, path, metric, period_from_ticks, period_to_ticks, method_identity, lineage_hash, as_of_ticks, as_of, supersedes, is_head, magnitude, payload) SELECT %s, md5('f' || i), 'geography', ARRAY['s' || i], 'load', i, i + 864000000000, 'rollup', md5('l' || %s || i), %s, now(), NULL, true, i, '{}' FROM generate_series(1, @count) i"
+                                table
+                                scopeOf
+                                scopeOf
+                                asOf
+                        )
+
+                    cmd.Parameters.AddWithValue("count", count) |> ignore
+                    let! _ = cmd.ExecuteNonQueryAsync() |> Async.AwaitTask
+                    return ()
+                }
+
+                // The statistics are gathered while the table holds a few
+                // small scopes, every one of them in the most-common list, so
+                // a scope written after is costed as about one row. The scope
+                // under test is then written as one batch, all at one
+                // transaction time, which leaves the index on (scope,
+                // as_of_ticks) a fraction of the primary key's size.
+                do! load "'team-' || (i % 50)" "i" 550
+                do! execute (sprintf "ANALYZE %s" table)
+                let scope = "unseen-" + Guid.NewGuid().ToString("N").Substring(0, 12)
+                do! load (sprintf "'%s'" scope) "42" 20_000
+
+                let ids = [ for _ in 1..200 -> Guid.NewGuid().ToString("N") ]
+                let explain = explainList dataSource scope
+                let probes = set [ table + "_pkey"; table + "_head_idx" ]
+
+                for statement, sql, name in
+                    [
+                        "already-stored check", Sql.existing table, "ids"
+                        "fetch by id", Sql.getByIds table, "ids"
+                        "heads of lineages", Sql.headsOf table, "lineages"
+                    ] do
+                    let! plan = explain sql name ids
+                    let indexes = scanNodes plan |> List.map snd |> List.filter (fun i -> i <> "")
+                    let rows, sequential = touchedRows plan
+
+                    printfn
+                        "Unseen scope: the %s for %d ids examined %d rows; indexes %A"
+                        statement
+                        ids.Length
+                        rows
+                        indexes
+
+                    Expect.isFalse sequential (statement + ": no sequential scan")
+                    Expect.isNonEmpty indexes (statement + ": an index answers it")
+
+                    Expect.all
+                        indexes
+                        probes.Contains
+                        (statement
+                         + ": the primary key or the head index answers it, not an index the scope leads")
+
+                    Expect.isLessThanOrEqual
+                        rows
+                        (int64 (2 * ids.Length))
+                        (statement + ": a bounded number of rows per id")
+
+                do! execute (sprintf "DROP TABLE IF EXISTS %s CASCADE" table)
             }
 
             testCaseAsync "Phase 1579 — a browse series read of 364 days decodes no stored fact"
