@@ -33,7 +33,7 @@ open ToolUp.Platform.Audit
 open ToolUp.Platform.Compose
 open ToolUp.Platform.Testing
 
-// ─── Phase 86 — gated / tenant-scoped / audience-targeted SSR ────────
+// ─── Gated / tenant-scoped / audience-targeted SSR ───────────────────
 //
 // Four layers:
 //   1. PageAudience.parse (frontmatter → audience).
@@ -44,7 +44,7 @@ open ToolUp.Platform.Testing
 //      (401 anon / 403 wrong-role / 200 right-role / 200 public).
 //   4. Gated exclusion from the sitemap + cross-tenant isolation through
 //      PublicContentApiImpl's scope-keyed overlay (GP 4).
-//   5. Phase 989 — the audience through the composed request pipeline:
+//   5. The audience through the composed request pipeline:
 //      real credentials, the real `ScopeResolutionMiddleware`, the real
 //      `AccessContext` factory and the real page handler, on an
 //      authenticated, an anonymous and a mixed deployment. Layers 2 and 3
@@ -246,7 +246,7 @@ let private mkApi (pages: Map<string, PublicPage>) : IPublicContentApi =
 
 /// Run the page handler over a DefaultHttpContext with `ctx` injected as
 /// the resolved AccessContext, returning the status code. No render cache
-/// is composed (the audience gate is independent of Phase 84).
+/// is composed (the audience gate is independent of the render cache).
 let private runStatus (accessContext: AccessContext) (page: PublicPage) : int =
     let api = mkApi (Map[Slug.value page.Slug, page])
     let services = ServiceCollection()
@@ -344,7 +344,7 @@ let private exclusionTests =
     ]
 
 
-// ─── 5. Phase 989 — the audience through the composed pipeline ──────
+// ─── 5. The audience through the composed pipeline ──────────────────
 
 let private jwtSecret = "gated-ssr-pipeline-test-secret-0123456789abcdef"
 
@@ -599,7 +599,7 @@ let private expectCells (surfaces: SurfaceProfile list) (cells: (Credential * st
 
     for credential, path, _, status, body in results do
         if status = 401 || status = 403 then
-            // Phase 987 — the layout renders the page's TITLE (`Title-<slug>`),
+            // The layout renders the page's TITLE (`Title-<slug>`),
             // not its body, so the marker a refused response must not carry is
             // the title: a `body-` check could never fail.
             Expect.isFalse (body.Contains "Title-") $"%A{credential} GET {path}: a refused page carries no page content"
@@ -699,11 +699,11 @@ let private pipelineTests =
         }
     ]
 
-// ─── 6. Phase 987 — readers governed by the identity provider ───────
+// ─── 6. Readers governed by the identity provider ────────────────────
 //
 // The directory half of gated SSR: the OIDC provider maps the token's
 // role and group claims onto `AuthenticatedUser.DirectoryRoles` (`ClaimMapping`;
-// Phase 993 — page audiences only, never API roles without an allow-list),
+// page audiences only, never API roles without an allow-list),
 // the `AccessContext` factory carries them as `TokenRoles`, and
 // `ScopeGated` reads them beside module permissions. Layer 6a drives the
 // shipped claim mapping and admission gate directly; 6b drives real RS256
@@ -1318,7 +1318,7 @@ let private signInTests =
         }
     ]
 
-// ─── 7. Phase 996 — a publication audience ───────────────────────────
+// ─── 7. A publication audience ───────────────────────────────────────
 //
 // Readers who are NOT app users read one publishing scope's published
 // reports and nothing else. 7a pins the pure parts (admission, the
@@ -1620,7 +1620,7 @@ let private publicationUnitTests =
                     (SurfaceEnforcement.SurfaceEnforcement.evaluate subject requirement)
                     "a member is evaluated exactly as before"
 
-            // Phase 1002 — a route that admits anonymous callers refuses a
+            // A route that admits anonymous callers refuses a
             // reader too: its subject holds no scope, and such a handler
             // would derive one from the reader's id.
             for requirement in [ SurfaceRequirement.public_; SurfaceRequirement.anonymousOnly ] do
@@ -1632,7 +1632,7 @@ let private publicationUnitTests =
                     (SurfaceEnforcement.Reject(403, "publication_reader_not_admitted", None))
                     $"%A{requirement}: refused"
 
-            // Phase 1002 — the reader SUBJECT is a reader even with no
+            // The reader SUBJECT is a reader even with no
             // admission stashed: the subject is the authority.
             for requirement in [ SurfaceRequirement.public_; SurfaceRequirement.userOrTeam ] do
                 Expect.equal
@@ -1724,6 +1724,199 @@ let private publicationUnitTests =
             Expect.stringContains detail "fact-rev" "names the fact"
             Expect.isFalse (detail.Contains "1,204") "never the value"
         }
+
+        testCaseAsync
+            "PublicationRead by id — serves the stored narrative of the run, re-checks disclosure, audits every outcome"
+        <| async {
+            let store = InMemoryNarrativeStore() :> INarrativeStore
+            let events = ToolUp.Platform.Testing.Fakes.TestEventStore() :> IEventStore
+            let checks = ResizeArray()
+
+            let! older =
+                store.PublishTagged("team-a", "Board", None, reportDocument "Older report" None, [ "run:board" ])
+
+            let! cited =
+                store.PublishTagged(
+                    "team-a",
+                    "Board",
+                    None,
+                    reportDocument "Board report team-a" (Some "fact-rev"),
+                    [ "run:board" ]
+                )
+
+            let read gate id access =
+                PublicationRead.narrativeById
+                    store
+                    gate
+                    (Some events)
+                    boardAudience
+                    ("reports/" + id)
+                    "run:board"
+                    id
+                    access
+
+            let allowing =
+                Some(disclosureDenying Set.empty checks, Some(TestScope.resolved "team-a"))
+
+            match! read allowing (string older) publicationReader with
+            | PublicationNarrative.Served(id, doc) ->
+                Expect.equal id older "the narrative stored under the id"
+                Expect.equal doc.Title "Older report" "not the latest: the one the id names"
+            | other -> failtestf "expected Served, got %A" other
+
+            match! read allowing (string cited) publicationReader with
+            | PublicationNarrative.Served(_, doc) -> Expect.equal doc.Title "Board report team-a" "served"
+            | other -> failtestf "expected Served, got %A" other
+
+            Expect.equal
+                (List.ofSeq checks)
+                [ "team-a", VectorKnowledgeTypes.FactNarrativePublication ]
+                "disclosure re-checked at the publication surface, in the publishing scope"
+
+            match!
+                read
+                    (Some(disclosureDenying (Set [ "fact-rev" ]) checks, Some(TestScope.resolved "team-a")))
+                    (string cited)
+                    publicationReader
+            with
+            | PublicationNarrative.Withheld denied ->
+                Expect.equal denied [ "fact-rev", "Restricted:board-only" ] "names the fact and the policy"
+            | other -> failtestf "expected Withheld, got %A" other
+
+            match! read None (string cited) publicationReader with
+            | PublicationNarrative.Withheld denied ->
+                Expect.equal denied [ "fact-rev", PublicationRead.NoDisclosureGateRef ] "no gate composed: withheld"
+            | other -> failtestf "expected Withheld, got %A" other
+
+            match! read allowing (string (Guid.NewGuid())) publicationReader with
+            | PublicationNarrative.NothingPublished -> ()
+            | other -> failtestf "an id naming nothing, got %A" other
+
+            match! read allowing "not-an-id" publicationReader with
+            | PublicationNarrative.NothingPublished -> ()
+            | other -> failtestf "an id not well-formed, got %A" other
+
+            let carol = {
+                AccessContexts.forSubject (TeamMember("carol", "team-a")) with
+                    TokenRoles = [ "app-user" ]
+            }
+
+            match! read None (string older) carol with
+            | PublicationNarrative.Refused AudienceDecision.Forbidden -> ()
+            | other -> failtestf "an app member outside the group reads nothing, got %A" other
+
+            let! rows = publicationRows events "team-a"
+
+            Expect.equal
+                (rows
+                 |> List.map (fun (t, r) -> t, r.ReaderId, r.Outcome)
+                 |> List.countBy id
+                 |> List.sort)
+                (List.sort [
+                    (PublicationAudit.NarrativeReadType, "rhea", "read"), 2
+                    (PublicationAudit.WithheldType, "rhea", "withheld"), 2
+                    (PublicationAudit.NarrativeReadType, "rhea", "nothing-published"), 2
+                ])
+                "every outcome but the refusal audited under the publishing scope"
+
+            Expect.contains
+                (rows |> List.map (fun (_, r) -> r.Slug, r.NarrativeId))
+                ("reports/" + string older, Some(string older))
+                "the row names the page and the narrative"
+        }
+
+        testCaseAsync
+            "PublicationRead by id — an id stored in another scope, the reader's own included, is nothing published"
+        <| async {
+            let store = InMemoryNarrativeStore() :> INarrativeStore
+            let events = ToolUp.Platform.Testing.Fakes.TestEventStore() :> IEventStore
+            let! own = store.PublishTagged("rhea", "Board", None, reportDocument "Rhea own" None, [ "run:board" ])
+            let! otherTeam = store.PublishTagged("team-b", "Board", None, reportDocument "Team b" None, [ "run:board" ])
+
+            for case, id in [ "the reader's own scope", own; "another publishing scope", otherTeam ] do
+                match!
+                    PublicationRead.narrativeById
+                        store
+                        None
+                        (Some events)
+                        boardAudience
+                        "reports/by-id"
+                        "run:board"
+                        (string id)
+                        publicationReader
+                with
+                | PublicationNarrative.NothingPublished -> ()
+                | other -> failtestf "%s: expected NothingPublished, got %A" case other
+
+            let! rows = publicationRows events "team-a"
+
+            Expect.equal
+                (rows |> List.map (fun (_, r) -> r.Outcome, r.NarrativeId))
+                [ "nothing-published", None; "nothing-published", None ]
+                "each audited as nothing published, naming no narrative"
+        }
+
+        testCaseAsync "PublicationRead by id — an id of another run in the publishing scope is nothing published"
+        <| async {
+            let store = InMemoryNarrativeStore() :> INarrativeStore
+            let! weekly = store.PublishTagged("team-a", "Board", None, reportDocument "Weekly" None, [ "run:weekly" ])
+
+            match!
+                PublicationRead.narrativeById
+                    store
+                    None
+                    None
+                    boardAudience
+                    "reports/by-id"
+                    "run:board"
+                    (string weekly)
+                    publicationReader
+            with
+            | PublicationNarrative.NothingPublished -> ()
+            | other -> failtestf "expected NothingPublished, got %A" other
+        }
+
+        testCaseAsync "PublicationRead by id — over composed services, as the latest read is"
+        <| async {
+            let store = InMemoryNarrativeStore() :> INarrativeStore
+            let events = ToolUp.Platform.Testing.Fakes.TestEventStore() :> IEventStore
+            let! stored = store.PublishTagged("team-a", "Board", None, reportDocument "Stored" None, [ "run:board" ])
+            let services = ServiceCollection()
+            services.AddSingleton<INarrativeStore>(store) |> ignore
+            services.AddSingleton<IEventStore>(events) |> ignore
+            use provider = services.BuildServiceProvider()
+
+            match!
+                PublicationRead.narrativeByIdIn
+                    provider
+                    None
+                    boardAudience
+                    "reports/by-id"
+                    "run:board"
+                    (string stored)
+                    publicationReader
+            with
+            | PublicationNarrative.Served(_, doc) -> Expect.equal doc.Title "Stored" "the stored narrative"
+            | other -> failtestf "expected Served, got %A" other
+
+            use empty = (ServiceCollection()).BuildServiceProvider()
+
+            match!
+                PublicationRead.narrativeByIdIn
+                    empty
+                    None
+                    boardAudience
+                    "reports/by-id"
+                    "run:board"
+                    (string stored)
+                    publicationReader
+            with
+            | PublicationNarrative.NothingPublished -> ()
+            | other -> failtestf "no store composed, got %A" other
+
+            let! rows = publicationRows events "team-a"
+            Expect.equal (rows |> List.map (fun (_, r) -> r.Outcome)) [ "read" ] "the composed read is audited"
+        }
     ]
 
 // ─── 7b. the composed pipeline ───────────────────────────────────────
@@ -1783,7 +1976,7 @@ let private appApiRoutes: HttpHandler list = [
     POST >=> route "/api/ai/chat" >=> text "assistant"
 ]
 
-/// Phase 1002 — the reader subject in isolation: no scope, no module
+/// The reader subject in isolation: no scope, no module
 /// authority, its admission and roles carried for the page gate.
 let private publicationReaderSubjectTests =
     testList "Phase 1002 — the PublicationReader subject holds no scope" [
@@ -1855,7 +2048,7 @@ let private publicationReaderSubjectTests =
                 "and nothing else"
     ]
 
-/// Phase 1002 — a non-`/api`, non-page probe that reports what scope
+/// A non-`/api`, non-page probe that reports what scope
 /// resolution stashed: the subject's kind and the storage container, or
 /// `none` when no scope was stashed.
 let private scopeProbeRoute: HttpHandler =
@@ -1874,7 +2067,7 @@ let private scopeProbeRoute: HttpHandler =
 
         text $"{kind}|{container}" next ctx
 
-/// Phase 1002 — the Surfaces lists the publication scenario runs under:
+/// The Surfaces lists the publication scenario runs under:
 /// the two the Phase-996 evidence used, and every named list besides.
 let private publicationSurfaces: (string * SurfaceProfile list) list = [
     "individual+team", authenticatedSurface
@@ -2072,7 +2265,7 @@ let private publicationScenario (surfacesLabel: string) (surfaces: SurfaceProfil
             "every page decision for a reader is recorded — its refusals, and the public page it read"
     }
 
-/// Phase 1002 — the anonymous-open `/api` routes a reader is also refused:
+/// The anonymous-open `/api` routes a reader is also refused:
 /// `/api/x` (open to anonymous callers on an anonymous-only deployment,
 /// whose `/api/` bridge is `public_`) and the two query-param SSE routes
 /// (`public_` under the default `SseAuthMode = QueryParamFallback`).
@@ -2201,7 +2394,7 @@ let private readerConfinementTests =
         }
     ]
 
-/// Phase 1006 — a request a reader probes the API with, carrying content in
+/// A request a reader probes the API with, carrying content in
 /// the three places an audit row must never copy from: a query string, a
 /// header value and a body. `multipart` declares an upload.
 let private probeRequest
@@ -2271,14 +2464,14 @@ let private readerProbes: (string * HttpMethod * string * bool) list = [
     SurfaceEnforcement.ReaderRouteClass.AnonymousOpen, HttpMethod.Get, "/api/csrf-token", false
 ]
 
-/// Phase 1006 — an `IAuditLog` whose every write throws before returning.
+/// An `IAuditLog` whose every write throws before returning.
 let private throwingAuditLog =
     { new IAuditLog with
         member _.Record(AuditScope.StreamKey _, _actor, _) = failwith "audit sink unavailable"
         member _.GetAuditTrail(AuditScope.StreamKey _, _, _) = async { return [] }
     }
 
-/// Phase 1006 — an `IAuthAuditHook` whose write fails asynchronously.
+/// An `IAuthAuditHook` whose write fails asynchronously.
 let private failingAuthAuditHook =
     { new IAuthAuditHook with
         member _.RecordDenial _ = async { return failwith "denial trail unavailable" }
@@ -2583,7 +2776,7 @@ let private publicationPipelineTests =
         yield
             testCaseAsync "recorded posture: without a member rule, a signed-in non-member passes userOrTeam on /api"
             <| async {
-                // Pre-existing, and recorded rather than changed by Phase 996: a
+                // Pre-existing, and recorded rather than changed by the publication audience: a
                 // principal the issuer admits who belongs to no team resolves to
                 // `AuthenticatedUser` (UserKind), which the strict default
                 // `userOrTeam` requirement ADMITS. A deployment that must keep
@@ -2608,7 +2801,7 @@ let private publicationPipelineTests =
             }
     ]
 
-// ─── Phase 1107 — publication readers granted inside the platform ─────
+// ─── Publication readers granted inside the platform ─────────────────
 
 let private boardGrant: PublicationReaderGrant = {
     PublishingScope = "team-a"
