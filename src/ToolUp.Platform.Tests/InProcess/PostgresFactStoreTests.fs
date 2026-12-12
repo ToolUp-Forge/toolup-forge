@@ -12,6 +12,7 @@ open Npgsql
 open ToolUp.Platform
 open ToolUp.Platform.BlobStorage
 open ToolUp.Platform.Grounding
+open ToolUp.Platform.VectorKnowledgeTypes
 open Fuaran.Facts
 open ToolUp.Facts
 open ToolUp.FactStores.Postgres
@@ -710,6 +711,26 @@ let offlineTests =
         // The migration's option, statement, export and
         // source-law checks.
         migrationOfflineTests
+
+        // The series row read's pack, bound to the blob store with a
+        // surface at every size; the live list binds this store to it.
+        IFactSeriesRowReadContract.tests "BlobFactStore (metric surface)" (fun () ->
+            let store =
+                BlobFactStore.createWithSurface
+                    (InMemoryBlobStorage.InMemoryBlobStorage())
+                    (InMemoryEventStore.InMemoryEventStore())
+                    None
+                    (fun () -> DateTime.UtcNow)
+                    FactSurfaceOptions.always
+
+            {
+                Store = store
+                Rows =
+                    match box store with
+                    | :? IFactSeriesRowRead as rows -> rows
+                    | _ -> failtest "the blob store does not offer the series row read"
+                Scope = TestScope.resolved (newScope ())
+            })
     ]
 
 // ─── Live ────────────────────────────────────────────────────────────
@@ -1670,6 +1691,150 @@ let private migrationLiveTests (dataSource: NpgsqlDataSource) =
         }
     ]
 
+// ─── The browse series read over the store ───────────────────────────
+//
+// A daily table of one scalar column under one sku, written through the
+// table writer as a deployment writes it, and read through the browse's
+// series read with the platform's disclosure gate.
+
+let private dailyStart = DateTime(2024, 1, 1, 0, 0, 0, DateTimeKind.Utc)
+
+let private dailyTable: FactTableDefinition = {
+    Id = "daily-close"
+    SchemaVersion = 1
+    Hierarchy = "products"
+    Level = "sku"
+    Columns = [ FactTableDefinition.column "close" FactTableValueShape.Scalar ]
+    PeriodGrain = FactTablePeriodGrain.Day
+    ProducingOperation = "close-rollup"
+    RefreshCadence = TimeSpan.FromDays 1.0
+    HistoryMode = FactTableHistoryMode.Replace
+    Disclosure = FactTableDisclosure.Surfaceable
+    Requirement = FactTableRequirement.Optional
+}
+
+let private dailyRegistry: IMetricRegistry =
+    MetricRegistry.build [
+        {
+            MetricRegistration.Module = "prices"
+            Definition = KernelFixtures.metric "close" "close" "count" "count" ""
+        }
+    ] [
+        {
+            SubjectRegistration.Module = "prices"
+            Definition = {
+                Id = "products"
+                Name = "Products"
+                Levels = [ "brand"; "sku" ]
+                Calendar = None
+            }
+        }
+    ]
+
+let private dailyTables: IFactTableRegistry =
+    FactTableRegistry.build [
+        {
+            FactTableRegistration.Module = "prices"
+            Definition = dailyTable
+        }
+    ] [ BindAllFactTables DefaultFactTableWriter.Destination ]
+
+/// The day `i` days after `dailyStart`, labelled as the writer labels it.
+let private day (i: int) : TemporalExtent =
+    let from = dailyStart.AddDays(float i)
+    KernelFixtures.period from (from.AddDays 1.0) (Some(from.ToString("yyyy-MM-dd")))
+
+/// The close of `sku` on each of `days`, valued by `value`.
+let private dailyRows (sku: string) (days: int list) (value: int -> decimal) : FactTableRow list = [
+    for i in days ->
+        {
+            Subject = [ "acme"; sku ]
+            Period = day i
+            Values = Map.ofList [ "close", KernelFixtures.scalar (value i) ]
+        }
+]
+
+/// One committed run of `rows` through `writer`.
+let private writeDaily (writer: IFactTableWriter) (scope: ResolvedScope) (rows: FactTableRow list) = async {
+    match! writer.OpenRun(scope, dailyTable.Id) with
+    | Error e -> failtestf "open: %s" (FactTableWriteError.describe e)
+    | Ok opened ->
+        match! writer.WriteRows(scope, opened.RunId, rows) with
+        | Error e -> failtestf "write: %s" (FactTableWriteError.describe e)
+        | Ok _ ->
+            match! writer.Commit(scope, opened.RunId) with
+            | Error e -> failtestf "commit: %s" (FactTableWriteError.describe e)
+            | Ok _ -> ()
+}
+
+/// The browse's series read of the last `points` days of `days` days.
+let private lastDays (days: int) (points: int) : FactSeriesQuery = {
+    TableId = dailyTable.Id
+    Metric = "close"
+    SubjectPrefix = []
+    SubjectLevel = None
+    PeriodFrom = dailyStart.AddDays(float (days - points))
+    PeriodTo = dailyStart.AddDays(float days)
+    MaxPoints = FactBrowseApi.MaxSeriesPoints
+    View = None
+}
+
+/// The browse dependencies over `store`, with the platform's gate.
+let private dailyDeps (store: IFactStore) (events: IEventStore) (clock: unit -> DateTime) =
+    let writer =
+        DefaultFactTableWriter.createWithClock
+            store
+            (InMemoryBlobStorage.InMemoryBlobStorage())
+            events
+            dailyTables
+            (Some dailyRegistry)
+            clock
+
+    writer,
+    ({
+        Tables = dailyTables
+        Writer = Some writer
+        Store = store
+        Gate = FactDisclosureGate(store, events)
+        Registry = Some dailyRegistry
+        Clock = clock
+        Views = None
+    }
+    : FactBrowseHandler.FactBrowseDeps)
+
+/// The store's row read, or a failed case where it offers none.
+let private rowReadOf (store: PostgresFactStore) : IFactSeriesRowRead =
+    match box store with
+    | :? IFactSeriesRowRead as rows -> rows
+    | _ -> failtest "the store does not answer the series read as rows"
+
+/// The platform's gate, in its held and row forms, withholding one more fact
+/// id, and counting the row-form checks.
+type private WithholdingGate(inner: FactDisclosureGate, withheld: string) =
+    let mutable rowChecks = 0
+
+    let overlay (verdicts: Map<string, FactDisclosureVerdict>) =
+        verdicts
+        |> Map.map (fun id v -> if id = withheld then FactNotDisclosable "licence-x" else v)
+
+    member _.RowChecks = rowChecks
+
+    interface IHeldFactDisclosureGate with
+        member _.CheckHeld(scope, principal, surface, factIds, held) = async {
+            let! verdicts = (inner :> IHeldFactDisclosureGate).CheckHeld(scope, principal, surface, factIds, held)
+            return overlay verdicts
+        }
+
+    interface IHeldFactRowDisclosureGate with
+        member _.CheckHeldRows(scope, principal, surface, factIds, held) = async {
+            rowChecks <- rowChecks + 1
+
+            let! verdicts =
+                (inner :> IHeldFactRowDisclosureGate).CheckHeldRows(scope, principal, surface, factIds, held)
+
+            return overlay verdicts
+        }
+
 let private liveTests (conn: string) =
     let dataSource = NpgsqlDataSource.Create conn
 
@@ -1757,6 +1922,15 @@ let private liveTests (conn: string) =
         // BOTH contract packs, unmodified — the same packs BlobFactStore binds.
         IFactStoreContract.tests "PostgresFactStore" factory
         IFactStoreContract.populationRegistryTests "PostgresFactStore" registryFactory
+
+        IFactSeriesRowReadContract.tests "PostgresFactStore" (fun () ->
+            let s = store None (fun () -> DateTime.UtcNow)
+
+            {
+                Store = s
+                Rows = rowReadOf s
+                Scope = TestScope.resolved (newScope ())
+            })
 
         // The read-fault law: a store over a table of its own, dropped from
         // under it once seeded.
@@ -2824,6 +2998,483 @@ let private liveTests (conn: string) =
                 }
 
                 Expect.equal superseded (int64 (2 * batch)) "each second write superseded its batch's heads"
+            }
+
+            testCaseAsync "Phase 1579 — a browse series read of 364 days decodes no stored fact"
+            <| async {
+                let events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
+
+                let store =
+                    PostgresFactStore.createWithDataSource dataSource liveOptions events (Some dailyRegistry) (fun () ->
+                        DateTime.UtcNow)
+
+                Expect.isTrue (box store :? IFactSeriesRowRead) "the store answers the browse's series read as rows"
+
+                let writer, deps = dailyDeps store events (fun () -> DateTime.UtcNow)
+                let scope = TestScope.resolved (newScope ())
+                do! writeDaily writer scope (dailyRows "a1" [ 0..1094 ] (fun i -> decimal i + 0.25m))
+
+                let read (points: int) =
+                    match
+                        FactBrowseHandler.querySeries deps scope "u" (lastDays 1095 points)
+                        |> Async.RunSynchronously
+                    with
+                    | Ok s -> s
+                    | Error e -> failtestf "series: %s" e
+
+                let before = store.FactsDecoded
+                let year = read 364
+                let decoded = store.FactsDecoded - before
+
+                Expect.equal year.Points.Length 364 "every day of the window is a point"
+                Expect.equal decoded 0L "no stored fact was decoded for a point the columns answer"
+
+                Expect.equal
+                    (year.Points |> List.map _.Value)
+                    [ for i in 731..1094 -> Some(decimal i + 0.25m) ]
+                    "each point carries its own day's value, in day order"
+
+                Expect.equal
+                    (year.Points |> List.map _.PeriodLabel)
+                    [ for i in 731..1094 -> (day i).Label ]
+                    "and its own day's label"
+
+                // What the read costs, recorded for the migration page.
+                for points in [ 30; 364; 1095 ] do
+                    read points |> ignore
+
+                    let samples = [
+                        for _ in 1..9 ->
+                            let allocated = GC.GetTotalAllocatedBytes true
+                            let decodedBefore = store.FactsDecoded
+                            let sw = Diagnostics.Stopwatch.StartNew()
+                            read points |> ignore
+
+                            sw.Elapsed.TotalMilliseconds,
+                            float (GC.GetTotalAllocatedBytes true - allocated) / 1024.0,
+                            store.FactsDecoded - decodedBefore
+                    ]
+
+                    let median (xs: float list) = (List.sort xs)[xs.Length / 2]
+
+                    printfn
+                        "Phase 1579: a series read of %d points took a median %.2f ms and allocated %.0f KB, decoding %d stored facts"
+                        points
+                        (median (samples |> List.map (fun (ms, _, _) -> ms)))
+                        (median (samples |> List.map (fun (_, kb, _) -> kb)))
+                        (samples |> List.sumBy (fun (_, _, d) -> d))
+
+                let drafts = [
+                    for i in 0..1094 ->
+                        {
+                            draftFor "w1" "close" (sprintf "w%d" i) (decimal i + 0.25m) with
+                                Period = day i
+                        }
+                ]
+
+                // A store over a table as an earlier release left it: no row
+                // columns, and a role that may not add them.
+                let plainTable = TestTable + "_norow"
+                do! execute (sprintf "DROP TABLE IF EXISTS %s CASCADE" plainTable)
+
+                PostgresFactStore.createWithDataSource
+                    dataSource
+                    { liveOptions with Table = plainTable }
+                    events
+                    None
+                    (fun () -> DateTime.UtcNow)
+                |> ignore
+
+                do! execute (sprintf "ALTER TABLE %s DROP COLUMN disclosure, DROP COLUMN period_label" plainTable)
+
+                let plain =
+                    PostgresFactStore.createWithDataSource
+                        dataSource
+                        {
+                            liveOptions with
+                                Table = plainTable
+                                SchemaMode = VerifyOnly
+                        }
+                        events
+                        (Some dailyRegistry)
+                        (fun () -> DateTime.UtcNow)
+
+                // Each write a fresh scope, the two stores taking turns.
+                let timeWrite (target: PostgresFactStore) =
+                    let scope = TestScope.resolved (newScope ())
+                    let sw = Diagnostics.Stopwatch.StartNew()
+
+                    match (target :> IFactStore).AssertBatch(scope, drafts) |> Async.RunSynchronously with
+                    | Ok _ -> ()
+                    | Error e -> failtestf "write: %s" (FactStoreError.describe e)
+
+                    sw.Elapsed.TotalMilliseconds, scope
+
+                let pairs = [ for _ in 1..7 -> timeWrite plain, timeWrite store ]
+
+                let rowSize (table: string) (scope: ResolvedScope) = async {
+                    use cmd =
+                        dataSource.CreateCommand(
+                            sprintf "SELECT avg(pg_column_size(t.*))::float8 FROM %s t WHERE t.scope = @scope" table
+                        )
+
+                    cmd.Parameters.AddWithValue("scope", scope.ScopeId) |> ignore
+                    let! size = cmd.ExecuteScalarAsync() |> Async.AwaitTask
+                    return unbox<float> size
+                }
+
+                let! plainRow = rowSize plainTable (snd (fst pairs.Head))
+                let! row = rowSize TestTable (snd (snd pairs.Head))
+                let medianOf (xs: float list) = (List.sort xs)[xs.Length / 2]
+
+                printfn
+                    "Phase 1579: a batch of 1,095 facts was written in a median %.1f ms without the row columns and %.1f ms with them; a row is %.0f bytes without and %.0f with"
+                    (pairs |> List.map (fst >> fst) |> medianOf)
+                    (pairs |> List.map (snd >> fst) |> medianOf)
+                    plainRow
+                    row
+
+                // The earlier table reads and writes as before, and the browse
+                // reads it as facts.
+                let plainScope = snd (fst pairs.Head)
+
+                let! declined =
+                    (rowReadOf plain)
+                        .QuerySeriesRows(
+                            plainScope,
+                            {
+                                FactQuery.all with
+                                    Metric = Some(MetricRef "close")
+                                    Method = Some(Computed("rollup", "1", "p0"))
+                            }
+                        )
+
+                Expect.isNone declined "a table without the row columns answers no rows"
+
+                let! stored =
+                    (plain :> IFactStore)
+                        .Query(
+                            plainScope,
+                            {
+                                FactQuery.all with
+                                    Metric = Some(MetricRef "close")
+                            }
+                        )
+
+                Expect.equal (stored |> Result.map List.length) (Ok 1095) "and every fact written to it reads back"
+            }
+
+            testCaseAsync
+                "Phase 1579 — the row read equals the Query read over a superseded point, a removed row, a restricted point and an earlier instant"
+            <| async {
+                // A clock that moves a second a reading, or stands where a
+                // case sets it.
+                let mutable now = DateTime(2026, 6, 1, 0, 0, 0, DateTimeKind.Utc)
+                let mutable frozen: DateTime option = None
+                let events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
+
+                let store =
+                    PostgresFactStore.createWithDataSource dataSource liveOptions events (Some dailyRegistry) (fun () ->
+                        match frozen with
+                        | Some t -> t
+                        | None ->
+                            now <- now.AddSeconds 1.0
+                            now)
+
+                let facts = store :> IFactStore
+                let rows = rowReadOf store
+                let scope = TestScope.resolved (newScope ())
+                let method = Computed("close-rollup", "v1", "daily-close")
+
+                let draft (sku: string) (i: int) (value: FactValue) (tag: string) : FactDraft = {
+                    draftFor sku "close" (sprintf "%s-%s-%d" tag sku i) 0m with
+                        Subject = {
+                            Hierarchy = "products"
+                            Path = [ "acme"; sku ]
+                        }
+                        Value = value
+                        Period = day i
+                        Method = method
+                        Disclosure =
+                            if sku = "a1" && i = 7 then
+                                Restricted "licence-x"
+                            else
+                                Disclosure.Surfaceable
+                }
+
+                let write (drafts: FactDraft list) = async {
+                    match! facts.AssertBatch(scope, drafts) with
+                    | Ok _ -> ()
+                    | Error e -> failtestf "write: %s" (FactStoreError.describe e)
+                }
+
+                do!
+                    write (
+                        [
+                            for sku in [ "a1"; "a2" ] do
+                                for i in 0..9 -> draft sku i (KernelFixtures.scalar (decimal i + 0.50m)) "first"
+                        ]
+                        @ [
+                            // A competing method's head for the same subject and period.
+                            {
+                                draft "a1" 2 (KernelFixtures.scalar 99m) "other" with
+                                    Method = Computed("other-rollup", "v1", "daily-close")
+                            }
+                            // An unlabelled period, and a non-scalar head.
+                            {
+                                draft "a2" 10 (KernelFixtures.scalar 1.250m) "first" with
+                                    Period =
+                                        KernelFixtures.period
+                                            (Instant.toDateTime (day 10).From)
+                                            (Instant.toDateTime (day 11).From)
+                                            None
+                            }
+                            draft "a2" 11 (Categorical "flat") "first"
+                        ]
+                    )
+
+                let earlier = now.AddSeconds 0.5
+
+                // A revised point, and a removed row (as a table run removes one).
+                do!
+                    write [
+                        draft "a1" 3 (KernelFixtures.scalar 33.3m) "second"
+                        draft "a2" 5 (Absent "removed by fact-table run r2") "second"
+                    ]
+
+                let query (from: int) (until: int) (asOf: DateTime option) : FactQuery = {
+                    FactQuery.all with
+                        SubjectBranch =
+                            Some {
+                                Hierarchy = "products"
+                                PathPrefix = None
+                                Level = Some 2
+                            }
+                        Metric = Some(MetricRef "close")
+                        Method = Some method
+                        PeriodOverlaps =
+                            Some {
+                                From = (day from).From
+                                To = (day until).From
+                                Label = None
+                            }
+                        AsOf = asOf
+                }
+
+                let same (label: string) (q: FactQuery) = async {
+                    let! expected = facts.Query(scope, q)
+
+                    let expected =
+                        match expected with
+                        | Ok fs -> fs
+                        | Error e -> failtestf "%s: query failed: %s" label (FactStoreError.describe e)
+
+                    let before = store.FactsDecoded
+                    let! answer = rows.QuerySeriesRows(scope, q)
+                    let decoded = store.FactsDecoded - before
+
+                    Expect.equal answer (Some(expected |> List.map FactSurfaceRow.ofFact)) label
+
+                    Expect.equal
+                        decoded
+                        (expected
+                         |> List.filter (fun f ->
+                             match f.Value with
+                             | Scalar _ -> false
+                             | _ -> true)
+                         |> List.length
+                         |> int64)
+                        (label + ": only a head with no magnitude is decoded")
+
+                    return expected
+                }
+
+                let! current = same "the current heads" (query 0 12 None)
+                Expect.equal current.Length 22 "ten days of a1 and twelve of a2, the competing method's head excluded"
+
+                Expect.isTrue
+                    (current |> List.exists (fun f -> f.Disclosure = Restricted "licence-x"))
+                    "the restricted point is a row like any other; the gate judges it"
+
+                Expect.isTrue
+                    (current
+                     |> List.exists (fun f -> f.Value = Absent "removed by fact-table run r2"))
+                    "the removal is the head"
+
+                let! window = same "a window" (query 2 6 None)
+                Expect.equal window.Length 8 "the window's days only"
+                let! past = same "as of an earlier instant" (query 0 12 (Some earlier))
+
+                Expect.equal
+                    (past
+                     |> List.find (fun f -> f.Subject.Path = [ "acme"; "a1" ] && f.Period.From = (day 3).From)
+                     |> _.Value)
+                    (KernelFixtures.scalar 3.50m)
+                    "the revised point's earlier value is the head as of then"
+
+                // The clock set back before the second write: its heads are
+                // not yet visible, and their predecessors are.
+                frozen <- Some earlier
+                let! skewed = same "a clock behind the latest write" (query 0 12 None)
+                Expect.equal skewed past "the heads visible now are those of the earlier instant"
+
+                for label, declined in
+                    [
+                        "superseded facts",
+                        {
+                            query 0 12 None with
+                                IncludeSuperseded = true
+                        }
+                        "no method", { query 0 12 None with Method = None }
+                        "a named subject",
+                        {
+                            query 0 12 None with
+                                Subject =
+                                    Some {
+                                        Hierarchy = "products"
+                                        Path = [ "acme"; "a1" ]
+                                    }
+                        }
+                    ] do
+                    let! answer = rows.QuerySeriesRows(scope, declined)
+                    Expect.isNone answer (label + ": declined, so the caller reads facts")
+            }
+
+            testCaseAsync "Phase 1579 — rows an earlier release wrote read through the row read, and are not rewritten"
+            <| async {
+                let store =
+                    PostgresFactStore.createWithDataSource
+                        dataSource
+                        liveOptions
+                        (events ())
+                        (Some dailyRegistry)
+                        (fun () -> DateTime.UtcNow)
+
+                let facts = store :> IFactStore
+                let source = TestScope.resolved (newScope ())
+                let method = Computed("close-rollup", "v1", "daily-close")
+
+                let drafts = [
+                    for i in 0..9 ->
+                        {
+                            draftFor "a1" "close" (sprintf "legacy-%d" i) (decimal i) with
+                                Subject = {
+                                    Hierarchy = "products"
+                                    Path = [ "acme"; "a1" ]
+                                }
+                                Period = day i
+                                Method = method
+                        }
+                ]
+
+                match! facts.AssertBatch(source, drafts) with
+                | Ok _ -> ()
+                | Error e -> failtestf "write: %s" (FactStoreError.describe e)
+
+                let q = {
+                    FactQuery.all with
+                        SubjectBranch = Some(SubjectBranch.ofHierarchy "products")
+                        Metric = Some(MetricRef "close")
+                        Method = Some method
+                }
+
+                let! written = facts.Query(source, q)
+
+                let written =
+                    match written with
+                    | Ok fs -> fs
+                    | Error e -> failtestf "read: %s" (FactStoreError.describe e)
+
+                // The same facts as the release before this one stored them:
+                // the row columns it did not have are null.
+                let target = newScope ()
+                do! insertAtRest target written
+                let scope = TestScope.resolved target
+
+                let before = store.FactsDecoded
+                let! answer = (rowReadOf store).QuerySeriesRows(scope, q)
+                let decoded = store.FactsDecoded - before
+                let! expected = facts.Query(scope, q)
+
+                Expect.equal
+                    answer
+                    (expected |> Result.toOption |> Option.map (List.map FactSurfaceRow.ofFact))
+                    "each stored row reads as the fact it holds"
+
+                Expect.equal (answer |> Option.map List.length) (Some 10) "every row"
+                Expect.equal decoded 10L "each one from its payload"
+
+                use cmd =
+                    dataSource.CreateCommand(
+                        sprintf
+                            "SELECT count(*) FROM %s WHERE scope = @scope AND disclosure IS NULL AND period_label IS NULL"
+                            TestTable
+                    )
+
+                cmd.Parameters.AddWithValue("scope", target) |> ignore
+                let! unrewritten = cmd.ExecuteScalarAsync() |> Async.AwaitTask
+                Expect.equal (unbox<int64> unrewritten) 10L "and no row was rewritten by the read"
+            }
+
+            testCaseAsync "Phase 1579 — the browse judges the rows through the row gate, as it judges the facts"
+            <| async {
+                let events = InMemoryEventStore.InMemoryEventStore() :> IEventStore
+
+                let store =
+                    PostgresFactStore.createWithDataSource dataSource liveOptions events (Some dailyRegistry) (fun () ->
+                        DateTime.UtcNow)
+
+                let writer, deps = dailyDeps store events (fun () -> DateTime.UtcNow)
+                let scope = TestScope.resolved (newScope ())
+                do! writeDaily writer scope (dailyRows "a1" [ 0..29 ] (fun i -> decimal i))
+
+                let! heads =
+                    (store :> IFactStore)
+                        .Query(
+                            scope,
+                            {
+                                FactQuery.all with
+                                    Metric = Some(MetricRef "close")
+                            }
+                        )
+
+                let withheldId =
+                    match heads with
+                    | Ok fs -> (fs |> List.find (fun f -> f.Period.From = (day 12).From)).FactId
+                    | Error e -> failtestf "read: %s" (FactStoreError.describe e)
+
+                let gate = WithholdingGate(FactDisclosureGate(store, events), withheldId)
+
+                let heldOnly =
+                    { new IHeldFactDisclosureGate with
+                        member _.CheckHeld(scope, principal, surface, factIds, held) =
+                            (gate :> IHeldFactDisclosureGate).CheckHeld(scope, principal, surface, factIds, held)
+                    }
+
+                let series (gate: IHeldFactDisclosureGate) =
+                    let before = store.FactsDecoded
+
+                    match
+                        FactBrowseHandler.querySeries { deps with Gate = gate } scope "u" (lastDays 30 30)
+                        |> Async.RunSynchronously
+                    with
+                    | Ok s -> s, store.FactsDecoded - before
+                    | Error e -> failtestf "series: %s" e
+
+                let asRows, rowsDecoded = series gate
+                let asFacts, factsDecoded = series heldOnly
+
+                Expect.equal asRows asFacts "the same series, point for point, whichever form the heads were read in"
+                Expect.equal asRows.WithheldCount 1 "the withheld point is counted"
+
+                Expect.equal
+                    (asRows.Points |> List.filter _.Withheld |> List.map _.FactId)
+                    [ withheldId ]
+                    "and keeps its place, marked"
+
+                Expect.equal rowsDecoded 0L "the row form decodes nothing"
+                Expect.equal factsDecoded 30L "the fact form decodes every point"
+                Expect.equal gate.RowChecks 1 "the row gate was asked once, over the rows"
             }
         ]
     ]

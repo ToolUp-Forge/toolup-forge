@@ -388,17 +388,6 @@ type FactScopeExport = {
     Unreadable: (string * string) list
 }
 
-/// A store that can answer the browse's series read from its
-/// own projection of the current heads, as rows. Internal by construction,
-/// like the surface it reads: `IFactStore` is the contract, and a store
-/// without it (or a decorator over one) is read through `Query`, which
-/// returns the same heads as facts.
-type internal IFactSeriesRowRead =
-    /// The rows `Query` would return as facts for a metric-only, one-method,
-    /// current-heads query, in the same order; `None` when the projection
-    /// cannot answer it.
-    abstract QuerySeriesRows: scope: ResolvedScope * query: FactQuery -> Async<FactSurfaceRow list option>
-
 /// Blob-backed default `IFactStore`. Construct via `BlobFactStore.create`
 /// (or `createWithRegistry` to enable canonical-method
 /// selection — `registry = None` preserves the registry-less behaviour
