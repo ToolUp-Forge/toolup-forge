@@ -3800,7 +3800,7 @@ type internal FactTableCommitSteps
                                                         return
                                                             Ok(
                                                                 FactTableRunEnd.Unknown
-                                                                    "a host of an earlier release wrote the table's head since the run's base"
+                                                                    "a head that keeps no settlement was written since the run's base, by a host of an earlier release or one without conditional writes"
                                                             )
                                                 | FactTableRunStatus.Open ->
                                                     // At its base: every condition a call of the
@@ -3958,7 +3958,7 @@ type internal FactTableCommitSteps
                                         unknown
                                             runId
                                             next
-                                            "a host of an earlier release wrote the table's head since the run's base"
+                                            "a head that keeps no settlement was written since the run's base, by a host of an earlier release or one without conditional writes"
         }
 
 /// A decorator over a fact-table writer: every member is `inner`'s until
@@ -5874,18 +5874,39 @@ type DefaultFactTableWriter
                     return refusal run
                 | Error _, None -> return refusal run
                 | Ok _, table ->
+                    // A head that names the run is its landed commit, of
+                    // whichever release: it is settled, and the abandon is
+                    // refused. A head written without a fence is read here,
+                    // before the proof, since the proof alone would not see it.
                     let! here = async {
                         match ConditionalBlobStorage.tryOf storage with
-                        | Some _ -> return Ok()
+                        | Some _ ->
+                            match! TaggedBlob.tryGet<FactTableStoredHead> storage scopeId (headName run.TableId) with
+                            | Error e -> return Error e
+                            | Ok({ Value = Some h }) when h.RunId = runId ->
+                                match table with
+                                | Some table ->
+                                    let! settled = settleHead scope table h
+                                    return settled |> Result.map Some
+                                | None -> return undeclaredHere run.TableId h.RunId h.Sequence |> Result.map Some
+                            | Ok _ -> return Ok None
                         | None ->
                             match! currentSequence scopeId run.TableId with
                             | Error e -> return Error e
-                            | Ok(_, head) -> return! settledHere scopeId run.TableId head
+                            | Ok(_, head) ->
+                                let! settled = settledHere scopeId run.TableId head
+                                return settled |> Result.map (fun () -> None)
                     }
 
                     match here with
                     | Error e -> return Error e
-                    | Ok() ->
+                    | Ok(Some commit) ->
+                        return
+                            refusal {
+                                run with
+                                    Status = FactTableRunStatus.Committed commit
+                            }
+                    | Ok None ->
                         // Ended only once no call of the run can move the head,
                         // whether or not this host declares the table.
                         match! endWithProof scope run.TableId table runId "Abandoned" reason with

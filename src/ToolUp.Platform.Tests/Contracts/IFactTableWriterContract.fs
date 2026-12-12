@@ -6881,6 +6881,178 @@ let defaultCommitPathTests =
                     cleanup ()
             }
 
+            test
+                "an abandon of a run whose head an earlier release landed records it committed from that head, and is refused" {
+                let storage, cleanup, _, _, table, hostOn, host, scope =
+                    world FactTableHistoryMode.Replace
+
+                try
+                    let run = stagedDay host scope table 1 10m
+
+                    let recordFails =
+                        PlainScriptedStorage(
+                            storage,
+                            fun call name ->
+                                if call = "write" && name = layout.RecordName run.RunId then
+                                    Fail
+                                else
+                                    Pass
+                        )
+                        :> IBlobStorage
+
+                    Expect.isError
+                        ((hostOn recordFails [ table ]).Writer.Commit(scope, run.RunId)
+                         |> Async.RunSynchronously)
+                        "its record write fails"
+
+                    let _, head = headOf storage scope table
+                    Expect.equal head.RunId run.RunId "its head landed"
+                    isOpen storage scope run.RunId
+
+                    match
+                        host.Writer.Abandon(scope, run.RunId, "no longer wanted")
+                        |> Async.RunSynchronously
+                    with
+                    | Error(FactTableRunClosed(runId, status)) ->
+                        Expect.equal (runId, status) (run.RunId, "committed") "refused as a committed run"
+                    | other -> failtestf "%s: the abandon: %A" binding other
+
+                    Expect.equal (committedOf storage scope run.RunId) head.Commit "committed from the head"
+                    Expect.equal (revenueAt host scope "a1" 1) [ KernelFixtures.scalar 10m ] "its facts stand"
+                finally
+                    cleanup ()
+            }
+
+            test "two calls that settle one commit answer the same commit, the receipt its record holds" {
+                let storage, cleanup, blocked, _, table, hostOn, host, scope =
+                    world FactTableHistoryMode.Replace
+
+                try
+                    let run = stagedDay host scope table 1 10m
+                    landUnsettled host scope blocked run.RunId
+
+                    // The first settler stops at its record write, after its
+                    // facts are stored; the second settles the commit whole.
+                    let pausing =
+                        PausingStorage(storage, (fun name -> name = layout.RecordName run.RunId))
+
+                    let first = hostOn (pausing :> IBlobStorage) [ table ]
+                    let pending = Async.StartAsTask(first.Writer.Commit(scope, run.RunId))
+
+                    if not (pausing.Reached.Wait(TimeSpan.FromSeconds 30.0)) then
+                        failtest "the first settler never reached its record write"
+
+                    let second =
+                        ok "the second settler" ((hostOn storage [ table ]).Writer.Commit(scope, run.RunId))
+
+                    pausing.Release()
+
+                    if not (pending.Wait(TimeSpan.FromSeconds 30.0)) then
+                        failtest "the first settler did not finish"
+
+                    match pending.Result with
+                    | Ok answered ->
+                        Expect.equal answered.BatchDigest second.BatchDigest $"{binding}: one batch digest"
+                        Expect.equal answered second "one commit"
+                    | Error e -> failtestf "the first settler: %s" (FactTableWriteError.describe e)
+
+                    Expect.equal (committedOf storage scope run.RunId) second "the record holds the receipt it answered"
+                    Expect.equal (revenueAt host scope "a1" 1) [ KernelFixtures.scalar 10m ] "its facts stand"
+                finally
+                    cleanup ()
+            }
+
+            test "an append-by-run commit settled by another call holds the facts its own call would have" {
+                let storage, cleanup, blocked, _, table, hostOn, host, scope =
+                    world FactTableHistoryMode.AppendByRun
+
+                let control = TestScope.resolved host.ScopeB
+
+                try
+                    let baseOf (s: ResolvedScope) =
+                        let first = stagedDay host s table 1 10m
+                        ok "the base" (host.Writer.Commit(s, first.RunId)) |> ignore
+                        first.RunId
+
+                    // A run over the whole table, which withdraws the first day.
+                    let wholeIn (s: ResolvedScope) =
+                        let run = ok "open" (host.Writer.OpenRun(s, table.Id))
+
+                        ok "stage" (host.Writer.WriteRows(s, run.RunId, [ dayRow 2 "acme" "a2" 20m ]))
+                        |> ignore
+
+                        run
+
+                    let bases = Map [ scope, baseOf scope; control, baseOf control ]
+                    let controlRun = wholeIn control
+
+                    ok "the control's commit" (host.Writer.Commit(control, controlRun.RunId))
+                    |> ignore
+
+                    let run = wholeIn scope
+                    landUnsettled host scope blocked run.RunId
+
+                    ok "another call" ((hostOn storage [ table ]).Writer.Commit(scope, run.RunId))
+                    |> ignore
+
+                    committedOf storage scope run.RunId |> ignore
+
+                    let cells = [ "a1", 1; "a2", 2 ]
+
+                    Expect.equal
+                        (factsIn host scope [ bases[scope]; run.RunId ] cells)
+                        (factsIn host control [ bases[control]; controlRun.RunId ] cells)
+                        $"{binding}: the facts the control holds"
+
+                finally
+                    cleanup ()
+            }
+
+            test
+                "a commit settled by a host whose declaration changed since holds the facts of the declaration it committed under" {
+                let storage, cleanup, blocked, _, table, hostOn, host, scope =
+                    world FactTableHistoryMode.Replace
+
+                let control = TestScope.resolved host.ScopeB
+
+                let changed = {
+                    table with
+                        ProducingOperation = "sales-rollup-revised"
+                        Columns =
+                            table.Columns
+                            |> List.map (fun c ->
+                                if c.Metric = "revenue" then
+                                    {
+                                        c with
+                                            Disclosure = Some FactTableDisclosure.Internal
+                                    }
+                                else
+                                    c)
+                }
+
+                try
+                    let runIn (s: ResolvedScope) = stagedDay host s table 1 10m
+                    let controlRun = runIn control
+
+                    ok "the control's commit" (host.Writer.Commit(control, controlRun.RunId))
+                    |> ignore
+
+                    let run = runIn scope
+                    landUnsettled host scope blocked run.RunId
+
+                    ok "the settle" ((hostOn storage [ changed ]).Writer.Commit(scope, run.RunId))
+                    |> ignore
+
+                    committedOf storage scope run.RunId |> ignore
+
+                    Expect.equal
+                        (factsIn host scope [ run.RunId ] [ "a1", 1 ])
+                        (factsIn host control [ controlRun.RunId ] [ "a1", 1 ])
+                        $"{binding}: the facts the control holds"
+                finally
+                    cleanup ()
+            }
+
             test "a later commit removes what an attempt it passed over left under its sequence" {
                 let storage, cleanup, _, now, table, hostOn, host, scope =
                     world FactTableHistoryMode.Replace
@@ -7345,6 +7517,9 @@ type private CountingStorage(inner: IBlobStorage, prefix: string) =
     /// Listings under the prefix since the last reset.
     member _.Lists = lock gate (fun () -> lists)
 
+    /// Count one request on `name`.
+    member _.Note(name: string, isRead: bool, read: int64, written: int64) = count name isRead false read written
+
     /// Bytes read and written under the prefix, and the operations, since
     /// the last reset.
     member _.Traffic = lock gate (fun () -> bytesRead, bytesWritten, operations)
@@ -7399,6 +7574,28 @@ type private CountingStorage(inner: IBlobStorage, prefix: string) =
 
         member _.Erase(container, erasePrefix, policy, dryRun) =
             inner.Erase(container, erasePrefix, policy, dryRun)
+
+/// A counting store that keeps the conditional writes of `inner`, which
+/// takes them.
+type private ConditionalCountingStorage(inner: IBlobStorage, prefix: string) =
+    inherit CountingStorage(inner, prefix)
+
+    interface IConditionalBlobStorage with
+        member this.DownloadWithETag(container, blobName) = async {
+            let! result = (inner :?> IConditionalBlobStorage).DownloadWithETag(container, blobName)
+
+            let bytes =
+                match result with
+                | Ok(bytes, _) -> int64 bytes.Length
+                | Error _ -> 0L
+
+            this.Note(blobName, true, bytes, 0L)
+            return result
+        }
+
+        member this.UploadWithETag(container, blobName, content, condition) =
+            this.Note(blobName, false, 0L, int64 content.Length)
+            (inner :?> IConditionalBlobStorage).UploadWithETag(container, blobName, content, condition)
 
 /// `inner` with the delivery trigger watching `watched`, the traffic counted
 /// from the moment `inner`'s own commit returns: what `counting` reports after
@@ -8127,6 +8324,39 @@ let sliceCostTests (name: string) (root: string) (writerOn: IBlobStorage -> Fact
         commit, counting.Traffic
 
     testList $"IFactTableWriter a sliced commit costs its slice — {name}" [
+        for binding, storageOf in conditionalBindings do
+            test $"a commit in the normal flow costs at most four storage requests more than before ({binding})" {
+                let storage, cleanup = storageOf ()
+
+                try
+                    let conditional = ConditionalCountingStorage(storage, root)
+                    let counting = conditional :> CountingStorage
+                    let table = dailyTable "sku-daily" FactTableHistoryMode.Replace
+                    let f = writerOn (conditional :> IBlobStorage) (fun () -> t0) [ table ] registry
+
+                    for n in 1..3 do
+                        commitDay counting f table.Id n |> ignore
+
+                    let _, (_, _, requests) = commitDay counting f table.Id 4
+                    // What one commit of the fourth day cost at the release
+                    // before a commit was settled by whichever call meets it,
+                    // on this store. The default writer adds four: the
+                    // record of the run the head names, the intent read and
+                    // written, and the fence; the delegated writer had them.
+                    let before =
+                        match name with
+                        | "DefaultFactTableWriter" -> 24
+                        | "DelegateTableWriter" -> 29
+                        | other -> failtestf "no figure for %s" other
+
+                    Expect.isLessThanOrEqual
+                        requests
+                        (before + 4)
+                        $"{name} {binding}: {requests} requests, {before} before"
+                finally
+                    cleanup ()
+            }
+
         for history in [ FactTableHistoryMode.Replace; FactTableHistoryMode.AppendByRun ] do
             test $"the sixtieth consecutive daily slice costs what the fifth did, beside its held periods ({history})" {
                 let counting, table, f = world history
