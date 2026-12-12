@@ -1235,6 +1235,55 @@ the stored facts a store has decoded, which is how a deployment sees which
 reads decode. The measurement and the decision:
 `docs/migrations/1579-the-fact-browse-reads-rows-on-postgresql.md`.
 
+### A slice reads its metrics in one call: `IFactSliceRowRead`
+
+The browse's slice read wants every metric a slice carries under one head
+query. `IFactSliceRowRead`, in `IFactStore.fs`, extends the series row read
+with `QuerySliceRows(scope, query, metrics)`: `Some groups`, one per entry of
+`metrics` in the order named, each the metric paired with exactly
+`QuerySeriesRows`'s answer for `{ query with Metric = Some metric }`, so the
+browse splits the answer by metric without sorting it again; `query.Metric` is
+not read. `None` means the store cannot answer every one of the queries
+identically, and the browse asks a metric at a time. `FactQuery` is unchanged.
+
+**How the browse tells the two apart.** A store says it reads several metrics
+at once by implementing `IFactSliceRowRead`; the browse probes for it, as it
+probes for the series row read, and takes it only in the row form (the gate
+can judge rows). A store, or a decorator over one, that implements only
+`IFactSeriesRowRead` is read per metric exactly as before, and one that
+implements neither is read as facts. The cells, their order, their ranks, the
+gate's verdicts and the `MaxSliceCells` refusal are the same whichever way the
+heads were read; the cap is judged on the heads the read returned, since no
+store counts a slice before reading it (the count would be a second read of
+the same rows).
+
+**On PostgreSQL** the slice is one statement over the fact table: the series
+row read's statement with `metric = ANY(@metrics)` in place of one metric, its
+period clause bounded by the longest period any of the metrics holds (one index
+row per metric, inside the same statement), and the metric projected so the
+rows split. A one-metric call is the series read's statement unchanged. On
+PostgreSQL 17.12, fifty skus of a sixteen-column daily table, median of nine
+slices read through the browse:
+
+| Periods | Metrics | Cells | Reads of the table before → after | Median time before → after |
+|---|---|---|---|---|
+| 1 | 1 | 50 | 1 → 1 | 17.0 ms → 16.5 ms |
+| 1 | 8 | 400 | 8 → 1 | 147.6 ms → 30.5 ms |
+| 1 | 16 | 800 | 16 → 1 | 129.9 ms → 37.2 ms |
+| 30 | 1 | 1,500 | 1 → 1 | 46.9 ms → 57.3 ms |
+| 30 | 8 | 12,000 | 8 → 1 | 314.5 ms → 280.7 ms |
+| 30 | 16 | 24,000 | 16 → 1 | 598.0 ms → 496.8 ms |
+
+A one-metric slice issues the series read's statement as before, and its times
+differ within the run-to-run noise (a second run read 26.4 ms and 50.6 ms). The
+thirty-period slices are dominated by the browse's own work over their cells,
+not by the read: allocation moved little (433 MB → 430 MB at the largest).
+
+**On the blob store** the slice reads the scope's census once and each
+metric's surface once, where the series read lists the census per metric. A
+surface is one snapshot per metric, so the call is still one download per
+metric; what it saves is the repeated listing.
+
 ### Moving a deployment onto it: `toolup facts migrate`
 
 A deployment that has run on `BlobFactStore` moves its facts into the table with
