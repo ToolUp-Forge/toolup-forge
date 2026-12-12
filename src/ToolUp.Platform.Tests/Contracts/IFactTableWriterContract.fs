@@ -2467,6 +2467,14 @@ type private Explorer(seed: int, minting: EtagMinting, tableRoot: string, tableI
         |> List.exists (fun area ->
             name.StartsWith(sprintf "%s%s/%s/" tableRoot area tableId, StringComparison.Ordinal))
 
+    /// Whether a name is an index root: a commit's tidy reads its base's root
+    /// to find what to delete.
+    let isIndexRoot (name: string) =
+        let prefix = sprintf "%sindex/%s/" tableRoot tableId
+
+        name.StartsWith(prefix, StringComparison.Ordinal)
+        && not (name.Substring(prefix.Length).Contains "/")
+
     let headOf (bytes: byte[]) =
         match FactTableBlobIo.deserialize<DelegatePeriodHead> headName bytes with
         | Ok head -> Some head
@@ -2769,13 +2777,15 @@ type private Explorer(seed: int, minting: EtagMinting, tableRoot: string, tableI
 
                         trace.Add(sprintf "%d: %s %s '%s' -> %A" steps who op name answer)
 
-                        // A delete that did not happen, or a listing that finds
-                        // what to delete and did not answer, leaves blobs behind.
+                        // A delete that did not happen, a listing that finds what
+                        // to delete and did not answer, or a read of the root a
+                        // tidy deletes from that did not answer, leaves blobs
+                        // behind.
                         if
-                            (op = "delete" || op = "list")
-                            && answer <> Go
+                            answer <> Go
                             && answer <> AppliedButFailed
-                            && inAreas name
+                            && (((op = "delete" || op = "list") && inAreas name)
+                                || ((op = "read" || op = "exists") && isIndexRoot name))
                         then
                             reclaimFaulted <- true
 
@@ -5038,7 +5048,7 @@ let delegatedRaceTests =
             // ─── An audit that cannot be written loses nothing else ──────
 
             test
-                "a commit whose audit write fails still keeps its pointers and reclaims its rows, and its retry audits it once" {
+                "a commit whose audit write fails still keys its run as committed and reclaims its rows, and its retry audits it once" {
                 let storage, cleanup, events, now, table, _, main, _, scope =
                     sharedWorld FactTableHistoryMode.Replace
 
@@ -5077,27 +5087,29 @@ let delegatedRaceTests =
 
                     let answered =
                         try
-                            auditless.Writer.Commit(scope, run.RunId) |> Async.RunSynchronously |> Ok
-                        with ex ->
-                            Error ex.Message
+                            Choice1Of3(auditless.Writer.Commit(scope, run.RunId) |> Async.RunSynchronously)
+                        with
+                        | EventStoreWriteFailed error -> Choice2Of3 error
+                        | ex -> Choice3Of3 ex.Message
 
                     match answered with
-                    | Ok(Ok _) -> failtest "the commit whose audit write failed answered its commit"
-                    | _ -> ()
+                    | Choice2Of3(EventStoreError.WriteFailed(_, _, _, "scripted failure")) -> ()
+                    | other -> failtestf "%s: the commit answers the audit failure, not %A" binding other
 
                     match (recordOf storage scope run.RunId).Status with
                     | FactTableRunStatus.Committed _ -> ()
                     | other -> failtestf "the run's record: %A" other
 
-                    let pointer =
-                        match
-                            storage.Download(scope.ScopeId, sprintf "%slatest/%s.json" root table.Id)
-                            |> Async.RunSynchronously
-                        with
-                        | Ok bytes -> Text.Encoding.UTF8.GetString bytes
-                        | Error e -> failtestf "the latest-run pointer: %s" e
+                    // The run index keys a run as committed only from the
+                    // record written after its commit; its open wrote the
+                    // latest-run pointer already.
+                    let committedKeys =
+                        storage.List(scope.ScopeId, sprintf "%srun-index/%s/committed/" root table.Id)
+                        |> Async.RunSynchronously
 
-                    Expect.stringContains pointer run.RunId (sprintf "%s: the latest-run pointer names the run" binding)
+                    Expect.isTrue
+                        (committedKeys |> List.exists _.EndsWith(run.RunId))
+                        (sprintf "%s: the run index keys the run as committed: %A" binding committedKeys)
 
                     Expect.isEmpty
                         (storage.List(scope.ScopeId, tables.StagedPrefix run.RunId)
@@ -5151,6 +5163,11 @@ let delegatedRaceTests =
                     | Error(FactTableStorageFailure message) ->
                         Expect.stringContains message intent (sprintf "%s: the refusal names the intent" binding)
                         Expect.stringContains message "every writer" "and says when it is safe to remove"
+
+                        Expect.stringContains
+                            message
+                            "has drained"
+                            "and that a stopped commit's writes must have drained"
                     | other -> failtestf "the commit over the planted intent: %A" other
 
                     storage.Delete(scope.ScopeId, intent) |> Async.RunSynchronously |> ignore
@@ -5335,8 +5352,14 @@ let delegatedRaceTests =
                     let tables = DelegateTableStore(storage)
                     let blind = ref false
 
-                    // The fact tier answers its queries with a fault while
-                    // `blind` is set.
+                    // The fact tier answers its next query with a fault once
+                    // `blind` is set, and later queries as it is.
+                    let blinded () =
+                        lock blind (fun () ->
+                            let now = blind.Value
+                            blind.Value <- false
+                            now)
+
                     let blob = BlobFactStore.createWithRegistry storage events (Some registry)
 
                     let tier =
@@ -5346,7 +5369,7 @@ let delegatedRaceTests =
                             member _.Get(scope, factId) = blob.Get(scope, factId)
 
                             member _.Query(scope, query) =
-                                if blind.Value then
+                                if blinded () then
                                     async.Return(
                                         Error(FactStoreError.StorageFault("query", "the fact tier is unreachable"))
                                     )
@@ -5390,20 +5413,42 @@ let delegatedRaceTests =
                              |> Async.RunSynchronously)
                             "the record write fails"
 
-                        blind.Value <- true
                         now.Value <- t0.AddDays 2.0
+
+                        // The intent's mark as each read of it finds it: the
+                        // next commit's own landing refreshes every period and
+                        // clears the mark, so it is read on the way.
+                        let marks = Collections.Concurrent.ConcurrentQueue<bool>()
+
+                        let watching =
+                            ScriptedStorage(
+                                storage,
+                                fun call name ->
+                                    if call = "read" && name = tables.IntentName table.Id then
+                                        match
+                                            FactTableBlobIo.tryGet<DelegateCommitIntent> storage scope.ScopeId name
+                                            |> Async.RunSynchronously
+                                        with
+                                        | Ok(Some intent) -> marks.Enqueue intent.Missed
+                                        | _ -> ()
+
+                                    Pass
+                            )
 
                         let answered =
                             try
                                 if path = "an end" then
+                                    blind.Value <- true
+
                                     w.Writer.Abandon(scope, run.RunId, "recovery")
                                     |> Async.RunSynchronously
                                     |> Result.map ignore
                                     |> Ok
                                 else
                                     let next = stagedOn w.Writer scope table 3 30m
+                                    blind.Value <- true
 
-                                    w.Writer.Commit(scope, next.RunId)
+                                    (writerOver watching).Writer.Commit(scope, next.RunId)
                                     |> Async.RunSynchronously
                                     |> Result.map ignore
                                     |> Ok
@@ -5420,15 +5465,21 @@ let delegatedRaceTests =
                         | FactTableRunStatus.Committed _ -> ()
                         | other -> failtestf "the landed run's record: %A" other
 
-                        match
-                            FactTableBlobIo.tryGet<DelegateCommitIntent>
-                                storage
-                                scope.ScopeId
-                                (tables.IntentName table.Id)
-                            |> Async.RunSynchronously
-                        with
-                        | Ok(Some intent) -> Expect.isTrue intent.Missed "the refresh is marked missed"
-                        | other -> failtestf "the intent: %A" other
+                        if path = "an end" then
+                            match
+                                FactTableBlobIo.tryGet<DelegateCommitIntent>
+                                    storage
+                                    scope.ScopeId
+                                    (tables.IntentName table.Id)
+                                |> Async.RunSynchronously
+                            with
+                            | Ok(Some intent) -> Expect.isTrue intent.Missed "the refresh is marked missed"
+                            | other -> failtestf "the intent: %A" other
+                        else
+                            Expect.contains
+                                (List.ofSeq marks)
+                                true
+                                "the next commit reads the intent marked missed by its settle of the landed run"
                     finally
                         cleanup ()
                 }
