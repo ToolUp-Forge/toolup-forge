@@ -844,6 +844,7 @@ ToolUp.PublicRendering.PublicationNarrative+Tags.Withheld : System.Int32 (litera
 ToolUp.PublicRendering.PublicationNarrative+Withheld (class)
 ToolUp.PublicRendering.PublicationNarrative+Withheld.denied : Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[System.String, System.String]] { get }
 ToolUp.PublicRendering.PublicationRead (class)
+ToolUp.PublicRendering.PublicationRead.NoDisclosureGateRef : System.String (literal)
 ToolUp.PublicRendering.PublicationRead.latestNarrative(ToolUp.Platform.Compose.INarrativeStore, Microsoft.FSharp.Core.FSharpOption`1[System.Tuple`2[ToolUp.Platform.VectorKnowledgeTypes+IFactDisclosureGate, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.ResolvedScope]]], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.IEventStore], ToolUp.PublicRendering.PublicationAudience, System.String, System.String, ToolUp.Platform.AccessContext) : Microsoft.FSharp.Control.FSharpAsync`1[ToolUp.PublicRendering.PublicationNarrative]
 ToolUp.PublicRendering.PublicationRead.latestNarrativeIn(System.IServiceProvider, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.ResolvedScope], ToolUp.PublicRendering.PublicationAudience, System.String, System.String, ToolUp.Platform.AccessContext) : Microsoft.FSharp.Control.FSharpAsync`1[ToolUp.PublicRendering.PublicationNarrative]
 ToolUp.PublicRendering.PublicationReaderRoles (class)
