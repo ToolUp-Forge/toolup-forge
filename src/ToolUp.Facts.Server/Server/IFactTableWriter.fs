@@ -4167,21 +4167,8 @@ type DefaultFactTableWriter
             | Some bound when bound = destination -> Ok table
             | boundTo -> Error(FactTableNotBoundHere(tableId, boundTo, destination))
 
-    let loadRun (scopeId: string) (runId: string) : Async<Result<FactTableRunRecord, FactTableWriteError>> = async {
-        match! FactTableRunRecordIo.tryGet storage scopeId (recordName runId) with
-        | Ok(Some run) -> return Ok run
-        | Ok None -> return Error(FactTableRunUnknown runId)
-        | Error e -> return Error e
-    }
-
     let putRecord (scopeId: string) (run: FactTableRunRecord) =
         FactTableRunRecordWrite.put storage scopeId root recordName run
-
-    let openRun (scopeId: string) (runId: string) : Async<Result<OpenFactTableRun, FactTableWriteError>> = async {
-        match! loadRun scopeId runId with
-        | Error e -> return Error e
-        | Ok run -> return FactTableRun.tryOpen run |> Result.mapError FactTableWriteError.ofTransition
-    }
 
     // What a run declared, from its record. A run opened by a replica of an
     // earlier release (`RecordVersion` 0, during a rolling upgrade) has none on
@@ -4265,23 +4252,72 @@ type DefaultFactTableWriter
 
     // The rows a run staged, by batch: each batch's offset and its rows, in
     // staging order.
-    let stagedRows (scopeId: string) (runId: string) = async {
+    // The batches a run's record counts (`count` rows), in staging order. A
+    // listed batch at or past the count belongs to a call that failed or was
+    // refused before it recorded it, and is left to the sweep. The batches
+    // read must tile the count exactly; a listed batch that reads as absent is
+    // a read that failed.
+    let stagedRows (scopeId: string) (runId: string) (count: int) = async {
         let prefix = rowsPrefix runId
         let! names = storage.List(scopeId, prefix)
 
-        let rec load (remaining: string list) (acc: (int * FactTableRow list) list) = async {
+        let rec load (remaining: (int * string) list) (acc: (int * FactTableRow list) list) = async {
+            let next =
+                match acc with
+                | (offset, rows) :: _ -> offset + rows.Length
+                | [] -> 0
+
             match remaining with
-            | [] -> return Ok(List.rev acc)
-            | name :: rest ->
+            | [] when next = count -> return Ok(List.rev acc)
+            | (offset, name) :: _ when offset <> next ->
+                return
+                    Error(
+                        FactTableStorageFailure(
+                            sprintf
+                                "the staged rows of run %s do not follow on at '%s': %d row(s) were staged before it; commit the run again, and if it answers this again, abandon the run"
+                                runId
+                                name
+                                next
+                        )
+                    )
+            | [] ->
+                return
+                    Error(
+                        FactTableStorageFailure(
+                            sprintf
+                                "the staged rows of run %s end at row %d, and its record counts %d: the batch '%s' was not read; commit the run again"
+                                runId
+                                next
+                                count
+                                (batchName runId next)
+                        )
+                    )
+            | (offset, name) :: rest ->
                 match! FactTableBlobIo.tryGet<FactTableRow list> storage scopeId name with
-                | Ok(Some rows) -> return! load rest ((int (name.Substring(prefix.Length, 10)), rows) :: acc)
-                | Ok None -> return! load rest acc
+                | Ok(Some rows) -> return! load rest ((offset, rows) :: acc)
+                | Ok None ->
+                    return
+                        Error(
+                            FactTableStorageFailure(
+                                sprintf
+                                    "the staged rows '%s' of run %s were listed but could not be read; commit the run again"
+                                    name
+                                    runId
+                            )
+                        )
                 | Error e -> return Error e
         }
 
         // Offsets are zero-padded, so name order is staging order; the run's
         // options sit beside its batches and are not rows.
-        return! load (names |> List.filter (fun n -> n <> optionsName runId) |> List.sort) []
+        let recorded =
+            names
+            |> List.filter (fun n -> n <> optionsName runId)
+            |> List.sort
+            |> List.map (fun n -> int (n.Substring(prefix.Length, 10)), n)
+            |> List.filter (fun (offset, _) -> offset < count)
+
+        return! load recorded []
     }
 
     // Where a commit holds its table's next sequence, and where a run's
@@ -4923,7 +4959,21 @@ type DefaultFactTableWriter
 
                         match! steps.MoveRecord scopeId read next with
                         | Error e -> return Error e
-                        | Ok true -> return Ok(next, Some commit)
+                        | Ok true ->
+                            match value with
+                            | Some record when record.StagedRows > settlement.Rows ->
+                                Diagnostics.Trace.TraceWarning(
+                                    sprintf
+                                        "fact table '%s': run %s had staged %d row(s) when its commit at sequence %d was recorded, and the commit holds the %d it read; the rows staged after the commit landed are not part of it"
+                                        host.Id
+                                        runId
+                                        record.StagedRows
+                                        sequence
+                                        settlement.Rows
+                                )
+                            | _ -> ()
+
+                            return Ok(next, Some commit)
                         | Ok false when remaining > 1 ->
                             match! steps.RecordOver scopeId runId with
                             | Error e -> return Error e
@@ -5115,7 +5165,7 @@ type DefaultFactTableWriter
     // The run's staged rows, its provenance and its options, as a commit
     // reads them.
     let inputsOf (scopeId: string) (run: FactTableRunRecord) = async {
-        match! stagedRows scopeId run.RunId with
+        match! stagedRows scopeId run.RunId run.StagedRows with
         | Error e -> return Error e
         | Ok batches ->
             match! FactTableRunProvenance.read storage scopeId (FactTableRunProvenance.blobName run.RunId) with
@@ -5226,20 +5276,90 @@ type DefaultFactTableWriter
         member _.WriteRows(scope: ResolvedScope, runId, rows) = async {
             let scopeId = scope.ScopeId
 
-            match! openRun scopeId runId with
-            | Error e -> return Error e
-            | Ok opened ->
-                if List.isEmpty rows then
-                    return Ok opened.Record
-                else
-                    match! FactTableBlobIo.put storage scopeId (batchName runId opened.Record.StagedRows) rows with
-                    | Error e -> return Error e
-                    | Ok() ->
+            let closed (record: FactTableRunRecord) =
+                Error(
+                    FactTableWriteError.ofTransition {
+                        FactTableRunTransitionError.RunId = runId
+                        Status = FactTableRun.statusName record.Status
+                    }
+                )
+
+            // Whether batch `offset` holds these rows, byte for byte: this
+            // call's own earlier attempt, or an equal call's.
+            let holds (offset: int) = async {
+                match! FactTableBlobIo.tryDownload storage scopeId (batchName runId offset) with
+                | Error e -> return Error e
+                | Ok stored ->
+                    let bytes = Text.Encoding.UTF8.GetBytes(FactTableBlobIo.serialize rows)
+                    return Ok(stored = Some bytes)
+            }
+
+            // The record moved past this call's batch at `offset`, over the
+            // record as read: a record that moved is read again, and one that
+            // has ended, or already counts the batch, answers as it reads.
+            let rec record (read: TaggedBlob.Read<FactTableRunRecord>) (offset: int) (remaining: int) = async {
+                match read.Value with
+                | None -> return Error(FactTableRunUnknown runId)
+                | Some current ->
+                    match FactTableRun.tryOpen current with
+                    | Error _ -> return closed current
+                    | Ok _ when current.StagedRows > offset -> return Ok current
+                    | Ok opened ->
                         let staged = FactTableRun.stage rows.Length opened
 
-                        match! FactTableBlobIo.put storage scopeId (recordName runId) staged with
+                        match! steps.MoveRecord scopeId read staged with
                         | Error e -> return Error e
-                        | Ok() -> return Ok staged
+                        | Ok true -> return Ok staged
+                        | Ok false when remaining > 1 ->
+                            match! steps.RecordOver scopeId runId with
+                            | Error e -> return Error e
+                            | Ok again -> return! record again offset (remaining - 1)
+                        | Ok false ->
+                            return failed (sprintf "the record of run %s kept moving; stage the rows again" runId)
+            }
+
+            // The batch at the record's count, written only where none is.
+            let rec stage (remaining: int) = async {
+                match! steps.RecordOver scopeId runId with
+                | Error e -> return Error e
+                | Ok read ->
+                    match read.Value with
+                    | None -> return Error(FactTableRunUnknown runId)
+                    | Some current ->
+                        match FactTableRun.tryOpen current with
+                        | Error _ -> return closed current
+                        | Ok _ when List.isEmpty rows -> return Ok current
+                        | Ok _ ->
+                            let offset = current.StagedRows
+
+                            match! TaggedBlob.put storage scopeId (batchName runId offset) rows (Some IfAbsent) with
+                            | Error e -> return Error e
+                            | Ok(TaggedBlob.Landed _) -> return! record read offset TaggedBlob.Attempts
+                            | Ok TaggedBlob.Moved ->
+                                match! holds offset with
+                                | Error e -> return Error e
+                                | Ok same ->
+                                    match! steps.RecordOver scopeId runId with
+                                    | Error e -> return Error e
+                                    | Ok again when same -> return! record again offset TaggedBlob.Attempts
+                                    | Ok again ->
+                                        match again.Value with
+                                        | None -> return Error(FactTableRunUnknown runId)
+                                        | Some r when (FactTableRun.tryOpen r |> Result.isError) -> return closed r
+                                        | Some r when r.StagedRows > offset && remaining > 1 ->
+                                            return! stage (remaining - 1)
+                                        | Some _ ->
+                                            return
+                                                failed (
+                                                    sprintf
+                                                        "batch %d of run %s was written by another call of WriteRows, still in flight or failed before it recorded it; stage the rows again. If every attempt answers this, a failed call left it: abandon the run, or, with every writer of the table stopped, delete '%s'"
+                                                        offset
+                                                        runId
+                                                        (batchName runId offset)
+                                                )
+            }
+
+            return! stage TaggedBlob.Attempts
         }
 
         member _.Commit(scope: ResolvedScope, runId) = async {

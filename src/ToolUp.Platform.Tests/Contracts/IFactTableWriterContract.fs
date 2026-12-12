@@ -7053,6 +7053,213 @@ let defaultCommitPathTests =
                     cleanup ()
             }
 
+            for lands in [ false; true ] do
+                let named =
+                    if lands then
+                        "the other run's commit lands the next head"
+                    else
+                        "the other run's commit stops before its head"
+
+                test
+                    $"rows staged while another run's commit settles the run are refused, and the run stays committed: {named}" {
+                    let storage, cleanup, blocked, now, table, hostOn, host, scope =
+                        world FactTableHistoryMode.Replace
+
+                    try
+                        let run = stagedDay host scope table 1 10m
+                        landUnsettled host scope blocked run.RunId
+
+                        // The staging call reads the run open, and waits at
+                        // its record write.
+                        let pausing =
+                            PausingStorage(storage, (fun name -> name = layout.RecordName run.RunId))
+
+                        let staging = hostOn (pausing :> IBlobStorage) [ table ]
+
+                        let pending =
+                            Async.StartAsTask(staging.Writer.WriteRows(scope, run.RunId, [ dayRow 1 "acme" "a2" 11m ]))
+
+                        if not (pausing.Reached.Wait(TimeSpan.FromSeconds 30.0)) then
+                            failtest "the staging call never reached its record write"
+
+                        // Another run's commit settles the run first.
+                        now.Value <- t0.AddDays 2.0
+                        let other = stagedDay host scope table 2 20m
+
+                        let committing =
+                            if lands then
+                                host
+                            else
+                                hostOn
+                                    (ScriptedStorage(
+                                        storage,
+                                        fun call name ->
+                                            if call = "write" && name = layout.HeadName table.Id then
+                                                Fail
+                                            else
+                                                Pass
+                                    )
+                                    :> IBlobStorage)
+                                    [ table ]
+
+                        let answered =
+                            committing.Writer.Commit(scope, other.RunId) |> Async.RunSynchronously
+
+                        Expect.equal (Result.isOk answered) lands $"{binding}: the other run's commit: %A{answered}"
+                        let committed = committedOf storage scope run.RunId
+                        pausing.Release()
+
+                        if not (pending.Wait(TimeSpan.FromSeconds 30.0)) then
+                            failtest "the staging call did not finish"
+
+                        match pending.Result with
+                        | Error(FactTableRunClosed(runId, status)) ->
+                            Expect.equal (runId, status) (run.RunId, "committed") "refused as a committed run"
+                        | other -> failtestf "%s: the staging call: %A" binding other
+
+                        Expect.equal (committedOf storage scope run.RunId) committed "the run stays committed"
+
+                        // The table's next commit lands, past the run.
+                        now.Value <- t0.AddDays 4.0
+                        let next = stagedDay host scope table 3 30m
+                        ok "the next commit" (host.Writer.Commit(scope, next.RunId)) |> ignore
+                        Expect.equal (committedOf storage scope run.RunId) committed "and it is never rewritten"
+                        Expect.equal (revenueAt host scope "a1" 1) [ KernelFixtures.scalar 10m ] "its facts stand"
+                        Expect.isEmpty (revenueAt host scope "a2" 1) "the refused rows are not facts"
+                    finally
+                        cleanup ()
+                }
+
+            test "rows staged after a commit landed are not part of it, and its settle says so" {
+                let storage, cleanup, blocked, _, table, hostOn, host, scope =
+                    world FactTableHistoryMode.Replace
+
+                let warnings = new TraceWarnings()
+                Diagnostics.Trace.Listeners.Add warnings |> ignore
+
+                try
+                    let run = stagedDay host scope table 1 10m
+                    landUnsettled host scope blocked run.RunId
+
+                    ok
+                        "rows staged after the commit landed"
+                        (host.Writer.WriteRows(scope, run.RunId, [ dayRow 1 "acme" "a2" 11m ]))
+                    |> ignore
+
+                    ok "another call" ((hostOn storage [ table ]).Writer.Commit(scope, run.RunId))
+                    |> ignore
+
+                    match recordOf storage scope run.RunId with
+                    | Ok(Some record) -> Expect.equal record.StagedRows 1 "the record counts the rows the commit holds"
+                    | other -> failtestf "the record: %A" other
+
+                    match warnings.Naming run.RunId with
+                    | [ line ] -> Expect.stringContains line "had staged 2 row(s)" "both counts are named"
+                    | lines -> failtestf "%s: one warning naming the run, got %A" binding lines
+
+                    Expect.equal (revenueAt host scope "a1" 1) [ KernelFixtures.scalar 10m ] "the commit's facts"
+                    Expect.isEmpty (revenueAt host scope "a2" 1) "the later rows are not facts"
+                finally
+                    Diagnostics.Trace.Listeners.Remove warnings
+                    cleanup ()
+            }
+
+            test
+                "a staged batch that is listed and reads as absent fails the commit by name, and the commit then holds every row" {
+                let storage, cleanup, _, _, table, hostOn, host, scope =
+                    world FactTableHistoryMode.Replace
+
+                try
+                    let run = stagedDay host scope table 1 10m
+
+                    ok "a second batch" (host.Writer.WriteRows(scope, run.RunId, [ dayRow 1 "acme" "a2" 11m ]))
+                    |> ignore
+
+                    let second =
+                        listed storage scope (layout.StagedPrefix run.RunId)
+                        |> List.filter (fun name -> name.EndsWith("0000000001.json", StringComparison.Ordinal))
+                        |> List.exactlyOne
+
+                    let lost =
+                        hostOn
+                            (ScriptedStorage(
+                                storage,
+                                fun call name ->
+                                    if (call = "read" || call = "exists") && name = second then
+                                        Fail
+                                    else
+                                        Pass
+                            )
+                            :> IBlobStorage)
+                            [ table ]
+
+                    match lost.Writer.Commit(scope, run.RunId) |> Async.RunSynchronously with
+                    | Error e ->
+                        let text = FactTableWriteError.describe e
+                        Expect.stringContains text second "the batch is named"
+                        Expect.stringContains text "commit the run again" "a failure the next call retries"
+                    | Ok c -> failtestf "%s: a commit of fewer rows than staged: %A" binding c
+
+                    isOpen storage scope run.RunId
+                    let commit = ok "the commit" (host.Writer.Commit(scope, run.RunId))
+                    Expect.equal commit.Change.New 2 "every staged row"
+                    Expect.equal (revenueAt host scope "a2" 1) [ KernelFixtures.scalar 11m ] "the second batch's row"
+                finally
+                    cleanup ()
+            }
+
+            test
+                "a staging call that failed after its batch landed is finished by the same rows, refused other rows, and its batch is never committed unrecorded" {
+                let storage, cleanup, _, _, table, hostOn, host, scope =
+                    world FactTableHistoryMode.Replace
+
+                try
+                    let run = ok "open" (host.Writer.OpenRun(scope, table.Id, options = sliceOf 1))
+                    let rows = [ dayRow 1 "acme" "a1" 10m ]
+
+                    let failing =
+                        hostOn
+                            (ScriptedStorage(
+                                storage,
+                                fun call name ->
+                                    if call = "write" && name = layout.RecordName run.RunId then
+                                        Fail
+                                    else
+                                        Pass
+                            )
+                            :> IBlobStorage)
+                            [ table ]
+
+                    Expect.isError
+                        (failing.Writer.WriteRows(scope, run.RunId, rows) |> Async.RunSynchronously)
+                        "its record write fails after its batch landed"
+
+                    match
+                        host.Writer.WriteRows(scope, run.RunId, [ dayRow 1 "acme" "a1" 99m ])
+                        |> Async.RunSynchronously
+                    with
+                    | Error e ->
+                        Expect.stringContains
+                            (FactTableWriteError.describe e)
+                            "was written by another call of WriteRows"
+                            "other rows are refused, naming the batch"
+                    | Ok r -> failtestf "%s: other rows staged over the batch: %A" binding r
+
+                    let staged = ok "the same rows" (host.Writer.WriteRows(scope, run.RunId, rows))
+                    Expect.equal staged.StagedRows 1 "the batch is recorded once"
+
+                    Expect.isError
+                        (failing.Writer.WriteRows(scope, run.RunId, [ dayRow 1 "acme" "a2" 11m ])
+                         |> Async.RunSynchronously)
+                        "a batch that lands and is not recorded"
+
+                    ok "the commit" (host.Writer.Commit(scope, run.RunId)) |> ignore
+                    Expect.equal (revenueAt host scope "a1" 1) [ KernelFixtures.scalar 10m ] "the recorded batch"
+                    Expect.isEmpty (revenueAt host scope "a2" 1) "the unrecorded batch is not committed"
+                finally
+                    cleanup ()
+            }
+
             test "a later commit removes what an attempt it passed over left under its sequence" {
                 let storage, cleanup, _, now, table, hostOn, host, scope =
                     world FactTableHistoryMode.Replace
