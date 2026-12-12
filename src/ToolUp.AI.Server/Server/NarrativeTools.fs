@@ -29,49 +29,37 @@ open ToolUp.Platform.Compose
 // forecast, a modelled fact, a view point, a knowledge passage, a session
 // commitment), and handing it to the model discloses every one. Each tool
 // here passes a narrative only when every citation it carries is cleared by
-// the composed `ICitationDisclosureGate`, each kind judged by its own
-// authority. A citation the gate gives no verdict for, a kind no resolver is
-// composed for and a reference of no citable kind are not cleared. With no
+// the composed `ICitationDisclosureGate` (else the composed
+// `IFactDisclosureGate`, which judges Facts alone), each kind judged by its
+// own authority. A citation the gate gives no verdict for, a kind no resolver
+// is composed for and a reference of no citable kind are not cleared. With no
 // gate composed nothing can clear a citation, so only a narrative citing
 // nothing passes. A narrative that is not cleared reads exactly as one that
 // does not exist: the answer names no citation and no policy.
 
-/// Whether each of `documents` is cleared for the caller at `surface`: every
-/// reference it cites reads as a citation, and the composed citation gate
-/// discloses each one. One gate call judges every document's citations.
+/// Whether each of `documents` is cleared for the caller at `surface`: the
+/// door's gate withholds none of the references it cites
+/// (`CitationDisclosure.withheldIn`). One gate call judges every document.
 let private clearedAt
     (context: ToolContext)
     (surface: FactEgressSurface)
     (documents: NarrativeDocument list)
     : Async<bool list> =
     async {
-        let cited =
-            documents
-            |> List.map (NarrativeFacts.factRefs >> NarrativeFacts.CitationRef.parseAll)
+        let cited = documents |> List.map NarrativeFacts.factRefs
 
         let gate =
-            ServiceComposition.tryService<ICitationDisclosureGate> context.Request.RequestServices
+            CitationDisclosure.composedIn context.Request.RequestServices
+            |> Option.map (fun gate -> gate, Some(StorageScopeResolver.ScopeResolution.forRequest context.Request))
 
-        let! verdicts =
-            match gate, cited |> List.collect fst |> List.distinct with
-            | _, []
-            | None, _ -> async.Return Map.empty
-            | Some gate, citations ->
-                gate.Disclose(
-                    StorageScopeResolver.ScopeResolution.forRequest context.Request,
-                    context.Access.UserId,
-                    surface,
-                    citations
-                )
+        let! withheld = CitationDisclosure.withheldIn gate context.Access.UserId surface (Set.unionMany cited)
 
-        let isCleared citation =
-            match CitationDisclosure.verdictFor verdicts citation with
-            | CitationVerdict.Disclosable -> true
-            | _ -> false
+        let refused =
+            withheld |> List.map (fun (reference, _, _) -> reference) |> Set.ofList
 
         return
             cited
-            |> List.map (fun (citations, unreadable) -> List.isEmpty unreadable && List.forall isCleared citations)
+            |> List.map (fun references -> Set.isEmpty (Set.intersect references refused))
     }
 
 /// Whether `document` is cleared for the caller at `surface`.

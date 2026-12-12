@@ -22,13 +22,16 @@ Until now they judged Facts alone, through `IFactDisclosureGate`, and handed the
    fact's value replaced by a policy-naming marker and a `withheldFacts` list naming the fact and its policy. The
    narrative is now kept back whole, and the answer names no citation and no policy: the model learns only that
    the narrative is not visible to this reader.
-3. **With no `ICitationDisclosureGate` composed, nothing can clear a citation.** A narrative citing anything is
+3. **With no disclosure gate composed (neither an `ICitationDisclosureGate` nor an `IFactDisclosureGate`), nothing
+   can clear a citation.** A narrative citing anything is
    neither listed nor served; a narrative citing nothing is listed and served as before. Previously, with no fact
    gate, every narrative was served whole.
 4. **`publish_narrative` judges every kind at `FactNarrativePublication`.** A narrative with a citation not cleared
    for publication is refused, and the refusal no longer names the facts and policies that refused it.
-5. **The tools read `ICitationDisclosureGate`, not `IFactDisclosureGate`.** The fact tier registers both whenever
-   it is composed (`FactsCompose`), so a deployment composing the fact tier needs no change to its composition.
+5. **The tools read `ICitationDisclosureGate`, else a composed `IFactDisclosureGate` judging Facts alone**
+   (`CitationDisclosure.composedIn`, the gate every report and page door reads). The fact tier registers both
+   whenever it is composed (`FactsCompose`), so a deployment composing the fact tier needs no change to its
+   composition.
 
 `list_narratives` judges the narratives it lists before it returns them, so it may return fewer entries than
 `limit` when some are kept back.
@@ -46,9 +49,9 @@ narrative instead.
 - **A deployment composing the fact tier.** Nothing to compose. Expect narratives citing a kind the fact tier has
   no resolver for (a `view:` reference with no view kind registered, a `knowledge:` reference with no knowledge
   kind) to be kept from the assistant until that kind is composed.
-- **A deployment registering an `IFactDisclosureGate` by hand, without the fact tier.** Register an
-  `ICitationDisclosureGate` beside it — `CitationDisclosure.ofFactGate gate` judges Facts through that gate and
-  fails every other kind closed. Without one, a narrative citing anything is kept from the assistant.
+- **A deployment registering an `IFactDisclosureGate` by hand, without the fact tier.** Nothing to compose: the
+  tools wrap it with `CitationDisclosure.ofFactGate`, so a Fact is judged through it as before and every other kind
+  is kept from the assistant until an `ICitationDisclosureGate` that judges it is registered.
 - **A deployment with no disclosure gate at all.** Narratives that cite nothing are unaffected. Narratives that
   cite figures are kept from the assistant until a gate is composed.
 - **Code or prompts that read `withheldFacts` from a `get_narrative` or `get_narrative_section` result.** The

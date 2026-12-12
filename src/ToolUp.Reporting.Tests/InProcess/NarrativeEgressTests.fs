@@ -17,6 +17,8 @@ open ToolUp.Platform.Audit
 open ToolUp.Platform.Compose
 open ToolUp.Platform.Jobs
 
+module CitationGates = ToolUp.Platform.Tests.CitationGates
+
 // ─── The Docx narrative egress path, through the handler ─────────────
 //
 // `NarrativeDocument → OOXML` is wired into `DocxReportRenderer`, and the
@@ -155,7 +157,7 @@ let private allText (bytes: byte[]) =
 
 /// Build a report API over a registry containing exactly the supplied
 /// renderer, with the anchor template seeded.
-let private apiOver (renderer: IReportRenderer) (gate: IFactDisclosureGate option) =
+let private apiOver (renderer: IReportRenderer) (gate: ICitationDisclosureGate option) =
     let templates = InMemoryTemplateStore()
     templates.Seed(scopeId, anchorTemplate)
 
@@ -231,10 +233,10 @@ let private digestTemplate: ReportTemplate = {
     Version = 1
 }
 
-/// Run one scheduled delivery of `structuredNarrative`, with a digest of its
-/// findings, under `gate`. The run's result, the email handed to the sink,
-/// and the stored report's text.
-let private digestRunUnder (gate: IFactDisclosureGate option) =
+/// Run one scheduled delivery of `document`, with a digest of its findings,
+/// under `disclosure` (the citation gate and its principal). The run's
+/// result, the email handed to the sink, and the stored report's text.
+let private digestRun (document: NarrativeDocument) (disclosure: (ICitationDisclosureGate * string) option) =
     let blobs = ToolUp.Platform.Testing.Fakes.standardBlobStorage ()
     let subscriptions = ReportSubscriptionStore.create blobs
     let artefacts = DataObjectStore.DataObjectStore(blobs) :> IDataObjectStore
@@ -245,12 +247,12 @@ let private digestRunUnder (gate: IFactDisclosureGate option) =
 
     producers.Register(
         ReportProducer.create "egress.narrative" "Quarterly review" [] (fun _ _ -> async {
-            ReportProducerRun.narrative structuredNarrative
+            ReportProducerRun.narrative document
 
             return
                 Ok {
                     TemplateId = digestTemplate.Id
-                    Values = Map [ "body", NarrativeValue structuredNarrative ]
+                    Values = Map [ "body", NarrativeValue document ]
                     FileNameStem = None
                 }
         })
@@ -303,7 +305,7 @@ let private digestRunUnder (gate: IFactDisclosureGate option) =
             Audit = AuditCollector().Callback
             Config = ReportApiConfig.defaults
             RetryPolicy = JobRetryPolicy.defaults
-            Disclosure = gate |> Option.map (fun gate -> gate, "operator")
+            Disclosure = disclosure
             PublicBaseUrl = None
             Audiences = None
         }
@@ -326,6 +328,10 @@ let private digestRunUnder (gate: IFactDisclosureGate option) =
         | Error e -> failtestf "no stored report: %A" e
 
     result, email, stored
+
+/// `digestRun` of `structuredNarrative`, judged for "operator" by `gate`.
+let private digestRunUnder (gate: ICitationDisclosureGate option) =
+    digestRun structuredNarrative (gate |> Option.map (fun gate -> gate, "operator"))
 
 /// The plain text and the HTML of an inline email, as handed to the sink.
 let private bodiesOf (email: EmailEnvelope) =
@@ -378,6 +384,133 @@ let private factFreeNarrative: NarrativeDocument = {
         ]
 }
 
+// ─── Every citation kind, at the report API and the scheduled report ──
+//
+// Each door judges every citation a narrative carries by the citation gate,
+// whatever its kind: a citation the gate refuses the reader is withheld under
+// the gate's policy, one it admits is served, one of a kind no resolver is
+// composed for and one the gate gives no verdict for are withheld.
+
+/// A narrative whose findings state each `(value, reference)`, the value
+/// cited by the reference.
+let private citing (pairs: (string * string) list) : NarrativeDocument = {
+    structuredNarrative with
+        Sections = [
+            {
+                Id = "findings"
+                Heading = "Findings"
+                Subheading = None
+                Elements = [
+                    NarrativeElement.Paragraph(
+                        InlineSpan.Text "The figures: "
+                        :: (pairs
+                            |> List.map (fun (value, reference) -> Metric("figure", value, Some reference)))
+                    )
+                ]
+            }
+        ]
+}
+
+/// The report API rendering markdown, judging through `gate` for `principal`.
+let private gatedMarkdownApi (gate: ICitationDisclosureGate) (principal: string) =
+    let templates = InMemoryTemplateStore()
+    templates.Seed(scopeId, markdownAnchor)
+
+    ReportApiHandler.createWithDisclosureGate
+        gate
+        principal
+        templates
+        (ReportingCompose.buildDefaultRegistry ())
+        (fun _ _ _ -> async { return Ok("unused", 1) })
+        (fun _ -> async { return () })
+        ReportApiConfig.defaults
+        (resolvedShard scopeId)
+
+/// What the report API rendered and the scheduled report stored and emailed
+/// for a narrative citing `pairs`, judged for `principal` by `gate`.
+let private throughEachDoor (gate: ICitationDisclosureGate) (principal: string) (pairs: (string * string) list) =
+    let document = citing pairs
+
+    let rendered =
+        renderMarkdown (gatedMarkdownApi gate principal) (Map [ "body", NarrativeValue document ])
+
+    let _, email, stored = digestRun document (Some(gate, principal))
+    let text, html = bodiesOf email
+
+    [
+        "the report API's render", rendered
+        "the scheduled report's file", stored
+        "its email text", text
+        "its email HTML", html
+    ]
+
+let private citationTests =
+    testList "the report doors judge every citation kind" [
+        for kind, citation in CitationGates.nonFactKinds do
+            let reference = NarrativeFacts.CitationRef.render citation
+
+            test $"a {kind} the gate refuses the reader is withheld at every report door" {
+                let gate = CitationGates.admitting (Set.singleton "alice")
+
+                for door, output in throughEachDoor gate "mallory" [ "7,321", reference ] do
+                    Expect.isFalse (output.Contains "7,321") $"{door} withholds the {kind}"
+
+                    Expect.stringContains
+                        output
+                        (NarrativeFacts.notDisclosableMarker CitationGates.RestrictedPolicy)
+                        $"{door} names the gate's policy"
+
+                Expect.equal
+                    (gate.Asked |> List.map _.Surface |> List.distinct)
+                    [ FactExport; FactEmail ]
+                    "judged at the export surface, then the email surface"
+
+                Expect.all gate.Asked (fun q -> q.Citations = [ citation ]) "asked about the citation itself"
+            }
+
+            test $"a {kind} the gate admits the reader to is served at every report door" {
+                let gate = CitationGates.admitting (Set.singleton "alice")
+
+                for door, output in throughEachDoor gate "alice" [ "7,321", reference ] do
+                    Expect.stringContains output "7,321" $"{door} serves the {kind}"
+                    Expect.isFalse (output.Contains "Withheld values") $"{door} appends nothing"
+            }
+
+        test "a kind no resolver is composed for is withheld at every report door" {
+            // A gate composed over the fact disclosure gate alone judges Facts
+            // and no other kind.
+            let facts = CitationDisclosure.ofFactGate (DenyingGate [])
+
+            for kind, citation in CitationGates.nonFactKinds do
+                let reference = NarrativeFacts.CitationRef.render citation
+
+                for door, output in throughEachDoor facts "alice" [ "7,321", reference; "1.2m", "fact-revenue" ] do
+                    Expect.isFalse (output.Contains "7,321") $"{door} withholds the {kind}"
+                    Expect.stringContains output "1.2m" $"{door} still serves the Fact the gate clears"
+
+                    Expect.stringContains
+                        output
+                        (NarrativeFacts.notDisclosableMarker (
+                            ReportApiHandler.markerRef (CitationDisclosure.uncomposed citation)
+                        ))
+                        $"{door} says no resolver judges a {kind}"
+        }
+
+        test "a citation the gate gives no verdict for is withheld at every report door" {
+            let gate =
+                CitationGates.answeringOnly (Set.singleton (NarrativeFacts.CitationRef.Fact "fact-answered"))
+
+            for door, output in throughEachDoor gate "alice" [ "1,111", "fact-answered"; "2,222", "fact-unanswered" ] do
+                Expect.stringContains output "1,111" $"{door} serves the citation the gate cleared"
+                Expect.isFalse (output.Contains "2,222") $"{door} withholds the one it gave no verdict for"
+
+                Expect.stringContains
+                    output
+                    (NarrativeFacts.notDisclosableMarker (ReportApiHandler.markerRef CitationVerdict.Unresolved))
+                    $"{door} says it does not resolve"
+        }
+    ]
+
 [<Tests>]
 let tests =
     testList "Phase 575 spillover — the Docx narrative egress path" [
@@ -424,7 +557,9 @@ let tests =
 
         test "the disclosure door still runs FIRST, and its redaction reaches the structural projection" {
             let gate = DenyingGate [ "fact-revenue", "policy/confidential" ]
-            let api = apiOver (DocxReportRenderer.create ()) (Some gate)
+
+            let api =
+                apiOver (DocxReportRenderer.create ()) (Some(CitationDisclosure.ofFactGate gate))
 
             let bytes =
                 renderThroughApi api (Map [ "body", NarrativeValue structuredNarrative ])
@@ -493,7 +628,10 @@ let tests =
 
         test "a figure under a policy that does not name the email surface never reaches the sink, in text or HTML" {
             let gate = PolicyGate [ FactExport; FactNarrativePublication ]
-            let result, email, stored = digestRunUnder (Some(gate :> IFactDisclosureGate))
+
+            let result, email, stored =
+                digestRunUnder (Some(CitationDisclosure.ofFactGate gate))
+
             let text, html = bodiesOf email
 
             for body, form in [ text, "text"; html, "HTML" ] do
@@ -520,7 +658,7 @@ let tests =
 
         test "the same figure under a policy that names the email surface reaches the sink" {
             let gate = PolicyGate [ FactExport; FactEmail ]
-            let result, email, _ = digestRunUnder (Some(gate :> IFactDisclosureGate))
+            let result, email, _ = digestRunUnder (Some(CitationDisclosure.ofFactGate gate))
             let text, html = bodiesOf email
 
             Expect.stringContains text "Revenue = 1.2m" "the permitted figure leaves in the text body"
@@ -605,6 +743,8 @@ let tests =
 
             Expect.equal text "1.2m as typed" "a scalar substitution is not a citation"
         }
+
+        citationTests
     ]
 
 // ─── The component-registry compose surface ──────────────────────────

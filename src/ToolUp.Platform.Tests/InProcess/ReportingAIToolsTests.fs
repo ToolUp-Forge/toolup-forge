@@ -25,6 +25,8 @@ open ToolUp.Platform.Scope
 open ToolUp.Platform.Jobs
 open ToolUp.Platform.Compose
 
+module CitationGates = ToolUp.Platform.Tests.CitationGates
+
 // ─── The `_platform.reporting` AI tool family ────────────────────────
 //
 // What is pinned here: RBAC denial (anonymous and an explicit
@@ -752,15 +754,15 @@ let private jobContextFor (jobId: JobId) (payload: string) : JobContext = {
 
 /// Defer a render of the "Pricing" page's narrative `document`, run the job
 /// the turn queued, and answer the payload it persisted and the file it
-/// rendered. `gate` is the disclosure gate composed, if any.
-let private renderedByJob (gate: IFactDisclosureGate option) (document: NarrativeDocument) =
+/// rendered. `register` composes the gate, if any.
+let private renderedByJobWith (register: IServiceCollection -> unit) (document: NarrativeDocument) =
     let h = harnessWith deferMarkdown
     let scheduler = RecordingScheduler()
 
     let services =
         servicesWith (fun s ->
             s.AddSingleton<IJobScheduler>(scheduler) |> ignore
-            gate |> Option.iter (fun g -> s.AddSingleton<IFactDisclosureGate>(g) |> ignore))
+            register s)
 
     services.Narratives.Publish("team-a", "Pricing", None, document)
     |> Async.RunSynchronously
@@ -787,6 +789,12 @@ let private renderedByJob (gate: IFactDisclosureGate option) (document: Narrativ
         | other -> failtestf "expected one rendered file, got %d" other.Length
 
     registration.Payload, file
+
+/// `renderedByJobWith` composing `gate`, the fact disclosure gate, if any.
+let private renderedByJob (gate: IFactDisclosureGate option) (document: NarrativeDocument) =
+    renderedByJobWith
+        (fun s -> gate |> Option.iter (fun g -> s.AddSingleton<IFactDisclosureGate>(g) |> ignore))
+        document
 
 let longRenderTests =
     testList "Phase 577 long-render job" [
@@ -1014,6 +1022,122 @@ let longRenderTests =
         }
     ]
 
+// ── Every citation kind, through the tool ─────────────────────────
+
+/// A page narrative stating each `(value, reference)`, cited by the reference.
+let private citingDoc (pairs: (string * string) list) : NarrativeDocument =
+    docOf [
+        Paragraph(
+            InlineSpan.Text "Figures: "
+            :: (pairs
+                |> List.map (fun (value, reference) -> Metric("figure", value, Some reference)))
+        )
+    ]
+
+/// The content the tool rendered in the turn for the "Pricing" narrative
+/// `document`, with `register` composing the gate.
+let private renderedInTurn (register: IServiceCollection -> unit) (document: NarrativeDocument) : string =
+    let h = harness ()
+    let services = servicesWith register
+
+    services.Narratives.Publish("team-a", "Pricing", None, document)
+    |> Async.RunSynchronously
+    |> ignore
+
+    let result =
+        call
+            h.Deps
+            RenderReportToolName
+            (signedIn services (Some "Pricing"))
+            """{"template_id":"quarterly","narrative_placeholder":"summary"}"""
+
+    str result "content"
+
+let private withCitationGate (gate: ICitationDisclosureGate) (s: IServiceCollection) =
+    s.AddSingleton<ICitationDisclosureGate>(gate) |> ignore
+
+/// What the tool rendered for `document` in the turn, and what the job it
+/// deferred persisted and rendered, with `register` composing the gate.
+let private bothPaths (register: IServiceCollection -> unit) (document: NarrativeDocument) =
+    let payload, file = renderedByJobWith register document
+
+    [
+        "the in-turn render", renderedInTurn register document
+        "the job's payload", payload
+        "the job's file", file
+    ]
+
+let citationTests =
+    testList "render_report judges every citation kind" [
+        for kind, citation in CitationGates.nonFactKinds do
+            let reference = NarrativeFacts.CitationRef.render citation
+
+            test $"a {kind} the gate refuses the caller is withheld, in the turn and by the job" {
+                let gate = CitationGates.admitting (Set.singleton "someone-else")
+
+                for path, output in bothPaths (withCitationGate gate) (citingDoc [ "7,321", reference ]) do
+                    Expect.isFalse (output.Contains "7,321") $"{path} withholds the {kind}"
+
+                Expect.all
+                    gate.Asked
+                    (fun q -> q.Principal = "user-1" && q.Surface = FactExport)
+                    "judged for the caller at export"
+            }
+
+            test $"a {kind} the gate admits the caller to is served, in the turn and by the job" {
+                let gate = CitationGates.admitting (Set.singleton "user-1")
+
+                for path, output in bothPaths (withCitationGate gate) (citingDoc [ "7,321", reference ]) do
+                    Expect.stringContains output "7,321" $"{path} serves the {kind}"
+            }
+
+        test "a kind no resolver is composed for is withheld, in the turn and by the job" {
+            let gate =
+                CitationDoorFixtures.factTierGate
+                    (CitationDoorFixtures.presetFacts (Map.ofList [ "fact-open", FactDisclosable ]))
+                    []
+
+            for kind, citation in CitationGates.nonFactKinds do
+                let document =
+                    citingDoc [ "7,321", NarrativeFacts.CitationRef.render citation; "£21,800", "fact-open" ]
+
+                for path, output in bothPaths (withCitationGate gate) document do
+                    Expect.isFalse (output.Contains "7,321") $"{path} withholds the {kind}"
+                    Expect.stringContains output "21,800" $"{path} serves the Fact the gate clears"
+        }
+
+        test "a citation the gate gives no verdict for is withheld, in the turn and by the job" {
+            let gate =
+                CitationGates.answeringOnly (Set.singleton (NarrativeFacts.CitationRef.Fact "fact-answered"))
+
+            let document = citingDoc [ "1,111", "fact-answered"; "2,222", "fact-unanswered" ]
+
+            for path, output in bothPaths (withCitationGate gate) document do
+                Expect.stringContains output "1,111" $"{path} serves the citation the gate cleared"
+                Expect.isFalse (output.Contains "2,222") $"{path} withholds the one it gave no verdict for"
+        }
+
+        test "with only a fact disclosure gate composed, the tool judges Facts by it and withholds every other kind" {
+            let facts =
+                CitationDoorFixtures.presetFacts (Map.ofList [ "fact-open", FactDisclosable ])
+
+            let document =
+                citingDoc [
+                    "£21,800", "fact-open"
+                    "7,321", "view:regional-sales"
+                    "12.3%", "fact-secret"
+                ]
+
+            let register (s: IServiceCollection) =
+                s.AddSingleton<IFactDisclosureGate>(facts) |> ignore
+
+            for path, output in bothPaths register document do
+                Expect.stringContains output "21,800" $"{path} serves the Fact the fact gate clears"
+                Expect.isFalse (output.Contains "12.3%") $"{path} withholds the Fact it refuses"
+                Expect.isFalse (output.Contains "7,321") $"{path} withholds the view no gate judges"
+        }
+    ]
+
 let tests =
     testList "Phase 577 _platform.reporting AI tools" [
         registrationTests
@@ -1022,4 +1146,5 @@ let tests =
         renderTests
         narrativeTests
         longRenderTests
+        citationTests
     ]

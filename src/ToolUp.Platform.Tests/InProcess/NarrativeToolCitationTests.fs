@@ -239,6 +239,28 @@ let tests =
             Expect.contains (listed ctx) plain "it is listed"
         }
 
+        test "with only a fact disclosure gate composed, a cleared Fact is served and every other kind kept back" {
+            let facts =
+                Doors.presetFacts (
+                    Map.ofList [
+                        "fact-revenue-q1", FactDisclosable
+                        "fact-margin-q1", FactNotDisclosable policy
+                    ]
+                )
+
+            let d = deployment (fun s -> s.AddSingleton<IFactDisclosureGate>(facts) |> ignore)
+
+            let ctx = signedIn d admitted
+            let cleared = publish d (stating "4,210" [ "fact-revenue-q1" ])
+            let denied = publish d (stating "4,210" [ "fact-margin-q1" ])
+            let viewCited = publish d (stating "4,210" [ "view:sales@1/total" ])
+
+            Expect.isTrue (served (get ctx cleared) "4,210") "the fact gate clears the Fact"
+            Expect.isTrue (notVisible (get ctx denied)) "and withholds the Fact it refuses"
+            Expect.isTrue (notVisible (get ctx viewCited)) "a fact gate judges no other kind"
+            Expect.equal (listed ctx) [ cleared ] "only the cleared narrative is listed"
+        }
+
         test "a kind with no resolver composed keeps the narrative back" {
             let facts = Doors.presetFacts (Map.ofList [ "fact-revenue-q1", FactDisclosable ])
 

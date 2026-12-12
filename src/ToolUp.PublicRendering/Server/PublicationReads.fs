@@ -257,44 +257,20 @@ module PublicationRead =
                     do! PublicationAudit.record events (row "nothing-published" None None)
                     return PublicationNarrative.NothingPublished
                 | Some entry ->
-                    let citations, unreadable =
-                        NarrativeFacts.factRefs entry.Document |> NarrativeFacts.CitationRef.parseAll
+                    // A publishing scope naming another shard is no scope to
+                    // judge in: the gate is not asked, and every citation is
+                    // unresolved.
+                    let judgedIn =
+                        disclosure
+                        |> Option.map (fun (gate, publishing) ->
+                            gate, publishing |> Option.filter (fun publishing -> publishing.ScopeId = scope))
 
-                    let! verdicts =
-                        match disclosure, citations with
-                        | _, [] -> async.Return Map.empty
-                        | None, citations ->
-                            citations
-                            |> List.map (fun citation -> citation, CitationVerdict.Withheld NoDisclosureGateRef)
-                            |> Map.ofList
-                            |> async.Return
-                        | Some(gate, Some publishing), citations when publishing.ScopeId = scope ->
-                            CitationDisclosure.judge
-                                (Some(gate, publishing))
-                                reader.UserId
-                                FactNarrativePublication
-                                citations
-                        // No publishing scope resolved, or one naming another
-                        // shard: nothing is judged, so every citation is
-                        // unresolved.
-                        | Some _, _ -> async.Return Map.empty
-
-                    // Fail-closed: only an affirmative verdict admits, and a
-                    // reference that reads as no citation is never admitted.
-                    let denied =
-                        (citations
-                         |> List.choose (fun citation ->
-                             match CitationDisclosure.verdictFor verdicts citation with
-                             | CitationVerdict.Disclosable -> None
-                             | verdict ->
-                                 Some(
-                                     (NarrativeFacts.CitationRef.render citation, verdict),
-                                     CitationDisclosure.describe citation verdict
-                                 )))
-                        @ (unreadable
-                           |> List.map (fun reference ->
-                               (reference, CitationVerdict.Unresolved),
-                               sprintf "%s (not a reference of any citable kind)" reference))
+                    let! denied =
+                        CitationDisclosure.withheldIn
+                            judgedIn
+                            reader.UserId
+                            FactNarrativePublication
+                            (NarrativeFacts.factRefs entry.Document)
 
                     let narrativeId = Some(string entry.Id)
 
@@ -303,14 +279,17 @@ module PublicationRead =
                         do! PublicationAudit.record events (row "read" narrativeId None)
                         return PublicationNarrative.Served(entry.Id, entry.Document)
                     | denied ->
-                        let detail = denied |> List.map snd |> String.concat "; "
+                        let detail = denied |> List.map (fun (_, _, why) -> why) |> String.concat "; "
 
                         do!
                             PublicationAudit.record
                                 events
                                 (row "withheld" narrativeId (Some("not disclosable: " + detail)))
 
-                        return PublicationNarrative.Withheld(List.map fst denied)
+                        return
+                            PublicationNarrative.Withheld(
+                                denied |> List.map (fun (reference, verdict, _) -> reference, verdict)
+                            )
             | decision -> return PublicationNarrative.Refused decision
         }
 
@@ -387,13 +366,8 @@ module PublicationRead =
         : Async<PublicationNarrative> =
         let events = PublicationAudit.eventsIn services
 
-        // The fact tier's citation gate, else the composed fact gate judging
-        // Facts alone (every other kind then has no resolver), else none.
         let disclosure =
-            ServiceComposition.tryService<ICitationDisclosureGate> services
-            |> Option.orElseWith (fun () ->
-                ServiceComposition.tryService<IFactDisclosureGate> services
-                |> Option.map CitationDisclosure.ofFactGate)
+            CitationDisclosure.composedIn services
             |> Option.map (fun gate -> gate, publishing)
 
         match services.GetService(typeof<INarrativeStore>) with

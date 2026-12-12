@@ -308,6 +308,75 @@ module CitationDisclosure =
             | Some(gate, scope), citations -> return! gate.Disclose(scope, principal, surface, citations)
         }
 
+    /// The gate a door judges with over `services`: the composed citation
+    /// gate, else the composed fact disclosure gate judging Facts alone
+    /// (`ofFactGate`, so every other kind is `KindUncomposed`), else none.
+    let composedIn (services: IServiceProvider) : ICitationDisclosureGate option =
+        ServiceComposition.tryService<ICitationDisclosureGate> services
+        |> Option.orElseWith (fun () ->
+            ServiceComposition.tryService<IFactDisclosureGate> services
+            |> Option.map ofFactGate)
+
+    /// Each of `references` a fail-closed door withholds from `principal` at
+    /// `surface`: the reference as the narrative writes it, its verdict, and
+    /// why, naming the reference and any policy and never a value. The
+    /// citations come in reference order, then the references that read as no
+    /// citation. Only `Disclosable` serves:
+    ///
+    /// - with no gate (`gate = None`) nothing can clear a citation, so each is
+    ///   `Withheld FactDisclosureVerdict.NoDisclosureGateRef`. Unlike `judge`,
+    ///   whose ungated arm admits a Fact, this admits nothing without a gate;
+    /// - a gate with no scope resolved to ask it in (`Some(gate, None)`) is not
+    ///   asked, and every citation is `Unresolved`;
+    /// - otherwise one `Disclose` call judges every distinct citation, and one
+    ///   the gate gives no verdict for is `Unresolved` (`verdictFor`).
+    ///
+    /// A reference that reads as no citation is `Unresolved` whatever the gate.
+    /// With nothing cited the answer is empty and the gate is not asked.
+    let withheldIn
+        (gate: (ICitationDisclosureGate * ResolvedScope option) option)
+        (principal: string)
+        (surface: FactEgressSurface)
+        (references: string seq)
+        : Async<(string * CitationVerdict * string) list> =
+        async {
+            let read =
+                references
+                |> Seq.distinct
+                |> List.ofSeq
+                |> List.map (fun reference -> reference, NarrativeFacts.CitationRef.tryParse reference)
+
+            let cited =
+                read
+                |> List.choose (fun (reference, citation) -> citation |> Option.map (fun c -> reference, c))
+
+            let! verdicts =
+                match gate, List.map snd cited with
+                | _, [] -> async.Return Map.empty
+                | None, citations ->
+                    citations
+                    |> List.map (fun c -> c, CitationVerdict.Withheld FactDisclosureVerdict.NoDisclosureGateRef)
+                    |> Map.ofList
+                    |> async.Return
+                | Some(gate, Some scope), citations -> gate.Disclose(scope, principal, surface, List.distinct citations)
+                | Some(_, None), _ -> async.Return Map.empty
+
+            let refused =
+                cited
+                |> List.choose (fun (reference, citation) ->
+                    match verdictFor verdicts citation with
+                    | CitationVerdict.Disclosable -> None
+                    | verdict -> Some(reference, verdict, describe citation verdict))
+
+            let unreadable =
+                read
+                |> List.filter (snd >> Option.isNone)
+                |> List.map (fun (reference, _) ->
+                    reference, CitationVerdict.Unresolved, sprintf "%s (not a reference of any citable kind)" reference)
+
+            return refused @ unreadable
+        }
+
 /// A grounding certificate issued over a published grounded narrative: the
 /// narrative id at its root and a `CitesFact` edge to every Fact it cites.
 type NarrativeGroundingCertificate = {

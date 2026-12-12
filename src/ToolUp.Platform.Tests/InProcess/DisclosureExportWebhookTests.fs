@@ -119,7 +119,7 @@ let private ungatedApi () : IReportApi =
 
 let private gatedApi (gate: IFactDisclosureGate) : IReportApi =
     ReportApiHandler.createWithDisclosureGate
-        gate
+        (ToolUp.Platform.Compose.CitationDisclosure.ofFactGate gate)
         "user-1"
         (FixedTemplateStore templates :> IReportTemplateStore)
         (ReportingCompose.buildDefaultRegistry ())

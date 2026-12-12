@@ -112,11 +112,13 @@ type ReportSubscriptionJobDeps = {
     /// whether a transient failure was the last attempt — see the
     /// terminal-failure note above.
     RetryPolicy: JobRetryPolicy
-    /// Applied to a `NarrativeValue` before rendering, exactly as the
-    /// interactive path applies it. `None` when the deployment composes
-    /// no fact tier (GP 13): every fact a narrative cites is then withheld,
-    /// from the report's file and its digest alike.
-    Disclosure: (IFactDisclosureGate * string) option
+    /// The citation gate, and the principal it judges for, applied to a
+    /// `NarrativeValue` before rendering exactly as the interactive path
+    /// applies it, and to the digest at the email surface: every citation, of
+    /// every kind, is judged, and one not cleared is withheld. `None` when the
+    /// deployment composes no gate (GP 13): every citation a narrative carries
+    /// is then withheld, from the report's file and its digest alike.
+    Disclosure: (ICitationDisclosureGate * string) option
     /// The deployment's public base URL (`ServerConfig.PublicBaseUrl`). The
     /// delivered email links to the page a producer names
     /// (`ReportProducerRun.readAt`) under it; `None` leaves the email
@@ -136,10 +138,11 @@ type ReportSubscriptionJobDeps = {
 ///
 /// **What leaves, and what decides it.** Text-bearing elements leave as
 /// written. A table, a chart or component, media and nested layouts never
-/// leave: each becomes one line pointing to the report. Every figure that
-/// does leave is checked at the `FactEmail` disclosure surface under the
-/// job's scope, and a figure the policy does not permit there is withheld to
-/// the same policy-naming marker the export door writes. A deployment that
+/// leave: each becomes one line pointing to the report. Every cited figure
+/// that does leave, whatever kind its citation is, is judged at the
+/// `FactEmail` disclosure surface under the job's scope by the export door's
+/// own rule, and one not cleared there is withheld to the same policy-naming
+/// marker the export door writes. A deployment that
 /// composes no gate withholds every cited figure, because the surface is
 /// closed unless a policy names it. Figures leave without their citation
 /// markup. No model is called: the text is narrative already published.
@@ -255,31 +258,22 @@ module SubscriptionDigest =
         CanonicalUrl = None
     }
 
-    /// The figures `sections` cite that may not leave by email: each with
-    /// the policy ref that withholds it.
+    /// The citations `sections` carry that may not leave by email: each with
+    /// the policy ref its marker names, judged by the export door's own
+    /// rule at the email surface.
     let private withheldAt
-        (disclosure: (IFactDisclosureGate * string) option)
+        (disclosure: (ICitationDisclosureGate * string) option)
         (scope: ResolvedScope)
         (sections: NarrativeSection list)
         : Async<Map<string, string>> =
         async {
-            match NarrativeFacts.factRefs (documentOf "" sections) |> Set.toList with
-            | [] -> return Map.empty
-            | refs ->
-                match disclosure with
-                | None -> return refs |> List.map (fun id -> id, NoDisclosureGateRef) |> Map.ofList
-                | Some(gate, principal) ->
-                    let! verdicts = gate.Check(scope, principal, FactEmail, refs)
+            let! withheld =
+                ReportApiHandler.withheldRefs
+                    (disclosure |> Option.map (fun (gate, principal) -> gate, principal, scope))
+                    FactEmail
+                    (NarrativeFacts.factRefs (documentOf "" sections))
 
-                    // Fail closed: a ref the gate gave no verdict for is withheld.
-                    return
-                        refs
-                        |> List.choose (fun id ->
-                            match verdicts.TryFind id with
-                            | Some FactDisclosable -> None
-                            | Some(FactNotDisclosable policyRef) -> Some(id, policyRef)
-                            | None -> Some(id, "unknown-fact"))
-                        |> Map.ofList
+            return Map.ofList withheld
         }
 
     /// Cut `sections` at the last element whose inclusion keeps the plain
@@ -315,7 +309,7 @@ module SubscriptionDigest =
     /// withheld or shortened said beneath. A section left with nothing is
     /// dropped.
     let internal render
-        (disclosure: (IFactDisclosureGate * string) option)
+        (disclosure: (ICitationDisclosureGate * string) option)
         (scope: ResolvedScope)
         (cap: int)
         (link: string option)
