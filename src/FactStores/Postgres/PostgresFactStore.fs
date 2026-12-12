@@ -102,6 +102,16 @@ open ToolUp.Platform.Compose
 //                runs over the projected rows through
 //                `PopulationQueryTypes`.
 //
+// **The browse's series read answers from columns.** The store offers
+// `IFactSeriesRowRead`: for one metric under one method, with no subject and
+// no superseded facts, it reads the visible heads' member columns, the
+// magnitude (a scalar head's value) and two columns every write fills, the
+// head's classification and period label, so no stored fact is decoded for a
+// row those columns answer. A row whose `disclosure` is null was written
+// before the columns existed, and a head with no magnitude is not a scalar:
+// each is read from its payload. The rows are `Query`'s answer to the same
+// query, row for fact and in order.
+//
 // Only the top-k facts are read in full. A point read's listing order is
 // the contract's (hierarchy, metric, period start); ties, which the
 // contract leaves open, are broken by content address.
@@ -300,6 +310,20 @@ module Sql =
         $"CREATE TABLE IF NOT EXISTS {table}_taint (scope text NOT NULL, fact_id text NOT NULL, node text NOT NULL, PRIMARY KEY (scope, fact_id))"
     ]
 
+    /// The row read's two columns, added to a table an earlier release
+    /// created. Nullable with no default, so adding them rewrites no row: a
+    /// row stored before keeps them null and is read from its payload. Issued
+    /// only where the probe below finds them absent, since the statement
+    /// takes the table's exclusive lock even when they are present.
+    let rowColumns (table: string) : string list = [
+        $"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS disclosure text NULL"
+        $"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS period_label text NULL"
+    ]
+
+    /// How many of the row read's two columns the table `@table` has.
+    let internal rowColumnCount =
+        "SELECT count(*)::int FROM pg_attribute WHERE attrelid = to_regclass(@table) AND attname IN ('disclosure', 'period_label') AND attnum > 0 AND NOT attisdropped"
+
     /// `to_regclass` probe for `VerifyOnly`.
     let tableRegclass = "SELECT to_regclass(@table)::text"
 
@@ -313,6 +337,13 @@ module Sql =
     /// The column list a population read projects.
     let memberColumns (alias: string) =
         $"{alias}.fact_id, {alias}.hierarchy, {alias}.path, {alias}.magnitude::text, {alias}.period_from_ticks, {alias}.period_to_ticks, {alias}.as_of_ticks, {alias}.method_identity"
+
+    /// The row read's projection: the member columns, the classification and
+    /// the period label, and the payload only for a row they cannot answer
+    /// (one written before the columns, or a head with no magnitude).
+    let internal seriesRowColumns =
+        memberColumns "f"
+        + ", f.disclosure, f.period_label, CASE WHEN f.disclosure IS NULL OR f.magnitude IS NULL THEN f.payload END"
 
     /// A disjunction of path-prefix tests over `alias`, one per branch, each
     /// binding two parameters named for the branch's position. The empty
@@ -581,9 +612,14 @@ LIMIT @k"""
     let internal scopePayloads (table: string) =
         $"SELECT payload, fact_id FROM {table} WHERE scope = @scope"
 
-    /// The binary COPY every write uses.
+    /// The binary COPY of the original columns: what a write uses on a table
+    /// without the row read's columns, and what the migration stages.
     let copyIn (table: string) =
         $"COPY {table} (scope, fact_id, hierarchy, path, metric, period_from_ticks, period_to_ticks, method_identity, lineage_hash, as_of_ticks, as_of, supersedes, is_head, magnitude, payload) FROM STDIN (FORMAT BINARY)"
+
+    /// The binary COPY every write uses on a table with the row read's columns.
+    let copyInWithRowColumns (table: string) =
+        $"COPY {table} (scope, fact_id, hierarchy, path, metric, period_from_ticks, period_to_ticks, method_identity, lineage_hash, as_of_ticks, as_of, supersedes, is_head, magnitude, payload, disclosure, period_label) FROM STDIN (FORMAT BINARY)"
 
     /// Every statement shape that reads or writes rows, for the scope-
     /// binding check: each one names `@scope` (the COPY, and the taint-node
@@ -634,11 +670,16 @@ module internal FactRow =
     /// moved its period) and its lineage cannot be found.
     let lineageHashOfPayload (payload: string) = lineageHash (deserialise payload)
 
-    /// Write `f` as one row of an open `Sql.copyIn` import. Every column
-    /// but the head flag is a projection of the stored payload, so a column
-    /// can never say something the fact does not; `isHead` is the caller's
-    /// (the writer knows which fact ends its lineage).
-    let write (importer: NpgsqlBinaryImporter) (scopeId: string) (f: Fact) (isHead: bool) =
+    // Every column but the head flag is a projection of the stored payload,
+    // so a column can never say something the fact does not; `isHead` is the
+    // caller's (the writer knows which fact ends its lineage).
+    let private writeColumns
+        (importer: NpgsqlBinaryImporter)
+        (scopeId: string)
+        (f: Fact)
+        (isHead: bool)
+        (rowColumns: bool)
+        =
         let payload = serialise f
         let stored = deserialise payload
         importer.StartRow()
@@ -666,6 +707,21 @@ module internal FactRow =
 
         importer.Write(payload, NpgsqlDbType.Text)
 
+        if rowColumns then
+            importer.Write(Disclosure.toString stored.Disclosure, NpgsqlDbType.Text)
+
+            match stored.Period.Label with
+            | Some label -> importer.Write(label, NpgsqlDbType.Text)
+            | None -> importer.WriteNull()
+
+    /// Write `f` as one row of an open `Sql.copyIn` import.
+    let write (importer: NpgsqlBinaryImporter) (scopeId: string) (f: Fact) (isHead: bool) =
+        writeColumns importer scopeId f isHead false
+
+    /// Write `f` as one row of an open `Sql.copyInWithRowColumns` import.
+    let writeWithRowColumns (importer: NpgsqlBinaryImporter) (scopeId: string) (f: Fact) (isHead: bool) =
+        writeColumns importer scopeId f isHead true
+
 /// A lost race inside a write transaction — retried, never reported.
 exception internal LostWriteRace of string
 
@@ -681,7 +737,8 @@ type PostgresFactStore
         registry: Grounding.IMetricRegistry option,
         clock: unit -> DateTime,
         ownsDataSource: bool,
-        spanBounded: bool
+        spanBounded: bool,
+        rowColumns: bool
     ) =
 
     // A write touching at most this many lineages locks each one; a larger
@@ -697,7 +754,11 @@ type PostgresFactStore
     // A row as the fact its payload holds, or the fault naming the row's id
     // when the payload does not read as its own fact (`FactIdMigrationRead.fault`)
     // or is a fact other than the row's (`FactIntegrity.heldUnder`).
+    let factsDecoded: int64[] = Array.zeroCreate 1
+
     let readRow (payload: string) (factId: string) : Fact =
+        Threading.Interlocked.Increment(&factsDecoded[0]) |> ignore
+
         match FactStoreCodec.read payload with
         | Ok f ->
             match FactIntegrity.heldUnder factId f with
@@ -939,6 +1000,83 @@ type PostgresFactStore
         match query.Subject with
         | Some subject when not (FactQuery.admitsSubject query subject) -> async.Return([], [])
         | _ -> runFiltered scopeId query
+
+    // ─── The series read answered from columns ────────────────────────
+
+    // Every row a series-row reader holds, in the `Sql.seriesRowColumns`
+    // order: from its columns, or, where the payload came back, from the
+    // fact it holds.
+    let readSeriesRows (cmd: NpgsqlCommand) : Async<FactSurfaceRow list> = async {
+        use! reader = cmd.ExecuteReaderAsync() |> Async.AwaitTask
+        let rows = ResizeArray<FactSurfaceRow>()
+
+        let rec loop () = async {
+            let! more = reader.ReadAsync() |> Async.AwaitTask
+
+            if more then
+                if reader.IsDBNull 10 then
+                    let magnitude = parseDecimal (reader.GetString 3)
+
+                    rows.Add {
+                        Member = {
+                            FactId = reader.GetString 0
+                            Subject = {
+                                Hierarchy = reader.GetString 1
+                                Path = reader.GetFieldValue<string[]> 2 |> List.ofArray
+                            }
+                            Magnitude = Some magnitude
+                            PeriodFrom = utc (reader.GetInt64 4)
+                            PeriodTo = utc (reader.GetInt64 5)
+                            AsOf = utc (reader.GetInt64 6)
+                            MethodIdentity = reader.GetString 7
+                        }
+                        Disclosure = reader.GetString 8
+                        Label = if reader.IsDBNull 9 then None else Some(reader.GetString 9)
+                        Value = Scalar(DecimalText.ofDecimal magnitude)
+                    }
+                else
+                    rows.Add(FactSurfaceRow.ofFact (readRow (reader.GetString 10) (reader.GetString 0)))
+
+                return! loop ()
+        }
+
+        do! loop ()
+        return List.ofSeq rows
+    }
+
+    // `Query`'s answer to a one-metric, one-method query with no subject and
+    // no superseded facts, as rows: the same visible heads at the same
+    // instant, the method pushed down rather than filtered after, in the same
+    // order (content address, then hierarchy and period start; the metric is
+    // the query's). Any other query, a table without the row columns, and a
+    // fault met reading, answer `None`, and the caller reads facts.
+    let querySeriesRows (scopeId: string) (query: FactQuery) : Async<FactSurfaceRow list option> = async {
+        match query.Subject, query.Metric, query.Method with
+        | None, Some _, Some method when rowColumns && not query.IncludeSuperseded ->
+            try
+                let t = query.AsOf |> Option.defaultValue (clock().ToUniversalTime())
+
+                let filter = {
+                    pointFilter query with
+                        MethodIdentity = Some(Fact.methodIdentity method)
+                }
+
+                let! rows =
+                    withConnection (fun conn -> async {
+                        use cmd = command (Sql.visibleAt table Sql.seriesRowColumns filter) conn null
+                        bindVisible scopeId t filter cmd
+                        return! readSeriesRows cmd
+                    })
+
+                return
+                    rows
+                    |> List.sortWith (fun a b -> String.CompareOrdinal(a.Member.FactId, b.Member.FactId))
+                    |> List.sortBy (fun r -> r.Member.Subject.Hierarchy, r.Member.PeriodFrom)
+                    |> Some
+            with _ ->
+                return None
+        | _ -> return None
+    }
 
     // ─── Population read ──────────────────────────────────────────────
 
@@ -1526,10 +1664,22 @@ type PostgresFactStore
                 HashSet<string>(plan.IndexDeltas |> Seq.map _.Head, StringComparer.Ordinal)
 
             let! _ = async {
-                use importer = conn.BeginBinaryImport(Sql.copyIn table)
+                use importer =
+                    conn.BeginBinaryImport(
+                        if rowColumns then
+                            Sql.copyInWithRowColumns table
+                        else
+                            Sql.copyIn table
+                    )
+
+                let write =
+                    if rowColumns then
+                        FactRow.writeWithRowColumns
+                    else
+                        FactRow.write
 
                 for f in plan.Facts do
-                    FactRow.write importer scopeId f (finalHeads.Contains f.FactId)
+                    write importer scopeId f (finalHeads.Contains f.FactId)
 
                 return importer.Complete()
             }
@@ -1654,8 +1804,17 @@ type PostgresFactStore
     member internal _.TaintIndexRebuilds =
         Threading.Interlocked.Read(&taintIndexRebuilds[0])
 
+    /// How many stored facts this store has decoded from their payloads
+    /// since it was built: every fact a read returned as a fact, and every
+    /// row the row read could not answer from its columns. A count a
+    /// deployment reads to see which of its reads decode.
+    member _.FactsDecoded = Threading.Interlocked.Read(&factsDecoded[0])
+
     interface IDisclosureTaintIndexSource with
         member _.ReadTaintIndex(scope: ResolvedScope) = readTaintIndex scope.ScopeId
+
+    interface IFactSeriesRowRead with
+        member _.QuerySeriesRows(scope: ResolvedScope, query: FactQuery) = querySeriesRows scope.ScopeId query
 
     interface IFactStore with
 
@@ -1815,10 +1974,12 @@ module PostgresFactStore =
 
     // Connectivity + schema reconciliation, once, at construction — never a
     // deferred failure on the first read of a live request. Answers whether
-    // the period bound's index is present and valid: without it the bound
-    // would scan the table for the longest period, so the store reads as an
-    // earlier release did and names the index here, once.
-    let private probeAndMigrate (dataSource: NpgsqlDataSource) (options: PostgresFactStoreOptions) : Async<bool> = async {
+    // the period bound's index is present and valid (without it the bound
+    // would scan the table for the longest period), and whether the row
+    // read's columns are present (without them a write cannot fill them).
+    // Where either is absent the store reads and writes as an earlier release
+    // did, and names what is missing here, once.
+    let private probeAndMigrate (dataSource: NpgsqlDataSource) (options: PostgresFactStoreOptions) = async {
         try
             use cmd = dataSource.CreateCommand "SELECT 1"
             let! _ = cmd.ExecuteScalarAsync() |> Async.AwaitTask
@@ -1870,7 +2031,45 @@ module PostgresFactStore =
                     options.Table
             )
 
-        return spanBounded
+        let rowColumnCount () = async {
+            use probe = dataSource.CreateCommand Sql.rowColumnCount
+            probe.Parameters.AddWithValue("table", options.Table) |> ignore
+            let! count = probe.ExecuteScalarAsync() |> Async.AwaitTask
+            return unbox<int> count
+        }
+
+        let! present = rowColumnCount ()
+
+        let! present =
+            match options.SchemaMode with
+            | AutoMigrate when present < 2 -> async {
+                for statement in Sql.rowColumns options.Table do
+                    try
+                        use cmd = dataSource.CreateCommand statement
+                        let! _ = cmd.ExecuteNonQueryAsync() |> Async.AwaitTask
+                        ()
+                    with ex ->
+                        fail (
+                            sprintf
+                                "[PostgresFactStore] Schema migration failed on `%s`: %s. Grant this role DDL rights on the target schema, or add the columns out of band (the DDL is in the companion README) and compose with SchemaMode = VerifyOnly."
+                                statement
+                                ex.Message
+                        )
+
+                return! rowColumnCount ()
+              }
+            | _ -> async.Return present
+
+        let rowColumns = present = 2
+
+        if not rowColumns then
+            Diagnostics.Trace.TraceWarning(
+                sprintf
+                    "[PostgresFactStore] Table '%s' has no `disclosure` and `period_label` columns: writes leave them out and the fact browse reads every point of a series as a whole fact. Add them with the DDL in the companion README and restart."
+                    options.Table
+            )
+
+        return spanBounded, rowColumns
     }
 
     /// Build a store over a data source the CALLER owns (a shared pool).
@@ -1890,8 +2089,11 @@ module PostgresFactStore =
         (clock: unit -> DateTime)
         : PostgresFactStore =
         validateOrFail options
-        let spanBounded = probeAndMigrate dataSource options |> Async.RunSynchronously
-        new PostgresFactStore(dataSource, options, events, registry, clock, false, spanBounded)
+
+        let spanBounded, rowColumns =
+            probeAndMigrate dataSource options |> Async.RunSynchronously
+
+        new PostgresFactStore(dataSource, options, events, registry, clock, false, spanBounded, rowColumns)
 
     /// Build a store from a connection string. The store owns the pooled
     /// `NpgsqlDataSource` it creates and disposes it with itself.
@@ -1914,14 +2116,14 @@ module PostgresFactStore =
             with ex ->
                 fail (sprintf "[PostgresFactStore] The connection string could not be parsed: %s" ex.Message)
 
-        let spanBounded =
+        let spanBounded, rowColumns =
             try
                 probeAndMigrate dataSource options |> Async.RunSynchronously
             with _ ->
                 dataSource.Dispose()
                 reraise ()
 
-        new PostgresFactStore(dataSource, options, events, registry, clock, true, spanBounded)
+        new PostgresFactStore(dataSource, options, events, registry, clock, true, spanBounded, rowColumns)
 
 /// Composition for `PostgresFactStore`.
 module PostgresFactStoreCompose =
