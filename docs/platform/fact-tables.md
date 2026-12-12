@@ -879,16 +879,18 @@ the run reads `Committed`.
 - **The status never answers a commit whose facts are not in the fact tier.** While the head's run does
   not read `Committed`, `Status` answers the commit the head replaced, from the root, with its receipt,
   and no commit for a table whose first commit is not finished; its freshness follows that commit. A
-  root that is missing or is not the one the head binds fails the status, naming the root. If the head
-  run's record is lost, `Status` answers the commit before it until a commit recreates the record.
+  root that is missing, is not the one the head binds or keeps no settlement fails the status, naming the
+  root. A head that moves while `Status` reads its root can retire that root: `Status` then reads once
+  more over the head as it stands, and fails, retryably, saying the head moved if it moves again. If the
+  head run's record is lost, `Status` answers the commit before it until a commit recreates the record.
 - **Rows are staged over the record as read.** `WriteRows` writes the next batch only where none is and
   moves the run's record over the record it read; a run that has ended refuses the rows. A batch already
   there that holds the same rows, byte for byte, is the same call's and is recorded once. A commit takes
   only the batches its run's record counts, and they must follow on to that count; a listed batch that
   cannot be read, a gap or a short tiling fails the commit by name, rows read past the count fail it with
-  both counts, and it never holds fewer rows than the record counts. Finish staging a run before committing it: rows staged after the commit has read
-  the run's record are answered `Ok` and are not part of the commit, and the call that records the
-  commit logs a warning naming the run and both counts. While a run whose commit has landed is still
+  both counts, and it never holds fewer rows than the record counts. Finish staging a run before
+  committing it: rows staged after the commit has read the run's record are answered `Ok` and are not
+  part of the commit, and the call that records the commit logs a warning naming the run and both counts. While a run whose commit has landed is still
   being staged, a finish of it by another call fails, retryably, naming the run, so commits to the table
   wait until the staging stops. A staging call that answered a failure may still have been applied, and
   its retry then stages the rows twice: the commit rejects the run for duplicate keys. Stage again in a
