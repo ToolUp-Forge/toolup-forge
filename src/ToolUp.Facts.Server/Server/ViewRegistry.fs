@@ -266,6 +266,26 @@ module ViewRegistry =
         | Some a -> argument parameter a
         | None -> Error(sprintf "parameter '%s' takes a %s" parameter.Name parameter.Type)
 
+    /// `evaluate` over `pipeline`, the view's own with its arguments bound or
+    /// a cut of it (`PipelineTool.cutTo`): the result keeps the view's
+    /// identity. Pure.
+    let private evaluateBound
+        (view: RegisteredView)
+        (pipeline: Transform list)
+        (request: PipelineToolRequest)
+        (slice: FactSlice)
+        (joined: (string * FactSlice) list)
+        (readAt: DateTime)
+        : Result<ViewResult, ToolUp.Facts.PipelineRefusal> =
+        PipelineTool.evaluateJoined request pipeline slice joined readAt
+        |> Result.map (fun result -> {
+            View = view.Definition.Id
+            Version = view.Definition.Version
+            PipelineHash = view.PipelineHash
+            ModelHash = view.ModelHash
+            Result = result
+        })
+
     /// Evaluate `view` with `arguments` bound, over the gated slice of its
     /// table and the gated slices of the tables it joins (`joined`, by table
     /// id), as `evaluate_pipeline` evaluates a pipeline: the lineage, the
@@ -278,16 +298,7 @@ module ViewRegistry =
         (joined: (string * FactSlice) list)
         (readAt: DateTime)
         : Result<ViewResult, ToolUp.Facts.PipelineRefusal> =
-        let bound = Transform.substitute arguments view.Pipeline
-
-        PipelineTool.evaluateJoined request bound slice joined readAt
-        |> Result.map (fun result -> {
-            View = view.Definition.Id
-            Version = view.Definition.Version
-            PipelineHash = view.PipelineHash
-            ModelHash = view.ModelHash
-            Result = result
-        })
+        evaluateBound view (Transform.substitute arguments view.Pipeline) request slice joined readAt
 
     // ── Each view a method card ───────────────────────────────────
 
@@ -669,9 +680,9 @@ module ViewRegistry =
                     Grain = FactPeriodGrain.ofRequest request.Grain
                 }
 
-    /// What one read of a view answers: its pipeline with the arguments
-    /// bound, the primary slice it read, the evaluation and the drawn
-    /// column's display format.
+    /// What one read of a view answers: the pipeline it evaluated (the view's
+    /// own with the arguments bound, or a series' cut of it), the primary
+    /// slice it read, the evaluation and the drawn column's display format.
     type private ViewRead = {
         Pipeline: Transform list
         Slice: FactSlice
@@ -682,25 +693,34 @@ module ViewRegistry =
     /// What a view reads of each table it reads, its own first and then each
     /// it joins, given each table's declared metrics and subject levels
     /// (`shapes`, in that order): per table, the metric columns it names and
-    /// the metrics it ranks. Pure; reads nothing.
+    /// the metrics it ranks, for evaluating `pipeline`, the view's own
+    /// (`view`, its arguments bound) or a cut of it. `Ok` when the read is
+    /// narrowed, `Error` carrying every metric when it is not. Pure; reads
+    /// nothing.
     ///
-    /// - **A metric is read** when an output column's lineage reads one of its
-    ///   columns (the lineage `evaluate_pipeline` judges the withheld marks
-    ///   and the fact ids by), or when a step names one of its columns, which
+    /// - **The outputs that decide**: every output column of the view, or
+    ///   only `outputs` (the columns a series draws) when it names them.
+    /// - **A metric is read** when a deciding output's lineage in `view`
+    ///   reads one of its columns (the lineage `evaluate_pipeline` judges the
+    ///   withheld marks and the fact ids by, which holds what decided its
+    ///   rows), or when a step of `pipeline` names one of its columns, which
     ///   must then be present whether or not an output depends on it.
     /// - **A table none of whose metrics is read still reads its first**: a
     ///   slice's rows are its heads, and the table writer writes every column
     ///   of every row, so one column carries the table's rows.
-    /// - **A metric is ranked** only when an output's lineage reads one of its
-    ///   ranking columns: no other ranking position reaches an answer.
-    /// - **The narrowing is kept only when it changes nothing the evaluation
-    ///   can see**: the pipeline must walk the narrowed slices to the same
-    ///   outputs over the same lineage. Otherwise every metric is read.
+    /// - **A metric is ranked** only when a deciding output's lineage reads one
+    ///   of its ranking columns: no other ranking position reaches an answer.
+    /// - **The narrowing is kept only when it changes nothing the deciding
+    ///   outputs can see**: `pipeline` must walk the narrowed slices to the
+    ///   same deciding outputs over the same lineage as `view` walks every
+    ///   metric. Otherwise every metric is read.
     let private narrowed
         (tableId: string)
+        (view: Transform list)
         (pipeline: Transform list)
+        (outputs: Set<string> option)
         (shapes: (string * string list * string list) list)
-        : (string list * string list) list =
+        : Result<(string list * string list) list, (string list * string list) list> =
         // A table's column as a lineage names it: the view's own unprefixed,
         // a joined table's under its id.
         let named (i: int) (table: string) (column: string) =
@@ -709,7 +729,12 @@ module ViewRegistry =
             else
                 PipelineTool.joinedColumn table column
 
-        let lineageOver (metricsAt: int -> string list) =
+        let deciding (lineage: Map<string, Set<string>>) =
+            match outputs with
+            | None -> lineage
+            | Some outputs -> lineage |> Map.filter (fun column _ -> outputs.Contains column)
+
+        let lineageOver (pipeline: Transform list) (metricsAt: int -> string list) =
             let schemas =
                 shapes
                 |> List.mapi (fun i (table, _, levels) ->
@@ -721,6 +746,7 @@ module ViewRegistry =
             | Some(_, own) :: joined when List.forall Option.isSome joined ->
                 PipelineTool.lineageJoined tableId own (joined |> List.choose id |> Map.ofList) pipeline
                 |> Result.toOption
+                |> Option.map deciding
             | _ -> None
 
         let every = shapes |> List.map (fun (_, metrics, _) -> metrics)
@@ -733,8 +759,8 @@ module ViewRegistry =
                     [ "rank_desc"; "rank_asc" ]
                     |> List.exists (fun part -> read.Contains(named i table (FactBrowseSlice.metricColumn m part)))))
 
-        match lineageOver (fun i -> every[i]), PipelineTool.namesRead pipeline with
-        | None, _ -> List.map (fun metrics -> metrics, []) every
+        match lineageOver view (fun i -> every[i]), PipelineTool.namesRead pipeline with
+        | None, _ -> Error(List.map (fun metrics -> metrics, []) every)
         | Some full, names ->
             let read = full |> Map.values |> Set.unionMany
             let ranked = rankedIn read
@@ -754,13 +780,10 @@ module ViewRegistry =
                     | [] -> List.truncate 1 metrics
                     | read -> read)
 
-            let kept =
-                if lineageOver (fun i -> chosen[i]) = Some full then
-                    chosen
-                else
-                    every
-
-            List.zip kept ranked
+            if lineageOver pipeline (fun i -> chosen[i]) = Some full then
+                Ok(List.zip chosen ranked)
+            else
+                Error(List.zip every ranked)
 
     /// The view a view-sourced request names, over `views`: found by id, its
     /// arguments bound, its own table and every table it joins read through
@@ -769,8 +792,13 @@ module ViewRegistry =
     /// tables' declared `shape`, each read names only the metrics the view
     /// reads and ranks only those whose ranking it reads (`narrowed`);
     /// without it, or when a table has none, every read names every metric.
+    /// When `drawn`, the pipeline is first cut to the columns the series
+    /// draws (`PipelineTool.cutTo`: the request's column, the row's subject,
+    /// path, period and label), and each read names only what those columns
+    /// read; when that narrowing is not kept, the view is read whole.
     /// Refusals name what to repair.
     let private readView
+        (drawn: bool)
         (views: RegisteredView list)
         (shape: (string -> Result<FactSliceMetric list * string list, string>) option)
         (read: FactViewTableRead -> Async<Result<FactSlice, string>>)
@@ -815,20 +843,49 @@ module ViewRegistry =
                             else
                                 None)
 
-                    let reads =
+                    let pipeline, reads =
                         match shapes with
                         | Some shapes ->
-                            List.zip tables shapes
-                            |> List.map (fun (table, (metrics, levels)) -> table, metrics |> List.map _.Metric, levels)
-                            |> narrowed view.Definition.Table bound
-                            |> List.map2
+                            let shapes =
+                                List.zip tables shapes
+                                |> List.map (fun (table, (metrics, levels)) ->
+                                    table, metrics |> List.map _.Metric, levels)
+
+                            let narrowedTo (pipeline: Transform list) (outputs: Set<string> option) =
+                                narrowed view.Definition.Table bound pipeline outputs shapes
+
+                            let columns = request.Metric :: FactBrowseSlice.LabelColumn :: seriesColumns
+
+                            let cut =
+                                if drawn then
+                                    PipelineTool.cutTo columns view.Joins bound
+                                    |> Result.toOption
+                                    |> Option.bind (fun cut ->
+                                        narrowedTo cut (Some(Set.ofList columns))
+                                        |> Result.toOption
+                                        |> Option.map (fun reads -> cut, reads))
+                                else
+                                    None
+
+                            let pipeline, reads =
+                                match cut with
+                                | Some(cut, reads) -> cut, reads
+                                | None ->
+                                    match narrowedTo bound None with
+                                    | Ok reads
+                                    | Error reads -> bound, reads
+
+                            pipeline,
+                            List.map2
                                 (fun table (metrics, ranked) -> {
                                     Slice = sliceOf table metrics
                                     Ranked = ranked
                                     Grain = grain
                                 })
                                 tables
+                                reads
                         | None ->
+                            bound,
                             tables
                             |> List.map (fun table -> {
                                 Slice = sliceOf table []
@@ -873,13 +930,13 @@ module ViewRegistry =
                             |> Option.map _.DisplayFormat
                             |> Option.defaultValue ""
 
-                        match evaluate view arguments pipelineRequest slice joined readAt with
+                        match evaluateBound view pipeline pipelineRequest slice joined readAt with
                         | Error refusal ->
                             return Error(ViewCitationRefusal.ReadRefused(id, PipelineRefusal.describe refusal))
                         | Ok result ->
                             return
                                 Ok {
-                                    Pipeline = bound
+                                    Pipeline = pipeline
                                     Slice = slice
                                     Result = result
                                     Format = format
@@ -895,7 +952,7 @@ module ViewRegistry =
         (source: FactSeriesViewSource)
         : Async<Result<FactSeries, string>> =
         async {
-            match! readView views shape read readAt request source with
+            match! readView true views shape read readAt request source with
             | Ok read -> return seriesOf request read.Format read.Result
             | Error(ViewCitationRefusal.UndeclaredView(view, declared)) ->
                 return Error(sprintf "No view '%s' is registered; the registered views are %s." view (quoted declared))
@@ -1354,7 +1411,7 @@ module ViewRegistry =
                             TableId = view.Definition.Table
                     }
 
-                    match! readView views shape read readAt request cited.Source with
+                    match! readView false views shape read readAt request cited.Source with
                     | Error refusal -> return ViewCitationRefused refusal
                     | Ok read ->
                         let period =
