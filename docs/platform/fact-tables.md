@@ -717,8 +717,9 @@ and the next take one sequence, and the later of their writes can replace the ot
 
 **What can be left behind.** What a commit wrote is deleted when it is proved never to land, and a
 sequence a landed commit passed over is deleted by it. What a commit leaves when its process stops,
-when its own deletes are refused, when its outcome is not known, or when a write it issued is applied
-after the commit that landed past it deleted that sequence, stays under a sequence no head names. So
+when its own deletes are refused or the listing that finds them fails, when its outcome is not known,
+or when a write it issued is applied after the commit that landed past it deleted that sequence, stays
+under a sequence no head names. So
 does what a landing call alone deletes, when it stops after its head write: the chunks its commit
 stopped naming, and a table carried over from the earlier layout's whole images; and what a recreated
 record's base retired, when no commit record names that base. No reader is sent there, and nothing

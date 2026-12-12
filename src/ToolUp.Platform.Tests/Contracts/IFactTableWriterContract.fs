@@ -2422,6 +2422,7 @@ type private Explorer(seed: int, minting: EtagMinting, tableRoot: string, tableI
     let mutable faults = 0
     let mutable lateInPlay = false
     let mutable stoppedOrCancelled = false
+    let mutable reclaimFaulted = false
     let mutable sealedSequences: Set<int64> = Set.empty
     let mutable headSequence: int64 option = None
     let applied = ResizeArray<string * int64>()
@@ -2643,6 +2644,9 @@ type private Explorer(seed: int, minting: EtagMinting, tableRoot: string, tableI
     member _.LateInPlay = lateInPlay
     member _.StoppedOrCancelled = stoppedOrCancelled
 
+    /// Whether a delete, or a listing of what to delete, met a fault.
+    member _.ReclaimFaulted = reclaimFaulted
+
     /// Every commit a head the store applied has named, as (run, sequence),
     /// in the order applied.
     member _.AppliedHeads = lock gate (fun () -> List.ofSeq applied)
@@ -2746,6 +2750,11 @@ type private Explorer(seed: int, minting: EtagMinting, tableRoot: string, tableI
                                 Go
 
                         trace.Add(sprintf "%d: %s %s '%s' -> %A" steps who op name answer)
+
+                        // A delete that did not happen, or a listing that finds
+                        // what to delete and did not answer, leaves blobs behind.
+                        if (op = "delete" || op = "list") && answer <> Go && answer <> AppliedButFailed then
+                            reclaimFaulted <- true
 
                         lock gate (fun () ->
                             parked.Remove who |> ignore
@@ -3333,11 +3342,19 @@ let private exploreOne (minting: EtagMinting) (seed: int) : Explored =
                 | _ -> false)
             |> List.length)
 
-    // Asserted only where nothing could write after a reclaim: no late write,
-    // no stop and no cancellation.
-    if leaks > 0 && not x.LateInPlay && not x.StoppedOrCancelled then
+    // Asserted only where every leftover is reclaimed: no late write, no stop,
+    // no cancellation, and no delete (or listing of what to delete) that met
+    // a fault.
+    if
+        leaks > 0
+        && not x.LateInPlay
+        && not x.StoppedOrCancelled
+        && not x.ReclaimFaulted
+    then
         failWith (
-            sprintf "leaks: %d blob(s) of a sequence no committed run holds, with no late write, stop or cancel" leaks
+            sprintf
+                "leaks: %d blob(s) of a sequence no committed run holds, with no late write, stop, cancel or faulted reclaim"
+                leaks
         )
 
     {
