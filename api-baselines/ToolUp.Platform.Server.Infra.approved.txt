@@ -2153,8 +2153,22 @@ ToolUp.Platform.Infra.ISparseIndex+ISparseIndex.DeleteChunk(ToolUp.Platform.Vect
 ToolUp.Platform.Infra.ISparseIndex+ISparseIndex.Erase(ToolUp.Platform.VectorKnowledgeTypes+VectorScope, ToolUp.Platform.UserId, ToolUp.Platform.ErasurePolicy, System.Boolean) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Platform.ErasureSummary, ToolUp.Platform.ErasureError]]
 ToolUp.Platform.Infra.ISparseIndex+ISparseIndex.Search(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.VectorKnowledgeTypes+VectorScope], System.String, System.Int32) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.VectorKnowledgeTypes+VectorMatch]]
 ToolUp.Platform.Infra.ISparseIndex+ISparseIndex.Upsert(ToolUp.Platform.VectorKnowledgeTypes+VectorScope, System.String, ToolUp.Platform.VectorKnowledgeTypes+TextChunk) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.Unit]
+ToolUp.Platform.Infra.ISparseIndex+ISparseIndexBatch (interface)
+ToolUp.Platform.Infra.ISparseIndex+ISparseIndexBatch.DeleteBatch(ToolUp.Platform.VectorKnowledgeTypes+VectorScope, Microsoft.FSharp.Collections.FSharpList`1[System.String]) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.Unit]
+ToolUp.Platform.Infra.ISparseIndex+ISparseIndexBatch.UpsertBatch(ToolUp.Platform.VectorKnowledgeTypes+VectorScope, Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[System.String, ToolUp.Platform.VectorKnowledgeTypes+TextChunk]]) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.Unit]
+ToolUp.Platform.Infra.ISparseIndex+ISparseIndexLifecycle (interface)
+ToolUp.Platform.Infra.ISparseIndex+ISparseIndexLifecycle.RestoreChunk(ToolUp.Platform.VectorKnowledgeTypes+VectorScope, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.Unit]
+ToolUp.Platform.Infra.ISparseIndex+ISparseIndexLifecycle.Vacuum(ToolUp.Platform.VectorKnowledgeTypes+VectorScope, System.DateTimeOffset) : Microsoft.FSharp.Control.FSharpAsync`1[System.Int32]
 ToolUp.Platform.Infra.ISparseIndex+ISparseIndexLocality (interface)
 ToolUp.Platform.Infra.ISparseIndex+ISparseIndexLocality.IndexLocality : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Infra.IVectorStore+VectorIndexLocality] { get }
+ToolUp.Platform.Infra.ISparseIndex+SparseIndexBatch (class)
+ToolUp.Platform.Infra.ISparseIndex+SparseIndexBatch.deleteBatch(ToolUp.Platform.Infra.ISparseIndex+ISparseIndex, ToolUp.Platform.VectorKnowledgeTypes+VectorScope, Microsoft.FSharp.Collections.FSharpList`1[System.String]) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.Unit]
+ToolUp.Platform.Infra.ISparseIndex+SparseIndexBatch.supportsBatch(ToolUp.Platform.Infra.ISparseIndex+ISparseIndex) : System.Boolean
+ToolUp.Platform.Infra.ISparseIndex+SparseIndexBatch.upsertBatch(ToolUp.Platform.Infra.ISparseIndex+ISparseIndex, ToolUp.Platform.VectorKnowledgeTypes+VectorScope, Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[System.String, ToolUp.Platform.VectorKnowledgeTypes+TextChunk]]) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.Unit]
+ToolUp.Platform.Infra.ISparseIndex+SparseIndexLifecycle (class)
+ToolUp.Platform.Infra.ISparseIndex+SparseIndexLifecycle.restoreChunk(ToolUp.Platform.Infra.ISparseIndex+ISparseIndex, ToolUp.Platform.VectorKnowledgeTypes+VectorScope, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.Unit]
+ToolUp.Platform.Infra.ISparseIndex+SparseIndexLifecycle.supportsLifecycle(ToolUp.Platform.Infra.ISparseIndex+ISparseIndex) : System.Boolean
+ToolUp.Platform.Infra.ISparseIndex+SparseIndexLifecycle.vacuum(ToolUp.Platform.Infra.ISparseIndex+ISparseIndex, ToolUp.Platform.VectorKnowledgeTypes+VectorScope, System.DateTimeOffset) : Microsoft.FSharp.Control.FSharpAsync`1[System.Int32]
 ToolUp.Platform.Infra.ISparseIndex+SparseIndexLocality (class)
 ToolUp.Platform.Infra.ISparseIndex+SparseIndexLocality.declared(ToolUp.Platform.Infra.ISparseIndex+ISparseIndex) : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Infra.IVectorStore+VectorIndexLocality]
 ToolUp.Platform.Infra.ISparseIndex+SparseIndexLocality.isInProcess(ToolUp.Platform.Infra.ISparseIndex+ISparseIndex) : System.Boolean

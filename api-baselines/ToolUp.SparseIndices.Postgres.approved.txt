@@ -52,14 +52,18 @@ ToolUp.SparseIndices.Postgres.PostgresFullTextIndex+Sql (class)
 ToolUp.SparseIndices.Postgres.PostgresFullTextIndex+Sql.configurationPresent : System.String { get }
 ToolUp.SparseIndices.Postgres.PostgresFullTextIndex+Sql.countSubject(ToolUp.SparseIndices.Postgres.PostgresFullTextIndex+PostgresFullTextOptions) : System.String
 ToolUp.SparseIndices.Postgres.PostgresFullTextIndex+Sql.createSchema(ToolUp.SparseIndices.Postgres.PostgresFullTextIndex+PostgresFullTextOptions) : System.String
+ToolUp.SparseIndices.Postgres.PostgresFullTextIndex+Sql.deleteBatch(ToolUp.SparseIndices.Postgres.PostgresFullTextIndex+PostgresFullTextOptions) : System.String
 ToolUp.SparseIndices.Postgres.PostgresFullTextIndex+Sql.deleteByScope(ToolUp.SparseIndices.Postgres.PostgresFullTextIndex+PostgresFullTextOptions) : System.String
 ToolUp.SparseIndices.Postgres.PostgresFullTextIndex+Sql.deleteChunk(ToolUp.SparseIndices.Postgres.PostgresFullTextIndex+PostgresFullTextOptions) : System.String
 ToolUp.SparseIndices.Postgres.PostgresFullTextIndex+Sql.eraseSubject(ToolUp.SparseIndices.Postgres.PostgresFullTextIndex+PostgresFullTextOptions) : System.String
 ToolUp.SparseIndices.Postgres.PostgresFullTextIndex+Sql.migrationLock : System.String { get }
 ToolUp.SparseIndices.Postgres.PostgresFullTextIndex+Sql.probe(ToolUp.SparseIndices.Postgres.PostgresFullTextIndex+PostgresFullTextOptions) : System.String
 ToolUp.SparseIndices.Postgres.PostgresFullTextIndex+Sql.reanalyse(ToolUp.SparseIndices.Postgres.PostgresFullTextIndex+PostgresFullTextOptions) : System.String
+ToolUp.SparseIndices.Postgres.PostgresFullTextIndex+Sql.restoreChunk(ToolUp.SparseIndices.Postgres.PostgresFullTextIndex+PostgresFullTextOptions) : System.String
 ToolUp.SparseIndices.Postgres.PostgresFullTextIndex+Sql.scopeBoundStatements(ToolUp.SparseIndices.Postgres.PostgresFullTextIndex+PostgresFullTextOptions) : Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[System.String, System.String]]
 ToolUp.SparseIndices.Postgres.PostgresFullTextIndex+Sql.search(ToolUp.SparseIndices.Postgres.PostgresFullTextIndex+PostgresFullTextOptions) : System.String
 ToolUp.SparseIndices.Postgres.PostgresFullTextIndex+Sql.staleRowCount(ToolUp.SparseIndices.Postgres.PostgresFullTextIndex+PostgresFullTextOptions) : System.String
 ToolUp.SparseIndices.Postgres.PostgresFullTextIndex+Sql.tablePresent : System.String { get }
 ToolUp.SparseIndices.Postgres.PostgresFullTextIndex+Sql.upsert(ToolUp.SparseIndices.Postgres.PostgresFullTextIndex+PostgresFullTextOptions) : System.String
+ToolUp.SparseIndices.Postgres.PostgresFullTextIndex+Sql.upsertBatch(ToolUp.SparseIndices.Postgres.PostgresFullTextIndex+PostgresFullTextOptions) : System.String
+ToolUp.SparseIndices.Postgres.PostgresFullTextIndex+Sql.vacuum(ToolUp.SparseIndices.Postgres.PostgresFullTextIndex+PostgresFullTextOptions) : System.String
