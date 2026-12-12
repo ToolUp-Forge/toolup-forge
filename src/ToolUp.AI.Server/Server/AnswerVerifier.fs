@@ -304,10 +304,10 @@ type ScopedFact = {
     /// The canonical display rendering (produced under the metric registry's
     /// `DisplayFormat` upstream in fact-first retrieval).
     Rendering: string
-    /// Registered metric id, when known — lets the verifier consult the
-    /// registry for the fact's declared precision. Empty when the retrieval
-    /// projection did not carry it (canonicalisation then parses the
-    /// rendering symmetrically, which already reflects the display rules).
+    /// Registered metric id, when known: what two Facts are compared by, and
+    /// what a derived total's tolerance is read from. Empty when the source
+    /// did not carry it (a source persisted before retrieval carried a
+    /// metric); such a Fact still verifies its own value.
     Metric: string
     /// Empty for a fact. For a DERIVED value — a total a fact tool computed
     /// by declared arithmetic — the ids of the facts it was computed from,
@@ -317,9 +317,10 @@ type ScopedFact = {
     Inputs: string list
 }
 
-/// Project the fact-origin retrieved sources onto `ScopedFact`s. Non-fact
-/// sources (documents, notes, narratives) are dropped — the numeric gate
-/// verifies against the exact fact tier, not similarity prose.
+/// Project the fact-origin retrieved sources onto `ScopedFact`s, each with the
+/// metric retrieval resolved it for. Non-fact sources (documents, notes,
+/// narratives) are dropped — the numeric gate verifies against the exact fact
+/// tier, not similarity prose.
 let scopedFacts (sources: RetrievedSource list) : ScopedFact list =
     sources
     |> List.choose (fun s ->
@@ -328,7 +329,7 @@ let scopedFacts (sources: RetrievedSource list) : ScopedFact list =
             Some {
                 FactId = s.FactId |> Option.defaultValue ""
                 Rendering = rendering
-                Metric = ""
+                Metric = s.FactMetric |> Option.defaultValue ""
                 Inputs = []
             }
         | _ -> None)
@@ -450,6 +451,14 @@ let toolResultCounts (content: string) : int list =
             else
                 [])
 
+/// The counts a tool result states in its own words: each whole number in its
+/// text with the noun it counts ("7 point(s) read" reads 7 points). A number
+/// marked as a figure (a percentage, a currency amount, a decimal, a grouped
+/// or signed number) or one counting no noun is not a count.
+let toolResultStatedCounts (content: string) : GroundingGrammar.NumberMention list =
+    GroundingGrammar.mentions GroundingGrammar.englishNumberWords content
+    |> List.filter (fun m -> m.Whole.IsSome && not (List.isEmpty m.Following))
+
 /// A citable reference a tool returned in the turn, as the kind the
 /// deployment registered resolved it: current, with the forms it may be
 /// stated as (its canonical rendering first) and its value when it has one.
@@ -550,6 +559,9 @@ type AnswerTurn = {
     Question: string
     /// The rows of each table in the turn's tool results.
     ResultCounts: int list
+    /// The counts the turn's fact tools stated in their results, each with
+    /// the noun it counts (`toolResultStatedCounts`).
+    StatedCounts: GroundingGrammar.NumberMention list
 }
 
 [<RequireQualifiedAccess>]
@@ -561,6 +573,7 @@ module AnswerTurn =
         References = []
         Question = ""
         ResultCounts = []
+        StatedCounts = []
     }
 
 // ─── The seam ──────────────────────────────────────────
@@ -677,6 +690,36 @@ module private NonQuantity =
     let private sectionWords =
         set [ "section"; "chapter"; "part"; "step"; "appendix"; "clause"; "paragraph" ]
 
+    /// Period labels in fiscal forms, each matched against the whole of a
+    /// label as the calendar's are: a fiscal year (`FY2027`, `FY27`,
+    /// `FY2026/27`, `fiscal year 2027`), a numbered fiscal period, month,
+    /// week or quarter (`fiscal period 3`, `fiscal week 12`), and a part of a
+    /// fiscal year (`Q3 FY27`, `FY2027 P3`, `H1 FY2027`). A number out of its
+    /// period's range (`fiscal period 47`) is no label, and neither is a bare
+    /// `period 3`, which counts as often as it names.
+    let private fiscalPatterns: Regex list =
+        let fiscalYear = @"(?:(?:19|20|21)\d{2}|\d{2})"
+        let fy = sprintf @"FY ?%s(?:[/-]%s)?" fiscalYear fiscalYear
+        let fiscal = @"(?:fiscal|financial)"
+        let periodNumber = @"(?:0?[1-9]|1[0-3])"
+        let monthNumber = @"(?:0?[1-9]|1[0-2])"
+        let weekNumber = @"(?:0?[1-9]|[1-4]\d|5[0-3])"
+
+        let part =
+            sprintf @"(?:(?:P ?|period )%s|month %s|(?:W|Wk|week) ?%s|Q[1-4]|H[12])" periodNumber monthNumber weekNumber
+
+        [
+            fy
+            sprintf @"%s year (?:19|20|21)\d{2}(?:[/-]%s)?" fiscal fiscalYear
+            sprintf @"%s (?:period|P) ?%s" fiscal periodNumber
+            sprintf @"%s month %s" fiscal monthNumber
+            sprintf @"%s (?:week|wk|W) ?%s" fiscal weekNumber
+            sprintf @"%s (?:quarter|Q) ?[1-4]" fiscal
+            sprintf @"%s %s" fy part
+            sprintf @"%s %s" part fy
+        ]
+        |> List.map GroundingGrammar.periodPattern
+
     let private wordPattern = Regex(@"\S+", RegexOptions.CultureInvariant)
     let private heading = Regex(@"^\s*#{1,6}\s+$", RegexOptions.CultureInvariant)
     let private sectionNumber = Regex(@"^\d+(?:\.\d+)*$", RegexOptions.CultureInvariant)
@@ -744,8 +787,9 @@ module private NonQuantity =
             | _ -> None
 
         // A period label: the token's word alone, or with up to two words
-        // either side, is the whole of a label the calendar grammar reads. A
-        // bare number is never a label on its own, however it reads.
+        // either side, is the whole of a label the calendar grammar reads, in
+        // a calendar or a fiscal form. A bare number is never a label on its
+        // own, however it reads.
         let periodLabel () =
             match wordIndex with
             | None -> false
@@ -759,7 +803,7 @@ module private NonQuantity =
                         reading.Words[a..b] |> Array.map (fun (_, _, w) -> w) |> String.concat " "
 
                     not (isWhole (window.Replace(" ", "")))
-                    && GroundingGrammar.isPeriodLabel [] window)
+                    && GroundingGrammar.isPeriodLabel fiscalPatterns window)
 
         // A year a temporal word introduces, counting nothing after it: no
         // noun follows it, or a pronoun opens the clause after it.
@@ -868,9 +912,10 @@ module NumericFidelity =
     /// admits is unverified: `NumberUnmatched` when Facts were in scope,
     /// `NoFactsInScope` when none were.
     ///
-    ///  1. **Not a quantity claim** — a date, a time, a period label, a
-    ///     year a temporal word introduces, an ordinal, a list marker, a
-    ///     heading's or section's number (rules in `NonQuantity`).
+    ///  1. **Not a quantity claim** — a date, a time, a period label in a
+    ///     calendar or a fiscal form, a year a temporal word introduces, an
+    ///     ordinal, a list marker, a heading's or section's number (rules in
+    ///     `NonQuantity`).
     ///  2. **A grounded value** — a Fact in scope's value, at the token's
     ///     precision.
     ///  3. **An additive derived total** — a total a fact tool computed from
@@ -881,10 +926,13 @@ module NumericFidelity =
     ///  5. **A declared comparison** — a difference, a percentage change, a
     ///     ratio or a share the gate re-derives from two Facts in scope of
     ///     the same metric (or a Fact and an additive total it is an input
-    ///     of), within `comparisonTolerance`.
+    ///     of), or a ratio of two Facts of different metrics stated as a
+    ///     plain number, within `comparisonTolerance`.
     ///  6. **The instruction echo** — a whole number the user's message
     ///     states, counting the same noun (`GroundingGrammar.echoes`).
-    ///  7. **The structural count** — a whole number equal to the distinct
+    ///  7. **A tool result's count** — a whole number a fact tool's result in
+    ///     the turn states, counting the same noun, by the echo's rule.
+    ///  8. **The structural count** — a whole number equal to the distinct
     ///     subjects of the Facts the answer's grounded values matched, or to
     ///     the items or rows of a list or table in the answer or the turn's
     ///     results.
@@ -940,7 +988,9 @@ module NumericFidelity =
 
         // The closed set of comparisons, each re-derived from the Facts in
         // scope: two Facts are comparable when they carry the same metric (so
-        // the same unit), whatever subject or period each is about. `Some
+        // the same unit), whatever subject or period each is about. Two Facts
+        // of different metrics have a ratio only, a quantity in a unit of its
+        // own (revenue per order), so it is stated as a plain number. `Some
         // true` marks a comparison a percentage states, `Some false` one a
         // plain number states.
         let comparisons: (ComparisonKind * decimal * string list * bool option) list =
@@ -960,6 +1010,8 @@ module NumericFidelity =
                                 ComparisonKind.PercentageChange, (av - bv) / bv, inputs, Some true
                                 ComparisonKind.Share, av / bv, inputs, Some true
                                 ComparisonKind.Ratio, av / bv, inputs, Some false
+                        elif a.Metric <> b.Metric && bv <> 0m then
+                            ComparisonKind.Ratio, av / bv, [ a.FactId; b.FactId ], Some false
             ]
 
             let sharesOfTotals = [
@@ -1040,14 +1092,18 @@ module NumericFidelity =
                                             DerivedFrom = Some inputs
                                       }
                                     | None ->
-                                        match wholeOf tok with
-                                        | Some _ when
-                                            reading.Mentions
-                                            |> Map.tryFind tok.Index
-                                            |> Option.exists (GroundingGrammar.echoes asked)
-                                            ->
+                                        let echoes (stated: GroundingGrammar.NumberMention list) =
+                                            wholeOf tok |> Option.isSome
+                                            && reading.Mentions
+                                               |> Map.tryFind tok.Index
+                                               |> Option.exists (GroundingGrammar.echoes stated)
+
+                                        if echoes asked then
                                             admitted unverified InstructionEcho
-                                        | _ -> unverified
+                                        elif echoes turn.StatedCounts then
+                                            admitted unverified ToolResultCount
+                                        else
+                                            unverified
 
                 tok, number)
 

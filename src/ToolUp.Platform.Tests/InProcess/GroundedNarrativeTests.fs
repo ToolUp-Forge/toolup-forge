@@ -5130,6 +5130,7 @@ let keyPositionTests =
                 CompareTo = None
                 Title = None
                 Annotations = []
+                View = None
             }
 
             let points = [

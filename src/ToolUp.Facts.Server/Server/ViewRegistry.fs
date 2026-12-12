@@ -776,12 +776,47 @@ module ViewRegistry =
             | Error refusal -> return Error(ViewCitation.describe refusal)
         }
 
+    /// What a registered view reads, known before anything is read: the
+    /// check a page makes of a view it draws, so it may draw one only where
+    /// it may read every table the view reads. `seriesReader` offers it.
+    ///
+    /// GP 12 audit: identity by value, no state between calls; synchronous
+    /// because it reads nothing but the views registered at composition.
+    type IFactViewReads =
+        /// The tables the view `source` names reads to answer `request` (its
+        /// own first, then each it joins), or the refusal naming what to
+        /// repair: no such view, arguments it does not take, a column it does
+        /// not answer or a series it cannot draw. Reads nothing.
+        abstract TablesRead: request: FactSeriesQuery * source: FactSeriesViewSource -> Result<string list, string>
+
+    /// `IFactViewReads.TablesRead` over `views`: the checks the read makes
+    /// before it reads, in its order, and the tables it would then read.
+    let tablesRead
+        (views: RegisteredView list)
+        (request: FactSeriesQuery)
+        (source: FactSeriesViewSource)
+        : Result<string list, string> =
+        match views |> List.tryFind (fun v -> v.Definition.Id = source.ViewId) with
+        | None ->
+            Error(
+                sprintf
+                    "No view '%s' is registered; the registered views are %s."
+                    source.ViewId
+                    (quoted (views |> List.map _.Definition.Id))
+            )
+        | Some view ->
+            seriesShape view request
+            |> Result.bind (fun () -> seriesArguments view source.Arguments)
+            |> Result.map (fun _ -> view.Definition.Table :: view.Joins)
+
     /// The reader the fact browse resolves view-sourced series through, over
-    /// the registered views.
+    /// the registered views. It answers `IFactViewReads` too.
     let seriesReader (views: RegisteredView list) : IFactViewSeriesReader =
         { new IFactViewSeriesReader with
             member _.ReadSeries(readSlice, readAt, request, source) =
                 series views readSlice readAt request source
+          interface IFactViewReads with
+              member _.TablesRead(request, source) = tablesRead views request source
         }
 
     /// **Adds** the series reader over `views` (`registerOrRefuse`'s views), so
@@ -1222,23 +1257,46 @@ module ViewRegistry =
                                         )
         }
 
+    /// What a re-read `view:` reference resolves to for a reader that compares
+    /// figures (the chat answer gate): a point that holds is current, as the
+    /// page renders it and with its value; a withheld one names its policy and
+    /// never its value; a moved view is superseded; a refused one resolves
+    /// nothing.
+    let private resolution (check: ViewCitationCheck) : CitableReferenceResolution =
+        match check with
+        | ViewCitationHolds record -> CitableReferenceCurrent([ record.Rendering ], Some record.Value)
+        | ViewCitationWithheld policyRef -> CitableReferenceWithheld policyRef
+        | ViewCitationMoved _ -> CitableReferenceSuperseded None
+        | ViewCitationRefused _ -> CitableReferenceUnresolved
+
     /// The `view:` reference kind over `views`, reading through `deps` for the
     /// narrative's reader: every slice read by the fact browse's own slice
     /// read with its disclosure gate asked at the narrative's surface, so a
-    /// point the reader may not see there is withheld, never stated.
+    /// point the reader may not see there is withheld, never stated. A reader
+    /// holding a resolved scope (the chat answer gate, for the references a
+    /// turn's tools returned) asks its scoped face, which is the same re-read
+    /// at the surface it names.
     let citations (views: RegisteredView list) (deps: FactBrowseHandler.FactBrowseDeps) : IViewCitationKind =
+        let recheckFor scope principal surface referenceId =
+            let gated = {
+                deps with
+                    Gate = FactBrowseHandler.atSurface surface deps.Gate
+            }
+
+            recheck views (FactBrowseHandler.querySlice gated scope principal) (deps.Clock()) referenceId
+
         { new IViewCitationKind with
-            member _.Kind = ViewCitation.ReferenceKind
-
-            member _.Resolve(_, _, _) = async { return CitableReferenceUnresolved }
-
             member _.Recheck(scope, principal, surface, referenceId) =
-                let gated = {
-                    deps with
-                        Gate = FactBrowseHandler.atSurface surface deps.Gate
-                }
+                recheckFor scope principal surface referenceId
+          interface ICitableReferenceKind with
+              member _.Kind = ViewCitation.ReferenceKind
 
-                recheck views (FactBrowseHandler.querySlice gated scope principal) (deps.Clock()) referenceId
+              member _.Resolve(_, _, _) = async { return CitableReferenceUnresolved }
+          interface IScopedCitableReferenceKind with
+              member _.ResolveIn(scope, principal, surface, referenceId) = async {
+                  let! check = recheckFor scope principal surface referenceId
+                  return resolution check
+              }
         }
 
     /// `Some` service when the container held one.

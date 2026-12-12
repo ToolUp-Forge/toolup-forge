@@ -109,6 +109,7 @@ let private factSource (fact: Fact) (rendering: string) : RetrievedSource = {
     ChunkId = None
     FactId = Some fact.FactId
     FactRendering = Some rendering
+    FactMetric = None
     FactFreshness = Some FactFresh
     FactSupersededBy = None
     Span = None

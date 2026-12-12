@@ -353,6 +353,7 @@
         <Compile Include="InProcess\MultiSiteTests.fs" />
         <Compile Include="InProcess\StructuredDataConformanceTests.fs" />
         <Compile Include="InProcess\GatedSsrTests.fs" />
+        <Compile Include="InProcess\PublicRenderingIsolationTests.fs" />
         <Compile Include="InProcess\DirectoryRoleApiGrantTests.fs" />
         <Compile Include="InProcess\KnowledgeSurfaceTests.fs" />
         <Compile Include="InProcess\KnowledgeOriginalRetrievalTests.fs" />
@@ -395,6 +396,8 @@
         <Compile Include="InProcess\GroundedNarrativeTests.fs" />
         <Compile Include="Contracts\IGroundedNarrativeRunContract.fs" />
         <Compile Include="Contracts\IGroundedNarrativeStartContract.fs" />
+        <Compile Include="Contracts\ICitableReferenceKindContract.fs" />
+        <Compile Include="Contracts\IScopedCitableReferenceKindContract.fs" />
         <Compile Include="InProcess\NarrativeOffenceHistoryTests.fs" />
         <Compile Include="InProcess\ReportSubscriptionEarlierNames.fs" />
         <Compile Include="InProcess\ReportSubscriptionScopeTests.fs" />
@@ -594,6 +597,7 @@
         <Compile Include="InProcess\NarrativeCalculationTests.fs" />
         <Compile Include="InProcess\NarrativeForecastTests.fs" />
         <Compile Include="InProcess\NarrativeViewCitationTests.fs" />
+        <Compile Include="InProcess\ViewSourcedPresentationTests.fs" />
         <Compile Include="InProcess\ModelledFactGroundingTests.fs" />
         <Compile Include="InProcess\ModelledFactQueryToolTests.fs" />
         <Compile Include="InProcess\ForecastAccuracyTests.fs" />

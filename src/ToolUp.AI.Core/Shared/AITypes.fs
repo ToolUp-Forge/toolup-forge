@@ -62,14 +62,16 @@ type NumericVerdict =
     /// unmatched figure.
     | NoFactsInScope
 
-/// The comparisons the answer gate re-derives from two Facts of one metric.
+/// The comparisons the answer gate re-derives from two Facts: of one metric,
+/// or, for a ratio, of two.
 [<RequireQualifiedAccess>]
 type ComparisonKind =
     /// `a - b`.
     | Difference
     /// `(a - b) / b`.
     | PercentageChange
-    /// `a / b`, stated as a plain number.
+    /// `a / b`, stated as a plain number: two Facts of one metric, or of two
+    /// different metrics (revenue over orders, an average order value).
     | Ratio
     /// `a / b`, stated as a percentage, where `b` is a Fact or an additive
     /// total `a` is one of the inputs of.
@@ -84,7 +86,8 @@ type NonQuantityForm =
     | TimeOfDay
     /// A year a temporal word introduces, with no noun counted after it: `in 2025`.
     | YearReference
-    /// Part of a period label the calendar recognises: `week 46`, `Q3 2026`.
+    /// Part of a period label the calendar recognises (`week 46`, `Q3 2026`),
+    /// or one in a fiscal form (`FY2027`, `fiscal period 3`, `Q3 FY27`).
     | PeriodLabel
     /// An ordinal: `1st`, `2nd`.
     | Ordinal
@@ -104,10 +107,14 @@ type AdmissionClass =
     /// The value of a reference of a kind the deployment registered, which a
     /// tool returned in the turn and which resolved current.
     | CitableReference of reference: string
-    /// A comparison the gate re-derived from two Facts of one metric in scope.
+    /// A comparison the gate re-derived from two Facts in scope: of one
+    /// metric, or a ratio of two.
     | DeclaredComparison of comparison: ComparisonKind
     /// A whole number the user's message states, counting the same noun.
     | InstructionEcho
+    /// A whole number a fact tool's result in the turn states, counting the
+    /// same noun: the tool's own count, cited.
+    | ToolResultCount
     /// A whole number equal to what the answer or the turn's results list.
     | StructuralCount
     /// A token that is not a quantity claim at all.
@@ -125,6 +132,7 @@ module AdmissionClass =
         | DeclaredComparison ComparisonKind.Ratio -> "comparison:ratio"
         | DeclaredComparison ComparisonKind.Share -> "comparison:share"
         | InstructionEcho -> "instruction-echo"
+        | ToolResultCount -> "tool-result-count"
         | StructuralCount -> "structural-count"
         | NotAQuantity NonQuantityForm.CalendarDate -> "not-a-quantity:date"
         | NotAQuantity NonQuantityForm.TimeOfDay -> "not-a-quantity:time"

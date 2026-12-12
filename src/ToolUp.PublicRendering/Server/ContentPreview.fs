@@ -12,16 +12,17 @@ open ToolUp.Platform
 open ToolUp.Platform.Scope
 open ToolUp.Platform.Compose
 
-// ─── Phase 89 — shareable preview links ───────────────────────────────
+// ─── Shareable preview links ──────────────────────────────────────────
 //
 // Reuses the `IShareTokenStore` substrate (the same HMAC-signed,
-// scope-bound, TTL'd tokens that gate publishable Forms surveys, Phase
-// 21b) to share an unpublished page — a Draft awaiting review, or a
-// client-facing page kept off the public index — via a token-gated URL
-// without granting full auth. The token's claim carries the page slug
-// (`ResourceKind = "PublicPage"`, `ResourceId = slug`); the `/preview`
-// route validates it and renders the referenced page bypassing the
-// publish-visibility filter so an editor sees the draft.
+// scope-bound, TTL'd tokens that gate publishable Forms surveys) to share
+// an unpublished page — a Draft awaiting review, or a client-facing page
+// kept off the public index — via a token-gated URL without granting full
+// auth. The token's claim carries the page slug (`ResourceKind =
+// "PublicPage"`, `ResourceId = slug`) and the scope it was minted in; the
+// `/preview` route validates it, reads the page in that scope, and renders
+// it bypassing the publish-visibility filter — never the page's audience —
+// so an editor sees the draft and nobody sees a page its audience refuses.
 //
 // No token, an invalid / expired token, or no `IShareTokenStore`
 // registered → the route declines and the request 404s like any unknown
@@ -30,8 +31,8 @@ open ToolUp.Platform.Compose
 [<Literal>]
 let resourceKind = "PublicPage"
 
-/// Name of the role gate a caller must hold to MINT a preview link
-/// (Phase 198). Wire-stable, and deliberately the same string the
+/// Name of the role gate a caller must hold to MINT a preview link.
+/// Wire-stable, and deliberately the same string the
 /// authoring lifecycle registers its approval predicate under — minting
 /// a link that bypasses the publish-visibility filter is the same
 /// authority as approving a publish, so it is the same gate rather than
@@ -52,8 +53,8 @@ let previewPath (token: string) : string =
     sprintf "/preview?token=%s" (Uri.EscapeDataString token)
 
 /// The one `IShareTokenStore.Issue` call behind every preview link.
-/// Both `issuePreviewToken` (the Phase 89 shape) and the Phase 198 mint
-/// surface route through it, so a minted token is — by construction, not
+/// Both `issuePreviewToken` and the role-gated mint surface route
+/// through it, so a minted token is — by construction, not
 /// by convention — the same token the `/preview` route already
 /// validates. There is no second preview-token format.
 let private issuePreviewClaim
@@ -100,36 +101,34 @@ let issuePreviewToken
         | Error e -> return Error e
     }
 
-// ─── Phase 198 — role-gated minting ───────────────────────────────────
+// ─── Role-gated minting ───────────────────────────────────────────────
 //
-// The admin half of the preview surface. Phase 89 shipped validation and
-// the unguarded `issuePreviewToken` primitive; what a consumer admin UI
-// needs is an authorised "Copy preview link" affordance that answers in
-// typed values rather than exceptions.
+// The admin half of the preview surface. Beside validation and the
+// unguarded `issuePreviewToken` primitive, a consumer admin UI needs an
+// authorised "Copy preview link" affordance that answers in typed values
+// rather than exceptions.
 
 /// Whether `access` may mint a preview link, gated on `guardName`.
 ///
-/// Default-deny in the two directions that matter (GP 2):
+/// Minting is an authoring authority — a preview link bypasses the
+/// publish-visibility filter — so it is granted only where it is stated:
 ///
-/// - an **anonymous** caller never mints — a preview link bypasses the
-///   publish-visibility filter, so minting is an authoring authority;
+/// - a **platform admin** mints;
+/// - otherwise the caller must HOLD the `guardName` role, exactly as a
+///   page restricted to that role requires (`AudienceGate`): a module
+///   permission entry of that name with at least one permission, or an
+///   identity-provider role of that name. A deployment that has configured
+///   no module permissions grants nobody the role, so its authenticated
+///   users do not mint until one is granted;
+/// - an **anonymous** caller and a **publication reader** never mint;
 /// - a **share-token bearer** never mints, even though it is a resolved,
 ///   non-anonymous subject. A preview link that could mint further
 ///   preview links would let a leaked link extend its own reach
 ///   indefinitely and re-attribute itself; the claim's authority is to
 ///   READ the one resource it names (GP 4).
-///
-/// Beyond that the check is the SDK's ordinary module-RBAC axis, so it
-/// behaves like every other gated surface: a platform admin passes, and
-/// a deployment that has configured no permissions at all is
-/// unrestricted for authenticated users exactly as it is everywhere else
-/// (GP 11 — adopting this surface does not silently lock out an existing
-/// deployment's editors).
 let canMintPreviewLinkWithGuard (guardName: string) (access: AccessContext) : bool =
-    if not (AccessContext.isAuthenticated access) then false
-    elif AccessContext.isClaimBearer access then false
-    elif AccessContext.canModifyPlatformConfig access then true
-    else AccessContext.canAccessModule guardName access
+    not (AccessContext.isClaimBearer access)
+    && AudienceGate.evaluate access (PageAudience.ScopeGated [ guardName ]) = AudienceDecision.Allow
 
 /// `canMintPreviewLinkWithGuard` at the standard `mintGuard`.
 let canMintPreviewLink (access: AccessContext) : bool =
@@ -230,11 +229,34 @@ let mintPreviewLinkForRequest
 
     mintPreviewLink store baseUrl access request
 
+/// The context a preview link's claim reads and is judged under: the
+/// claim's own bearer, holding no module permission and no role. Its
+/// storage scope is the claim's scope, so the page is read there and
+/// nowhere else; and its authority is the claim's, so the page's audience
+/// admits it only as far as a link may carry — a `Public` or
+/// `Authenticated` page, or a `ClientGated` page of the claim's own scope.
+/// A page restricted to roles or to publication readers is not previewed
+/// by link: a link conveys a scope, never a role.
+let private claimReader (claim: ShareTokenClaim) : AccessContext =
+    AccessContext.ofSubject ModulePermissions.none (ClaimBearer claim)
+
+/// Whether a page's audience admits the claim's reader. A client page is
+/// matched against the claim's scope alone: the bearer's identity is the
+/// claim's attributed handle, a value the minting caller chose, so it
+/// must not satisfy a client relationship the way a principal's own id
+/// does.
+let private admitsClaim (claim: ShareTokenClaim) (reader: AccessContext) (audience: PageAudience) : bool =
+    match audience with
+    | PageAudience.ClientGated relationship -> relationship = claim.ScopeId
+    | _ -> AudienceGate.evaluate reader audience = AudienceDecision.Allow
+
 /// The `/preview?token=...` route. Validates the share token and, when it
-/// grants `PublicPage` access, renders the referenced page bypassing the
-/// publish-visibility filter (so a Draft previews). Declines (→ 404) on a
-/// missing token or absent store; `403` on a token that doesn't grant
-/// page access.
+/// grants `PublicPage` access, reads the referenced page in the claim's
+/// scope and renders it bypassing the publish-visibility filter (so a
+/// Draft previews) — but not the page's audience, which must admit the
+/// claim (`admitsClaim`). Declines (→ 404) on a missing token, an absent
+/// store or a page the claim's scope does not hold; `403` on a token that
+/// doesn't grant page access or a page whose audience refuses the claim.
 let previewHandler (api: IPublicContentApi) (layouts: Map<LayoutName, PublicPage -> XmlNode>) : HttpHandler =
     route "/preview"
     >=> fun _next (ctx: HttpContext) -> task {
@@ -243,44 +265,49 @@ let previewHandler (api: IPublicContentApi) (layouts: Map<LayoutName, PublicPage
             | true, v -> v.ToString()
             | _ -> ""
 
-        // Resolve by pattern-match, not by `:?>`. F# interface types are
-        // non-nullable, so casting the ABSENT service raised a
-        // `NullReferenceException` before the `isNull` guard below could
-        // ever see it — the documented "no store registered → decline"
-        // path 500'd instead of 404ing, and did so after the handler had
-        // been entered. Surfaced by the Phase 198 test pack; this is the
-        // idiom the Forms compose root already uses for the same lookup.
+        // Resolve by pattern-match, not by `:?>`: F# interface types are
+        // non-nullable, so casting the ABSENT service raises a
+        // `NullReferenceException` before any null guard could see it,
+        // and the "no store registered → decline" path would 500.
         let store =
             match ctx.RequestServices.GetService(typeof<IShareTokenStore>) with
             | :? IShareTokenStore as s -> Some s
             | _ -> None
+
+        // Preview responses must never be indexed or cached, whatever the
+        // outcome.
+        let refuse () =
+            ctx.Response.Headers["Cache-Control"] <- StringValues "no-store"
+            ctx.SetStatusCode 403
+            Some ctx
 
         match store with
         | None -> return None
         | Some _ when String.IsNullOrEmpty token -> return None
         | Some store ->
             match! store.Validate token |> Async.StartAsTask with
-            | Ok claim when claim.ResourceKind = resourceKind ->
-                match! api.GetPage claim.ResourceId |> Async.StartAsTask with
+            | Ok claim when
+                claim.ResourceKind = resourceKind
+                && not (String.IsNullOrWhiteSpace claim.ScopeId)
+                ->
+                let reader = claimReader claim
+
+                match! api.GetPageInContext(claim.ResourceId, reader) |> Async.StartAsTask with
+                | Some page when not (admitsClaim claim reader page.Audience) -> return refuse ()
                 | Some page ->
                     match PublicLayouts.resolvePage layouts page with
                     | Ok layout ->
                         let html = layout page |> RenderView.AsString.htmlDocument
                         ctx.Response.ContentType <- "text/html; charset=utf-8"
-                        // Preview pages must never be indexed or cached.
                         ctx.Response.Headers["X-Robots-Tag"] <- StringValues "noindex, nofollow"
                         ctx.Response.Headers["Cache-Control"] <- StringValues "no-store"
                         return! ctx.WriteStringAsync html
                     | Error refusal ->
-                        // Phase 1039 — a refused layout previews as the
-                        // typed error, never in another layout's frame.
+                        // A refused layout previews as the typed error,
+                        // never in another layout's frame.
                         ctx.SetStatusCode 500
                         return! ctx.WriteStringAsync("PublicRendering: " + LayoutRefusal.describe refusal)
                 | None -> return None
-            | Ok _ ->
-                ctx.SetStatusCode 403
-                return Some ctx
-            | Error _ ->
-                ctx.SetStatusCode 403
-                return Some ctx
+            | Ok _
+            | Error _ -> return refuse ()
     }

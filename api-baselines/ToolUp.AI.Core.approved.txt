@@ -367,8 +367,10 @@ ToolUp.AI.AdmissionClass.IsGroundedValue : System.Boolean { get }
 ToolUp.AI.AdmissionClass.IsInstructionEcho : System.Boolean { get }
 ToolUp.AI.AdmissionClass.IsNotAQuantity : System.Boolean { get }
 ToolUp.AI.AdmissionClass.IsStructuralCount : System.Boolean { get }
+ToolUp.AI.AdmissionClass.IsToolResultCount : System.Boolean { get }
 ToolUp.AI.AdmissionClass.StructuralCount : ToolUp.AI.AdmissionClass { get }
 ToolUp.AI.AdmissionClass.Tag : System.Int32 { get }
+ToolUp.AI.AdmissionClass.ToolResultCount : ToolUp.AI.AdmissionClass { get }
 ToolUp.AI.AdmissionClass+CitableReference (class)
 ToolUp.AI.AdmissionClass+CitableReference.reference : System.String { get }
 ToolUp.AI.AdmissionClass+DeclaredComparison (class)
@@ -383,6 +385,7 @@ ToolUp.AI.AdmissionClass+Tags.GroundedValue : System.Int32 (literal)
 ToolUp.AI.AdmissionClass+Tags.InstructionEcho : System.Int32 (literal)
 ToolUp.AI.AdmissionClass+Tags.NotAQuantity : System.Int32 (literal)
 ToolUp.AI.AdmissionClass+Tags.StructuralCount : System.Int32 (literal)
+ToolUp.AI.AdmissionClass+Tags.ToolResultCount : System.Int32 (literal)
 ToolUp.AI.AdmissionClassModule (class)
 ToolUp.AI.AdmissionClassModule.label(ToolUp.AI.AdmissionClass) : System.String
 ToolUp.AI.AllowDecision (class)

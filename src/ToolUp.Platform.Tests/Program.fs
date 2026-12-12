@@ -383,6 +383,7 @@ let private registeredTests =
         MultiSiteTests.tests
         StructuredDataConformanceTests.tests
         GatedSsrTests.tests
+        PublicRenderingIsolationTests.tests
         DirectoryRoleApiGrantTests.tests
         KnowledgeSurfaceTests.tests
         KnowledgeOriginalRetrievalTests.tests
@@ -756,6 +757,7 @@ let private registeredTests =
         NarrativeCalculationTests.tests
         NarrativeForecastTests.tests
         NarrativeViewCitationTests.tests
+        ViewSourcedPresentationTests.tests
         ModelledFactGroundingTests.tests
         ModelledFactQueryToolTests.tests
         ForecastAccuracyTests.tests

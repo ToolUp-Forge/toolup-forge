@@ -198,6 +198,7 @@ ToolUp.Facts.Presentation.PageReadSetModule (class)
 ToolUp.Facts.Presentation.PageReadSetModule.Version : System.String (literal)
 ToolUp.Facts.Presentation.PageReadSetModule.check(ToolUp.Facts.FactBrowseHandler+FactBrowseDeps, ToolUp.Facts.Presentation.PageReadSet) : Microsoft.FSharp.Collections.FSharpList`1[System.String]
 ToolUp.Facts.Presentation.PageReadSetModule.ofRequests(Microsoft.FSharp.Collections.FSharpMap`2[System.String, ToolUp.Facts.Presentation.PageRequest]) : ToolUp.Facts.Presentation.PageReadSet
+ToolUp.Facts.Presentation.PageReadSetModule.withViews(ToolUp.Facts.FactBrowseHandler+FactBrowseDeps, Microsoft.FSharp.Collections.FSharpMap`2[System.String, ToolUp.Facts.Presentation.PageRequest], ToolUp.Facts.Presentation.PageReadSet) : System.Tuple`2[ToolUp.Facts.Presentation.PageReadSet, Microsoft.FSharp.Collections.FSharpList`1[System.String]]
 ToolUp.Facts.Presentation.PageRefusal (class)
 ToolUp.Facts.Presentation.PageRefusal.IsBudget : System.Boolean { get }
 ToolUp.Facts.Presentation.PageRefusal.IsDefect : System.Boolean { get }
@@ -343,6 +344,8 @@ ToolUp.Facts.Presentation.RenderTools.summary(ToolUp.Facts.Presentation.Presenta
 ToolUp.Facts.Presentation.RenderTools.tools : Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[ToolUp.Platform.AIToolDefinition, Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.AspNetCore.Http.HttpContext, Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Control.FSharpAsync`1[ToolUp.AI.ToolHelpers+ToolAnswer]]]]] { get }
 ToolUp.Facts.Presentation.RenderTools.toolsOffering(Microsoft.FSharp.Collections.FSharpList`1[System.Int32]) : Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[ToolUp.Platform.AIToolDefinition, Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.AspNetCore.Http.HttpContext, Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Control.FSharpAsync`1[ToolUp.AI.ToolHelpers+ToolAnswer]]]]]
 ToolUp.Facts.Presentation.RenderTools.validateComposedBlock(ToolUp.AI.RegisteredLanguageProfile, Microsoft.FSharp.Collections.FSharpMap`2[System.String, ToolUp.Facts.Presentation.PresentationRequest], System.String) : Microsoft.FSharp.Core.FSharpResult`2[Fuaran.UI.Generated+Node`1[Microsoft.FSharp.Core.Unit], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.AI.ComposedBlockRefusal]]
+ToolUp.Facts.Presentation.RenderTools.viewReferences(ToolUp.Facts.Presentation.PresentationRequest, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.Presentation.SeriesAnswer]) : Microsoft.FSharp.Collections.FSharpList`1[System.String]
+ToolUp.Facts.Presentation.RenderTools.viewTables(ToolUp.Facts.FactBrowseHandler+FactBrowseDeps, ToolUp.Facts.Presentation.PresentationRequest) : Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Collections.FSharpList`1[System.String], System.String]
 ToolUp.Facts.Presentation.TabRefusal (class)
 ToolUp.Facts.Presentation.TabRefusal.IsBlockNamedTwice : System.Boolean { get }
 ToolUp.Facts.Presentation.TabRefusal.IsNotInSection : System.Boolean { get }

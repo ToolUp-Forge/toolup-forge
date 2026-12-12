@@ -5641,6 +5641,10 @@ let private anyCase (token: string) =
 let private rulePattern (setting: JsonElement) =
     prop "rule" setting |> Option.bind (str "pattern")
 
+/// The check a setting's rule names, when its rule is one (environment §E5).
+let private ruleCheck (setting: JsonElement) =
+    prop "rule" setting |> Option.bind (str "check")
+
 let private secretSlot (setting: JsonElement) =
     prop "secret" setting |> Option.bind (str "slot")
 
@@ -5667,7 +5671,7 @@ let environmentDocumentFindings (p: Profile) (data: JsonElement) : string list =
         tableRowsUnder p.Document "### §P9.2 Settings"
         |> List.choose (fun cells ->
             match cells with
-            | [ name; slot; rule; form ] -> Some(ticked name |> List.tryHead, slot, ticked rule, form)
+            | [ name; slot; rule; form ] -> Some(ticked name |> List.tryHead, slot, rule, form)
             | _ -> None)
 
     if rows.IsEmpty then
@@ -5676,9 +5680,19 @@ let environmentDocumentFindings (p: Profile) (data: JsonElement) : string list =
     if List.map (fun (n, _, _, _) -> n) rows <> List.map (str "name") settings then
         "§P9.2's settings table and the data's settings are not the same names in the same order"
 
-    for (name, slot, tokens, form), setting in
+    for (name, slot, rule, form), setting in
         List.zip (List.truncate settings.Length rows) (List.truncate rows.Length settings) do
         let name = defaultArg name "?"
+
+        // A rule cell lists a token set, or names the check that judges the value (`judged by `<check>``).
+        let judgedBy, tokens =
+            if rule.StartsWith "judged by " then
+                ticked rule |> List.tryHead, []
+            else
+                None, ticked rule
+
+        if judgedBy <> ruleCheck setting then
+            sprintf "%s: §P9.2's rule is judged by %A, the data's by %A" name judgedBy (ruleCheck setting)
 
         if str "form" setting <> Some form then
             sprintf "%s: §P9.2's form differs from the data's" name
@@ -5933,6 +5947,152 @@ let environmentSelectorFindings (p: Profile) (data: JsonElement) : string list =
         "the environment profile names no selector"
 ]
 
+/// The settings the data judges by a check against the keys the host judges by where it runs: the same keys, each
+/// judged by the check that runs `--validate-config` alone, and none stated required everywhere, since whether one is
+/// required is not a fact of the key alone.
+let environmentPostureFindings (data: JsonElement) (judged: Set<string>) : string list = [
+    let settings = entries "settings" data
+
+    let stated =
+        settings |> List.filter (ruleCheck >> Option.isSome) |> List.choose (str "name")
+
+    yield!
+        both
+            "setting judged where the host runs"
+            ("the environment profile", stated)
+            ("the host's keys", Set.toList judged)
+
+    let validateConfig =
+        entries "checks" data
+        |> List.filter (fun c -> strings (prop "args" c) = [ StartupModes.ValidateConfigFlag ])
+        |> List.choose (str "id")
+
+    for setting in settings do
+        match ruleCheck setting with
+        | None -> ()
+        | Some check ->
+            let name = str "name" setting |> Option.defaultValue "?"
+
+            if not (List.contains check validateConfig) then
+                sprintf
+                    "%s: its rule names the check %s, which is not %s alone"
+                    name
+                    check
+                    StartupModes.ValidateConfigFlag
+
+            match prop "required" setting with
+            | Some r when r.ValueKind = JsonValueKind.False -> ()
+            | _ -> sprintf "%s: it is judged where the host runs, and the data does not state it optional" name
+]
+
+/// What the grounding-certificate signer guard answers for a host: `posture` the reasons it is not a local loopback
+/// run (none for one), `key` the setting's value, `signer` the key id of the signer composed, if one is.
+type SignerVerdict = string list -> string option -> string option -> ConfigValidation.ValidationResult
+
+/// The guard the fact tier registers, over a collection holding a signer that reports `signer`.
+let private signerVerdict: SignerVerdict =
+    fun posture key signer ->
+        let services = Microsoft.Extensions.DependencyInjection.ServiceCollection()
+
+        for keyId in Option.toList signer do
+            Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions.AddSingleton<
+                ToolUp.ArtefactSigning.IArtefactSigner
+             >(
+                services,
+                { new ToolUp.ArtefactSigning.IArtefactSigner with
+                    member _.Sign _ = failwith "the guard never signs"
+
+                    member _.VerifyKey() =
+                        failwith "the guard never reads the public key"
+
+                    member _.KeyId() = keyId
+                }
+            )
+            |> ignore
+
+        let guard =
+            ToolUp.Facts.GroundingCertificateSignerGuard((fun () -> posture), (fun () -> key), services)
+            :> ConfigValidation.IConfigValidator
+
+        guard.Validate() |> Async.RunSynchronously
+
+/// The guard against the rule the environment profile states for the signing key: outside a local loopback run a
+/// host that signs with a composed signer refuses to start with the key unset or blank, and in any run one whose key
+/// is not its signer's; a local loopback run keeps its development signer with the key unset, and a host composing no
+/// signer needs no key.
+let signingKeyFindings (verdict: SignerVerdict) : string list = [
+    let key = ConfigKeys.Names.groundingCertificateSigningKey
+    let deployed = [ "DOTNET_RUNNING_IN_CONTAINER=true (the process runs in a container)" ]
+
+    let refused what (answer: ConfigValidation.ValidationResult) =
+        match answer with
+        | ConfigValidation.ValidationResult.Error message when message.Contains key -> None
+        | other -> Some(sprintf "%s: answered %A, not a refusal naming %s" what other key)
+
+    let admitted what (answer: ConfigValidation.ValidationResult) =
+        match answer with
+        | ConfigValidation.ValidationResult.Ok -> None
+        | other -> Some(sprintf "%s: answered %A, not ok" what other)
+
+    for finding in
+        [
+            refused "a deployed host that signs, with the key unset" (verdict deployed None (Some "k1"))
+            refused "a deployed host that signs, with the key blank" (verdict deployed (Some "  ") (Some "k1"))
+            refused "a local run naming a key its signer does not sign with" (verdict [] (Some "k2") (Some "k1"))
+            refused
+                "a deployed host naming a key its signer does not sign with"
+                (verdict deployed (Some "k2") (Some "k1"))
+            admitted "a local loopback run that signs, with the key unset" (verdict [] None (Some "k1"))
+            admitted "a deployed host naming the key its signer signs with" (verdict deployed (Some "k1") (Some "k1"))
+            admitted "a deployed host composing no signer" (verdict deployed None None)
+        ] do
+        match finding with
+        | Some f -> f
+        | None -> ()
+]
+
+/// The guards named `name` that turning the fact tier on, twice, over `app` registers, over a collection holding a
+/// signer.
+let private composedGuards (name: string) (app: ServerApp) : ConfigValidation.IConfigValidator list =
+    let tier = {
+        ToolUp.Facts.FactsComposeOptions.defaults with
+            EnableStore = true
+    }
+
+    let composed =
+        app
+        |> ToolUp.Facts.FactsCompose.withOptions tier
+        |> ToolUp.Facts.FactsCompose.withOptions tier
+
+    let services =
+        Microsoft.Extensions.DependencyInjection.ServiceCollection()
+        :> Microsoft.Extensions.DependencyInjection.IServiceCollection
+
+    Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions.AddSingleton<
+        ToolUp.ArtefactSigning.IArtefactSigner
+     >(
+        services,
+        { new ToolUp.ArtefactSigning.IArtefactSigner with
+            member _.Sign _ = failwith "the guard never signs"
+
+            member _.VerifyKey() =
+                failwith "the guard never reads the public key"
+
+            member _.KeyId() = "composed-key"
+        }
+    )
+    |> ignore
+
+    ToolUp.Platform.Tests.Support.TestSubstrate.applyServiceConfig composed services
+    |> Seq.filter (fun d ->
+        d.ServiceType = typeof<ConfigValidation.IConfigValidator>
+        && not d.IsKeyedService)
+    |> Seq.choose (fun d ->
+        match d.ImplementationInstance with
+        | :? ConfigValidation.IConfigValidator as v when v.Name = name -> Some v
+        | _ -> None)
+    |> List.ofSeq
+
 // ── the suite ─────────────────────────────────────────────────────────
 
 /// Whether the host refuses to start with `name` set to `value`. Two readers resolve the host's settings at start: the
@@ -6004,6 +6164,34 @@ let tests =
         test "every selector in the environment profile is selected by the every-demand vector and by no other" {
             let p = load ()
             expectNone (environmentSelectorFindings p (environmentData p))
+        }
+
+        test "every setting the environment profile judges by a check is a key the host judges where it runs" {
+            expectNone (environmentPostureFindings (environmentData (load ())) ConfigKeys.judgedByPosture)
+        }
+
+        test "the grounding-certificate signing key is judged as the environment profile's rule states" {
+            expectNone (signingKeyFindings signerVerdict)
+        }
+
+        test "the fact tier registers the signer guard once, and it judges the host it composes" {
+            let multiInstance = {
+                ServerConfig.defaults with
+                    MultiInstance = {
+                        ServerConfig.defaults.MultiInstance with
+                            ReplicaCount = 2
+                    }
+            }
+
+            match
+                composedGuards "grounding-certificate-signer" (ServerApp.empty |> ServerApp.withConfig multiInstance)
+            with
+            | [ guard ] ->
+                match guard.Validate() |> Async.RunSynchronously with
+                | ConfigValidation.ValidationResult.Error message ->
+                    Expect.stringContains message "ReplicaCount = 2" "names why the host is not a local loopback run"
+                | other -> failtestf "a two-replica host that signs with the key unset answered %A" other
+            | guards -> failtestf "expected one grounding-certificate-signer guard, found %d" guards.Length
         }
 
         test "a tolerance trigger's derived figure names what its table declares, above its level, summing what adds" {
@@ -7514,6 +7702,10 @@ let tests =
                 "a rule the host does not enforce", environmentRuleFindings environment (hostKeys ()) (fun _ _ -> false)
                 "a flag the host does not declare",
                 environmentCheckFindings environment (declaredFlags () |> Set.remove StartupModes.JsonFlag)
+                "a key judged where the host runs that the data does not judge",
+                environmentPostureFindings environment (Set.add "TOOLUP_PLANTED_KEY" ConfigKeys.judgedByPosture)
+                "a signer guard that admits every host",
+                signingKeyFindings (fun _ _ _ -> ConfigValidation.ValidationResult.Ok)
                 "a selector the every-demand vector does not select",
                 environmentSelectorFindings
                     p

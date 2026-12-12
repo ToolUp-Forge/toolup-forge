@@ -3220,6 +3220,7 @@ ToolUp.Platform.ConfigKeys.intKeyRuleFor(System.String) : ToolUp.Platform.Config
 ToolUp.Platform.ConfigKeys.intKeyRules : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.ConfigKeys+IntKeyRule] { get }
 ToolUp.Platform.ConfigKeys.isManifestBindable(System.String) : System.Boolean
 ToolUp.Platform.ConfigKeys.isToolingKey(System.String) : System.Boolean
+ToolUp.Platform.ConfigKeys.judgedByPosture : Microsoft.FSharp.Collections.FSharpSet`1[System.String] { get }
 ToolUp.Platform.ConfigKeys.key(System.String) : ToolUp.Platform.ConfigKeys+ConfigKey
 ToolUp.Platform.ConfigKeys.keys : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.ConfigKeys+ConfigKey] { get }
 ToolUp.Platform.ConfigKeys.manifestBindable : Microsoft.FSharp.Collections.FSharpSet`1[System.String] { get }
@@ -3454,6 +3455,7 @@ ToolUp.Platform.ConfigKeys+Names.githubCacheTtlSeconds : System.String (literal)
 ToolUp.Platform.ConfigKeys+Names.githubClientId : System.String (literal)
 ToolUp.Platform.ConfigKeys+Names.githubFetchPrimaryEmail : System.String (literal)
 ToolUp.Platform.ConfigKeys+Names.githubUserAgent : System.String (literal)
+ToolUp.Platform.ConfigKeys+Names.groundingCertificateSigningKey : System.String (literal)
 ToolUp.Platform.ConfigKeys+Names.healthStateTracking : System.String (literal)
 ToolUp.Platform.ConfigKeys+Names.includePlatformDefaults : System.String (literal)
 ToolUp.Platform.ConfigKeys+Names.initialPlatformAdmin : System.String (literal)
@@ -15685,12 +15687,13 @@ ToolUp.Platform.VectorKnowledgeTypes+RetrievalRequest.TopK : System.Int32 { get 
 ToolUp.Platform.VectorKnowledgeTypes+RetrievalRequestModule (class)
 ToolUp.Platform.VectorKnowledgeTypes+RetrievalRequestModule.create(System.String, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.VectorKnowledgeTypes+VectorScope], System.Int32, ToolUp.Platform.VectorKnowledgeTypes+MergeStrategy) : ToolUp.Platform.VectorKnowledgeTypes+RetrievalRequest
 ToolUp.Platform.VectorKnowledgeTypes+RetrievedSource (class)
-ToolUp.Platform.VectorKnowledgeTypes+RetrievedSource..ctor(System.String, System.String, System.String, System.Double, ToolUp.Platform.VectorKnowledgeTypes+ChunkOrigin, Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.VectorKnowledgeTypes+OriginalDocumentRef], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.VectorKnowledgeTypes+VectorScope], Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.VectorKnowledgeTypes+FactFreshnessInfo], Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.VectorKnowledgeTypes+SourceSpan])
+ToolUp.Platform.VectorKnowledgeTypes+RetrievedSource..ctor(System.String, System.String, System.String, System.Double, ToolUp.Platform.VectorKnowledgeTypes+ChunkOrigin, Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.VectorKnowledgeTypes+OriginalDocumentRef], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.VectorKnowledgeTypes+VectorScope], Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.VectorKnowledgeTypes+FactFreshnessInfo], Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.VectorKnowledgeTypes+SourceSpan])
 ToolUp.Platform.VectorKnowledgeTypes+RetrievedSource.ChunkId : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
 ToolUp.Platform.VectorKnowledgeTypes+RetrievedSource.DocumentId : System.String { get }
 ToolUp.Platform.VectorKnowledgeTypes+RetrievedSource.DocumentName : System.String { get }
 ToolUp.Platform.VectorKnowledgeTypes+RetrievedSource.FactFreshness : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.VectorKnowledgeTypes+FactFreshnessInfo] { get }
 ToolUp.Platform.VectorKnowledgeTypes+RetrievedSource.FactId : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
+ToolUp.Platform.VectorKnowledgeTypes+RetrievedSource.FactMetric : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
 ToolUp.Platform.VectorKnowledgeTypes+RetrievedSource.FactRendering : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
 ToolUp.Platform.VectorKnowledgeTypes+RetrievedSource.FactSupersededBy : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
 ToolUp.Platform.VectorKnowledgeTypes+RetrievedSource.LocationHint : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
