@@ -1706,6 +1706,25 @@ let private migrationLiveTests (dataSource: NpgsqlDataSource) =
 let private liveTests (conn: string) =
     let dataSource = NpgsqlDataSource.Create conn
 
+    do
+        use c = new NpgsqlConnection(conn)
+        c.Open()
+
+        for sql in
+            [
+                "ALTER DATABASE postgres SET session_preload_libraries = 'auto_explain'"
+                "ALTER DATABASE postgres SET auto_explain.log_min_duration = '3s'"
+                "ALTER DATABASE postgres SET auto_explain.log_analyze = on"
+                "ALTER DATABASE postgres SET auto_explain.log_buffers = on"
+                "ALTER DATABASE postgres SET auto_explain.log_settings = on"
+            ] do
+            use cmd = new NpgsqlCommand(sql, c)
+
+            try
+                cmd.ExecuteNonQuery() |> ignore
+            with ex ->
+                printfn "DIAG alter failed: %s" ex.Message
+
     let events () = InMemoryEventStore.InMemoryEventStore()
 
     let store (registry: IMetricRegistry option) (clock: unit -> DateTime) =
@@ -2125,11 +2144,53 @@ let private liveTests (conn: string) =
             testCaseAsync "a point read at 300,000 subjects touches a bounded number of rows (recorded)"
             <| async {
                 let scope = "scale-" + Guid.NewGuid().ToString("N").Substring(0, 12)
-                let s = store None (fun () -> DateTime.UtcNow)
+
+                let s =
+                    PostgresFactStore.createWithDataSource
+                        dataSource
+                        {
+                            liveOptions with
+                                CommandTimeoutSeconds = 600
+                        }
+                        (events ())
+                        None
+                        (fun () -> DateTime.UtcNow)
+
                 let facts = s :> IFactStore
                 let chunk = 20_000
 
+                let diagClock = Diagnostics.Stopwatch.StartNew()
+                use diagStop = new Threading.CancellationTokenSource()
+
+                let watcher = async {
+                    while not diagStop.IsCancellationRequested do
+                        do! Async.Sleep 2_000
+
+                        try
+                            use w =
+                                dataSource.CreateCommand(
+                                    "SELECT string_agg(format('pid=%s state=%s wait=%s/%s age=%s blockers=%s xact=%s q=%s', a.pid, a.state, a.wait_event_type, a.wait_event, round(extract(epoch from now() - a.query_start)::numeric, 1), pg_blocking_pids(a.pid), round(extract(epoch from now() - a.xact_start)::numeric, 1), left(a.query, 90)), ' || ') FROM pg_stat_activity a WHERE a.datname = current_database() AND a.pid <> pg_backend_pid() AND a.state <> 'idle'"
+                                )
+
+                            let! line = w.ExecuteScalarAsync() |> Async.AwaitTask
+                            printfn "DIAG watch %.1f s: %O" diagClock.Elapsed.TotalSeconds line
+
+                            use l =
+                                dataSource.CreateCommand(
+                                    "SELECT string_agg(format('%s %s %s %s granted=%s', l.pid, l.locktype, coalesce(l.relation::regclass::text, ''), l.mode, l.granted), ' | ') FROM pg_locks l WHERE l.locktype IN ('relation','advisory','transactionid') AND l.pid <> pg_backend_pid() AND (NOT l.granted OR l.mode LIKE '%Exclusive%')"
+                                )
+
+                            let! locks = l.ExecuteScalarAsync() |> Async.AwaitTask
+                            printfn "DIAG locks %.1f s: %O" diagClock.Elapsed.TotalSeconds locks
+                        with ex ->
+                            printfn "DIAG watch failed: %s" ex.Message
+                }
+
+                Async.Start(watcher, diagStop.Token)
+
                 for start in 0..chunk .. (ScaleSubjects - 1) do
+                    printfn "DIAG chunk %d starts at %.1f s" start diagClock.Elapsed.TotalSeconds
+
                     let drafts = [
                         for i in start .. (min (start + chunk) ScaleSubjects) - 1 ->
                             draftFor (sprintf "s%06d" i) "load" (sprintf "h%06d" i) (decimal (i % 1000))
@@ -2140,6 +2201,17 @@ let private liveTests (conn: string) =
                     match r with
                     | Ok receipt -> Expect.equal receipt.AssertedCount drafts.Length "the chunk was written"
                     | Error e -> failtestf "seed chunk at %d failed: %s" start (FactStoreError.describe e)
+
+                    do
+                        use q =
+                            dataSource.CreateCommand(
+                                $"SELECT (SELECT string_agg(i.indexrelid::regclass::text || '=' || pg_relation_size(i.indexrelid) || '/' || c.relpages || 'p/' || c.reltuples, ', ') FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid WHERE i.indrelid = to_regclass('{TestTable}')) || ' || table ' || (SELECT relpages || 'p/' || reltuples || ' analyze=' || coalesce(last_analyze::text, '-') || ' autoanalyze=' || coalesce(last_autoanalyze::text, '-') FROM pg_class JOIN pg_stat_user_tables s ON s.relid = pg_class.oid WHERE pg_class.oid = to_regclass('{TestTable}')) || ' || scope stats ' || coalesce((SELECT n_distinct::text || ' mcv=' || coalesce(array_length(most_common_vals::text::text[], 1)::text, '-') FROM pg_stats WHERE tablename = '{TestTable}' AND attname = 'scope'), 'none')"
+                            )
+
+                        printfn "DIAG sizes after chunk %d: %O" start (q.ExecuteScalar())
+
+                    if start = 2 * chunk then
+                        failtestf "DIAG stop after chunk %d at %.1f s" start diagClock.Elapsed.TotalSeconds
 
                 // A supersession inside the population, so the read has
                 // history to skip.
