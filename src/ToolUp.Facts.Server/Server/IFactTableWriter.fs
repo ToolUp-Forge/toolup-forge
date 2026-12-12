@@ -4397,7 +4397,7 @@ type DefaultFactTableWriter
     let storeRefusal (tableId: string) (runId: string) (sequence: int64) (refusal: string) =
         failed (
             sprintf
-                "fact table '%s': the commit of run %s at sequence %d has landed, but the fact store refuses its facts (%s); repair what it names. Every commit to the table is refused until the fact store accepts them, so open no run of the table until then; the next call then finishes the commit. An earlier release cannot finish this commit and will refuse the table. A host that cannot repair the store may %s"
+                "fact table '%s': the commit of run %s at sequence %d has landed, but the fact store refuses its facts (%s); repair what it names. Every commit to the table is refused until the fact store accepts them, so open no run of the table until then; the next call then finishes the commit. An earlier release cannot finish this commit: it refuses the table's commits, and its commit or abandon of this run ends the run and removes its staged rows, after which only the hand undo clears the table. A host that cannot repair the store may %s"
                 tableId
                 runId
                 sequence
@@ -5983,9 +5983,38 @@ type DefaultFactTableWriter
                                                                             plan.Index.RootName, rootBytes
                                                                         ]
 
+                                                                        // Over a head an earlier release wrote
+                                                                        // whole, that release may have left its
+                                                                        // snapshot at this sequence when its own
+                                                                        // head write failed. A head that names
+                                                                        // neither an index nor periods is read
+                                                                        // from that snapshot, so none is left
+                                                                        // under the head this one writes.
+                                                                        let cleared = async {
+                                                                            match snd held with
+                                                                            | None -> return Ok()
+                                                                            | Some _ ->
+                                                                                let blob = snapshotName table.Id next
+
+                                                                                match!
+                                                                                    storage.Delete(scopeId, blob)
+                                                                                with
+                                                                                | Ok() -> return Ok()
+                                                                                | Error e ->
+                                                                                    return
+                                                                                        failed (
+                                                                                            sprintf
+                                                                                                "delete of '%s' failed: %s"
+                                                                                                blob
+                                                                                                e
+                                                                                        )
+                                                                        }
+
                                                                         let! uploaded = async {
                                                                             try
-                                                                                return! writeAll writes
+                                                                                match! cleared with
+                                                                                | Error e -> return Error e
+                                                                                | Ok() -> return! writeAll writes
                                                                             with ex ->
                                                                                 return
                                                                                     Error(
@@ -6152,12 +6181,16 @@ type DefaultFactTableWriter
                                         return unreadable (sprintf "the index root '%s' keeps no settlement" rootName)
                         }
 
-                        let! lastCommit = async {
+                        // A head that moves while its root is read can
+                        // retire that root: a root that cannot answer is read
+                        // once more over the head as it then stands, and a
+                        // head that moves again fails, retryably, saying so.
+                        let rec lastCommitOver (head: FactTableStoredHead option) (again: bool) = async {
                             match head with
                             | Some h when h.RootDigest.IsSome ->
                                 let! record = async {
                                     match latest with
-                                    | Some r when r.RunId = h.RunId -> return Ok(Some r)
+                                    | Some r when r.RunId = h.RunId && not again -> return Ok(Some r)
                                     | _ -> return! FactTableRunRecordIo.tryGet storage scopeId (recordName h.RunId)
                                 }
 
@@ -6166,11 +6199,29 @@ type DefaultFactTableWriter
                                 | Ok(Some({
                                               Status = FactTableRunStatus.Committed c
                                           })) -> return Ok(Some c)
-                                | Ok _ -> return! settledBefore h
+                                | Ok _ ->
+                                    match! settledBefore h with
+                                    | Ok settled -> return Ok settled
+                                    | Error e ->
+                                        match! currentSequence scopeId tableId with
+                                        | Ok(_, moved) when
+                                            moved |> Option.map (fun m -> m.Sequence, m.Stamp)
+                                            <> Some(h.Sequence, h.Stamp)
+                                            ->
+                                            if again then
+                                                return
+                                                    failed (
+                                                        sprintf
+                                                            "fact table '%s': its head moved while its status was read; read it again"
+                                                            table.Id
+                                                    )
+                                            else
+                                                return! lastCommitOver moved true
+                                        | _ -> return Error e
                             | _ -> return Ok(head |> Option.map _.Commit)
                         }
 
-                        match lastCommit with
+                        match! lastCommitOver head false with
                         | Error e -> return Error e
                         | Ok lastCommit ->
                             let status: FactTableStatus = {

@@ -980,7 +980,10 @@ whose commit has landed.
 **The fence.** A head this release writes over conditional writes names its index root in a member,
 `IndexRoot`, that no earlier release reads. An earlier release finds neither an index nor periods in it,
 looks for a whole-table snapshot that is not there, and refuses the table's commits with "the table's
-current snapshot '…' is missing" before it writes anything. That refusal on an earlier release means this
+current snapshot '…' is missing" before it writes anything. An earlier release that wrote a table whole
+may have left a snapshot at the next sequence when its own head write failed, so the commit that carries
+such a table into periods first deletes any snapshot at the sequence it lands, one request more; a delete
+that fails fails that commit, retryably, before its head is written. That refusal on an earlier release means this
 release committed to the table. An earlier release cannot finish a commit this release left unfinished:
 it refuses the table's commits, and its commit or abandon of that commit's run ends the run and removes
 its staged rows, after which only the hand undo clears the table. A host of an earlier release reading

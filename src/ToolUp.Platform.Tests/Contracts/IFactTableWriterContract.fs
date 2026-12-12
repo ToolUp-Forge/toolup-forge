@@ -6365,7 +6365,7 @@ let defaultCommitPathTests =
             }
 
             test "the status answers the last settled commit until the head's commit is settled, and that commit after" {
-                let storage, cleanup, blocked, _, table, _, host, scope =
+                let storage, cleanup, blocked, now, table, _, host, scope =
                     world FactTableHistoryMode.Replace
 
                 try
@@ -6380,13 +6380,24 @@ let defaultCommitPathTests =
                     let based = ok "the first commit, settled" (host.Writer.Commit(scope, first.RunId))
                     Expect.equal (status ()) (Some based) "settled: the record's commit"
 
-                    // The next commit, landed and not settled: the one it
-                    // replaced, with its receipt.
+                    // The next commit, landed a day later and not settled:
+                    // the one it replaced, with its receipt and its time.
+                    now.Value <- t0.AddDays 1.0
                     let landed = stagedDay host scope table 2 20m
                     landUnsettled host scope blocked landed.RunId
                     let _, head = headOf storage scope table
                     Expect.equal head.Commit.FactsWritten 0 "the head carries no receipt"
                     Expect.equal (status ()) (Some based) "unsettled: the commit it replaced"
+
+                    Expect.notEqual
+                        head.Commit.Watermark.CommittedAt
+                        based.Watermark.CommittedAt
+                        "the two commits were made at different times"
+
+                    Expect.equal
+                        (ok "status" (host.Writer.Status(scope, table.Id))).Freshness
+                        (FactTableFreshness.derive table.RefreshCadence now.Value (Some based.Watermark.CommittedAt))
+                        "unsettled: the freshness of the commit it replaced"
 
                     // The root it names is missing: a failure naming it,
                     // never the head's commit.
@@ -6405,17 +6416,145 @@ let defaultCommitPathTests =
 
                     storage.Delete(scope.ScopeId, root) |> Async.RunSynchronously |> ignore
 
-                    match host.Writer.Status(scope, table.Id) |> Async.RunSynchronously with
-                    | Error e -> Expect.stringContains (FactTableWriteError.describe e) root "the root is named"
-                    | Ok s -> failtestf "%s: a status over a missing root: %A" binding s.LastCommit
+                    let refused (what: string) (words: string) =
+                        match host.Writer.Status(scope, table.Id) |> Async.RunSynchronously with
+                        | Error e ->
+                            let text = FactTableWriteError.describe e
+                            Expect.stringContains text root $"{binding}: {what}: the root is named"
+                            Expect.stringContains text words $"{binding}: {what}: what is wrong with it"
+                        | Ok s -> failtestf "%s: a status over %s: %A" binding what s.LastCommit
 
-                    storage.Upload(scope.ScopeId, root, bytes) |> Async.RunSynchronously |> ignore
+                    refused "a missing root" "is missing"
+
+                    let put (name: string) (value: byte[]) =
+                        match storage.Upload(scope.ScopeId, name, value) |> Async.RunSynchronously with
+                        | Ok _ -> ()
+                        | Error e -> failtestf "%s: '%s': %s" binding name e
+
+                    // A root that is not the one the head binds.
+                    put root (Array.append bytes [| 32uy |])
+                    refused "a root that fails its digest" "is not the one it commits to"
+
+                    // A root the head binds that keeps no settlement.
+                    let headName = layout.HeadName table.Id
+
+                    let headBytes =
+                        match
+                            FactTableBlobIo.tryDownload storage scope.ScopeId headName
+                            |> Async.RunSynchronously
+                        with
+                        | Ok(Some bytes) -> bytes
+                        | other -> failtestf "the head: %A" other
+
+                    let unsettled =
+                        Text.Json.Nodes.JsonNode.Parse(Text.Encoding.UTF8.GetString bytes).AsObject()
+
+                    unsettled.Remove "Settlement" |> ignore
+                    let unsettledBytes = Text.Encoding.UTF8.GetBytes(unsettled.ToJsonString())
+                    put root unsettledBytes
+                    let bound = Text.Json.Nodes.JsonNode.Parse(Text.Encoding.UTF8.GetString headBytes)
+
+                    bound["RootDigest"] <- Text.Json.Nodes.JsonValue.Create(FactTableSettlement.sha256 unsettledBytes)
+
+                    put headName (Text.Encoding.UTF8.GetBytes(bound.ToJsonString()))
+                    refused "a root that keeps no settlement" "keeps no settlement"
+
+                    put headName headBytes
+                    put root bytes
+                    Expect.equal (status ()) (Some based) "restored: the commit it replaced"
                     let commit = ok "the retry" (host.Writer.Commit(scope, landed.RunId))
                     Expect.isGreaterThan commit.FactsWritten 0 "the settled commit counts its facts"
                     Expect.equal (status ()) (Some commit) "settled: the record's commit"
                 finally
                     cleanup ()
             }
+
+            // The head moves while a status reads its root: commits settle and
+            // land until the root read is retired, once or on every read.
+            for always in [ false; true ] do
+                let named =
+                    if always then
+                        "and fails, retryably, saying so when it moves again"
+                    else
+                        "and answers over the head as it then stands"
+
+                test $"a status whose head moves while it reads the root reads once more {named}" {
+                    let storage, cleanup, blocked, _, table, hostOn, host, scope =
+                        world FactTableHistoryMode.Replace
+
+                    try
+                        let first = stagedDay host scope table 1 10m
+                        ok "the first commit" (host.Writer.Commit(scope, first.RunId)) |> ignore
+                        let unsettled = ref (stagedDay host scope table 2 20m).RunId
+                        landUnsettled host scope blocked unsettled.Value
+                        let days = ref 2
+                        let last = ref None
+
+                        // Settle the head's commit, commit two more, and land
+                        // one more unsettled.
+                        let advance () =
+                            ok "the head's commit" (host.Writer.Commit(scope, unsettled.Value)) |> ignore
+
+                            for _ in 1..2 do
+                                days.Value <- days.Value + 1
+                                let run = stagedDay host scope table days.Value 30m
+                                last.Value <- Some(ok "a later commit" (host.Writer.Commit(scope, run.RunId)))
+
+                            days.Value <- days.Value + 1
+                            unsettled.Value <- (stagedDay host scope table days.Value 40m).RunId
+                            landUnsettled host scope blocked unsettled.Value
+
+                        // An index root: the index's own blob, beside its
+                        // parts' folders.
+                        let indexes = sprintf "%sindex/%s/" root table.Id
+
+                        let isRoot (name: string) =
+                            name.StartsWith(indexes, StringComparison.Ordinal)
+                            && not (name.Substring(indexes.Length).Contains "/")
+
+                        let moves = ref 0
+                        let retired = ref []
+
+                        let watching =
+                            hostOn
+                                (ScriptedStorage(
+                                    storage,
+                                    fun call name ->
+                                        if call = "read" && isRoot name && (always || moves.Value = 0) then
+                                            moves.Value <- moves.Value + 1
+                                            advance ()
+
+                                            retired.Value <-
+                                                (FactTableBlobIo.tryDownload storage scope.ScopeId name
+                                                 |> Async.RunSynchronously
+                                                 |> Result.map Option.isNone)
+                                                :: retired.Value
+
+                                        Pass
+                                )
+                                :> IBlobStorage)
+                                [ table ]
+
+                        let answered = watching.Writer.Status(scope, table.Id) |> Async.RunSynchronously
+                        let expected = if always then 2 else 1
+                        Expect.equal moves.Value expected $"{binding}: the head moved at each root read it was to"
+
+                        Expect.equal
+                            retired.Value
+                            (List.replicate expected (Ok true))
+                            "each root was retired as it was read"
+
+                        match always, answered with
+                        | false, Ok status ->
+                            Expect.equal status.LastCommit last.Value "the commit the head as it then stands replaced"
+                        | true, Error e ->
+                            let text = FactTableWriteError.describe e
+                            Expect.stringContains text "its head moved while its status was read" "said so"
+                            Expect.isFalse (text.Contains "cannot be read") "never as damage"
+                        | _, other -> failtestf "%s: the status: %A" binding other
+                    finally
+                        cleanup ()
+                }
 
             // The same commits in two scopes: in the control the replacing
             // commit is settled by its own call, in the other by the next
@@ -6605,6 +6744,7 @@ let defaultCommitPathTests =
                                     $"the commit of run {landed.RunId} at sequence 2 has landed"
                                     "the fact store refuses its facts (the fact store holds fact"
                                     "repair what it names"
+                                    "its commit or abandon of this run ends the run and removes its staged rows"
                                 ] do
                                 Expect.stringContains text part $"{binding}: {call} names the refusal"
                         | Ok value -> failtestf "%s: %s answered %A" binding call value
@@ -7772,7 +7912,9 @@ let defaultCommitPathTests =
                     cleanup ()
             }
 
-            for release in [ "0.50"; "0.49"; "0.48" ] do
+            // Release 0.48 stores the head 0.49 does (sequence, run, commit and
+            // periods), so one case reads both; 0.47 stores the public head.
+            for release in [ "0.50"; "0.49 and 0.48"; "0.47" ] do
                 test
                     $"a head written over conditional writes keeps its index where release {release} does not read it, so that release refuses the table's commits" {
                     let storage, cleanup, _, now, table, _, host, scope =
@@ -7802,10 +7944,10 @@ let defaultCommitPathTests =
 
                                 put head
                             | Error e -> failtestf "%s" (FactTableWriteError.describe e)
-                        | "0.49" ->
+                        | "0.49 and 0.48" ->
                             match FactTableBlobIo.deserialize<PeriodReleaseHead> "head" bytes with
                             | Ok head ->
-                                Expect.isNone head.Periods "release 0.49 sees no periods"
+                                Expect.isNone head.Periods "releases 0.49 and 0.48 see no periods"
                                 put head
                             | Error e -> failtestf "%s" (FactTableWriteError.describe e)
                         | _ ->
@@ -7829,6 +7971,68 @@ let defaultCommitPathTests =
                     finally
                         cleanup ()
                 }
+
+            test
+                "the commit that carries a table an earlier release wrote whole into periods deletes a snapshot left at its sequence, so the fence holds" {
+                let storage, cleanup, _, now, table, _, host, scope =
+                    world FactTableHistoryMode.Replace
+
+                try
+                    let first = stagedDay host scope table 1 10m
+                    ok "the commit" (host.Writer.Commit(scope, first.RunId)) |> ignore
+                    toWholeTable storage scope.ScopeId table.Id
+
+                    // What an earlier release leaves when its head write at 2
+                    // fails: its snapshot at 2.
+                    let left = snapshotName table.Id 2L
+
+                    let snapshot =
+                        match
+                            FactTableBlobIo.tryDownload storage scope.ScopeId (snapshotName table.Id 1L)
+                            |> Async.RunSynchronously
+                        with
+                        | Ok(Some bytes) -> bytes
+                        | other -> failtestf "the snapshot: %A" other
+
+                    match storage.Upload(scope.ScopeId, left, snapshot) |> Async.RunSynchronously with
+                    | Ok _ -> ()
+                    | Error e -> failtestf "%s" e
+
+                    now.Value <- t0.AddDays 1.0
+                    let carried = stagedDay host scope table 2 20m
+                    let commit = ok "the commit into periods" (host.Writer.Commit(scope, carried.RunId))
+                    Expect.equal commit.Watermark.Sequence 2L "it lands at 2"
+
+                    Expect.equal
+                        (FactTableBlobIo.tryDownload storage scope.ScopeId left |> Async.RunSynchronously)
+                        (Ok None)
+                        $"{binding}: the snapshot left at 2 is gone"
+
+                    // The head as release 0.50 reads it, and writes it back.
+                    let bytes, _ = headOf storage scope table
+
+                    match FactTableBlobIo.deserialize<IndexedReleaseHead> "head" bytes with
+                    | Ok head ->
+                        ok
+                            "the head as that release reads it"
+                            (FactTableBlobIo.put storage scope.ScopeId (layout.HeadName table.Id) head)
+                    | Error e -> failtestf "%s" (FactTableWriteError.describe e)
+
+                    now.Value <- t0.AddDays 2.0
+                    let next = stagedDay host scope table 3 30m
+
+                    match host.Writer.Commit(scope, next.RunId) |> Async.RunSynchronously with
+                    | Error e ->
+                        let text = FactTableWriteError.describe e
+
+                        Expect.stringContains
+                            text
+                            $"the table's current snapshot '{left}' is missing"
+                            "the earlier release's words"
+                    | Ok c -> failtestf "%s: release 0.50 committed over the head: %A" binding c
+                finally
+                    cleanup ()
+            }
 
             test "this release reads a head's index member before its older index member, and reads the older one alone" {
                 let storage, cleanup, _, now, table, _, host, scope =
