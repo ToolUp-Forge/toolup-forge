@@ -3703,16 +3703,7 @@ module private ViewInputs =
     let private on = [ "brand", "brand"; FactBrowseSlice.FromColumn, FactBrowseSlice.FromColumn ]
 
     let private seriesProjection (value: string list) =
-        Project(
-            [
-                FactBrowseSlice.SubjectColumn
-                FactBrowseSlice.PathColumn
-                FactBrowseSlice.FromColumn
-                FactBrowseSlice.ToColumn
-            ]
-            @ value
-            |> List.map (fun c -> c, c)
-        )
+        Project(ViewRegistry.seriesColumns @ value |> List.map (fun c -> c, c))
 
     /// A view over `table` answering the series columns and `value`.
     let viewOf (id: string) (table: string) (value: string list) (pipeline: Transform list) : FactViewDefinition = {
@@ -3776,7 +3767,60 @@ module private ViewInputs =
     let distinctUnits =
         viewOf "distinct_units" cube.Id [ "units" ] [ Distinct; seriesProjection [ "units" ] ]
 
-    let allViews = [ brandUnits; skuMargin; topUnits; spareRead; distinctUnits ]
+    /// Six places, half to even: the quotient a view divides by.
+    let rounding: Rounding = {
+        Scale = Slot.Lit 6
+        Mode = RoundingMode.HalfEven
+    }
+
+    /// Revenue per unit.
+    let private unitRevenue =
+        Derive("unit_revenue", Quotient(Col "revenue", Col "units", rounding))
+
+    /// One column per cube metric, and revenue per unit: a series drawn as
+    /// one of its columns reads only what that column reads.
+    let skuFigures =
+        viewOf "sku_figures" cube.Id [ "units"; "revenue"; "cost"; "returns"; "unit_revenue" ] [
+            unitRevenue
+            seriesProjection [ "units"; "revenue"; "cost"; "returns"; "unit_revenue" ]
+        ]
+
+    /// Each cube metric summed per brand and day, and revenue per unit: a
+    /// roll-up drawn as one of its columns sums only that column's metric.
+    let brandFigures =
+        viewOf "brand_figures" cube.Id [ "units"; "revenue"; "cost"; "returns"; "unit_revenue" ] [
+            GroupBy(
+                [ "brand"; FactBrowseSlice.FromColumn; FactBrowseSlice.ToColumn ],
+                [
+                    for m in cubeMetrics do
+                        { Name = m; Fn = Sum; Of = m }
+                ]
+            )
+            unitRevenue
+            Derive(FactBrowseSlice.SubjectColumn, Col "brand")
+            Derive(FactBrowseSlice.PathColumn, Col "brand")
+            seriesProjection [ "units"; "revenue"; "cost"; "returns"; "unit_revenue" ]
+        ]
+
+    /// The figures of the skus costing more than 80 a day: the filter decides
+    /// which rows every column has, so every column reads the cost.
+    let costlyFigures =
+        viewOf "costly_figures" cube.Id [ "units"; "revenue"; "unit_revenue" ] [
+            Filter(Binary(Gt, Col "cost", Lit(Int 80)))
+            unitRevenue
+            seriesProjection [ "units"; "revenue"; "unit_revenue" ]
+        ]
+
+    let allViews = [
+        brandUnits
+        skuMargin
+        topUnits
+        spareRead
+        distinctUnits
+        skuFigures
+        brandFigures
+        costlyFigures
+    ]
 
     let composition (views: FactViewDefinition list) : FactTableComposition = {
         Tables = [
@@ -4132,6 +4176,15 @@ module private ViewInputs =
         distinctUnits, [ "units" ]
     ]
 
+    /// The views of several columns each, with every column a series draws:
+    /// the series parity holds for each, while the re-checks keep the corpus
+    /// above.
+    let figures: (FactViewDefinition * string list) list = [
+        skuFigures, [ "units"; "revenue"; "cost"; "returns"; "unit_revenue" ]
+        brandFigures, [ "units"; "revenue"; "cost"; "returns"; "unit_revenue" ]
+        costlyFigures, [ "units"; "revenue"; "unit_revenue" ]
+    ]
+
     /// The series as the browse serves it now.
     let served (deps: FactBrowseHandler.FactBrowseDeps) (scope: ResolvedScope) (query: FactSeriesQuery) =
         FactBrowseHandler.querySeries deps scope "u" query |> Async.RunSynchronously
@@ -4281,7 +4334,8 @@ let private viewInputParityTests =
                     ViewInputs.brandUnits, "units", [ [ "units" ] ]
                     ViewInputs.skuMargin, "margin", [ [ "revenue"; "cost" ]; [ "target" ] ]
                     ViewInputs.topUnits, "units", [ [ "units" ] ]
-                    ViewInputs.spareRead, "revenue", [ [ "revenue"; "returns" ] ]
+                    ViewInputs.skuMargin, "gap", [ [ "revenue"; "cost" ]; [ "target" ] ]
+                    ViewInputs.spareRead, "revenue", [ [ "revenue" ] ]
                     ViewInputs.distinctUnits, "units", [ ViewInputs.cubeMetrics ]
                 ] do
                 let store = ViewInputs.CubeStore(2, 3)
@@ -4298,13 +4352,144 @@ let private viewInputParityTests =
                 | Ok _ -> Expect.equal store.Asked expected (sprintf "%s reads exactly its columns" view.Id)
         }
 
+        test "a series drawn as one column of a view reads only what that column reads" {
+            for view, column, expected in
+                [
+                    ViewInputs.skuFigures, "units", [ [ "units" ] ]
+                    ViewInputs.skuFigures, "cost", [ [ "cost" ] ]
+                    ViewInputs.skuFigures, "unit_revenue", [ [ "units"; "revenue" ] ]
+                    ViewInputs.brandFigures, "units", [ [ "units" ] ]
+                    ViewInputs.brandFigures, "unit_revenue", [ [ "units"; "revenue" ] ]
+                    ViewInputs.costlyFigures, "units", [ [ "units"; "cost" ] ]
+                ] do
+                let store = ViewInputs.CubeStore(2, 3)
+
+                match
+                    FactBrowseHandler.querySeries
+                        (ViewInputs.scaleDeps store)
+                        (TestScope.resolved (newScope ()))
+                        "u"
+                        (ViewInputs.viewQuery view column 3)
+                    |> Async.RunSynchronously
+                with
+                | Error e -> failtestf "%s.%s: %s" view.Id column e
+                | Ok _ ->
+                    Expect.equal store.Asked expected (sprintf "%s.%s reads exactly its column's inputs" view.Id column)
+        }
+
+        test "a series is served when the drawn column's inputs fit the ceiling and the whole view's do not" {
+            // 300 skus under each of two brands, 30 days: 18,000 cells a
+            // metric. brand_figures reads its four metrics whole, 72,000
+            // cells, past a 40,000-cell ceiling; drawn as units it reads
+            // 18,000, and as revenue per unit 36,000.
+            let store = ViewInputs.CubeStore(300, 30)
+            let deps = ViewInputs.scaleDeps store
+
+            let inputs =
+                FactBrowseHandler.viewInputsWithin 40_000 deps (TestScope.resolved (newScope ())) "u"
+
+            let reader =
+                ViewRegistry.seriesReader (ViewInputs.registered ()) :?> IFactViewInputSeriesReader
+
+            let drawn column =
+                reader.ReadSeriesFrom(
+                    inputs,
+                    deps.Clock(),
+                    ViewInputs.viewQuery ViewInputs.brandFigures column 30,
+                    ViewInputs.source ViewInputs.brandFigures
+                )
+                |> Async.RunSynchronously
+
+            match drawn "units" with
+            | Ok series ->
+                Expect.equal series.Points.Length 60 "one point per brand and day"
+                Expect.allEqual (series.Points |> List.map _.Value) (Some 300m) "each point sums its brand's 300 skus"
+            | Error e -> failtestf "the units column was refused: %s" e
+
+            match drawn "unit_revenue" with
+            | Ok series -> Expect.equal series.Points.Length 60 "revenue per unit, from two metrics"
+            | Error e -> failtestf "the revenue-per-unit column was refused: %s" e
+
+            Expect.equal store.Asked [ [ "units" ]; [ "units"; "revenue" ] ] "each read named its column's metrics"
+
+            match
+                inputs.Read {
+                    Slice = {
+                        TableId = ViewInputs.cube.Id
+                        PeriodFrom = ViewInputs.day0
+                        PeriodTo = ViewInputs.day0.AddDays 30.0
+                        SubjectPrefix = []
+                        Metrics = ViewInputs.cubeMetrics
+                    }
+                    Ranked = []
+                    Grain = FactPeriodGrain.Native
+                }
+                |> Async.RunSynchronously
+            with
+            | Ok _ -> failtest "the whole view's 72,000 cells must be refused at a 40,000 ceiling"
+            | Error e -> Expect.stringContains e "72000 cells" "the whole view's read is past the ceiling"
+        }
+
+        test "a series is served where the view's whole result would pass the result cap" {
+            // 200 skus under each of two brands, 10 days: 4,000 rows. Whole,
+            // sku_figures answers nine columns, 36,000 cells, past the
+            // pipeline's 25,000-cell result cap; drawn as units it answers
+            // five, 20,000.
+            let store = ViewInputs.CubeStore(200, 10)
+            let deps = ViewInputs.scaleDeps store
+            let scope = TestScope.resolved (newScope ())
+
+            match
+                FactBrowseHandler.querySeries deps scope "u" (ViewInputs.viewQuery ViewInputs.skuFigures "units" 10)
+                |> Async.RunSynchronously
+            with
+            | Ok series -> Expect.equal series.Points.Length 4000 "one point per sku and day"
+            | Error e -> failtestf "the units column was refused: %s" e
+
+            let slice =
+                ViewInputs.sliceOk
+                    "the whole view's input"
+                    ((FactBrowseHandler.viewInputs deps scope "u").Read {
+                        Slice = {
+                            TableId = ViewInputs.cube.Id
+                            PeriodFrom = ViewInputs.day0
+                            PeriodTo = ViewInputs.day0.AddDays 10.0
+                            SubjectPrefix = []
+                            Metrics = ViewInputs.cubeMetrics
+                        }
+                        Ranked = []
+                        Grain = FactPeriodGrain.Native
+                    })
+
+            let view =
+                ViewInputs.registered ()
+                |> List.find (fun v -> v.Definition.Id = ViewInputs.skuFigures.Id)
+
+            let request = {
+                TableId = ViewInputs.cube.Id
+                PeriodFrom = ViewInputs.day0
+                PeriodTo = ViewInputs.day0.AddDays 10.0
+                PathPrefix = []
+                Metrics = []
+                Pipeline = ViewInputs.skuFigures.Pipeline
+            }
+
+            match ViewRegistry.evaluate view Map.empty request slice [] (deps.Clock()) with
+            | Ok _ -> failtest "the whole view's 36,000 result cells must be refused"
+            | Error refusal ->
+                Expect.stringContains
+                    (PipelineRefusal.describe refusal)
+                    "36000 cells"
+                    "the whole result is past the cap"
+        }
+
         test "series: the same points, withheld marks and counts, over every view, gate and form" {
             let w = ViewInputs.written ()
 
             for gateName, gate in ViewInputs.gatesOf w do
                 let deps = ViewInputs.depsOver w gate
 
-                for view, columns in ViewInputs.drawn do
+                for view, columns in ViewInputs.drawn @ ViewInputs.figures do
                     for column in columns do
                         let query = ViewInputs.viewQuery view column 3
                         let before = ViewInputs.whole deps w.Scope query
@@ -4350,6 +4535,11 @@ let private viewInputParityTests =
                 ((series ViewInputs.topUnits "units").Points.Length)
                 3
                 "the top three by units, a superseding revision among them"
+
+            let figures = seriesThrough (snd gates.Head) ViewInputs.skuFigures
+
+            Expect.isGreaterThan (figures "returns").WithheldCount 0 "the figures' returns column is withheld"
+            Expect.equal (figures "units").WithheldCount 0 "and their units column, which does not read it, is not"
         }
 
         test "re-checks: the same verdicts, values and input traces, over every view, gate and form" {
@@ -4685,18 +4875,6 @@ module private Grain =
             }
     ]
 
-    let private rounding: Rounding = {
-        Scale = Slot.Lit 6
-        Mode = RoundingMode.HalfEven
-    }
-
-    let private seriesColumns = [
-        FactBrowseSlice.SubjectColumn
-        FactBrowseSlice.PathColumn
-        FactBrowseSlice.FromColumn
-        FactBrowseSlice.ToColumn
-    ]
-
     let private viewOf (id: string) (columns: string list) (pipeline: Transform list) : FactViewDefinition = {
         Id = id
         Version = "1.0.0"
@@ -4704,7 +4882,7 @@ module private Grain =
         Table = daily.Id
         Parameters = []
         Columns =
-            seriesColumns @ columns
+            ViewRegistry.seriesColumns @ columns
             |> List.map (fun name -> {
                 Name = name
                 Description = sprintf "The view's %s." name
@@ -4713,17 +4891,22 @@ module private Grain =
     }
 
     let private project (columns: string list) =
-        Project((seriesColumns @ columns) |> List.map (fun c -> c, c))
+        Project((ViewRegistry.seriesColumns @ columns) |> List.map (fun c -> c, c))
 
     /// Revenue per order: the quotient of the two summed measures.
     let unitValue =
         viewOf "unit_value" [ "revenue"; "orders"; "unit_value" ] [
             project [ "revenue"; "orders" ]
-            Derive("unit_value", Quotient(Col "revenue", Col "orders", rounding))
+            Derive("unit_value", Quotient(Col "revenue", Col "orders", ViewInputs.rounding))
         ]
 
     /// The stock level, as a view.
     let stockLevel = viewOf "stock_level" [ "stock" ] [ project [ "stock" ] ]
+
+    /// Revenue, orders and the stock level side by side: one non-additive
+    /// input, read only by the column that draws it.
+    let siteFigures =
+        viewOf "site_figures" [ "revenue"; "orders"; "stock" ] [ project [ "revenue"; "orders"; "stock" ] ]
 
     let private composition: FactTableComposition = {
         Tables = [
@@ -4764,7 +4947,7 @@ module private Grain =
             }
         ]
         Views =
-            [ unitValue; stockLevel ]
+            [ unitValue; stockLevel; siteFigures ]
             |> List.map (fun v -> {
                 FactViewRegistration.Module = "shop"
                 View = v
@@ -4963,6 +5146,26 @@ let private grainTests =
                 (Grain.served w (Grain.query "stock" None None)).Points.Length
                 (2 * 7 * Grain.Weeks)
                 "and the stock level still reads at its own days"
+        }
+
+        test "a view with a non-additive input is drawn weekly as a column that does not read it" {
+            let w = Grain.world ()
+
+            let viewed column =
+                Grain.query column Grain.weeks (Grain.source "site_figures")
+
+            let points (s: FactSeries) =
+                s.Points |> List.map (fun p -> p.SubjectPath, p.PeriodFrom, p.PeriodTo, p.Value)
+
+            for column in [ "revenue"; "orders" ] do
+                Expect.equal
+                    (points (Grain.served w (viewed column)))
+                    (points (Grain.served w (Grain.query column Grain.weeks None)))
+                    (sprintf "the view's weekly %s is the table's" column)
+
+            let stock = Grain.refusal w (viewed "stock")
+            Expect.stringContains stock "'stock'" "drawn as the stock level, it is refused naming it"
+            Expect.stringContains stock "nonAdditive" "with the declaration that refuses it"
         }
 
         test "a bucket holding one withheld day is withheld under that day's policy" {

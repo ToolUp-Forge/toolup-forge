@@ -1108,6 +1108,45 @@ section eliminates structurally.
 > table, admission, confinement and revocation) ·
 > `docs/migrations/1107-publication-readers-granted-in-platform.md` (Phase 1107)
 
+> **AZ-12 — With no disclosure gate composed, a published page, a scheduled
+> report and a rendered report withhold every fact their narrative cites.**
+> *Enablement:* Always on.
+> The doors this rule covers carry narrative text out of the deployment: a
+> published page's narrative read, a scheduled report's e-mail digest, and report
+> rendering — the report API in every format, the reporting AI tool in the turn
+> and as a background render, and a scheduled report's file. Each consults the one
+> `IFactDisclosureGate` at its own egress surface and withholds each fact the
+> gate denies. A deployment that composes no gate has nothing that can clear a
+> fact, so each door fails closed: every fact the narrative cites is withheld
+> under the policy ref `no-disclosure-gate`
+> (`FactDisclosureVerdict.NoDisclosureGateRef`, the one marker each of them
+> names). A page withholds the whole narrative and audits the withholding; a
+> digest and a rendered report replace each figure with the policy-naming marker,
+> and a rendered report lists each withheld fact (id and policy, never the value)
+> in a "Withheld values" section. A background render's values are withheld
+> before they are queued, so its persisted payload carries no cited figure. A
+> narrative citing no fact, and a report value that is not a narrative, are
+> served as before. The rule is about fact citations; it says nothing of how
+> another citation kind is judged.
+> **Evidence:**
+> `src/ToolUp.Platform.Core/Shared/Types/VectorKnowledgeTypes.fs`
+> (`FactDisclosureVerdict.NoDisclosureGateRef`) ·
+> `src/ToolUp.PublicRendering/Server/PublicationReads.fs` (`PublicationRead.read`) ·
+> `src/ToolUp.Reporting.Server/ReportSubscriptionJobHandler.fs`
+> (`SubscriptionDigest`, the report file's render) ·
+> `src/ToolUp.Reporting.Server/ReportApiHandler.fs` (`exportDoor`, the one
+> withholding routine both arms run) ·
+> `src/ToolUp.Reporting.Server/ReportingAITools.fs` (`discloseForJob`, and the
+> job's render over already-disclosed values) ·
+> `src/ToolUp.Platform.Tests/InProcess/FactPublicationTests.fs` (the page read
+> with no gate; the one marker) ·
+> `src/ToolUp.Reporting.Tests/InProcess/NarrativeEgressTests.fs` (the digest, the
+> report file and the report API with no gate) ·
+> `src/ToolUp.Platform.Tests/InProcess/ReportingAIToolsTests.fs` (the AI tool in
+> the turn and as a job, with no gate and with a gate that clears a figure) ·
+> `docs/migrations/1586-publication-reads-fail-closed-and-taint-rekey.md` (Phase 1586) ·
+> `docs/migrations/1642-report-rendering-withholds-with-no-disclosure-gate.md` (Phase 1642)
+
 ---
 
 ## 4. Encryption

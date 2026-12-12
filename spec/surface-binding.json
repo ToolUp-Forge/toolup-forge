@@ -1,6 +1,6 @@
 {
   "profile": "server-app-host",
-  "profileVersion": "8.11",
+  "profileVersion": "8.12",
   "note": "forge's binding of the profile's registered tokens to its own composable surface. Not part of the wire format and not normative for any other evaluator: a token is a wire spelling, and this file says which forge type, field or builder each one reduces to. It also names the parts of forge's reflected surface the profile deliberately does not register, each with its reason, so a forge release that grows its surface fails the surface check until the profile either registers the addition or says here why it does not.",
   "bases": {
     "serverApp": { "assembly": "ToolUp.Platform.Server", "type": "ToolUp.Platform.Compose.ServerApp" },
@@ -152,6 +152,18 @@
       "assembly": "ToolUp.PublicRendering",
       "type": "ToolUp.PublicRendering.ServedNarrative",
       "member": "Capture"
+    },
+    "pages": {
+      "reducesTo": "One DeclaredPage per entry, its Narrative a ServedNarrative over the narrative's run key whose Capture the entry's form gives: none for the uncaptured form, which serves the run's latest narrative, and otherwise the case of NarrativeCapture forms names, over the entry's capture, which selects the narrative published under the address equal to its value or the one stored under the id equal to it. Each page reads through the one publication read and audience gate, and a value that selects nothing answers an admitted reader as a missing page. A narrative's pages are not a ServerConfig setting, so the member is bound here and not under settings.",
+      "assembly": "ToolUp.PublicRendering",
+      "type": "ToolUp.PublicRendering.DeclaredPage",
+      "member": "Narrative",
+      "uncaptured": "latest",
+      "forms": {
+        "dated": "ByAddress",
+        "permalink": "ById"
+      },
+      "capture": { "assembly": "ToolUp.PublicRendering", "type": "ToolUp.PublicRendering.NarrativeCapture" }
     }
   },
   "pageRef": {

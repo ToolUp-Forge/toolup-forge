@@ -9,7 +9,7 @@ layers, companion slots and settings forge composes, registered as found on forg
 
 ## Which profile version this release satisfies
 
-**This release of forge satisfies `server-app-host` 8.11**, the version in `spec/composition-profile.md`, its
+**This release of forge satisfies `server-app-host` 8.12**, the version in `spec/composition-profile.md`, its
 registry and its fixture manifest. The profile is versioned with the surface it describes, so the version a forge
 release satisfies is the one in that release's own `spec/` folder. Pin a profile version, not a forge commit; a
 profile version moves only when its vocabulary does (§P1 of the profile).
@@ -356,6 +356,19 @@ moves to 0.2 with it. Three things 0.2 still cannot say are stated in §P9 inste
 default log level, which log lines precede; a configuration profile as a posture's value; and a slot whose dependency
 depends on the implementation composed.
 
+8.12 lets one grounded narrative run be served on several pages, each in its own form (§P3.4, §P2.34, §P4.23): the
+OPTIONAL member `pages`, a set of entries each naming a `pageRef` and a form. A `latest` page serves the run's newest
+narrative, as `page` alone does; a `dated` page serves the narrative published under the address its `capture` names,
+as `pageCapture` does; and a `permalink` page serves the one narrative stored under the id its `capture` names, so a
+report keeps an address after the next run. An evaluator reduces each entry to a `DeclaredPage` whose
+`ServedNarrative.Capture` is absent, `NarrativeCapture.ByAddress` or `NarrativeCapture.ById` over the capture, so forge's
+packages do not change for it. The single-page members keep their meaning, and a narrative carries them or the set,
+never both. Three classes are new: two pages of one form (`narrative-page-form-twice`), a dated or permalink page with no
+capture (`narrative-page-capture-absent`) and the set beside `page` (`narrative-pages-beside-page`); a latest page at a
+captured route, a capture its page's route lacks and one page named twice stay `narrative-page-invalid`, and a dated
+page on a run published under no address is `narrative-malformed`. It is additive: a composition without the member
+keeps its verdict and its meaning.
+
 ## How the check works
 
 `CompositionProfileSurfaceTests`, in the Platform test pack that `verify.ps1` runs, is the profile's §P7 gate. It is a
@@ -374,7 +387,7 @@ set of checks, each a pure function that returns the disagreements it finds:
 | Knowledge collections | A vector §P4.93, §P4.94 or §P4.95 would refuse that does not say so, a vector refused under one of those classes that meets its rule or also fails another of the three, any of the three with no vector refused under it, or no accepted vector declaring both a files collection and an upload collection. Forge executes the three rules over the vectors, as it does the stored-page rules. |
 | Narrative templates | A vector §P4.96 or §P4.97 would refuse that does not say so, a vector refused under one of those classes that meets its rule or also fails the other or §P4.24's template clauses, either rule with no vector refused under it, no `narrative-malformed` vector failing those clauses, a vector whose narrative names a template and whose manifest entry states no `templates`, or no accepted vector carrying both a narrative wholly its template's and one re-wording its template. Forge executes the two rules and §P4.24's template clauses over the vectors, as it does the knowledge-collection rules, and reads a digest's narrative sections through its template (§P4.90). |
 | Narrative knowledge | A vector §P4.98 or §P4.99 would refuse that does not say so, a vector refused under one of those classes that meets its rule or also fails the other or §P4.24's `knowledgeReads` clause, either rule with no vector refused under it, no `narrative-malformed` vector failing that clause, or no accepted vectors carrying a narrative reading an `authenticated` collection inside the deployment, one reading a `public` collection at a surface that leaves it, one reading none, and one reading an `uploads` collection. Forge executes both rules and the clause over the vectors, as it does the template rules, reading a narrative's readers from its surface, its page's audience and any digest that emails it. |
-| Narrative addresses | A vector §P4.23 or §P4.24's `address` clause would refuse that does not say so, a `narrative-page-invalid` vector that meets §P4.23 or also fails the clause, a `narrative-malformed` vector that fails §P4.23, no `narrative-page-invalid` vector selecting by a capture its page cannot carry, no `narrative-malformed` vector failing the clause, or no accepted vectors carrying a narrative that selects its page's narrative by a capture and one published under an address beside no page. Forge executes §P4.23 and the clause over the vectors, as it does the knowledge rules. |
+| Narrative pages and addresses | A vector §P4.23 or §P4.24's `address` clause would refuse that does not say so, a vector refused under one of §P4.23's four classes that meets that rule, fails it under another of them or also fails the clause, a `narrative-malformed` vector that fails §P4.23, a fault §P4.23 names that no vector refused under its class exhibits, a fault of the clause (an address outside the grammar, a capture or a dated page beside no address) that no `narrative-malformed` vector exhibits, or no accepted vectors carrying a narrative that selects its page's narrative by a capture, one published under an address beside no page, and one served on a latest, a dated and a permalink page over one run. Forge executes §P4.23 and the clause over the vectors, as it does the knowledge rules, over every page a narrative serves in either form, and reduces each page to the `ServedNarrative.Capture` the surface binding gives its form. |
 | Answer gates | A vector §P2.28, §P4.101 or §P4.102 would refuse that does not say so, a vector refused under one of those that meets it or also fails another of the three, an answer-gate vector refused as `token-unregistered` whose mode is registered, any of the three with no vector refused under it or either class not listed by the registry, or no accepted vector carrying a gate that verifies. Forge executes the mode vocabulary and both rules over the vectors, as it does the stored-page rules. |
 | Navigation | A vector §P4.110, or §P4.74's `navigation` clause, would refuse that does not say so, a vector refused under one of them, while carrying a `navigation`, that meets it or also fails the other, either with no vector refused under it, `ui-control-navigation-ungranted` not listed by the registry, or no accepted vector opening a unit from anywhere. Forge executes both rules over the vectors, as it does the answer-gate rules. |
 | Declassification routines | A vector §P2.30–§P2.32 or §P4.115–§P4.119 would refuse that does not say so, a vector refused under one of those that meets it or also fails another, any of the six with no vector refused under it or a class not listed by the registry, or no accepted vector carrying a routine that names both a party and a version, or one declaring a budget with its epoch. Forge executes the three vocabularies and the five rules over the vectors, as it does the answer-gate rules, reading a routine's accepting scopes against the contributor scopes of the policies the composition's units declare. |
@@ -422,6 +435,13 @@ resolve.
 
 **A narrative's knowledge.** `groundedNarrative.knowledgeReads` is bound to the builder it reduces to,
 `AICompose.withKnowledgeReads`, which must resolve.
+
+**A narrative's pages.** `groundedNarrative.pages` is bound to `DeclaredPage.Narrative`, which must resolve. Each token of
+`groundedNarrative.pages.form` is bound either as the form that selects by no capture (`latest`, a `ServedNarrative`
+whose `Capture` is absent) or to a case of `NarrativeCapture` (`dated` to `ByAddress`, `permalink` to `ById`), and every
+case of that union must be a form's, so a new way of selecting a narrative fails the check until the profile registers
+it. The check reduces the accepted vectors' narratives to the capture each page selects by, through that binding, and
+holds a narrative in the single-page form to the capture its `page` and `pageCapture` gave before the set.
 
 **A stored page.** Every member the registry gives `storedPage` is bound: `pageId` to `PageDocumentRoute.path` and `seed`
 to `IPageDocumentStore.Seed`, each of which must resolve, and `signingKeySetting` to no forge member, with the reason

@@ -262,8 +262,8 @@ module ChunkMetadata =
     /// content-addressed fact ids the chunk's narrative spans cite
     /// (`InlineSpan.Metric.factRef`). Stamped by narrative-commit when a
     /// section carries fact-referencing metric spans; absent for chunks
-    /// with no fact references. Retrieval's fact→narrative join (Phase
-    /// 522.E) reads this so a resolved fact can prefer the narrative
+    /// with no fact references. Retrieval's fact→narrative join
+    /// reads this so a resolved fact can prefer the narrative
     /// chunks that cite it over generic similarity matches, and the
     /// derived-disclosure stage re-checks every cited fact
     /// at the `FactRetrieval` surface on each retrieval, dropping the
@@ -289,17 +289,17 @@ module ChunkMetadata =
     let FactRenderingKey = "_factRendering"
 
     /// Derived freshness of a resolved fact: `"Fresh"` or `"Stale:<iso>"`
-    /// (the instant it went stale). Phase 522.C.
+    /// (the instant it went stale).
     [<Literal>]
     let FactFreshnessKey = "_factFreshness"
 
     /// When a resolved fact is stale/superseded, the id that superseded it
-    /// (the lineage's current head). Absent for a fresh fact. Phase 522.C.
+    /// (the lineage's current head). Absent for a fresh fact.
     [<Literal>]
     let FactSupersededByKey = "_factSupersededBy"
 
     /// Registered metric id a resolved fact is for — surfaced in the facts
-    /// prompt block. Phase 522.C.
+    /// prompt block.
     [<Literal>]
     let FactMetricKey = "_factMetric"
 
@@ -331,8 +331,8 @@ type ChunkOrigin =
     | AIContext
     /// Indexed conversation turn (scaffolding — off by default).
     | Conversation
-    /// A fact resolved by the pre-vector fact-resolution stage (Phase
-    /// 522): not a similarity match at all but an exact fact hit merged
+    /// A fact resolved by the pre-vector fact-resolution stage: not a
+    /// similarity match at all but an exact fact hit merged
     /// into the result set as a distinct origin, carrying its value
     /// rendering + freshness in metadata. Facts merge ahead of chunks and
     /// are rendered in a distinct prompt block whose numbers are quoted
@@ -480,7 +480,7 @@ module SourceSpan =
     /// GP 11 downgrade gate. A malformed span — from a buggy producer, a
     /// hand-edited payload, or a `null` `Text` materialised by a
     /// deserialiser reading a legacy record — becomes `None`, i.e. exactly
-    /// the pre-505 chunk-granular citation. Never a dangling anchor.
+    /// the chunk-granular citation. Never a dangling anchor.
     let sanitise (span: SourceSpan option) : SourceSpan option =
         match span with
         | Some s when isWellFormed s -> Some s
@@ -534,8 +534,8 @@ type FactFreshnessInfo =
     /// successor's arrival).
     | FactStale of sinceIso: string
 
-/// The optional fact-clause selectors on a `RetrievalRequest` (Phase
-/// 522.A) — a generic, fact-companion-free (subject, metric, period)
+/// The optional fact-clause selectors on a `RetrievalRequest` — a
+/// generic, fact-companion-free (subject, metric, period)
 /// query. The resolver maps it onto the fact store's own typed query.
 /// Absent from a request ⇒ the pipeline resolves no facts and behaves
 /// byte-identically (GP 11 / plan D17).
@@ -593,7 +593,7 @@ type IFactResolver =
 //
 // `IFactResolver` above answers a clause; nothing in the request pipeline
 // ever *produced* one. Every non-test construction of `RetrievalRequest`
-// left `FactClause = None`, so the Phase 522 push path — facts entering
+// left `FactClause = None`, so the fact push path — facts entering
 // the prompt ahead of chunks at score 1.0, under the verbatim-quoting
 // contract — was wired end-to-end and permanently dormant, and facts
 // reached the model only when it thought to call a tool.
@@ -603,7 +603,7 @@ type IFactResolver =
 // `FactClause`), so the RAG tier compiles a user turn into clauses
 // without a compile-time edge on the fact store's typed plan model
 // (GP 1). The concrete implementation lives in the fact companion over
-// the Phase 560 answer planner, whose refusal-over-fabrication posture
+// the answer planner, whose refusal-over-fabrication posture
 // (GP 9) is what keeps similarity guessing out of retrieval: a question
 // naming no registered vocabulary yields no clause, never a nearest
 // match.
@@ -614,7 +614,7 @@ type IFactResolver =
 /// **The plan id is the reuse handle.** Compiling a question is the one
 /// expensive step on this path — it can cost a provider round-trip — so
 /// the answer's provenance recording must consume the plan computed here
-/// rather than recompiling the same question a second time (560.D). The
+/// rather than recompiling the same question a second time. The
 /// id names that retained plan; the plan itself never crosses this seam,
 /// because it is a fact-companion type and this seam exists precisely so
 /// the RAG tier does not see one.
@@ -641,7 +641,7 @@ module PlannedFactClauses =
     let isEmpty (planned: PlannedFactClauses) : bool = List.isEmpty planned.Clauses
 
 /// Question-to-clause compilation seam. Implemented in the
-/// fact companion over the Phase 560 answer planner; the AI request
+/// fact companion over the answer planner; the AI request
 /// pipeline consumes it as an optional dependency (`None` ⇒ dormant, and
 /// the composition is byte-for-byte its fact-less self — GP 13).
 ///
@@ -698,13 +698,13 @@ type FactEgressSurface =
     /// marker before rendering; the output notes withheld refs (id +
     /// policy, never the value).
     | FactExport
-    /// An outbound fact-event webhook payload (Phase 564.C — contract-
-    /// first: the surface + gate contract land before the emitter
+    /// An outbound fact-event webhook payload (contract-first: the
+    /// surface + gate contract land before the emitter
     /// exists, so the emitter is born consulting the gate; see
     /// `FactWebhookEgress` for the pinned contract).
     | FactWebhook
     /// An answer leaving the deployment across a federation seam to a
-    /// remote peer (Phase 642 — the same contract-first posture
+    /// remote peer (the same contract-first posture
     /// `FactWebhook` took: the door lands with the level machinery that
     /// routes through it). A peer sits outside this deployment's trust
     /// boundary exactly as a webhook subscriber does, so the door is its
@@ -769,6 +769,14 @@ module FactDisclosureVerdict =
     /// never drifts between doors.
     let refusalText (policyRef: string) : string =
         sprintf "computed, but not disclosable under policy %s" policyRef
+
+    /// The policy ref a cited fact is withheld under when the deployment
+    /// composes no `IFactDisclosureGate`: nothing can clear a fact for any
+    /// surface, so a door with no gate withholds every fact it is asked to
+    /// let through. Its one definition; every door that names the reason
+    /// reads it.
+    [<Literal>]
+    let NoDisclosureGateRef = "no-disclosure-gate"
 
 /// Scope-filtered disclosure gate over the fact base.
 /// Implemented in the fact companion over the fact store + the one
@@ -883,8 +891,8 @@ type RetrievedSource = {
     /// `None` when no `_source` metadata is present or the source kind
     /// doesn't have a meaningful location.
     LocationHint: string option
-    /// Structured reference to the fetchable original document (Phase
-    /// 103), read from the `ChunkMetadata.OriginalRefKey` metadata the
+    /// Structured reference to the fetchable original document, read
+    /// from the `ChunkMetadata.OriginalRefKey` metadata the
     /// producer stamped at ingestion. `Some` only when the chunk's
     /// source has a binary original (uploaded files); `None` for note /
     /// narrative / AI-context chunks and for chunks ingested before the
@@ -937,7 +945,7 @@ type RetrievedSource = {
     /// (spreadsheet row groups without a row-offset index, notes,
     /// narratives, AI-context), for chunks ingested before producers
     /// stamped spans, and for any span that failed validation — in every
-    /// one of those cases the citation is exactly the pre-505
+    /// one of those cases the citation is exactly the
     /// chunk-granular one (GP 11), never a dangling anchor.
     Span: SourceSpan option
 }
@@ -990,7 +998,7 @@ type RetrievalRequest = {
     /// static-corpus pipeline are held to the same behaviour by the
     /// `MetadataFilterContract` parity pack.
     Filters: Map<string, string> option
-    /// Prior conversation turns, oldest-first. Consumed by the Phase 506
+    /// Prior conversation turns, oldest-first. Consumed by the
     /// query-rewrite stage to resolve a follow-up query ("what about it?",
     /// "and the second one?") into a standalone one before anything embeds
     /// it — retrieval scores query *text*, so an unresolved anaphor embeds
@@ -1095,7 +1103,7 @@ type RetrievalDefaults = {
     /// `RetrievalRequest.Filters`: AND-combined, strict equality, and a
     /// chunk MISSING the key does not pass. `None` (the default) = no
     /// deployment filter, and the retrieval request is then byte-identical
-    /// to its pre-502.D shape (GP 11).
+    /// to one with no deployment filter merged (GP 11).
     ///
     /// This is a **constraint, not a suggestion**: `RAGPromptBuilder` merges
     /// it with the per-request filter carried on `PromptContext`, and on a
@@ -1138,7 +1146,7 @@ module RetrievalDefaults =
     ///
     /// `None`/`None` returns `None`, so a deployment that set no filter and
     /// a request that carried none produce a `RetrievalRequest` identical to
-    /// the pre-502.D one, not a `Some Map.empty` that would merely *behave*
+    /// one built without merging, not a `Some Map.empty` that would merely *behave*
     /// the same (GP 11).
     let mergeFilters
         (deployment: Map<string, string> option)
@@ -1168,7 +1176,7 @@ module RetrievalDefaults =
             SnippetCharLimit = max 16 d.SnippetCharLimit
     }
 
-/// Per-deployment control over the Phase 708 fact-clause feeder — whether
+/// Per-deployment control over the fact-clause feeder — whether
 /// the AI request pipeline compiles each user turn into a `FactClause`
 /// before retrieval, and how long it may spend doing so.
 ///
@@ -1183,7 +1191,7 @@ module RetrievalDefaults =
 type FactClausePlanOptions = {
     /// Whether a composed `IFactClausePlanner` is consulted at all.
     /// Default `true` — composing the fact tier IS the opt-in, and the
-    /// push path existing but never firing is the defect Phase 708 closes.
+    /// push path existing but never firing is the defect the feeder closes.
     Enabled: bool
     /// Wall-clock budget for the compile, in milliseconds. On overrun the
     /// turn proceeds with no clause and the caller records a telemetry
@@ -1197,8 +1205,8 @@ module FactClausePlanOptions =
     /// Feeder on, three-second budget.
     let defaults: FactClausePlanOptions = { Enabled = true; TimeoutMs = 3_000 }
 
-    /// Feeder off — the Phase 522 push path stays dormant and facts reach
-    /// the model only through the tool door, exactly as before Phase 708.
+    /// Feeder off — the fact push path stays dormant and facts reach
+    /// the model only through the tool door.
     let disabled: FactClausePlanOptions = { Enabled = false; TimeoutMs = 3_000 }
 
     /// Clamp to a sane budget: at least 1 ms (`Async.StartChild` rejects a

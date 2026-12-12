@@ -193,6 +193,7 @@ module PipelineBlock =
         TableId = request.TableId
         Metric = String.concat "," request.Metrics
         Period = periodText request
+        ViewCitations = Some []
     }
 
     let private plural (n: int) (one: string) (many: string) = if n = 1 then one else many

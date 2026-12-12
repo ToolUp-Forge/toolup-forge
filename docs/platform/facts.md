@@ -1023,6 +1023,33 @@ why the point is missing, and the point is refused as no longer on the view.
 `ViewRegistry.series` and `ViewRegistry.recheck` keep their signatures and read every table
 whole through the slice read they are handed.
 
+**A series reads only what its drawn column needs (Phase 1657).** A view-sourced series
+draws one column of a view, so before any table is read the view's pipeline is cut to that
+column and the row's subject, path, period and label. Every step that decides which rows
+survive or in what order is kept (a filter, a grouping's keys, a sort, a limit, a join's
+keys); a step that only produces a column nothing kept reads is dropped, and so is a
+projected or aggregated column nothing kept reads. The metrics are then chosen from the cut
+by the rule above, and the cut is kept only when it walks the narrowed slices to the drawn
+columns over the same lineage as the whole view walks every metric. Otherwise, and past a
+step whose outputs are not attributed column by column (a distinct, a pivot, an unpivot, a
+fit, a prediction, a set operation), the view is read as above. A view with a column per
+metric, drawn as one of them, reads that metric and any metric a row-deciding step reads: a
+roll-up of four metrics over 120,000 heads each, drawn as one column, reads 120,000 heads
+where it read 480,000.
+
+What the series answers does not change: its points, their values, the drawn column's
+withheld marks and its counts by policy are those of the whole view's read, because the
+drawn column's withheld state is judged by its own lineage, which the cut keeps; a withheld
+cell of a metric the column does not read bore on it in neither read. What changes is what
+refuses a series, since a column it does not draw no longer counts. A series is served where
+the whole view's read would pass `MaxViewInputCells`, would answer more cells than the
+pipeline's result cap, or at a coarser grain would read a metric not declared additive, as
+long as the drawn column's own read does not; drawn as a column that reads such a metric, it
+is refused by name as before. A step that feeds only columns the series does not draw is not
+evaluated. A `view:` citation re-check, the `view_<id>` tools and `ViewRegistry.series` read
+the whole view: a re-check's verdict on a missing point reads the withheld facts of every
+metric the view reads, so a cut would change what it answers.
+
 **Stored pipeline blocks re-run under the profile.** A page request holding a pipeline
 re-runs through `PipelineAnsweringTool.rerunUnder` with the deployment's registered
 pipeline profile (`PageRequestResolver.createUnder`; the composed `PageRequestResolvers`

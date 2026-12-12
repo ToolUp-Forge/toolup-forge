@@ -19,15 +19,15 @@ open ToolUp.Platform.Tests.Contracts.InMemoryBlobStorage
 open ToolUp.Platform.Infra
 open ToolUp.Platform.Infra.Metrics
 
-// ─── Phase 564 — disclosure egress: export door + webhook contract ───
+// ─── Disclosure egress: export door + webhook contract ───────────────
 //
-// Extends the Phase 525 enforcement to the next enumerable doors: the
+// Extends the retrieval-door enforcement to the next enumerable doors: the
 // Reporting export door (fact-referencing narrative content checked at
 // `FactExport` before rendering — denied values redacted to the
-// policy-naming marker via the 525 walk, the output noting withheld
-// refs) and the `FactWebhook` surface contract (suppression-on-deny:
+// policy-naming marker via the narrative redaction walk, the output noting
+// withheld refs) and the `FactWebhook` surface contract (suppression-on-deny:
 // a denied fact is ABSENT from an outbound payload, pinned here before
-// the emitter exists). Same discipline as 525: the one
+// the emitter exists). Same discipline as the retrieval door: the one
 // `IFactDisclosureGate` is consulted; no evaluate logic lives outside
 // the gate — the one-predicate invariant is pinned below by handing
 // the doors verdicts that contradict any local re-derivation.
@@ -107,22 +107,11 @@ let private noAudit: ReportApiHandler.AuditOnRender = fun _ -> async.Return()
 
 let private templates = [ markdownTemplate; htmlTemplate ]
 
-// Registry built explicitly rather than via
-// `ReportingCompose.buildDefaultRegistry` — that helper's unqualified
-// `create ()` resolves to `HtmlRenderer.create` (the later `open`), so
-// it never registers the Markdown renderer (pre-existing Phase 23
-// defect, tracked outside this phase).
-let private zeroDepRegistry () : RendererRegistry =
-    let registry = RendererRegistry()
-    registry.Register(MarkdownRenderer.create ()) |> ignore
-    registry.Register(HtmlRenderer.create ()) |> ignore
-    registry
-
 let private ungatedApi () : IReportApi =
     ReportApiHandler.create
         "user-1"
         (FixedTemplateStore templates :> IReportTemplateStore)
-        (zeroDepRegistry ())
+        (ReportingCompose.buildDefaultRegistry ())
         storeBlobOk
         noAudit
         ReportApiConfig.defaults
@@ -133,7 +122,7 @@ let private gatedApi (gate: IFactDisclosureGate) : IReportApi =
         gate
         "user-1"
         (FixedTemplateStore templates :> IReportTemplateStore)
-        (zeroDepRegistry ())
+        (ReportingCompose.buildDefaultRegistry ())
         storeBlobOk
         noAudit
         ReportApiConfig.defaults
@@ -174,7 +163,7 @@ let private mixedDoc =
         ]
     ]
 
-// ── Surface vocabulary (564.A) ────────────────────────────────────
+// ── Surface vocabulary ────────────────────────────────────────────
 
 let surfaceTests =
     testList "Phase 564 egress surfaces" [
@@ -182,7 +171,7 @@ let surfaceTests =
             Expect.equal (FactEgressSurface.toString FactExport) "Export" "the export door's audit surface"
             Expect.equal (FactEgressSurface.toString FactWebhook) "Webhook" "the webhook door's audit surface"
 
-            // The Phase 525 vocabulary is untouched — existing verdict
+            // The retrieval-door vocabulary is untouched — existing verdict
             // consumers are unaffected by the DU extension.
             Expect.equal (FactEgressSurface.toString FactRetrieval) "Retrieval" "525 vocabulary unchanged"
             Expect.equal (FactEgressSurface.toString FactToolResult) "ToolResult" "525 vocabulary unchanged"
@@ -194,7 +183,7 @@ let surfaceTests =
         }
     ]
 
-// ── Export door (564.B) ───────────────────────────────────────────
+// ── Export door ───────────────────────────────────────────────────
 
 let exportDoorTests =
     testList "Phase 564 export door" [
@@ -320,17 +309,20 @@ let exportDoorTests =
             Expect.isNone gate.LastCall "no narrative values ⇒ the gate is never consulted"
         }
 
-        testCaseAsync "all-disclosable narrative ⇒ gated output identical to the gate-less handler (plan D17)"
+        testCaseAsync "all-disclosable narrative ⇒ gated output identical to the narrative's own projection (plan D17)"
         <| async {
             let gate =
                 PresetGate(Map.ofList [ "fact-open", FactDisclosable; "fact-secret", FactDisclosable ])
 
-            let values = Map.ofList [ "summary", NarrativeValue mixedDoc ]
+            let! gated = renderInline (gatedApi gate) "quarterly" (Map.ofList [ "summary", NarrativeValue mixedDoc ])
 
-            let! gated = renderInline (gatedApi gate) "quarterly" values
-            let! ungated = renderInline (ungatedApi ()) "quarterly" values
+            let! projected =
+                renderInline
+                    (ungatedApi ())
+                    "quarterly"
+                    (Map.ofList [ "summary", TextValue(NarrativeMarkdown.render mixedDoc) ])
 
-            Expect.equal gated ungated "a deployment without classified facts renders byte-identically"
+            Expect.equal gated projected "a gate that clears every fact changes nothing in the render"
         }
 
         testCaseAsync "the door honours the gate's verdict verbatim — no evaluate logic outside the gate"
@@ -357,7 +349,7 @@ let exportDoorTests =
         }
     ]
 
-// ── Webhook surface contract (564.C) ──────────────────────────────
+// ── Webhook surface contract ──────────────────────────────────────
 
 let webhookContractTests =
     testList "Phase 564 FactWebhook contract" [

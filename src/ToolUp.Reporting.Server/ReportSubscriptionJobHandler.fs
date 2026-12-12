@@ -114,7 +114,8 @@ type ReportSubscriptionJobDeps = {
     RetryPolicy: JobRetryPolicy
     /// Applied to a `NarrativeValue` before rendering, exactly as the
     /// interactive path applies it. `None` when the deployment composes
-    /// no fact tier (GP 13).
+    /// no fact tier (GP 13): every fact a narrative cites is then withheld,
+    /// from the report's file and its digest alike.
     Disclosure: (IFactDisclosureGate * string) option
     /// The deployment's public base URL (`ServerConfig.PublicBaseUrl`). The
     /// delivered email links to the page a producer names
@@ -146,9 +147,11 @@ module SubscriptionDigest =
 
     /// The policy ref a cited figure is withheld under when the deployment
     /// composes no disclosure gate: nothing can permit the email surface, so
-    /// nothing cited leaves by it.
+    /// nothing cited leaves by it. It reads
+    /// `FactDisclosureVerdict.NoDisclosureGateRef`, the marker every door
+    /// names.
     [<Literal>]
-    let NoDisclosureGateRef = "no-disclosure-gate"
+    let NoDisclosureGateRef = FactDisclosureVerdict.NoDisclosureGateRef
 
     /// One narrative's share of a digest: its title, the sections drawn
     /// from it, and how many claims it was published without.

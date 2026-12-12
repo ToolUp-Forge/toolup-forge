@@ -25,14 +25,14 @@ open ToolUp.Platform.Scope
 open ToolUp.Platform.Jobs
 open ToolUp.Platform.Compose
 
-// ─── Phase 577 — the `_platform.reporting` AI tool family ────────────
+// ─── The `_platform.reporting` AI tool family ────────────────────────
 //
-// What is pinned here, per 577.D: RBAC denial (anonymous and an explicit
+// What is pinned here: RBAC denial (anonymous and an explicit
 // permission-map refusal), the missing-placeholder envelope, inline-vs-
 // blob routing, composition-gated registration (no Reporting composed ⇒
 // no tools), the `ReportRendered` audit row carrying the source module
 // and the requesting conversation, the disclosure door on both render
-// paths, and the long-render job end to end (queued in the turn, rendered
+// paths (with a gate composed and with none), and the long-render job end to end (queued in the turn, rendered
 // to blob by the handler, the user notified with the link).
 
 // ── Doubles ───────────────────────────────────────────────────────
@@ -663,9 +663,68 @@ let narrativeTests =
             Expect.isFalse (content.Contains "12.3%") "a denied value never leaves"
             Expect.stringContains content "Withheld values" "the withheld section the door appends"
         }
+
+        test "with no disclosure gate composed, the in-turn render withholds each cited figure" {
+            let h = harness ()
+            let services = servicesWith ignore
+
+            services.Narratives.Publish(
+                "team-a",
+                "Pricing",
+                None,
+                docOf [
+                    Paragraph [ InlineSpan.Text "Margin was "; Metric("margin", "12.3%", Some "fact-secret") ]
+                ]
+            )
+            |> Async.RunSynchronously
+            |> ignore
+
+            let result =
+                call
+                    h.Deps
+                    RenderReportToolName
+                    (signedIn services (Some "Pricing"))
+                    """{"template_id":"quarterly","narrative_placeholder":"summary"}"""
+
+            let content = str result "content"
+            Expect.isFalse (content.Contains "12.3%") "the cited figure never leaves"
+
+            Expect.stringContains
+                content
+                (NarrativeFacts.notDisclosableMarker FactDisclosureVerdict.NoDisclosureGateRef)
+                "it is replaced by the marker naming why"
+
+            Expect.stringContains content "Withheld values" "with the withheld section the gated door appends"
+            Expect.stringContains content "Margin was" "the prose around it still renders"
+        }
+
+        test "with no disclosure gate composed, a narrative citing nothing renders in the turn as before" {
+            let h = harness ()
+            let services = servicesWith ignore
+
+            services.Narratives.Publish(
+                "team-a",
+                "Pricing",
+                None,
+                docOf [ Paragraph [ InlineSpan.Text "nothing cited" ] ]
+            )
+            |> Async.RunSynchronously
+            |> ignore
+
+            let result =
+                call
+                    h.Deps
+                    RenderReportToolName
+                    (signedIn services (Some "Pricing"))
+                    """{"template_id":"quarterly","narrative_placeholder":"summary"}"""
+
+            let content = str result "content"
+            Expect.stringContains content "nothing cited" "the narrative renders"
+            Expect.isFalse (content.Contains "Withheld values") "and nothing is appended"
+        }
     ]
 
-// ── The long-render path (577.C) ──────────────────────────────────
+// ── The long-render path ──────────────────────────────────────────
 
 let private deferMarkdown (d: ReportingAIToolDeps) = {
     d with
@@ -674,6 +733,60 @@ let private deferMarkdown (d: ReportingAIToolDeps) = {
                 DeferredFormats = [ TemplateFormat.Markdown ]
         }
 }
+
+/// The job context the scheduler hands the render job for `payload`, run
+/// for the requester in the caller's scope.
+let private jobContextFor (jobId: JobId) (payload: string) : JobContext = {
+    JobId = jobId
+    ScopeId = "team-a"
+    AccessContext = AccessContexts.forSubject (TeamMember("user-1", "team-a"))
+    Attempt = 1
+    Trigger = Manual
+    Scope = ToolUp.Platform.ResolvedScope.anonymous
+    TriggerSource = ScheduledManually(UserId "user-1")
+    ScheduledAt = DateTime.UtcNow
+    RunningAt = DateTime.UtcNow
+    Payload = payload
+    DeadLetterDestination = None
+}
+
+/// Defer a render of the "Pricing" page's narrative `document`, run the job
+/// the turn queued, and answer the payload it persisted and the file it
+/// rendered. `gate` is the disclosure gate composed, if any.
+let private renderedByJob (gate: IFactDisclosureGate option) (document: NarrativeDocument) =
+    let h = harnessWith deferMarkdown
+    let scheduler = RecordingScheduler()
+
+    let services =
+        servicesWith (fun s ->
+            s.AddSingleton<IJobScheduler>(scheduler) |> ignore
+            gate |> Option.iter (fun g -> s.AddSingleton<IFactDisclosureGate>(g) |> ignore))
+
+    services.Narratives.Publish("team-a", "Pricing", None, document)
+    |> Async.RunSynchronously
+    |> ignore
+
+    call
+        h.Deps
+        RenderReportToolName
+        (signedIn services (Some "Pricing"))
+        """{"template_id":"quarterly","narrative_placeholder":"summary"}"""
+    |> ignore
+
+    let registration = scheduler.Scheduled |> List.exactlyOne
+
+    let outcome =
+        (renderJobHandler h.Deps services.Provider).Execute(jobContextFor scheduler.JobId registration.Payload)
+        |> Async.RunSynchronously
+
+    Expect.equal outcome Success "the job succeeds"
+
+    let file =
+        match h.Blobs |> Seq.toList with
+        | [ _, bytes, _ ] -> Encoding.UTF8.GetString bytes
+        | other -> failtestf "expected one rendered file, got %d" other.Length
+
+    registration.Payload, file
 
 let longRenderTests =
     testList "Phase 577 long-render job" [
@@ -754,19 +867,7 @@ let longRenderTests =
 
             let registration = scheduler.Scheduled |> List.exactlyOne
 
-            let jobCtx: JobContext = {
-                JobId = scheduler.JobId
-                ScopeId = "team-a"
-                AccessContext = AccessContexts.forSubject (TeamMember("user-1", "team-a"))
-                Attempt = 1
-                Trigger = Manual
-                Scope = ToolUp.Platform.ResolvedScope.anonymous
-                TriggerSource = ScheduledManually(UserId "user-1")
-                ScheduledAt = DateTime.UtcNow
-                RunningAt = DateTime.UtcNow
-                Payload = registration.Payload
-                DeadLetterDestination = None
-            }
+            let jobCtx = jobContextFor scheduler.JobId registration.Payload
 
             let outcome =
                 (renderJobHandler h.Deps services.Provider).Execute jobCtx
@@ -826,30 +927,43 @@ let longRenderTests =
             Expect.isFalse (registration.Payload.Contains "12.3%") "the persisted payload is already redacted"
         }
 
+        test "with no disclosure gate composed, neither the job payload nor its file carries a cited figure" {
+            let payload, file =
+                renderedByJob None (docOf [ Paragraph [ Metric("margin", "12.3%", Some "fact-secret") ] ])
+
+            Expect.isFalse (payload.Contains "12.3%") "the persisted payload is withheld before enqueueing"
+            Expect.isFalse (file.Contains "12.3%") "and the rendered file carries no cited figure"
+
+            Expect.stringContains
+                file
+                (NarrativeFacts.notDisclosableMarker FactDisclosureVerdict.NoDisclosureGateRef)
+                "naming why"
+        }
+
+        test "with a gate composed, a figure it clears reaches the job's file, judged once" {
+            let _, file =
+                renderedByJob
+                    (Some(PresetGate(Map.ofList [ "fact-open", FactDisclosable ])))
+                    (docOf [ Paragraph [ Metric("revenue", "£21,800", Some "fact-open") ] ])
+
+            Expect.stringContains file "£21,800" "the cleared figure is rendered, not judged again without the gate"
+            Expect.isFalse (file.Contains "Withheld values") "and nothing is withheld"
+        }
+
         test "a failed job render is permanent and tells the user" {
             let h = harness ()
             let services = servicesWith ignore
 
-            let jobCtx: JobContext = {
-                JobId = Guid.NewGuid()
-                ScopeId = "team-a"
-                AccessContext = AccessContexts.forSubject (TeamMember("user-1", "team-a"))
-                Attempt = 1
-                Trigger = Manual
-                Scope = ToolUp.Platform.ResolvedScope.anonymous
-                TriggerSource = ScheduledManually(UserId "user-1")
-                ScheduledAt = DateTime.UtcNow
-                RunningAt = DateTime.UtcNow
-                Payload =
-                    RenderJobPayload.encode {
+            let jobCtx =
+                jobContextFor
+                    (Guid.NewGuid())
+                    (RenderJobPayload.encode {
                         TemplateId = "gone"
                         ScopeId = "team-a"
                         UserId = UserId "user-1"
                         ConversationId = None
                         Values = Map.empty
-                    }
-                DeadLetterDestination = None
-            }
+                    })
 
             match
                 (renderJobHandler h.Deps services.Provider).Execute jobCtx

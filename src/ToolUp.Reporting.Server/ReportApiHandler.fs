@@ -50,8 +50,10 @@ open ToolUp.Platform.Compose
 // `NarrativeFacts.redactDeniedFacts`, reused verbatim) and the report
 // gains a "Withheld values" section noting each withheld ref (fact id
 // + policy — never the value). Every deny is audited by the gate
-// itself (GP 6). No gate (`create`) ⇒ pass-through (GP 11/13): a
-// deployment without classified facts renders byte-identically.
+// itself (GP 6). No gate (`create`) ⇒ nothing can clear a fact, so
+// every cited fact is withheld the same way, under
+// `FactDisclosureVerdict.NoDisclosureGateRef`; a narrative citing no
+// fact, and every value that is not a narrative, render as before.
 
 /// Per-render audit payload. The handler hands this to the
 /// caller-supplied audit callback after a successful render — the
@@ -104,11 +106,25 @@ let private withheldNoteSection (withheld: (string * string) list) : NarrativeSe
             ))
 }
 
+/// Redact each withheld `(factId, policyRef)` in `document` to the
+/// policy-naming marker (the `NarrativeFacts` walk reused) and append the
+/// withheld-values note. Withholding nothing returns `document` unchanged.
+/// The one withholding routine both arms of the export door run.
+let private withhold (withheld: (string * string) list) (document: NarrativeDocument) : NarrativeDocument =
+    match withheld with
+    | [] -> document
+    | withheld ->
+        let redacted = NarrativeFacts.redactDeniedFacts (Map.ofList withheld) document
+
+        {
+            redacted with
+                Sections = redacted.Sections @ [ withheldNoteSection withheld ]
+        }
+
 /// The export door itself: check every fact ref in `document` at the
-/// `FactExport` surface, redact denied values to the policy-naming
-/// marker (the `NarrativeFacts` walk reused), and append the withheld-values
-/// note. A document citing no facts never consults the gate; a
-/// document whose facts are all disclosable returns unchanged.
+/// `FactExport` surface and withhold each denied one. A document citing
+/// no facts never consults the gate; a document whose facts are all
+/// disclosable returns unchanged.
 ///
 /// Public deliberately: the chart export bundle
 /// is a second document-egress surface, and a second surface with its
@@ -135,16 +151,28 @@ let applyExportDisclosure
                     | FactNotDisclosable policyRef -> Some(factId, policyRef)
                     | FactDisclosable -> None)
 
-            match denied with
-            | [] -> return document
-            | denied ->
-                let redacted = NarrativeFacts.redactDeniedFacts (Map.ofList denied) document
-
-                return {
-                    redacted with
-                        Sections = redacted.Sections @ [ withheldNoteSection denied ]
-                }
+            return withhold denied document
     }
+
+/// The export door for `disclosure`: the gate's verdicts when one is
+/// composed; with none, nothing can clear a fact for `FactExport`, so
+/// every fact `document` cites is withheld under
+/// `FactDisclosureVerdict.NoDisclosureGateRef`, through the same
+/// withholding the gate's denials take. A document citing no fact is
+/// returned unchanged either way.
+let internal exportDoor
+    (disclosure: (IFactDisclosureGate * string * ToolUp.Platform.ResolvedScope) option)
+    (document: NarrativeDocument)
+    : Async<NarrativeDocument> =
+    match disclosure with
+    | Some(gate, principal, scope) -> applyExportDisclosure gate principal scope document
+    | None ->
+        let uncleared =
+            NarrativeFacts.factRefs document
+            |> Set.toList
+            |> List.map (fun factId -> factId, FactDisclosureVerdict.NoDisclosureGateRef)
+
+        async.Return(withhold uncleared document)
 
 /// Does this renderer expand a narrative into the output format's own
 /// structures, for THIS format?
@@ -167,29 +195,10 @@ let private expandsStructurally (renderer: IReportRenderer) (format: TemplateFor
     | :? IStructuralNarrativeRenderer as structural -> structural.StructuralNarrativeFormats |> List.contains format
     | _ -> false
 
-/// Resolve every top-level `NarrativeValue` in the supplied values for
-/// the renderer that is about to consume them.
-///
-/// **The disclosure door runs first, always, either way.** That is the
-/// invariant that matters: what
-/// reaches a structural renderer is the *redacted* document, including
-/// the "Withheld values" section the door appends — an ordinary
-/// `NarrativeSection`, so it survives the structural projection like
-/// any other content. Only the SHAPE the resolved value arrives in
-/// varies: a structural renderer receives the
-/// `NarrativeValue` and expands it; every other renderer receives the
-/// format-appropriate text projection, exactly as before.
-///
-/// A values map with no narrative content is returned as-is, so the
-/// ordinary render path is untouched (GP 11).
-///
-/// Public, for the same reason
-/// `applyExportDisclosure` is: the scheduled-subscription job is a
-/// second render surface, and a second surface with its own copy of
-/// this routing is how one door becomes two doors that agree until they
-/// do not.
-let resolveValuesFor
-    (disclosure: (IFactDisclosureGate * string * ToolUp.Platform.ResolvedScope) option)
+/// Resolve every top-level `NarrativeValue` in `values` for the renderer
+/// about to consume them, each passed through `door` first.
+let private resolveThrough
+    (door: NarrativeDocument -> Async<NarrativeDocument>)
     (renderer: IReportRenderer)
     (format: TemplateFormat)
     (values: Map<string, PlaceholderValue>)
@@ -213,10 +222,7 @@ let resolveValuesFor
                 |> List.map (fun (key, value) -> async {
                     match value with
                     | NarrativeValue document ->
-                        let! disclosed =
-                            match disclosure with
-                            | Some(gate, principal, scope) -> applyExportDisclosure gate principal scope document
-                            | None -> async.Return document
+                        let! disclosed = door document
 
                         return
                             key,
@@ -231,12 +237,42 @@ let resolveValuesFor
             return Map.ofArray resolved
     }
 
+/// Resolve every top-level `NarrativeValue` in the supplied values for
+/// the renderer that is about to consume them.
+///
+/// **The disclosure door runs first, always, either way.** That is the
+/// invariant that matters: what
+/// reaches a structural renderer is the *redacted* document, including
+/// the "Withheld values" section the door appends — an ordinary
+/// `NarrativeSection`, so it survives the structural projection like
+/// any other content. Only the SHAPE the resolved value arrives in
+/// varies: a structural renderer receives the
+/// `NarrativeValue` and expands it; every other renderer receives the
+/// format-appropriate text projection, exactly as before.
+///
+/// A values map with no narrative content is returned as-is, so the
+/// ordinary render path is untouched (GP 11). With no gate
+/// (`disclosure = None`) every fact a narrative cites is withheld.
+///
+/// Public, for the same reason
+/// `applyExportDisclosure` is: the scheduled-subscription job is a
+/// second render surface, and a second surface with its own copy of
+/// this routing is how one door becomes two doors that agree until they
+/// do not.
+let resolveValuesFor
+    (disclosure: (IFactDisclosureGate * string * ToolUp.Platform.ResolvedScope) option)
+    (renderer: IReportRenderer)
+    (format: TemplateFormat)
+    (values: Map<string, PlaceholderValue>)
+    : Async<Map<string, PlaceholderValue>> =
+    resolveThrough (exportDoor disclosure) renderer format values
+
 /// Shared handler body — `principal` is the resolved caller every
-/// template write is recorded under; `disclosure` carries
-/// the fact-disclosure gate when the deployment composes the fact tier.
+/// template write is recorded under; `door` is the export door every
+/// narrative value passes before it renders.
 let private createCore
     (principal: string)
-    (disclosure: (IFactDisclosureGate * ToolUp.Platform.ResolvedScope) option)
+    (door: NarrativeDocument -> Async<NarrativeDocument>)
     (templateStore: IReportTemplateStore)
     (registry: RendererRegistry)
     (storeBlob: StoreBlob)
@@ -246,9 +282,6 @@ let private createCore
     : IReportApi =
     // The caller, as the template seam records it.
     let caller = EntityPrincipal.ofPrincipal principal
-
-    let disclosure =
-        disclosure |> Option.map (fun (gate, scope) -> gate, principal, scope)
 
     {
         ListTemplates = fun () -> templateStore.List scopeId
@@ -284,7 +317,7 @@ let private createCore
                         // content passes through untouched. The resolved
                         // value keeps its narrative shape when THIS
                         // renderer expands it structurally.
-                        let! values = resolveValuesFor disclosure renderer template.Format values
+                        let! values = resolveThrough door renderer template.Format values
 
                         let! renderResult = renderer.Render(template, values)
 
@@ -316,9 +349,11 @@ let private createCore
 
 /// Build a per-scope `IReportApi` from the supplied registry,
 /// template store, blob writer, audit callback, and config. No
-/// disclosure gate: `NarrativeValue` placeholders are projected to
-/// text unchecked (a deployment without the fact tier pays nothing —
-/// GP 13). `principal` is the resolved caller — resolve it upstream
+/// disclosure gate, so nothing can clear a fact for export: every fact a
+/// `NarrativeValue` placeholder cites is withheld under
+/// `FactDisclosureVerdict.NoDisclosureGateRef`, exactly as a denied fact
+/// is, while a narrative citing no fact and every other value render as
+/// before. `principal` is the resolved caller — resolve it upstream
 /// alongside `scopeId` (both are per-caller); every template save and
 /// delete is recorded under it.
 let create
@@ -330,7 +365,7 @@ let create
     (config: ReportApiConfig)
     (scopeId: string)
     : IReportApi =
-    createCore principal None templateStore registry storeBlob auditOnRender config scopeId
+    createCore principal (exportDoor None) templateStore registry storeBlob auditOnRender config scopeId
 
 /// `create` with the fact-disclosure export door engaged: every fact ref carried by a `NarrativeValue` placeholder is
 /// checked through the supplied gate at the `FactExport` surface
@@ -350,7 +385,32 @@ let createWithDisclosureGate
     (config: ReportApiConfig)
     (scope: ToolUp.Platform.ResolvedScope)
     : IReportApi =
-    createCore principal (Some(gate, scope)) templateStore registry storeBlob auditOnRender config scope.ScopeId
+    createCore
+        principal
+        (exportDoor (Some(gate, principal, scope)))
+        templateStore
+        registry
+        storeBlob
+        auditOnRender
+        config
+        scope.ScopeId
+
+/// A handler over values its caller has ALREADY put through `exportDoor`:
+/// each narrative value is resolved for its renderer and judged no
+/// further. A second pass with no gate would withhold every fact the
+/// first pass's gate cleared, since the disclosed document still cites
+/// them. Internal: only a caller that ran the door itself may skip
+/// it.
+let internal createOverDisclosedValues
+    (principal: string)
+    (templateStore: IReportTemplateStore)
+    (registry: RendererRegistry)
+    (storeBlob: StoreBlob)
+    (auditOnRender: AuditOnRender)
+    (config: ReportApiConfig)
+    (scopeId: string)
+    : IReportApi =
+    createCore principal async.Return templateStore registry storeBlob auditOnRender config scopeId
 
 // ─── In-handler management gate ──────────────────────────────────────
 //
