@@ -619,6 +619,7 @@
         <Compile Include="WriteGateSubjectKindTests.fs" />
         <Compile Include="SafeUrlTests.fs" />
         <Compile Include="SessionRevocationCookieTests.fs" />
+        <Compile Include="InProcess\NarrativeToolCitationTests.fs" />
         <Compile Include="Program.fs" />
     </ItemGroup>
     <ItemGroup>

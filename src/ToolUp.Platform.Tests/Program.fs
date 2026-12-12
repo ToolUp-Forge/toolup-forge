@@ -776,6 +776,7 @@ let private registeredTests =
         WriteGateSubjectKindTests.tests
         SafeUrlTests.tests
         SessionRevocationCookieTests.tests
+        NarrativeToolCitationTests.tests
     ]
 
 let private deliberatelyUnregistered: TestRegistrationGuard.Exemption list = []
