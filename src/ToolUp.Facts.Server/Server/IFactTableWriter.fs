@@ -247,6 +247,13 @@ type FactTableRunProvenance =
 // the triggers that read the record enqueue nothing for its commit and say why.
 // Loaded in date order, each past period would otherwise be the newest the table
 // holds when it arrives, and fire as a delivery does.
+//
+// **Delivery.** A fifth declaration names the delivery the run belongs to
+// (`FactTableRunOptions.withDelivery`). The writer keeps it on the run's record
+// and writes nothing else differently: it enters no fact. The delivery trigger
+// groups a unit of work's commits by it, so a delivery whose runs each declare
+// their own period's input is still one delivery. Without it the declared
+// inputs name the delivery, as before.
 
 /// What a run declares beyond its table and provenance. Part of
 /// the `IFactTableWriter` contract: every writer honours it or refuses the
@@ -270,6 +277,13 @@ type FactTableRunOptions = {
     /// neither the delivery trigger nor a tolerance trigger fires for it, and
     /// each says so. `false` declares nothing.
     History: bool
+    /// The delivery the run belongs to. Within a unit of work the delivery
+    /// trigger fires once per delivery, and runs that declare one identity
+    /// are one delivery whatever inputs each declares, so a delivery that
+    /// declares one input per period fires once, over its newest period. It
+    /// enters no fact. `None` declares none: the declared inputs name the
+    /// delivery.
+    Delivery: string option
 }
 
 /// Construction and validation of `FactTableRunOptions`.
@@ -281,6 +295,7 @@ module FactTableRunOptions =
         Slice = None
         Method = None
         History = false
+        Delivery = None
     }
 
     /// Name the inputs the run was computed from.
@@ -304,12 +319,30 @@ module FactTableRunOptions =
     /// Mark the run as a history load: its commit enqueues no triggered run.
     let asHistory (options: FactTableRunOptions) : FactTableRunOptions = { options with History = true }
 
+    /// Name the delivery the run belongs to: the delivery trigger fires once
+    /// per delivery in a unit of work, whatever inputs its runs declare.
+    let withDelivery (delivery: string) (options: FactTableRunOptions) : FactTableRunOptions = {
+        options with
+            Delivery = Some delivery
+    }
+
     /// Whether the options declare nothing (`none`, or an omitted argument).
     let isNone (options: FactTableRunOptions) : bool =
         List.isEmpty options.Inputs
         && options.Slice.IsNone
         && options.Method.IsNone
         && not options.History
+        && options.Delivery.IsNone
+
+    /// Why a declared delivery cannot be honoured, if it cannot: it must
+    /// name something, and carry no control character.
+    let private deliveryProblem (delivery: string) : string option =
+        if String.IsNullOrWhiteSpace delivery then
+            Some "the delivery is blank"
+        elif delivery |> Seq.exists Char.IsControl then
+            Some "the delivery carries a control character"
+        else
+            None
 
     /// The options as a writer keeps them: each input once, in ordinal
     /// order — or the reason they cannot be honoured.
@@ -325,16 +358,21 @@ module FactTableRunOptions =
                     InputHash.MinimumDigits
             )
         | [] ->
-            match options.Slice, options.Method |> Option.bind DeclaredMethod.problem with
-            | Some slice, _ when slice.From >= slice.To ->
+            match
+                options.Slice,
+                options.Method |> Option.bind DeclaredMethod.problem,
+                options.Delivery |> Option.bind deliveryProblem
+            with
+            | Some slice, _, _ when slice.From >= slice.To ->
                 Error(
                     sprintf
                         "the slice %s..%s is not a half-open extent"
                         ((Instant.toDateTime slice.From).ToString "o")
                         ((Instant.toDateTime slice.To).ToString "o")
                 )
-            | _, Some problem -> Error problem
-            | slice, None ->
+            | _, Some problem, _
+            | _, None, Some problem -> Error problem
+            | slice, None, None ->
                 Ok {
                     Inputs =
                         inputs
@@ -343,6 +381,7 @@ module FactTableRunOptions =
                     Slice = slice
                     Method = options.Method
                     History = options.History
+                    Delivery = options.Delivery
                 }
 
     /// The options as the run record keeps them.
@@ -362,6 +401,7 @@ module FactTableRunOptions =
                 RunMethod.MethodVersion = m.MethodVersion
             })
         RunOptions.History = options.History
+        RunOptions.Delivery = options.Delivery
     }
 
     /// The options a run record keeps, as a writer honours them.
@@ -381,6 +421,7 @@ module FactTableRunOptions =
                 MethodVersion = m.MethodVersion
             })
         History = options.History
+        Delivery = options.Delivery
     }
 
     /// Whether a period lies inside a slice.
@@ -3733,12 +3774,18 @@ module DeliveryTrigger =
         Standing: (DateTime * DateTime) option
     }
 
-    /// A delivery's identity: its declared inputs, each once, in ordinal order.
+    /// A delivery's identity: the delivery the run declared, after an `@`, or
+    /// when it declared none, its declared inputs, each once, in ordinal order.
+    /// No content hash carries an `@`, so a declared delivery never shares an
+    /// identity with a delivery its inputs name, whatever it is called.
     let key (options: FactTableRunOptions) : string =
-        options.Inputs
-        |> List.distinct
-        |> List.sortWith (fun a b -> String.CompareOrdinal(a, b))
-        |> String.concat ","
+        match options.Delivery with
+        | Some delivery -> "@" + delivery
+        | None ->
+            options.Inputs
+            |> List.distinct
+            |> List.sortWith (fun a b -> String.CompareOrdinal(a, b))
+            |> String.concat ","
 
     /// The period a run states, ordered newest-last: a whole-table run states
     /// every period.
@@ -3776,8 +3823,10 @@ module DeliveryTrigger =
     /// The change a firing is enqueued over, which the job's idempotency keys on:
     /// the delivery and its period, and what else tells one delivery of them from
     /// another. Two runs over the same inputs differ only by method. A delivery
-    /// that declared no inputs has only its content to tell a correction from the
-    /// delivery it corrects, and would otherwise coalesce onto that job.
+    /// that declared its identity is told from its correction by the inputs its
+    /// firing commits declared, since the identity is the same; one that declared
+    /// no inputs has only its content to tell a correction from the delivery it
+    /// corrects, and would otherwise coalesce onto that job.
     let change (firing: DeliveredCommit list) : Set<string> =
         let options = firing |> List.map _.Options
 
@@ -3795,15 +3844,15 @@ module DeliveryTrigger =
             |> List.choose _.Method
             |> List.map (fun m -> "method:" + DeclaredMethod.token m)
 
-        let content =
-            if options |> List.forall (_.Inputs >> List.isEmpty) then
-                firing |> List.map (fun c -> "content:" + c.Commit.Watermark.ContentDigest)
-            else
-                []
+        let told =
+            match options |> List.collect _.Inputs with
+            | [] -> firing |> List.map (fun c -> "content:" + c.Commit.Watermark.ContentDigest)
+            | inputs when (List.head options).Delivery.IsSome -> inputs |> List.map (fun input -> "input:" + input)
+            | _ -> []
 
         Set.ofList (
             ("delivery:" + key (List.head options)) :: ("period:" + stated) :: methods
-            @ content
+            @ told
         )
 
     /// The change a run with no options is enqueued over: its own commit.
