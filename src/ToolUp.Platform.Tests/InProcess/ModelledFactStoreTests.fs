@@ -332,7 +332,9 @@ let private postgresOfflineTests =
                 if statement.StartsWith "INSERT" then
                     Expect.stringContains statement "VALUES (@scope," "the row is written under the bound scope"
                 else
-                    Expect.stringContains statement "scope = @scope" "the statement binds the scope"
+                    Expect.isTrue
+                        (PostgresFactStoreTests.bindsScope statement)
+                        (sprintf "the statement binds the scope: %s" statement)
 
                 Expect.isTrue ((wordOf modelledTable).IsMatch statement) "it names the modelled table"
                 Expect.isFalse ((wordOf observedTable).IsMatch statement) "it never names the observed table"
@@ -521,6 +523,182 @@ let private liveTests (conn: string) =
             let! modelledById = TestScope.ok (modelledStore.Get(scope, asserted.FactId))
             Expect.isNone modelledById "no observed id in the modelled table"
             do! execute (sprintf "DROP TABLE IF EXISTS %s CASCADE" observedTable)
+        }
+
+        testCaseAsync
+            "a lookup by ids probes the primary key of a never-analysed table, at 1,000 and at 100,000 records held"
+        <| async {
+            let table = uniqueTable "toolup_mfacts_unanalysed"
+            let scope = newScope ()
+
+            use _ =
+                PostgresModelledFactStore.createWithDataSource
+                    dataSource
+                    { modelledOptions with Table = table }
+                    (InMemoryEventStore.InMemoryEventStore())
+                    (fun () -> DateTime.UtcNow)
+
+            // Statistics this table never gathers: off before its first row.
+            do! execute (sprintf "ALTER TABLE %s SET (autovacuum_enabled = false)" table)
+
+            // One model's outputs over many subjects, in the table's own row
+            // shape. Written in SQL: the lookup's plan is under test, and the
+            // store writes a row a statement.
+            let load (first: int) (last: int) = async {
+                use cmd =
+                    dataSource.CreateCommand(
+                        sprintf
+                            "INSERT INTO %s (scope, modelled_fact_id, hierarchy, path, metric, period_from_ticks, period_to_ticks, model_id, model_version, dataset_vintage_hash, run_mode, as_of_ticks, payload) SELECT @scope, md5(i::text), 'site', ARRAY['north', 's' || i], 'load', i, i + 1, 'model', '1', 'vintage', 'promoted', i, repeat('x', 200) FROM generate_series(@first, @last) i"
+                            table
+                    )
+
+                cmd.Parameters.AddWithValue("scope", scope) |> ignore
+                cmd.Parameters.AddWithValue("first", first) |> ignore
+                cmd.Parameters.AddWithValue("last", last) |> ignore
+                let! _ = cmd.ExecuteNonQueryAsync() |> Async.AwaitTask
+                return ()
+            }
+
+            let batch = 960
+
+            let idOf (i: int) =
+                Convert.ToHexStringLower(Security.Cryptography.MD5.HashData(Encoding.ASCII.GetBytes(string i)))
+
+            let explain = PostgresFactStoreTests.explainList dataSource scope
+
+            // A publish's check of its ids (none stored) and a read of
+            // stored ones.
+            let lookups (first: int) = async {
+                let fresh = [ for _ in 1..batch -> Guid.NewGuid().ToString("N") ]
+                let stored = [ for i in first .. first + batch - 1 -> idOf i ]
+                let! absent = explain (ModelledFactSql.getByIds table) "ids" fresh
+                let! present = explain (ModelledFactSql.getByIds table) "ids" stored
+                return [ "ids none of which is stored", absent; "stored ids", present ]
+            }
+
+            do! load 1 1_000
+            let! small = lookups 1
+            do! load 1_001 100_000
+            let! large = lookups 1_001
+
+            let! analysed = async {
+                use cmd =
+                    dataSource.CreateCommand(
+                        "SELECT coalesce(last_analyze, last_autoanalyze) IS NOT NULL FROM pg_stat_user_tables WHERE relname = @table"
+                    )
+
+                cmd.Parameters.AddWithValue("table", table) |> ignore
+                let! found = cmd.ExecuteScalarAsync() |> Async.AwaitTask
+                return unbox<bool> found
+            }
+
+            Expect.isFalse analysed "the table's statistics were never gathered"
+
+            for (lookup, smallPlan), (_, largePlan) in List.zip small large do
+                let indexesOf (plan: string) =
+                    PostgresFactStoreTests.scanNodes plan
+                    |> List.map snd
+                    |> List.filter (fun i -> i <> "")
+
+                let smallPages = PostgresFactStoreTests.buffersRead smallPlan
+                let largePages = PostgresFactStoreTests.buffersRead largePlan
+
+                printfn
+                    "PostgresModelledFactStore: a lookup of %d %s examined %d rows (%d buffers) at 1,000 records held and %d (%d) at 100,000"
+                    batch
+                    lookup
+                    (fst (PostgresFactStoreTests.touchedRows smallPlan))
+                    smallPages
+                    (fst (PostgresFactStoreTests.touchedRows largePlan))
+                    largePages
+
+                for plan in [ smallPlan; largePlan ] do
+                    let rows, sequential = PostgresFactStoreTests.touchedRows plan
+                    Expect.isFalse sequential (lookup + ": no sequential scan")
+                    Expect.isNonEmpty (indexesOf plan) (lookup + ": an index answers it")
+
+                    Expect.all
+                        (indexesOf plan)
+                        ((=) (table + "_pkey"))
+                        (lookup
+                         + ": the primary key answers it, not an index that leads with the scope alone")
+
+                    Expect.isLessThanOrEqual rows (int64 (2 * batch)) (lookup + ": a bounded number of rows per id")
+
+                Expect.isLessThanOrEqual
+                    largePages
+                    (2L * smallPages)
+                    (lookup + ": the pages read do not grow with the records held")
+
+            do! execute (sprintf "DROP TABLE IF EXISTS %s CASCADE" table)
+        }
+
+        testCaseAsync
+            "a start-up that builds an index waits for a write already open, past the data source's command timeout"
+        <| async {
+            let table = uniqueTable "toolup_mfacts_slowstart"
+            let options = { modelledOptions with Table = table }
+
+            let build (source: NpgsqlDataSource) =
+                PostgresModelledFactStore.createWithDataSource
+                    source
+                    options
+                    (InMemoryEventStore.InMemoryEventStore())
+                    (fun () -> DateTime.UtcNow)
+
+            (build dataSource :> IDisposable).Dispose()
+            do! execute (sprintf "DROP INDEX %s_model_idx" table)
+
+            // A transaction holding a write lock on the table: an index
+            // build waits for it to end.
+            use! holder = dataSource.OpenConnectionAsync().AsTask() |> Async.AwaitTask
+            use! held = holder.BeginTransactionAsync().AsTask() |> Async.AwaitTask
+
+            use lock =
+                new NpgsqlCommand(sprintf "LOCK TABLE %s IN ROW EXCLUSIVE MODE" table, holder, held)
+
+            let! _ = lock.ExecuteNonQueryAsync() |> Async.AwaitTask
+
+            use short =
+                NpgsqlDataSource.Create(NpgsqlConnectionStringBuilder(conn, CommandTimeout = 1).ConnectionString)
+
+            let! release =
+                Async.StartChild(
+                    async {
+                        do! Async.Sleep 4_000
+                        do! held.CommitAsync() |> Async.AwaitTask
+                    }
+                )
+
+            let clock = Diagnostics.Stopwatch.StartNew()
+
+            let started =
+                try
+                    Ok(build short)
+                with ex ->
+                    Error ex.Message
+
+            let waited = clock.Elapsed
+            do! release
+
+            match started with
+            | Ok store -> (store :> IDisposable).Dispose()
+            | Error message -> failtestf "the start-up failed instead of waiting: %s" message
+
+            Expect.isGreaterThan
+                waited
+                (TimeSpan.FromSeconds 2.0)
+                "the build waited for the open write, beyond the one-second command timeout"
+
+            let! built = async {
+                use cmd = dataSource.CreateCommand "SELECT to_regclass(@index) IS NOT NULL"
+                cmd.Parameters.AddWithValue("index", table + "_model_idx") |> ignore
+                let! found = cmd.ExecuteScalarAsync() |> Async.AwaitTask
+                return unbox<bool> found
+            }
+
+            Expect.isTrue built "the index was built"
+            do! execute (sprintf "DROP TABLE IF EXISTS %s CASCADE" table)
         }
 
         testCaseAsync "the test tables are dropped"
