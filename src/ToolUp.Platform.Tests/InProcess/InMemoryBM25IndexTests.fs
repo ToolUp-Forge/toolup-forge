@@ -55,6 +55,15 @@ let private chunk content metadata : TextChunk = {
 
 let private deploymentBlobName = "_rag/deployment/bm25.json"
 
+let private bm25Harness () : ISparseIndexContract.SparseIndexHarness =
+    let storage = InMemoryBlobStorage() :> IBlobStorage
+
+    {
+        Open = fun () -> new InMemoryBM25Index(storage, flushIntervalMs = 60000) :> ISparseIndex
+        Close = fun index -> (index :?> IDisposable).Dispose()
+        Dispose = ignore
+    }
+
 [<Tests>]
 let tests =
     testList "InMemoryBM25Index persistence" [
@@ -176,6 +185,9 @@ let tests =
             let blobOf scope =
                 $"_rag/{VectorScope.key scope}/bm25.json"
 
+            let tombstoneBlobOf scope =
+                $"_rag/{VectorScope.key scope}/bm25-tombstones.json"
+
             do
                 use index = new InMemoryBM25Index(storage, flushIntervalMs = 60000)
                 let sparse = index :> ISparseIndex
@@ -197,8 +209,11 @@ let tests =
             let! wipedPresent = storage.Exists("_rag", blobOf wiped)
             Expect.isFalse wipedPresent "DeleteByScope removes the snapshot blob immediately"
 
-            let! tombstonedPresent = storage.Exists("_rag", blobOf emptied)
-            Expect.isTrue tombstonedPresent "DeleteChunk retains the tombstone in the snapshot for RestoreChunk"
+            let! emptiedLivePresent = storage.Exists("_rag", blobOf emptied)
+            Expect.isFalse emptiedLivePresent "DeleteChunk removes the deleted text from bm25.json immediately"
+
+            let! tombstonedPresent = storage.Exists("_rag", tombstoneBlobOf emptied)
+            Expect.isTrue tombstonedPresent "DeleteChunk retains the tombstone in bm25-tombstones.json for RestoreChunk"
 
             do
                 use index = new InMemoryBM25Index(storage, flushIntervalMs = 60000)
@@ -212,8 +227,8 @@ let tests =
 
                 Expect.equal purged 1 "Vacuum purges the tombstoned chunk"
 
-            let! afterVacuumPresent = storage.Exists("_rag", blobOf emptied)
-            Expect.isFalse afterVacuumPresent "the snapshot of the vacuumed empty scope is deleted"
+            let! afterVacuumPresent = storage.Exists("_rag", tombstoneBlobOf emptied)
+            Expect.isFalse afterVacuumPresent "the tombstone snapshot of the vacuumed empty scope is deleted"
 
             use index = new InMemoryBM25Index(storage, flushIntervalMs = 60000)
             let! results = (index :> ISparseIndex).Search [ wiped; emptied ] "alpha" 10
@@ -327,20 +342,14 @@ let tests =
             Expect.equal fallbackSingleCalls 2 "custom ISparseIndex-only falls back to per-chunk Upsert"
         }
 
-        // The ISparseIndex contract pack, bound first to the
-        // in-process index. Each case gets its own blob storage; re-opening
-        // disposes the index (its final synchronous flush) and constructs
-        // another over the same storage — a restart.
-        ISparseIndexContract.tests "InMemoryBM25Index" (fun () ->
-            let storage = InMemoryBlobStorage() :> IBlobStorage
-
-            let harness: ISparseIndexContract.SparseIndexHarness = {
-                Open = fun () -> new InMemoryBM25Index(storage, flushIntervalMs = 60000) :> ISparseIndex
-                Close = fun index -> (index :?> IDisposable).Dispose()
-                Dispose = ignore
-            }
-
-            harness)
+        // The ISparseIndex, ISparseIndexBatch, and ISparseIndexLifecycle
+        // contract packs, bound first to the in-process index. Each case gets
+        // its own blob storage; re-opening disposes the index (its final
+        // synchronous flush) and constructs another over the same storage — a
+        // restart.
+        ISparseIndexContract.tests "InMemoryBM25Index" bm25Harness
+        ISparseIndexBatchContract.tests "InMemoryBM25Index" bm25Harness
+        ISparseIndexLifecycleContract.tests "InMemoryBM25Index" bm25Harness
 
         // The restart laws of the vector-store pack's sparse
         // half: every mutation hydrates a lazily loaded scope first, and an

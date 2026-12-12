@@ -292,8 +292,10 @@ let private liveTests (connectionString: string) =
 
     testList "live (TOOLUP_PG_FULLTEXT_CONNECTION_STRING set)" [
 
-        // The two contract packs, bound to the companion.
+        // The contract packs, bound to the companion.
         ISparseIndexContract.tests "PostgresFullTextIndex" harness
+        ISparseIndexBatchContract.tests "PostgresFullTextIndex" harness
+        ISparseIndexLifecycleContract.tests "PostgresFullTextIndex" harness
 
         testList "readiness probe" [
             // The healthy binding probes one fixed, idempotently-created

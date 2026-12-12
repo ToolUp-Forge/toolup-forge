@@ -308,6 +308,8 @@
         <Compile Include="InProcess\PlatformTestingFrameworkTests.fs" />
         <Compile Include="InProcess\CitationNormaliserTests.fs" />
         <Compile Include="Contracts\ISparseIndexContract.fs" />
+        <Compile Include="Contracts\ISparseIndexBatchContract.fs" />
+        <Compile Include="Contracts\ISparseIndexLifecycleContract.fs" />
         <Compile Include="InProcess\InMemoryBM25IndexTests.fs" />
         <Compile Include="InProcess\IndexLifecycleTests.fs" />
         <Compile Include="InProcess\CrossIndexErasureConformanceTests.fs" />

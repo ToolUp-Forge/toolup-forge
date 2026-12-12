@@ -37,7 +37,16 @@ type private DocEntry = {
     Tokens: string array
     Content: string
     Metadata: Map<string, string>
-    DeletedAt: Nullable<DateTimeOffset>
+}
+
+[<CLIMutable>]
+type private TombstoneEntry = {
+    ChunkId: string
+    DeletedAt: DateTimeOffset
+    Length: int
+    Tokens: string array
+    Content: string
+    Metadata: Map<string, string>
 }
 
 /// `AnalyzerId` records which analyzer produced the persisted
@@ -55,6 +64,12 @@ type private DocEntry = {
 [<CLIMutable>]
 type private ScopeSnapshot = {
     Docs: DocEntry array
+    AnalyzerId: string
+}
+
+[<CLIMutable>]
+type private TombstoneSnapshot = {
+    Docs: TombstoneEntry array
     AnalyzerId: string
 }
 
@@ -86,10 +101,6 @@ type private ScopeIndex(analyzerId: string) =
 
     // chunkId → (tokens, length, content, metadata) — live documents only
     let docs = Dictionary<string, string array * int * string * Map<string, string>>()
-
-    // chunkId → (deletedAt, tokens, length, content, metadata) — soft-deleted tombstones
-    let tombstones =
-        Dictionary<string, DateTimeOffset * string array * int * string * Map<string, string>>()
 
     // term → (chunkId → term frequency) — live documents only
     let postings = Dictionary<string, Dictionary<string, int>>()
@@ -132,7 +143,6 @@ type private ScopeIndex(analyzerId: string) =
             length
 
     member _.Upsert(chunkId: string, analysed: AnalysedText, content: string, metadata: Map<string, string>) =
-        tombstones.Remove chunkId |> ignore
         let removedLength = removeFromPostings chunkId
 
         let tokens = expect "Upsert" analysed |> List.toArray
@@ -142,60 +152,34 @@ type private ScopeIndex(analyzerId: string) =
         docs[chunkId] <- (tokens, length, content, metadata)
         totalLength <- totalLength - int64 removedLength + int64 length
 
-    /// Soft-delete a live chunk by moving it into the tombstone map. Already-
-    /// tombstoned chunks keep their original timestamp so repeated deletes do
-    /// not extend the retention window. Returns `true` when state changed.
-    member _.SoftDelete(chunkId: string, deletedAt: DateTimeOffset) : bool =
+    /// Restore a previously tombstoned entry whose tokens were already analysed
+    /// with this index's analyzer.
+    member _.RestoreEntry
+        (chunkId: string, tokens: string array, length: int, content: string, metadata: Map<string, string>)
+        =
+        let removedLength = removeFromPostings chunkId
+        addToPostings chunkId tokens
+        docs[chunkId] <- (tokens, length, content, metadata)
+        totalLength <- totalLength - int64 removedLength + int64 length
+
+    /// Remove a live chunk and return its stored payload so the caller can
+    /// record a tombstone in the sidecar snapshot.
+    member _.Remove(chunkId: string) : (string array * int * string * Map<string, string>) option =
         match docs.TryGetValue chunkId with
-        | false, _ -> false
+        | false, _ -> None
         | true, (tokens, length, content, metadata) ->
             let removedLength = removeFromPostings chunkId
             docs.Remove chunkId |> ignore
             totalLength <- totalLength - int64 removedLength
-            tombstones[chunkId] <- (deletedAt, tokens, length, content, metadata)
-            true
+            Some(tokens, length, content, metadata)
 
-    /// Restore a tombstoned chunk to the live index. Returns `true` when state
-    /// changed.
-    member _.Restore(chunkId: string) : bool =
-        match tombstones.TryGetValue chunkId with
-        | false, _ -> false
-        | true, (_, tokens, length, content, metadata) ->
-            tombstones.Remove chunkId |> ignore
-            addToPostings chunkId tokens
-            docs[chunkId] <- (tokens, length, content, metadata)
-            totalLength <- totalLength + int64 length
-            true
-
-    /// Physically remove tombstones strictly older than `olderThan`.
-    member _.Vacuum(olderThan: DateTimeOffset) : int =
-        let expired = [
-            for KeyValue(chunkId, (deletedAt, _, _, _, _)) in tombstones do
-                if deletedAt < olderThan then
-                    yield chunkId
-        ]
-
-        for chunkId in expired do
-            tombstones.Remove chunkId |> ignore
-
-        expired.Length
-
-    /// Physically remove a chunk from both live postings and tombstones (used
-    /// by data-subject erasure).
-    member _.HardDelete(chunkId: string) =
-        let removedLength = removeFromPostings chunkId
-        docs.Remove chunkId |> ignore
-        totalLength <- totalLength - int64 removedLength
-        tombstones.Remove chunkId |> ignore
-
-    /// Drop every document and tombstone.
+    /// Drop every live document.
     member _.Clear() =
         docs.Clear()
-        tombstones.Clear()
         postings.Clear()
         totalLength <- 0L
 
-    member _.IsEmpty = docs.Count = 0 && tombstones.Count = 0
+    member _.IsEmpty = docs.Count = 0
 
     member _.DocCount = docs.Count
 
@@ -252,16 +236,6 @@ type private ScopeIndex(analyzerId: string) =
                 Tokens = tokens
                 Content = content
                 Metadata = metadata
-                DeletedAt = Nullable()
-            }
-        for KeyValue(chunkId, (deletedAt, tokens, length, content, metadata)) in tombstones do
-            {
-                ChunkId = chunkId
-                Length = length
-                Tokens = tokens
-                Content = content
-                Metadata = metadata
-                DeletedAt = Nullable deletedAt
             }
     |]
 
@@ -273,7 +247,6 @@ type private ScopeIndex(analyzerId: string) =
     /// caller can say so once, rather than per chunk.
     member _.LoadSnapshot(snapshot: ScopeSnapshot, reanalyse: string -> AnalysedText) : int =
         docs.Clear()
-        tombstones.Clear()
         postings.Clear()
         totalLength <- 0L
 
@@ -312,18 +285,113 @@ type private ScopeIndex(analyzerId: string) =
                     else
                         entry.Metadata
 
-                if entry.DeletedAt.HasValue then
-                    tombstones[entry.ChunkId] <- (entry.DeletedAt.Value, tokens, length, entry.Content, metadata)
-                else
-                    addToPostings entry.ChunkId tokens
-                    docs[entry.ChunkId] <- (tokens, length, entry.Content, metadata)
-                    totalLength <- totalLength + int64 length
+                addToPostings entry.ChunkId tokens
+                docs[entry.ChunkId] <- (tokens, length, entry.Content, metadata)
+                totalLength <- totalLength + int64 length
+
+        reanalysed
+
+/// Per-scope tombstone store persisted in a separate `bm25-tombstones.json`
+/// sidecar blob so deleted chunk text never survives at rest in `bm25.json`
+/// while soft-deleted chunks remain restorable across restarts until `Vacuum`,
+/// `Erase`, or `DeleteByScope`.
+type private TombstoneScope(analyzerId: string) =
+    let tombstones =
+        Dictionary<string, DateTimeOffset * string array * int * string * Map<string, string>>()
+
+    member _.Add
+        (
+            chunkId: string,
+            deletedAt: DateTimeOffset,
+            tokens: string array,
+            length: int,
+            content: string,
+            metadata: Map<string, string>
+        ) : bool =
+        if tombstones.ContainsKey chunkId then
+            false
+        else
+            tombstones[chunkId] <- (deletedAt, tokens, length, content, metadata)
+            true
+
+    member _.Remove(chunkId: string) : (string array * int * string * Map<string, string>) option =
+        match tombstones.TryGetValue chunkId with
+        | false, _ -> None
+        | true, (_, tokens, length, content, metadata) ->
+            tombstones.Remove chunkId |> ignore
+            Some(tokens, length, content, metadata)
+
+    member _.Vacuum(olderThan: DateTimeOffset) : int =
+        let expired = [
+            for KeyValue(chunkId, (deletedAt, _, _, _, _)) in tombstones do
+                if deletedAt < olderThan then
+                    yield chunkId
+        ]
+
+        for chunkId in expired do
+            tombstones.Remove chunkId |> ignore
+
+        expired.Length
+
+    member _.Clear() = tombstones.Clear()
+
+    member _.IsEmpty = tombstones.Count = 0
+
+    member _.Snapshot() : TombstoneEntry array = [|
+        for KeyValue(chunkId, (deletedAt, tokens, length, content, metadata)) in tombstones do
+            {
+                ChunkId = chunkId
+                DeletedAt = deletedAt
+                Length = length
+                Tokens = tokens
+                Content = content
+                Metadata = metadata
+            }
+    |]
+
+    member _.LoadSnapshot(snapshot: TombstoneSnapshot, reanalyse: string -> AnalysedText) : int =
+        tombstones.Clear()
+        let mutable reanalysed = 0
+
+        let snapshotAnalyzerId =
+            if isNull (box snapshot) || String.IsNullOrEmpty snapshot.AnalyzerId then
+                IdentityAnalyzerId
+            else
+                snapshot.AnalyzerId
+
+        let tokensMatch = snapshotAnalyzerId = analyzerId
+
+        if not (isNull (box snapshot)) && not (isNull snapshot.Docs) then
+            for entry in snapshot.Docs do
+                let stored = if isNull entry.Tokens then [||] else entry.Tokens
+
+                let tokens =
+                    if tokensMatch then
+                        stored
+                    else
+                        reanalysed <- reanalysed + 1
+                        (reanalyse entry.Content).Terms |> List.toArray
+
+                let length =
+                    if tokensMatch && entry.Length > 0 then
+                        entry.Length
+                    else
+                        tokens.Length
+
+                let metadata =
+                    if isNull (box entry.Metadata) then
+                        Map.empty
+                    else
+                        entry.Metadata
+
+                tombstones[entry.ChunkId] <- (entry.DeletedAt, tokens, length, entry.Content, metadata)
 
         reanalysed
 
 // ─── In-memory sparse index ───────────────────────────────────────
 
 let private layout = SnapshotLayout.rag "bm25.json"
+let private tombstoneLayout = SnapshotLayout.rag "bm25-tombstones.json"
 
 /// In-memory BM25 sparse index backed by `IBlobStorage` for persistence, over
 /// the shared `ScopedSnapshotIndex` (the same hydration, flush and corruption
@@ -396,37 +464,67 @@ type InMemoryBM25Index
         idx, reanalysed > 0
 
     /// A scope that holds no document persists no rows: its blob is deleted.
-    let snapshot (_: VectorScope) (idx: ScopeIndex) =
+    let snapshot (_: VectorScope) (idx: ScopeIndex) : ScopeSnapshot option =
         if idx.IsEmpty then
             None
         else
             Some {
-                Docs = idx.Snapshot()
+                ScopeSnapshot.Docs = idx.Snapshot()
                 AnalyzerId = analyzer.Id
             }
 
+    let snapshotPolicy =
+        SnapshotPolicy.create {
+            Policy =
+                corruptPolicy
+                |> Option.defaultWith (fun () -> CorruptPolicy.resolveWith ConfigResolution.tryValue)
+            Telemetry = telemetry
+            AuditLog = defaultArg auditLog (NoOpAuditLog() :> IAuditLog)
+            Notifications = notifications
+        }
+        |> fun policy -> {
+            policy with
+                FlushIntervalMs = defaultArg flushIntervalMs 2000
+        }
+
     let index =
         new ScopedSnapshotIndex<ScopeSnapshot, ScopeIndex>(
-            storage
-            , layout
-            , BlobCodec.json<ScopeSnapshot>
-            , (fun _ -> ScopeIndex(analyzer.Id))
-            , materialise
-            , snapshot
-            , SnapshotPolicy.create {
-                Policy =
-                    corruptPolicy
-                    |> Option.defaultWith (fun () -> CorruptPolicy.resolveWith ConfigResolution.tryValue)
-                Telemetry = telemetry
-                AuditLog = defaultArg auditLog (NoOpAuditLog() :> IAuditLog)
-                Notifications = notifications
-              }
-              |> fun policy -> {
-                  policy with
-                      FlushIntervalMs = defaultArg flushIntervalMs 2000
-              }
-            , "InMemoryBM25Index"
-            , log
+            storage,
+            layout,
+            BlobCodec.json<ScopeSnapshot>,
+            (fun _ -> ScopeIndex(analyzer.Id)),
+            materialise,
+            snapshot,
+            snapshotPolicy,
+            "InMemoryBM25Index",
+            log
+        )
+
+    let materialiseTombstones (_: VectorScope) (snapshot: TombstoneSnapshot) =
+        let scopeTombstones = TombstoneScope(analyzer.Id)
+        let reanalysed = scopeTombstones.LoadSnapshot(snapshot, analyse)
+        scopeTombstones, reanalysed > 0
+
+    let snapshotTombstones (_: VectorScope) (scopeTombstones: TombstoneScope) : TombstoneSnapshot option =
+        if scopeTombstones.IsEmpty then
+            None
+        else
+            Some {
+                TombstoneSnapshot.Docs = scopeTombstones.Snapshot()
+                AnalyzerId = analyzer.Id
+            }
+
+    let tombstoneIndex =
+        new ScopedSnapshotIndex<TombstoneSnapshot, TombstoneScope>(
+            storage,
+            tombstoneLayout,
+            BlobCodec.json<TombstoneSnapshot>,
+            (fun _ -> TombstoneScope(analyzer.Id)),
+            materialiseTombstones,
+            snapshotTombstones,
+            snapshotPolicy,
+            "InMemoryBM25Index.Tombstones",
+            log
         )
 
     /// Id of the composed analyzer — `SparseAnalysis.IdentityAnalyzerId` when
@@ -437,7 +535,10 @@ type InMemoryBM25Index
 
     /// Load the platform and deployment scopes now (see
     /// `ScopedSnapshotIndex.Start`).
-    member _.Start() = index.Start()
+    member _.Start() = async {
+        do! index.Start()
+        do! tombstoneIndex.Start()
+    }
 
     /// The postings are this process's in-memory maps, flushed
     /// to blob storage but searched from memory: each replica holds its own.
@@ -447,15 +548,19 @@ type InMemoryBM25Index
 
     interface ISparseIndex with
 
-        member _.Upsert scope chunkId chunk =
+        member _.Upsert scope chunkId chunk = async {
             let analysed = analyse chunk.Content
 
-            index.Mutate(
-                scope,
-                fun idx ->
-                    idx.Upsert(chunkId, analysed, chunk.Content, chunk.Metadata)
-                    (), true
-            )
+            do!
+                index.Mutate(
+                    scope,
+                    fun idx ->
+                        idx.Upsert(chunkId, analysed, chunk.Content, chunk.Metadata)
+                        (), true
+                )
+
+            do! tombstoneIndex.Mutate(scope, fun t -> (), (t.Remove chunkId).IsSome)
+        }
 
         member _.Search scopes query topK = async {
             for scope in scopes do
@@ -488,23 +593,44 @@ type InMemoryBM25Index
                     |> List.truncate topK
         }
 
-        member _.DeleteByScope scope =
-            index.Mutate(
-                scope,
-                fun idx ->
-                    idx.Clear()
-                    (), true
-            )
+        member _.DeleteByScope scope = async {
+            do!
+                index.Mutate(
+                    scope,
+                    fun idx ->
+                        idx.Clear()
+                        (), true
+                )
 
-        member _.DeleteChunk scope chunkId =
+            do!
+                tombstoneIndex.Mutate(
+                    scope,
+                    fun t ->
+                        t.Clear()
+                        (), true
+                )
+        }
+
+        member _.DeleteChunk scope chunkId = async {
             let deletedAt = DateTimeOffset.UtcNow
 
-            index.Mutate(
-                scope,
-                fun idx ->
-                    let changed = idx.SoftDelete(chunkId, deletedAt)
-                    (), changed
-            )
+            let! removed =
+                index.Mutate(
+                    scope,
+                    fun idx ->
+                        let entry = idx.Remove chunkId
+                        entry, entry.IsSome
+                )
+
+            match removed with
+            | Some(tokens, length, content, metadata) ->
+                do!
+                    tombstoneIndex.Mutate(
+                        scope,
+                        fun t -> (), t.Add(chunkId, deletedAt, tokens, length, content, metadata)
+                    )
+            | None -> ()
+        }
 
         member _.Erase(scope, subjectUserId, policy, dryRun) = async {
             // Same matching contract as `IVectorStore.eraseSubject`: the
@@ -528,25 +654,51 @@ type InMemoryBM25Index
                 // A snapshot that exists but cannot be read is the
                 // interface's own typed failure, which the orchestrator retries.
                 let! erased =
-                    index.Mutate(
-                        scope,
-                        fun idx ->
-                            let matched =
-                                idx.Snapshot()
-                                |> Array.filter (fun entry ->
-                                    entry.Content.Contains subjectUserId.Value
-                                    || entry.Metadata |> Map.exists (fun _ v -> v.Contains subjectUserId.Value))
-                                |> Array.map _.ChunkId
+                    async {
+                        let! liveEmpty, liveCount, liveErased =
+                            index.Mutate(
+                                scope,
+                                fun idx ->
+                                    let matched =
+                                        idx.Snapshot()
+                                        |> Array.filter (fun entry ->
+                                            entry.Content.Contains subjectUserId.Value
+                                            || entry.Metadata |> Map.exists (fun _ v -> v.Contains subjectUserId.Value))
+                                        |> Array.map _.ChunkId
 
-                            let empty = idx.IsEmpty
-                            let erase = not dryRun && not (Array.isEmpty matched)
+                                    let empty = idx.IsEmpty
+                                    let erase = not dryRun && not (Array.isEmpty matched)
 
-                            if erase then
-                                for chunkId in matched do
-                                    idx.HardDelete chunkId
+                                    if erase then
+                                        for chunkId in matched do
+                                            idx.Remove chunkId |> ignore
 
-                            (empty, matched.Length, erase), erase
-                    )
+                                    (empty, matched.Length, erase), erase
+                            )
+
+                        let! tombEmpty, tombCount, tombErased =
+                            tombstoneIndex.Mutate(
+                                scope,
+                                fun t ->
+                                    let matched =
+                                        t.Snapshot()
+                                        |> Array.filter (fun entry ->
+                                            entry.Content.Contains subjectUserId.Value
+                                            || entry.Metadata |> Map.exists (fun _ v -> v.Contains subjectUserId.Value))
+                                        |> Array.map _.ChunkId
+
+                                    let empty = t.IsEmpty
+                                    let erase = not dryRun && not (Array.isEmpty matched)
+
+                                    if erase then
+                                        for chunkId in matched do
+                                            t.Remove chunkId |> ignore
+
+                                    (empty, matched.Length, erase), erase
+                            )
+
+                        return liveEmpty && tombEmpty, liveCount + tombCount, liveErased || tombErased
+                    }
                     |> Async.Catch
 
                 match erased with
@@ -566,49 +718,103 @@ type InMemoryBM25Index
         member _.UpsertBatch scope chunks =
             match chunks with
             | [] -> async.Return()
-            | _ ->
+            | _ -> async {
                 let prepared =
                     chunks
                     |> List.map (fun (chunkId, chunk) -> chunkId, analyse chunk.Content, chunk)
 
-                index.Mutate(
-                    scope,
-                    fun idx ->
-                        for chunkId, analysed, chunk in prepared do
-                            idx.Upsert(chunkId, analysed, chunk.Content, chunk.Metadata)
+                do!
+                    index.Mutate(
+                        scope,
+                        fun idx ->
+                            for chunkId, analysed, chunk in prepared do
+                                idx.Upsert(chunkId, analysed, chunk.Content, chunk.Metadata)
 
-                        (), true
-                )
+                            (), true
+                    )
+
+                do!
+                    tombstoneIndex.Mutate(
+                        scope,
+                        fun t ->
+                            let mutable anyCleared = false
+
+                            for chunkId, _, _ in prepared do
+                                if (t.Remove chunkId).IsSome then
+                                    anyCleared <- true
+
+                            (), anyCleared
+                    )
+              }
 
         member _.DeleteBatch scope chunkIds =
             match chunkIds with
             | [] -> async.Return()
-            | _ ->
+            | _ -> async {
                 let deletedAt = DateTimeOffset.UtcNow
 
-                index.Mutate(
-                    scope,
-                    fun idx ->
-                        let mutable anyChanged = false
+                let! removed =
+                    index.Mutate(
+                        scope,
+                        fun idx ->
+                            let removedEntries = ResizeArray()
 
-                        for chunkId in chunkIds do
-                            if idx.SoftDelete(chunkId, deletedAt) then
-                                anyChanged <- true
+                            for chunkId in chunkIds do
+                                match idx.Remove chunkId with
+                                | Some payload -> removedEntries.Add(chunkId, payload)
+                                | None -> ()
 
-                        (), anyChanged
-                )
+                            removedEntries.ToArray(), removedEntries.Count > 0
+                    )
+
+                if removed.Length > 0 then
+                    do!
+                        tombstoneIndex.Mutate(
+                            scope,
+                            fun t ->
+                                let mutable anyAdded = false
+
+                                for chunkId, (tokens, length, content, metadata) in removed do
+                                    if t.Add(chunkId, deletedAt, tokens, length, content, metadata) then
+                                        anyAdded <- true
+
+                                (), anyAdded
+                        )
+              }
 
     interface ISparseIndexLifecycle with
-        member _.RestoreChunk scope chunkId =
-            index.Mutate(scope, fun idx -> (), idx.Restore chunkId)
+        member _.RestoreChunk scope chunkId = async {
+            let! restored =
+                tombstoneIndex.Mutate(
+                    scope,
+                    fun t ->
+                        let entry = t.Remove chunkId
+                        entry, entry.IsSome
+                )
+
+            match restored with
+            | Some(tokens, length, content, metadata) ->
+                do!
+                    index.Mutate(
+                        scope,
+                        fun idx ->
+                            idx.RestoreEntry(chunkId, tokens, length, content, metadata)
+                            (), true
+                    )
+            | None -> ()
+        }
 
         member _.Vacuum scope olderThan =
-            index.Mutate(
+            tombstoneIndex.Mutate(
                 scope,
-                fun idx ->
-                    let removed = idx.Vacuum olderThan
+                fun t ->
+                    let removed = t.Vacuum olderThan
                     removed, removed > 0
             )
 
     interface IDisposable with
-        member _.Dispose() = (index :> IDisposable).Dispose()
+        member _.Dispose() =
+            try
+                (index :> IDisposable).Dispose()
+            finally
+                (tombstoneIndex :> IDisposable).Dispose()
