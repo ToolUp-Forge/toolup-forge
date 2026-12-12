@@ -24,6 +24,14 @@ resolves any `NarrativeValue` placeholders through the `FactExport`
 disclosure door ([facts.md](facts.md)), runs the renderer, and returns the
 bytes inline or as a stored blob by byte budget.
 
+**With no disclosure gate, cited figures are withheld.** The handler built without a gate
+(`ReportApiHandler.create`, or `resolveValuesFor` with no disclosure) has nothing that can clear a fact for
+`FactExport`, so every figure a narrative cites is replaced by the marker naming
+`FactDisclosureVerdict.NoDisclosureGateRef` and listed in the report's withheld-values section, never served. This
+holds for the report API, the reporting AI tool and a scheduled report's file alike; a narrative citing no fact renders
+as before. Compose the fact tier's gate for figures to leave
+([the migration page](../migrations/1642-report-rendering-withholds-with-no-disclosure-gate.md)).
+
 | Format | Rendered by |
 |---|---|
 | `Markdown` / `Html` | in-process, zero-dependency renderers in `ToolUp.Reporting.Core` |
@@ -392,8 +400,17 @@ reports no edition is delivered on every run.
 **Where to read it.** A producer may name the page its report is read at, as a path
 (`ReportProducer.withReadAt "/insights/latest"`, or `ReportProducerRun.readAt` inside its resolve). The
 email then carries `ReportSubscriptionJobDeps.PublicBaseUrl` (the deployment's `ServerConfig.PublicBaseUrl`)
-followed by that path. With no base URL, or no path, the email is unchanged. A whole URL named as the path is
-not linked, and the run row's warning says so.
+followed by that path. With no path the email is unchanged. A path with no base URL is not linked, since a host name is
+never invented, and the run row's warning names the setting (`TOOLUP_PUBLIC_BASE_URL`); a whole URL named as the path
+is not linked either, and the warning says why.
+
+**A permalink to what was delivered.** `ReportProducer.withPermalink "insights/by-id/{id}" "id"` names a page whose
+`{id}` segment is filled, on every run, with the id the delivered narrative is stored under
+(`ReportProducerRun.narrativeId`; both grounded producers note it). Each email then links to the narrative it
+announces, read by id on a declared permalink page, and keeps doing so after a newer narrative is published. A run that
+notes no stored narrative carries no link, and its row says so. A route without the `{id}` segment is refused where the
+producer is built. A composition asks for either link by naming the page on its subscription (`page`,
+`server-app-host` 8.13).
 
 **A delivery that reached nobody is visible.** A recipient with no address at the scope is skipped; when no
 recipient has one, the run fails terminally, naming that. When the notification sink skips every recipient

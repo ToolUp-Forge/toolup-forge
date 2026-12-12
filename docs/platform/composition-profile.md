@@ -9,7 +9,7 @@ layers, companion slots and settings forge composes, registered as found on forg
 
 ## Which profile version this release satisfies
 
-**This release of forge satisfies `server-app-host` 8.12**, the version in `spec/composition-profile.md`, its
+**This release of forge satisfies `server-app-host` 8.13**, the version in `spec/composition-profile.md`, its
 registry and its fixture manifest. The profile is versioned with the surface it describes, so the version a forge
 release satisfies is the one in that release's own `spec/` folder. Pin a profile version, not a forge commit; a
 profile version moves only when its vocabulary does (§P1 of the profile).
@@ -369,6 +369,18 @@ captured route, a capture its page's route lacks and one page named twice stay `
 page on a run published under no address is `narrative-malformed`. It is additive: a composition without the member
 keeps its verdict and its meaning.
 
+8.13 lets a standing subscription name the page its report is read at (§P3.14, §P4.123): the OPTIONAL member `page`, a
+page the narrative of the subscription's producer serves as its latest or by permalink. The delivered email links to it
+under `ServerConfig.PublicBaseUrl`. An evaluator reduces a permalink page to `ReportProducer.withPermalink` over the
+page's route and capture, which fills the capture on every run with the id the delivered narrative is stored under
+(`ReportProducerRun.narrativeId`, noted by both grounded producers), so the link opens that narrative through the
+permalink page's by-id read whatever is published after it; a latest page reduces to `ReportProducer.withReadAt` over
+its route. The link rides the producer, so a subscription naming a page is given a producer registration of its own.
+With no public base URL the email carries no link, the run's row names the setting, and the evaluator states a start-up
+finding naming the subscription and the setting. One class is new: a page the producer's narrative does not serve, or
+serves dated, is `subscription-page-undeclared`. Both reporting functions are additions; no record or union changes, and
+a composition without the member keeps its verdict and its meaning.
+
 ## How the check works
 
 `CompositionProfileSurfaceTests`, in the Platform test pack that `verify.ps1` runs, is the profile's §P7 gate. It is a
@@ -453,7 +465,8 @@ zone is bound to nothing: forge realises no narrative cadence.
 
 **A subscription's audience.** `standingSubscription.audience` is bound to `StandingReportSubscription.Audience` and
 `standingSubscription.operationalRecipients` and `standingSubscription.operationalRecipientsSetting` to
-`SubscriptionAudience.OperationalRecipientUserIds`, each of which must resolve.
+`SubscriptionAudience.OperationalRecipientUserIds`, and `standingSubscription.page` to `ReportProducer.withPermalink`,
+each of which must resolve.
 
 **The answer gate.** Each token of `answerGate.mode` is bound to a case of `AnswerGateMode`, and the binding names the
 case a composition with no gate means, which must be the case `off` is bound to. Every case of that union must be one of
