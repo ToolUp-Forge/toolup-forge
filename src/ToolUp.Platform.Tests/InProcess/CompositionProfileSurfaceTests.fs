@@ -309,6 +309,7 @@ let private tokenSections = [
     "§P2.31 `declassificationRoutine.budget.epoch`", "declassificationRoutine.budget.epoch"
     "§P2.32 `declassificationRoutine.budget.withholdCharge`", "declassificationRoutine.budget.withholdCharge"
     "§P2.33 `modelledFacts.backend`", "modelledFacts.backend"
+    "§P2.34 `groundedNarrative.pages.form`", "groundedNarrative.pages.form"
 ]
 
 let documentFindings (p: Profile) : string list = [
@@ -1779,6 +1780,23 @@ let private knowledgeUndeclaredFaults (doc: JsonElement) : (string * string) lis
                 str "id" n |> Option.defaultValue "?", entry
 ]
 
+/// The pages a narrative serves, as (page id, form, capture) in the order written: its `page`, served `latest`, or
+/// `dated` by its `pageCapture`, then each entry of its `pages` (§P3.4). Both forms are read, so a narrative carrying
+/// both is held to every page it names.
+let private servedPages (n: JsonElement) : (string * string * string option) list = [
+    match str "page" n with
+    | Some page ->
+        match str "pageCapture" n with
+        | Some capture -> page, "dated", Some capture
+        | None -> page, "latest", None
+    | None -> ()
+
+    for entry in elements "pages" n do
+        match str "page" entry with
+        | Some page -> page, str "form" entry |> Option.defaultValue "?", str "capture" entry
+        | None -> ()
+]
+
 /// §P4.99, as (narrative id, entry): each read §P4.98 admits whose collection's audience does not
 /// admit every reader the narrative reaches.
 let private knowledgeForbiddenFaults (doc: JsonElement) : (string * string) list = [
@@ -1821,9 +1839,10 @@ let private knowledgeForbiddenFaults (doc: JsonElement) : (string * string) list
 
         let identifiedOnly =
             str "surface" n |> Option.exists inside.Contains
-            && (str "page" n
-                |> Option.bind pageAudience.TryFind
-                |> Option.forall (fun a -> a <> "public" && a <> "publication"))
+            && (servedPages n
+                |> List.forall (fun (page, _, _) ->
+                    pageAudience.TryFind page
+                    |> Option.forall (fun a -> a <> "public" && a <> "publication")))
             && not (emailed.Contains id)
 
         for entry in reads do
@@ -1940,9 +1959,19 @@ let private routeCaptures (route: string) : string list =
             None)
     |> List.ofArray
 
-/// §P4.23, as (fault, narrative or page id). The fault names which way the narrative fails the rule: a captured page
-/// selected by no capture, a capture its page's route lacks, a capture beside no page, or a page two narratives name.
-let private narrativePageFaults (doc: JsonElement) : (string * string) list = [
+/// The classes §P4.23 refuses under, each with the faults it names. A narrative's pages fail the rule in one of these
+/// ways: a latest page at a captured route, a capture its page's route lacks, a capture beside no page, a page two
+/// narratives (or one narrative twice) name, two pages of one form, a dated or permalink page selected by no capture, or
+/// the set beside the single-page member.
+let private narrativePageClasses = [
+    "narrative-page-invalid", [ "captured-route"; "capture-undeclared"; "page-twice" ]
+    "narrative-page-form-twice", [ "form-twice" ]
+    "narrative-page-capture-absent", [ "capture-absent" ]
+    "narrative-pages-beside-page", [ "pages-beside-page" ]
+]
+
+/// §P4.23, as (class, fault, narrative or page id), over every page a narrative serves in either form (§P3.4).
+let private narrativePageFaults (doc: JsonElement) : (string * string * string) list = [
     let routes =
         nodesOfKind "pageRef" doc
         |> List.choose (fun p -> Option.map2 (fun id route -> id, route) (str "id" p) (str "route" p))
@@ -1953,21 +1982,40 @@ let private narrativePageFaults (doc: JsonElement) : (string * string) list = [
     for n in narratives do
         let id = str "id" n |> Option.defaultValue "?"
 
-        match str "page" n, str "pageCapture" n with
-        | None, Some _ -> "capture-without-page", id
-        | Some page, capture ->
-            match routes.TryFind page, capture with
-            | Some route, None when not (routeCaptures route).IsEmpty -> "captured-route", id
-            | Some route, Some name when not (List.contains name (routeCaptures route)) -> "capture-undeclared", id
-            | _ -> ()
-        | None, None -> ()
+        if (prop "page" n).IsNone && (prop "pageCapture" n).IsSome then
+            "narrative-page-invalid", "capture-without-page", id
 
-    for page, count in narratives |> List.choose (str "page") |> List.countBy (fun page -> page) do
+        if (prop "page" n).IsSome && (prop "pages" n).IsSome then
+            "narrative-pages-beside-page", "pages-beside-page", id
+
+        for page, form, capture in servedPages n do
+            match form, capture with
+            | ("dated" | "permalink"), None -> "narrative-page-capture-absent", "capture-absent", id
+            | _ ->
+                match routes.TryFind page, capture with
+                | Some route, None when not (routeCaptures route).IsEmpty ->
+                    "narrative-page-invalid", "captured-route", id
+                | Some route, Some name when not (List.contains name (routeCaptures route)) ->
+                    "narrative-page-invalid", "capture-undeclared", id
+                | _ -> ()
+
+        for _, count in
+            elements "pages" n
+            |> List.choose (str "form")
+            |> List.countBy (fun form -> form) do
+            if count > 1 then
+                "narrative-page-form-twice", "form-twice", id
+
+    for page, count in
+        narratives
+        |> List.collect servedPages
+        |> List.map (fun (page, _, _) -> page)
+        |> List.countBy (fun page -> page) do
         if count > 1 then
-            "page-twice", page
+            "narrative-page-invalid", "page-twice", page
 ]
 
-/// §P4.24's clause for `address` and `pageCapture`, as (fault, narrative id).
+/// §P4.24's clause for `address`, `pageCapture` and a dated page, as (fault, narrative id).
 let private addressShapeFaults (doc: JsonElement) : (string * string) list = [
     for n in nodesOfKind "groundedNarrative" doc do
         let id = str "id" n |> Option.defaultValue "?"
@@ -1987,18 +2035,32 @@ let private addressShapeFaults (doc: JsonElement) : (string * string) list = [
         | Some _ when (prop "address" n).IsNone -> "capture-without-address", id
         | Some _ when str "pageCapture" n |> Option.forall ((=) "") -> "capture-blank", id
         | _ -> ()
+
+        if
+            (prop "address" n).IsNone
+            && elements "pages" n |> List.exists (fun e -> str "form" e = Some "dated")
+        then
+            "dated-without-address", id
 ]
 
-/// §P4.23 and §P4.24's address clause, executed over every vector. A `narrative-page-invalid` vector must fail §P4.23
-/// and not the clause, a `narrative-malformed` vector must not fail §P4.23, every other vector passes both, a
-/// `narrative-page-invalid` vector must select by a capture its page cannot carry and a `narrative-malformed` vector
-/// fail the clause, and the accepted vectors must carry a narrative selecting its page's narrative by a capture and one
-/// published under an address with no page, so a vector accepted or refused for the wrong reason goes red.
+/// §P4.23 and §P4.24's address clause, executed over every vector. A vector refused under one of §P4.23's classes must
+/// fail §P4.23 under that class only and not the clause, a `narrative-malformed` vector must not fail §P4.23, and every
+/// other vector passes both; each fault §P4.23 names must be exhibited by a vector refused under its class, the clause's
+/// dated-page fault by a `narrative-malformed` vector, and the accepted vectors must carry a narrative selecting its
+/// page's narrative by a capture, one published under an address with no page, and one serving a latest, a dated and a
+/// permalink page over one run, so a vector accepted or refused for the wrong reason goes red.
 let narrativeAddressFindings (p: Profile) (read: string -> JsonElement) : string list = [
+    let classes = narrativePageClasses |> List.map fst
+    let registered = strings (prop "refusalClasses" p.Registry)
+
+    for c in classes do
+        if not (List.contains c registered) then
+            sprintf "%s: §P4.23 refuses under it, and the registry does not list it" c
+
     let mutable captured = false
     let mutable unpaged = false
-    let mutable captureRefused = false
-    let mutable shapeRefused = false
+    let mutable everyForm = false
+    let exhibited = Collections.Generic.HashSet<string>()
 
     for e in vectorEntries p do
         let id = str "id" e |> Option.defaultValue "?"
@@ -2007,27 +2069,27 @@ let narrativeAddressFindings (p: Profile) (read: string -> JsonElement) : string
         let shape = addressShapeFaults doc
 
         match str "reject" e with
-        | Some "narrative-page-invalid" ->
-            if page.IsEmpty then
-                sprintf "%s: refused as narrative-page-invalid, and it meets that rule" id
+        | Some refusal when List.contains refusal classes ->
+            if page |> List.exists (fun (c, _, _) -> c = refusal) |> not then
+                sprintf "%s: refused as %s, and it meets that rule" id refusal
+
+            for c, fault, at in page do
+                if c = refusal then
+                    exhibited.Add fault |> ignore
+                else
+                    sprintf "%s: refused as %s, and it also fails %s (%s at %s)" id refusal c fault at
 
             if not shape.IsEmpty then
-                sprintf "%s: refused as narrative-page-invalid, and it also fails narrative-malformed: %A" id shape
-
-            if
-                page
-                |> List.exists (fun (fault, _) -> fault = "capture-undeclared" || fault = "capture-without-page")
-            then
-                captureRefused <- true
+                sprintf "%s: refused as %s, and it also fails narrative-malformed: %A" id refusal shape
         | Some "narrative-malformed" ->
-            if not shape.IsEmpty then
-                shapeRefused <- true
+            for fault, _ in shape do
+                exhibited.Add fault |> ignore
 
             if not page.IsEmpty then
-                sprintf "%s: refused as narrative-malformed, and it also fails narrative-page-invalid: %A" id page
+                sprintf "%s: refused as narrative-malformed, and it also fails §P4.23: %A" id page
         | _ ->
             if not page.IsEmpty then
-                sprintf "%s: narrative-page-invalid refuses it, and the vector does not say so: %A" id page
+                sprintf "%s: §P4.23 refuses it, and the vector does not say so: %A" id page
 
             if not shape.IsEmpty then
                 sprintf "%s: narrative-malformed refuses it, and the vector does not say so: %A" id shape
@@ -2037,21 +2099,73 @@ let narrativeAddressFindings (p: Profile) (read: string -> JsonElement) : string
                     if (prop "pageCapture" n).IsSome then
                         captured <- true
 
-                    if (prop "address" n).IsSome && (prop "page" n).IsNone then
+                    if (prop "address" n).IsSome && servedPages n |> List.isEmpty then
                         unpaged <- true
 
-    if not captureRefused then
-        "no narrative-page-invalid vector selects by a capture its page cannot carry, so §P4.23's 7.13 clause went untested"
+                    let forms = elements "pages" n |> List.choose (str "form") |> Set.ofList
 
-    if not shapeRefused then
-        "no narrative-malformed vector fails §P4.24's address clause, so it went untested"
+                    if forms = set [ "latest"; "dated"; "permalink" ] then
+                        everyForm <- true
+
+    for c, faults in narrativePageClasses do
+        for fault in faults do
+            if not (exhibited.Contains fault) then
+                sprintf "no %s vector exhibits the fault %s, so that clause of §P4.23 went untested" c fault
+
+    for fault in [ "address"; "capture-without-address"; "dated-without-address" ] do
+        if not (exhibited.Contains fault) then
+            sprintf "no narrative-malformed vector exhibits §P4.24's %s fault, so that clause went untested" fault
 
     if not captured then
         "no accepted narrative selects its page's narrative by a capture, so §P3.4's pageCapture went untested"
 
     if not unpaged then
         "no accepted narrative is published under an address beside no page, so §P3.4's address went untested"
+
+    if not everyForm then
+        "no accepted narrative serves a latest, a dated and a permalink page over one run, so §P3.4's pages went untested"
 ]
+
+/// The forms the surface binding gives a narrative's pages that select by a capture, each with the case of forge's
+/// capture union it reduces to (§P3.4).
+let private pageForms (binding: JsonElement) : (string * string) list =
+    prop "groundedNarrative" binding
+    |> Option.bind (prop "pages")
+    |> Option.bind (prop "forms")
+    |> members
+    |> List.map (fun (form, case) ->
+        form,
+        (if case.ValueKind = JsonValueKind.String then
+             case.GetString()
+         else
+             "?"))
+
+/// What a composition's narratives reduce to on forge's declared pages (§P3.4), as (narrative id, page id, capture):
+/// one per page each narrative serves, in either form, with the capture its `ServedNarrative` selects the narrative by.
+/// The capture is made from the case the surface binding gives the page's form and the entry's capture name, and is
+/// `None` for a form the binding gives no case, the latest.
+let reduceNarrativePages
+    (binding: JsonElement)
+    (doc: JsonElement)
+    : (string * string * ToolUp.PublicRendering.NarrativeCapture option) list =
+    let forms = pageForms binding |> Map.ofList
+
+    let cases =
+        FSharpType.GetUnionCases typeof<ToolUp.PublicRendering.NarrativeCapture>
+        |> Array.map (fun c -> c.Name, c)
+        |> Map.ofArray
+
+    [
+        for n in nodesOfKind "groundedNarrative" doc do
+            for page, form, capture in servedPages n do
+                let served =
+                    match forms.TryFind form |> Option.bind cases.TryFind, capture with
+                    | Some case, Some name ->
+                        Some(FSharpValue.MakeUnion(case, [| box name |]) :?> ToolUp.PublicRendering.NarrativeCapture)
+                    | _ -> None
+
+                str "id" n |> Option.defaultValue "?", page, served
+    ]
 
 // ── 3i. an answer gate ───────────────────────────────────────────────
 
@@ -4688,6 +4802,7 @@ let surfaceFindings (p: Profile) (surface: Surface) : string list = [
         [
             "groundedNarrative.address"
             "groundedNarrative.pageCapture"
+            "groundedNarrative.pages"
             "pageRef.id"
             "standingSubscription.timeZone"
             "dataDelivery.timeZone"
@@ -4710,6 +4825,36 @@ let surfaceFindings (p: Profile) (surface: Surface) : string list = [
 
             yield! resolveTarget path target
         | None -> sprintf "%s: the surface binding names nothing it reduces to" path
+
+    // A narrative's pages: every form the registry registers is bound, the uncaptured one to no capture and every other
+    // to a case of the capture union its served narrative selects by, and every case of that union is a form's.
+    let pages = prop "groundedNarrative" b |> Option.bind (prop "pages")
+    let forms = pageForms b
+
+    yield!
+        both
+            "groundedNarrative.pages forms"
+            ("the registry", registryTokens "groundedNarrative.pages.form")
+            ("the surface binding",
+             (forms |> List.map fst)
+             @ (pages |> Option.bind (str "uncaptured") |> Option.toList))
+
+    match pages |> Option.bind (prop "capture") with
+    | None -> "groundedNarrative.pages: the binding names no union its forms reduce to"
+    | Some capture ->
+        match
+            resolveType
+                (str "assembly" capture |> Option.defaultValue "?")
+                (str "type" capture |> Option.defaultValue "?")
+        with
+        | Error msg -> sprintf "groundedNarrative.pages: %s" msg
+        | Ok t when not (FSharpType.IsUnion t) -> sprintf "groundedNarrative.pages: %s is not a union" t.FullName
+        | Ok t ->
+            yield!
+                both
+                    "groundedNarrative.pages captures"
+                    (t.FullName, FSharpType.GetUnionCases t |> Array.map _.Name |> List.ofArray)
+                    ("the surface binding", forms |> List.map snd)
 
     // Browser history and the Administration area: each token reduces to a case of the client's field, and every
     // case is a token or the absent member.
@@ -6570,6 +6715,30 @@ let tests =
             expectNone (narrativeAddressFindings p (readVector p))
         }
 
+        test "a narrative's pages reduce to the capture each form selects by, and the single-page form as before" {
+            let p = load ()
+
+            let reduce vector =
+                reduceNarrativePages p.Binding (readVector p (sprintf "profile-server-app-host/%s.json" vector))
+
+            Expect.equal
+                (reduce "grounded-narrative-pages")
+                [
+                    "daily-insights", "insights-latest", None
+                    "daily-insights", "insights-day", Some(ToolUp.PublicRendering.NarrativeCapture.ByAddress "date")
+                    "daily-insights", "insights-permalink", Some(ToolUp.PublicRendering.NarrativeCapture.ById "id")
+                    "board-briefing", "board", None
+                ]
+                "a latest page serves the run's newest narrative, a dated one selects by address, a permalink by stored id"
+
+            Expect.equal
+                (reduce "grounded-narrative-addressed")
+                [
+                    "daily-insights", "reports", Some(ToolUp.PublicRendering.NarrativeCapture.ByAddress "date")
+                ]
+                "a narrative in the single-page form reduces as its page and pageCapture did before the set"
+        }
+
         test "an answer gate names a registered mode, over model inference, and verifies only over a fact tier" {
             let p = load ()
             expectNone (answerGateFindings p (readVector p))
@@ -7685,6 +7854,36 @@ let tests =
                 surfaceFindings
                     (withBinding (fun t -> t.Replace("\"member\": \"Id\"", "\"member\": \"PlantedId\"")))
                     surface
+                // a narrative's pages: bound wrongly, or a vector accepted or refused for the wrong reason.
+                "a narrative's pages bound to no member",
+                surfaceFindings
+                    (withBinding (fun t -> t.Replace("\"member\": \"Narrative\"", "\"member\": \"PlantedNarrative\"")))
+                    surface
+                "a page form nobody bound",
+                surfaceFindings
+                    (withBinding (fun t -> t.Replace("\"permalink\": \"ById\"", "\"planted\": \"ById\"")))
+                    surface
+                "a page form bound to no case of the capture union",
+                surfaceFindings
+                    (withBinding (fun t -> t.Replace("\"dated\": \"ByAddress\"", "\"dated\": \"ByPlanted\"")))
+                    surface
+                "the accepted permalink page selecting by no capture",
+                addressWith "grounded-narrative-pages" [ ",\"capture\":\"id\"", "" ]
+                "the accepted narrative serving two latest pages",
+                addressWith "grounded-narrative-pages" [
+                    "\"form\":\"permalink\",\"capture\":\"id\"", "\"form\":\"latest\""
+                ]
+                "the form-twice vector made whole",
+                addressWith "reject-narrative-page-form-twice" [
+                    "{\"page\":\"insights-week\",\"form\":\"dated\",\"capture\":\"date\"},", ""
+                ]
+                "the beside-page vector without its single page",
+                addressWith "reject-narrative-pages-beside-page" [ "\"page\":\"board\",", "" ]
+                "the page-twice vector naming its own page",
+                addressWith "reject-narrative-pages-page-twice" [
+                    "\"page\":\"insights-latest\",\"id\":\"board-briefing\"",
+                    "\"page\":\"board\",\"id\":\"board-briefing\""
+                ]
                 // a knowledge vector refused, or accepted, for the wrong reason.
                 "the accepted narrative reading an undeclared collection",
                 knowledgeWith knowledgeVector [ "[\"policies\",\"market-notes\"]", "[\"policies\",\"pricing\"]" ]
@@ -7721,6 +7920,14 @@ let tests =
                     + dailyInsights
                     "\"onCommit\":[\"trade.site\"],\"knowledgeReads\":[\"policies\",\"market-notes\"]",
                     "\"onCommit\":[\"trade.site\"],\"page\":\"news\",\"knowledgeReads\":[\"policies\",\"market-notes\"]"
+                ]
+                "an authenticated collection read by a narrative serving a public page among its pages",
+                knowledgeWith knowledgeVector [
+                    dailyInsights,
+                    "{\"kind\":\"pageRef\",\"route\":\"news\",\"audience\":\"public\",\"view\":\"custom\",\"id\":\"news\",\"children\":[]},"
+                    + dailyInsights
+                    "\"onCommit\":[\"trade.site\"],\"knowledgeReads\":[\"policies\",\"market-notes\"]",
+                    "\"onCommit\":[\"trade.site\"],\"pages\":[{\"page\":\"news\",\"form\":\"latest\"}],\"knowledgeReads\":[\"policies\",\"market-notes\"]"
                 ]
                 "an authenticated collection read by a narrative a digest emails",
                 knowledgeWith knowledgeVector [
