@@ -885,8 +885,8 @@ the run reads `Committed`.
   moves the run's record over the record it read; a run that has ended refuses the rows. A batch already
   there that holds the same rows, byte for byte, is the same call's and is recorded once. A commit takes
   only the batches its run's record counts, and they must follow on to that count; a listed batch that
-  cannot be read, a gap or a short tiling fails the commit by name, and it never holds fewer rows than
-  the record counts. Finish staging a run before committing it: rows staged after the commit has read
+  cannot be read, a gap or a short tiling fails the commit by name, rows read past the count fail it with
+  both counts, and it never holds fewer rows than the record counts. Finish staging a run before committing it: rows staged after the commit has read
   the run's record are answered `Ok` and are not part of the commit, and the call that records the
   commit logs a warning naming the run and both counts. While a run whose commit has landed is still
   being staged, a finish of it by another call fails, retryably, naming the run, so commits to the table
@@ -1008,7 +1008,9 @@ its etag is one request as it is on Azure Blob Storage and Amazon S3: a one-day 
 made 24 requests on the release before and makes 28, four more: a read of the record of the run the head
 names, a read and a write of the intent, and a write of the fence. The delegate writer makes 29, as
 before. On Google Cloud Storage, where a read with its etag is two requests, a commit makes about seven
-more. `IFactTableWriterContract.sliceCostTests` holds the default writer to four more.
+more. `IFactTableWriterContract.sliceCostTests` holds the default writer to four more; the composed
+history-load pack holds a daily load's commits to four more each on the default writer, and to what they
+made before on the delegate writer.
 
 ### Blocks: a series read of a delegated table
 

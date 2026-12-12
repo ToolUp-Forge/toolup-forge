@@ -6590,17 +6590,24 @@ let defaultCommitPathTests =
                     // call: none holds the facts in hand.
                     let fresh () = hostOn storage [ table ]
 
+                    now.Value <- t0.AddDays 2.0
+                    let landed = stagedDay host scope table 1 12m
+
+                    // Each refusal names the commit, the store's refusal and
+                    // the repair.
                     let named (call: string) (answered: Result<'T, FactTableWriteError>) =
                         match answered with
                         | Error e ->
-                            Expect.stringContains
-                                (FactTableWriteError.describe e)
-                                "the fact store refuses its facts"
-                                $"{binding}: {call} names the refusal"
-                        | Ok value -> failtestf "%s: %s answered %A" binding call value
+                            let text = FactTableWriteError.describe e
 
-                    now.Value <- t0.AddDays 2.0
-                    let landed = stagedDay host scope table 1 12m
+                            for part in
+                                [
+                                    $"the commit of run {landed.RunId} at sequence 2 has landed"
+                                    "the fact store refuses its facts (the fact store holds fact"
+                                    "repair what it names"
+                                ] do
+                                Expect.stringContains text part $"{binding}: {call} names the refusal"
+                        | Ok value -> failtestf "%s: %s answered %A" binding call value
 
                     named
                         "the committing call"
@@ -6836,12 +6843,12 @@ let defaultCommitPathTests =
                         cleanup ()
                 }
 
-            for late in [ false; true ] do
+            for late, whole in [ false, false; true, false; false, true ] do
                 let named =
-                    if late then
-                        "and a blob written under its sequence after it returned is reclaimed by the mover"
-                    else
-                        "the head and its base untouched"
+                    match late, whole with
+                    | true, _ -> "and a blob written under its sequence after it returned is reclaimed by the mover"
+                    | _, true -> "over a base an earlier release wrote whole"
+                    | _ -> "the head and its base untouched"
 
                 test
                     $"a loser proved dead while the head that beat it is unsettled deletes only what its own attempt wrote: {named}" {
@@ -6863,7 +6870,17 @@ let defaultCommitPathTests =
 
                     // Everything the writer keeps of the table and its runs.
                     let kept (s: ResolvedScope) =
-                        [ "periods"; "index"; "rows"; "provenance" ]
+                        [
+                            "periods"
+                            "index"
+                            "rows"
+                            "provenance"
+                            "head"
+                            "snapshots"
+                            "runs"
+                            "fences"
+                            "committing"
+                        ]
                         |> List.collect (fun area -> listed storage s (root + area + "/"))
                         |> Set.ofList
 
@@ -6902,6 +6919,10 @@ let defaultCommitPathTests =
                             |> List.map (fun s ->
                                 let first = stagedDay host s table 1 10m
                                 ok "the base" (host.Writer.Commit(s, first.RunId)) |> ignore
+
+                                if whole then
+                                    toWholeTable storage s.ScopeId table.Id
+
                                 s, first.RunId)
                             |> Map.ofList
 
@@ -7463,6 +7484,49 @@ let defaultCommitPathTests =
             }
 
             test
+                "staged rows that run past the record's count fail the commit with both counts, and no retry is offered" {
+                let storage, cleanup, _, _, table, _, host, scope =
+                    world FactTableHistoryMode.Replace
+
+                try
+                    let run = stagedDay host scope table 1 10m
+
+                    let batch =
+                        listed storage scope (layout.StagedPrefix run.RunId)
+                        |> List.filter (fun name -> name.EndsWith("0000000000.json", StringComparison.Ordinal))
+                        |> List.exactlyOne
+
+                    // The record counts one row; its one batch now holds two.
+                    match
+                        FactTableBlobIo.put storage scope.ScopeId batch [
+                            dayRow 1 "acme" "a1" 10m
+                            dayRow 1 "acme" "a2" 11m
+                        ]
+                        |> Async.RunSynchronously
+                    with
+                    | Ok() -> ()
+                    | Error e -> failtestf "the batch: %s" (FactTableWriteError.describe e)
+
+                    match host.Writer.Commit(scope, run.RunId) |> Async.RunSynchronously with
+                    | Error e ->
+                        let text = FactTableWriteError.describe e
+
+                        Expect.stringContains
+                            text
+                            $"the staged rows of run {run.RunId} hold 2 row(s) up to its record's count, and its record counts 1"
+                            $"{binding}: both counts are named"
+
+                        Expect.stringContains text "more rows were read than the record counts" "what was found"
+                        Expect.isFalse (text.Contains "commit the run again") "no retry is offered"
+                        Expect.isFalse (text.Contains batch) "no batch is named"
+                    | Ok c -> failtestf "%s: a commit of more rows than counted: %A" binding c
+
+                    Expect.isEmpty (revenueAt host scope "a1" 1) "nothing is asserted"
+                finally
+                    cleanup ()
+            }
+
+            test
                 "a staging call that failed after its batch landed is finished by the same rows, refused other rows, and its batch is never committed unrecorded" {
                 let storage, cleanup, _, _, table, hostOn, host, scope =
                     world FactTableHistoryMode.Replace
@@ -7561,6 +7625,111 @@ let defaultCommitPathTests =
                     Expect.equal (revenueAt host scope "a1" 1) [ KernelFixtures.scalar 10m ] "the parked call's row"
                     Expect.equal (revenueAt host scope "a2" 1) [ KernelFixtures.scalar 11m ] "the other call's row"
                 finally
+                    cleanup ()
+            }
+
+            // Two calls of one run with the same rows, interleaved: one batch,
+            // counted once, and both answer it.
+            for parkedAt in [ "record"; "batch" ] do
+                let named =
+                    if parkedAt = "record" then
+                        "one parked at its record write after its batch landed"
+                    else
+                        "one parked at its batch write until the other recorded"
+
+                test $"two staging calls of the same rows that read the same count stage them once: {named}" {
+                    let storage, cleanup, _, _, table, hostOn, host, scope =
+                        world FactTableHistoryMode.Replace
+
+                    try
+                        let run = ok "open" (host.Writer.OpenRun(scope, table.Id, options = sliceOf 1))
+                        let rows = [ dayRow 1 "acme" "a1" 10m ]
+
+                        let pausing =
+                            PausingStorage(
+                                storage,
+                                (fun name ->
+                                    if parkedAt = "record" then
+                                        name = layout.RecordName run.RunId
+                                    else
+                                        name.StartsWith(layout.StagedPrefix run.RunId, StringComparison.Ordinal))
+                            )
+
+                        let parked = hostOn (pausing :> IBlobStorage) [ table ]
+                        let pending = Async.StartAsTask(parked.Writer.WriteRows(scope, run.RunId, rows))
+
+                        if not (pausing.Reached.Wait(TimeSpan.FromSeconds 30.0)) then
+                            failtest "the parked call never reached its write"
+
+                        let other = ok "the other call" (host.Writer.WriteRows(scope, run.RunId, rows))
+                        Expect.equal other.StagedRows 1 $"{binding}: the other call counts the batch once"
+                        pausing.Release()
+
+                        if not (pending.Wait(TimeSpan.FromSeconds 30.0)) then
+                            failtest "the parked call did not finish"
+
+                        match pending.Result with
+                        | Ok record -> Expect.equal record.StagedRows 1 $"{binding}: the parked call answers the batch"
+                        | Error e -> failtestf "%s: the parked call: %s" binding (FactTableWriteError.describe e)
+
+                        Expect.equal
+                            (listed storage scope (layout.StagedPrefix run.RunId)
+                             |> List.filter (fun name -> not (name.EndsWith("options.json", StringComparison.Ordinal)))
+                             |> List.length)
+                            1
+                            "one batch"
+
+                        let commit = ok "the commit" (host.Writer.Commit(scope, run.RunId))
+                        Expect.equal commit.Change.New 1 "the rows, once"
+                    finally
+                        cleanup ()
+                }
+
+            test "rows staged after a commit read its run's record, before its head landed, are not part of it" {
+                let storage, cleanup, _, _, table, hostOn, host, scope =
+                    world FactTableHistoryMode.Replace
+
+                let warnings = new TraceWarnings()
+                Diagnostics.Trace.Listeners.Add warnings |> ignore
+
+                try
+                    let run = stagedDay host scope table 1 10m
+
+                    // The commit waits at its first write, the table's intent,
+                    // after it read the run's record and its rows.
+                    let pausing =
+                        PausingStorage(storage, (fun name -> name = layout.IntentName table.Id))
+
+                    let committing = hostOn (pausing :> IBlobStorage) [ table ]
+                    let pending = Async.StartAsTask(committing.Writer.Commit(scope, run.RunId))
+
+                    if not (pausing.Reached.Wait(TimeSpan.FromSeconds 30.0)) then
+                        failtest "the commit never reached its intent"
+
+                    let staged =
+                        ok
+                            "rows staged meanwhile"
+                            (host.Writer.WriteRows(scope, run.RunId, [ dayRow 1 "acme" "a2" 11m ]))
+
+                    Expect.equal staged.StagedRows 2 "the staging call is answered"
+                    pausing.Release()
+
+                    if not (pending.Wait(TimeSpan.FromSeconds 30.0)) then
+                        failtest "the commit did not finish"
+
+                    match pending.Result with
+                    | Ok commit -> Expect.equal commit.Change.New 1 $"{binding}: the commit holds the rows it read"
+                    | Error e -> failtestf "%s: the commit: %s" binding (FactTableWriteError.describe e)
+
+                    match warnings.Naming run.RunId with
+                    | [ line ] ->
+                        Expect.stringContains line "had staged 2 row(s)" "both counts are named"
+                        Expect.stringContains line "after the commit read the run's record" "the window is named"
+                    | lines -> failtestf "%s: one warning naming the run, got %A" binding lines
+
+                    Expect.isEmpty (revenueAt host scope "a2" 1) "the later rows are not facts"
+                finally
+                    Diagnostics.Trace.Listeners.Remove warnings
                     cleanup ()
             }
 

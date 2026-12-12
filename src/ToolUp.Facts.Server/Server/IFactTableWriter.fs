@@ -4267,8 +4267,6 @@ type DefaultFactTableWriter
         ()
     }
 
-    // The rows a run staged, by batch: each batch's offset and its rows, in
-    // staging order.
     // The batches a run's record counts (`count` rows), in staging order. A
     // listed batch at or past the count belongs to a call that failed or was
     // refused before it recorded it, and is left to the sweep. The batches
@@ -4286,6 +4284,17 @@ type DefaultFactTableWriter
 
             match remaining with
             | [] when next = count -> return Ok(List.rev acc)
+            | [] when next > count ->
+                return
+                    Error(
+                        FactTableStorageFailure(
+                            sprintf
+                                "the staged rows of run %s hold %d row(s) up to its record's count, and its record counts %d: more rows were read than the record counts; abandon the run"
+                                runId
+                                next
+                                count
+                        )
+                    )
             | (offset, name) :: _ when offset <> next ->
                 return
                     Error(
@@ -4919,8 +4928,10 @@ type DefaultFactTableWriter
                                                             Error(
                                                                 failed (
                                                                     sprintf
-                                                                        "the record of run %s moved while its commit was settled; run the commit again"
+                                                                        "fact table '%s': the record of run %s moved while its commit at sequence %d was settled, as it does while rows are staged into the run; run the commit again once the run's staging has stopped"
+                                                                        host.Id
                                                                         runId
+                                                                        sequence
                                                                 )
                                                             )
         }
@@ -4981,7 +4992,7 @@ type DefaultFactTableWriter
                             | Some record when record.StagedRows > settlement.Rows ->
                                 Diagnostics.Trace.TraceWarning(
                                     sprintf
-                                        "fact table '%s': run %s had staged %d row(s) when its commit at sequence %d was recorded, and the commit holds the %d it read; the rows staged after the commit landed are not part of it"
+                                        "fact table '%s': run %s had staged %d row(s) when its commit at sequence %d was recorded, and the commit holds the %d it read; the rows staged after the commit read the run's record are not part of it"
                                         host.Id
                                         runId
                                         record.StagedRows

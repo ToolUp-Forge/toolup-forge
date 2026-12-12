@@ -1039,6 +1039,21 @@ let private delegateRunReads (c: Cost) =
     c.OpsUnder "read" "_delegate-tables/runs"
     + c.OpsUnder "exists" "_delegate-tables/runs"
 
+/// The storage requests on the writer's own blobs of the late request of each
+/// load, as the release before made them, measured with that release's
+/// writers over this pack. The delegated writer makes the same now.
+[<Literal>]
+let private DefaultHistoryRequests = 504L
+
+[<Literal>]
+let private DefaultDeliveryRequests = 504L
+
+[<Literal>]
+let private DelegatedHistoryRequests = 576L
+
+[<Literal>]
+let private DelegatedDeliveryRequests = 648L
+
 let private perCommit (requestFigure: int64) =
     float requestFigure / float commitsPerRequest
 
@@ -1216,6 +1231,58 @@ let tests =
                             (headReads c)
                             (int64 (2 * commitsPerRequest))
                             (sprintf "%s: request %d read a head other than twice a commit" l.Name (r + 1)))
+        }
+
+        test
+            "a commit in the normal flow costs the default writer at most four storage requests more than the release before" {
+            // The storage requests on either writer's own blobs in the late
+            // request: its runs' opens, staging and commits, and the reads that
+            // observe them. Between the releases only the commit's changed.
+            // `before` is what the release before made of the same load: the
+            // default writer may add four a commit (the record of the run the
+            // head names, the intent read and written, the fence), and the
+            // delegated writer what it makes now, nothing added.
+            let writerRequests (c: Cost) =
+                c.Sum
+                    (fun (k, a) ->
+                        k <> "fact-call"
+                        && k <> "event"
+                        && k <> "exists-after-miss"
+                        && (a.StartsWith("_fact-tables", StringComparison.Ordinal)
+                            || a.StartsWith("_delegate-tables", StringComparison.Ordinal)))
+                    (fun (n, _, _) -> n)
+
+            let over = Collections.Generic.List<string>()
+
+            eachLoad (fun l ->
+                let before, added =
+                    match l.Delegated, l.Name.EndsWith "deliveries" with
+                    | false, false -> DefaultHistoryRequests, 4L
+                    | false, true -> DefaultDeliveryRequests, 4L
+                    | true, false -> DelegatedHistoryRequests, 0L
+                    | true, true -> DelegatedDeliveryRequests, 0L
+
+                let late = writerRequests (late l)
+
+                printfn
+                    "[ComposedHistoryLoad] %s: %d storage requests on the writer's blobs in request %d, %d before"
+                    l.Name
+                    late
+                    l.Requests.Length
+                    before
+
+                if late > before + added * int64 commitsPerRequest then
+                    over.Add(
+                        sprintf
+                            "%s: request %d made %d storage requests on the writer's blobs (%.2f a commit); the release before made %d"
+                            l.Name
+                            l.Requests.Length
+                            late
+                            (perCommit late)
+                            before
+                    ))
+
+            Expect.isEmpty over "no load's commits cost more than the bound"
         }
 
         test "a commit's head bytes do not grow with the periods the table holds (1572)" {
