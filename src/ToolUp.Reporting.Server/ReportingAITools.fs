@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) Andrew J. Willshire / ToolUp Analytics Ltd (UK)
 
-/// Phase 577 — the `_platform.reporting` AI tool family (list templates, render a report).
+/// The `_platform.reporting` AI tool family (list templates, render a report).
 module ToolUp.Reporting.ReportingAITools
 
 open System
@@ -21,7 +21,7 @@ open ToolUp.Platform.Scope
 open ToolUp.Platform.Jobs
 open ToolUp.Platform.Compose
 
-// ─── Phase 577 — the `_platform.reporting` AI tool family ────────────
+// ─── The `_platform.reporting` AI tool family ────────────────────────
 //
 // The assistant could READ narratives (`list_narratives` /
 // `get_narrative`) but could not PRODUCE a document: "export this as a
@@ -34,9 +34,9 @@ open ToolUp.Platform.Compose
 //     `ReportApiHandler` render path a UI Export button calls. There is
 //     no second renderer and no second disclosure door: the tool builds
 //     the per-caller `IReportApi` the handler factory builds, with the
-//     fact-disclosure gate engaged whenever the deployment composed one,
-//     so the Phase 564 door sits pre-render exactly as it does for the
-//     button. Each Office sub-companion a deployment registers widens the
+//     fact-disclosure gate engaged whenever the deployment composed one
+//     (and every cited fact withheld when it composed none), so the
+//     export door sits pre-render exactly as it does for the button. Each Office sub-companion a deployment registers widens the
 //     format list with zero change here.
 //
 // **Why this lives in the companion, not in the AI server package.** A
@@ -62,13 +62,14 @@ open ToolUp.Platform.Compose
 // a deployment that names `_platform.reporting` in its permission map is
 // honoured here too (no `Read` ⇒ refused), as defence in depth.
 //
-// **Long renders (577.C).** Above the deployment's `LongRenderPolicy`
-// the tool does not render in the turn: it applies the disclosure door
-// (the same public `ReportApiHandler.applyExportDisclosure` every second
-// egress surface calls), enqueues a `Manual` job carrying the already-
-// disclosed values, and returns the job handle at once. The job renders
-// to blob through the same handler factory, reports Phase 321 progress,
-// and tells the user when the file is ready.
+// **Long renders.** Above the deployment's `LongRenderPolicy`
+// the tool does not render in the turn: it applies the export door
+// (the same `ReportApiHandler.exportDoor` the handler runs, over the
+// public `applyExportDisclosure` every second egress surface calls),
+// enqueues a `Manual` job carrying the already-disclosed values, and
+// returns the job handle at once. The job renders those values to blob
+// without judging them again, reports progress, and tells the user when
+// the file is ready.
 //
 // **How the user is told.** Every stored render raises a `SystemMessage`
 // (the kind the shell's built-in toast centre renders — "Report ready").
@@ -81,7 +82,7 @@ open ToolUp.Platform.Compose
 // not registered in the client, and `_platform.reporting` is not a client
 // module, so a module action would reach nobody.
 //
-// **Audit (577.D).** Every successful render writes a `ReportRendered`
+// **Audit.** Every successful render writes a `ReportRendered`
 // event to `IEventStore` under the reserved source `_platform.reporting`
 // (the `_facts` / `_platform.lineage` pattern — no core `AuditEvent`
 // case), carrying the requesting conversation id. The deployment's own
@@ -335,7 +336,7 @@ let private placeholderProjection (p: PlaceholderSchema) = {|
     schema = kindProjection p.Kind
 |}
 
-// ─── list_report_templates (577.A) ───────────────────────────────────
+// ─── list_report_templates ───────────────────────────────────────────
 
 let private listTemplatesDefinition: AIToolDefinition = {
     Name = ListTemplatesToolName
@@ -486,7 +487,7 @@ let estimateInputBytes (template: ReportTemplate) (values: Map<string, Placehold
     int64 template.Body.Length
     + (values |> Map.toList |> List.sumBy (snd >> estimateValueBytes))
 
-// ─── render_report (577.B / 577.C) ───────────────────────────────────
+// ─── render_report ───────────────────────────────────────────────────
 
 /// The `ReportRendered` audit payload (JSON in `ModuleEvent.Payload`).
 /// Identifiers only — never the rendered content.
@@ -985,8 +986,10 @@ let private renderInTurn
                 |}
     }
 
-/// Apply the disclosure door to every narrative value — the job renders
-/// what this returns, ungated, so the door runs once.
+/// Apply the export door to every narrative value: the gate's verdicts
+/// when one is composed, and with none every cited fact withheld. The job
+/// renders what this returns without judging it again, so the door runs
+/// once.
 let private discloseForJob
     (gate: IFactDisclosureGate option)
     (principal: string)
@@ -994,22 +997,22 @@ let private discloseForJob
     (values: Map<string, PlaceholderValue>)
     : Async<Map<string, PlaceholderValue>> =
     async {
-        match gate with
-        | None -> return values
-        | Some g ->
-            let! resolved =
-                values
-                |> Map.toList
-                |> List.map (fun (key, value) -> async {
-                    match value with
-                    | NarrativeValue document ->
-                        let! disclosed = ReportApiHandler.applyExportDisclosure g principal scope document
-                        return key, NarrativeValue disclosed
-                    | other -> return key, other
-                })
-                |> Async.Sequential
+        let door =
+            ReportApiHandler.exportDoor (gate |> Option.map (fun g -> g, principal, scope))
 
-            return Map.ofArray resolved
+        let! resolved =
+            values
+            |> Map.toList
+            |> List.map (fun (key, value) -> async {
+                match value with
+                | NarrativeValue document ->
+                    let! disclosed = door document
+                    return key, NarrativeValue disclosed
+                | other -> return key, other
+            })
+            |> Async.Sequential
+
+        return Map.ofArray resolved
     }
 
 let private enqueue
@@ -1109,7 +1112,7 @@ let private executeRenderReport (deps: ReportingAIToolDeps) (ctx: HttpContext) (
                         return! renderInTurn deps ctx caller template values None
 }
 
-// ─── The long-render job handler (577.C) ─────────────────────────────
+// ─── The long-render job handler ─────────────────────────────────────
 
 /// The job handler for `RenderJobHandlerName`. Resolves its services
 /// from `services` on every run (nothing captured beyond the deps), so
@@ -1146,10 +1149,11 @@ let renderJobHandler (deps: ReportingAIToolDeps) (services: IServiceProvider) : 
                 let audit =
                     auditChain deps events payload.UserId.Value payload.ConversationId (Some jobCtx.JobId)
 
-                // No gate: the executor applied the disclosure door before
-                // enqueueing, and these are the values it returned.
+                // The executor applied the export door before enqueueing,
+                // and these are the values it returned: they are not
+                // judged again.
                 let api =
-                    ReportApiHandler.create
+                    ReportApiHandler.createOverDisclosedValues
                         payload.UserId.Value
                         deps.Templates
                         deps.Renderers

@@ -218,9 +218,11 @@ module PublicationRead =
 
     /// The policy ref every cited fact is withheld under when no
     /// `IFactDisclosureGate` is composed: nothing can clear a fact for
-    /// `FactNarrativePublication`, so nothing cited is served.
+    /// `FactNarrativePublication`, so nothing cited is served. It reads
+    /// `FactDisclosureVerdict.NoDisclosureGateRef`, the marker every door
+    /// names.
     [<Literal>]
-    let NoDisclosureGateRef = "no-disclosure-gate"
+    let NoDisclosureGateRef = FactDisclosureVerdict.NoDisclosureGateRef
 
     let private narrativeRow (reader: AccessContext) (audience: PublicationAudience) slug outcome narrativeId detail = {
         ReaderId = reader.UserId
