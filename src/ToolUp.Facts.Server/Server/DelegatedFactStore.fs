@@ -527,6 +527,37 @@ module DelegateMint =
     /// so a quote is addressed exactly as a write of the same draft is.
     let reconstruct (draft: FactDraft) (asOf: DateTime) : Fact = FactWrite.recordedAt draft asOf
 
+    /// The id a draft is minted under: its content address, computed as a
+    /// write of it is addressed (`FactWrite.address`), without the fact.
+    let internal idOf (draft: FactDraft) : string =
+        Fact.compute
+            draft.Subject
+            draft.Metric
+            draft.Period
+            draft.Method
+            (Fact.effectiveInputHashes draft.Method draft.Evidence draft.Value)
+
+    /// A row of the current table as a head: the row
+    /// (`FactSurfaceRow.ofFact`) of the fact a quote of it mints, at its
+    /// run's commit, built without the fact.
+    let internal surfaceRow (delegateFact: DelegateFact) (minted: DelegateMintedRow) : FactSurfaceRow =
+        let draft = draft minted.Minting delegateFact minted.Run (MintedRow minted.Row)
+
+        {
+            Member = {
+                FactId = idOf draft
+                Subject = draft.Subject
+                Magnitude = PopulationValue.comparable draft.Value
+                PeriodFrom = Instant.toDateTime draft.Period.From
+                PeriodTo = Instant.toDateTime draft.Period.To
+                AsOf = Instant.toDateTime (Instant.ofDateTime minted.Run.Watermark.CommittedAt)
+                MethodIdentity = Fact.methodIdentity draft.Method
+            }
+            Disclosure = Disclosure.toString draft.Disclosure
+            Label = draft.Period.Label
+            Value = draft.Value
+        }
+
 /// Resolution of the composition's delegated tables into delegate records.
 module DelegateFacts =
 
@@ -1369,19 +1400,21 @@ type internal DelegateTableStore(storage: IBlobStorage) =
             | _ -> return! this.Attributed(scopeId, state, periods, keep)
         }
 
-    /// The delegate's column in the rows of a committed state a read keeps,
-    /// each cell with the run that wrote it and what that run mints with. A
-    /// row with no value in the column has no cell. A read of one `subject`
-    /// at the table's level reads the blocks that hold it.
-    member this.Cells
+    /// Each delegate's column in the rows of a committed state a read keeps,
+    /// one array per delegate of the table in the order named, the rows read
+    /// once for all of them: each cell with the run that wrote it and what
+    /// that run mints with. A row with no value in a column has no cell in
+    /// it. A read of one `subject` at the table's level reads the blocks that
+    /// hold it.
+    member this.Columns
         (
             scopeId: string,
-            delegateFact: DelegateFact,
+            delegates: DelegateFact list,
             state: DelegateTableState,
             periods: TemporalExtent option,
             subject: string list option,
             keep: DelegateStoredRow -> bool
-        ) : Async<Result<DelegateMintedRow array, string>> =
+        ) : Async<Result<DelegateMintedRow array list, string>> =
         async {
             let! attributed =
                 match subject with
@@ -1391,9 +1424,9 @@ type internal DelegateTableStore(storage: IBlobStorage) =
             match attributed with
             | Error e -> return Error e
             | Ok attributed ->
-                let column = delegateFact.Query.ValueColumn
+                let cellsOf (delegateFact: DelegateFact) =
+                    let column = delegateFact.Query.ValueColumn
 
-                return
                     attributed
                     |> Array.choose (fun (row, writer, minting) ->
                         row.Values
@@ -1407,7 +1440,24 @@ type internal DelegateTableStore(storage: IBlobStorage) =
                             Run = writer
                             Minting = minting
                         }))
-                    |> Ok
+
+                return Ok(List.map cellsOf delegates)
+        }
+
+    /// The delegate's column in the rows of a committed state a read keeps
+    /// (`Columns`, for the one delegate).
+    member this.Cells
+        (
+            scopeId: string,
+            delegateFact: DelegateFact,
+            state: DelegateTableState,
+            periods: TemporalExtent option,
+            subject: string list option,
+            keep: DelegateStoredRow -> bool
+        ) : Async<Result<DelegateMintedRow array, string>> =
+        async {
+            let! columns = this.Columns(scopeId, [ delegateFact ], state, periods, subject, keep)
+            return columns |> Result.map List.exactlyOne
         }
 
     /// The provenance a committed run was opened with: `ComputedRun` when it
@@ -1767,13 +1817,7 @@ type internal DelegateTableStore(storage: IBlobStorage) =
                             DelegateMint.draft minted.Minting delegateFact minted.Run (MintedRow row)
 
                         {
-                            FactId =
-                                Fact.compute
-                                    draft.Subject
-                                    draft.Metric
-                                    draft.Period
-                                    draft.Method
-                                    draft.Evidence.InputHashes
+                            FactId = DelegateMint.idOf draft
                             Subject = {
                                 Hierarchy = delegateFact.Query.Hierarchy
                                 Path = row.Subject
@@ -1989,6 +2033,15 @@ type internal DelegatedPoint =
 /// which holds what was quoted: the walks that supersede quotes ask exactly
 /// that. So does a read of superseded facts, and an `AsOf` read of a table
 /// whose history is approximate.
+///
+/// **The row reads** (`IFactSeriesRowRead`, `IFactSliceRowRead`) answer as
+/// `Query` does, as rows. A read the inner store answers is the inner store's
+/// own row read, and is declined where the inner store offers none, so the
+/// decorator never hides it. A read naming a branch of a delegated table is
+/// answered from the table, every metric the table holds from one read of
+/// its rows, each cell as the row of the fact a quote of it would mint, and
+/// no fact made or stored. A point read the table answers is declined:
+/// `Query` answers it by minting what it quotes.
 type DelegatedFactStore
     internal
     (
@@ -2118,14 +2171,17 @@ type DelegatedFactStore
         | _ -> return ReadFrom.Inner
     }
 
-    /// Only the facts in the lineage a read named, when it was selected
-    /// through an imported certificate.
-    let inLineage (imported: string option) (facts: Fact list) =
+    /// Only the heads in the lineage a read named, when it was selected
+    /// through an imported certificate; `identityOf` is a head's method
+    /// identity.
+    let inLineage (imported: string option) (identityOf: 'T -> string) (heads: 'T list) =
         match imported with
-        | None -> facts
+        | None -> heads
         | Some certificateRef ->
             let lineage = Fact.methodIdentity (Imported certificateRef)
-            facts |> List.filter (fun f -> Fact.methodIdentity f.Method = lineage)
+            heads |> List.filter (fun h -> identityOf h = lineage)
+
+    let factIdentity (f: Fact) = Fact.methodIdentity f.Method
 
     let policyOf (metric: MetricRef) =
         registry
@@ -2357,21 +2413,22 @@ type DelegatedFactStore
                                  quoteHistorical scope d rows)
                             |> orFault d
 
-                        return DelegatedPoint.Answered(inLineage imported facts)
+                        return DelegatedPoint.Answered(inLineage imported factIdentity facts)
         }
 
-    /// A read naming a branch the delegate's table answers: the rows under
-    /// the branch whose periods overlap the read's, each as the fact a quote
-    /// of it mints (the same id, at its run's commit), and none of them
-    /// asserted. `None` when the table never committed: the inner store
-    /// answers (empty), as it does a point read.
-    let branchFromTable
+    /// The cells a read naming a branch reads from one delegated table, for
+    /// each of `reads` (delegates of that table) in the order named, the
+    /// table's rows read once for all of them: the rows under the branch
+    /// whose periods overlap the read's. `None` when the table never
+    /// committed: the inner store answers (empty), as it does a point read.
+    let branchCells
         (scope: ResolvedScope)
-        (d: DelegateFact)
-        (imported: string option)
         (query: FactQuery)
-        : Async<Fact list option> =
+        (reads: DelegateFact list)
+        : Async<DelegateMintedRow array list option> =
         async {
+            let d = List.head reads
+
             let! state =
                 match query.AsOf with
                 | None -> tables.Current(scope.ScopeId, d.TableId) |> orFault d
@@ -2379,7 +2436,7 @@ type DelegatedFactStore
 
             match state with
             | None when query.AsOf.IsNone -> return None
-            | None -> return Some []
+            | None -> return Some(reads |> List.map (fun _ -> [||]))
             | Some state ->
                 let admits = FactQuery.admitsSubject query
 
@@ -2398,19 +2455,36 @@ type DelegatedFactStore
                     |> Option.bind _.PathPrefix
                     |> Option.filter (fun p -> List.length p = d.Query.Level)
 
-                let! cells =
-                    tables.Cells(scope.ScopeId, d, state, query.PeriodOverlaps, subject, keep)
+                let! columns =
+                    tables.Columns(scope.ScopeId, reads, state, query.PeriodOverlaps, subject, keep)
                     |> orFault d
 
-                return
-                    cells
+                return Some columns
+        }
+
+    /// A read naming a branch the delegate's table answers: the rows under
+    /// the branch whose periods overlap the read's, each as the fact a quote
+    /// of it mints (the same id, at its run's commit), and none of them
+    /// asserted. `None` when the table never committed.
+    let branchFromTable
+        (scope: ResolvedScope)
+        (d: DelegateFact)
+        (imported: string option)
+        (query: FactQuery)
+        : Async<Fact list option> =
+        async {
+            let! columns = branchCells scope query [ d ]
+
+            return
+                columns
+                |> Option.map (fun columns ->
+                    List.exactlyOne columns
                     |> Array.map (fun minted ->
                         DelegateMint.reconstruct
                             (DelegateMint.draft minted.Minting d minted.Run (MintedRow minted.Row))
                             minted.Run.Watermark.CommittedAt)
                     |> List.ofArray
-                    |> inLineage imported
-                    |> Some
+                    |> inLineage imported factIdentity)
         }
 
     /// The answer a delegated table gives a read, or `None` when the inner
@@ -2440,6 +2514,142 @@ type DelegatedFactStore
         match! fromTable scope q with
         | Some facts -> return facts |> List.map (fun f -> { Fact = f; CompetingMethods = [] })
         | None -> return! innerQueryWithCompetition scope q
+    }
+
+    // Where a row read of one metric is answered, decided once for the
+    // call; `None` declines it. A point read the table answers is declined:
+    // `Query` answers it by minting what it quotes, which a row read never
+    // does.
+    let rowReadFrom (scope: ResolvedScope) (query: FactQuery) : Async<ReadFrom option> = async {
+        match query.Subject with
+        | None ->
+            let! from = branchReadFrom scope query
+            return Some from
+        | Some _ ->
+            match! pointReadFrom scope query with
+            | ReadFrom.Inner -> return Some ReadFrom.Inner
+            | ReadFrom.DelegateTable _ -> return None
+    }
+
+    let innerSeriesRows (scope: ResolvedScope) (query: FactQuery) =
+        match inner with
+        | :? IFactSeriesRowRead as rows -> rows.QuerySeriesRows(scope, query)
+        | _ -> async.Return None
+
+    // The inner store's rows of `metrics`: one slice read where it offers
+    // one, a series read a metric where it offers only that.
+    let innerSliceRows (scope: ResolvedScope) (query: FactQuery) (metrics: MetricRef list) = async {
+        match metrics, inner with
+        | [], _ -> return Some []
+        | _, (:? IFactSliceRowRead as rows) ->
+            match! rows.QuerySliceRows(scope, query, metrics) with
+            | Some groups when List.map fst groups = metrics -> return Some groups
+            | _ -> return None
+        | _, (:? IFactSeriesRowRead as rows) ->
+            let rec read (answered: (MetricRef * FactSurfaceRow list) list) (remaining: MetricRef list) = async {
+                match remaining with
+                | [] -> return Some(List.rev answered)
+                | metric :: rest ->
+                    match! rows.QuerySeriesRows(scope, { query with Metric = Some metric }) with
+                    | None -> return None
+                    | Some found -> return! read ((metric, found) :: answered) rest
+            }
+
+            return! read [] metrics
+        | _ -> return None
+    }
+
+    /// The rows of each of `metrics` under `query`, in the order named: the
+    /// metrics a delegated table answers read from it, the table's rows read
+    /// once for every metric it holds, each cell as the row of the fact a
+    /// quote of it mints and none of them minted; every other metric from
+    /// `innerRows`. `None` when any metric cannot be answered as rows.
+    let rowsOf
+        (scope: ResolvedScope)
+        (query: FactQuery)
+        (metrics: MetricRef list)
+        (innerRows: MetricRef list -> Async<(MetricRef * FactSurfaceRow list) list option>)
+        =
+        async {
+            let! routes =
+                metrics
+                |> List.map (fun metric -> async {
+                    let! from = rowReadFrom scope { query with Metric = Some metric }
+                    return metric, from
+                })
+                |> Async.Sequential
+
+            if routes |> Array.exists (snd >> Option.isNone) then
+                return None
+            else
+                let delegated =
+                    routes
+                    |> Array.choose (function
+                        | metric, Some(ReadFrom.DelegateTable(d, imported)) -> Some(metric, d, imported)
+                        | _ -> None)
+                    |> List.ofArray
+
+                let! fromTables =
+                    delegated
+                    |> List.groupBy (fun (_, d, _) -> d.TableId, d.Query.Hierarchy, d.Query.Level)
+                    |> List.map (fun (_, reads) -> async {
+                        match! branchCells scope query (reads |> List.map (fun (_, d, _) -> d)) with
+                        // Never committed: the inner store answers these.
+                        | None -> return []
+                        | Some columns ->
+                            return
+                                List.map2
+                                    (fun (metric, d, imported) (cells: DelegateMintedRow array) ->
+                                        metric,
+                                        cells
+                                        |> Array.map (DelegateMint.surfaceRow d)
+                                        |> List.ofArray
+                                        |> inLineage imported _.Member.MethodIdentity)
+                                    reads
+                                    columns
+                    })
+                    |> Async.Sequential
+
+                let fromTables = fromTables |> Seq.concat |> Map.ofSeq
+
+                match! innerRows (metrics |> List.filter (fromTables.ContainsKey >> not)) with
+                | None -> return None
+                | Some fromInner ->
+                    let fromInner = Map.ofList fromInner
+
+                    return
+                        Some(
+                            metrics
+                            |> List.map (fun metric ->
+                                metric,
+                                fromTables
+                                |> Map.tryFind metric
+                                |> Option.defaultWith (fun () -> fromInner[metric]))
+                        )
+        }
+
+    let seriesRows (scope: ResolvedScope) (query: FactQuery) : Async<FactSurfaceRow list option> = async {
+        match query.Metric with
+        | None -> return! innerSeriesRows scope query
+        | Some metric ->
+            let! groups =
+                rowsOf scope query [ metric ] (function
+                    | [] -> async.Return(Some [])
+                    | _ -> async {
+                        let! rows = innerSeriesRows scope query
+                        return rows |> Option.map (fun rows -> [ metric, rows ])
+                      })
+
+            return groups |> Option.map (List.exactlyOne >> snd)
+    }
+
+    // A row read that meets a fault declines, so the fault is reported by
+    // the `Query` its caller falls back to.
+    let declineOnFault (read: Async<'T option>) : Async<'T option> = async {
+        try
+            return! read
+        with _ ->
+            return None
     }
 
     /// A population read the delegate's table answers.
@@ -2750,6 +2960,16 @@ type DelegatedFactStore
 
                 return DisclosureTaintIndex.ofFacts all
               }
+
+    // The browse's row reads. A metric no delegate answers is the inner
+    // store's to answer as rows, where it can: the decorator never hides
+    // the inner store's row read.
+    interface IFactSeriesRowRead with
+        member _.QuerySeriesRows(scope: ResolvedScope, query: FactQuery) = declineOnFault (seriesRows scope query)
+
+    interface IFactSliceRowRead with
+        member _.QuerySliceRows(scope: ResolvedScope, query: FactQuery, metrics: MetricRef list) =
+            declineOnFault (rowsOf scope query metrics (innerSliceRows scope query))
 
     interface IFactStore with
         // Writes are the inner store's: a delegate never intercepts an

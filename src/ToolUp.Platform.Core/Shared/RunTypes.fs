@@ -137,6 +137,11 @@ type RunOptions = {
     /// commit is kept as any other and enqueues no triggered run. A record
     /// written before the member was kept reads as `false`.
     History: bool
+    /// The delivery the run belongs to, when its declared inputs do not name
+    /// it: runs that declare one identity are one delivery, whatever inputs
+    /// each declares. `None` declares none, and the declared inputs name the
+    /// delivery. A record written before the member was kept reads as `None`.
+    Delivery: string option
 }
 
 [<RequireQualifiedAccess>]
@@ -149,6 +154,7 @@ module RunOptions =
         Slice = None
         Method = None
         History = false
+        Delivery = None
     }
 
     /// The options as read from a stored record: a record written before

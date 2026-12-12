@@ -1569,7 +1569,8 @@ ToolUp.Facts.FactTableRunEvent.SchemaVersion : System.Int32 { get }
 ToolUp.Facts.FactTableRunEvent.StagedRows : System.Int32 { get }
 ToolUp.Facts.FactTableRunEvent.TableId : System.String { get }
 ToolUp.Facts.FactTableRunOptions (class)
-ToolUp.Facts.FactTableRunOptions..ctor(Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[Fuaran.Facts.TemporalExtent], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.DeclaredMethod], System.Boolean)
+ToolUp.Facts.FactTableRunOptions..ctor(Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[Fuaran.Facts.TemporalExtent], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.DeclaredMethod], System.Boolean, Microsoft.FSharp.Core.FSharpOption`1[System.String])
+ToolUp.Facts.FactTableRunOptions.Delivery : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
 ToolUp.Facts.FactTableRunOptions.History : System.Boolean { get }
 ToolUp.Facts.FactTableRunOptions.Inputs : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
 ToolUp.Facts.FactTableRunOptions.Method : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.DeclaredMethod] { get }
@@ -1585,6 +1586,7 @@ ToolUp.Facts.FactTableRunOptionsModule.ofRun(ToolUp.Platform.RunOptions) : ToolU
 ToolUp.Facts.FactTableRunOptionsModule.rewrite(ToolUp.Facts.FactTableRunOptions) : Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Facts.FactDraft, ToolUp.Facts.FactDraft]
 ToolUp.Facts.FactTableRunOptionsModule.splits(Fuaran.Facts.TemporalExtent, Fuaran.Facts.Instant, Fuaran.Facts.Instant) : System.Boolean
 ToolUp.Facts.FactTableRunOptionsModule.toRun(ToolUp.Facts.FactTableRunOptions) : ToolUp.Platform.RunOptions
+ToolUp.Facts.FactTableRunOptionsModule.withDelivery(System.String, ToolUp.Facts.FactTableRunOptions) : ToolUp.Facts.FactTableRunOptions
 ToolUp.Facts.FactTableRunOptionsModule.withInputs(Microsoft.FSharp.Collections.FSharpList`1[System.String], ToolUp.Facts.FactTableRunOptions) : ToolUp.Facts.FactTableRunOptions
 ToolUp.Facts.FactTableRunOptionsModule.withMethod(ToolUp.Facts.DeclaredMethod, ToolUp.Facts.FactTableRunOptions) : ToolUp.Facts.FactTableRunOptions
 ToolUp.Facts.FactTableRunProvenance (class)

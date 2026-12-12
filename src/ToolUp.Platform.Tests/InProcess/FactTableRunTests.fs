@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) Andrew J. Willshire / ToolUp Analytics Ltd (UK)
 
-/// Phase 1092 — the run lifecycle as one pure state machine over the run
+/// The run lifecycle as one pure state machine over the run
 /// record (`FactTableRun`), and the record's stored form.
 ///
 /// The laws: a run is `Open` from `opened` until exactly one of `commit`,
@@ -21,6 +21,7 @@ open ToolUp.Platform
 open ToolUp.Platform.Grounding
 open ToolUp.Platform.Infra
 open ToolUp.Platform.Compose
+open ToolUp.Facts
 
 let private t0 = DateTime(2026, 10, 30, 9, 0, 0, DateTimeKind.Utc)
 
@@ -38,6 +39,7 @@ let private options: RunOptions = {
             RunMethod.MethodVersion = "v1"
         }
     RunOptions.History = false
+    RunOptions.Delivery = None
 }
 
 let private opened = FactTableRun.opened "sku-daily" "run-1" 3 t0 7L options
@@ -152,7 +154,7 @@ let private lifecycleTests =
         }
 
         test "a record written before the options were kept reads with RunOptions.empty and version 0" {
-            // The pre-1092 shape: no Options, no RecordVersion.
+            // The shape before the options were kept: no Options, no RecordVersion.
             let legacy =
                 """{"TableId":"sku-daily","RunId":"run-0","SchemaVersion":1,"OpenedAt":"2026-10-01T00:00:00Z","BaseSequence":0,"StagedRows":0,"Status":"Open"}"""
 
@@ -190,6 +192,69 @@ let private lifecycleTests =
                 |> FactTableRunRecord.ofStored
 
             Expect.isTrue read.Options.History "kept on the record"
+        }
+
+        test "a record whose options predate the delivery reads as declaring none" {
+            let written =
+                """{"TableId":"sku-daily","RunId":"run-0","SchemaVersion":1,"OpenedAt":"2026-10-01T00:00:00Z","BaseSequence":0,"StagedRows":0,"Status":"Open","Options":{"Inputs":[],"Slice":null,"Method":null,"History":true},"RecordVersion":2}"""
+
+            let read =
+                JsonSerializer.Deserialize<FactTableRunRecord>(written, jsonOptions)
+                |> FactTableRunRecord.ofStored
+
+            Expect.isNone read.Options.Delivery "no delivery declared"
+            Expect.equal read.Options { RunOptions.empty with History = true } "and otherwise the options it wrote"
+        }
+
+        test "a declared delivery round-trips through the stored form" {
+            let named =
+                FactTableRun.opened "sku-daily" "run-3" 3 t0 7L { options with Delivery = Some "daily" }
+
+            let read =
+                JsonSerializer.Deserialize<FactTableRunRecord>(
+                    JsonSerializer.Serialize(named, jsonOptions),
+                    jsonOptions
+                )
+                |> FactTableRunRecord.ofStored
+
+            Expect.equal read.Options.Delivery (Some "daily") "kept on the record"
+        }
+
+        test "the platform writers' stored forms keep a delivery and read one written before it as declaring none" {
+            // Both platform writers read a run's record, and a record of the
+            // earlier format its options blob, through these blob reads.
+            let written =
+                """{"TableId":"sku-daily","RunId":"run-0","SchemaVersion":1,"OpenedAt":"2026-10-01T00:00:00Z","BaseSequence":0,"StagedRows":0,"Status":"Open","Options":{"Inputs":[],"Slice":null,"Method":null,"History":false},"RecordVersion":2}"""
+
+            let record =
+                match FactTableBlobIo.deserialize<FactTableRunRecord> "run-0" (Text.Encoding.UTF8.GetBytes written) with
+                | Ok record -> FactTableRunRecord.ofStored record
+                | Error e -> failtestf "read: %s" (FactTableWriteError.describe e)
+
+            Expect.equal record.Options RunOptions.empty "a record written before the delivery declares none"
+
+            let kept =
+                match
+                    FactTableBlobIo.deserialize<FactTableRunOptions>
+                        "options"
+                        (Text.Encoding.UTF8.GetBytes """{"Inputs":[],"Slice":null,"Method":null,"History":false}""")
+                with
+                | Ok options -> options
+                | Error e -> failtestf "read: %s" (FactTableWriteError.describe e)
+
+            Expect.equal kept FactTableRunOptions.none "nor do options kept beside the staged rows before it"
+
+            let named =
+                FactTableRun.opened "sku-daily" "run-3" 3 t0 7L { options with Delivery = Some "daily" }
+
+            match
+                FactTableBlobIo.deserialize<FactTableRunRecord>
+                    "run-3"
+                    (Text.Encoding.UTF8.GetBytes(FactTableBlobIo.serialize named))
+            with
+            | Ok read ->
+                Expect.equal (FactTableRunRecord.ofStored read).Options.Delivery (Some "daily") "a delivery is kept"
+            | Error e -> failtestf "read: %s" (FactTableWriteError.describe e)
         }
     ]
 

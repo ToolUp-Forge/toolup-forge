@@ -254,7 +254,7 @@ records live in the backing store. Ordering holds only within one (scope, table)
 second precision. The contract pack `IFactTableWriterContract.tests` holds any implementation to
 the same bar.
 
-Where a run's facts come from is part of the contract too (Phase 938). `OpenRun` takes an optional
+Where a run's facts come from is part of the contract too. `OpenRun` takes an optional
 `FactTableRunProvenance`. With no argument, or with `ComputedRun`, the run writes the table's own
 lineage. With `ImportedRun`, each origin's rows are written `Imported`; team publication opens its
 runs this way. Every writer honours the provenance, and every decorator passes it through untouched.
@@ -302,7 +302,7 @@ and fails one that implements `IFactTableWriter` without both capabilities, so a
 hides one fails it without a case being added; it also walks each shipped decorator, alone and in the
 order a host composes them, over a writer that has both, and holds every read to the capability.
 
-## Run inputs, period slices, and one open run per table (Phase 994)
+## Run inputs, period slices, and one open run per table
 
 `OpenRun` also takes `FactTableRunOptions`, so a producer that publishes a daily delivery writes
 one run for that day:
@@ -432,7 +432,7 @@ another level, a superseded read, and an `AsOf` read of an `Approximate` table a
 Nor is a read naming neither a subject nor a branch ("every fact for this metric"), which is how
 invalidation finds the quoted facts: it reaches the underlying store, which holds what was quoted.
 
-**Reads by an imported method (Phase 964).** A run opened with imported provenance mints the rows
+**Reads by an imported method.** A run opened with imported provenance mints the rows
 under each origin's root member as `Imported <certificate>`, and the table records each certificate
 it imported under. A read naming that method is delegated like one naming the delegate's own
 method: a point read mints the subject's rows and answers from its imported lineage, and a
@@ -870,6 +870,31 @@ indexes it (above), and the call after that copies it. No migration step.
 **Integrity.** A block repeats its range, generation, range digest and bucket, and one that does not match
 the root's reference is read as absent. The call checks each period's rows against the row count its
 index records before it copies a range, and skips a range that does not match.
+
+### The browse reads a delegated table as rows
+
+The fact browse reads a series or a slice as rows when the store offers it (`IFactSeriesRowRead`,
+`IFactSliceRowRead`) and the gate judges rows (`IHeldFactRowDisclosureGate`). `DelegatedFactStore`
+offers both, so composing it over another store keeps that store's row reads and adds the table's own:
+
+- **A metric no delegate answers** is read through the inner store's own row read: a series through
+  its series read, a slice through its slice read (or a series read a metric, where it offers only
+  that). A store such as `PostgresFactStore` keeps its one-query slice under the decorator. Over an
+  inner store with no row read, the decorator declines, and the browse reads facts as before.
+- **A branch of a delegated table** (a series of one subject or of a branch, a slice) is read from the
+  table once for every metric the read names that the table holds: one read of the head, and of each
+  block or period the dates meet, whatever the number of metrics. Each cell is answered as the row of
+  the fact a quote of it would mint (the same id, period, value, method and class, at its run's
+  commit), without making the fact and without asserting anything into the inner store.
+- **A point read of a delegated metric** (one named subject) is declined: `Query` answers it, minting
+  what it quotes, as it always has.
+
+The rows are `Query`'s answer exactly, cell for cell and in `Query`'s order, so the browse's slices,
+series (at every grain) and withheld counts are the same whichever form read them. What a row read of a
+delegated table does not save is the content address: each cell's id is computed as a quote's is,
+because the id is what the gate judges and audits. Over one instance, a fact read a metric at a time
+reads the head again for each metric and takes its blocks from the instance's cache; the row read reads
+each once.
 
 ## Reading a deployment's storage transactions
 
