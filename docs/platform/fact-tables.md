@@ -632,7 +632,9 @@ or the head, read, says it cannot land.
   and within the cadence), or by a run that has committed past the head this commit read, refuses this
   commit. One held by a run that holds the table no more is passed over, and a run passed over that
   did not commit is logged as a warning (`Trace.TraceWarning`). A holder whose record cannot be read is
-  never passed over: the commit answers a retryable `FactTableStorageFailure`.
+  never passed over: the commit answers a retryable `FactTableStorageFailure`. When every retry answers
+  it, the record is gone (removed by something other than the writer), and the failure names the
+  intent: a host removes it once every writer of the table has stopped.
 - **Every call of a run holds the run's fence before it writes.** The fence
   (`_delegate-tables/fences/<run>.json`) is a small blob written only by conditional writes, with bytes
   no other write repeats. A commit call writes it as committing, before its first chunk and again
@@ -655,7 +657,7 @@ or the head, read, says it cannot land.
   it wrote and burn its sequence. When the head cannot prove either way, the commit deletes nothing and
   answers a `FactTableStorageFailure` that says the outcome is not known. The refusal ends the loser's
   run `Rejected` only where that end can be proved (below); where it cannot, the commit still answers
-  the conflict, and the run stays `Open` until it is abandoned or passes its cadence.
+  the conflict, and the run stays `Open` until an end of it lands; past its cadence it no longer holds the table.
 - **A head that reads before the run's base ends nothing.** A head read that fails can answer as no
   head, and an earlier layout's head left beside the current one reads as an earlier commit. A commit
   that reads the head before its run's base answers a retryable `FactTableStorageFailure`, deletes
@@ -665,22 +667,29 @@ or the head, read, says it cannot land.
   settling in one order: the table's lineages (the certificates its imported runs carry, merged by a
   guarded read-modify-write), the fact tier's refresh, then the run's record, written `Committed` over
   the etag it was read at. The landing call refreshes the periods its run wrote; any other settler
-  refreshes every period. The tally and the deletes of what the base retired follow the record. A
-  commit reads the record of the run its head names before it validates: one that still reads `Open` is
-  settled first, and a record that is missing is recreated from the head, taking the run's base from
-  the commit record (an append-by-run table keeps one); with no commit record the base is not known,
-  and the deletes of what it retired are skipped.
-- **What a run's end owes is never lost.** The call whose record write lands writes the run's audit at
-  once, before anything else can fail, then the pointers and standing kept beside the record and the
-  reclaim of the run's staged rows. A call that finds the record already ended (a settler, a retry of
-  `Commit` or `Abandon`, an end) finishes what the call that ended it may not have: the pointers and
-  standing, the reclaim, and the audit when the audit log holds none for the run. A run is audited at
-  least once; twice only when a call reads the log between another call's record write and its audit,
-  or after a process stopped there. The landing call pays nothing for this; a call that finds a run
-  ended reads the log's events of that kind once.
+  refreshes every period. The tally and the deletes of what the base retired follow the record, and
+  only the call whose write moved the record makes those deletes. A commit reads the record of the run
+  its head names before it validates: one that still reads `Open` is settled first, and a record that
+  is missing is recreated from the head, taking the run's base from the commit record (an
+  append-by-run table keeps one); with no commit record the base is not known, and no call deletes what
+  it retired. One that reads `Rejected` or `Abandoned`, which only a host of an earlier release writes
+  under a landed head, is passed with a warning (`Trace.TraceWarning`).
+- **What a run's end owes is finished by the next call that touches the run.** The call whose record
+  write lands writes the run's audit first, then the pointers and standing kept beside the record and
+  the reclaim of the run's staged rows, whether or not the audit was written; an audit the event store
+  refused is then the call's answer (an exception), so the host runs the call again. A call that finds
+  the record already ended (a retry of `Commit` or `Abandon`, an end of the run, or a settler whose own
+  record write was refused) does what the call that ended it may not have: the pointers and standing,
+  the reclaim, and the audit when the audit log holds none for the run. So a run whose process stopped
+  between its record write and its audit is audited once a call touches it again: after a crash, run
+  the commit again. The next run's commit does not do it, since it settles only a run that reads
+  `Open`. A run can be audited more than once: once by each of several calls that find it ended at the
+  same time, and again by a call that cannot see an audit already written (the persistent event
+  store's index of events by type is written after the event, and a failure to write it is swallowed;
+  its retention policy removes old events).
 - **The fact tier's refresh ends on the head it saw last.** After a refresh, the settler reads the head
   again; if it moved, it refreshes every period from the newer head, until the head stays still. A
-  refresh that fails, or a head that cannot be read after it, marks the intent, and the next commit
+  refresh that fails or raises, or a head that cannot be read after it, marks the intent, and the next commit
   refreshes every period; the mark is for a refresh that was tried and failed. Until that commit, the
   fact tier can lag the head.
 
@@ -698,8 +707,8 @@ one passes its cadence: that head proves the end, and `Abandon` then answers it.
 **A failed commit is not a lost commit.** A commit that answers a `FactTableStorageFailure` may have
 landed, and its head may land later still. A host that then abandons the run can be told the run
 committed. On an outcome that is not known, run the commit again. The retry answers the commit that
-landed, or lands; or `FactTableCommitConflict` with the run `Rejected`, when another run landed past its
-base meanwhile; or the re-stamp failure, when an end of a run at that base re-stamped the head; or
+landed, or lands; or `FactTableCommitConflict`, when another run landed past its base meanwhile, with
+the run `Rejected` where its end can be proved and left `Open` where it cannot; or the re-stamp failure, when an end of a run at that base re-stamped the head; or
 `FactTableRunClosed`, when the run was ended meanwhile; or a `FactTableStorageFailure` again. A retry of a
 run whose record already reads `Committed` answers that commit. Or abandon the run and read the answer:
 `Abandoned`, or the refusal that names the commit.
@@ -709,20 +718,23 @@ held by its run. While that run is open and within its cadence, other runs' comm
 its claim already refuses their opens; the run's own retry takes the next sequence and lands, and once
 the run is ended or past its cadence, the next run's commit passes it over. No blob need be removed by
 hand. A read of the intent that fails refuses the commit with a failure naming it: run the commit
-again. An intent that reads but cannot be parsed (a damaged blob, or one the store cannot decrypt)
-refuses every commit with a failure naming it. A host may remove
-`_delegate-tables/committing/<table>.json` only once every writer of that table has stopped; the next
-commit then takes the sequence after the head. Removed while a commit is running, it lets that commit
-and the next take one sequence, and the later of their writes can replace the other's chunks.
+again. An intent that reads but cannot be parsed refuses every commit with a failure naming it. One the
+store cannot decrypt reads as a read that failed, so a read failure that every retry answers is a
+damaged intent too. A host may remove `_delegate-tables/committing/<table>.json` only once every
+writer of that table has stopped, and once every write a stopped commit issued has drained (no request
+of it still pending at the store); the next commit then takes the sequence after the head, which may
+be a sequence an earlier attempt gave up. Removed while a commit is running, it lets that commit and
+the next take one sequence: both write the same names, one head lands, and the other's discard
+deletes the chunks and index the landed head names, so the table cannot be read.
 
 **What can be left behind.** What a commit wrote is deleted when it is proved never to land, and a
 sequence a landed commit passed over is deleted by it. What a commit leaves when its process stops,
 when its own deletes are refused or the listing that finds them fails, when its outcome is not known,
 or when a write it issued is applied after the commit that landed past it deleted that sequence, stays
-under a sequence no head names. So
-does what a landing call alone deletes, when it stops after its head write: the chunks its commit
-stopped naming, and a table carried over from the earlier layout's whole images; and what a recreated
-record's base retired, when no commit record names that base. No reader is sent there, and nothing
+under a sequence no head names. So does what only the call that moved a landed run's record deletes,
+when it stops after that write: the chunks its commit stopped naming, and a table carried over from
+the earlier layout's whole images; and what a recreated record's base retired, when no commit record
+names that base. No reader is sent there, and nothing
 removes it: the orphan sweep reclaims staged rows, provenance and methods, not chunks, index blobs or
 commit records. It costs storage only. Sequences are therefore
 contiguous except after a commit that failed, stopped or was passed over: a watermark names its own
@@ -738,15 +750,20 @@ etag is one request as it is on Azure Blob Storage and Amazon S3, a commit makes
 one of the release before: a read and a write of the intent, a write of the fence, a read of the record
 of the run its head names, and a read of the head after the refresh, less the refresh mark's existence
 check, now carried in the intent. Its own run's record is read once, with its etag, and written over
-that read. A run with imported certificates makes four more too. A commit whose deliveries read the run it landed makes two
-more again when the run imports nothing: a provenance that is absent is never cached, since a download
-that failed reads as absent too, so each read that mints the run's rows pays a miss and its existence
-check, as a cold read does. On Google Cloud Storage, where a read with its etag is two requests, a
-commit makes about seven more, and `WriteRows` one more. `Abandon` and a refusal each write the fence
-once more. The intent is about 135 bytes and the fence about 100, and the head grows by about 60. A
-failed or refused commit pays for its re-reads, and a call that finds a run already ended reads the
-audit log's events of that kind once. The fence directory grows by one blob per run, as the run
-records do, and nothing lists it.
+that read. A run with imported certificates makes four more too. A read of a table makes no more
+requests than it did: a run's provenance and the table's lineages are kept once read. On Google Cloud
+Storage, where a read with its etag is two requests, a commit makes about seven more, and `WriteRows`
+one more. `Abandon` and a refusal each write the fence once more. The intent is about 135 bytes and the
+fence about 100, and the head grows by about 60. A failed or refused commit pays for its re-reads. A
+call that finds a run already ended reads every audit event of that kind in the scope (on the
+persistent event store, a listing and a download per event) and does the run's pointers, standing and
+reclaim again, on every such call, so a host that polls an ended run pays that each time. The fence
+directory grows by one blob per run, as the run records do, and nothing lists it.
+
+**A read that fails can read as absent.** A store read that fails twice in a row reads as an absent
+blob; on the read path that answer is kept for the life of the process, as before this change: a run's
+provenance and the table's lineages are kept once read, so such a fault reads as "imported nothing"
+until the process restarts.
 
 **Hosts of an earlier release beside this one.** A host of the release before this one writes the head
 without a guard, keeps no intent and no fence, and ends a run by writing its record. What is safe:
@@ -765,15 +782,18 @@ commits to it.
 One run can never be ended by this release on its own: a run a call of which holds its fence, opened at a
 base before a head an earlier host wrote. Its end cannot be proved, since that head says nothing about
 the runs it replaced, so `Abandon` answers a `FactTableStorageFailure` each time, and its commit answers
-`FactTableCommitConflict` with the run left `Open`.
+`FactTableCommitConflict`, or a `FactTableStorageFailure` saying its outcome is not known (a host of an
+earlier release wrote the table's head since the run's base), with the run left `Open`; a retry of
+the latter answers the conflict.
 Once every writer of the table has stopped, a host removes the run's fence,
 `_delegate-tables/fences/<run>.json`, and abandons the run: with no fence held, the end needs no proof.
 A table's first run whose `Abandon` stays unknown (above) is cleared the same way.
 
 **A store without conditional writes.** Azure Blob Storage, Amazon S3, Google Cloud Storage and the
 local file store implement `IConditionalBlobStorage`, and the encrypting and resilient decorators
-forward it. `LocalFileStorage`'s guard holds within one process: two processes over one directory are
-not guarded against each other, so run one committing process per directory. A store that implements
+forward it. `LocalFileStorage`'s guard holds within one instance: two instances over one directory, in
+one process or in two, are not guarded against each other, so give every committing writer of a
+directory the one instance. A store that implements
 only `IBlobStorage` (a custom store, the testing fake) keeps the read-then-write path, with no intent and
 no fence, as the release before this one did: the commit's second read refuses a commit whose head has
 moved, but two commits between one read and the other's write both answer `Ok` at the same sequence,
