@@ -3092,7 +3092,7 @@ let private exploreOne (minting: EtagMinting) (seed: int) : Explored =
 
     let missedMarked () =
         match
-            FactTableBlobIo.tryGet<DelegateCommitIntent> x scope.ScopeId (sprintf "%scommitting/%s.json" root table.Id)
+            FactTableBlobIo.tryGet<FactTableCommitIntent> x scope.ScopeId (sprintf "%scommitting/%s.json" root table.Id)
             |> Async.RunSynchronously
         with
         | Ok(Some intent) -> intent.Missed
@@ -4085,7 +4085,7 @@ let delegatedRaceTests =
                     | Error _ -> ()
 
                     match
-                        FactTableBlobIo.tryGet<DelegateCommitIntent>
+                        FactTableBlobIo.tryGet<FactTableCommitIntent>
                             storage
                             scope.ScopeId
                             (sprintf "%scommitting/%s.json" root table.Id)
@@ -5136,7 +5136,7 @@ let delegatedRaceTests =
                     // removed by something other than the writer.
                     match
                         FactTableBlobIo.put storage scope.ScopeId intent {
-                            DelegateCommitIntent.Run = "a-run-with-no-record"
+                            FactTableCommitIntent.Run = "a-run-with-no-record"
                             Sequence = 2L
                             Released = false
                             Nonce = "planted"
@@ -5417,7 +5417,7 @@ let delegatedRaceTests =
                                 fun call name ->
                                     if call = "read" && name = tables.IntentName table.Id then
                                         match
-                                            FactTableBlobIo.tryGet<DelegateCommitIntent> storage scope.ScopeId name
+                                            FactTableBlobIo.tryGet<FactTableCommitIntent> storage scope.ScopeId name
                                             |> Async.RunSynchronously
                                         with
                                         | Ok(Some intent) -> marks.Enqueue intent.Missed
@@ -5458,7 +5458,7 @@ let delegatedRaceTests =
 
                         if path = "an end" then
                             match
-                                FactTableBlobIo.tryGet<DelegateCommitIntent>
+                                FactTableBlobIo.tryGet<FactTableCommitIntent>
                                     storage
                                     scope.ScopeId
                                     (tables.IntentName table.Id)

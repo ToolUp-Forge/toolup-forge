@@ -345,44 +345,6 @@ type internal DelegateSweepRecord = {
     Owed: string list
 }
 
-/// The sequence a commit of a table is writing under, taken before it writes
-/// anything there: on a store with conditional writes, one commit at a time
-/// holds a sequence, and no sequence is ever taken twice, so two attempts
-/// never write or delete under the same names.
-type internal DelegateCommitIntent = {
-    /// The run committing.
-    Run: string
-    /// The sequence its blobs are written under.
-    Sequence: int64
-    /// Its commit is known not to have moved the head, and what it wrote
-    /// under the sequence is deleted: the sequence is burned, and the next
-    /// commit takes the one after it.
-    Released: bool
-    /// Unique to each write, so every write of the intent mints a new etag
-    /// on a store that mints etags from the content.
-    Nonce: string
-    /// A refresh of the fact tier was missed: the next commit to land
-    /// refreshes every period, not only its slice.
-    Missed: bool
-}
-
-/// Which call of a run may write its table's head, or that the run has
-/// ended, so no call of it writes the head again. Written only by
-/// conditional writes and never deleted. Every write carries the writing
-/// call and a count, so its bytes, and its etag, are new each time.
-type internal DelegateRunFence = {
-    /// The call that wrote it.
-    Call: string
-    /// How many times that call has written it.
-    Count: int
-    /// The sequence a commit call holds while it may write the head.
-    Committing: int64 option
-    /// The run's end, once proved: `Rejected` or `Abandoned`.
-    Ended: string option
-    /// Why it ended.
-    Reason: string option
-}
-
 /// A committed state of a table kept in a period index: the index of a later
 /// head, and the commits between them undone.
 type internal DelegateIndexedImage = {
@@ -599,131 +561,6 @@ module DelegateFacts =
                 | Ok _, Error e -> Error e
                 | Ok xs, Ok ys -> Ok(xs @ ys))
             (Ok [])
-
-/// Reads and writes of one blob guarded by its etag, on a store with
-/// conditional writes, so a write over a blob as it was read is refused when
-/// another write came between them. On a store without them the same calls
-/// are a plain read and a plain write.
-module internal DelegateTagged =
-
-    /// The condition a write over a blob as it was read carries: `None` on a
-    /// store without conditional writes.
-    type Read<'T> = {
-        Value: 'T option
-        Over: ETagCondition option
-    }
-
-    /// What a guarded write did.
-    type Written =
-        /// Written; a write over it as written carries `Over`.
-        | Landed of Over: ETagCondition option
-        /// Another write came between the read and this one; nothing written.
-        | Moved
-
-    let private encode (value: 'T) =
-        Text.Encoding.UTF8.GetBytes(FactTableBlobIo.serialize value)
-
-    /// The blob and the condition a write over it carries. One round trip for
-    /// a blob that is there; a failed download is told from a missing blob by
-    /// one existence check and one more download, as `FactTableBlobIo.tryGet`
-    /// tells them apart.
-    let tryGet<'T>
-        (storage: IBlobStorage)
-        (scopeId: string)
-        (name: string)
-        : Async<Result<Read<'T>, FactTableWriteError>> =
-        match storage with
-        | :? IConditionalBlobStorage as cas ->
-            let found (bytes: byte[], etag: string) =
-                FactTableBlobIo.deserialize<'T> name bytes
-                |> Result.map (fun value -> {
-                    Value = Some value
-                    Over = Some(IfMatch etag)
-                })
-
-            async {
-                match! cas.DownloadWithETag(scopeId, name) with
-                | Ok read -> return found read
-                | Error _ ->
-                    let! exists = storage.Exists(scopeId, name)
-
-                    if exists then
-                        match! cas.DownloadWithETag(scopeId, name) with
-                        | Ok read -> return found read
-                        | Error e -> return Error(FactTableStorageFailure(sprintf "read of '%s' failed: %s" name e))
-                    else
-                        return Ok { Value = None; Over = Some IfAbsent }
-            }
-        | _ -> async {
-            match! FactTableBlobIo.tryGet<'T> storage scopeId name with
-            | Ok value -> return Ok { Value = value; Over = None }
-            | Error e -> return Error e
-          }
-
-    /// Write `value` over the blob as it was read (`over`), or plainly.
-    let put
-        (storage: IBlobStorage)
-        (scopeId: string)
-        (name: string)
-        (value: 'T)
-        (over: ETagCondition option)
-        : Async<Result<Written, FactTableWriteError>> =
-        async {
-            match storage, over with
-            | (:? IConditionalBlobStorage as cas), Some condition ->
-                match! cas.UploadWithETag(scopeId, name, encode value, condition) with
-                | Ok etag -> return Ok(Landed(Some(IfMatch etag)))
-                | Error(ETagMismatch _) -> return Ok Moved
-                | Error(ConditionalWriteFailure e) ->
-                    return Error(FactTableStorageFailure(sprintf "write of '%s' failed: %s" name e))
-            | _ ->
-                match! FactTableBlobIo.put storage scopeId name value with
-                | Ok() -> return Ok(Landed None)
-                | Error e -> return Error e
-        }
-
-    /// Attempts a read-modify-write makes before it reports the blob moving.
-    [<Literal>]
-    let Attempts = 4
-
-    /// Change and write back one blob from `read`, read again and changed
-    /// again when another write came between: `change` answers the value to
-    /// write, or `None` when nothing need be written.
-    let updateFrom
-        (storage: IBlobStorage)
-        (scopeId: string)
-        (name: string)
-        (change: 'T option -> 'T option)
-        (read: Read<'T>)
-        : Async<Result<unit, FactTableWriteError>> =
-        let rec attempt (remaining: int) (read: Read<'T>) = async {
-            match change read.Value with
-            | None -> return Ok()
-            | Some value ->
-                match! put storage scopeId name value read.Over with
-                | Error e -> return Error e
-                | Ok(Landed _) -> return Ok()
-                | Ok Moved when remaining > 1 ->
-                    match! tryGet<'T> storage scopeId name with
-                    | Error e -> return Error e
-                    | Ok again -> return! attempt (remaining - 1) again
-                | Ok Moved -> return Error(FactTableStorageFailure(sprintf "'%s' kept moving" name))
-        }
-
-        attempt Attempts read
-
-    /// Read, change and write back one blob, as `updateFrom`.
-    let update
-        (storage: IBlobStorage)
-        (scopeId: string)
-        (name: string)
-        (change: 'T option -> 'T option)
-        : Async<Result<unit, FactTableWriteError>> =
-        async {
-            match! tryGet<'T> storage scopeId name with
-            | Error e -> return Error e
-            | Ok read -> return! updateFrom storage scopeId name change read
-        }
 
 /// The table storage — rows kept by period, and the head that names them;
 /// or, for a table stored before, row images per committed run. Internal:
@@ -964,7 +801,7 @@ type internal DelegateTableStore(storage: IBlobStorage) =
            >
         =
         async {
-            match! DelegateTagged.tryGet<DelegatePeriodHead> storage scopeId (this.PeriodHeadName tableId) with
+            match! TaggedBlob.tryGet<DelegatePeriodHead> storage scopeId (this.PeriodHeadName tableId) with
             | Error e -> return Error e
             | Ok head ->
                 match! this.StateOf(scopeId, tableId, head.Value) with
@@ -1706,20 +1543,16 @@ type internal DelegateTableStore(storage: IBlobStorage) =
                 // Guarded where the store can guard it, so two commits that
                 // import at once keep both runs' certificates.
                 return!
-                    DelegateTagged.update
-                        storage
-                        scopeId
-                        (this.LineagesName tableId)
-                        (fun (found: string list option) ->
-                            let known = found |> Option.defaultValue []
+                    TaggedBlob.update storage scopeId (this.LineagesName tableId) (fun (found: string list option) ->
+                        let known = found |> Option.defaultValue []
 
-                            let added =
-                                origins
-                                |> List.map _.CertificateRef
-                                |> List.distinct
-                                |> List.filter (fun c -> not (List.contains c known))
+                        let added =
+                            origins
+                            |> List.map _.CertificateRef
+                            |> List.distinct
+                            |> List.filter (fun c -> not (List.contains c known))
 
-                            if List.isEmpty added then None else Some(known @ added))
+                        if List.isEmpty added then None else Some(known @ added))
         }
 
     /// Copy the current ranges of a table kept in a period index into blocks,
@@ -3079,27 +2912,6 @@ module internal DelegateRefresh =
             | Ok _ -> return! walk bound []
         }
 
-/// What a commit call's write of its run's fence found.
-[<RequireQualifiedAccess>]
-type internal DelegateFenceHold =
-    /// The call holds the fence; a renewal is written over this.
-    | Holding of ETagCondition option
-    /// The run has ended, as the fence records: its status, and why.
-    | Ended of status: string * reason: string
-    /// The call does not hold the fence, or cannot tell; it has issued nothing.
-    | NotHeld of string
-
-/// What an end of a run found.
-[<RequireQualifiedAccess>]
-type internal DelegateEnd =
-    /// The run's record, ended, by this call or an earlier one.
-    | Ended of FactTableRunRecord
-    /// The run committed.
-    | Committed of FactTableCommit
-    /// Whether a call of the run can still move the head is not known, and
-    /// nothing was written.
-    | Unknown of string
-
 /// What a call that settles a landed commit refreshes the fact tier from.
 [<RequireQualifiedAccess>]
 type internal DelegateSettleRefresh =
@@ -3342,7 +3154,7 @@ type DelegateTableWriter
     // concurrent end's write leaves its leftovers to a host's `SweepOrphans`,
     // which always walks the whole scope.
     let endRun (scopeId: string) (ended: FactTableRunRecord) = async {
-        match! DelegateTagged.tryGet<DelegateSweepRecord> storage scopeId sweepName with
+        match! TaggedBlob.tryGet<DelegateSweepRecord> storage scopeId sweepName with
         | Ok({ Value = Some record } as read) ->
             let! owed = reclaim scopeId ended record.Owed
             let settled = Set.difference (Set.ofList record.Owed) (Set.ofList owed)
@@ -3361,7 +3173,7 @@ type DelegateTableWriter
                     else
                         Some { Owed = after }
 
-                let! _ = DelegateTagged.updateFrom storage scopeId sweepName change read // best-effort-write: an unwritten record retries what it named at the next end
+                let! _ = TaggedBlob.updateFrom storage scopeId sweepName change read // best-effort-write: an unwritten record retries what it named at the next end
                 ()
         | _ ->
             let! report = sweepOrphans scopeId
@@ -3369,36 +3181,28 @@ type DelegateTableWriter
             // Create-only where the store can guard it, so a record an end
             // wrote meanwhile is never written over.
             if List.isEmpty report.Refused && List.isEmpty report.Unreadable then
-                let! _ = DelegateTagged.put storage scopeId sweepName { Owed = [] } (Some IfAbsent) // best-effort-write: an unwritten record means the next end walks again
+                let! _ = TaggedBlob.put storage scopeId sweepName { Owed = [] } (Some IfAbsent) // best-effort-write: an unwritten record means the next end walks again
                 ()
     }
 
-    let stagedRows (scopeId: string) (runId: string) = async {
-        let! names = storage.List(scopeId, tables.StagedPrefix runId)
-
-        let rec load (remaining: string list) (acc: FactTableRow list list) = async {
-            match remaining with
-            | [] -> return Ok(acc |> List.rev |> List.concat)
-            | name :: rest ->
-                match! FactTableBlobIo.tryGet<FactTableRow list> storage scopeId name with
-                | Ok(Some rows) -> return! load rest (rows :: acc)
-                // Listed, so staged: a batch that reads as absent is a read that
-                // failed, never a batch to leave out of the commit.
-                | Ok None ->
-                    return
-                        Error(
-                            FactTableStorageFailure(
-                                sprintf
-                                    "the staged rows '%s' of run %s were listed but could not be read; commit the run again"
-                                    name
-                                    runId
-                            )
-                        )
-                | Error e -> return Error e
-        }
-
-        return! load (names |> List.sort) []
-    }
+    // The steps of a commit safe under two writers, over this writer's names.
+    let commits =
+        FactTableCommitSteps(
+            storage,
+            {
+                Root = tables.Root
+                RecordName = tables.RecordName
+                StagedPrefix = tables.StagedPrefix
+                IntentName = tables.IntentName
+                FenceName = tables.FenceName
+                RefreshName = tables.RefreshName
+            },
+            loadRun,
+            now,
+            events,
+            audit,
+            endRun
+        )
 
     let periodText (period: TemporalExtent) =
         sprintf "%s..%s" ((Instant.toDateTime period.From).ToString "o") ((Instant.toDateTime period.To).ToString "o")
@@ -3552,387 +3356,23 @@ type DelegateTableWriter
     // proves nothing; an outcome that cannot be proved is answered as not
     // known, and the commit is run again.
 
-    // Whether every head write from the base of a run on settled the run of
-    // the head it replaced: a proof that rests on the settling holds only then.
-    let covers (head: DelegatePeriodHead) (baseSequence: int64) =
-        match head.SettledFrom with
-        | Some from -> from <= baseSequence
-        | None -> false
-
-    let nonce () = Guid.NewGuid().ToString("N")
-
-    // A run's record, and the condition a write over it carries.
-    let recordOver (scopeId: string) (runId: string) = async {
-        match! DelegateTagged.tryGet<FactTableRunRecord> storage scopeId (tables.RecordName runId) with
-        | Error e -> return Error e
-        | Ok read ->
-            return
-                Ok {
-                    read with
-                        Value = read.Value |> Option.map FactTableRunRecord.ofStored
-                }
-    }
-
-    // Move a run's record from what was read to `next`, over the record as it
-    // was read where the store can guard it. Answers whether this call's
-    // write moved it; what follows the move is `ended`'s.
-    let moveRecord (scopeId: string) (read: DelegateTagged.Read<FactTableRunRecord>) (next: FactTableRunRecord) = async {
-        match! DelegateTagged.put storage scopeId (tables.RecordName next.RunId) next read.Over with
-        | Error e -> return Error e
-        | Ok(DelegateTagged.Landed _) -> return Ok true
-        | Ok DelegateTagged.Moved -> return Ok false
-    }
-
-    // The terminal audit of a run, as its record reads.
-    let auditEnd (scopeId: string) (table: FactTableDefinition) (record: FactTableRunRecord) (reason: string option) =
-        match record.Status with
-        | FactTableRunStatus.Committed c ->
-            audit scopeId table record FactTableEvents.RunCommittedType "Committed" (Some c) reason
-        | FactTableRunStatus.Rejected why ->
-            audit scopeId table record FactTableEvents.RunRejectedType "Rejected" None (Some why)
-        | FactTableRunStatus.Abandoned why ->
-            audit scopeId table record FactTableEvents.RunAbandonedType "Abandoned" None (Some why)
-        | FactTableRunStatus.Open -> async.Return()
-
-    // What follows a run's terminal record, each part best-effort and safe to
-    // do twice: the pointers and standing kept beside the record, and the
-    // reclaim of what the run left.
-    let followEnd (scopeId: string) (record: FactTableRunRecord) = async {
-        try
-            do! FactTableRunRecordWrite.follow storage scopeId tables.Root record
-        with _ ->
-            ()
-
-        try
-            do! endRun scopeId record
-        with _ ->
-            ()
-    }
-
-    // The audit, written first; an audit that cannot be written is answered
-    // once what follows the record is done, so it loses nothing else.
-    let audited (scopeId: string) (table: FactTableDefinition) (record: FactTableRunRecord) (reason: string option) = async {
-        try
-            do! auditEnd scopeId table record reason
-            return None
-        with failure ->
-            return Some failure
-    }
-
-    // Raise an audit failure kept until the work after it was done.
-    let raiseKept (failure: exn option) =
-        match failure with
-        | Some failure -> Runtime.ExceptionServices.ExceptionDispatchInfo.Throw failure
-        | None -> ()
-
-    // A run whose record this call moved to its end: the audit first, then
-    // what follows the record whether or not the audit was written. The
-    // audit failure, if any, is the answer, for the caller to raise once
-    // its own work is done.
-    let ended (scopeId: string) (table: FactTableDefinition) (record: FactTableRunRecord) (reason: string option) = async {
-        let! failure = audited scopeId table record reason
-        do! followEnd scopeId record
-        return failure
-    }
-
-    // A run found ended by a call that did not end it: what the call that
-    // moved its record may not have finished is done here. The audit is
-    // written unless the log holds it already, so a run some later call
-    // touches is audited at least once. Answers an audit failure as `ended`
-    // does.
-    let completing (scopeId: string) (table: FactTableDefinition) (record: FactTableRunRecord) = async {
-        let eventType =
-            match record.Status with
-            | FactTableRunStatus.Committed _ -> Some FactTableEvents.RunCommittedType
-            | FactTableRunStatus.Rejected _ -> Some FactTableEvents.RunRejectedType
-            | FactTableRunStatus.Abandoned _ -> Some FactTableEvents.RunAbandonedType
-            | FactTableRunStatus.Open -> None
-
-        match eventType with
-        | None -> return None
-        | Some eventType ->
-            let! logged = events.ReadByType(scopeId, eventType)
-
-            let found =
-                logged
-                |> List.exists (fun ev ->
-                    ev.SourceModule = FactEvents.SourceModule
-                    && (match
-                            FactTableBlobIo.deserialize<FactTableRunEvent>
-                                eventType
-                                (Text.Encoding.UTF8.GetBytes ev.Payload)
-                        with
-                        | Ok payload -> payload.RunId = record.RunId && payload.TableId = table.Id
-                        | Error _ -> false))
-
-            let! failure =
-                if found then
-                    async.Return None
-                else
-                    audited scopeId table record None
-
-            do! followEnd scopeId record
-            return failure
-    }
-
-    // The same, raising an audit failure once the rest is done.
-    let complete (scopeId: string) (table: FactTableDefinition) (record: FactTableRunRecord) = async {
-        let! failure = completing scopeId table record
-        raiseKept failure
-    }
-
-    // A commit whose outcome cannot be proved: nothing is deleted, and the
-    // commit is run again.
-    let unknown (runId: string) (sequence: int64) (why: string) =
-        Error(
-            FactTableStorageFailure(
-                sprintf
-                    "the outcome of the commit of run %s at sequence %d is not known (%s); nothing was deleted: run the commit again, or abandon the run and read the answer"
-                    runId
-                    sequence
-                    why
-            )
-        )
-
-    let fenceOf (call: string) (count: int) (committing: int64 option) (ended: (string * string) option) = {
-        Call = call
-        Count = count
-        Committing = committing
-        Ended = ended |> Option.map fst
-        Reason = ended |> Option.map snd
-    }
-
-    // Take the run's fence for a commit call at `sequence`, before anything is
-    // written under the sequence: over no fence, or over another call's.
-    let holdFence (scopeId: string) (runId: string) (call: string) (sequence: int64) = async {
-        match storage with
-        | :? IConditionalBlobStorage ->
-            let name = tables.FenceName runId
-            let mine = fenceOf call 1 (Some sequence) None
-
-            match! DelegateTagged.put storage scopeId name mine (Some IfAbsent) with
-            | Ok(DelegateTagged.Landed over) -> return DelegateFenceHold.Holding over
-            | Error e -> return DelegateFenceHold.NotHeld(FactTableWriteError.describe e)
-            | Ok DelegateTagged.Moved ->
-                match! DelegateTagged.tryGet<DelegateRunFence> storage scopeId name with
-                | Error e -> return DelegateFenceHold.NotHeld(FactTableWriteError.describe e)
-                | Ok read ->
-                    match read.Value with
-                    | None -> return DelegateFenceHold.NotHeld "the run's fence could not be read"
-                    | Some fence ->
-                        match fence.Ended with
-                        | Some status -> return DelegateFenceHold.Ended(status, defaultArg fence.Reason "")
-                        | None ->
-                            match! DelegateTagged.put storage scopeId name mine read.Over with
-                            | Ok(DelegateTagged.Landed over) -> return DelegateFenceHold.Holding over
-                            | Ok DelegateTagged.Moved ->
-                                return DelegateFenceHold.NotHeld "another call of the run took its fence"
-                            | Error e -> return DelegateFenceHold.NotHeld(FactTableWriteError.describe e)
-        | _ -> return DelegateFenceHold.Holding None
-    }
-
-    // Renew a held fence before a head write is issued again: the new hold
-    // only when the renewal landed.
-    let renewFence
-        (scopeId: string)
-        (runId: string)
-        (call: string)
-        (count: int)
-        (sequence: int64)
-        (held: ETagCondition option)
-        =
-        async {
-            match held with
-            | None -> return Some None
-            | Some _ ->
-                match!
-                    DelegateTagged.put
-                        storage
-                        scopeId
-                        (tables.FenceName runId)
-                        (fenceOf call count (Some sequence) None)
-                        held
-                with
-                | Ok(DelegateTagged.Landed over) -> return Some over
-                | _ -> return None
-        }
-
-    // The sequence a commit over the head at `head` writes under, held by the
-    // table's commit intent before anything is written there; the condition a
-    // later write of the intent carries; whether a refresh of the fact tier
-    // was missed; and whether that was read from an earlier release's mark.
-    // The sequence after the head's, or after the intent's when that is
-    // later: a sequence once taken is never taken again, whether its commit
-    // landed, was given back (burned), or was left by a run that holds the
-    // table no more (passed over). One held by a run still committing, or by
-    // one that has committed since the head was read, refuses this commit. On
-    // a store without conditional writes, the sequence after the head's, held
-    // by nothing.
-    let intend (scopeId: string) (table: FactTableDefinition) (runId: string) (head: int64) =
-        let name = tables.IntentName table.Id
-        let marker = tables.RefreshName table.Id
-
-        let conflict (sequence: int64) =
-            Error(FactTableCommitConflict(runId, head, sequence))
-
-        let rec attempt (cas: IConditionalBlobStorage) (remaining: int) = async {
-            let! downloaded = async {
-                match! cas.DownloadWithETag(scopeId, name) with
-                | Ok read -> return Ok(Some read)
-                | Error _ ->
-                    let! exists = storage.Exists(scopeId, name)
-
-                    // Absent, or an existence check that failed: the intent is
-                    // then written `IfAbsent`, which loses over one that is there.
-                    if not exists then
-                        return Ok None
-                    else
-                        match! cas.DownloadWithETag(scopeId, name) with
-                        | Ok read -> return Ok(Some read)
-                        | Error e ->
-                            return
-                                Error(
-                                    FactTableStorageFailure(
-                                        sprintf
-                                            "the commit intent '%s' could not be read (%s); run the commit again. A read that fails on every retry (an intent the store cannot decrypt reads so) is a damaged intent: remove it only once every writer of table '%s' has stopped and every write a stopped commit issued has drained"
-                                            name
-                                            e
-                                            table.Id
-                                    )
-                                )
+    // How the shared commit steps read the head. A head covers a run's base
+    // when every head write from that base on settled the run of the head it
+    // replaced: a proof that rests on the settling holds only then.
+    let headSight: FactTableHeadSight<DelegatePeriodHead> = {
+        RunOf = fun head -> head.Current.Run.RunId
+        SequenceOf = fun head -> head.Current.Commit.Watermark.Sequence
+        Covers =
+            fun head baseSequence ->
+                match head.SettledFrom with
+                | Some from -> from <= baseSequence
+                | None -> false
+        Restamp =
+            fun head -> {
+                head with
+                    Stamp = TaggedBlob.nonce ()
             }
-
-            let current =
-                downloaded
-                |> Result.bind (fun found ->
-                    match found with
-                    | None -> Ok None
-                    | Some(bytes, etag) ->
-                        match FactTableBlobIo.deserialize<DelegateCommitIntent> name bytes with
-                        | Ok intent -> Ok(Some(intent, etag))
-                        | Error e ->
-                            Error(
-                                FactTableStorageFailure(
-                                    sprintf
-                                        "the commit intent '%s' is corrupt (%s); remove it only once every writer of table '%s' has stopped, since a commit running meanwhile could share a sequence with the next"
-                                        name
-                                        (FactTableWriteError.describe e)
-                                        table.Id
-                                )
-                            ))
-
-            let! decided = async {
-                match current with
-                | Error e -> return Error e
-                | Ok None -> return Ok(head + 1L)
-                | Ok(Some(intent, _)) when intent.Sequence <= head -> return Ok(head + 1L)
-                | Ok(Some(intent, _)) when intent.Released || intent.Run = runId -> return Ok(intent.Sequence + 1L)
-                | Ok(Some(intent, _)) ->
-                    match! loadRun scopeId intent.Run with
-                    | Error e -> return Error e
-                    | Ok(Some holder) ->
-                        match holder.Status with
-                        | FactTableRunStatus.Open when now () - holder.OpenedAt <= table.RefreshCadence ->
-                            return conflict intent.Sequence
-                        // Its run committed past the head this commit read.
-                        | FactTableRunStatus.Committed c when c.Watermark.Sequence > head ->
-                            return conflict c.Watermark.Sequence
-                        | FactTableRunStatus.Committed _ -> return Ok(intent.Sequence + 1L)
-                        | status ->
-                            Diagnostics.Trace.TraceWarning(
-                                sprintf
-                                    "fact table '%s': the commit of run %s passes over sequence %d, held by run %s, which reads %s and holds the table no more"
-                                    table.Id
-                                    runId
-                                    intent.Sequence
-                                    intent.Run
-                                    (FactTableRun.statusName status)
-                            )
-
-                            return Ok(intent.Sequence + 1L)
-                    // A record that reads as absent may be a read that failed:
-                    // the holder is never passed over on it. One that is gone
-                    // for good is cleared by a host.
-                    | Ok None ->
-                        return
-                            Error(
-                                FactTableStorageFailure(
-                                    sprintf
-                                        "the record of run %s, which holds sequence %d of table '%s', could not be read; run the commit again. If every retry answers this, the record is gone: remove '%s' once every writer of table '%s' has stopped and every write a stopped commit issued has drained"
-                                        intent.Run
-                                        intent.Sequence
-                                        table.Id
-                                        name
-                                        table.Id
-                                )
-                            )
-            }
-
-            // The mark a missed refresh left: the intent's, or, on a table
-            // with no intent, an earlier release's.
-            let! missed, marked = async {
-                match current with
-                | Ok(Some(intent, _)) -> return intent.Missed, false
-                | _ ->
-                    let! found = storage.Exists(scopeId, marker)
-                    return found, found
-            }
-
-            match decided with
-            | Error e -> return Error e
-            | Ok next ->
-                let mine: DelegateCommitIntent = {
-                    Run = runId
-                    Sequence = next
-                    Released = false
-                    Nonce = nonce ()
-                    Missed = missed
-                }
-
-                let over =
-                    match current with
-                    | Ok(Some(_, etag)) -> IfMatch etag
-                    | _ -> IfAbsent
-
-                match! DelegateTagged.put storage scopeId name mine (Some over) with
-                | Error e -> return Error e
-                | Ok(DelegateTagged.Landed held) -> return Ok(next, held, missed, marked)
-                | Ok DelegateTagged.Moved when remaining > 1 -> return! attempt cas (remaining - 1)
-                | Ok DelegateTagged.Moved -> return Error(FactTableStorageFailure(sprintf "'%s' kept moving" name))
-        }
-
-        match storage with
-        | :? IConditionalBlobStorage as cas -> attempt cas DelegateTagged.Attempts
-        | _ -> async {
-            let! missed = storage.Exists(scopeId, marker)
-            return Ok(head + 1L, None, missed, missed)
-          }
-
-    // Burn the sequence an attempt held, once the attempt is proved never to
-    // move the head: the next commit takes the sequence after it.
-    let burn
-        (scopeId: string)
-        (table: FactTableDefinition)
-        (runId: string)
-        (sequence: int64)
-        (missed: bool)
-        (held: ETagCondition option)
-        =
-        async {
-            match held with
-            | Some _ ->
-                let burned: DelegateCommitIntent = {
-                    Run = runId
-                    Sequence = sequence
-                    Released = true
-                    Nonce = nonce ()
-                    Missed = missed
-                }
-
-                let! _ = DelegateTagged.put storage scopeId (tables.IntentName table.Id) burned held // best-effort-write: an intent not burned is passed over by the next commit once its run holds the table no more, and a retry of the run takes the sequence after it
-                ()
-            | None -> ()
-        }
+    }
 
     // A refresh of the fact tier was missed: the next commit to land
     // refreshes every period.
@@ -3940,21 +3380,21 @@ type DelegateTableWriter
         match storage with
         | :? IConditionalBlobStorage ->
             let! _ =
-                DelegateTagged.update storage scopeId (tables.IntentName table.Id) (fun found ->
+                TaggedBlob.update storage scopeId (tables.IntentName table.Id) (fun found ->
                     match found with
-                    | Some(intent: DelegateCommitIntent) when intent.Missed -> None
+                    | Some(intent: FactTableCommitIntent) when intent.Missed -> None
                     | Some intent ->
                         Some {
                             intent with
                                 Missed = true
-                                Nonce = nonce ()
+                                Nonce = TaggedBlob.nonce ()
                         }
                     | None ->
                         Some {
                             Run = ""
                             Sequence = 0L
                             Released = true
-                            Nonce = nonce ()
+                            Nonce = TaggedBlob.nonce ()
                             Missed = true
                         }) // best-effort-write: a refresh missed and not marked is retried by the read path, which retires stale heads on its own
 
@@ -3977,15 +3417,15 @@ type DelegateTableWriter
         async {
             match held with
             | Some _ ->
-                let cleared: DelegateCommitIntent = {
+                let cleared: FactTableCommitIntent = {
                     Run = runId
                     Sequence = sequence
                     Released = false
-                    Nonce = nonce ()
+                    Nonce = TaggedBlob.nonce ()
                     Missed = false
                 }
 
-                let! _ = DelegateTagged.put storage scopeId (tables.IntentName table.Id) cleared held // best-effort-write: a mark left standing costs the next commit a refresh of every period, never a stale head
+                let! _ = TaggedBlob.put storage scopeId (tables.IntentName table.Id) cleared held // best-effort-write: a mark left standing costs the next commit a refresh of every period, never a stale head
                 ()
             | None -> ()
 
@@ -4075,7 +3515,7 @@ type DelegateTableWriter
             | Ok _ ->
                 match! tables.State(scope.ScopeId, table.Id) with
                 | Ok(Some now) when now.Run.Watermark = state.Run.Watermark -> return true
-                | Ok(Some now) when n < DelegateTagged.Attempts -> return! round now None (n + 1)
+                | Ok(Some now) when n < TaggedBlob.Attempts -> return! round now None (n + 1)
                 | _ -> return false
         }
 
@@ -4099,7 +3539,7 @@ type DelegateTableWriter
         (refreshed: bool -> Async<unit>)
         (afterwards: Async<unit>)
         (retired: string list option)
-        (known: DelegateTagged.Read<FactTableRunRecord> option)
+        (known: TaggedBlob.Read<FactTableRunRecord> option)
         =
         async {
             let scopeId = scope.ScopeId
@@ -4180,11 +3620,11 @@ type DelegateTableWriter
                     // was recreated. The
                     // first write is made over the record the caller read,
                     // when it read it; a write refused over it reads again.
-                    let rec transition (known: DelegateTagged.Read<FactTableRunRecord> option) (remaining: int) = async {
+                    let rec transition (known: TaggedBlob.Read<FactTableRunRecord> option) (remaining: int) = async {
                         let! read =
                             match known with
                             | Some read -> async.Return(Ok read)
-                            | None -> recordOver scopeId runId
+                            | None -> commits.RecordOver scopeId runId
 
                         match read with
                         | Error e -> return Error e
@@ -4204,7 +3644,7 @@ type DelegateTableWriter
                                 match! recreated () with
                                 | Error e -> return Error e
                                 | Ok(record, baseSequence) ->
-                                    match! moveRecord scopeId read record with
+                                    match! commits.MoveRecord scopeId read record with
                                     | Error e -> return Error e
                                     | Ok true -> return Ok(record, true, baseSequence, true)
                                     | Ok false ->
@@ -4224,7 +3664,7 @@ type DelegateTableWriter
                                 | Ok opened ->
                                     let committed = FactTableRun.commit landed.Commit opened
 
-                                    match! moveRecord scopeId read committed with
+                                    match! commits.MoveRecord scopeId read committed with
                                     | Error e -> return Error e
                                     | Ok true -> return Ok(committed, true, Some record.BaseSequence, false)
                                     | Ok false when remaining > 1 -> return! transition None (remaining - 1)
@@ -4242,7 +3682,7 @@ type DelegateTableWriter
                         | Some baseSequence -> tidyAfter scopeId table.Id retired baseSequence sequence
                         | None -> async.Return()
 
-                    match! transition known DelegateTagged.Attempts with
+                    match! transition known TaggedBlob.Attempts with
                     | Error e -> return Error e
                     | Ok(record, moved, baseSequence, recreated) ->
                         if moved then
@@ -4253,26 +3693,20 @@ type DelegateTableWriter
                                 else
                                     None
 
-                            let! failure = ended scopeId table record reason
+                            let! failure = commits.Ended scopeId table record reason
                             do! afterwards
                             do! tidyFrom baseSequence
-                            raiseKept failure
+                            commits.RaiseKept failure
                         else
-                            let! failure = completing scopeId table record
+                            let! failure = commits.Completing scopeId table record
                             do! afterwards
-                            raiseKept failure
+                            commits.RaiseKept failure
 
                         return Ok landed.Commit
         }
 
-    // End a run that has not committed, as `status` (`Rejected` or
-    // `Abandoned`), once it is proved that no call of it can move the head:
-    // its fence moves to the end over every call that could still issue, and
-    // every head write such a call could land is retired, by a head past the
-    // run's base or by a re-stamp of the head at it. Then its record, and from
-    // the call whose record write moved it, the audit and the reclaim; a run
-    // found ended is completed. What cannot be proved is answered as not
-    // known, and nothing is written.
+    // End a run that has not committed, once it is proved that no call of it
+    // can move the head; a head that names the run settles it.
     let endWithProof
         (scope: ResolvedScope)
         (table: FactTableDefinition)
@@ -4280,177 +3714,28 @@ type DelegateTableWriter
         (status: string)
         (reason: string)
         =
-        async {
-            let scopeId = scope.ScopeId
-            let call = nonce ()
-            let fenceName = tables.FenceName runId
-            let headName = tables.PeriodHeadName table.Id
-
-            let close (status: string) (reason: string) (opened: OpenFactTableRun) =
-                if status = "Abandoned" then
-                    FactTableRun.abandon reason opened
-                else
-                    FactTableRun.reject reason opened
-
-            // A record found ended: completed, and answered as it reads.
-            let found (record: FactTableRunRecord) = async {
-                do! complete scopeId table record
-
-                match record.Status with
-                | FactTableRunStatus.Committed c -> return Ok(DelegateEnd.Committed c)
-                | _ -> return Ok(DelegateEnd.Ended record)
-            }
-
-            let rec writeEnd (status: string) (reason: string) (remaining: int) = async {
-                match! recordOver scopeId runId with
-                | Error e -> return Error e
-                | Ok read ->
-                    match read.Value with
-                    | None -> return Ok(DelegateEnd.Unknown "the run's record could not be read")
-                    | Some record ->
-                        match FactTableRun.tryOpen record with
-                        | Error _ -> return! found record
-                        | Ok opened ->
-                            let closed = close status reason opened
-
-                            match! moveRecord scopeId read closed with
-                            | Error e -> return Error e
-                            | Ok true ->
-                                let! failure = ended scopeId table closed None
-                                raiseKept failure
-                                return Ok(DelegateEnd.Ended closed)
-                            | Ok false when remaining > 1 -> return! writeEnd status reason (remaining - 1)
-                            | Ok false ->
-                                return Error(FactTableStorageFailure(sprintf "the record of run %s kept moving" runId))
-            }
-
-            let ended = fenceOf call 1 None (Some(status, reason))
-
-            // The fence moved to the end over `over`, the fence as read.
-            let endOver (over: ETagCondition option) (again: unit -> Async<Result<DelegateEnd, FactTableWriteError>>) = async {
-                match! DelegateTagged.put storage scopeId fenceName ended over with
-                | Ok(DelegateTagged.Landed _) -> return! writeEnd status reason DelegateTagged.Attempts
-                | Ok DelegateTagged.Moved -> return! again ()
-                | Error e ->
-                    return
-                        Ok(
-                            DelegateEnd.Unknown(
-                                sprintf "the end's fence write was not answered (%s)" (FactTableWriteError.describe e)
-                            )
-                        )
-            }
-
-            let rec prove (round: int) : Async<Result<DelegateEnd, FactTableWriteError>> = async {
-                if round > DelegateTagged.Attempts then
-                    return Ok(DelegateEnd.Unknown "the run's fence kept moving")
-                else
-                    match! DelegateTagged.put storage scopeId fenceName ended (Some IfAbsent) with
-                    | Ok(DelegateTagged.Landed _) -> return! writeEnd status reason DelegateTagged.Attempts
-                    | Error e ->
-                        return
-                            Ok(
-                                DelegateEnd.Unknown(
-                                    sprintf
-                                        "the end's fence write was not answered (%s)"
-                                        (FactTableWriteError.describe e)
-                                )
-                            )
-                    | Ok DelegateTagged.Moved ->
-                        match! DelegateTagged.tryGet<DelegateRunFence> storage scopeId fenceName with
-                        | Error e -> return Ok(DelegateEnd.Unknown(FactTableWriteError.describe e))
-                        | Ok fread ->
-                            match fread.Value with
-                            | None -> return! prove (round + 1)
-                            | Some fence when fence.Ended.IsSome ->
-                                return!
-                                    writeEnd fence.Ended.Value (defaultArg fence.Reason reason) DelegateTagged.Attempts
-                            | Some _ ->
-                                // A call of the run holds the fence: what could it
-                                // still land?
-                                match! DelegateTagged.tryGet<DelegatePeriodHead> storage scopeId headName with
-                                | Error e -> return Ok(DelegateEnd.Unknown(FactTableWriteError.describe e))
-                                | Ok hread ->
-                                    match hread.Value with
-                                    | None ->
-                                        return
-                                            Ok(
-                                                DelegateEnd.Unknown
-                                                    "the table's head could not be read, or the run is the table's first: a commit of another run proves it"
-                                            )
-                                    | Some head when head.Current.Run.RunId = runId ->
-                                        let! settled =
-                                            settle
-                                                scope
-                                                table
-                                                head.Current
-                                                DelegateSettleRefresh.Everything
-                                                (fun still ->
-                                                    if still then async.Return() else markMissed scopeId table)
-                                                (async.Return())
-                                                None
-                                                None
-
-                                        return settled |> Result.map DelegateEnd.Committed
-                                    | Some head ->
-                                        match! recordOver scopeId runId with
-                                        | Error e -> return Ok(DelegateEnd.Unknown(FactTableWriteError.describe e))
-                                        | Ok read ->
-                                            match read.Value with
-                                            | None ->
-                                                return Ok(DelegateEnd.Unknown "the run's record could not be read")
-                                            | Some record ->
-                                                let at = head.Current.Commit.Watermark.Sequence
-
-                                                match record.Status with
-                                                | FactTableRunStatus.Committed _
-                                                | FactTableRunStatus.Rejected _
-                                                | FactTableRunStatus.Abandoned _ -> return! found record
-                                                | FactTableRunStatus.Open when at > record.BaseSequence ->
-                                                    if covers head record.BaseSequence then
-                                                        return! endOver fread.Over (fun () -> prove (round + 1))
-                                                    else
-                                                        return
-                                                            Ok(
-                                                                DelegateEnd.Unknown
-                                                                    "a host of an earlier release wrote the table's head since the run's base"
-                                                            )
-                                                | FactTableRunStatus.Open ->
-                                                    // At its base: every condition a call of the
-                                                    // run read is retired by a write of new bytes.
-                                                    let restamped = { head with Stamp = nonce () }
-
-                                                    match!
-                                                        DelegateTagged.put storage scopeId headName restamped hread.Over
-                                                    with
-                                                    | Ok(DelegateTagged.Landed _) ->
-                                                        return! endOver fread.Over (fun () -> prove (round + 1))
-                                                    | Ok DelegateTagged.Moved -> return! prove (round + 1)
-                                                    | Error e ->
-                                                        return
-                                                            Ok(
-                                                                DelegateEnd.Unknown(
-                                                                    sprintf
-                                                                        "the head's re-stamp was not answered (%s)"
-                                                                        (FactTableWriteError.describe e)
-                                                                )
-                                                            )
-            }
-
-            match! recordOver scopeId runId with
-            | Error e -> return Ok(DelegateEnd.Unknown(FactTableWriteError.describe e))
-            | Ok read ->
-                match read.Value with
-                | None -> return Ok(DelegateEnd.Unknown "the run's record could not be read")
-                | Some record ->
-                    match record.Status with
-                    | FactTableRunStatus.Committed _
-                    | FactTableRunStatus.Rejected _
-                    | FactTableRunStatus.Abandoned _ -> return! found record
-                    | FactTableRunStatus.Open ->
-                        match storage with
-                        | :? IConditionalBlobStorage -> return! prove 1
-                        | _ -> return! writeEnd status reason DelegateTagged.Attempts
-        }
+        commits.EndWithProof
+            scope.ScopeId
+            table
+            runId
+            status
+            reason
+            (tables.PeriodHeadName table.Id)
+            headSight
+            (fun head ->
+                settle
+                    scope
+                    table
+                    head.Current
+                    DelegateSettleRefresh.Everything
+                    (fun still ->
+                        if still then
+                            async.Return()
+                        else
+                            markMissed scope.ScopeId table)
+                    (async.Return())
+                    None
+                    None)
 
     // Refuse a run at its commit, once it is proved never to land: a run that
     // has committed answers its commit, and one whose end cannot be proved is
@@ -4464,7 +3749,7 @@ type DelegateTableWriter
         async {
             match! endWithProof scope table run.Record.RunId "Rejected" (FactTableWriteError.describe error) with
             | Error e -> return Error e
-            | Ok(DelegateEnd.Committed commit) -> return Ok commit
+            | Ok(FactTableRunEnd.Committed commit) -> return Ok commit
             | Ok _ -> return Error error
         }
 
@@ -4472,7 +3757,7 @@ type DelegateTableWriter
         let scopeId = scope.ScopeId
         let run = opened.Record
         let options = FactTableRunOptions.ofRun run.Options
-        let call = nonce ()
+        let call = TaggedBlob.nonce ()
 
         // The committed commit the head names, whole.
         let named (periodHead: DelegatePeriodHead option) = async {
@@ -4597,7 +3882,7 @@ type DelegateTableWriter
                 let! staged = async {
                     match built with
                     | Error e -> return Error e
-                    | Ok() -> return! stagedRows scopeId run.RunId
+                    | Ok() -> return! commits.StagedRows scopeId run.RunId
                 }
 
                 match staged with
@@ -4636,16 +3921,16 @@ type DelegateTableWriter
                                         opened
                                         (FactTableRunOptionsRefused(table.Id, unattributedRefusal unattributed))
                             | [], [] ->
-                                match! intend scopeId table run.RunId sequence with
+                                match! commits.Intend scopeId table run.RunId sequence with
                                 | Error(FactTableCommitConflict _ as conflict) ->
                                     return! reject scope table opened conflict
                                 | Error e -> return Error e
                                 | Ok(next, holding, missed, marked) ->
-                                    match! holdFence scopeId run.RunId call next with
+                                    match! commits.HoldFence scopeId run.RunId call next with
                                     // Nothing is written under the sequence, and
                                     // no head write was issued: it is burned.
-                                    | DelegateFenceHold.NotHeld why ->
-                                        do! burn scopeId table run.RunId next missed holding
+                                    | FactTableFenceHold.NotHeld why ->
+                                        do! commits.Burn scopeId table run.RunId next missed holding
 
                                         return
                                             Error(
@@ -4656,8 +3941,8 @@ type DelegateTableWriter
                                                         why
                                                 )
                                             )
-                                    | DelegateFenceHold.Ended(status, reason) ->
-                                        do! burn scopeId table run.RunId next missed holding
+                                    | FactTableFenceHold.Ended(status, reason) ->
+                                        do! commits.Burn scopeId table run.RunId next missed holding
                                         let! _ = endWithProof scope table run.RunId status reason
 
                                         return
@@ -4667,7 +3952,7 @@ type DelegateTableWriter
                                                     Status = status
                                                 }
                                             )
-                                    | DelegateFenceHold.Holding fenced ->
+                                    | FactTableFenceHold.Holding fenced ->
                                         return! async {
                                             let written = FactTableSnapshot.ofRows table next rows
                                             let delivered = rows |> List.map (DelegateStoredRow.written run.RunId)
@@ -4866,7 +4151,7 @@ type DelegateTableWriter
                                                             let! _ = storage.Delete(scopeId, name) // best-effort-write: a blob of an attempt that never lands is read by nothing
                                                             ()
 
-                                                        do! burn scopeId table run.RunId next missed holding
+                                                        do! commits.Burn scopeId table run.RunId next missed holding
                                                     with _ ->
                                                         ()
                                                 }
@@ -4934,7 +4219,7 @@ type DelegateTableWriter
                                                     Current = landed
                                                     Periods = None
                                                     Index = Some index.RootName
-                                                    Stamp = nonce ()
+                                                    Stamp = TaggedBlob.nonce ()
                                                     SettledFrom = settledFrom
                                                 }
 
@@ -5028,11 +4313,27 @@ type DelegateTableWriter
                                                         None
                                                         None
 
+                                                let attempt: FactTableHeadAttempt<DelegatePeriodHead> = {
+                                                    ScopeId = scopeId
+                                                    TableId = table.Id
+                                                    HeadName = headName
+                                                    Sight = headSight
+                                                    RunId = run.RunId
+                                                    BaseSequence = run.BaseSequence
+                                                    Sequence = next
+                                                    HeadOver = headOver
+                                                    Call = call
+                                                    Landed = settleLanding
+                                                    LandedOther = fun head -> settleOther head.Current
+                                                    Dead = dead
+                                                    Refuse = reject scope table opened
+                                                }
+
                                                 let rec issue (count: int) (fence: ETagCondition option) = async {
                                                     let! swapped = async {
                                                         try
                                                             return!
-                                                                DelegateTagged.put
+                                                                TaggedBlob.put
                                                                     storage
                                                                     scopeId
                                                                     headName
@@ -5043,164 +4344,8 @@ type DelegateTableWriter
                                                     }
 
                                                     match swapped with
-                                                    | Ok(DelegateTagged.Landed _) -> return! settleLanding ()
-                                                    | _ -> return! classify count fence
-                                                }
-
-                                                // A head write answered as refused or failed may still have
-                                                // been applied, or may be applied later: the head is read, and
-                                                // only a proof that the attempt can never land deletes anything.
-                                                and classify (count: int) (fence: ETagCondition option) = async {
-                                                    // Issued again only over the head it read, and only once the
-                                                    // fence renewal that says so has landed.
-                                                    let again () = async {
-                                                        if headOver.IsNone then
-                                                            return
-                                                                unknown
-                                                                    run.RunId
-                                                                    next
-                                                                    "a store without conditional writes cannot guard the head write issued again"
-                                                        elif count >= DelegateTagged.Attempts then
-                                                            return unknown run.RunId next "the head did not move"
-                                                        else
-                                                            match!
-                                                                renewFence scopeId run.RunId call (count + 1) next fence
-                                                            with
-                                                            | Some renewed -> return! issue (count + 1) renewed
-                                                            | None ->
-                                                                return
-                                                                    unknown
-                                                                        run.RunId
-                                                                        next
-                                                                        "the run's fence could not be renewed"
-                                                    }
-
-                                                    let! found = async {
-                                                        try
-                                                            return!
-                                                                DelegateTagged.tryGet<DelegatePeriodHead>
-                                                                    storage
-                                                                    scopeId
-                                                                    headName
-                                                        with ex ->
-                                                            return Error(FactTableStorageFailure ex.Message)
-                                                    }
-
-                                                    match found with
-                                                    | Error e ->
-                                                        return unknown run.RunId next (FactTableWriteError.describe e)
-                                                    | Ok read ->
-                                                        match read.Value with
-                                                        | None ->
-                                                            match headOver with
-                                                            | Some IfAbsent -> return! again ()
-                                                            | _ ->
-                                                                return
-                                                                    unknown
-                                                                        run.RunId
-                                                                        next
-                                                                        "the table's head could not be read"
-                                                        | Some head ->
-                                                            let at = head.Current.Commit.Watermark.Sequence
-
-                                                            if head.Current.Run.RunId = run.RunId && at = next then
-                                                                return! settleLanding ()
-                                                            elif head.Current.Run.RunId = run.RunId then
-                                                                // Another call of the run landed: of one run's
-                                                                // attempts, one lands.
-                                                                do! dead ()
-                                                                return! settleOther head.Current
-                                                            elif at <= run.BaseSequence then
-                                                                if read.Over = headOver then
-                                                                    return! again ()
-                                                                else
-                                                                    // Written again at the base, by the re-stamp of
-                                                                    // an end: this attempt never landed, and is not
-                                                                    // issued again over the end.
-                                                                    do! dead ()
-
-                                                                    return
-                                                                        Error(
-                                                                            FactTableStorageFailure(
-                                                                                sprintf
-                                                                                    "the head of table '%s' was written again at sequence %d, the base of run %s, while the run committed (an end re-stamps it); nothing landed: run the commit again, or read the run's end"
-                                                                                    table.Id
-                                                                                    at
-                                                                                    run.RunId
-                                                                            )
-                                                                        )
-                                                            else
-                                                                let! stored = async {
-                                                                    try
-                                                                        return! recordOver scopeId run.RunId
-                                                                    with ex ->
-                                                                        return Error(FactTableStorageFailure ex.Message)
-                                                                }
-
-                                                                match stored with
-                                                                | Error e ->
-                                                                    return
-                                                                        unknown
-                                                                            run.RunId
-                                                                            next
-                                                                            (FactTableWriteError.describe e)
-                                                                | Ok recorded ->
-                                                                    match recorded.Value with
-                                                                    | None ->
-                                                                        return
-                                                                            unknown
-                                                                                run.RunId
-                                                                                next
-                                                                                "the run's record could not be read"
-                                                                    | Some record ->
-                                                                        match record.Status with
-                                                                        // This attempt landed, and was settled and
-                                                                        // superseded since.
-                                                                        | FactTableRunStatus.Committed c when
-                                                                            c.Watermark.Sequence = next
-                                                                            ->
-                                                                            return Ok c
-                                                                        // Another attempt of the run landed.
-                                                                        | FactTableRunStatus.Committed c ->
-                                                                            do! dead ()
-                                                                            return Ok c
-                                                                        | FactTableRunStatus.Open when
-                                                                            covers head run.BaseSequence
-                                                                            ->
-                                                                            do! dead ()
-
-                                                                            return!
-                                                                                reject
-                                                                                    scope
-                                                                                    table
-                                                                                    opened
-                                                                                    (FactTableCommitConflict(
-                                                                                        run.RunId,
-                                                                                        run.BaseSequence,
-                                                                                        at
-                                                                                    ))
-                                                                        | FactTableRunStatus.Rejected _
-                                                                        | FactTableRunStatus.Abandoned _ when
-                                                                            covers head run.BaseSequence
-                                                                            ->
-                                                                            do! dead ()
-
-                                                                            return
-                                                                                Error(
-                                                                                    FactTableWriteError.ofTransition {
-                                                                                        FactTableRunTransitionError.RunId =
-                                                                                            run.RunId
-                                                                                        Status =
-                                                                                            FactTableRun.statusName
-                                                                                                record.Status
-                                                                                    }
-                                                                                )
-                                                                        | _ ->
-                                                                            return
-                                                                                unknown
-                                                                                    run.RunId
-                                                                                    next
-                                                                                    "a host of an earlier release wrote the table's head since the run's base"
+                                                    | Ok(TaggedBlob.Landed _) -> return! settleLanding ()
+                                                    | _ -> return! commits.Classify attempt issue count fence
                                                 }
 
                                                 let! uploaded = async {
@@ -5344,7 +4489,7 @@ type DelegateTableWriter
         member _.WriteRows(scope: ResolvedScope, runId, rows) = async {
             let scopeId = scope.ScopeId
 
-            match! recordOver scopeId runId with
+            match! commits.RecordOver scopeId runId with
             | Error e -> return Error e
             | Ok read ->
                 match read.Value with
@@ -5368,12 +4513,10 @@ type DelegateTableWriter
 
                                 // Over the record as read: a run ended meanwhile
                                 // is never reopened by its staged count.
-                                match!
-                                    DelegateTagged.put storage scopeId (tables.RecordName runId) staged read.Over
-                                with
+                                match! TaggedBlob.put storage scopeId (tables.RecordName runId) staged read.Over with
                                 | Error e -> return Error e
-                                | Ok(DelegateTagged.Landed _) -> return Ok staged
-                                | Ok DelegateTagged.Moved ->
+                                | Ok(TaggedBlob.Landed _) -> return Ok staged
+                                | Ok TaggedBlob.Moved ->
                                     return
                                         Error(
                                             FactTableStorageFailure(
@@ -5389,7 +4532,7 @@ type DelegateTableWriter
 
             // Read with its etag: the landing call's record write is made
             // over this read.
-            match! recordOver scopeId runId with
+            match! commits.RecordOver scopeId runId with
             | Error e -> return Error e
             | Ok({ Value = None }) ->
                 match inner with
@@ -5399,7 +4542,7 @@ type DelegateTableWriter
                 match FactTableRun.tryOpen run, registrations.TryGetTable run.TableId with
                 // Ended: completed, and a committed run answers its commit.
                 | Error refused, Some table when isDelegated table.Id ->
-                    do! complete scopeId table run
+                    do! commits.Complete scopeId table run
 
                     match run.Status with
                     | FactTableRunStatus.Committed c -> return Ok c
@@ -5426,7 +4569,7 @@ type DelegateTableWriter
                 match FactTableRun.tryOpen run with
                 | Error refused ->
                     match registrations.TryGetTable run.TableId with
-                    | Some table when isDelegated table.Id -> do! complete scopeId table run
+                    | Some table when isDelegated table.Id -> do! commits.Complete scopeId table run
                     | _ -> ()
 
                     return Error(FactTableWriteError.ofTransition refused)
@@ -5452,17 +4595,17 @@ type DelegateTableWriter
                         // Ended only once no call of the run can move the head.
                         match! endWithProof scope table runId "Abandoned" reason with
                         | Error e -> return Error e
-                        | Ok(DelegateEnd.Ended({
-                                                   Status = FactTableRunStatus.Abandoned _
-                                               } as closed)) -> return Ok closed
-                        | Ok(DelegateEnd.Ended other) -> return refusal other
-                        | Ok(DelegateEnd.Committed commit) ->
+                        | Ok(FactTableRunEnd.Ended({
+                                                       Status = FactTableRunStatus.Abandoned _
+                                                   } as closed)) -> return Ok closed
+                        | Ok(FactTableRunEnd.Ended other) -> return refusal other
+                        | Ok(FactTableRunEnd.Committed commit) ->
                             return
                                 refusal {
                                     run with
                                         Status = FactTableRunStatus.Committed commit
                                 }
-                        | Ok(DelegateEnd.Unknown why) ->
+                        | Ok(FactTableRunEnd.Unknown why) ->
                             return
                                 Error(
                                     FactTableStorageFailure(
