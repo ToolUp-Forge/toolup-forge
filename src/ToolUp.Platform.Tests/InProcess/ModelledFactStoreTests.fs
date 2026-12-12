@@ -332,7 +332,9 @@ let private postgresOfflineTests =
                 if statement.StartsWith "INSERT" then
                     Expect.stringContains statement "VALUES (@scope," "the row is written under the bound scope"
                 else
-                    Expect.stringContains statement "scope = @scope" "the statement binds the scope"
+                    Expect.isTrue
+                        (PostgresFactStoreTests.bindsScope statement)
+                        (sprintf "the statement binds the scope: %s" statement)
 
                 Expect.isTrue ((wordOf modelledTable).IsMatch statement) "it names the modelled table"
                 Expect.isFalse ((wordOf observedTable).IsMatch statement) "it never names the observed table"

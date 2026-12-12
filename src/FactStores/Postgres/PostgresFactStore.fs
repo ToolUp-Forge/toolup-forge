@@ -235,6 +235,15 @@ module internal RowFilter =
 /// can see every statement shape; every statement binds `@scope`.
 module Sql =
 
+    /// The scope, as a value the planner reads once and does not look up in
+    /// the table's statistics. Compared with a column it is costed at the
+    /// column's average share of rows, never at the share the statistics give
+    /// that one scope: a scope written since the table was last analysed
+    /// reckons a row or so where it holds thousands. A probe by key binds the
+    /// scope this way, so the index on (scope, key) answers it at one row and
+    /// an index that leads with the scope alone costs it the scope's share.
+    let private scopeOnce = "(SELECT @scope)"
+
     /// The name of the index the period bound reads.
     let internal spanIndex (table: string) = table + "_span_idx"
 
@@ -284,16 +293,8 @@ module Sql =
         $"CREATE INDEX IF NOT EXISTS {table}_txtime_idx ON {table} (scope, as_of_ticks)"
         // The longest period of a metric, one index row away: the bound that
         // closes a windowed read's range at both ends. Built concurrently, so
-        // a populated table keeps taking writes while it builds. It leads
-        // with the metric, never the scope: B-tree deduplication makes it far
-        // smaller than the primary key, so where the planner reckons a scope
-        // it has no statistics for at a row or so, an index on (scope, ...)
-        // this small wins a probe by id and walks the whole scope per id
-        // (20,000 ids took 42 s at 20,000 facts on PostgreSQL 16). The
-        // definition that led with the scope is dropped first, so a table
-        // that has it gains this one.
-        $"""DO $$ BEGIN IF EXISTS (SELECT 1 FROM pg_index i JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = i.indkey[0] WHERE i.indexrelid = to_regclass('{spanIndex table}') AND a.attname = 'scope') THEN EXECUTE 'DROP INDEX {spanIndex table}'; END IF; END $$"""
-        $"CREATE INDEX CONCURRENTLY IF NOT EXISTS {spanIndex table} ON {table} (metric, scope, (period_to_ticks - period_from_ticks))"
+        // a populated table keeps taking writes while it builds.
+        $"CREATE INDEX CONCURRENTLY IF NOT EXISTS {spanIndex table} ON {table} (scope, metric, (period_to_ticks - period_from_ticks))"
         // The disclosure-taint index: one node per stored fact, written in
         // the transaction that writes the fact.
         $"CREATE TABLE IF NOT EXISTS {table}_taint (scope text NOT NULL, fact_id text NOT NULL, node text NOT NULL, PRIMARY KEY (scope, fact_id))"
@@ -419,7 +420,7 @@ module Sql =
 WHERE f.scope = @scope AND f.is_head AND f.as_of_ticks <= @t{clauses}
 UNION ALL
 SELECT {columns} FROM unnest(array_remove(ARRAY(SELECT DISTINCT s.supersedes FROM {table} s WHERE s.scope = @scope AND s.as_of_ticks > @t), NULL)) AS p(id)
-CROSS JOIN LATERAL (SELECT * FROM {table} x WHERE x.scope = @scope AND x.fact_id = p.id OFFSET 0) f
+CROSS JOIN LATERAL (SELECT * FROM {table} x WHERE x.scope = {scopeOnce} AND x.fact_id = p.id OFFSET 0) f
 WHERE NOT f.is_head AND f.as_of_ticks <= @t{clauses}
   AND NOT EXISTS (SELECT 1 FROM {table} s2 WHERE s2.scope = @scope AND s2.supersedes = f.fact_id AND s2.as_of_ticks <= @t)"""
 
@@ -504,18 +505,19 @@ LIMIT @k"""
     /// projected to `columns`: one probe per element, each a lateral
     /// sub-select the planner may not flatten (`OFFSET 0`), so the keys drive
     /// and each is answered by the index on (scope, key) — the primary key or
-    /// the head index — whatever the table's statistics say. The `= ANY`
-    /// form it replaces left the plan to the statistics: on a table never
-    /// analysed, `scope = @scope` is costed as a sliver of the rows, so the
-    /// planner walked the whole scope through any index that leads with it
-    /// and tested the list as a filter, a cost that grew with every fact the
-    /// scope held (191,040 rows read to return none, per batch). A fresh
-    /// `ANALYZE` hid it.
+    /// the head index — whatever the table's statistics say (`scopeOnce`).
+    /// Bound as `scope = @scope`, a scope the statistics had not seen was
+    /// costed at a row or so, and every small index that leads with the scope
+    /// tied with the primary key: on PostgreSQL 16 the planner took the
+    /// smallest and walked the scope once per key (20,000 keys took 50 s at
+    /// 20,000 facts). The `= ANY` form before that tested the list as a
+    /// filter over the same walk (191,040 rows read to return none, per
+    /// batch). A fresh `ANALYZE` hid both.
     let internal probeEach (table: string) (columns: string list) (keys: string) (key: string) (condition: string) =
         let inner = String.concat ", " columns
         let outer = columns |> List.map (fun c -> "x." + c) |> String.concat ", "
 
-        $"SELECT {outer} FROM unnest(@{keys}) AS k(key) CROSS JOIN LATERAL (SELECT {inner} FROM {table} r WHERE r.scope = @scope AND r.{key} = k.key{condition} OFFSET 0) x"
+        $"SELECT {outer} FROM unnest(@{keys}) AS k(key) CROSS JOIN LATERAL (SELECT {inner} FROM {table} r WHERE r.scope = {scopeOnce} AND r.{key} = k.key{condition} OFFSET 0) x"
 
     /// Several facts by content address.
     let getByIds (table: string) =

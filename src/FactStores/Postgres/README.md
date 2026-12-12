@@ -86,7 +86,7 @@ CREATE INDEX IF NOT EXISTS toolup_facts_population_idx ON toolup_facts (scope, m
 DROP INDEX IF EXISTS toolup_facts_pop_idx;
 CREATE INDEX IF NOT EXISTS toolup_facts_succ_idx ON toolup_facts (scope, supersedes) WHERE supersedes IS NOT NULL;
 CREATE INDEX IF NOT EXISTS toolup_facts_txtime_idx ON toolup_facts (scope, as_of_ticks);
-CREATE INDEX CONCURRENTLY IF NOT EXISTS toolup_facts_span_idx ON toolup_facts (metric, scope, (period_to_ticks - period_from_ticks));
+CREATE INDEX CONCURRENTLY IF NOT EXISTS toolup_facts_span_idx ON toolup_facts (scope, metric, (period_to_ticks - period_from_ticks));
 CREATE TABLE IF NOT EXISTS toolup_facts_taint (scope text NOT NULL, fact_id text NOT NULL, node text NOT NULL, PRIMARY KEY (scope, fact_id));
 ```
 
@@ -162,12 +162,6 @@ table any release wrote reads correctly.
 - **It costs a write nothing measurable** and the table 0.4% (1.2 MB over
   175,200 rows, because B-tree deduplication stores each scope, metric and
   period length once; 7.1 MB if every period's length were distinct).
-- **It leads with the metric, never the scope.** Being that small, an index
-  led by the scope won a probe by id wherever the planner had no statistics
-  for the scope and reckoned it a row or so: on PostgreSQL 16 a write's
-  already-stored check of 20,000 ids walked the scope's 20,000 rows once per
-  id, 42 s, where the primary key answers in milliseconds. `AutoMigrate` drops
-  the earlier definition, `(scope, metric, ...)`, and builds this one.
 
 `payload` is the fact exactly as `BlobFactStore` serialises it; every other
 column is a projection of that payload, written in the same row. Valid and
@@ -202,6 +196,15 @@ and the test pack asserts each one binds it.
   issues no `ANALYZE` and needs no maintenance setting. On PostgreSQL 17.12,
   for a batch of 960 on a table never analysed, each lookup read 2 to 4 pages
   per id and the clear 7 to 9, at 1,000 facts held and at 100,000 alike.
+- **Nor on whether the statistics have seen the scope.** Each probe binds the
+  scope as a sub-select, `(SELECT @scope)`, which the planner costs at the
+  column's average share of rows. Bound as a plain parameter, a scope written
+  since the last `ANALYZE` was costed at a row or so, so every small index
+  that leads with the scope tied with the primary key, and the smallest won:
+  on PostgreSQL 16 a write's already-stored check of 20,000 ids walked the
+  scope's 20,000 rows once per id, 50 s, where the primary key answers in
+  milliseconds. The as-of read's fetch of superseded facts by id binds it the
+  same way.
 - **Batches are all-or-nothing.** A malformed batch is refused before any
   write, naming offenders by position (the `BlobFactStore` message); a
   storage failure rolls the whole batch back.
