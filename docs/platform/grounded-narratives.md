@@ -1342,7 +1342,18 @@ app
 }
 ```
 
-A delivery is the runs one unit of work opens naming the same inputs (`FactTableRunOptions`). When the
+A delivery is the runs one unit of work opens naming the same delivery (`FactTableRunOptions.withDelivery`), or,
+for runs that name none, the same inputs (`FactTableRunOptions`). A producer that declares one input per period
+names its delivery, so the periods it brings in one unit are one delivery rather than one each:
+
+```fsharp skip=fragment
+FactTableRunOptions.none
+|> FactTableRunOptions.withInputs [ inputHashOf day ]
+|> FactTableRunOptions.forSlice day
+|> FactTableRunOptions.withDelivery "daily-report"
+```
+
+Runs that name a delivery and runs that name none are never one delivery, whatever the name. When the
 unit completes, each run named by those tables fires at most once, through `GroundedNarrativeTrigger`, with
 the job's idempotency keyed on the delivery and its period. It fires when the delivery's newest period is not
 older than one the tables already hold, and a commit of that period brought it or changed it (`New + Changed +
@@ -1356,8 +1367,9 @@ Removed > 0`):
 | A restatement of an earlier period, alone or beside an unchanged newer one | nothing |
 | A run opened as a history load | nothing, and the log says why |
 
-A delivery that declares no inputs is told from the one it corrects by its content, so a correction never
-coalesces onto that job. The table's held periods are read from its committed runs' slices, so a period held
+A named delivery is told from the one it corrects by the inputs its newest period's runs declare, and a delivery
+that declares no inputs by its content, so a correction never coalesces onto that job. The name enters no fact
+and is kept on the run's record (`RunOptions.Delivery`); a record written before it was kept names none. The table's held periods are read from its committed runs' slices, so a period held
 only through a whole-table run, whose record names no period, does not count as held. A run opened with no
 options keeps a per-commit trigger, on the request path only.
 

@@ -133,13 +133,17 @@ type IFactViewSeriesReader =
             Async<Result<FactSeries, string>>
 
 /// One table as a view's evaluation reads it on the server: the slice query,
-/// naming the metric columns the view reads, and the metrics whose ranking
-/// columns it reads, which alone are ranked.
+/// naming the metric columns the view reads, the metrics whose ranking
+/// columns it reads, which alone are ranked, and the period grain its heads
+/// are summed into before the view sees them.
 type internal FactViewTableRead = {
     /// The slice to read. Its `Metrics` names the columns the view reads.
     Slice: FactSliceQuery
     /// The metrics whose ranking columns the view reads.
     Ranked: string list
+    /// The period grain the slice's rows sit at (`FactPeriodGrain`):
+    /// `Native` reads the table's own periods.
+    Grain: string
 }
 
 /// The reads a view's evaluation makes on the server, for one caller.
@@ -1244,6 +1248,178 @@ module FactBrowseHandler =
                         factVerdict factId
         }
 
+    /// The policy the gate withheld a head under, or `None` when it admitted it.
+    let private policyOf (verdictFor: string -> FactDisclosureVerdict) (head: SeriesHead) : string option =
+        match verdictFor head.FactId with
+        | FactDisclosable -> None
+        | FactNotDisclosable policy -> Some policy
+
+    /// The most heads one server-side read that sums or evaluates may hold —
+    /// a view's read of one table, and a series summed into a coarser grain:
+    /// the server's own safety ceiling, which the browser's
+    /// `FactBrowseApi.MaxSliceCells` does not set. The output is bounded where
+    /// it is served (`FactBrowseApi.MaxSeriesPoints`).
+    let internal MaxViewInputCells = 1_000_000
+
+    /// Whether `metric`'s heads may be summed into a coarser period: only when
+    /// its registry declaration says it adds up (`FactRollUp.Additive`, the
+    /// reading the browse already serves as `RollUp`). A metric declared
+    /// non-additive, undeclared or unregistered is refused by name and never
+    /// summed. The one place a bucketed read decides it, so a declaration of
+    /// how a metric aggregates over time is read here and nowhere else.
+    let private summedOverTime
+        (deps: FactBrowseDeps)
+        (tableId: string)
+        (grain: string)
+        (metric: string)
+        : Result<unit, string> =
+        match rollUpOf deps metric with
+        | FactRollUp.Additive -> Ok()
+        | declared ->
+            Error(
+                sprintf
+                    "Metric '%s' of table '%s' cannot be read at the period grain '%s': its registry declaration does not say it adds up (%s), so its periods are never summed into a coarser one. Read it at the table's own periods."
+                    metric
+                    tableId
+                    grain
+                    (if declared = FactRollUp.Undeclared then
+                         "undeclared"
+                     else
+                         declared)
+            )
+
+    /// One subject's heads in one bucket of a coarser grain.
+    type private Bucket = {
+        Subject: SubjectRef
+        From: DateTime
+        To: DateTime
+        Heads: SeriesHead list
+    }
+
+    /// `heads` grouped into the buckets of `grain` they fall in, ordered by
+    /// subject path then bucket start; or the refusal naming the first head
+    /// whose period straddles a bucket boundary, which no one bucket holds, or
+    /// two heads of one bucket whose periods overlap, which a sum would count
+    /// twice. Pure; reads nothing.
+    let private bucketsOf (grain: string) (heads: SeriesHead list) : Result<Bucket list, string> =
+        let placed =
+            heads
+            |> List.map (fun h ->
+                match FactPeriodGrain.bucketOf grain h.PeriodFrom with
+                | Some(from, until) when h.PeriodTo <= until -> Ok(from, until, h)
+                | _ -> Error h)
+
+        let period (h: SeriesHead) =
+            sprintf
+                "%s..%s of %s"
+                (h.PeriodFrom.ToString "o")
+                (h.PeriodTo.ToString "o")
+                (Fact.subjectRendering h.Subject)
+
+        match
+            placed
+            |> List.tryPick (function
+                | Error h -> Some h
+                | Ok _ -> None)
+        with
+        | Some h ->
+            Error(
+                sprintf
+                    "The period %s straddles a bucket boundary of the period grain '%s', so no one bucket holds it. Read the table at its own periods."
+                    (period h)
+                    grain
+            )
+        | None ->
+            let buckets =
+                placed
+                |> List.choose Result.toOption
+                |> List.groupBy (fun (from, _, h) -> h.Subject.Path, from)
+                |> List.sortBy fst
+                |> List.map (fun (_, group) ->
+                    let from, until, first = List.head group
+
+                    {
+                        Subject = first.Subject
+                        From = from
+                        To = until
+                        Heads =
+                            group
+                            |> List.map (fun (_, _, h) -> h)
+                            |> List.sortBy (fun h -> h.PeriodFrom, h.PeriodTo)
+                    })
+
+            let overlapping =
+                buckets
+                |> List.tryPick (fun b ->
+                    b.Heads
+                    |> List.pairwise
+                    |> List.tryFind (fun (earlier, later) -> later.PeriodFrom < earlier.PeriodTo))
+
+            match overlapping with
+            | Some(earlier, later) ->
+                Error(
+                    sprintf
+                        "The periods %s and %s overlap, so a sum at the period grain '%s' would count them twice. Read the table at its own periods."
+                        (period earlier)
+                        (period later)
+                        grain
+                )
+            | None -> Ok buckets
+
+    /// Each bucket as one head, beside the policy that withholds it: its value
+    /// the sum of its heads' values (`Absent` when one holds no number), its
+    /// `AsOf` its oldest head's, and no fact id. A bucket holding a head the
+    /// gate withheld is withheld under the first such policy by name, since its
+    /// sum would carry the withheld value. A sum outside the decimal range is
+    /// refused by name.
+    let private summed
+        (grain: string)
+        (verdictFor: string -> FactDisclosureVerdict)
+        (buckets: Bucket list)
+        : Result<(SeriesHead * string option) list, string> =
+        let one (b: Bucket) =
+            let values = b.Heads |> List.map (fun h -> PopulationValue.comparable h.Value)
+
+            let value =
+                if values |> List.forall Option.isSome then
+                    try
+                        Ok(Scalar(DecimalText.ofDecimal (values |> List.sumBy Option.get)))
+                    with :? OverflowException ->
+                        Error(
+                            sprintf
+                                "The sum of %s's heads from %s at the period grain '%s' is outside the decimal range."
+                                (Fact.subjectRendering b.Subject)
+                                (b.From.ToString "o")
+                                grain
+                        )
+                else
+                    Ok(Absent "a period of the bucket holds no number")
+
+            value
+            |> Result.map (fun value ->
+                {
+                    FactId = ""
+                    Subject = b.Subject
+                    PeriodFrom = b.From
+                    PeriodTo = b.To
+                    Label = FactPeriodGrain.label grain b.From
+                    Value = value
+                    AsOf = b.Heads |> List.map _.AsOf |> List.min
+                    Fact = None
+                    Row = None
+                },
+                b.Heads |> List.choose (policyOf verdictFor) |> List.sort |> List.tryHead)
+
+        let rec all acc rest =
+            match rest with
+            | [] -> Ok(List.rev acc)
+            | b :: rest ->
+                match one b with
+                | Ok judged -> all (judged :: acc) rest
+                | Error e -> Error e
+
+        all [] buckets
+
     /// One metric's series over a subject branch across a
     /// period range, as numbers. See the `FactBrowseApi` header for the
     /// contract; what the handler decides is recorded here:
@@ -1285,10 +1461,17 @@ module FactBrowseHandler =
     ///   ordered by their end, as the view slice orders rows.
     /// - **The cap is checked before the gate**, so a refusal reveals only
     ///   a count — existence-level, like every count this surface serves.
+    /// - **At a coarser grain** (`FactPeriodGrain`) the same heads are summed
+    ///   into each subject's buckets (`bucketsOf`, `summed`) after the gate
+    ///   judges every one of them, and a bucket is a point: the cap counts
+    ///   buckets, a metric that does not add up is refused before anything is
+    ///   read (`summedOverTime`), and the heads summed are bounded by
+    ///   `MaxViewInputCells`.
     let private tableSeries
         (deps: FactBrowseDeps)
         (scope: ResolvedScope)
         (principal: string)
+        (grain: string)
         (request: FactSeriesQuery)
         : Async<Result<FactSeries, string>> =
         async {
@@ -1311,68 +1494,102 @@ module FactBrowseHandler =
                 | _ ->
                     let cap = FactBrowseApi.clampSeriesPoints request.MaxPoints
 
-                    let query =
-                        headQuery table request.SubjectPrefix depth request.Metric request.PeriodFrom request.PeriodTo
+                    let summable =
+                        if grain = FactPeriodGrain.Native then
+                            Ok()
+                        else
+                            summedOverTime deps table.Id grain request.Metric
 
-                    let! heads = readHeads deps scope request.Metric query
+                    match summable with
+                    | Error e -> return Error e
+                    | Ok() ->
+                        let query =
+                            headQuery
+                                table
+                                request.SubjectPrefix
+                                depth
+                                request.Metric
+                                request.PeriodFrom
+                                request.PeriodTo
 
-                    let points =
-                        heads |> List.sortBy (fun h -> h.Subject.Path, h.PeriodFrom, h.PeriodTo)
+                        let! heads = readHeads deps scope request.Metric query
 
-                    if List.length points > cap then
-                        return Error(FactBrowseApi.seriesCapRefusal (List.length points) cap)
-                    else
-                        let! verdictFor = judgeHeads deps scope principal points
+                        // The points before the gate: the heads, or the buckets
+                        // they are summed into. The cap is checked on them, so a
+                        // refusal reveals only a count.
+                        let points =
+                            if grain = FactPeriodGrain.Native then
+                                Ok(Choice1Of2(heads |> List.sortBy (fun h -> h.Subject.Path, h.PeriodFrom, h.PeriodTo)))
+                            elif List.length heads > MaxViewInputCells then
+                                Error(
+                                    sprintf
+                                        "The series would sum %d heads, over the server's ceiling of %d. Narrow the period range or the subject prefix."
+                                        (List.length heads)
+                                        MaxViewInputCells
+                                )
+                            else
+                                bucketsOf grain heads |> Result.map Choice2Of2
 
-                        let now = deps.Clock().ToUniversalTime()
-                        let format = displayFormatOf deps request.Metric
-                        let render = renderOf deps request.Metric
-                        let staleness = stalenessOf deps request.Metric
+                        let count =
+                            function
+                            | Choice1Of2 heads -> List.length heads
+                            | Choice2Of2 buckets -> List.length buckets
 
-                        let pointOf (head: SeriesHead) : FactSeriesPoint =
-                            let withheld = verdictFor head.FactId <> FactDisclosable
-                            let freshness = freshnessOf staleness now head.AsOf
+                        match points with
+                        | Error e -> return Error e
+                        | Ok points when count points > cap ->
+                            return Error(FactBrowseApi.seriesCapRefusal (count points) cap)
+                        | Ok points ->
+                            let! verdictFor = judgeHeads deps scope principal heads
 
-                            {
-                                Subject = Fact.subjectRendering head.Subject
-                                SubjectPath = head.Subject.Path
-                                PeriodFrom = head.PeriodFrom
-                                PeriodTo = head.PeriodTo
-                                PeriodLabel = head.Label
-                                Value =
-                                    match withheld, head.Value with
-                                    | false, Scalar d -> Some(DecimalText.toDecimal d)
-                                    | _ -> None
-                                Rendering = if withheld then None else Some(render head.Value)
-                                FactId = head.FactId
-                                AsOf = head.AsOf
-                                Freshness = freshness
-                                Withheld = withheld
-                            }
+                            let judged =
+                                match points with
+                                | Choice1Of2 heads -> Ok(heads |> List.map (fun h -> h, policyOf verdictFor h))
+                                | Choice2Of2 buckets -> summed grain verdictFor buckets
 
-                        let withheld =
-                            points
-                            |> List.choose (fun f ->
-                                match verdictFor f.FactId with
-                                | FactDisclosable -> None
-                                | FactNotDisclosable policy -> Some policy)
+                            match judged with
+                            | Error e -> return Error e
+                            | Ok judged ->
+                                let now = deps.Clock().ToUniversalTime()
+                                let render = renderOf deps request.Metric
+                                let staleness = stalenessOf deps request.Metric
 
-                        return
-                            Ok {
-                                TableId = table.Id
-                                Metric = request.Metric
-                                SubjectPrefix = request.SubjectPrefix
-                                SubjectLevel = level
-                                PeriodFrom = request.PeriodFrom
-                                PeriodTo = request.PeriodTo
-                                DisplayFormat = format
-                                RollUp = rollUpOf deps request.Metric
-                                Points = points |> List.map pointOf
-                                MaxPoints = cap
-                                WithheldCount = List.length withheld
-                                Withheld = withheldCounts withheld
-                                View = None
-                            }
+                                let pointOf (head: SeriesHead, policy: string option) : FactSeriesPoint = {
+                                    Subject = Fact.subjectRendering head.Subject
+                                    SubjectPath = head.Subject.Path
+                                    PeriodFrom = head.PeriodFrom
+                                    PeriodTo = head.PeriodTo
+                                    PeriodLabel = head.Label
+                                    Value =
+                                        match policy, head.Value with
+                                        | None, Scalar d -> Some(DecimalText.toDecimal d)
+                                        | _ -> None
+                                    Rendering = if policy.IsSome then None else Some(render head.Value)
+                                    FactId = head.FactId
+                                    AsOf = head.AsOf
+                                    Freshness = freshnessOf staleness now head.AsOf
+                                    Withheld = policy.IsSome
+                                }
+
+                                let withheld = judged |> List.choose snd
+
+                                return
+                                    Ok {
+                                        TableId = table.Id
+                                        Metric = request.Metric
+                                        SubjectPrefix = request.SubjectPrefix
+                                        SubjectLevel = level
+                                        PeriodFrom = request.PeriodFrom
+                                        PeriodTo = request.PeriodTo
+                                        DisplayFormat = displayFormatOf deps request.Metric
+                                        RollUp = rollUpOf deps request.Metric
+                                        Points = judged |> List.map pointOf
+                                        MaxPoints = cap
+                                        WithheldCount = List.length withheld
+                                        Withheld = withheldCounts withheld
+                                        View = None
+                                        Grain = grain
+                                    }
         }
 
     /// The depth of `table`'s level in its hierarchy, and the subject levels
@@ -1399,9 +1616,10 @@ module FactBrowseHandler =
         RollUp = rollUpOf deps metric
     }
 
-    /// One slice of a table: the heads `request` names, judged, ranked where
-    /// `ranked` says, encoded. `overCap` refuses a head count, before the
-    /// gate; `cap` is the bound the slice reports.
+    /// One slice of a table: the heads `request` names, judged, summed into
+    /// the buckets of `grain` when it is coarser than the table's own periods,
+    /// ranked where `ranked` says, encoded. `overCap` refuses a head count,
+    /// before the gate; `cap` is the bound the slice reports.
     let private readSlice
         (deps: FactBrowseDeps)
         (scope: ResolvedScope)
@@ -1409,6 +1627,7 @@ module FactBrowseHandler =
         (overCap: int -> string option)
         (cap: int)
         (ranked: string -> bool)
+        (grain: string)
         (request: FactSliceQuery)
         : Async<Result<FactSlice, string>> =
         async {
@@ -1423,10 +1642,21 @@ module FactBrowseHandler =
                     else
                         tableMetrics |> List.filter (fun m -> List.contains m request.Metrics)
 
+                let unsummable =
+                    if grain = FactPeriodGrain.Native then
+                        None
+                    else
+                        metrics
+                        |> List.tryPick (fun m ->
+                            match summedOverTime deps table.Id grain m with
+                            | Error e -> Some e
+                            | Ok() -> None)
+
                 match request.Metrics |> List.tryFind (fun m -> not (List.contains m tableMetrics)) with
                 | Some missing -> return Error(sprintf "Table '%s' has no metric column '%s'." table.Id missing)
                 | None when request.PeriodFrom >= request.PeriodTo ->
                     return Error(FactBrowseApi.periodRangeRefusal request.PeriodFrom request.PeriodTo)
+                | None when unsummable.IsSome -> return Error unsummable.Value
                 | None ->
                     let depth, levels = levelsOf deps table
                     let! listingRow = listing deps scope table
@@ -1446,85 +1676,96 @@ module FactBrowseHandler =
                     | None ->
                         let! verdictFor = judgeHeads deps scope principal (perMetric |> Seq.collect snd |> List.ofSeq)
 
-                        let now = deps.Clock().ToUniversalTime()
+                        let rec judgedAll acc rest =
+                            match rest with
+                            | [] -> Ok(List.rev acc)
+                            | (metric, heads) :: rest when grain = FactPeriodGrain.Native ->
+                                judgedAll ((metric, heads |> List.map (fun h -> h, policyOf verdictFor h)) :: acc) rest
+                            | (metric, heads) :: rest ->
+                                match bucketsOf grain heads |> Result.bind (summed grain verdictFor) with
+                                | Ok judged -> judgedAll ((metric, judged) :: acc) rest
+                                | Error e -> Error e
 
-                        let cellsOf (metric: string, heads: SeriesHead list) =
-                            let render = renderOf deps metric
-                            let staleness = stalenessOf deps metric
-
-                            let positions (direction: RankDirection) =
-                                heads
-                                |> PopulationRanking.rankBy
-                                    direction
-                                    (fun h -> PopulationValue.comparable h.Value)
-                                    _.FactId
-                                |> List.mapi (fun i h -> h.FactId, i + 1)
-                                |> Map.ofList
-
-                            let descending, ascending =
-                                if ranked metric then
-                                    positions HighestFirst, positions LowestFirst
-                                else
-                                    Map.empty, Map.empty
-
-                            heads
-                            |> List.map (fun h ->
-                                let policy =
-                                    match verdictFor h.FactId with
-                                    | FactDisclosable -> None
-                                    | FactNotDisclosable policy -> Some policy
-
-                                {
-                                    Metric = metric
-                                    FactId = h.FactId
-                                    Subject = Fact.subjectRendering h.Subject
-                                    SubjectPath = h.Subject.Path
-                                    PeriodFrom = h.PeriodFrom
-                                    PeriodTo = h.PeriodTo
-                                    PeriodLabel = h.Label
-                                    Value =
-                                        match policy, h.Value with
-                                        | None, Scalar d -> Some(DecimalText.toDecimal d)
-                                        | _ -> None
-                                    Rendering =
-                                        match policy with
-                                        | None -> Some(render h.Value)
-                                        | Some _ -> None
-                                    AsOf = h.AsOf
-                                    Freshness = freshnessOf staleness now h.AsOf
-                                    WithheldPolicy = policy
-                                    RankDescending = descending.TryFind h.FactId
-                                    RankAscending = ascending.TryFind h.FactId
-                                }
-                                : FactSliceCell)
-
-                        let cells = perMetric |> Seq.collect cellsOf |> List.ofSeq
-                        let withheld = cells |> List.choose _.WithheldPolicy
-
-                        match
-                            FactBrowseSlice.buildWithLevels levels metrics cells
-                            |> Result.bind FactBrowseSlice.encode
-                        with
+                        match judgedAll [] perMetric with
                         | Error e -> return Error e
-                        | Ok encoded ->
-                            return
-                                Ok {
-                                    TableId = table.Id
-                                    Hierarchy = table.Hierarchy
-                                    Level = table.Level
-                                    Method = Fact.methodIdentity (tableMethod table)
-                                    PeriodFrom = request.PeriodFrom
-                                    PeriodTo = request.PeriodTo
-                                    SubjectPrefix = request.SubjectPrefix
-                                    Metrics = metrics |> List.map (sliceMetricOf deps)
-                                    Table = encoded
-                                    RunStamp = listingRow.RunStamp
-                                    CellCount = cellCount
-                                    MaxCells = cap
-                                    RankCeiling = PopulationQuery.MaxTopK
-                                    WithheldCount = List.length withheld
-                                    Withheld = withheldCounts withheld
-                                }
+                        | Ok judged ->
+                            let now = deps.Clock().ToUniversalTime()
+
+                            let cellsOf (metric: string, heads: (SeriesHead * string option) list) =
+                                let render = renderOf deps metric
+                                let staleness = stalenessOf deps metric
+
+                                // Positions by place in the read, so a bucket,
+                                // which has no fact id, is ranked as a head is.
+                                let positions (direction: RankDirection) =
+                                    heads
+                                    |> List.indexed
+                                    |> PopulationRanking.rankBy
+                                        direction
+                                        (fun (_, (h, _)) -> PopulationValue.comparable h.Value)
+                                        (fun (_, (h, _)) -> h.FactId)
+                                    |> List.mapi (fun rank (i, _) -> i, rank + 1)
+                                    |> Map.ofList
+
+                                let descending, ascending =
+                                    if ranked metric then
+                                        positions HighestFirst, positions LowestFirst
+                                    else
+                                        Map.empty, Map.empty
+
+                                heads
+                                |> List.mapi (fun i (h, policy) ->
+                                    {
+                                        Metric = metric
+                                        FactId = h.FactId
+                                        Subject = Fact.subjectRendering h.Subject
+                                        SubjectPath = h.Subject.Path
+                                        PeriodFrom = h.PeriodFrom
+                                        PeriodTo = h.PeriodTo
+                                        PeriodLabel = h.Label
+                                        Value =
+                                            match policy, h.Value with
+                                            | None, Scalar d -> Some(DecimalText.toDecimal d)
+                                            | _ -> None
+                                        Rendering =
+                                            match policy with
+                                            | None -> Some(render h.Value)
+                                            | Some _ -> None
+                                        AsOf = h.AsOf
+                                        Freshness = freshnessOf staleness now h.AsOf
+                                        WithheldPolicy = policy
+                                        RankDescending = descending.TryFind i
+                                        RankAscending = ascending.TryFind i
+                                    }
+                                    : FactSliceCell)
+
+                            let cells = judged |> Seq.collect cellsOf |> List.ofSeq
+                            let withheld = cells |> List.choose _.WithheldPolicy
+
+                            match
+                                FactBrowseSlice.buildWithLevels levels metrics cells
+                                |> Result.bind FactBrowseSlice.encode
+                            with
+                            | Error e -> return Error e
+                            | Ok encoded ->
+                                return
+                                    Ok {
+                                        TableId = table.Id
+                                        Hierarchy = table.Hierarchy
+                                        Level = table.Level
+                                        Method = Fact.methodIdentity (tableMethod table)
+                                        PeriodFrom = request.PeriodFrom
+                                        PeriodTo = request.PeriodTo
+                                        SubjectPrefix = request.SubjectPrefix
+                                        Metrics = metrics |> List.map (sliceMetricOf deps)
+                                        Table = encoded
+                                        RunStamp = listingRow.RunStamp
+                                        CellCount = List.length cells
+                                        MaxCells = cap
+                                        RankCeiling = PopulationQuery.MaxTopK
+                                        WithheldCount = List.length withheld
+                                        Withheld = withheldCounts withheld
+                                    }
         }
 
 
@@ -1574,13 +1815,15 @@ module FactBrowseHandler =
             else
                 None
 
-        readSlice deps scope principal overCap FactBrowseApi.MaxSliceCells (fun _ -> true) request
-
-    /// The most heads one table's read for a view's evaluation on the server
-    /// may hold: the server's own safety ceiling, which the browser's
-    /// `FactBrowseApi.MaxSliceCells` does not set. The evaluation's output is
-    /// bounded where it is served (`FactBrowseApi.MaxSeriesPoints`).
-    let internal MaxViewInputCells = 1_000_000
+        readSlice
+            deps
+            scope
+            principal
+            overCap
+            FactBrowseApi.MaxSliceCells
+            (fun _ -> true)
+            FactPeriodGrain.Native
+            request
 
     /// The reads a view's evaluation makes on the server for `principal`
     /// (`FactViewInputs`): a table's shape from its declarations, and its
@@ -1621,6 +1864,7 @@ module FactBrowseHandler =
                         (overCap read.Slice.TableId)
                         ceiling
                         (fun metric -> List.contains metric read.Ranked)
+                        read.Grain
                         read.Slice
         }
 
@@ -1636,15 +1880,22 @@ module FactBrowseHandler =
     /// view-input read (`viewInputs`) when the reader offers it
     /// (`IFactViewInputSeriesReader`), otherwise by `querySlice`. With no views
     /// registered it is refused by name.
+    ///
+    /// The grain (`FactSeriesQuery.Grain`) is checked first, for both: one not
+    /// offered, or a range off its bucket boundaries, is refused by name. A
+    /// coarser grain sums each table's heads into its buckets before a view
+    /// sees them, so only the view-input read answers it; a reader through the
+    /// browser slice, which carries the table's own periods, is refused it.
     let querySeries
         (deps: FactBrowseDeps)
         (scope: ResolvedScope)
         (principal: string)
         (request: FactSeriesQuery)
         : Async<Result<FactSeries, string>> =
-        match request.View, deps.Views with
-        | None, _ -> tableSeries deps scope principal request
-        | Some source, None ->
+        match FactPeriodGrain.check request.Grain request.PeriodFrom request.PeriodTo, request.View, deps.Views with
+        | Error refusal, _, _ -> async.Return(Error refusal)
+        | Ok grain, None, _ -> tableSeries deps scope principal grain request
+        | Ok _, Some source, None ->
             async.Return(
                 Error(
                     sprintf
@@ -1652,9 +1903,19 @@ module FactBrowseHandler =
                         source.ViewId
                 )
             )
-        | Some source, Some(:? IFactViewInputSeriesReader as views) ->
+        | Ok _, Some source, Some(:? IFactViewInputSeriesReader as views) ->
             views.ReadSeriesFrom(viewInputs deps scope principal, deps.Clock(), request, source)
-        | Some source, Some views -> views.ReadSeries(querySlice deps scope principal, deps.Clock(), request, source)
+        | Ok grain, Some source, Some _ when grain <> FactPeriodGrain.Native ->
+            async.Return(
+                Error(
+                    sprintf
+                        "The series reads view '%s' at the period grain '%s', and the registered view reader reads through the browser slice, which carries the table's own periods."
+                        source.ViewId
+                        grain
+                )
+            )
+        | Ok _, Some source, Some views ->
+            views.ReadSeries(querySlice deps scope principal, deps.Clock(), request, source)
 
     /// The API record over explicit dependencies, for one caller.
     let api (deps: FactBrowseDeps) (scope: ResolvedScope) (principal: string) : IFactBrowseApi = {
