@@ -395,6 +395,8 @@
         <Compile Include="InProcess\GroundedNarrativeTests.fs" />
         <Compile Include="Contracts\IGroundedNarrativeRunContract.fs" />
         <Compile Include="Contracts\IGroundedNarrativeStartContract.fs" />
+        <Compile Include="Contracts\ICitableReferenceKindContract.fs" />
+        <Compile Include="Contracts\IScopedCitableReferenceKindContract.fs" />
         <Compile Include="InProcess\NarrativeOffenceHistoryTests.fs" />
         <Compile Include="InProcess\ReportSubscriptionEarlierNames.fs" />
         <Compile Include="InProcess\ReportSubscriptionScopeTests.fs" />

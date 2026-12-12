@@ -45,6 +45,7 @@ open ToolUp.ArtefactSigning
 open Fuaran.Facts
 open ToolUp.Facts
 open ToolUp.Platform.Tests
+open ToolUp.Platform.Tests.Contracts
 open ToolUp.Platform.Tests.Contracts.InMemoryBlobStorage
 open ToolUp.Platform.Infra
 open ToolUp.Platform.Audit
@@ -643,8 +644,79 @@ let private compositionTests =
         }
     ]
 
+// ─── The contract packs ─────────────────────────────────────────────
+
+/// The part of a `view:` reference after its `:`.
+let private idOf (reference: string) =
+    snd (NarrativeGrounding.referenceKind reference)
+
+/// A world with a page's point minted, which is current, and the net view's
+/// point over the restricted margin, which is withheld.
+let private mintedPair () =
+    let vw = viewWorld ()
+    let current, _ = minted vw "trade_revenue" "revenue" "s2" 1
+
+    let withheld =
+        handWritten.Replace("trade_revenue@", "trade_net@").Replace("/revenue/", "/net/")
+
+    vw, idOf current, idOf withheld
+
+/// A scope over the same stores that holds no trade.
+let private emptyScope () =
+    let scopeId = "team-" + Guid.NewGuid().ToString "N"
+
+    ScopeResolution.ofStorageScope {
+        ScopeId = scopeId
+        Container = "container-" + scopeId
+        Persist = true
+    }
+
+/// An undeclared view, and a malformed reference.
+let private unheld = [
+    idOf (handWritten.Replace("trade_revenue@", "trade_missing@"))
+    idOf "view:trade_revenue@1.0.0/revenue"
+]
+
+/// The plain face: the kind reads only under a resolved scope, so it resolves
+/// nothing from a scope id, the points the scoped face finds current included.
+let private plainHarness () : ICitableReferenceKindContract.CitableReferenceKindHarness =
+    let vw, current, denied = mintedPair ()
+
+    {
+        Kind = kindOf vw
+        ScopeId = vw.World.Scope.ScopeId
+        Principal = "reader"
+        Current = []
+        Withheld = []
+        Unresolved = current :: denied :: unheld
+        NotHeldIn = []
+    }
+
+let private scopedHarness () : IScopedCitableReferenceKindContract.ScopedCitableReferenceKindHarness =
+    let vw, current, denied = mintedPair ()
+
+    {
+        // The kind is registered as both faces; the scoped one is what a
+        // reader holding a resolved scope asks.
+        Kind = kindOf vw :?> IScopedCitableReferenceKind
+        Scope = vw.World.Scope
+        OtherScope = emptyScope ()
+        Principal = "reader"
+        Surface = FactNarrativePublication
+        Current = [ current ]
+        Withheld = [ denied ]
+        Unresolved = unheld
+    }
+
+let private contractTests =
+    testList "the contract packs" [
+        ICitableReferenceKindContract.tests "ViewRegistry.citations" plainHarness
+        IScopedCitableReferenceKindContract.tests "ViewRegistry.citations" scopedHarness
+    ]
+
 let tests =
     testList "A grounded narrative cites a figure read through a declared view" [
+        contractTests
         beforeTests
         citingTests
         tracingTests
