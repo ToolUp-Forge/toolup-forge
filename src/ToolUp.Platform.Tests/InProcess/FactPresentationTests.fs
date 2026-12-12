@@ -100,6 +100,7 @@ let private request (kind: PresentationKind) (metrics: string list) (lastDay: in
     CompareTo = None
     Title = None
     Annotations = []
+    View = None
 }
 
 let private built (r: PresentationRequest) (answers: SeriesAnswer list) : PresentationBlock<unit> =
@@ -178,6 +179,7 @@ let private codecTests =
                         Label = "Promotion starts"
                     }
                 ]
+                View = None
             }
 
             let requests = [
@@ -185,6 +187,15 @@ let private codecTests =
                 request PresentationKind.Trend [ "revenue" ] 3
                 request PresentationKind.Breakdown [ "revenue" ] 2
                 request PresentationKind.Table [ "revenue"; "orders" ] 2
+                {
+                    request PresentationKind.Trend [ "net" ] 3 with
+                        View =
+                            Some {
+                                ViewId = "trade_net"
+                                Arguments =
+                                    Map [ "min", FactViewArgument.Integer 0; "rate", FactViewArgument.Decimal 2.5m ]
+                            }
+                }
             ]
 
             for r in requests do
@@ -824,10 +835,87 @@ let private relativeTests =
         }
     ]
 
+/// A request naming a view: the codec carries it, a request without one is
+/// the bytes it always was, and a malformed view is refused by name.
+let private viewSourceTests =
+    let roundTrip (json: string) =
+        match PresentationRequest.ofJson json with
+        | Ok r -> PresentationRequest.toJson r
+        | Error e -> failtestf "%s was refused: %s" json (PresentationRequestError.describe e)
+
+    testList "a request names a view" [
+        test "a request with no view encodes and decodes byte for byte as before" {
+            for json in
+                [
+                    """{"kind":"trend","tableId":"trade.site","metrics":["revenue"],"period":{"day":"2026-10-02","rangeDays":3}}"""
+                    """{"kind":"comparison","tableId":"trade.channel","metrics":["orders"],"subjectPrefix":["uk","web"],"subjectLevel":"channel","period":{"from":"2026-10-01","to":"2026-10-15"},"compareTo":"daysBefore:7","title":"Orders","annotations":[{"on":"2026-10-04","label":"Promotion starts"}]}"""
+                    """{"kind":"table","tableId":"t","metrics":["a","b"],"period":{"anchor":"delivery","rangeDays":2}}"""
+                ] do
+                Expect.equal (roundTrip json) json "the same bytes"
+        }
+
+        test "a view and its typed arguments round-trip" {
+            let json =
+                """{"kind":"trend","tableId":"trade.site","metrics":["revenue"],"period":{"day":"2026-10-02","rangeDays":3},"view":{"id":"trade_revenue","arguments":{"flag":true,"min":0,"rate":2.0,"region":"north","share":0.25}}}"""
+
+            Expect.equal (roundTrip json) json "the view survives the round trip, every argument typed as written"
+        }
+
+        test "every series read names the view" {
+            let json =
+                """{"kind":"table","tableId":"trade.site","metrics":["revenue","margin"],"period":{"day":"2026-10-02"},"view":{"id":"trade_net","arguments":{"min":0}}}"""
+
+            match PresentationRequest.ofJson json with
+            | Error e -> failtestf "refused: %s" (PresentationRequestError.describe e)
+            | Ok r ->
+                let views =
+                    PresentationRequest.toQueries 10 r
+                    |> List.map (fun q -> q.View |> Option.map (fun v -> v.ViewId, Map.toList v.Arguments))
+
+                Expect.equal
+                    views
+                    [
+                        Some("trade_net", [ "min", FactViewArgument.Integer 0 ])
+                        Some("trade_net", [ "min", FactViewArgument.Integer 0 ])
+                    ]
+                    "each read carries the view and its arguments"
+        }
+
+        test "a malformed view is refused naming its field" {
+            let field json =
+                match PresentationRequest.ofJson json with
+                | Error(PresentationRequestError.InvalidField(f, _)) -> f
+                | Error(PresentationRequestError.MissingField f) -> f
+                | other -> failtestf "expected a named refusal for %s, got %A" json other
+
+            let at (view: string) =
+                sprintf
+                    """{"kind":"trend","tableId":"t","metrics":["a"],"period":{"day":"2026-10-02"},"view":%s}"""
+                    view
+
+            Expect.equal (field (at "\"trade_revenue\"")) "view" "a view is an object"
+            Expect.equal (field (at "{}")) "view.id" "a view names its id"
+            Expect.equal (field (at """{"id":"  "}""")) "view.id" "a blank id is missing"
+            Expect.equal (field (at """{"id":"v","arguments":[1]}""")) "view.arguments" "arguments are an object"
+
+            Expect.equal
+                (field (at """{"id":"v","arguments":{"min":[0]}}"""))
+                "view.arguments.min"
+                "an argument is a scalar"
+
+            Expect.equal
+                (field
+                    """{"kind":"trend","tableId":"t","metrics":["a"],"subjectLevel":"site","period":{"day":"2026-10-02"},"view":{"id":"v"}}""")
+                "subjectLevel"
+                "a view decides its own rows"
+        }
+    ]
+
 [<Tests>]
 let tests =
     testList "Phase 1129 — fact presentation builders" [
         codecTests
+        viewSourceTests
         builderTests
         validationTests
         provenanceTests

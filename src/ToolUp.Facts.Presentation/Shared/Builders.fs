@@ -124,6 +124,8 @@ type private Panel = {
     Table: Group list option
     Notes: string list
     Refusals: (string * string) list
+    /// The view the series were read through, when they were.
+    View: FactSeriesViewIdentity option
 }
 
 /// Builds a block from a presentation request and the series that answered it.
@@ -132,6 +134,45 @@ module Presentation =
 
     let private iso = PresentationDay.iso
     let private dayOf = PresentationDay.ofDateTime
+
+    /// The attribute a block drawn from a view carries its view's id in: its
+    /// points have no fact ids, and the view identity is their provenance.
+    [<Literal>]
+    let ViewAttribute = "data-view"
+
+    /// The attribute carrying the view's version.
+    [<Literal>]
+    let ViewVersionAttribute = "data-view-version"
+
+    /// The attribute carrying the view pipeline's canonical hash.
+    [<Literal>]
+    let ViewPipelineAttribute = "data-view-pipeline"
+
+    /// The attribute carrying the hash of the dataset model the view was
+    /// checked against.
+    [<Literal>]
+    let ViewModelAttribute = "data-view-model"
+
+    /// The view identity a built block's node carries, when its series were
+    /// read through a view.
+    let viewOf (node: Node<'Msg>) : FactSeriesViewIdentity option =
+        let attribute name =
+            node.ExtraAttributes |> Option.bind (Map.tryFind name)
+
+        match
+            attribute ViewAttribute,
+            attribute ViewVersionAttribute,
+            attribute ViewPipelineAttribute,
+            attribute ViewModelAttribute
+        with
+        | Some id, Some version, Some pipeline, Some model ->
+            Some {
+                ViewId = id
+                Version = version
+                PipelineHash = pipeline
+                ModelHash = model
+            }
+        | _ -> None
 
     /// The number a point carries, when it carries a published one.
     let private published (p: FactSeriesPoint) : decimal option = if p.Withheld then None else p.Value
@@ -216,6 +257,7 @@ module Presentation =
         Table = None
         Notes = []
         Refusals = []
+        View = None
     }
 
     /// The points of `day`.
@@ -672,7 +714,13 @@ module Presentation =
                                                         Label = TextSource.Literal c.Label
                                                         Value = TextSource.Literal c.Value
                                                 }
-                                                |> Node.withExtraAttribute "data-fact" c.FactId)
+                                                |> (fun n ->
+                                                    // A view's point has no fact
+                                                    // of its own to open.
+                                                    if c.FactId = "" then
+                                                        n
+                                                    else
+                                                        Node.withExtraAttribute "data-fact" c.FactId n))
                                 }
                         | _ -> title ()
                         yield!
@@ -688,6 +736,15 @@ module Presentation =
                             Fuaran.list (panel.Id + "-notes") panel.Notes
                     ]
             }
+            |> fun box ->
+                match panel.View with
+                | Some view ->
+                    box
+                    |> Node.withExtraAttribute ViewAttribute view.ViewId
+                    |> Node.withExtraAttribute ViewVersionAttribute view.Version
+                    |> Node.withExtraAttribute ViewPipelineAttribute view.PipelineHash
+                    |> Node.withExtraAttribute ViewModelAttribute view.ModelHash
+                | None -> box
 
         match source with
         | Some(Error e) -> Error [ sprintf "the chart's table could not be built: %s" e ]
@@ -816,7 +873,11 @@ module Presentation =
                     | PresentationKind.Comparison, [ s ] -> comparison request s offsetSeries
                     | _ -> emptyPanel request
 
-                Ok { panel with Refusals = refusals }
+                Ok {
+                    panel with
+                        Refusals = refusals
+                        View = served |> List.tryPick _.View
+                }
 
     /// A table panel's groups as a columnar table: a `subject` column, then
     /// one number column per metric in the request's order. A cell the panel
