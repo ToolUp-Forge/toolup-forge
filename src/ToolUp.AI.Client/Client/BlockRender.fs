@@ -326,6 +326,23 @@ let private furniture (block: PresentationBlock<unit>) (blockDrift: BlockDrift o
                 ]
             if not provenance.FactIds.IsEmpty then
                 citations provenance.FactIds
+            // A series read through a view has no fact ids: the view's
+            // identity is its provenance.
+            match Presentation.viewOf block.Node with
+            | Some view ->
+                Html.p [
+                    dataProp.custom "data-block-view" view.ViewId
+                    prop.title (sprintf "pipeline %s, model %s" view.PipelineHash view.ModelHash)
+                    prop.text (
+                        sprintf
+                            "Read through view %s, version %s (pipeline %s, model %s)"
+                            view.ViewId
+                            view.Version
+                            view.PipelineHash
+                            view.ModelHash
+                    )
+                ]
+            | None -> ()
             if isFactBrowseComposed () then
                 Html.button [
                     prop.type' "button"

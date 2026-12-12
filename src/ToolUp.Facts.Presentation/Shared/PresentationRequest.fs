@@ -138,6 +138,13 @@ type PresentationRequest = {
     Title: string option
     /// Days the author marks.
     Annotations: PresentationAnnotation list
+    /// The registered view the series read in place of the table's metric
+    /// columns: its id and its typed arguments. `TableId` is then the view's
+    /// own table and each metric one of the view's result columns, and the
+    /// read refuses an unknown view, an argument the view does not take and a
+    /// column it does not answer, by name, before it reads anything. `None`
+    /// reads the table, and is absent from the wire.
+    View: FactSeriesViewSource option
 }
 
 /// Why a presentation request was refused. Each case names what to repair.
@@ -291,7 +298,13 @@ module PresentationRequest =
     let title (request: PresentationRequest) : string =
         match request.Title with
         | Some t when not (String.IsNullOrWhiteSpace t) -> t
-        | _ -> sprintf "%s: %s" request.TableId (String.concat ", " request.Metrics)
+        | _ ->
+            sprintf
+                "%s: %s"
+                (match request.View with
+                 | Some view -> view.ViewId
+                 | None -> request.TableId)
+                (String.concat ", " request.Metrics)
 
     let private blank (s: string) = String.IsNullOrWhiteSpace s
 
@@ -339,6 +352,15 @@ module PresentationRequest =
                 (sprintf "the offset is %d days; it must be from 1 to %d" days PresentationCompareTo.MaxDaysBefore)
         elif request.Annotations |> List.exists (fun a -> blank a.Label) then
             invalid "annotations" "an annotation's label is blank"
+        elif request.View |> Option.exists (fun v -> blank v.ViewId) then
+            Error(PresentationRequestError.MissingField "view.id")
+        elif
+            request.View
+            |> Option.exists (fun v -> v.Arguments |> Map.exists (fun name _ -> blank name))
+        then
+            invalid "view.arguments" "a parameter name is blank"
+        elif request.View.IsSome && request.SubjectLevel.IsSome then
+            invalid "subjectLevel" "a view decides its own rows, so a request over one takes no subject level"
         else
             match request.Period with
             | PresentationPeriod.Ending(_, rangeDays)
@@ -368,7 +390,7 @@ module PresentationRequest =
     /// comparison delivery is read under the same gate however far outside
     /// the period it lies. The builders take the answers in this order. A
     /// request whose period is not yet anchored on a delivery asks for no
-    /// read.
+    /// read. A request over a view names it on every read.
     let toQueries (maxPoints: int) (request: PresentationRequest) : FactSeriesQuery list =
         let from, until = range request
 
@@ -380,7 +402,7 @@ module PresentationRequest =
             PeriodFrom = from
             PeriodTo = until
             MaxPoints = maxPoints
-            View = None
+            View = request.View
         }
 
         if followsDelivery request then
@@ -394,6 +416,27 @@ module PresentationRequest =
             ]
 
     // ── The JSON codec ────────────────────────────────────────────────
+
+    /// A view argument as JSON: a string, a whole number, a decimal number
+    /// written with its point (so it reads back as a decimal), or true/false.
+    let private argumentJson (value: FactViewArgument) : JsonValue =
+        match value with
+        | FactViewArgument.Text s -> jstr s
+        | FactViewArgument.Integer n -> jint n
+        | FactViewArgument.Decimal d ->
+            match jdecimal d with
+            | JsonValue.Number text when JsonValue.isIntegralToken text -> JsonValue.Number(text + ".0")
+            | number -> number
+        | FactViewArgument.Boolean b -> JsonValue.Bool b
+
+    /// A view source as JSON: `{"id":<view>,"arguments":{<name>:<value>}}`,
+    /// the arguments omitted when there are none.
+    let private viewJson (view: FactSeriesViewSource) : JsonValue =
+        jobj [
+            "id", jstr view.ViewId
+            if not view.Arguments.IsEmpty then
+                "arguments", jobj (view.Arguments |> Map.toList |> List.map (fun (n, v) -> n, argumentJson v))
+        ]
 
     /// The request as a JSON value. Absent options and empty lists are
     /// omitted, so the shape is the smallest that says the request.
@@ -432,6 +475,9 @@ module PresentationRequest =
                     request.Annotations
                     |> List.map (fun a -> jobj [ "on", jstr (PresentationDay.iso a.On); "label", jstr a.Label ])
                 )
+            match request.View with
+            | Some view -> "view", viewJson view
+            | None -> ()
         ]
 
     /// The request as compact JSON text.
@@ -562,6 +608,69 @@ module PresentationRequest =
 
                 items |> Array.fold folder (Ok []) |> Result.map List.rev
 
+    /// A view argument a JSON scalar says: a string is text, a number written
+    /// whole (and in range) an integer, any other number a decimal, and
+    /// true/false a boolean.
+    let private argumentOf (name: string) (j: JsonValue) : Result<FactViewArgument, PresentationRequestError> =
+        let invalid () =
+            Error(
+                PresentationRequestError.InvalidField(
+                    "view.arguments." + name,
+                    "it is not a string, a number, true or false"
+                )
+            )
+
+        match j with
+        | JsonValue.String s -> Ok(FactViewArgument.Text s)
+        | JsonValue.Bool b -> Ok(FactViewArgument.Boolean b)
+        | JsonValue.Number text ->
+            match
+                (if JsonValue.isIntegralToken text then
+                     JsonValue.asInt j
+                 else
+                     None),
+                JsonValue.asDecimal j
+            with
+            | Some n, _ -> Ok(FactViewArgument.Integer n)
+            | None, Some d -> Ok(FactViewArgument.Decimal d)
+            | None, None -> invalid ()
+        | _ -> invalid ()
+
+    let private view (v: JsonValue) : Result<FactSeriesViewSource option, PresentationRequestError> =
+        match field "view" v with
+        | None -> Ok None
+        | Some j when (JsonValue.asObject j).IsNone ->
+            Error(PresentationRequestError.InvalidField("view", "it is not an object"))
+        | Some j ->
+            requiredString "id" j
+            |> Result.mapError (function
+                | PresentationRequestError.MissingField _ -> PresentationRequestError.MissingField "view.id"
+                | PresentationRequestError.InvalidField(_, reason) ->
+                    PresentationRequestError.InvalidField("view.id", reason)
+                | other -> other)
+            |> Result.bind (fun id ->
+                match field "arguments" j |> Option.map (fun a -> a, JsonValue.asObject a) with
+                | None -> Ok(Some { ViewId = id; Arguments = Map.empty })
+                | Some(_, None) ->
+                    Error(PresentationRequestError.InvalidField("view.arguments", "it is not an object"))
+                | Some(_, Some members) ->
+                    members
+                    |> Array.fold
+                        (fun acc (name, value) ->
+                            acc
+                            |> Result.bind (fun (args: Map<string, FactViewArgument>) ->
+                                if args.ContainsKey name then
+                                    Error(
+                                        PresentationRequestError.InvalidField(
+                                            "view.arguments",
+                                            sprintf "'%s' is named twice" name
+                                        )
+                                    )
+                                else
+                                    argumentOf name value |> Result.map (fun a -> Map.add name a args)))
+                        (Ok Map.empty)
+                    |> Result.map (fun args -> Some { ViewId = id; Arguments = args }))
+
     /// The request a JSON value says, or the refusal naming what to repair.
     let ofJsonValue (v: JsonValue) : Result<PresentationRequest, PresentationRequestError> =
         match JsonValue.asObject v with
@@ -588,17 +697,20 @@ module PresentationRequest =
                                         optionalString "title" v
                                         |> Result.bind (fun title ->
                                             annotations v
-                                            |> Result.map (fun annotations -> {
-                                                Kind = kind
-                                                TableId = tableId
-                                                Metrics = metrics
-                                                SubjectPrefix = prefix
-                                                SubjectLevel = level
-                                                Period = period
-                                                CompareTo = compare
-                                                Title = title
-                                                Annotations = annotations
-                                            })))))))))
+                                            |> Result.bind (fun annotations ->
+                                                view v
+                                                |> Result.map (fun source -> {
+                                                    Kind = kind
+                                                    TableId = tableId
+                                                    Metrics = metrics
+                                                    SubjectPrefix = prefix
+                                                    SubjectLevel = level
+                                                    Period = period
+                                                    CompareTo = compare
+                                                    Title = title
+                                                    Annotations = annotations
+                                                    View = source
+                                                }))))))))))
             |> Result.bind validate
 
     /// The request JSON text says, or the refusal naming what to repair.
@@ -657,14 +769,20 @@ module PresentationNarrative =
         |> List.map (fun p -> p.Subject, (if Map.find (short p) counts = 1 then short p else p.Subject))
         |> Map.ofList
 
-    /// The cell stating `p`, or why it states nothing.
-    let private cell (metric: string) (p: FactSeriesPoint) : Result<InlineSpan list, string> =
+    /// The cell stating `p`, citing it by the reference `cite` mints, or why
+    /// it states nothing.
+    let private cell
+        (cite: FactSeriesPoint -> Result<string, string>)
+        (metric: string)
+        (p: FactSeriesPoint)
+        : Result<InlineSpan list, string> =
         match p.Withheld, p.Value with
         | true, _ -> Error "withheld from you by the disclosure gate"
         | false, Some v ->
-            Ok [
-                InlineSpan.Metric(metric, p.Rendering |> Option.defaultValue (string v), Some p.FactId)
-            ]
+            cite p
+            |> Result.map (fun reference -> [
+                InlineSpan.Metric(metric, p.Rendering |> Option.defaultValue (string v), Some reference)
+            ])
         | false, None -> Error "a fact with no single number (an absence or an interval)"
 
     /// The title, the table, then `notes`. `headers` is the key column's then
@@ -726,22 +844,41 @@ module PresentationNarrative =
         |> tableOf request headers rows
 
     /// Why `request` draws nothing in a grounded narrative whatever its
-    /// facts, when it does not.
-    let private undrawable (request: PresentationRequest) : string option =
+    /// facts, when it does not. A request over a view draws only where its
+    /// points can be cited by the reference the view mints (`citeView`).
+    let private undrawable
+        (citeView: (FactSeries -> FactSeriesViewSource -> FactSeriesPoint -> Result<string, string>) option)
+        (request: PresentationRequest)
+        : string option =
         if not (List.isEmpty request.Annotations) then
             Some
                 "annotations would be drawn as notes, and a date in a note is a figure to the grounding gate; a projected table takes none"
         else
-            None
+            match request.View, citeView with
+            | Some view, None ->
+                Some(
+                    sprintf
+                        "the request reads view '%s', and a view's figure is cited by the reference the view mints; draw it with drawCiting or projectCiting"
+                        view.ViewId
+                )
+            | _ -> None
 
-    /// The elements `request` draws from `series` — one series per metric
-    /// the request names, in its order, each as the gated read returned it.
-    /// Pure. `Error` names why the request draws nothing.
-    let draw (request: PresentationRequest) (series: FactSeries list) : Result<NarrativeElement list, string> =
+    let private drawWith
+        (citeView: (FactSeries -> FactSeriesViewSource -> FactSeriesPoint -> Result<string, string>) option)
+        (request: PresentationRequest)
+        (series: FactSeries list)
+        : Result<NarrativeElement list, string> =
         match PresentationRequest.validate request with
         | Error e -> Error(PresentationRequestError.describe e)
         | Ok request ->
-            match undrawable request, series with
+            // A table's point cites its fact; a view's point the reference
+            // the view mints for it on the series it was drawn in.
+            let citeOf (s: FactSeries) : FactSeriesPoint -> Result<string, string> =
+                match request.View, citeView with
+                | Some source, Some cite -> cite s source
+                | _ -> fun p -> Ok p.FactId
+
+            match undrawable citeView request, series with
             | Some why, _ -> Error why
             | None, _ when
                 List.map (fun (s: FactSeries) -> s.Metric) series
@@ -763,9 +900,15 @@ module PresentationNarrative =
                 let labelOf (known: Map<string, string>) (s: string) =
                     known |> Map.tryFind s |> Option.defaultValue s
 
-                let at (missing: string) (metric: string) (points: FactSeriesPoint list) (s: string) =
+                let at
+                    (missing: string)
+                    (metric: string)
+                    (read: FactSeries)
+                    (points: FactSeriesPoint list)
+                    (s: string)
+                    =
                     match points |> List.tryFind (fun p -> p.Subject = s) with
-                    | Some p -> cell metric p
+                    | Some p -> cell (citeOf read) metric p
                     | None -> Error missing
 
                 match request.Kind with
@@ -788,7 +931,7 @@ module PresentationNarrative =
                     let rows =
                         days
                         |> List.map (fun d ->
-                            PresentationDay.iso d, order |> List.map (at "no fact" metric (pointsOn d first)))
+                            PresentationDay.iso d, order |> List.map (at "no fact" metric first (pointsOn d first)))
 
                     let notes =
                         rows
@@ -825,7 +968,7 @@ module PresentationNarrative =
                             request
                             [ level; metric ]
                             (order
-                             |> List.map (fun s -> labelOf names s, [ at "no fact" metric onDay.Head s ]))
+                             |> List.map (fun s -> labelOf names s, [ at "no fact" metric first onDay.Head s ]))
                     )
                 | PresentationKind.Comparison ->
                     let metric = request.Metrics.Head
@@ -835,7 +978,7 @@ module PresentationNarrative =
                     let before, header =
                         match PresentationRequest.comparisonDay request, series with
                         | Some offsetDay, [ _; offset ] when not (List.isEmpty (pointsOn offsetDay offset)) ->
-                            Some(pointsOn offsetDay offset), sprintf "%s, offset delivery" metric
+                            Some(offset, pointsOn offsetDay offset), sprintf "%s, offset delivery" metric
                         | Some _, _ -> None, ""
                         | None, _ ->
                             first.Points
@@ -843,14 +986,14 @@ module PresentationNarrative =
                             |> List.filter (fun d -> d < day)
                             |> List.sortDescending
                             |> List.tryHead
-                            |> Option.map (fun d -> pointsOn d first),
+                            |> Option.map (fun d -> first, pointsOn d first),
                             sprintf "%s, previous delivery" metric
 
                     match before with
                     | None when (PresentationRequest.comparisonDay request).IsSome ->
                         Error "the comparison day holds no fact to draw"
                     | None -> Error "the period holds no delivery before the one compared"
-                    | Some earlier ->
+                    | Some(earlierRead, earlier) ->
                         let known = labels (onDay.Head @ earlier)
 
                         Ok(
@@ -861,8 +1004,8 @@ module PresentationNarrative =
                                  |> List.map (fun s ->
                                      labelOf known s,
                                      [
-                                         at "no fact for that delivery" metric onDay.Head s
-                                         at "no fact for that delivery" metric earlier s
+                                         at "no fact for that delivery" metric first onDay.Head s
+                                         at "no fact for that delivery" metric earlierRead earlier s
                                      ]))
                         )
                 | _ ->
@@ -874,15 +1017,32 @@ module PresentationNarrative =
                             (subjects (List.concat onDay)
                              |> List.map (fun s ->
                                  labelOf names s,
-                                 List.zip request.Metrics onDay
-                                 |> List.map (fun (metric, points) -> at "no fact" metric points s)))
+                                 List.zip series onDay
+                                 |> List.map (fun (read, points) -> at "no fact" read.Metric read points s)))
                     )
 
-    /// Decode `requestJson` (the request's one wire shape), read each of its
-    /// series through `read` — the gated read, which judges every point for
-    /// the reader before anything is drawn — and draw it. `Error` names the
-    /// malformed field, the refused read, or why the request draws nothing.
-    let project
+    /// The elements `request` draws from `series` — one series per metric
+    /// the request names, in its order, each as the gated read returned it.
+    /// Each cell cites its fact. Pure. `Error` names why the request draws
+    /// nothing; a request over a view is refused by name, since its points
+    /// are cited by the reference the view mints (`drawCiting`).
+    let draw (request: PresentationRequest) (series: FactSeries list) : Result<NarrativeElement list, string> =
+        drawWith None request series
+
+    /// `draw`, a request over a view drawn too: each of its cells cites the
+    /// reference `citeView` mints for the point on the series it was drawn in
+    /// (the series, the view source, the point: `ViewRegistry.citationOf`),
+    /// so the grounding gate reads the view again for the narrative's reader.
+    /// A point `citeView` refuses is left out and named, as a withheld one is.
+    let drawCiting
+        (citeView: FactSeries -> FactSeriesViewSource -> FactSeriesPoint -> Result<string, string>)
+        (request: PresentationRequest)
+        (series: FactSeries list)
+        : Result<NarrativeElement list, string> =
+        drawWith (Some citeView) request series
+
+    let private projectWith
+        (citeView: (FactSeries -> FactSeriesViewSource -> FactSeriesPoint -> Result<string, string>) option)
         (read: FactSeriesQuery -> Async<Result<FactSeries, string>>)
         (requestJson: string)
         : Async<Result<NarrativeElement list, string>> =
@@ -899,10 +1059,30 @@ module PresentationNarrative =
             match PresentationRequest.ofJson requestJson with
             | Error e -> return Error(PresentationRequestError.describe e)
             | Ok request ->
-                match undrawable request with
+                match undrawable citeView request with
                 | Some why -> return Error why
                 | None ->
                     match! readAll (PresentationRequest.toQueries FactBrowseApi.MaxSeriesPoints request) [] with
                     | Error why -> return Error why
-                    | Ok series -> return draw request series
+                    | Ok series -> return drawWith citeView request series
         }
+
+    /// Decode `requestJson` (the request's one wire shape), read each of its
+    /// series through `read` — the gated read, which judges every point for
+    /// the reader before anything is drawn — and draw it. `Error` names the
+    /// malformed field, the refused read, or why the request draws nothing;
+    /// a request over a view is refused before any read (`projectCiting`).
+    let project
+        (read: FactSeriesQuery -> Async<Result<FactSeries, string>>)
+        (requestJson: string)
+        : Async<Result<NarrativeElement list, string>> =
+        projectWith None read requestJson
+
+    /// `project`, a request over a view drawn too, each cell citing the
+    /// reference `citeView` mints for its point (`drawCiting`).
+    let projectCiting
+        (citeView: FactSeries -> FactSeriesViewSource -> FactSeriesPoint -> Result<string, string>)
+        (read: FactSeriesQuery -> Async<Result<FactSeries, string>>)
+        (requestJson: string)
+        : Async<Result<NarrativeElement list, string>> =
+        projectWith (Some citeView) read requestJson

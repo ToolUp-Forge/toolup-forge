@@ -332,6 +332,7 @@ module internal LayoutJson =
             CompareTo = None
             Title = None
             Annotations = []
+            View = None
         }
         |> JsonValue.tryMember "period"
         |> Option.defaultValue JsonValue.Null
@@ -507,6 +508,9 @@ module PageReadSet =
             Metrics =
                 all
                 |> List.collect (function
+                    // A view's columns are its own, not its table's metrics:
+                    // `withViews` checks them, with the tables the view reads.
+                    | PageRequest.Presentation(r, _) when r.View.IsSome -> []
                     | PageRequest.Presentation(r, _) -> r.Metrics |> List.map (fun m -> r.TableId, m)
                     | PageRequest.Pipeline(r, _) -> r.Metrics |> List.map (fun m -> r.TableId, m))
                 |> List.distinct
@@ -526,6 +530,45 @@ module PageReadSet =
                 |> List.distinct
                 |> List.sort
         }
+
+    /// `readSet` with every table a page's view reads (its own and each it
+    /// joins), and the refusals of each view request the deployment's views
+    /// do not admit: no such view, an argument it does not take, a column it
+    /// does not answer. A view's tables are then held to `check` as every
+    /// table the page reads is.
+    let withViews
+        (deps: FactBrowseHandler.FactBrowseDeps)
+        (requests: Map<string, PageRequest>)
+        (readSet: PageReadSet)
+        : PageReadSet * string list =
+        let reads =
+            requests
+            |> Map.toList
+            |> List.choose (fun (key, request) ->
+                match request with
+                | PageRequest.Presentation(r, _) when r.View.IsSome ->
+                    Some(
+                        RenderTools.viewTables deps r
+                        |> Result.mapError (
+                            sprintf "the page's request '%s' reads a view the deployment refuses: %s" key
+                        )
+                    )
+                | _ -> None)
+
+        let tables =
+            reads
+            |> List.collect (function
+                | Ok tables -> tables
+                | Error _ -> [])
+
+        {
+            readSet with
+                Tables = readSet.Tables @ tables |> List.distinct |> List.sort
+        },
+        reads
+        |> List.choose (function
+            | Error why -> Some why
+            | Ok _ -> None)
 
     /// What the read-set names that the composition does not declare: a
     /// table the browse does not list, a metric its table does not carry, a
@@ -827,7 +870,7 @@ module LayoutTools =
                 (ToolSchema.enumOf [ PageRequest.PresentationKind; PageRequest.PipelineKind ])
             ToolSchema.field
                 "payload"
-                "For a presentation: kind (trend, breakdown, comparison, table), tableId, metrics, subjectPrefix, subjectLevel, period, compareTo, title. For a pipeline: table, period_from, period_to, path_prefix, metrics, pipeline."
+                "For a presentation: kind (trend, breakdown, comparison, table), tableId, metrics, subjectPrefix, subjectLevel, period, compareTo, title, view. For a pipeline: table, period_from, period_to, path_prefix, metrics, pipeline."
                 true
                 (ToolSchema.objectOf [
                     ToolSchema.field
@@ -850,6 +893,11 @@ module LayoutTools =
                         false
                         (ToolSchema.enumOf (RenderTools.compareToValues offsets))
                     ToolSchema.field "title" "A presentation's title." false ToolSchema.text
+                    ToolSchema.field
+                        "view"
+                        ("A presentation's view. " + RenderTools.viewDescription)
+                        false
+                        RenderTools.viewSchema
                     ToolSchema.field "table" "A pipeline's fact table." false ToolSchema.text
                     ToolSchema.field "period_from" "A pipeline's first instant (inclusive)." false ToolSchema.text
                     ToolSchema.field "period_to" "A pipeline's last instant (exclusive)." false ToolSchema.text
@@ -1252,6 +1300,7 @@ module LayoutTools =
                         CompareTo = None
                         Title = None
                         Annotations = []
+                        View = None
                     }
                 | None -> r.PeriodFrom, r.PeriodTo
 
@@ -2352,7 +2401,10 @@ module LayoutTools =
                         match inlineRows requests edited with
                         | refusal :: _ -> return Error refusal
                         | [] ->
-                            match PageReadSet.check session.Caller.Deps (PageReadSet.ofRequests requests) with
+                            let readSet, refused =
+                                PageReadSet.withViews session.Caller.Deps requests (PageReadSet.ofRequests requests)
+
+                            match refused @ PageReadSet.check session.Caller.Deps readSet with
                             | _ :: _ as reasons -> return Error(LayoutRefusal.Undeclared reasons)
                             | [] -> return Ok(edited, requests)
         }
@@ -2449,7 +2501,10 @@ module LayoutTools =
             caller.Proposals.Put(callerKey caller, proposal)
 
             let! drawn, read = preview session shown requests
-            let readSet = PageReadSet.ofRequests requests
+
+            let readSet, _ =
+                PageReadSet.withViews caller.Deps requests (PageReadSet.ofRequests requests)
+
             let withheld = withheldOf read
 
             let request =

@@ -27,7 +27,9 @@ open ToolUp.Platform.Jobs.SmokeTests
 //   1. decodes the request through the presentation codec, refusing a
 //      malformed one by name, and refuses a kind the other tool draws;
 //   2. checks the table, each metric and the subject level against the
-//      deployment's declarations, refusing an unknown one by name;
+//      deployment's declarations (for a request over a view: the view, its
+//      arguments and columns, and every table it reads), refusing an
+//      unknown one by name;
 //   3. reads the series the request asks for (one per metric, and an offset
 //      comparison's comparison day) through the fact browse's series read,
 //      with the gate asked at the TOOL-RESULT door (`FactToolResult`): the
@@ -43,6 +45,8 @@ open ToolUp.Platform.Jobs.SmokeTests
 // number the tool computed beyond a count. The values are in the block,
 // which the user sees and the model does not. A withheld point is a count
 // in the summary; in the node it is named, with its reason, and never drawn.
+// A request over a view adds the `view:` reference of each drawn point (never
+// its value), so the answer gate reads a figure stated from it again.
 //
 // **A principal the policy denies gets a refusal, not an empty chart.** When
 // no point of the read carries a published number — every point withheld,
@@ -123,6 +127,24 @@ module RenderTools =
             ToolSchema.field "from" "The first day covered, yyyy-MM-dd (inclusive)." false ToolSchema.text
             ToolSchema.field "to" "The day after the last day covered, yyyy-MM-dd (exclusive)." false ToolSchema.text
         ]
+
+    /// A view source's schema: the registered view a request reads in place
+    /// of its table's metric columns. The render tools and the layout tools
+    /// declare this one schema.
+    let internal viewSchema =
+        ToolSchema.objectOf [
+            ToolSchema.field "id" "The registered view's id." true ToolSchema.text
+            ToolSchema.field
+                "arguments"
+                "The view's arguments by parameter name: each a string, a whole number, a decimal number or true/false."
+                false
+                (ToolSchema.objectOf [])
+        ]
+
+    /// The view parameter's description, the render tools' and the layout
+    /// tools'.
+    let internal viewDescription =
+        "Read a registered view in place of the table's metric columns: tableId is then the view's own table, each metric one of the view's result columns, and subjectLevel is omitted. Omit to read the table."
 
     let private annotationSchema =
         ToolSchema.objectOf [
@@ -214,6 +236,7 @@ module RenderTools =
             "Days to mark, each with a label."
             false
             (ToolSchema.arrayOf annotationSchema)
+        ToolSchema.parameter "view" viewDescription false viewSchema
     ]
 
     let private description (tool: RenderTool) : string =
@@ -267,9 +290,51 @@ module RenderTools =
         | [] -> "none"
         | ids -> ids |> List.map (sprintf "'%s'") |> String.concat ", "
 
+    /// The tables a request over a view reads (the view's own first, then
+    /// each it joins), checked against the views the deployment registers
+    /// before anything is read: an unregistered view, an argument the view
+    /// does not take and a column it does not answer are refused by name.
+    /// `Ok []` for a request over its table.
+    let viewTables
+        (deps: FactBrowseHandler.FactBrowseDeps)
+        (request: PresentationRequest)
+        : Result<string list, string> =
+        match request.View, deps.Views with
+        | None, _ -> Ok []
+        | Some source, None ->
+            Error(sprintf "the request reads view '%s', and this deployment registers no views" source.ViewId)
+        | Some source, Some(:? ViewRegistry.IFactViewReads as reads) ->
+            // The tables read do not depend on the period, so an unanchored
+            // period is checked over a day of its own.
+            let query (metric: string) : FactSeriesQuery = {
+                TableId = request.TableId
+                Metric = metric
+                SubjectPrefix = request.SubjectPrefix
+                SubjectLevel = request.SubjectLevel
+                PeriodFrom = DateTime.MinValue
+                PeriodTo = DateTime.MinValue.AddDays 1.0
+                MaxPoints = 1
+                View = Some source
+            }
+
+            request.Metrics
+            |> List.fold
+                (fun acc metric ->
+                    acc
+                    |> Result.bind (fun tables -> reads.TablesRead(query metric, source) |> Result.map ((@) tables)))
+                (Ok [])
+            |> Result.map List.distinct
+        | Some source, Some _ ->
+            Error(
+                sprintf
+                    "the request reads view '%s', and this deployment's view reader does not say which tables a view reads"
+                    source.ViewId
+            )
+
     /// The request checked against the deployment's declarations: the table,
     /// each metric, and the subject level when the table's hierarchy is
-    /// registered.
+    /// registered; for a request over a view, the view, its arguments and
+    /// columns, and every table it reads.
     let private checkDeclared
         (deps: FactBrowseHandler.FactBrowseDeps)
         (request: PresentationRequest)
@@ -282,6 +347,18 @@ module RenderTools =
                     request.TableId
                     (quoted (deps.Tables.Tables |> List.map _.Id))
             )
+        | Some _ when request.View.IsSome ->
+            viewTables deps request
+            |> Result.bind (fun tables ->
+                match tables |> List.tryFind (fun t -> (deps.Tables.TryGetTable t).IsNone) with
+                | Some table ->
+                    Error(
+                        sprintf
+                            "view '%s' reads fact table '%s', which this deployment does not declare"
+                            (request.View |> Option.map _.ViewId |> Option.defaultValue "")
+                            table
+                    )
+                | None -> Ok())
         | Some table ->
             let metrics = FactTableDefinition.metrics table
 
@@ -342,6 +419,43 @@ module RenderTools =
             read
             (withheldPhrase provenance.Withheld)
             (refusalSentences answers)
+
+    /// The `view:` references a request over a view drew: one per point that
+    /// carries a published number, minted by `ViewRegistry.citationOf` on the
+    /// series it was read in, so a figure the assistant states from it is read
+    /// again for the turn's reader by the answer gate. Empty for a request
+    /// over its table.
+    let viewReferences (request: PresentationRequest) (answers: SeriesAnswer list) : string list =
+        match request.View with
+        | None -> []
+        | Some source ->
+            answers
+            |> List.collect (function
+                | SeriesAnswer.Answered s ->
+                    s.Points
+                    |> List.choose (fun p -> ViewRegistry.citationOf s source p |> Result.toOption)
+                | SeriesAnswer.Refused _ -> [])
+            |> List.distinct
+
+    /// The text the model reads: the summary; for a request over a view, the
+    /// summary and the references its points are cited by, as JSON. A
+    /// reference names a point and never its value.
+    let private answerText (request: PresentationRequest) (answers: SeriesAnswer list) (said: string) : string =
+        let jstr = ToolUp.Remoting.Json.JsonValue.String
+
+        match viewReferences request answers with
+        | [] -> said
+        | references ->
+            ToolUp.Remoting.Json.JsonValue.Object [|
+                "summary", jstr said
+                "references",
+                ToolUp.Remoting.Json.JsonValue.Array(
+                    references
+                    |> List.map (fun r -> ToolUp.Remoting.Json.JsonValue.Object [| "reference", jstr r |])
+                    |> Array.ofList
+                )
+            |]
+            |> ToolUp.AI.Wire.JsonHost.serialize
 
     /// Why nothing is drawable, or `None` when at least one point of the read
     /// carries a published number.
@@ -466,7 +580,7 @@ module RenderTools =
                         | Error defect -> return refusal tool (PresentationDefect.describe defect)
                         | Ok block ->
                             return {
-                                Text = summary request answers block.Provenance
+                                Text = answerText request answers (summary request answers block.Provenance)
                                 Parts = [ BlockPart(Fuaran.UI.Generated.encodeNode block.Node, block.Provenance) ]
                             }
         }

@@ -259,8 +259,12 @@ ToolUp.PublicRendering.IResolvedContentSource (interface)
 ToolUp.PublicRendering.IResolvedContentSource.ResolveContent(ToolUp.PublicRendering.Slug, ToolUp.Platform.AccessContext) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpOption`1[ToolUp.PublicRendering.ResolvedContent]]
 ToolUp.PublicRendering.InMemoryRenderCache (class)
 ToolUp.PublicRendering.InMemoryRenderCache..ctor()
+ToolUp.PublicRendering.InMemoryRenderCache..ctor(System.Int32)
+ToolUp.PublicRendering.InMemoryRenderCache.Capacity : System.Int32 { get }
 ToolUp.PublicRendering.InMemoryRenderCacheModule (class)
+ToolUp.PublicRendering.InMemoryRenderCacheModule.DefaultCapacity : System.Int32 (literal)
 ToolUp.PublicRendering.InMemoryRenderCacheModule.create() : ToolUp.PublicRendering.IRenderCache
+ToolUp.PublicRendering.InMemoryRenderCacheModule.createBounded(System.Int32) : ToolUp.PublicRendering.IRenderCache
 ToolUp.PublicRendering.InProcessRenderCoalescer (class)
 ToolUp.PublicRendering.InProcessRenderCoalescer..ctor()
 ToolUp.PublicRendering.InProcessRenderCoalescerModule (class)

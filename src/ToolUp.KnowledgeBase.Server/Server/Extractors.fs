@@ -740,6 +740,74 @@ let private txt: Extractor = {
         }
 }
 
+/// One Markdown section: the heading path it sits under (outermost first,
+/// empty before the first heading) and its body lines.
+let private markdownSections (text: string) : (string list * string) list =
+    let heading =
+        Regex(@"^ {0,3}(#{1,6})[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$", RegexOptions.None)
+
+    let fence = Regex(@"^ {0,3}(```|~~~)", RegexOptions.None)
+
+    let sections = ResizeArray<string list * string>()
+    let body = ResizeArray<string>()
+    // The open headings, as (level, text), outermost first.
+    let mutable path: (int * string) list = []
+    let mutable inFence = false
+
+    let flush () =
+        let content = (String.concat "\n" body).Trim()
+
+        if content.Length > 0 then
+            sections.Add(path |> List.map snd, content)
+
+        body.Clear()
+
+    for line in text.Replace("\r\n", "\n").Split('\n') do
+        if fence.IsMatch line then
+            inFence <- not inFence
+            body.Add line
+        else
+            let m = if inFence then Match.Empty else heading.Match line
+
+            if m.Success && m.Groups[2].Value.Length > 0 then
+                flush ()
+                let level = m.Groups[1].Value.Length
+
+                path <-
+                    (path |> List.filter (fun (l, _) -> l < level))
+                    @ [ level, m.Groups[2].Value.Trim() ]
+            else
+                body.Add line
+
+    flush ()
+    List.ofSeq sections
+
+/// Markdown: one prose part per section, titled by its heading path
+/// (`Returns > Damaged items`) and located by the section's own heading,
+/// so a chunk cites the section it came from. Text before the first
+/// heading is running text.
+let private markdown: Extractor = {
+    Formats = [ "md"; "markdown" ]
+    Parts =
+        fun _ input -> async {
+            let text = (Encoding.UTF8.GetString input.Bytes).TrimStart('\uFEFF')
+
+            return [
+                for path, content in markdownSections text do
+                    match List.rev path with
+                    | [] -> Prose(ProseHeading.Running, content)
+                    | leaf :: _ ->
+                        Prose(
+                            ProseHeading.Titled(
+                                sprintf "Section: \"%s\"" (String.concat " > " path),
+                                SharedTypes.Section leaf
+                            ),
+                            content
+                        )
+            ]
+        }
+}
+
 /// The searchable formats' extractors, with the DOCX extractor `docx`
 /// selects. An image is not among them: without an OCR companion it is not
 /// searchable, and the upload policy reads this list.
@@ -752,6 +820,7 @@ let extractors (docx: DocxExtractionMode) : Extractor list = [
     xlsx
     csv
     txt
+    markdown
 ]
 
 /// Extensions (lower-case, no leading dot) a searchable extractor reads:

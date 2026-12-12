@@ -3988,8 +3988,11 @@ ToolUp.Facts.ViewRegistry.seriesColumns : Microsoft.FSharp.Collections.FSharpLis
 ToolUp.Facts.ViewRegistry.seriesOf(ToolUp.Facts.FactSeriesQuery, System.String, ToolUp.Facts.ViewResult) : Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.FactSeries, System.String]
 ToolUp.Facts.ViewRegistry.seriesReader(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.RegisteredView]) : ToolUp.Facts.IFactViewSeriesReader
 ToolUp.Facts.ViewRegistry.summary(ToolUp.Facts.ViewResult) : System.String
+ToolUp.Facts.ViewRegistry.tablesRead(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.RegisteredView], ToolUp.Facts.FactSeriesQuery, ToolUp.Facts.FactSeriesViewSource) : Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Collections.FSharpList`1[System.String], System.String]
 ToolUp.Facts.ViewRegistry.withCitations(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.RegisteredView], ToolUp.Platform.Compose.ServerApp) : ToolUp.Platform.Compose.ServerApp
 ToolUp.Facts.ViewRegistry.withSeries(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.RegisteredView], ToolUp.Platform.Compose.ServerApp) : ToolUp.Platform.Compose.ServerApp
+ToolUp.Facts.ViewRegistry+IFactViewReads (interface)
+ToolUp.Facts.ViewRegistry+IFactViewReads.TablesRead(ToolUp.Facts.FactSeriesQuery, ToolUp.Facts.FactSeriesViewSource) : Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Collections.FSharpList`1[System.String], System.String]
 ToolUp.Facts.ViewResult (class)
 ToolUp.Facts.ViewResult..ctor(System.String, System.String, System.String, System.String, ToolUp.Facts.PipelineToolResult)
 ToolUp.Facts.ViewResult.ModelHash : System.String { get }

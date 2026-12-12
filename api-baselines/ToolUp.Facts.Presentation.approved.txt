@@ -121,9 +121,14 @@ ToolUp.Facts.Presentation.PipelineBlockResult.RunStamp : Microsoft.FSharp.Core.F
 ToolUp.Facts.Presentation.PipelineBlockResult.Table : System.String { get }
 ToolUp.Facts.Presentation.PipelineBlockResult.Withheld : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.Presentation.PipelineBlockColumn] { get }
 ToolUp.Facts.Presentation.Presentation (class)
+ToolUp.Facts.Presentation.Presentation.ViewAttribute : System.String (literal)
+ToolUp.Facts.Presentation.Presentation.ViewModelAttribute : System.String (literal)
+ToolUp.Facts.Presentation.Presentation.ViewPipelineAttribute : System.String (literal)
+ToolUp.Facts.Presentation.Presentation.ViewVersionAttribute : System.String (literal)
 ToolUp.Facts.Presentation.Presentation.build`1(ToolUp.Facts.Presentation.PresentationRequest, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.Presentation.SeriesAnswer]) : Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.Presentation.PresentationBlock`1[Msg], ToolUp.Facts.Presentation.PresentationDefect]
 ToolUp.Facts.Presentation.Presentation.data(ToolUp.Facts.Presentation.PresentationRequest, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.Presentation.SeriesAnswer]) : Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.Presentation.PresentationData, ToolUp.Facts.Presentation.PresentationDefect]
 ToolUp.Facts.Presentation.Presentation.findings`1(Fuaran.UI.Generated+Node`1[Msg]) : Microsoft.FSharp.Collections.FSharpList`1[System.String]
+ToolUp.Facts.Presentation.Presentation.viewOf`1(Fuaran.UI.Generated+Node`1[Msg]) : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.FactSeriesViewIdentity]
 ToolUp.Facts.Presentation.PresentationAnnotation (class)
 ToolUp.Facts.Presentation.PresentationAnnotation..ctor(System.DateTime, System.String)
 ToolUp.Facts.Presentation.PresentationAnnotation.Label : System.String { get }
@@ -191,7 +196,9 @@ ToolUp.Facts.Presentation.PresentationKind+Tags.Table : System.Int32 (literal)
 ToolUp.Facts.Presentation.PresentationKind+Tags.Trend : System.Int32 (literal)
 ToolUp.Facts.Presentation.PresentationNarrative (class)
 ToolUp.Facts.Presentation.PresentationNarrative.draw(ToolUp.Facts.Presentation.PresentationRequest, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.FactSeries]) : Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Narrative.NarrativeElement], System.String]
+ToolUp.Facts.Presentation.PresentationNarrative.drawCiting(Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Facts.FactSeries, Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Facts.FactSeriesViewSource, Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Facts.FactSeriesPoint, Microsoft.FSharp.Core.FSharpResult`2[System.String, System.String]]]], ToolUp.Facts.Presentation.PresentationRequest, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.FactSeries]) : Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Narrative.NarrativeElement], System.String]
 ToolUp.Facts.Presentation.PresentationNarrative.project(Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Facts.FactSeriesQuery, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.FactSeries, System.String]]], System.String) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Narrative.NarrativeElement], System.String]]
+ToolUp.Facts.Presentation.PresentationNarrative.projectCiting(Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Facts.FactSeries, Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Facts.FactSeriesViewSource, Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Facts.FactSeriesPoint, Microsoft.FSharp.Core.FSharpResult`2[System.String, System.String]]]], Microsoft.FSharp.Core.FSharpFunc`2[ToolUp.Facts.FactSeriesQuery, Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.FactSeries, System.String]]], System.String) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Narrative.NarrativeElement], System.String]]
 ToolUp.Facts.Presentation.PresentationPeriod (class)
 ToolUp.Facts.Presentation.PresentationPeriod.IsBetween : System.Boolean { get }
 ToolUp.Facts.Presentation.PresentationPeriod.IsEnding : System.Boolean { get }
@@ -210,7 +217,7 @@ ToolUp.Facts.Presentation.PresentationPeriod+Tags.Between : System.Int32 (litera
 ToolUp.Facts.Presentation.PresentationPeriod+Tags.Ending : System.Int32 (literal)
 ToolUp.Facts.Presentation.PresentationPeriod+Tags.EndingAtDelivery : System.Int32 (literal)
 ToolUp.Facts.Presentation.PresentationRequest (class)
-ToolUp.Facts.Presentation.PresentationRequest..ctor(ToolUp.Facts.Presentation.PresentationKind, System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[System.String], ToolUp.Facts.Presentation.PresentationPeriod, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.Presentation.PresentationCompareTo], Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.Presentation.PresentationAnnotation])
+ToolUp.Facts.Presentation.PresentationRequest..ctor(ToolUp.Facts.Presentation.PresentationKind, System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[System.String], ToolUp.Facts.Presentation.PresentationPeriod, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.Presentation.PresentationCompareTo], Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.Presentation.PresentationAnnotation], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.FactSeriesViewSource])
 ToolUp.Facts.Presentation.PresentationRequest.Annotations : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.Presentation.PresentationAnnotation] { get }
 ToolUp.Facts.Presentation.PresentationRequest.CompareTo : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.Presentation.PresentationCompareTo] { get }
 ToolUp.Facts.Presentation.PresentationRequest.Kind : ToolUp.Facts.Presentation.PresentationKind { get }
@@ -220,6 +227,7 @@ ToolUp.Facts.Presentation.PresentationRequest.SubjectLevel : Microsoft.FSharp.Co
 ToolUp.Facts.Presentation.PresentationRequest.SubjectPrefix : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
 ToolUp.Facts.Presentation.PresentationRequest.TableId : System.String { get }
 ToolUp.Facts.Presentation.PresentationRequest.Title : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
+ToolUp.Facts.Presentation.PresentationRequest.View : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.FactSeriesViewSource] { get }
 ToolUp.Facts.Presentation.PresentationRequestError (class)
 ToolUp.Facts.Presentation.PresentationRequestError.IsInvalidField : System.Boolean { get }
 ToolUp.Facts.Presentation.PresentationRequestError.IsMissingField : System.Boolean { get }

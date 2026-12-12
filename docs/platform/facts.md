@@ -993,9 +993,51 @@ reads the profile from the container), so a stored pipeline that joins along a d
 relation re-resolves as it ran, rather than being refused by the full algebra, which
 admits no join.
 
-**Not yet: a presentation request naming a view.** A stored page draws its charts from a
-`PresentationRequest`, which names a table and its metrics and has no view member, so a
-page's block cannot yet name a view; it reaches one only once that request can.
+### A presentation request names a view: a stored page draws a view's series (Phase 1353)
+
+A `PresentationRequest` carries the view its series read, `View: FactSeriesViewSource
+option`, and `PresentationRequest.toQueries` names it on every read, so a chart, a table, a
+stored page and a grounded narrative draw a view's figure through the one evaluation the
+section above describes.
+
+- **On the wire.** The request's JSON gains a last member, `"view": {"id": ..., "arguments":
+  {...}}`, the arguments sorted by name: a string, a whole number, a decimal number (a
+  whole decimal is written with `.0`, so it reads back as a decimal) or `true`/`false`. A
+  request with no view writes no member, so its bytes are the bytes it had before, and a
+  stored page's request hash does not move.
+- **Refused by name, before any read.** The codec refuses a view that is not an object, a
+  missing or blank id, arguments that are not an object, a repeated name and an argument of
+  no admitted type; validation refuses a subject level beside a view. `render_chart`,
+  `render_table`, the page request resolver and the layout tools then refuse a view the
+  deployment does not register, an argument it does not take, a column it does not answer
+  and every table it reads that the deployment does not declare (`RenderTools.viewTables`,
+  over `ViewRegistry.IFactViewReads`, which `ViewRegistry.seriesReader` answers).
+- **The read-set covers a view's reads.** `PageReadSet.withViews` adds each table a page's
+  view reads (its own and each it joins) to the page's read-set, so `PageReadSet.check`
+  refuses a page drawing a view over a table the deployment does not declare; a view's
+  columns are not held to its table's metrics.
+- **What the model reads, and the answer gate.** For a view-sourced request the render
+  tools' text is a JSON object: the summary and the `view:` reference
+  (`ViewRegistry.citationOf`) of every drawn point, never its value. The chat answer gate
+  reads those references back through `ViewRegistry.citations`, whose scoped face
+  (`IScopedCitableReferenceKind.ResolveIn`) re-reads the view for the turn's principal at
+  the tool-result surface: a figure the reader may see is admitted, a withheld one admits
+  nothing, so under `Strict` its sentence is withheld.
+- **A stored page re-resolves.** `PageRequestResolver` resolves a view-sourced page through
+  the view reader for the page's reader, to the cells the conversation drew; a view column
+  withheld from that reader marks every point withheld, and the page is refused naming the
+  count. A resolution over a view that joins other tables is not kept in the session cache,
+  since the change signal drops an entry by the one table it was kept under.
+- **Provenance.** A view's point has no fact id, so it adds none to a block's `FactIds` and
+  draws no `data-fact` cell attribute; the block's panel carries the view identity
+  (`data-view`, `data-view-version`, `data-view-pipeline`, `data-view-model`,
+  `Presentation.viewOf`), and the client shows it as the block's provenance.
+- **A grounded narrative.** `PresentationNarrative.drawCiting` and `projectCiting` take the
+  citation function (`ViewRegistry.citationOf`), so each cell over a view cites the
+  reference the view mints and the grounding gate reads the view again for the narrative's
+  reader; `draw` and `project` refuse a view request by name.
+
+Migration: [`docs/migrations/1353-presentation-request-names-a-view.md`](../migrations/1353-presentation-request-names-a-view.md).
 
 ### A first upload leaves its metrics' surfaces warm (Phase 1124)
 

@@ -107,6 +107,7 @@ let contentTypeFor (fileType: string) : string =
     | "csv" -> OriginalContentType.Csv
     | "txt" -> OriginalContentType.PlainText
     | "md"
+    | "markdown"
     | "note" -> OriginalContentType.Markdown
     | _ -> OriginalContentType.OctetStream
 

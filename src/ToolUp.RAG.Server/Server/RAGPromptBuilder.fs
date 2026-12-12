@@ -223,12 +223,13 @@ let toRetrievedSource (charLimit: int) (m: VectorMatch) : RetrievedSource =
         m.Metadata.TryFind ChunkMetadata.OriginalRefKey
         |> Option.bind tryDeserialise<OriginalDocumentRef>
 
-    // Fact-origin matches carry their id / rendering /
+    // Fact-origin matches carry their id / rendering / metric /
     // freshness / supersession pointer in metadata (stamped by the
     // pre-vector fact-resolution stage). Project them onto the fact
     // fields; a non-fact source leaves every fact field `None`.
     let factId = m.Metadata.TryFind ChunkMetadata.FactIdKey
     let factRendering = m.Metadata.TryFind ChunkMetadata.FactRenderingKey
+    let factMetric = m.Metadata.TryFind ChunkMetadata.FactMetricKey
 
     let factFreshness =
         m.Metadata.TryFind ChunkMetadata.FactFreshnessKey
@@ -289,6 +290,7 @@ let toRetrievedSource (charLimit: int) (m: VectorMatch) : RetrievedSource =
         ChunkId = Some m.ChunkId
         FactId = factId
         FactRendering = factRendering
+        FactMetric = factMetric
         FactFreshness = factFreshness
         FactSupersededBy = factSupersededBy
         Span = span

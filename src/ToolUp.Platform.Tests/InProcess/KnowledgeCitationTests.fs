@@ -19,6 +19,7 @@ open ToolUp.KnowledgeBase.Server.KnowledgeCollections
 open ToolUp.KnowledgeBase.Server.KnowledgeCitableReference
 open SharedTypes
 open KnowledgeBase.ServerIndexStorage
+open ToolUp.Platform.Tests.Contracts
 open ToolUp.Platform.Tests.Contracts.InMemoryBlobStorage
 
 // ─── Knowledge cited for context ─────────────────────────────────────
@@ -304,8 +305,33 @@ let private refusalOf (action: unit -> unit) : string =
     with :? KnowledgeCollectionRefusedException as refused ->
         refused.Message
 
+/// The `knowledge` kind over the deployment's index and the team's uploads,
+/// for the contract pack: a declared passage and a pinned upload are current
+/// for the narrator, the board's minutes withheld from it, and the team's
+/// upload is not current in another team.
+let private kindHarness () : ICitableReferenceKindContract.CitableReferenceKindHarness =
+    let calendar = pinned "up-calendar" 1 calendarHash 1
+
+    {
+        Kind = KnowledgeCitableReferenceKind(set, Some(storageWithUploads teamStorage uploads))
+        ScopeId = teamId
+        Principal = "narrator"
+        Current = [ "policies/doc-trading@1#2"; calendar ]
+        Withheld = [ "board/doc-minutes@1#0" ]
+        Unresolved = [
+            "policies/doc-unknown@1#0"
+            "policies/doc-trading@1#3"
+            "pricing/doc-trading@1#0"
+            pinned "up-gone" 1 calendarHash 0
+            "not a reference"
+        ]
+        NotHeldIn = [ "team-2", calendar ]
+    }
+
 let tests =
     testList "Knowledge citations" [
+        ICitableReferenceKindContract.tests "KnowledgeCitableReferenceKind" kindHarness
+
         testList "a reference resolves" [
             test "a passage of a declared file is current, stated as its file name" {
                 Expect.equal (resolve "policies/doc-trading@1#2") (CitableReferenceCurrent([ "trading.md" ], None)) ""

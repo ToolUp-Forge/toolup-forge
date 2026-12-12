@@ -919,6 +919,10 @@ type RetrievedSource = {
     /// Canonical value rendering of the fact — the number the answer
     /// quotes verbatim. `None` for non-fact sources.
     FactRendering: string option
+    /// Registered metric id the fact is for, as retrieval resolved it: what
+    /// the answer gate compares two retrieved Facts by. `None` for non-fact
+    /// sources, and on a payload persisted before the field existed.
+    FactMetric: string option
     /// Derived freshness of the fact. `None` for non-fact sources.
     FactFreshness: FactFreshnessInfo option
     /// When the fact is stale/superseded, the id that superseded it (the

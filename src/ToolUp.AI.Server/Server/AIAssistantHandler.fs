@@ -1826,8 +1826,8 @@ let aiAssistantApi
     /// each is about, the citable references any of its tools returned that
     /// resolved current through the kinds the deployment registered (a kind
     /// read only under a resolved scope in the turn's, the scope its tools
-    /// read in), the user's message, and the rows of each table in its tool
-    /// results.
+    /// read in), the user's message, the rows of each table in its tool
+    /// results, and the counts its fact tools stated in their results.
     let answerTurn
         (turn: TurnRequest)
         (context: TurnContext)
@@ -1854,6 +1854,7 @@ let aiAssistantApi
                 References = references
                 Question = turn.Request.Content
                 ResultCounts = contents |> List.collect AnswerVerifier.toolResultCounts
+                StatedCounts = factResults |> List.collect AnswerVerifier.toolResultStatedCounts
             }
         }
 

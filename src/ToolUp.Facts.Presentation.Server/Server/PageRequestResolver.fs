@@ -59,7 +59,9 @@ open ToolUp.Platform.Compose
 // fact-table change signal reports its table changed. Nothing is shared
 // between callers, and a gate whose viewer facts moved misses. The hash is
 // of the anchored request, so the anchor is in the key: a moved delivery
-// misses.
+// misses. A request over a view that joins other tables is never kept: the
+// signal drops an entry by the one table it was kept under, and a change to a
+// joined table would not reach it.
 
 /// Why a page request was not resolved, by cause.
 [<RequireQualifiedAccess>]
@@ -392,6 +394,29 @@ module PageRequestResolver =
         | Some _ -> Ok()
         | None -> Error(PageRefusal.UnknownTable(tableId, deps.Tables.Tables |> List.map _.Id))
 
+    /// A request over a view checked before anything is read: the view, its
+    /// arguments and columns, then every table it reads declared.
+    let private viewDeclared
+        (deps: FactBrowseHandler.FactBrowseDeps)
+        (request: PresentationRequest)
+        : Result<unit, PageRefusal> =
+        RenderTools.viewTables deps request
+        |> Result.mapError PageRefusal.ReadRefused
+        |> Result.bind (fun tables ->
+            tables
+            |> List.fold (fun acc table -> acc |> Result.bind (fun () -> declared deps table)) (Ok()))
+
+    /// Whether a resolution of `request` may be kept: a request that reads
+    /// more than one table (a view that joins) is not, since the cache drops
+    /// an entry by the one table it was kept under.
+    let private cacheable (deps: FactBrowseHandler.FactBrowseDeps) (request: PageRequest) : bool =
+        match request with
+        | PageRequest.Presentation(r, _) ->
+            match RenderTools.viewTables deps r with
+            | Ok tables -> List.length tables <= 1
+            | Error _ -> false
+        | PageRequest.Pipeline _ -> true
+
     let private encoded (table: Table) : Result<string * int * string list, PageRefusal> =
         FactBrowseSlice.encode table
         |> Result.map (fun text -> text, Table.rowCount table, table.Schema |> List.map _.Name)
@@ -412,7 +437,10 @@ module PageRequestResolver =
             | Error e -> return Error(PageRefusal.MalformedRequest(PresentationRequestError.describe e))
             | Ok request when PresentationRequest.followsDelivery request -> return Error PageRefusal.NoDelivery
             | Ok request ->
-                match declared deps request.TableId with
+                match
+                    declared deps request.TableId
+                    |> Result.bind (fun () -> viewDeclared deps request)
+                with
                 | Error refusal -> return Error refusal
                 | Ok() ->
                     let! answers =
@@ -526,8 +554,9 @@ module PageRequestResolver =
                         | PageRequest.Pipeline(r, _) -> pipeline profile deps scope principal r
 
                     match resolved with
-                    | Ok resolution -> session.Put hash fingerprint (PageRequest.tableId request) resolution
-                    | Error _ -> ()
+                    | Ok resolution when cacheable deps request ->
+                        session.Put hash fingerprint (PageRequest.tableId request) resolution
+                    | _ -> ()
 
                     return resolved
         }
