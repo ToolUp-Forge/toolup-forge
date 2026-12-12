@@ -438,6 +438,16 @@ type FactDetailView = {
 // one response carries, server-enforced; a range that would exceed it is
 // refused naming the cap, never silently truncated or paged — the caller
 // narrows the range or the prefix.
+//
+// **At a coarser period grain.** A request may name a grain coarser than
+// the table's own periods (`FactPeriodGrain`): Monday-aligned ISO weeks or
+// calendar months. The server sums each subject's heads into whole
+// `[bucket_start, bucket_end)` buckets BEFORE anything is drawn, so a view
+// that divides two summed measures divides the bucket sums, never averages
+// daily ratios. A metric whose registry declaration does not say it adds up
+// is refused by name rather than summed; a bucket holding one withheld head
+// is withheld under that head's policy; a range that does not start and end
+// on bucket boundaries is refused, naming the aligned range to ask for.
 
 // **Over a registered view.** A request may name a view
 // (`FactSeriesViewSource`) instead of reading its table's metric column
@@ -511,6 +521,12 @@ type FactSeriesQuery = {
     /// `None` (and a request with no such member on the wire) reads the
     /// table, unchanged.
     View: FactSeriesViewSource option
+    /// The period grain the points are read at, one of `FactPeriodGrain`'s
+    /// kinds. `None` (and a request with no such member on the wire) reads
+    /// the table's own periods, exactly as `FactPeriodGrain.Native` does. A
+    /// coarser grain sums each subject's heads into whole buckets before a
+    /// view is evaluated; an unknown grain is refused by name.
+    Grain: string option
 }
 
 /// One point of a series: the head fact for one subject and one period.
@@ -583,6 +599,11 @@ type FactSeries = {
     /// The view evaluation the series was drawn from. `None` for a table
     /// read.
     View: FactSeriesViewIdentity option
+    /// The period grain the points sit at (`FactPeriodGrain`):
+    /// `FactPeriodGrain.Native` for the table's own periods. A point of a
+    /// coarser grain is a bucket sum: it carries no fact id, its `AsOf` is
+    /// its oldest head's and it is stale when any of its heads is.
+    Grain: string
 }
 
 // ─── The view slice ──────────────────────────────────────────────────
@@ -889,6 +910,89 @@ module FactRollUp =
 
     /// Whether a client may total values of a metric carrying `rollUp`.
     let isAdditive (rollUp: string) : bool = rollUp = Additive
+
+/// The period grains a series may be read at (`FactSeriesQuery.Grain`): the
+/// table's own periods, or a coarser calendar bucket each subject's heads are
+/// summed into before anything is drawn. A kind that may grow travels as a
+/// string, so a grain a server does not offer is refused by name rather than
+/// failing to decode. Pure: a client aligns a range with the arithmetic the
+/// server checks it with.
+module FactPeriodGrain =
+
+    /// The table's own periods, one head per point: what a request naming no
+    /// grain reads.
+    [<Literal>]
+    let Native = "native"
+
+    /// Monday-aligned ISO weeks: `[Monday 00:00, the next Monday 00:00)`.
+    [<Literal>]
+    let IsoWeek = "isoWeek"
+
+    /// Calendar months: `[the 1st 00:00, the next month's 1st 00:00)`.
+    [<Literal>]
+    let CalendarMonth = "calendarMonth"
+
+    /// Every grain offered, `Native` first.
+    let all: string list = [ Native; IsoWeek; CalendarMonth ]
+
+    /// The grain a request reads at: the one it names, or `Native`.
+    let ofRequest (grain: string option) : string = grain |> Option.defaultValue Native
+
+    /// The bucket `[start, end)` of the coarser `grain` that holds `instant`;
+    /// `None` for `Native` and for a grain not offered.
+    let bucketOf (grain: string) (instant: DateTime) : (DateTime * DateTime) option =
+        let day = instant.Date
+
+        match grain with
+        | IsoWeek ->
+            let start = day.AddDays(-(float ((int day.DayOfWeek + 6) % 7)))
+            Some(start, start.AddDays 7.0)
+        | CalendarMonth ->
+            let start = DateTime(day.Year, day.Month, 1, 0, 0, 0, instant.Kind)
+            Some(start, start.AddMonths 1)
+        | _ -> None
+
+    /// The label of the bucket starting at `start`: `2026-W41` for an ISO week
+    /// (numbered in the year its Thursday falls in), `2026-10` for a month;
+    /// `None` for `Native`.
+    let label (grain: string) (start: DateTime) : string option =
+        let two (n: int) = (string n).PadLeft(2, '0')
+
+        match grain with
+        | IsoWeek ->
+            let thursday = start.AddDays 3.0
+            Some(sprintf "%d-W%s" thursday.Year (two ((thursday.DayOfYear - 1) / 7 + 1)))
+        | CalendarMonth -> Some(sprintf "%d-%s" start.Year (two start.Month))
+        | _ -> None
+
+    /// The grain `grain` names over `[from, until)`, or the refusal naming what
+    /// to repair: a grain not offered, or a range that does not start and end
+    /// on the grain's bucket boundaries, with the aligned range to ask for. A
+    /// partial bucket is never summed: it would read as a dip that is only a
+    /// shorter week.
+    let check (grain: string option) (from: DateTime) (until: DateTime) : Result<string, string> =
+        let named = ofRequest grain
+
+        if not (List.contains named all) then
+            Error(
+                sprintf
+                    "The series names the period grain '%s'; the grains offered are %s."
+                    named
+                    (all |> List.map (sprintf "'%s'") |> String.concat ", ")
+            )
+        else
+            match bucketOf named from, bucketOf named until with
+            | Some(fromStart, _), Some(untilStart, untilEnd) when fromStart <> from || untilStart <> until ->
+                Error(
+                    sprintf
+                        "A series at the period grain '%s' reads whole buckets, and %s..%s does not start and end on its bucket boundaries: ask for %s..%s."
+                        named
+                        (from.ToString "o")
+                        (until.ToString "o")
+                        (fromStart.ToString "o")
+                        ((if untilStart = until then until else untilEnd).ToString "o")
+                )
+            | _ -> Ok named
 
 /// One head a slice carries, as the server hands it to the encoder after
 /// the gate: the cell's identity and position always, its value only when
@@ -1327,10 +1431,11 @@ module FactBrowseSlice =
 
     /// Whether a series request is answerable from the slice: same table, a
     /// metric it carries, a prefix inside its branch, a period range inside
-    /// its own, and the table's own level. A view-sourced request is never
-    /// answerable from a slice.
+    /// its own, and the table's own level and periods. A view-sourced request,
+    /// and one at a coarser period grain, are never answerable from a slice.
     let coversSeries (slice: FactSlice) (query: FactSeriesQuery) : bool =
         query.View.IsNone
+        && FactPeriodGrain.ofRequest query.Grain = FactPeriodGrain.Native
         && slice.TableId = query.TableId
         && carries slice query.Metric
         && isPrefixOf slice.SubjectPrefix query.SubjectPrefix
@@ -1660,6 +1765,7 @@ module FactBrowseSlice =
     /// One series answered from the slice: the same points, order, withheld
     /// marks and cap refusal `QuerySeries` serves for the request. A
     /// view-sourced request is refused: only `QuerySeries` evaluates a view.
+    /// So is one at a coarser period grain: only `QuerySeries` sums buckets.
     let series (held: Held) (request: FactSeriesQuery) : Result<FactSeries, string> =
         let slice = held.Slice
         let cap = FactBrowseApi.clampSeriesPoints request.MaxPoints
@@ -1671,6 +1777,12 @@ module FactBrowseSlice =
                 sprintf
                     "The series reads view '%s', which a table slice cannot answer: read it through QuerySeries."
                     view.ViewId
+            )
+        | None when FactPeriodGrain.ofRequest request.Grain <> FactPeriodGrain.Native ->
+            Error(
+                sprintf
+                    "The series asks for the period grain '%s', which a slice of the table's own periods cannot answer: read it through QuerySeries."
+                    (FactPeriodGrain.ofRequest request.Grain)
             )
         | None when request.PeriodFrom >= request.PeriodTo ->
             Error(FactBrowseApi.periodRangeRefusal request.PeriodFrom request.PeriodTo)
@@ -1718,4 +1830,5 @@ module FactBrowseSlice =
                         WithheldCount = List.length withheld
                         Withheld = withheldCounts withheld
                         View = None
+                        Grain = FactPeriodGrain.Native
                     })

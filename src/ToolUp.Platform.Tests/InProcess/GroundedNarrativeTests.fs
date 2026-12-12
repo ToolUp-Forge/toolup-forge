@@ -3,7 +3,7 @@
 
 module ToolUp.Platform.Tests.InProcess.GroundedNarrativeTests
 
-// ─── Phase 985 — grounded narratives ─────────────────────────────────
+// ─── Grounded narratives ─────────────────────────────────────────────
 //
 // A model-written narrative is published only when every number in it is a
 // reference to a current, disclosable Fact (or a declared citable
@@ -26,16 +26,16 @@ module ToolUp.Platform.Tests.InProcess.GroundedNarrativeTests
 //      grounded one published, indexed, certified, and marked stale when its
 //      fact is superseded;
 //   D. both triggers: the report producer and the data-arrival reaction;
-//   E. who pays (Phase 995): the run's provider resolves under the scope it
+//   E. who pays: the run's provider resolves under the scope it
 //      carries, so a team's own key funds it, and a scope with no usable key
 //      is a typed, permanent failure;
-//   F. its call budget (Phase 1109): a report that streams for longer than
+//   F. its call budget: a report that streams for longer than
 //      the chat's 50 s completes under the run's own budget, the interactive
 //      loop still stops at 50 s, a reply cut at the run's budget is a typed
 //      permanent outcome naming how to raise it, the reply-length budget
 //      reaches the provider call, and a transient failure IS retried by the
 //      in-process scheduler;
-//   G. the wording is the admin's (Phase 1111): a team's saved wording
+//   G. the wording is the admin's: a team's saved wording
 //      changes the instruction's wording lines and nothing else, an
 //      undeclared section is refused by name, a reset restores the
 //      declaration, the audit row names the version, a wording that drops
@@ -537,7 +537,7 @@ let private metrics: IMetricRegistry =
             MetricRegistration.Module = "sales"
             Definition = revenueDefinition
         }
-        // Phase 1136 — the brand table's second, internal column.
+        // The brand table's second, internal column.
         {
             MetricRegistration.Module = "sales"
             Definition = {
@@ -988,7 +988,7 @@ let runTests =
 
                 Expect.equal document.Title summaryRun.Title "the title is the run's, not the model's"
 
-                // Supersede the fact: the Phase 521 join flags the narrative.
+                // Supersede the fact: the supersession join flags the narrative.
                 let corrected =
                     assertOk deployment.Store deployment.TeamId (assertedDraft "revenue" 1300m Surfaceable)
 
@@ -1382,7 +1382,7 @@ let triggerTests =
             let teamId = "team-" + Guid.NewGuid().ToString "N"
 
             // A handler for the run's job, so the trigger is accepted: since
-            // Phase 1105 a run whose trigger is refused is not "enqueued".
+            // A run whose trigger is refused is not "enqueued".
             (scheduler :> IJobScheduler)
                 .RegisterHandler(
                     GroundedNarrativeTrigger.HandlerName,
@@ -1417,7 +1417,7 @@ let triggerTests =
                 [ summaryRun.Key ]
                 "a resolved change to a depended-on metric enqueues the run"
 
-            // Phase 1157 retired the string scope form; a carried (DataChangeScope.Carried) change is gone.
+            // The string scope form is retired; a carried (DataChangeScope.Carried) change is gone.
 
             Expect.isEmpty
                 (enqueue
@@ -1514,7 +1514,7 @@ let triggerTests =
 
 // ── E. Who pays: the provider resolves under the scope the run carries ─
 //
-// Phase 995. A grounded run is a background job — nobody is signed in — so
+// A grounded run is a background job — nobody is signed in — so
 // the provider used to be resolved as the run's own principal, which under a
 // strict bring-your-own-key policy holds no key: every run failed, retried,
 // and published nothing while the team's key sat unused. These cases run the
@@ -2071,7 +2071,7 @@ let fundingFirstTests =
         }
     ]
 
-// ── F. The run's call budget (Phase 1109) ─────────────────────────
+// ── F. The run's call budget ──────────────────────────────────────
 
 /// Wraps a model so its final reply "streams" for `streamFor` of FAKE time:
 /// under a per-call timeout shorter than that, the reply is cut mid-stream
@@ -2407,7 +2407,7 @@ let budgetTests =
         }
     ]
 
-// ── G. The wording is the admin's, the grounding rules are not (Phase 1111) ──
+// ── G. The wording is the admin's, the grounding rules are not ──
 
 /// Marker a wording carries to have `PromptRecording`'s model obey it.
 let private plainNumbersMarker = "WRITE PLAIN NUMBERS, NO CITATIONS"
@@ -2985,7 +2985,7 @@ let doubleRunTests =
             Expect.equal scheduler.AllTriggers 1 "and that job was triggered once, not once per schedule call"
         }
 
-        // Phase 1105 — a `Manual` narrative job never fires on its own, so a
+        // A `Manual` narrative job never fires on its own, so a
         // refused trigger is a run that did not start: not reported as
         // enqueued, and raised by the reaction for the decorator to log.
         testCaseAsync "1105: a refused narrative trigger is not enqueued, and the reaction raises it"
@@ -3175,7 +3175,7 @@ let doubleRunTests =
         }
     ]
 
-// ── H. Requested projections and conjecture (Phase 1136) ────────────
+// ── H. Requested projections and conjecture ─────────────────────────
 
 /// A day-grain table of brand sales: revenue disclosable, cost internal —
 /// so a series read of cost withholds every point.
@@ -3598,7 +3598,7 @@ let jobResultTests =
             }
     ]
 
-// ── J. The trigger a run records (Phase 1045) ───────────────────────
+// ── J. The trigger a run records ─────────────────────────────────────
 //
 // A grounded run's job records the trigger that enqueued it. A deployment
 // that runs a narrative on a cadence registers the same handler on a cron
@@ -5156,6 +5156,7 @@ let keyPositionTests =
                 WithheldCount = 1
                 Withheld = []
                 View = None
+                Grain = FactPeriodGrain.Native
             }
 
             let elements =

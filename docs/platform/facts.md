@@ -1030,6 +1030,33 @@ reads the profile from the container), so a stored pipeline that joins along a d
 relation re-resolves as it ran, rather than being refused by the full algebra, which
 admits no join.
 
+#### A series at a coarser period grain: summed before a view divides
+
+`FactSeriesQuery.Grain` asks for a coarser period than the table's own:
+`FactPeriodGrain.IsoWeek` (Monday to Monday, labelled `2026-W41`) or
+`FactPeriodGrain.CalendarMonth` (labelled `2026-10`). `None`, or no `Grain` on the wire, is
+`FactPeriodGrain.Native`: the table's own periods, exactly as before. The answer names the grain
+it was read at (`FactSeries.Grain`).
+
+- **Summed in the engine, before the view.** Each subject's heads are summed into the buckets
+  after the gate judges every head. A table series answers one point per bucket. A view-sourced
+  series sums every table the view reads into the buckets first and then evaluates the view once,
+  so a view that divides (a unit value, revenue over orders) divides the weekly totals, not the
+  daily ratios. The store is read as before, so the blob store, PostgreSQL and a delegated table
+  answer the same buckets.
+- **Only what adds up.** A metric is summed only when its registry declaration says it adds up
+  (`RollUp = Some(Additive _)`, served as `FactSeries.RollUp = "additive"`). A non-additive metric,
+  an undeclared one and an unregistered one are refused by name, for a table series and for every
+  view that reads it; nothing is averaged or taken as an extreme in their place.
+- **Whole buckets.** A range off the bucket boundaries is refused naming the aligned range; a head
+  straddling a boundary, and two overlapping heads of one bucket, are refused.
+- **Withheld, derived, uncited.** A bucket holding a withheld head is withheld whole under its
+  policy. A bucket carries no fact id, its `AsOf` is its oldest head's, and a point of a bucketed
+  series is not citable (`ViewRegistry.citationOf` refuses it).
+- **Server only.** `FactBrowseSlice.coversSeries` is false and `FactBrowseSlice.series` refuses a
+  coarser grain, as `ViewRegistry.series` does; the heads one table sums are bounded by
+  `FactBrowseHandler.MaxViewInputCells`. See `docs/migrations/1582-engine-period-read-grain.md`.
+
 ### A presentation request names a view: a stored page draws a view's series (Phase 1353)
 
 A `PresentationRequest` carries the view its series read, `View: FactSeriesViewSource

@@ -146,6 +146,7 @@ let private revenueFacts (w: Rf.World) : string list =
             PeriodTo = Rf.day1.AddDays 3.0
             MaxPoints = FactBrowseApi.MaxSeriesPoints
             View = None
+            Grain = None
         }
         |> run
     with

@@ -962,6 +962,7 @@ let private series (w: World) (from: int) (n: int) : SeriesRead =
         PeriodTo = dayStart (n + 1)
         MaxPoints = FactBrowseApi.MaxSeriesPoints
         View = None
+        Grain = None
     }
 
     let answer, cost =

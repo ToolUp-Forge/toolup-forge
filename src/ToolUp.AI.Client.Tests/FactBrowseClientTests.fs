@@ -3,7 +3,7 @@
 
 module ToolUp.AI.Client.Tests.FactBrowseClientTests
 
-// ─── Phase 895 — the fact browse client companion ────────────────────
+// ─── The fact browse client companion ────────────────────────────────
 //
 // Pins, under Fable, the client half of the fact browse surface:
 //
@@ -902,7 +902,7 @@ let private badgeTests =
             Expect.equal present absent "the companion changes nothing about a document it does not describe"
     ]
 
-// ─── Phase 1127 — the slice, refined locally under Fable ─────────────
+// ─── The slice, refined locally under Fable ──────────────────────────
 //
 // The .NET pack holds the slice's pipelines to the server reads over a real
 // store. Here the same pipelines run under Fable over a slice built and
@@ -1044,6 +1044,7 @@ let private sliceTests =
                 PeriodTo = october
                 MaxPoints = FactBrowseApi.MaxSeriesPoints
                 View = None
+                Grain = None
             }
 
             match FactBrowseSlice.series (heldFixture ()) request with
@@ -1071,6 +1072,7 @@ let private sliceTests =
                 PeriodTo = october
                 MaxPoints = FactBrowseApi.MaxSeriesPoints
                 View = None
+                Grain = None
             }
 
             let overView = {
@@ -1261,6 +1263,6 @@ let private sliceTests =
             | other -> failwithf "the refusal is held, got %A" other
     ]
 
-/// Every Phase 895 client case.
+/// Every fact browse client case.
 let tests =
     testList "Phase 895 — fact browse client" [ modelTests; pageTests; selectTests; badgeTests; sliceTests ]
