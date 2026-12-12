@@ -190,6 +190,7 @@ let private pageQuery (view: string) (column: string) : FactSeriesQuery = {
     PeriodTo = Rf.day1.AddDays 3.0
     MaxPoints = FactBrowseApi.MaxSeriesPoints
     View = Some(source view)
+    Grain = None
 }
 
 let private pageSeries (vw: ViewWorld) (view: string) (column: string) : FactSeries =

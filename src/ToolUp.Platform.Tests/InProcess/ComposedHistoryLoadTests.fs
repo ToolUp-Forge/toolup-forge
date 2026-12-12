@@ -827,6 +827,7 @@ let private seriesOver (delegated: bool) : SeriesRead =
         PeriodTo = dayStart (SeriesDays + 1)
         MaxPoints = FactBrowseApi.MaxSeriesPoints
         View = None
+        Grain = None
     }
 
     let before = c.Tally.Snapshot()
@@ -934,6 +935,7 @@ let private readDelegated (table: string) (storage: InMemoryBlobStorage) (scope:
         PeriodTo = dayStart (SeriesDays + 1)
         MaxPoints = FactBrowseApi.MaxSeriesPoints
         View = None
+        Grain = None
     }
 
     let once () =

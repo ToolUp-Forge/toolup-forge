@@ -54,7 +54,7 @@ deferred failure on the first read of a live request.
 |---|---|---|
 | `Table` | `toolup_facts` | Plain SQL identifier, at most 48 characters |
 | `SchemaMode` | `AutoMigrate` | `AutoMigrate` issues the idempotent DDL; `VerifyOnly` refuses a missing table |
-| `CommandTimeoutSeconds` | `0` | `0` inherits the data source's timeout |
+| `CommandTimeoutSeconds` | `0` | `0` inherits the data source's timeout; the start-up migration runs with none |
 | `MaxWriteAttempts` | `5` | Attempts for a write that loses a race to a concurrent writer |
 
 ## Schema
@@ -172,9 +172,15 @@ table any release wrote reads correctly.
 - **`AutoMigrate` builds it `CONCURRENTLY`**, which does not block writes: 351 ms
   over 175,200 rows on PostgreSQL 17.12. It waits for transactions already
   open on the database to finish first, so a long-running transaction delays
-  the start-up that builds it. Like every migration statement it runs under
-  the data source's command timeout; a table too large to index inside it is
-  indexed out of band first, with the statement above.
+  the start-up that builds it. Every migration statement runs with no command
+  timeout (an index build took 75 s at 46.8M rows, against Npgsql's default
+  of 30), so a start-up that builds an index waits for it, and for the
+  transactions it waits on, rather than failing; the build of any index waits
+  for writes already open on the table. Only the migration's statements are
+  unbounded: the reachability probe and every read and write keep the data
+  source's timeout, or `CommandTimeoutSeconds`. A deployment that will not
+  have a start-up wait provisions the index out of band first, with the
+  statement above, and composes with `SchemaMode = VerifyOnly`.
 - **The store issues the bound only where the index is present and valid.**
   Without it the longest period would be a scan of the table, so the store
   reads as an earlier release did, and its start-up check reports the missing
@@ -220,6 +226,15 @@ and the test pack asserts each one binds it.
   issues no `ANALYZE` and needs no maintenance setting. On PostgreSQL 17.12,
   for a batch of 960 on a table never analysed, each lookup read 2 to 4 pages
   per id and the clear 7 to 9, at 1,000 facts held and at 100,000 alike.
+- **Nor on whether the statistics have seen the scope.** Each probe binds the
+  scope as a sub-select, `(SELECT @scope)`, which the planner costs at the
+  column's average share of rows. Bound as a plain parameter, a scope written
+  since the last `ANALYZE` was costed at a row or so, so every small index
+  that leads with the scope tied with the primary key, and the smallest won:
+  on PostgreSQL 16 a write's already-stored check of 20,000 ids walked the
+  scope's 20,000 rows once per id, 50 s, where the primary key answers in
+  milliseconds. The as-of read's fetch of superseded facts by id binds it the
+  same way.
 - **Batches are all-or-nothing.** A malformed batch is refused before any
   write, naming offenders by position (the `BlobFactStore` message); a
   storage failure rolls the whole batch back.
@@ -366,6 +381,13 @@ The content address is the key. A replayed record is a no-op. A publish is
 one transaction that refuses the whole list when a different record is
 already stored under one of its ids. There is no supersession: a model re-run
 is a new vintage (`ModelVersion`), and a reader chooses it in the query.
+
+The read by id and a publish's check of its ids probe the primary key once
+per id, as the observed store's write lookups do, whatever the planner's
+statistics. As a plain `= ANY` filter, a table never analysed was walked
+through its model index: a lookup of 960 ids read 200,000 rows at 100,000
+records held. The migration runs with no command timeout, as the observed
+store's does.
 
 ## Migrating from `BlobFactStore`
 

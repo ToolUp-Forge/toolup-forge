@@ -666,6 +666,7 @@ module ViewRegistry =
                             PipelineHash = result.PipelineHash
                             ModelHash = result.ModelHash
                         }
+                    Grain = FactPeriodGrain.ofRequest request.Grain
                 }
 
     /// What one read of a view answers: its pipeline with the arguments
@@ -794,6 +795,7 @@ module ViewRegistry =
                 | Ok arguments ->
                     let bound = Transform.substitute arguments view.Pipeline
                     let tables = view.Definition.Table :: view.Joins
+                    let grain = FactPeriodGrain.ofRequest request.Grain
 
                     let sliceOf (table: string) (metrics: string list) : FactSliceQuery = {
                         TableId = table
@@ -823,6 +825,7 @@ module ViewRegistry =
                                 (fun table (metrics, ranked) -> {
                                     Slice = sliceOf table metrics
                                     Ranked = ranked
+                                    Grain = grain
                                 })
                                 tables
                         | None ->
@@ -830,6 +833,7 @@ module ViewRegistry =
                             |> List.map (fun table -> {
                                 Slice = sliceOf table []
                                 Ranked = []
+                                Grain = grain
                             })
 
                     let rec readAll acc reads = async {
@@ -902,9 +906,10 @@ module ViewRegistry =
 
     /// The series a view-sourced request asks for, over `views`: the view
     /// read as `readView` reads it, every table read whole through
-    /// `readSlice`, and drawn by `seriesOf`. Refusals name what to repair.
-    /// The browse reads a registered view through `seriesReader`, which reads
-    /// only what the view reads.
+    /// `readSlice`, and drawn by `seriesOf`. Refusals name what to repair. A
+    /// slice carries its table's own periods, so a request at a coarser grain
+    /// is refused by name. The browse reads a registered view through
+    /// `seriesReader`, which reads only what the view reads, at any grain.
     let series
         (views: RegisteredView list)
         (readSlice: FactSliceQuery -> Async<Result<FactSlice, string>>)
@@ -912,7 +917,17 @@ module ViewRegistry =
         (request: FactSeriesQuery)
         (source: FactSeriesViewSource)
         : Async<Result<FactSeries, string>> =
-        seriesWith views None (fun r -> readSlice r.Slice) readAt request source
+        match FactPeriodGrain.ofRequest request.Grain with
+        | FactPeriodGrain.Native -> seriesWith views None (fun r -> readSlice r.Slice) readAt request source
+        | grain ->
+            async.Return(
+                Error(
+                    sprintf
+                        "View '%s' is read here through a slice, which carries its table's own periods, so it cannot be read at the period grain '%s'."
+                        source.ViewId
+                        grain
+                )
+            )
 
     /// What a registered view reads, known before anything is read: the
     /// check a page makes of a view it draws, so it may draw one only where
@@ -1077,8 +1092,9 @@ module ViewRegistry =
     /// The `view:` reference a narrative cites `point` of `series` by: the
     /// series a page draws through the view `source` names (`QuerySeries`
     /// with `FactSeriesQuery.View`), and the point on it. A withheld point,
-    /// a point with no number and a series not drawn from a view are never
-    /// citable, and are refused by name.
+    /// a point with no number, a bucket of a series read at a coarser period
+    /// grain and a series not drawn from a view are never citable, and are
+    /// refused by name.
     let citationOf
         (series: FactSeries)
         (source: FactSeriesViewSource)
@@ -1088,6 +1104,12 @@ module ViewRegistry =
         | None -> Error(sprintf "The series reads table '%s', not a view; cite its facts by id." series.TableId)
         | Some identity when identity.ViewId <> source.ViewId ->
             Error(sprintf "The series was drawn from view '%s', not '%s'." identity.ViewId source.ViewId)
+        | Some _ when series.Grain <> FactPeriodGrain.Native ->
+            Error(
+                sprintf
+                    "The series was read at the period grain '%s', and a bucket's figure is not citable: cite the series at its table's own periods."
+                    series.Grain
+            )
         | Some _ when point.Withheld ->
             Error(sprintf "The point for '%s' is withheld, and a withheld point is never citable." point.Subject)
         | Some _ when point.Value.IsNone -> Error(sprintf "The point for '%s' holds no number to cite." point.Subject)
@@ -1127,6 +1149,7 @@ module ViewRegistry =
                         PeriodTo = readTo
                         MaxPoints = FactBrowseApi.MaxSeriesPoints
                         View = Some source
+                        Grain = None
                     }
                     Subject = pathOf subject
                     PeriodFrom = from

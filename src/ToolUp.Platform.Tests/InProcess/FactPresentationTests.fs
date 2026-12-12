@@ -73,6 +73,7 @@ let private series (metric: string) (points: FactSeriesPoint list) : FactSeries 
         | 0 -> []
         | n -> [ { PolicyRef = "small-cells"; Count = n } ]
     View = None
+    Grain = FactPeriodGrain.Native
 }
 
 /// Revenue for north and south over three days; south's 2 October point is

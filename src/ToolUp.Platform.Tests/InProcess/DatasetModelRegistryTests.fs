@@ -268,6 +268,7 @@ let private factIdOf (w: World) (table: string) (metric: string) (site: string) 
             PeriodTo = day1.AddDays 3.0
             MaxPoints = FactBrowseApi.MaxSeriesPoints
             View = None
+            Grain = None
         }
         |> Async.RunSynchronously
     with
