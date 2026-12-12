@@ -1367,8 +1367,9 @@ let private reportDocument (title: string) (factRef: string option) : ToolUp.Pla
     CanonicalUrl = None
 }
 
-/// A disclosure gate denying exactly `denied`, recording every check it is
-/// asked to make.
+/// A fact disclosure gate denying exactly `denied`, recording every check it
+/// is asked to make, as the citation gate a composition holding it and no
+/// fact tier judges with: Facts by it, every other kind unjudged.
 let private disclosureDenying
     (denied: Set<string>)
     (checks: ResizeArray<string * VectorKnowledgeTypes.FactEgressSurface>)
@@ -1385,11 +1386,12 @@ let private disclosureDenying
                  VectorKnowledgeTypes.FactDisclosable))
         |> Map.ofList
 
-    { new VectorKnowledgeTypes.IFactDisclosureGate with
-        member _.Check(scope: ResolvedScope, _principal: string, surface, ids) = async {
-            return verdicts scope.ScopeId surface ids
+    CitationDisclosure.ofFactGate
+        { new VectorKnowledgeTypes.IFactDisclosureGate with
+            member _.Check(scope: ResolvedScope, _principal: string, surface, ids) = async {
+                return verdicts scope.ScopeId surface ids
+            }
         }
-    }
 
 let private publicationReader = {
     AccessContexts.forSubject (AuthenticatedUser "rhea") with
@@ -1689,7 +1691,10 @@ let private publicationUnitTests =
                     publicationReader
             with
             | PublicationNarrative.Withheld denied ->
-                Expect.equal denied [ "fact-rev", "Restricted:board-only" ] "names the fact and the policy"
+                Expect.equal
+                    denied
+                    [ "fact-rev", CitationVerdict.Withheld "Restricted:board-only" ]
+                    "names the fact and the policy"
             | other -> failtestf "expected Withheld, got %A" other
 
             let carol = {
@@ -1780,12 +1785,18 @@ let private publicationUnitTests =
                     publicationReader
             with
             | PublicationNarrative.Withheld denied ->
-                Expect.equal denied [ "fact-rev", "Restricted:board-only" ] "names the fact and the policy"
+                Expect.equal
+                    denied
+                    [ "fact-rev", CitationVerdict.Withheld "Restricted:board-only" ]
+                    "names the fact and the policy"
             | other -> failtestf "expected Withheld, got %A" other
 
             match! read None (string cited) publicationReader with
             | PublicationNarrative.Withheld denied ->
-                Expect.equal denied [ "fact-rev", PublicationRead.NoDisclosureGateRef ] "no gate composed: withheld"
+                Expect.equal
+                    denied
+                    [ "fact-rev", CitationVerdict.Withheld PublicationRead.NoDisclosureGateRef ]
+                    "no gate composed: withheld"
             | other -> failtestf "expected Withheld, got %A" other
 
             match! read allowing (string (Guid.NewGuid())) publicationReader with
@@ -2068,7 +2079,8 @@ let private scopeProbeRoute: HttpHandler =
         text $"{kind}|{container}" next ctx
 
 /// The Surfaces lists the publication scenario runs under:
-/// the two the Phase-996 evidence used, and every named list besides.
+/// the two the publication audience was first proven under, and every named
+/// list besides.
 let private publicationSurfaces: (string * SurfaceProfile list) list = [
     "individual+team", authenticatedSurface
     "anonymousAndIndividual", Surfaces.anonymousAndIndividual

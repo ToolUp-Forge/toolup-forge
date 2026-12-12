@@ -881,6 +881,16 @@ scope, one of another run, one naming nothing and one not well-formed all answer
 audited as `nothing-published`, so no answer says which it was. Compose refuses a `ById` capture the route does not
 have. The migration is `docs/migrations/1602-a-declared-page-serves-a-narrative-by-id.md`.
 
+Both lookups judge every citation the narrative carries, through the composed `ICitationDisclosureGate`, at
+`FactNarrativePublication`, in the publishing scope, with the reader as the principal. A Fact is judged by the
+disclosure gate and every other kind (`calc:`, `fcst:`, `mfact:`, `view:`, `knowledge:`, `session:`) by the resolver
+that owns it. With only an `IFactDisclosureGate` composed, the read judges Facts through
+`CitationDisclosure.ofFactGate`. The narrative is served only when every citation is `Disclosable`. It is withheld whole
+when a citation is refused, is of a kind no resolver is composed for, has no verdict, or reads as no citation at all,
+and when no gate is composed it is withheld under `no-disclosure-gate` whatever kind it cites. A narrative citing
+nothing is served. The withholding's audit row names each citation as the algebra writes it, with its policy or
+reason, never a value. The migration is `docs/migrations/1644-published-pages-judge-every-citation-kind.md`.
+
 ### The grounding certificate
 
 A published narrative's certificate is a `grounding-certificate/v2`: a canonical JSON body sealed by
@@ -1541,7 +1551,7 @@ app |> FactPublication.withPublicationPrincipals [ "team-publishing", "PUBLICATI
 let! publishing = FactPublication.declaredPrincipal audience.PublishingScope services
 ```
 
-`None` is a refusal, logged at Warning with its reason, and the read then withholds a narrative citing a fact: no
+`None` is a refusal, logged at Warning with its reason, and the read then withholds a narrative citing anything: no
 binding, a setting with no value, no `DeclaredPrincipalResolver`, a principal lacking a grant, or one resolving to
 another scope. A declared page names its principal on the page instead (`ServedNarrative.PublishingPrincipal`).
 

@@ -39,21 +39,24 @@ open ToolUp.Platform.Compose
 //
 // ─── Disclosure export door ──────────────────────────────────────────
 //
-// A rendered report is a fact egress surface: narrative content whose
-// `Metric` spans carry fact refs can ride a render request
-// as a `NarrativeValue` placeholder. When the fact companion's
-// disclosure gate is supplied (`createWithDisclosureGate`), every fact
-// ref in every narrative value is checked at the `FactExport` surface
-// *before* rendering — the one `IFactDisclosureGate` is consulted,
-// never a per-surface re-implementation. A denied fact's value is
+// A rendered report is an egress surface: narrative content whose `Metric`
+// spans and chart bindings carry citations can ride a render request as a
+// `NarrativeValue` placeholder. When a citation disclosure gate is supplied
+// (`createWithDisclosureGate`), every citation in every narrative value, of
+// every kind (a Fact, a calculation, a forecast, a modelled fact, a view
+// point, a knowledge passage, a session commitment), is judged at the
+// `FactExport` surface *before* rendering, through the one door every
+// narrative egress shares (`CitationDisclosure.withheldIn`). Only a
+// `Disclosable` verdict serves a citation: one the gate refuses, one of a
+// kind no resolver is composed for, one it gives no verdict for and a
+// reference of no citable kind are withheld. A withheld citation's value is
 // redacted to the policy-naming marker (the redaction walk
-// `NarrativeFacts.redactDeniedFacts`, reused verbatim) and the report
-// gains a "Withheld values" section noting each withheld ref (fact id
-// + policy — never the value). Every deny is audited by the gate
-// itself (GP 6). No gate (`create`) ⇒ nothing can clear a fact, so
-// every cited fact is withheld the same way, under
-// `FactDisclosureVerdict.NoDisclosureGateRef`; a narrative citing no
-// fact, and every value that is not a narrative, render as before.
+// `NarrativeFacts.redactDeniedFacts`, reused verbatim) and the report gains
+// a "Withheld values" section noting each withheld reference and its policy,
+// never the value. No gate (`create`) ⇒ nothing can clear a citation, so
+// every one is withheld the same way, under
+// `FactDisclosureVerdict.NoDisclosureGateRef`; a narrative citing nothing,
+// and every value that is not a narrative, render as before.
 
 /// Per-render audit payload. The handler hands this to the
 /// caller-supplied audit callback after a successful render — the
@@ -89,27 +92,67 @@ let private projectNarrative (format: TemplateFormat) (document: NarrativeDocume
     | Pptx -> NarrativeMarkdown.render document
 
 /// The "Withheld values" section appended to a redacted document —
-/// the report output notes each withheld ref (fact id + policy, with
-/// the canonical refusal wording) without ever carrying the value.
+/// the report output notes each withheld reference (a Fact by its id, any
+/// other citation as the narrative writes it, with the policy and the
+/// canonical refusal wording) without ever carrying the value.
 let private withheldNoteSection (withheld: (string * string) list) : NarrativeSection = {
     Id = "withheld-values"
     Heading = "Withheld values"
     Subheading = None
     Elements =
         withheld
-        |> List.map (fun (factId, policyRef) ->
+        |> List.map (fun (reference, policyRef) ->
+            let noun =
+                match NarrativeFacts.CitationRef.tryParse reference with
+                | Some(NarrativeFacts.CitationRef.Fact _) -> "Fact"
+                | _ -> "Citation"
+
             Callout(
                 Notice,
                 [
-                    InlineSpan.Text(sprintf "Fact %s — %s." factId (FactDisclosureVerdict.refusalText policyRef))
+                    InlineSpan.Text(sprintf "%s %s — %s." noun reference (FactDisclosureVerdict.refusalText policyRef))
                 ]
             ))
 }
 
-/// Redact each withheld `(factId, policyRef)` in `document` to the
+/// The policy ref the marker of a citation withheld with `verdict` names, in
+/// a report and in a digest: the policy the gate gave, or why nothing could
+/// clear the citation. (`Disclosable` withholds nothing; it names itself.)
+let markerRef (verdict: CitationVerdict) : string =
+    match verdict with
+    | CitationVerdict.Withheld policyRef -> policyRef
+    | CitationVerdict.Superseded -> "superseded"
+    | CitationVerdict.Unresolved -> "unresolved"
+    | CitationVerdict.KindUncomposed kind -> "no-resolver:" + kind
+    | CitationVerdict.SessionVerifierUncomposed -> "no-session-verifier"
+    | CitationVerdict.Disclosable -> "disclosable"
+
+/// Each of `references` the door's gate withholds at `surface`, with the
+/// policy ref its marker names: judged by the gate for its principal in its
+/// scope when one is supplied, every citation withheld under
+/// `FactDisclosureVerdict.NoDisclosureGateRef` when none is
+/// (`CitationDisclosure.withheldIn`).
+let internal withheldRefs
+    (disclosure: (ICitationDisclosureGate * string * ToolUp.Platform.ResolvedScope) option)
+    (surface: FactEgressSurface)
+    (references: string seq)
+    : Async<(string * string) list> =
+    async {
+        let gate, principal =
+            match disclosure with
+            | Some(gate, principal, scope) -> Some(gate, Some scope), principal
+            | None -> None, ""
+
+        let! withheld = CitationDisclosure.withheldIn gate principal surface references
+
+        return
+            withheld
+            |> List.map (fun (reference, verdict, _) -> reference, markerRef verdict)
+    }
+
+/// Redact each withheld `(reference, policyRef)` in `document` to the
 /// policy-naming marker (the `NarrativeFacts` walk reused) and append the
 /// withheld-values note. Withholding nothing returns `document` unchanged.
-/// The one withholding routine both arms of the export door run.
 let private withhold (withheld: (string * string) list) (document: NarrativeDocument) : NarrativeDocument =
     match withheld with
     | [] -> document
@@ -121,58 +164,42 @@ let private withhold (withheld: (string * string) list) (document: NarrativeDocu
                 Sections = redacted.Sections @ [ withheldNoteSection withheld ]
         }
 
-/// The export door itself: check every fact ref in `document` at the
-/// `FactExport` surface and withhold each denied one. A document citing
-/// no facts never consults the gate; a document whose facts are all
-/// disclosable returns unchanged.
+/// The export door: judge every citation `document` carries at the
+/// `FactExport` surface and withhold each one not cleared. With a gate
+/// (`Some(gate, principal, scope)`) each citation takes the gate's verdict
+/// for `principal` in `scope`; with none, nothing can clear a citation for
+/// export, so every one is withheld under
+/// `FactDisclosureVerdict.NoDisclosureGateRef`, through the same
+/// withholding. A document citing nothing never consults a gate and is
+/// returned unchanged either way.
+let internal exportDoor
+    (disclosure: (ICitationDisclosureGate * string * ToolUp.Platform.ResolvedScope) option)
+    (document: NarrativeDocument)
+    : Async<NarrativeDocument> =
+    async {
+        let! withheld = withheldRefs disclosure FactExport (NarrativeFacts.factRefs document)
+        return withhold withheld document
+    }
+
+/// The export door with `gate` engaged: every citation in `document`, of
+/// every kind, judged by `gate` for `principal` in `scope` at the
+/// `FactExport` surface, and each one not `Disclosable` withheld. A
+/// citation the gate gives no verdict for is withheld. A document citing
+/// nothing never consults the gate; one whose citations are all disclosable
+/// returns unchanged.
 ///
 /// Public deliberately: the chart export bundle
 /// is a second document-egress surface, and a second surface with its
 /// own copy of this walk is how one door becomes two doors that agree
-/// until they do not. `NarrativeExportBundle` calls THIS function — the
+/// until they do not. `NarrativeExportBundle` calls THIS door — the
 /// bundle is an export surface, not a side door.
 let applyExportDisclosure
-    (gate: IFactDisclosureGate)
+    (gate: ICitationDisclosureGate)
     (principal: string)
     (scope: ToolUp.Platform.ResolvedScope)
     (document: NarrativeDocument)
     : Async<NarrativeDocument> =
-    async {
-        match NarrativeFacts.factRefs document |> Set.toList with
-        | [] -> return document
-        | refs ->
-            let! verdicts = gate.Check(scope, principal, FactExport, refs)
-
-            let denied =
-                verdicts
-                |> Map.toList
-                |> List.choose (fun (factId, verdict) ->
-                    match verdict with
-                    | FactNotDisclosable policyRef -> Some(factId, policyRef)
-                    | FactDisclosable -> None)
-
-            return withhold denied document
-    }
-
-/// The export door for `disclosure`: the gate's verdicts when one is
-/// composed; with none, nothing can clear a fact for `FactExport`, so
-/// every fact `document` cites is withheld under
-/// `FactDisclosureVerdict.NoDisclosureGateRef`, through the same
-/// withholding the gate's denials take. A document citing no fact is
-/// returned unchanged either way.
-let internal exportDoor
-    (disclosure: (IFactDisclosureGate * string * ToolUp.Platform.ResolvedScope) option)
-    (document: NarrativeDocument)
-    : Async<NarrativeDocument> =
-    match disclosure with
-    | Some(gate, principal, scope) -> applyExportDisclosure gate principal scope document
-    | None ->
-        let uncleared =
-            NarrativeFacts.factRefs document
-            |> Set.toList
-            |> List.map (fun factId -> factId, FactDisclosureVerdict.NoDisclosureGateRef)
-
-        async.Return(withhold uncleared document)
+    exportDoor (Some(gate, principal, scope)) document
 
 /// Does this renderer expand a narrative into the output format's own
 /// structures, for THIS format?
@@ -252,7 +279,7 @@ let private resolveThrough
 ///
 /// A values map with no narrative content is returned as-is, so the
 /// ordinary render path is untouched (GP 11). With no gate
-/// (`disclosure = None`) every fact a narrative cites is withheld.
+/// (`disclosure = None`) every citation a narrative carries is withheld.
 ///
 /// Public, for the same reason
 /// `applyExportDisclosure` is: the scheduled-subscription job is a
@@ -260,7 +287,7 @@ let private resolveThrough
 /// this routing is how one door becomes two doors that agree until they
 /// do not.
 let resolveValuesFor
-    (disclosure: (IFactDisclosureGate * string * ToolUp.Platform.ResolvedScope) option)
+    (disclosure: (ICitationDisclosureGate * string * ToolUp.Platform.ResolvedScope) option)
     (renderer: IReportRenderer)
     (format: TemplateFormat)
     (values: Map<string, PlaceholderValue>)
@@ -349,10 +376,10 @@ let private createCore
 
 /// Build a per-scope `IReportApi` from the supplied registry,
 /// template store, blob writer, audit callback, and config. No
-/// disclosure gate, so nothing can clear a fact for export: every fact a
-/// `NarrativeValue` placeholder cites is withheld under
-/// `FactDisclosureVerdict.NoDisclosureGateRef`, exactly as a denied fact
-/// is, while a narrative citing no fact and every other value render as
+/// disclosure gate, so nothing can clear a citation for export: every
+/// citation a `NarrativeValue` placeholder carries is withheld under
+/// `FactDisclosureVerdict.NoDisclosureGateRef`, exactly as a refused one
+/// is, while a narrative citing nothing and every other value render as
 /// before. `principal` is the resolved caller — resolve it upstream
 /// alongside `scopeId` (both are per-caller); every template save and
 /// delete is recorded under it.
@@ -367,16 +394,17 @@ let create
     : IReportApi =
     createCore principal (exportDoor None) templateStore registry storeBlob auditOnRender config scopeId
 
-/// `create` with the fact-disclosure export door engaged: every fact ref carried by a `NarrativeValue` placeholder is
-/// checked through the supplied gate at the `FactExport` surface
-/// before rendering. `principal` is the resolved caller the gate
-/// audits denies against — resolve it upstream alongside `scope`, the
-/// caller's resolved scope (both are per-caller). Deployments composing the fact tier wire
-/// this variant; the gate arrives from DI wherever the fact store is
-/// composed (`FactsCompose` registers `IFactDisclosureGate`
-/// inseparably from the store).
+/// `create` with the export door engaged: every citation a `NarrativeValue`
+/// placeholder carries, of every kind, is judged through the supplied
+/// citation gate at the `FactExport` surface before rendering, and each one
+/// not cleared is withheld. `principal` is the resolved caller the gate
+/// judges and audits against — resolve it upstream alongside `scope`, the
+/// caller's resolved scope (both are per-caller). The fact tier registers the
+/// gate (`ICitationDisclosureGate`) beside its store;
+/// `CitationDisclosure.composedIn` reads it from a deployment's services,
+/// else wraps a composed `IFactDisclosureGate` that judges Facts alone.
 let createWithDisclosureGate
-    (gate: IFactDisclosureGate)
+    (gate: ICitationDisclosureGate)
     (principal: string)
     (templateStore: IReportTemplateStore)
     (registry: RendererRegistry)
@@ -397,8 +425,8 @@ let createWithDisclosureGate
 
 /// A handler over values its caller has ALREADY put through `exportDoor`:
 /// each narrative value is resolved for its renderer and judged no
-/// further. A second pass with no gate would withhold every fact the
-/// first pass's gate cleared, since the disclosed document still cites
+/// further. A second pass with no gate would withhold every citation the
+/// first pass's gate cleared, since the disclosed document still carries
 /// them. Internal: only a caller that ran the door itself may skip
 /// it.
 let internal createOverDisclosedValues
@@ -456,7 +484,7 @@ let TemplateManagementDenied =
 /// Wrap an `IReportApi` so `SaveTemplate` / `DeleteTemplate`
 /// additionally consult the deployment's management predicate. Reads and
 /// renders are untouched: listing and rendering are the ordinary
-/// user-facing operations, and `Render`'s own fact-level `FactExport`
+/// user-facing operations, and `Render`'s own citation-level `FactExport`
 /// gate is what decides which values a principal may
 /// egress.
 ///

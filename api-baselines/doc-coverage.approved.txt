@@ -140,7 +140,7 @@ ToolUp.OpenXml.SvgRasterizer.Skia 3/3
 ToolUp.Platform.Build 596/1076
 ToolUp.Platform.Client 2219/5556
 ToolUp.Platform.Core 8440/17461
-ToolUp.Platform.Server 3190/5702
+ToolUp.Platform.Server 3192/5704
 ToolUp.Platform.Server.Audit 403/727
 ToolUp.Platform.Server.Config 414/706
 ToolUp.Platform.Server.Infra 2413/4214
@@ -162,7 +162,7 @@ ToolUp.Remoting.Generator 110/163
 ToolUp.Reporting.Core 172/431
 ToolUp.Reporting.Docx 12/31
 ToolUp.Reporting.HtmlPdf 20/38
-ToolUp.Reporting.Server 208/354
+ToolUp.Reporting.Server 209/355
 ToolUp.Reporting.Xlsx 6/11
 ToolUp.Rerankers.Local 9/19
 ToolUp.Scheduling.Core 120/355

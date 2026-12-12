@@ -1,7 +1,6 @@
 module ToolUp.AI.NarrativeTools
 
 open System
-open System.Text.Json
 open Microsoft.AspNetCore.Http
 open ToolUp.Platform
 open ToolUp.Platform.EntityTypes
@@ -12,7 +11,6 @@ open ToolUp.AI.AIToolRegistry
 open ToolUp.AI.ToolHelpers
 open ToolUp.Platform.Infra
 open ToolUp.Platform.Scope
-open ToolUp.Platform.Jobs.SmokeTests
 open ToolUp.Platform.Compose
 
 /// Built-in AI tools for surfacing narrative output produced on other
@@ -27,89 +25,48 @@ open ToolUp.Platform.Compose
 
 // ─── Disclosure egress ───────────────────────────────────────────
 //
-// These narrative tools are the SDK's fact-reading tool executors: a
-// narrative's `Metric` spans carry fact-referenced values, so a `get_narrative` / `get_narrative_section` result is a fact
-// egress surface. When the fact companion's disclosure gate is
-// composed, every fact ref in a returned document is checked at the
-// `FactToolResult` surface; a denied fact's *value* is redacted to a
-// policy-naming marker and the payload carries a typed `withheldFacts`
-// list — the model can explain that a value exists but is restricted,
-// without ever seeing it. No gate in DI ⇒ pass-through (GP 13);
-// `publish_narrative` additionally refuses at the
-// `FactNarrativePublication` surface (a public page is an even wider
-// door than a tool result).
+// A narrative carries citations of seven kinds (a Fact, a calculation, a
+// forecast, a modelled fact, a view point, a knowledge passage, a session
+// commitment), and handing it to the model discloses every one. Each tool
+// here passes a narrative only when every citation it carries is cleared by
+// the composed `ICitationDisclosureGate` (else the composed
+// `IFactDisclosureGate`, which judges Facts alone), each kind judged by its
+// own authority. A citation the gate gives no verdict for, a kind no resolver
+// is composed for and a reference of no citable kind are not cleared. With no
+// gate composed nothing can clear a citation, so only a narrative citing
+// nothing passes. A narrative that is not cleared reads exactly as one that
+// does not exist: the answer names no citation and no policy.
 
-/// One withheld fact in a tool-result payload — the typed
-/// not-disclosable marker (never the value).
-type private WithheldFact = {
-    FactId: string
-    PolicyRef: string
-    /// The canonical refusal wording ("computed, but not disclosable
-    /// under policy P").
-    Status: string
-}
-
-let private disclosureGateOf (ctx: HttpContext) : IFactDisclosureGate option =
-    match ctx.RequestServices.GetService(typeof<IFactDisclosureGate>) with
-    | :? IFactDisclosureGate as gate -> Some gate
-    | _ -> None
-
-/// Check every fact ref in `document` at `surface`; returns the denied
-/// (factId, policyRef) pairs. Empty when no gate is composed, the
-/// document cites no facts, or everything is disclosable.
-let private deniedFactsIn
+/// Whether each of `documents` is cleared for the caller at `surface`: the
+/// door's gate withholds none of the references it cites
+/// (`CitationDisclosure.withheldIn`). One gate call judges every document.
+let private clearedAt
     (context: ToolContext)
     (surface: FactEgressSurface)
-    (document: NarrativeDocument)
-    : Async<(string * string) list> =
+    (documents: NarrativeDocument list)
+    : Async<bool list> =
     async {
-        match disclosureGateOf context.Request with
-        | None -> return []
-        | Some gate ->
-            match NarrativeFacts.factRefs document |> Set.toList with
-            | [] -> return []
-            | refs ->
-                let! verdicts =
-                    gate.Check(
-                        StorageScopeResolver.ScopeResolution.forRequest context.Request,
-                        context.Access.UserId,
-                        surface,
-                        refs
-                    )
+        let cited = documents |> List.map NarrativeFacts.factRefs
 
-                return
-                    verdicts
-                    |> Map.toList
-                    |> List.choose (fun (factId, verdict) ->
-                        match verdict with
-                        | FactNotDisclosable policyRef -> Some(factId, policyRef)
-                        | FactDisclosable -> None)
+        let gate =
+            CitationDisclosure.composedIn context.Request.RequestServices
+            |> Option.map (fun gate -> gate, Some(StorageScopeResolver.ScopeResolution.forRequest context.Request))
+
+        let! withheld = CitationDisclosure.withheldIn gate context.Access.UserId surface (Set.unionMany cited)
+
+        let refused =
+            withheld |> List.map (fun (reference, _, _) -> reference) |> Set.ofList
+
+        return
+            cited
+            |> List.map (fun references -> Set.isEmpty (Set.intersect references refused))
     }
 
-/// Redact denied fact values out of a document and project the typed
-/// withheld markers for the tool payload.
-let private applyToolResultDisclosure
-    (context: ToolContext)
-    (document: NarrativeDocument)
-    : Async<NarrativeDocument * WithheldFact list> =
-    async {
-        let! denied = deniedFactsIn context FactToolResult document
-
-        match denied with
-        | [] -> return document, []
-        | denied ->
-            let redacted = NarrativeFacts.redactDeniedFacts (Map.ofList denied) document
-
-            let withheld =
-                denied
-                |> List.map (fun (factId, policyRef) -> {
-                    FactId = factId
-                    PolicyRef = policyRef
-                    Status = FactDisclosureVerdict.refusalText policyRef
-                })
-
-            return redacted, withheld
-    }
+/// Whether `document` is cleared for the caller at `surface`.
+let private cleared (context: ToolContext) (surface: FactEgressSurface) (document: NarrativeDocument) : Async<bool> = async {
+    let! verdicts = clearedAt context surface [ document ]
+    return List.forall id verdicts
+}
 
 // ─── Arguments ───────────────────────────────────────────────────
 
@@ -181,7 +138,21 @@ let private executeList (context: ToolContext) (args: ToolArgs) : Async<ToolOutc
     | _, Error refusal -> return invalid listDefinition.Name refusal
     | Ok limit, Ok tagFilter ->
         let! entries = NarrativePublisher.listByTag context.Request (Option.defaultValue 20 limit) tagFilter
-        return ToolOutcome.Produced(fableSerialize entries)
+
+        let! stored =
+            entries
+            |> List.map (fun info -> NarrativePublisher.get context.Request info.Id)
+            |> Async.Sequential
+
+        let stored = stored |> Array.toList |> List.choose id
+        let! verdicts = clearedAt context FactToolResult (stored |> List.map _.Document)
+
+        let visible =
+            List.zip stored verdicts
+            |> List.choose (fun (entry, isCleared) -> if isCleared then Some entry.Id else None)
+            |> Set.ofList
+
+        return ToolOutcome.Produced(fableSerialize (entries |> List.filter (fun info -> visible.Contains info.Id)))
 }
 
 // ─── Get_narrative ───────────────────────────────────────────────
@@ -202,47 +173,35 @@ let private getDefinition: AIToolDefinition = {
     Effects = ToolEffectDeclaration.readContent
 }
 
+/// The narrative `id` names in the caller's scope, when it is cleared for the
+/// caller at the tool-result surface.
+let private visibleEntry (context: ToolContext) (id: Guid) : Async<NarrativeEntry option> = async {
+    match! NarrativePublisher.get context.Request id with
+    | None -> return None
+    | Some entry ->
+        let! isCleared = cleared context FactToolResult entry.Document
+        return if isCleared then Some entry else None
+}
+
 let private executeGet (context: ToolContext) (args: ToolArgs) : Async<ToolOutcome> = async {
     match narrativeId getDefinition.Name args with
     | Error fault -> return fault
     | Ok(id, idText) ->
-        match! NarrativePublisher.get context.Request id with
+        match! visibleEntry context id with
         | None -> return notVisible idText
         | Some e ->
-            // Tool-result egress door: denied fact values are redacted before
-            // rendering; the typed markers ride the payload so the model can
-            // name the restriction.
-            let! docForRender, withheld = applyToolResultDisclosure context e.Document
-            let markdown = NarrativeMarkdown.render docForRender
-
-            match withheld with
-            | [] ->
-                return
-                    ToolOutcome.Produced(
-                        fableSerialize {|
-                            id = e.Id
-                            moduleId = e.ModuleId
-                            pageRoute = e.PageRoute
-                            title = e.Title
-                            subtitle = e.Subtitle
-                            publishedAt = e.PublishedAt
-                            markdown = markdown
-                        |}
-                    )
-            | withheld ->
-                return
-                    ToolOutcome.Produced(
-                        fableSerialize {|
-                            id = e.Id
-                            moduleId = e.ModuleId
-                            pageRoute = e.PageRoute
-                            title = e.Title
-                            subtitle = e.Subtitle
-                            publishedAt = e.PublishedAt
-                            markdown = markdown
-                            withheldFacts = withheld
-                        |}
-                    )
+            return
+                ToolOutcome.Produced(
+                    fableSerialize {|
+                        id = e.Id
+                        moduleId = e.ModuleId
+                        pageRoute = e.PageRoute
+                        title = e.Title
+                        subtitle = e.Subtitle
+                        publishedAt = e.PublishedAt
+                        markdown = NarrativeMarkdown.render e.Document
+                    |}
+                )
 }
 
 // ─── Get_narrative_section ───────────────────────────────────────
@@ -275,7 +234,7 @@ let private executeGetSection (context: ToolContext) (args: ToolArgs) : Async<To
     | Error fault, _ -> return fault
     | _, Error refusal -> return invalid getSectionDefinition.Name refusal
     | Ok(id, idText), Ok sectionId ->
-        match! NarrativePublisher.get context.Request id with
+        match! visibleEntry context id with
         | None -> return notVisible idText
         | Some e ->
             match e.Document.Sections |> List.tryFind (fun s -> s.Id = sectionId) with
@@ -290,51 +249,24 @@ let private executeGetSection (context: ToolContext) (args: ToolArgs) : Async<To
                         |}
                     )
             | Some section ->
-                let sectionDoc: NarrativeDocument = {
-                    Title = e.Document.Title
-                    Subtitle = e.Document.Subtitle
-                    Sections = [ section ]
-                    Provenance = e.Document.Provenance
-                    Lang = e.Document.Lang
-                    CanonicalUrl = e.Document.CanonicalUrl
-                }
-
-                // Tool-result egress door (see executeGet).
-                let! docForRender, withheld = applyToolResultDisclosure context sectionDoc
-                let markdown = NarrativeMarkdown.render docForRender
-
-                match withheld with
-                | [] ->
-                    return
-                        ToolOutcome.Produced(
-                            fableSerialize {|
-                                id = e.Id
-                                moduleId = e.ModuleId
-                                pageRoute = e.PageRoute
-                                title = e.Title
-                                subtitle = e.Subtitle
-                                publishedAt = e.PublishedAt
-                                sectionId = section.Id
-                                sectionHeading = section.Heading
-                                markdown = markdown
-                            |}
-                        )
-                | withheld ->
-                    return
-                        ToolOutcome.Produced(
-                            fableSerialize {|
-                                id = e.Id
-                                moduleId = e.ModuleId
-                                pageRoute = e.PageRoute
-                                title = e.Title
-                                subtitle = e.Subtitle
-                                publishedAt = e.PublishedAt
-                                sectionId = section.Id
-                                sectionHeading = section.Heading
-                                markdown = markdown
-                                withheldFacts = withheld
-                            |}
-                        )
+                return
+                    ToolOutcome.Produced(
+                        fableSerialize {|
+                            id = e.Id
+                            moduleId = e.ModuleId
+                            pageRoute = e.PageRoute
+                            title = e.Title
+                            subtitle = e.Subtitle
+                            publishedAt = e.PublishedAt
+                            sectionId = section.Id
+                            sectionHeading = section.Heading
+                            markdown =
+                                NarrativeMarkdown.render {
+                                    e.Document with
+                                        Sections = [ section ]
+                                }
+                        |}
+                    )
 }
 
 // ─── Publish_narrative ───────────────────────────────────────────
@@ -474,38 +406,22 @@ let private executePublish (context: ToolContext) (args: ToolArgs) : Async<ToolO
                     slug = a.Slug
                 |}
         else
-            match! NarrativePublisher.get ctx a.Id with
+            match! visibleEntry context a.Id with
             | None -> return notVisible a.IdText
             | Some entry ->
-                // Narrative-publication egress door: a document referencing
-                // facts the gate denies at publication is refused outright,
-                // not redacted. The diagnostic names refs and policies, never
-                // the values.
-                match! deniedFactsIn context FactNarrativePublication entry.Document with
-                | _ :: _ as denied ->
-                    let offending =
-                        denied
-                        |> List.map (fun (factId, policyRef) -> sprintf "%s (policy %s)" factId policyRef)
-                        |> String.concat "; "
-
+                // A public page is a wider door than a tool result: every
+                // citation must also clear at publication, and a refusal names
+                // none of them.
+                match! cleared context FactNarrativePublication entry.Document with
+                | false ->
                     return
                         refused {|
                             error =
-                                sprintf
-                                    "Publication refused: the narrative references %d fact(s) that are not disclosable — %s. Remove or replace the offending metric spans, or have the facts reclassified, then publish again."
-                                    denied.Length
-                                    offending
+                                "Publication refused: the narrative cites figures or sources that may not be disclosed on a public page. Publish a narrative that cites only disclosable references."
                             id = a.IdText
                             slug = a.Slug
-                            withheldFacts =
-                                denied
-                                |> List.map (fun (factId, policyRef) -> {
-                                    FactId = factId
-                                    PolicyRef = policyRef
-                                    Status = FactDisclosureVerdict.refusalText policyRef
-                                })
                         |}
-                | [] ->
+                | true ->
                     // Overrides win over the document's own fields.
                     let document = {
                         entry.Document with

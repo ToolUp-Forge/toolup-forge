@@ -27,6 +27,7 @@
          they use. -->
     <ItemGroup>
         <Compile Include="TestSupport\AccessContexts.fs" />
+        <Compile Include="TestSupport\CitationGates.fs" />
         <Compile Include="Contracts\Approval.fs" />
         <Compile Include="Support\TestScope.fs" />
         <Compile Include="Contracts\KernelFixtures.fs" />
@@ -619,6 +620,7 @@
         <Compile Include="WriteGateSubjectKindTests.fs" />
         <Compile Include="SafeUrlTests.fs" />
         <Compile Include="SessionRevocationCookieTests.fs" />
+        <Compile Include="InProcess\NarrativeToolCitationTests.fs" />
         <Compile Include="Program.fs" />
     </ItemGroup>
     <ItemGroup>

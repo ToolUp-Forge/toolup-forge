@@ -34,8 +34,9 @@ open ToolUp.Platform.Compose
 //     `ReportApiHandler` render path a UI Export button calls. There is
 //     no second renderer and no second disclosure door: the tool builds
 //     the per-caller `IReportApi` the handler factory builds, with the
-//     fact-disclosure gate engaged whenever the deployment composed one
-//     (and every cited fact withheld when it composed none), so the
+//     citation disclosure gate engaged whenever the deployment composed one
+//     (or a fact disclosure gate, judging Facts alone; and every citation
+//     withheld when it composed neither), so the
 //     export door sits pre-render exactly as it does for the button. Each Office sub-companion a deployment registers widens the
 //     format list with zero change here.
 //
@@ -892,7 +893,7 @@ let private assembleValues
 /// uses, with the disclosure gate engaged when one is composed.
 let private apiFor
     (deps: ReportingAIToolDeps)
-    (gate: IFactDisclosureGate option)
+    (gate: ICitationDisclosureGate option)
     (principal: string)
     (config: ReportApiConfig)
     (audit: ReportApiHandler.AuditOnRender)
@@ -935,7 +936,7 @@ let private renderInTurn
     : Async<string> =
     async {
         let services = ctx.RequestServices
-        let gate = serviceOf<IFactDisclosureGate> services
+        let gate = CitationDisclosure.composedIn services
         let events = serviceOf<IEventStore> services
 
         let audit = auditChain deps events caller.UserId.Value caller.ConversationId None
@@ -987,11 +988,11 @@ let private renderInTurn
     }
 
 /// Apply the export door to every narrative value: the gate's verdicts
-/// when one is composed, and with none every cited fact withheld. The job
+/// when one is composed, and with none every citation withheld. The job
 /// renders what this returns without judging it again, so the door runs
 /// once.
 let private discloseForJob
-    (gate: IFactDisclosureGate option)
+    (gate: ICitationDisclosureGate option)
     (principal: string)
     (scope: ResolvedScope)
     (values: Map<string, PlaceholderValue>)
@@ -1023,7 +1024,7 @@ let private enqueue
     (values: Map<string, PlaceholderValue>)
     : Async<string> =
     async {
-        let gate = serviceOf<IFactDisclosureGate> ctx.RequestServices
+        let gate = CitationDisclosure.composedIn ctx.RequestServices
         let! disclosed = discloseForJob gate caller.UserId.Value caller.Scope values
 
         let registration: JobRegistration = {

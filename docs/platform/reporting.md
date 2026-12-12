@@ -24,12 +24,21 @@ resolves any `NarrativeValue` placeholders through the `FactExport`
 disclosure door ([facts.md](facts.md)), runs the renderer, and returns the
 bytes inline or as a stored blob by byte budget.
 
+**The door judges every citation kind.** The gate is an `ICitationDisclosureGate`: each citation a narrative carries
+is judged by the authority that owns its kind (a Fact, a calculation, a forecast, a modelled fact, a view point, a
+knowledge passage or a session commitment). Only a verdict that clears a citation serves it; a refused citation, a
+kind with no resolver composed and a citation the gate gives no verdict for are each withheld, under the marker
+`ReportApiHandler.markerRef` names. `CitationDisclosure.composedIn services` reads a deployment's gate, falling back to
+a composed `IFactDisclosureGate` (Facts judged, every other kind withheld); every report door, the publication page
+and the assistant's narrative tools share one judgement, `CitationDisclosure.withheldIn`
+([the migration page](../migrations/1643-report-doors-judge-every-citation-kind.md)).
+
 **With no disclosure gate, cited figures are withheld.** The handler built without a gate
-(`ReportApiHandler.create`, or `resolveValuesFor` with no disclosure) has nothing that can clear a fact for
+(`ReportApiHandler.create`, or `resolveValuesFor` with no disclosure) has nothing that can clear a citation for
 `FactExport`, so every figure a narrative cites is replaced by the marker naming
 `FactDisclosureVerdict.NoDisclosureGateRef` and listed in the report's withheld-values section, never served. This
-holds for the report API, the reporting AI tool and a scheduled report's file alike; a narrative citing no fact renders
-as before. Compose the fact tier's gate for figures to leave
+holds for the report API, the reporting AI tool , a scheduled report's file and the export bundle alike; a narrative citing
+nothing renders as before. Compose a disclosure gate for figures to leave
 ([the migration page](../migrations/1642-report-rendering-withholds-with-no-disclosure-gate.md)).
 
 | Format | Rendered by |
@@ -78,7 +87,7 @@ takes no dependency on the renderer stack:
 | Fact refs | `InlineSpan.Metric(label, value, factRef)` | an opaque fact id per quoted number — see [facts.md](facts.md) |
 | Provenance (in-process) | `IProvenanceGraph` | the walkable `narrative -> fact -> result -> data object` chain, with each fact node's disclosure class — see [provenance-chain.md](provenance-chain.md) |
 | Provenance (out-of-process) | `IProvenanceQueryApi` | the same chain as a typed read-only remoting contract, disclosure-filtered and cap-bounded, for a tier that does not compile the server assembly — see [provenance-chain.md](provenance-chain.md#out-of-process-consumers--the-read-only-wire-contract) |
-| Egress policy | `IFactDisclosureGate` at `FactExport` | the one gate deciding which values may leave as a document |
+| Egress policy | `ICitationDisclosureGate` at `FactExport` | the one gate deciding which cited values may leave as a document, each kind by its own authority |
 | Charts | `ChartArtifact` (below) | deterministic, provenance-stamped rendered bytes |
 | All of the above, paired | `ChartExportBundle` ([below](#the-export-bundle)) | one call: the disclosed document plus a block-keyed artifact per chart block, and a typed refusal for each block that produced none |
 
@@ -191,10 +200,10 @@ paired a block with its artifact even where it could. The bundle is that
 pairing, in one call:
 
 ```fsharp skip=fragment
-// No fact tier composed — the pure pairing.
-let bundle = ChartExportBundle.ofDocument renderer document
+// With no gate composed: every cited figure is withheld, as at every door.
+let! bundle = NarrativeExportBundle.create renderer document
 
-// With the fact tier composed: the document goes through the SAME
+// With a citation gate composed: the document goes through the SAME
 // `FactExport` door a rendered report goes through, and the artifacts are
 // paired with the disclosed document.
 let! bundle =
@@ -240,10 +249,12 @@ rather than reproducing it, and the pin for that is the surface the gate
 records: `FactExport`, the same one the render path checks at. A value
 this principal may not egress is redacted in the bundle's document exactly
 as it would be in a rendered report, and the withheld-values note travels
-with it. `ChartExportBundle.ofDocument` (and the `NarrativeExportBundle.create`
-that names it on the server surface) is the honest counterpart for a
-deployment composing no fact tier: no gate to consult, nothing paid for a
-door it does not have (GP 13).
+with it. `NarrativeExportBundle.create`, the entry with no gate, runs the
+same door and withholds every citation under
+`FactDisclosureVerdict.NoDisclosureGateRef`: with nothing to clear a
+citation, none leaves. A document citing nothing bundles exactly as
+`ChartExportBundle.ofDocument` bundles it, which stays the pure pairing for
+a document that never leaves the deployment.
 
 ### Partial rather than failed
 
@@ -435,7 +446,8 @@ controls; absent, the email is the pointer above, byte for byte.
   for the least-privileged recipient. The surface is closed unless a policy names it: a policy permitting `FactExport`
   still withholds here, because permitting a download is not deciding to send figures through a mail provider. A
   withheld figure is replaced by the marker naming its policy, as at the export door, and the run's row says how many
-  were withheld. A deployment that composes no disclosure gate withholds every cited figure
+  were withheld. Every citation kind is judged by its own authority through the composed citation gate, and a citation the gate gives
+  no verdict for is withheld. A deployment that composes no disclosure gate withholds every cited figure
   (`SubscriptionDigest.NoDisclosureGateRef`).
 - **The cap.** The digest's plain text ends at the last whole element that fits, and says it was shortened. A figure is
   never cut.

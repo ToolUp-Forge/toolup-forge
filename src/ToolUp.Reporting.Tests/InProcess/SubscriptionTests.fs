@@ -308,7 +308,10 @@ type private World
         Audit = audit.Callback
         Config = ReportApiConfig.defaults
         RetryPolicy = retryPolicy
-        Disclosure = disclosure
+        Disclosure =
+            disclosure
+            |> Option.map (fun (gate, principal) ->
+                ToolUp.Platform.Compose.CitationDisclosure.ofFactGate gate, principal)
         PublicBaseUrl = publicBaseUrl
         Audiences = audiences
     }

@@ -3,7 +3,7 @@
 
 module ToolUp.Platform.Tests.InProcess.DeckExportSeamTests
 
-// Phase 650 — the chart export bundle: the positional keying rule
+// The chart export bundle: the positional keying rule
 // (including a nested container and two identical blocks), the
 // per-block typed refusals that keep a bundle partial rather than
 // failed, determinism with its falsifier, and the pin that the
@@ -21,7 +21,9 @@ open ToolUp.Platform.Narrative
 open ToolUp.Platform.VectorKnowledgeTypes
 open ToolUp.Platform.Infra
 
-// ─── Phase 647 — the deck-export seam ────────────────────────────────
+module CitationGates = ToolUp.Platform.Tests.CitationGates
+
+// ─── The deck-export seam ────────────────────────────────────────────
 //
 // Two halves, and this pack holds each to a different bar.
 //
@@ -81,7 +83,7 @@ let private unboundSpec: ChartArtifactSpec = {
         }
 }
 
-// ── Phase 649 — the same three bindings, said in both vocabularies ───
+// ── The same three bindings, said in both vocabularies ───────────────
 //
 // The two surfaces reproduce the grammar rather than share a type (GP 1),
 // so a conformance case has to state each binding twice — which is the
@@ -240,7 +242,7 @@ let tests =
             // — GP 1); this asserts the reproduction rather than trusting
             // the comment that says so.
             //
-            // Phase 649 widened it across the binding axis, because the
+            // It is widened across the binding axis, because the
             // binding props are exactly where two reproductions of one
             // grammar drift: a half binding, or an empty prop standing in
             // for an absent one, agrees on the unbound case and disagrees
@@ -365,7 +367,7 @@ let tests =
         }
     ]
 
-// ─── Phase 650 — the chart export bundle ─────────────────────────────
+// ─── The chart export bundle ─────────────────────────────────────────
 //
 // 647 could render one chart a tier already had a spec for; 649 put the
 // binding on the block. The bundle is the pairing: a document plus a
@@ -457,6 +459,18 @@ let private factDocument =
         sectionOf "figures" [
             Paragraph [ Metric("Revenue", "1200000", Some "fact-restricted") ]
             chartBlockBound
+        ]
+    ]
+
+/// A document whose prose states each `(value, reference)`, the value cited
+/// by the reference.
+let private citingDocument (pairs: (string * string) list) =
+    documentOf [
+        sectionOf "figures" [
+            Paragraph(
+                pairs
+                |> List.map (fun (value, reference) -> Metric("figure", value, Some reference))
+            )
         ]
     ]
 
@@ -553,7 +567,7 @@ let bundleTests =
 
             Expect.equal (ChartArtifact.props (ChartExportBundle.specOf empty)) empty "an empty series round-trips too"
 
-            // And the binding is read by the 649 reader, not a second one.
+            // And the binding is read by the one binding reader, not a second one.
             Expect.equal
                 (ChartExportBundle.specOf (propsOf chartBlockBound)).Binding
                 (ChartArtifact.bindingOf (propsOf chartBlockBound))
@@ -582,7 +596,7 @@ let bundleTests =
         }
 
         test "each artifact carries the binding its block declared" {
-            // Phase 649's props are what the bundle carries through: a
+            // The binding props are what the bundle carries through: a
             // tier reading the artifact recovers the same two identifiers
             // the block declares, without holding the document open.
             let bundle = ChartExportBundle.ofDocument svgRenderer bundleDocument
@@ -717,7 +731,7 @@ let bundleTests =
 
             let bundle =
                 NarrativeExportBundle.createWithDisclosureGate
-                    gate
+                    (ToolUp.Platform.Compose.CitationDisclosure.ofFactGate gate)
                     "principal-650"
                     svgRenderer
                     (TestScope.resolved "scope-650")
@@ -752,7 +766,7 @@ let bundleTests =
 
             let gated =
                 NarrativeExportBundle.createWithDisclosureGate
-                    gate
+                    (ToolUp.Platform.Compose.CitationDisclosure.ofFactGate gate)
                     "principal-650"
                     svgRenderer
                     (TestScope.resolved "scope-650")
@@ -761,20 +775,127 @@ let bundleTests =
 
             Expect.equal
                 gated
-                (NarrativeExportBundle.create svgRenderer factDocument)
+                (ChartExportBundle.ofDocument svgRenderer factDocument)
                 "an all-disclosable document bundles identically"
         }
 
-        test "the ungated entry point is the honest no-fact-tier posture" {
-            // GP 13 — no gate composed means no door to consult, not a
-            // door quietly skipped.
-            let bundle = NarrativeExportBundle.create svgRenderer factDocument
+        test "with no gate, the bundle withholds every citation" {
+            // Nothing can clear a citation for export with no gate composed,
+            // so the bundle carries no cited figure, as every other door.
+            let bundle =
+                NarrativeExportBundle.create svgRenderer factDocument |> Async.RunSynchronously
 
-            Expect.equal bundle.Document factDocument "the document is exactly the one handed in"
+            Expect.isFalse
+                (metricValues bundle.Document |> List.contains "1200000")
+                "the cited figure is not in the bundle"
+
+            Expect.contains
+                (metricValues bundle.Document)
+                (NarrativeFacts.notDisclosableMarker FactDisclosureVerdict.NoDisclosureGateRef)
+                "it is withheld under the marker every door names"
+
+            Expect.isTrue
+                (bundle.Document.Sections
+                 |> List.exists (fun section -> section.Id = "withheld-values"))
+                "and the withheld-values note travels with it"
+        }
+
+        test "with no gate, a document citing nothing bundles unchanged" {
+            let plain = bundleDocument
+
+            let bundle =
+                NarrativeExportBundle.create svgRenderer plain |> Async.RunSynchronously
 
             Expect.equal
                 bundle
-                (ChartExportBundle.ofDocument svgRenderer factDocument)
-                "and the server entry point adds nothing else"
+                (ChartExportBundle.ofDocument svgRenderer plain)
+                "nothing cited, nothing withheld, nothing appended"
+        }
+
+        // ── every citation kind ──────────────────────────────────────
+
+        for kind, citation in CitationGates.nonFactKinds do
+            let reference = NarrativeFacts.CitationRef.render citation
+
+            test $"a {kind} the gate refuses the caller is withheld from the bundle" {
+                let gate = CitationGates.admitting (Set.singleton "principal-650")
+
+                let bundle =
+                    NarrativeExportBundle.createWithDisclosureGate
+                        gate
+                        "principal-other"
+                        svgRenderer
+                        (TestScope.resolved "scope-650")
+                        (citingDocument [ "7321", reference ])
+                    |> Async.RunSynchronously
+
+                Expect.isFalse (metricValues bundle.Document |> List.contains "7321") $"the {kind} is withheld"
+
+                Expect.contains
+                    (metricValues bundle.Document)
+                    (NarrativeFacts.notDisclosableMarker CitationGates.RestrictedPolicy)
+                    "under the gate's policy"
+
+                Expect.equal
+                    (gate.Asked |> List.map (fun q -> q.Surface, q.Citations))
+                    [ FactExport, [ citation ] ]
+                    "judged once, at the export surface"
+            }
+
+            test $"a {kind} the gate admits the caller to is served in the bundle" {
+                let gate = CitationGates.admitting (Set.singleton "principal-650")
+                let document = citingDocument [ "7321", reference ]
+
+                let bundle =
+                    NarrativeExportBundle.createWithDisclosureGate
+                        gate
+                        "principal-650"
+                        svgRenderer
+                        (TestScope.resolved "scope-650")
+                        document
+                    |> Async.RunSynchronously
+
+                Expect.equal
+                    bundle
+                    (ChartExportBundle.ofDocument svgRenderer document)
+                    $"the {kind} is served unchanged"
+            }
+
+        test "a kind no resolver is composed for is withheld from the bundle" {
+            // The fact tier's own citation gate, with no kind composed beside it.
+            let gate =
+                CitationDoorFixtures.factTierGate
+                    (CitationDoorFixtures.presetFacts (Map.ofList [ "fact-open", FactDisclosable ]))
+                    []
+
+            for kind, citation in CitationGates.nonFactKinds do
+                let bundle =
+                    NarrativeExportBundle.createWithDisclosureGate
+                        gate
+                        "principal-650"
+                        svgRenderer
+                        (TestScope.resolved "scope-650")
+                        (citingDocument [ "7321", NarrativeFacts.CitationRef.render citation; "1200000", "fact-open" ])
+                    |> Async.RunSynchronously
+
+                Expect.isFalse (metricValues bundle.Document |> List.contains "7321") $"the {kind} is withheld"
+                Expect.contains (metricValues bundle.Document) "1200000" "the Fact the gate clears is served"
+        }
+
+        test "a citation the gate gives no verdict for is withheld from the bundle" {
+            let gate =
+                CitationGates.answeringOnly (Set.singleton (NarrativeFacts.CitationRef.Fact "fact-answered"))
+
+            let bundle =
+                NarrativeExportBundle.createWithDisclosureGate
+                    gate
+                    "principal-650"
+                    svgRenderer
+                    (TestScope.resolved "scope-650")
+                    (citingDocument [ "1111", "fact-answered"; "2222", "fact-unanswered" ])
+                |> Async.RunSynchronously
+
+            Expect.contains (metricValues bundle.Document) "1111" "the citation the gate cleared is served"
+            Expect.isFalse (metricValues bundle.Document |> List.contains "2222") "the unanswered one is withheld"
         }
     ]

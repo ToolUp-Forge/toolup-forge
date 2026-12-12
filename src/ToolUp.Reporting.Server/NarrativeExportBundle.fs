@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) Andrew J. Willshire / ToolUp Analytics Ltd (UK)
 
-/// Phase 650 — the gated entry point to the chart export bundle.
+/// The gated entry points to the chart export bundle.
 ///
 /// [`ChartExportBundle.ofDocument`](../ToolUp.Reporting.Core/ChartExportBundle.fs)
 /// is pure and knows nothing about egress policy, which is right for a
@@ -11,53 +11,55 @@
 /// job is to publish them. That is the same egress event a rendered
 /// report is, so it goes through the same door.
 ///
-/// Concretely: `createWithDisclosureGate` runs
-/// `ReportApiHandler.applyExportDisclosure` — the one `FactExport` door
-/// the render path runs, called rather than reproduced — and pairs the
-/// artifacts with the DISCLOSED document. Two consequences worth stating
-/// because they are the point:
+/// Concretely: both entry points run the report handler's own `FactExport`
+/// export door — called rather than reproduced — and pair the artifacts with
+/// the DISCLOSED document. Two consequences worth stating because they are
+/// the point:
 ///
-///   * a fact this principal may not egress is redacted in the bundle's
-///     document exactly as it would be in a rendered report, and the
-///     withheld-values note travels with it, so the export tier cannot
+///   * a citation this principal may not egress, of any kind, is redacted in
+///     the bundle's document exactly as it would be in a rendered report, and
+///     the withheld-values note travels with it, so the export tier cannot
 ///     re-publish what the door refused;
 ///   * the bundle's keys index its own (disclosed) document, so the
 ///     pairing a consumer relies on holds after the door ran, not before
 ///     it.
 ///
-/// The ungated `create` is the honest counterpart, not a loophole: a
-/// deployment that composes no fact tier has no gate to consult and pays
-/// nothing for the door (GP 13) — the same posture `ReportApiHandler`
-/// takes with `create` / `createWithDisclosureGate`.
+/// There is no entry that serves a cited figure unjudged: with no gate,
+/// `create` withholds every citation, as `ReportApiHandler.create` does.
 module ToolUp.Reporting.NarrativeExportBundle
 
 open ToolUp.Platform.Narrative
-open ToolUp.Platform.VectorKnowledgeTypes
 open ToolUp.Reporting
-open ToolUp.Platform.Infra
+open ToolUp.Platform.Compose
 
 /// Pair a document with its rendered chart artifacts, with no disclosure
-/// gate — for a deployment that composes no fact tier. Byte-for-byte
-/// `ChartExportBundle.ofDocument`; named here so the gated and ungated
-/// postures sit side by side and a reader chooses deliberately.
-let create (renderer: ChartArtifactRenderer) (document: NarrativeDocument) : ChartExportBundle =
-    ChartExportBundle.ofDocument renderer document
+/// gate — for a deployment that composes none. Nothing can clear a citation
+/// for export, so every citation the document carries is withheld under
+/// `FactDisclosureVerdict.NoDisclosureGateRef`, through the same door
+/// `createWithDisclosureGate` runs, and the artifacts are paired with that
+/// document. A document citing nothing is bundled exactly as
+/// `ChartExportBundle.ofDocument` bundles it.
+let create (renderer: ChartArtifactRenderer) (document: NarrativeDocument) : Async<ChartExportBundle> = async {
+    let! disclosed = ReportApiHandler.exportDoor None document
+    return ChartExportBundle.ofDocument renderer disclosed
+}
 
-/// Pair a document with its rendered chart artifacts, with the fact
-/// disclosure export door engaged.
+/// Pair a document with its rendered chart artifacts, with the export door
+/// engaged.
 ///
-/// Every fact ref the document cites is checked through the supplied gate
-/// at the `FactExport` surface BEFORE the pairing: denied values are
-/// redacted to the policy-naming marker and a withheld-values section is
-/// appended, and the artifacts are rendered from — and keyed against —
-/// that disclosed document. `principal` is the resolved caller the gate
-/// audits denies against; resolve it upstream alongside `scopeId`, as the
-/// report handler does.
+/// Every citation the document carries, of every kind, is judged through
+/// the supplied citation gate at the `FactExport` surface BEFORE the
+/// pairing: each one not cleared (refused, of a kind no resolver is composed
+/// for, or given no verdict) is redacted to the policy-naming marker and a
+/// withheld-values section is appended, and the artifacts are rendered from
+/// — and keyed against — that disclosed document. `principal` is the
+/// resolved caller the gate judges and audits against; resolve it upstream
+/// alongside `scope`, as the report handler does.
 ///
-/// A document citing no facts never consults the gate, so the async is
-/// the only cost a fact-free document pays.
+/// A document citing nothing never consults the gate, so the async is the
+/// only cost it pays.
 let createWithDisclosureGate
-    (gate: IFactDisclosureGate)
+    (gate: ICitationDisclosureGate)
     (principal: string)
     (renderer: ChartArtifactRenderer)
     (scope: ToolUp.Platform.ResolvedScope)
