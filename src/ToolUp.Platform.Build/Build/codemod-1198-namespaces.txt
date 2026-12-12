@@ -170,6 +170,7 @@ case ToolUp.Platform DiodeSuppressed ToolUp.Platform.Compose
 case ToolUp.Platform DiodeUnhealthy ToolUp.Platform.Compose
 case ToolUp.Platform DiodeWithheld ToolUp.Platform.Compose
 case ToolUp.Platform Disabled ToolUp.Platform.Compose
+case ToolUp.Platform Disclosable ToolUp.Platform.Compose
 case ToolUp.Platform DisclosurePolicyFacet ToolUp.Platform.Compose
 case ToolUp.Platform DispatchRefused ToolUp.Platform.Jobs
 case ToolUp.Platform Diverged ToolUp.Platform.Compose
@@ -288,6 +289,7 @@ case ToolUp.Platform KeyConflict ToolUp.Platform.Infra
 case ToolUp.Platform KeyIdNotPinned ToolUp.Platform.Compose
 case ToolUp.Platform KeyNotApproved ToolUp.Platform.Infra
 case ToolUp.Platform KeyRevoked ToolUp.Platform.Infra
+case ToolUp.Platform KindUncomposed ToolUp.Platform.Compose
 case ToolUp.Platform LabelHasInvalidCharacter ToolUp.Platform.Infra
 case ToolUp.Platform LabelIsDotSegment ToolUp.Platform.Infra
 case ToolUp.Platform LabelTooLong ToolUp.Platform.Infra
@@ -517,6 +519,7 @@ case ToolUp.Platform SeededRandom ToolUp.Platform.Infra
 case ToolUp.Platform Serverless ToolUp.Platform.Compose
 case ToolUp.Platform Service ToolUp.Platform.Compose
 case ToolUp.Platform ServiceAccountPrincipal ToolUp.Platform.Compose
+case ToolUp.Platform SessionVerifierUncomposed ToolUp.Platform.Compose
 case ToolUp.Platform ShadowComparison ToolUp.Platform.Jobs
 case ToolUp.Platform SharedWork ToolUp.Platform.Compose
 case ToolUp.Platform ShellFirst ToolUp.Platform.Infra
@@ -565,6 +568,7 @@ case ToolUp.Platform SubjectRegistrationFacet ToolUp.Platform.Compose
 case ToolUp.Platform SubjectReviewed ToolUp.Platform.Compose
 case ToolUp.Platform SubjectRevoked ToolUp.Platform.Compose
 case ToolUp.Platform SubmitRefused ToolUp.Platform.Jobs
+case ToolUp.Platform Superseded ToolUp.Platform.Compose
 case ToolUp.Platform Supersedes ToolUp.Platform.Infra
 case ToolUp.Platform SupportBundlesGenerated ToolUp.Platform.Compose
 case ToolUp.Platform SurfaceVisible ToolUp.Platform.Compose
@@ -612,6 +616,7 @@ case ToolUp.Platform UnmetRequirement ToolUp.Platform.Compose
 case ToolUp.Platform Unmoved ToolUp.Platform.Infra
 case ToolUp.Platform UnparseableTimestamp ToolUp.Platform.Infra
 case ToolUp.Platform Unreadable ToolUp.Platform.Infra
+case ToolUp.Platform Unresolved ToolUp.Platform.Compose
 case ToolUp.Platform UnresolvedComponent ToolUp.Platform.Compose
 case ToolUp.Platform Unsealed ToolUp.Platform.Compose
 case ToolUp.Platform Unsupported ToolUp.Platform.Jobs
@@ -644,6 +649,7 @@ case ToolUp.Platform WholeHoldout ToolUp.Platform.Infra
 case ToolUp.Platform Window ToolUp.Platform.Infra
 case ToolUp.Platform WithRole ToolUp.Platform.Infra
 case ToolUp.Platform Withdrawn ToolUp.Platform.Compose
+case ToolUp.Platform Withheld ToolUp.Platform.Compose
 case ToolUp.Platform WithholdCharged ToolUp.Platform.Compose
 case ToolUp.Platform WithholdFree ToolUp.Platform.Compose
 case ToolUp.Platform WithinBudget ToolUp.Platform.Compose
@@ -841,6 +847,8 @@ type ToolUp.Platform ChampionChallengerGate ToolUp.Platform.Jobs
 type ToolUp.Platform ChampionChallengerPolicy ToolUp.Platform.Infra
 type ToolUp.Platform ChunkReport ToolUp.Platform.Infra
 type ToolUp.Platform CitableReferenceResolution ToolUp.Platform.Compose
+type ToolUp.Platform CitationDisclosure ToolUp.Platform.Compose
+type ToolUp.Platform CitationVerdict ToolUp.Platform.Compose
 type ToolUp.Platform ClassificationDecision ToolUp.Platform.Audit
 type ToolUp.Platform ClassificationGate ToolUp.Platform.Audit
 type ToolUp.Platform ClassificationPolicy ToolUp.Platform.Audit
@@ -1327,6 +1335,7 @@ type ToolUp.Platform IBudgetLedger ToolUp.Platform.Infra
 type ToolUp.Platform IBuildOrchestrator ToolUp.Platform.Infra
 type ToolUp.Platform ICallerLabelledIngestor ToolUp.Platform.Infra
 type ToolUp.Platform ICitableReferenceKind ToolUp.Platform.Compose
+type ToolUp.Platform ICitationDisclosureGate ToolUp.Platform.Compose
 type ToolUp.Platform IColumnarDatasetCodec ToolUp.Platform.Infra
 type ToolUp.Platform ICompositionCapabilityGate ToolUp.Platform.Compose
 type ToolUp.Platform IComputeBudgetStore ToolUp.Platform.Infra
@@ -1474,6 +1483,7 @@ type ToolUp.Platform ISeamAuthorityGate ToolUp.Platform.Compose
 type ToolUp.Platform ISeedPack ToolUp.Platform.Infra
 type ToolUp.Platform IServerHost ToolUp.Platform.Compose
 type ToolUp.Platform IServiceAccountStore ToolUp.Platform.Scope
+type ToolUp.Platform ISessionCitationVerifier ToolUp.Platform.Compose
 type ToolUp.Platform ISessionRegistry ToolUp.Platform.Scope
 type ToolUp.Platform IShareTokenStore ToolUp.Platform.Scope
 type ToolUp.Platform ISparseIndex ToolUp.Platform.Infra
