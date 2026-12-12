@@ -391,12 +391,13 @@ recorded on its verdict (`VerifiedNumber.AdmittedBy`):
 
 | Class (`AdmissionClass`) | Label on the audit row | What admits the number |
 |---|---|---|
-| `NotAQuantity form` | `not-a-quantity:<form>` | It is part of a calendar date (`date`) or a time of day (`time`); a year a temporal word introduces with no noun after it (`year`, "in 2025"); part of a period label (`period`, "week 46", "Q3 2026"); an ordinal (`ordinal`, "2nd"); a list item's marker (`list-marker`); or a heading's or section's number (`section-number`). The same digits counting a noun ("2025 units") are a figure. |
+| `NotAQuantity form` | `not-a-quantity:<form>` | It is part of a calendar date (`date`) or a time of day (`time`); a year a temporal word introduces with no noun after it (`year`, "in 2025"); part of a period label (`period`, "week 46", "Q3 2026"), calendar or fiscal ("FY2027", "fiscal period 3", "Q3 FY27"); an ordinal (`ordinal`, "2nd"); a list item's marker (`list-marker`); or a heading's or section's number (`section-number`). The same digits counting a noun ("2025 units") are a figure. |
 | `GroundedValue` | `grounded-value` | It is a Fact in scope's value at the precision the number states. |
 | `DerivedTotal` | `derived-total` | It is a total a fact tool computed from Facts all in scope, for a metric declared `Additive`, within the declared tolerance. |
 | `CitableReference reference` | `citable-reference` | It is the value of a reference a tool returned in the turn (written `<kind>:<id>`) that resolved current through the `ICitableReferenceKind` the deployment registered: the registry and the terms the narrative grounding gate uses. A `knowledge:` passage names a document, never a figure. |
-| `DeclaredComparison kind` | `comparison:<kind>` | It is a difference, a percentage change, a ratio or a share the gate re-derives from two Facts in scope with the same metric, or from a Fact and an additive total it is an input of. It must agree within half a unit in the number's last stated place (`NumericFidelity.comparisonTolerance`). A percentage is compared only with a percentage change or a share. |
+| `DeclaredComparison kind` | `comparison:<kind>` | It is a difference, a percentage change, a ratio or a share the gate re-derives from two Facts in scope with the same metric, or from a Fact and an additive total it is an input of; or a ratio of two Facts of different metrics (revenue over orders, an average order value), stated as a plain number. It must agree within half a unit in the number's last stated place (`NumericFidelity.comparisonTolerance`). A percentage is compared only with a percentage change or a share. |
 | `InstructionEcho` | `instruction-echo` | It is a whole number the user's message states, counting the same noun ("the top 3 categories" when asked for the top three categories). |
+| `ToolResultCount` | `tool-result-count` | It is a whole number a fact tool's result in the turn states, counting the same noun: "the chart shows 7 points" when the drawing tool's result says it read 7 point(s). |
 | `StructuralCount` | `structural-count` | It is a whole number equal to the distinct subjects of the Facts the answer's grounded values matched, the items of a list or the rows of a table in the answer, or the rows of a table in the turn's tool results. |
 
 A number no class admits is `NumberUnmatched` when Facts were in scope and `NoFactsInScope` when none were.
@@ -409,15 +410,17 @@ The class is recorded in three places: on the verdict the stored message carries
 above). The token row omits the field when no class admitted the number, so a row of that shape keeps its bytes.
 
 The gate reads the whole turn through `IAnswerTurnVerifier`, which `NumericFidelityVerifier` implements: the Facts in
-scope, the subject each is about, the references that resolved, the user's message and the rows of each table in the
-turn's tool results (`AnswerVerifier.AnswerTurn`). A verifier that implements only `IAnswerVerifier` is asked over the
-turn's Facts, as before.
+scope, the subject each is about, the references that resolved, the user's message, the rows of each table in the
+turn's tool results and the counts its fact tools stated (`AnswerVerifier.AnswerTurn`). A verifier that implements only
+`IAnswerVerifier` is asked over the turn's Facts, as before. A Fact that reaches the turn by retrieval carries its
+metric (`RetrievedSource.FactMetric`), so two retrieved Facts compare as two a tool returned do.
 
 ```fsharp skip=signature
 module AnswerVerifier =
     val toolResultSubjects: string -> (string * string) list
     val toolResultReferences: string -> string list
     val toolResultCounts: string -> int list
+    val toolResultStatedCounts: string -> GroundingGrammar.NumberMention list
     val resolveReferences: ICitableReferenceKind list -> string -> string -> string list -> Async<ScopedReference list>
     val runVerificationStageForTurn: AnswerGate option -> IMetricRegistry option -> AnswerTurn -> string -> … -> Async<string * AnswerVerification option>
 
@@ -432,7 +435,9 @@ them to. A grounded narrative checks more: each figure there cites a reference t
 the attribution is part of what it verifies. A comparison is admitted when some pair of comparable Facts in scope
 bears it out, whichever pair the sentence names. A year a temporal word introduces is read as a time only when no
 noun follows it or a pronoun opens the clause after it ("in 2025, revenue grew", "in 2025 we grew"). "In 2025 revenue
-grew" is therefore read as a count and withheld under `Strict`, as is "in 2025 stores".
+grew" is therefore read as a count and withheld under `Strict`, as is "in 2025 stores". A ratio of two metrics is
+admitted when any two Facts of different metrics bear it out, whatever subject or period each is about. A fiscal label
+needs its fiscal word or `FY`: "period 3" alone is read as a figure.
 
 ### `AIAssistantServerConfig`
 

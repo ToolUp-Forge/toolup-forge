@@ -551,6 +551,7 @@ let private lineageTests =
                 ChunkId = Some "doc-1:chunk:0"
                 FactId = None
                 FactRendering = None
+                FactMetric = None
                 FactFreshness = None
                 FactSupersededBy = None
                 Span = None
