@@ -1600,10 +1600,52 @@ let runOptionsTests (name: string) (factory: FactTableWriterFactory) =
                  |> FactTableRunOptions.forSlice { day 2 with To = (day 2).From })
                 "not a half-open extent"
 
+            refusedWith (daily 1 'a' |> FactTableRunOptions.withDelivery " ") "the delivery is blank"
+
+            refusedWith
+                (daily 1 'a' |> FactTableRunOptions.withDelivery "daily\nreport")
+                "the delivery carries a control character"
+
             Expect.isEmpty (ok "runs" (f.Writer.Runs(TestScope.resolved f.ScopeA, table.Id))) "no run was opened"
 
             ok "the table is free" (f.Writer.OpenRun(TestScope.resolved f.ScopeA, table.Id, options = daily 1 'a'))
             |> ignore
+        }
+
+        test "a declared delivery rides the run's record through its commit, and enters no fact" {
+            let table = dailyTable "sku-daily" FactTableHistoryMode.Replace
+            let f = fixture [ table ]
+            let named = daily 1 'a' |> FactTableRunOptions.withDelivery "daily"
+
+            let opened = openWith f f.ScopeA table.Id named
+            Expect.equal opened.Options.Delivery (Some "daily") "OpenRun returns the record with the delivery"
+
+            ok "write" (f.Writer.WriteRows(TestScope.resolved f.ScopeA, opened.RunId, [ dayRow 1 "acme" "a1" 10m ]))
+            |> ignore
+
+            ok "commit" (f.Writer.Commit(TestScope.resolved f.ScopeA, opened.RunId))
+            |> ignore
+
+            let recorded =
+                ok "runs" (f.Writer.Runs(TestScope.resolved f.ScopeA, table.Id))
+                |> List.exactlyOne
+
+            Expect.equal recorded.Options.Delivery (Some "daily") "a commit observer reads it from the record"
+
+            Expect.equal
+                (FactTableRunOptions.ofRun recorded.Options)
+                (match FactTableRunOptions.normalise named with
+                 | Ok kept -> kept
+                 | Error reason -> failtestf "normalise: %s" reason)
+                "and the fact tier reads back the options as declared"
+
+            publish f f.ScopeB table.Id (daily 1 'a') [ dayRow 1 "acme" "a1" 10m ] |> ignore
+
+            let evidence scope =
+                cellFacts f.Facts scope "revenue" [ "acme"; "a1" ]
+                |> List.map (fun fact -> fact.Value, fact.Evidence.InputHashes)
+
+            Expect.equal (evidence f.ScopeA) (evidence f.ScopeB) "the same facts as the run without it"
         }
     ]
 
@@ -1627,6 +1669,7 @@ let runRecordTests (name: string) (factory: FactTableWriterFactory) =
                 RunMethod.MethodVersion = "v1"
             }
         RunOptions.History = false
+        RunOptions.Delivery = None
     }
 
     testList $"IFactTableWriter run record carries its options — {name}" [
