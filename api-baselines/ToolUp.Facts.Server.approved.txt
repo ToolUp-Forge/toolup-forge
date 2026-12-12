@@ -2525,6 +2525,8 @@ ToolUp.Facts.IFactRecomputer (interface)
 ToolUp.Facts.IFactRecomputer.Recompute(System.String, Fuaran.Facts.Fact) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.FactDraft], System.String]]
 ToolUp.Facts.IFactSeriesRowRead (interface)
 ToolUp.Facts.IFactSeriesRowRead.QuerySeriesRows(ToolUp.Platform.ResolvedScope, ToolUp.Facts.FactQuery) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.FactSurfaceRow]]]
+ToolUp.Facts.IFactSliceRowRead (interface)
+ToolUp.Facts.IFactSliceRowRead.QuerySliceRows(ToolUp.Platform.ResolvedScope, ToolUp.Facts.FactQuery, Microsoft.FSharp.Collections.FSharpList`1[Fuaran.Facts.MetricRef]) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[Fuaran.Facts.MetricRef, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.FactSurfaceRow]]]]]
 ToolUp.Facts.IFactStore (interface)
 ToolUp.Facts.IFactStore.Assert(ToolUp.Platform.ResolvedScope, ToolUp.Facts.FactDraft) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Fuaran.Facts.Fact, ToolUp.Facts.FactStoreError]]
 ToolUp.Facts.IFactStore.AssertBatch(ToolUp.Platform.ResolvedScope, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.FactDraft]) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Facts.BatchAssertReceipt, ToolUp.Facts.FactStoreError]]
