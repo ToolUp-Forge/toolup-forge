@@ -27,8 +27,12 @@ module Provenance =
     /// `FactIds` lists every point's fact id in the order the reads returned
     /// them — a withheld point's id included, since the read served it (it is
     /// existence-level, never a value). A point read through a view has no
-    /// fact of its own, and no id: its provenance is the series' view identity.
-    /// `Withheld` sums the reads' withheld
+    /// fact of its own, and no id: it is cited by the `view:` reference the
+    /// view mints for it, which names the view's version and the point, and
+    /// only the server that read it can mint. So `ViewCitations` is `Some []`
+    /// for a request over its table and `None` for one over a view, which the
+    /// server that drew the block sets to the references it minted
+    /// (`RenderTools.viewReferences`). `Withheld` sums the reads' withheld
     /// counts by disclosure policy, in the order the policies first appear.
     /// A refused read contributes nothing.
     let ofAnswers (request: PresentationRequest) (answers: SeriesAnswer list) : BlockProvenance =
@@ -62,11 +66,25 @@ module Provenance =
             TableId = request.TableId
             Metric = String.concat "," request.Metrics
             Period = PresentationRequest.periodText request
+            ViewCitations =
+                match request.View with
+                | None -> Some []
+                | Some _ -> None
         }
 
     /// The citations a block's provenance carries, as the doors past
-    /// publication judge a narrative's: each fact id it served, once, in the
-    /// order it was served. A point read through a view has no fact id and
-    /// contributes none here.
+    /// publication judge a narrative's: each fact id it served, then each
+    /// view point it cited, each once, in the order served. A recorded view
+    /// citation that does not read as a `view:` reference is still cited as a
+    /// view, so the door's view kind refuses it rather than no door seeing
+    /// it. A block stored before blocks recorded their view citations cites
+    /// its facts alone.
     let citations (provenance: BlockProvenance) : NarrativeFacts.CitationRef list =
-        provenance.FactIds |> List.distinct |> List.map NarrativeFacts.CitationRef.Fact
+        let view (reference: string) =
+            match NarrativeFacts.CitationRef.tryParse reference with
+            | Some(NarrativeFacts.CitationRef.View _ as citation) -> citation
+            | _ -> NarrativeFacts.CitationRef.View reference
+
+        (provenance.FactIds |> List.map NarrativeFacts.CitationRef.Fact)
+        @ (BlockProvenance.viewCitations provenance |> List.map view)
+        |> List.distinct

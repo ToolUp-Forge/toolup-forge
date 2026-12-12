@@ -184,17 +184,19 @@ ToolUp.Platform.AI.AIProviderToolResult..ctor(System.String, System.String)
 ToolUp.Platform.AI.AIProviderToolResult.Content : System.String { get }
 ToolUp.Platform.AI.AIProviderToolResult.ToolCallId : System.String { get }
 ToolUp.Platform.AI.BlockProvenance (class)
-ToolUp.Platform.AI.BlockProvenance..ctor(System.String, System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.AI.BlockWithheld], System.String, System.String, System.String)
+ToolUp.Platform.AI.BlockProvenance..ctor(System.String, System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.AI.BlockWithheld], System.String, System.String, System.String, Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Collections.FSharpList`1[System.String]])
 ToolUp.Platform.AI.BlockProvenance.FactIds : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
 ToolUp.Platform.AI.BlockProvenance.Kind : System.String { get }
 ToolUp.Platform.AI.BlockProvenance.Metric : System.String { get }
 ToolUp.Platform.AI.BlockProvenance.Period : System.String { get }
 ToolUp.Platform.AI.BlockProvenance.Request : System.String { get }
 ToolUp.Platform.AI.BlockProvenance.TableId : System.String { get }
+ToolUp.Platform.AI.BlockProvenance.ViewCitations : Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Collections.FSharpList`1[System.String]] { get }
 ToolUp.Platform.AI.BlockProvenance.Withheld : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.AI.BlockWithheld] { get }
 ToolUp.Platform.AI.BlockProvenanceModule (class)
 ToolUp.Platform.AI.BlockProvenanceModule.TableKind : System.String (literal)
 ToolUp.Platform.AI.BlockProvenanceModule.isTable(ToolUp.Platform.AI.BlockProvenance) : System.Boolean
+ToolUp.Platform.AI.BlockProvenanceModule.viewCitations(ToolUp.Platform.AI.BlockProvenance) : Microsoft.FSharp.Collections.FSharpList`1[System.String]
 ToolUp.Platform.AI.BlockProvenanceModule.withheldTotal(ToolUp.Platform.AI.BlockProvenance) : System.Int32
 ToolUp.Platform.AI.BlockWithheld (class)
 ToolUp.Platform.AI.BlockWithheld..ctor(System.String, System.Int32)

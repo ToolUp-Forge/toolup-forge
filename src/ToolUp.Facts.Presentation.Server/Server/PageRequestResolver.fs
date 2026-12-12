@@ -492,6 +492,7 @@ module PageRequestResolver =
                                     Notes = data.Notes
                                     FactIds = data.Provenance.FactIds
                                     RunStamp = None
+                                    ViewCitations = RenderTools.viewReferences request answers
                                 })
         }
 
@@ -521,6 +522,7 @@ module PageRequestResolver =
                             Notes = result.Withheld |> List.map PipelineBlock.withheldText
                             FactIds = result.FactIds
                             RunStamp = result.RunStamp
+                            ViewCitations = []
                         }
         }
 

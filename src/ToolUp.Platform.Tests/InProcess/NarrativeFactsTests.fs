@@ -386,12 +386,42 @@ let tests =
                     TableId = "t"
                     Metric = "revenue"
                     Period = "2026-10-01"
+                    ViewCitations = Some []
                 }
 
                 Expect.equal
                     (ToolUp.Facts.Presentation.Provenance.citations provenance)
                     [ NarrativeFacts.CitationRef.Fact "f2"; NarrativeFacts.CitationRef.Fact "f1" ]
                     ""
+
+                Expect.equal
+                    (ToolUp.Facts.Presentation.Provenance.citations { provenance with ViewCitations = None })
+                    (ToolUp.Facts.Presentation.Provenance.citations provenance)
+                    "stored before blocks recorded view citations, it cites its facts as before"
+            }
+
+            test "a block mixing table reads and view reads cites both, each once, in the order served" {
+                let provenance: ToolUp.Platform.AI.BlockProvenance = {
+                    Kind = "proposed"
+                    Request = "{}"
+                    FactIds = [ "f2"; "f1"; "f2" ]
+                    Withheld = []
+                    TableId = "t"
+                    Metric = "revenue"
+                    Period = ""
+                    ViewCitations = Some [ "view:v@1/b"; "view:v@1/a"; "view:v@1/b"; "v@1/c" ]
+                }
+
+                Expect.equal
+                    (ToolUp.Facts.Presentation.Provenance.citations provenance)
+                    [
+                        NarrativeFacts.CitationRef.Fact "f2"
+                        NarrativeFacts.CitationRef.Fact "f1"
+                        NarrativeFacts.CitationRef.View "v@1/b"
+                        NarrativeFacts.CitationRef.View "v@1/a"
+                        NarrativeFacts.CitationRef.View "v@1/c"
+                    ]
+                    "the facts, then the view points; one recorded without its prefix is still a view's"
             }
 
             test "redaction drops a denied chart binding and names it withheld, keeping the chart" {

@@ -113,6 +113,16 @@ type BlockProvenance = {
     Metric: string
     /// The period the read covered, in its canonical rendering.
     Period: string
+    /// The `view:` reference of each point the block drew through a
+    /// registered view, each once, in the order the reads returned them: a
+    /// point read through a view has no fact id, and is cited by the
+    /// reference the view mints for it, which names the view's version and
+    /// the point. `Some []` for a block that drew through no view. `None`
+    /// where none were recorded: a block stored before blocks recorded them,
+    /// whose view, if it read one, cannot be recovered, or one built where
+    /// its view's references cannot be minted (in a browser). Such a block
+    /// cites its facts alone.
+    ViewCitations: string list option
 }
 
 /// Reading a `BlockProvenance`.
@@ -128,6 +138,11 @@ module BlockProvenance =
     /// The number of points withheld, across every policy.
     let withheldTotal (provenance: BlockProvenance) : int =
         provenance.Withheld |> List.sumBy (fun w -> w.Count)
+
+    /// The block's view citations; none for a block stored before blocks
+    /// recorded them.
+    let viewCitations (provenance: BlockProvenance) : string list =
+        provenance.ViewCitations |> Option.defaultValue []
 
 /// A single chunk of a multipart message. Providers iterate the
 /// list and emit one wire block per part in the vendor's native
@@ -182,8 +197,9 @@ module AIContentPart =
     /// must be paste-able into Slack / email / issue trackers, so
     /// embedded multi-MB base64 strings are unsafe / unkind /
     /// unhelpful. A table-kind block renders as a markdown table of
-    /// its provenance — what the read named and the facts it cited,
-    /// never rows the part does not hold — and any other block as a
+    /// its provenance — what the read named, the facts it cited and the
+    /// view points it cited, never rows the part does not hold — and any
+    /// other block as a
     /// placeholder naming its request.
     let exportPlaceholder (index: int) (part: AIContentPart) : string =
         match part with
@@ -201,6 +217,8 @@ module AIContentPart =
                 sprintf "| Facts | %d |" p.FactIds.Length
                 for factId in p.FactIds do
                     sprintf "| Fact | %s |" (cell factId)
+                for reference in BlockProvenance.viewCitations p do
+                    sprintf "| View | %s |" (cell reference)
                 for w in p.Withheld do
                     sprintf "| Withheld under %s | %d |" (cell w.PolicyRef) w.Count
             ]

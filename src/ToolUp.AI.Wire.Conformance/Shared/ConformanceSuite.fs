@@ -58,6 +58,17 @@ let suite =
                     BlockPartFixtures.tableExport
                     "table export")
 
+            testCase "a table block drawn through a view exports the view points it cites" (fun () ->
+                Expect.equal
+                    (AIContentPart.redactedSummary BlockPartFixtures.viewBlock)
+                    BlockPartFixtures.viewSummary
+                    "view block summary"
+
+                Expect.equal
+                    (AIContentPart.exportPlaceholder 1 BlockPartFixtures.viewBlock)
+                    BlockPartFixtures.viewExport
+                    "view block export")
+
             testCase "any other block exports as a placeholder naming its request" (fun () ->
                 Expect.equal
                     (AIContentPart.exportPlaceholder 3 BlockPartFixtures.trendBlock)

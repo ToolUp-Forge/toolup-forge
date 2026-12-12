@@ -50,6 +50,8 @@ open ToolUp.Platform.Tests.Contracts.InMemoryBlobStorage
 open ToolUp.Platform.Infra
 open ToolUp.Platform.Audit
 open ToolUp.Platform.Testing
+open ToolUp.Facts.Presentation
+open ToolUp.AI.Wire.Conformance
 
 module Dm = ToolUp.Platform.Tests.InProcess.DatasetModelRegistryTests
 module Rf = ToolUp.Platform.Tests.InProcess.FactRenderToolTests.RenderFixtures
@@ -805,8 +807,260 @@ let private inputTests =
         }
     ]
 
+// ─── A block drawn through a view cites its view ────────────────────
+//
+// A chart or table a render tool draws through a view carries the `view:`
+// references of the points it drew, so a door that judges a block's
+// citations reads the view again for its reader. The stored request names
+// the view and its arguments and nothing more: never the version, the
+// subject or the period a view citation names, so the block's provenance
+// records the minted references themselves.
+
+/// A request of `kind` over `view`'s `column`, its subjects under `prefix`,
+/// drawn at day `lastDay` (0-based) over `rangeDays` days.
+let private blockRequest
+    (kind: ToolUp.Facts.Presentation.PresentationKind)
+    (view: string)
+    (column: string)
+    (prefix: string list)
+    (lastDay: int)
+    (rangeDays: int)
+    : ToolUp.Facts.Presentation.PresentationRequest =
+    {
+        Kind = kind
+        TableId = Rf.trade.Id
+        Metrics = [ column ]
+        SubjectPrefix = prefix
+        SubjectLevel = None
+        Period = ToolUp.Facts.Presentation.PresentationPeriod.Ending(Rf.day1.AddDays(float lastDay), rangeDays)
+        CompareTo = None
+        Title = None
+        Annotations = []
+        View = Some(source view)
+    }
+
+/// The provenance of the block the render tool for `request`'s kind drew for
+/// the reader.
+let private blockOf (vw: ViewWorld) (request: ToolUp.Facts.Presentation.PresentationRequest) =
+    let tool =
+        if request.Kind = ToolUp.Facts.Presentation.PresentationKind.Table then
+            ToolUp.Facts.Presentation.RenderTool.Table
+        else
+            ToolUp.Facts.Presentation.RenderTool.Chart
+
+    let answer =
+        ToolUp.Facts.Presentation.RenderTools.answerWith
+            tool
+            vw.World.Deps
+            vw.World.Scope
+            "reader"
+            (ToolUp.Facts.Presentation.PresentationRequest.toJson request)
+        |> Async.RunSynchronously
+
+    match answer.Parts with
+    | [ ToolUp.Platform.AI.BlockPart(_, provenance) ] -> provenance
+    | other -> failtestf "expected one block, got %A (%s)" other answer.Text
+
+/// A block's citations, as a door past publication reads them.
+let private citationsOf (provenance: ToolUp.Platform.AI.BlockProvenance) =
+    ToolUp.Facts.Presentation.Provenance.citations provenance
+
+/// Whether a door that judges a block's citations shows it to the reader:
+/// only when every citation it carries is disclosable to them.
+let private shownAtDoor (vw: ViewWorld) (provenance: ToolUp.Platform.AI.BlockProvenance) : bool =
+    let door = gateOf vw [ kindOf vw ] :?> ICitationDisclosureGate
+    let citations = citationsOf provenance
+
+    let verdicts =
+        door.Disclose(vw.World.Scope, "reader", FactNarrativePublication, citations)
+        |> Async.RunSynchronously
+
+    citations
+    |> List.forall (fun c -> CitationDisclosure.verdictFor verdicts c = CitationVerdict.Disclosable)
+
+/// The one-point block: the second site's revenue on the second day.
+let private onePoint () =
+    blockRequest ToolUp.Facts.Presentation.PresentationKind.Breakdown "trade_revenue" "revenue" [ "north"; "s2" ] 1 1
+
+let private blockTests =
+    testList "a block drawn through a view cites its view" [
+
+        test "each block kind's stored request names the view, never the version or the point its citation names" {
+            let vw = viewWorld ()
+            let version = (Option.get (pageSeries vw "trade_revenue" "revenue").View).Version
+
+            for kind in
+                [
+                    ToolUp.Facts.Presentation.PresentationKind.Trend
+                    ToolUp.Facts.Presentation.PresentationKind.Breakdown
+                    ToolUp.Facts.Presentation.PresentationKind.Comparison
+                    ToolUp.Facts.Presentation.PresentationKind.Table
+                ] do
+                let label = ToolUp.Facts.Presentation.PresentationRequest.kindName kind
+                let request = blockRequest kind "trade_revenue" "revenue" [] 2 3
+                let provenance = blockOf vw request
+
+                match ToolUp.Facts.Presentation.PresentationRequest.ofJson provenance.Request with
+                | Ok stored -> Expect.equal stored.View request.View (label + ": the view and its arguments")
+                | Error e ->
+                    failtestf
+                        "%s: the stored request: %s"
+                        label
+                        (ToolUp.Facts.Presentation.PresentationRequestError.describe e)
+
+                Expect.isFalse (provenance.Request.Contains("@" + version)) (label + ": no version")
+                Expect.isFalse (provenance.Request.Contains "north") (label + ": no subject a point sits at")
+                Expect.isEmpty provenance.FactIds (label + ": a view's point has no fact id")
+        }
+
+        test "a block drawn wholly through a view cites the view point it drew" {
+            let vw = viewWorld ()
+            let provenance = blockOf vw (onePoint ())
+
+            match citationsOf provenance with
+            | [ NarrativeFacts.CitationRef.View id as citation ] ->
+                match recheck vw (NarrativeFacts.CitationRef.render citation) with
+                | ViewCitationHolds record ->
+                    Expect.equal
+                        (Some record.Value)
+                        (pointAt (pageSeries vw "trade_revenue" "revenue") "s2" 1).Value
+                        "the point the block drew"
+
+                    Expect.equal record.Subject [ "north"; "s2" ] "at its subject"
+                | other -> failtestf "the citation %s must hold, got %A" id other
+            | other -> failtestf "expected one view citation, got %A" other
+        }
+
+        test "a reader the view's rule refuses is not shown the block at a door that judges citations" {
+            let vw = viewWorld ()
+            let provenance = blockOf vw (onePoint ())
+
+            Expect.isTrue (shownAtDoor vw provenance) "shown while the reader may see the point"
+
+            vw.World.Gate.Deny [ factIdOf vw "s2" 1 ]
+
+            Expect.isFalse (shownAtDoor vw provenance) "not shown once the view's input is withheld from them"
+        }
+
+        test "a block drawn through a view records every view point it drew, and nothing else" {
+            let vw = viewWorld ()
+
+            let request =
+                blockRequest ToolUp.Facts.Presentation.PresentationKind.Trend "trade_revenue" "revenue" [] 2 3
+
+            let provenance = blockOf vw request
+            let series = pageSeries vw "trade_revenue" "revenue"
+
+            let expected =
+                series.Points
+                |> List.map (fun p -> ViewRegistry.citationOf series (source "trade_revenue") p)
+                |> List.choose Result.toOption
+
+            Expect.equal provenance.ViewCitations (Some expected) "a reference per point, in the order read"
+            Expect.hasLength expected 6 "three days of two sites"
+        }
+
+        test "a block drawn through no view cites exactly its facts" {
+            let vw = viewWorld ()
+
+            let provenance =
+                blockOf vw {
+                    blockRequest ToolUp.Facts.Presentation.PresentationKind.Trend "trade_revenue" "revenue" [] 2 3 with
+                        View = None
+                }
+
+            Expect.equal provenance.ViewCitations (Some []) "no view point"
+            Expect.hasLength provenance.FactIds 6 "a fact per point"
+
+            Expect.equal
+                (citationsOf provenance)
+                (provenance.FactIds |> List.map NarrativeFacts.CitationRef.Fact)
+                "its facts, as before"
+
+            Expect.isTrue (shownAtDoor vw provenance) "shown to a reader who may see them"
+        }
+
+        test "a block stored before blocks recorded view citations cites its facts and is not refused" {
+            let vw = viewWorld ()
+            let drawn = blockOf vw (onePoint ())
+
+            let stored = { drawn with ViewCitations = None }
+
+            Expect.isEmpty (citationsOf stored) "no fact of its own, and its view not recoverable"
+            vw.World.Gate.Deny [ factIdOf vw "s2" 1 ]
+            Expect.isTrue (shownAtDoor vw stored) "not refused: nothing it cites is withheld"
+        }
+
+        test "the view citations survive the conversation store, and the stored block is judged by them" {
+            let vw = viewWorld ()
+            let drawn = blockOf vw (onePoint ())
+            let part = ToolUp.Platform.AI.BlockPart("{}", drawn)
+            let written = JsonSerializer.Serialize([ part ], PlatformJson.options)
+
+            let reread =
+                match
+                    JsonSerializer.Deserialize<ToolUp.Platform.AI.AIContentPart list>(written, PlatformJson.options)
+                with
+                | [ ToolUp.Platform.AI.BlockPart(_, provenance) ] -> provenance
+                | other -> failtestf "one block part must read back, got %A" other
+
+            Expect.equal reread drawn "re-read as written"
+            Expect.equal (citationsOf reread) (citationsOf drawn) "citing what it cited"
+            vw.World.Gate.Deny [ factIdOf vw "s2" 1 ]
+            Expect.isFalse (shownAtDoor vw reread) "and refused once the view's input is withheld"
+        }
+
+        test "the conversation store writes and reads the pinned block literals, the legacy one included" {
+            let write parts =
+                JsonSerializer.Serialize<ToolUp.Platform.AI.AIContentPart list>(parts, PlatformJson.options)
+
+            let read (json: string) =
+                JsonSerializer.Deserialize<ToolUp.Platform.AI.AIContentPart list>(json, PlatformJson.options)
+
+            Expect.equal
+                (write [ BlockPartFixtures.viewBlock ])
+                BlockPartFixtures.viewPartsJson
+                "the view block's bytes"
+
+            Expect.equal (read BlockPartFixtures.viewPartsJson) [ BlockPartFixtures.viewBlock ] "read back"
+
+            Expect.equal
+                (read BlockPartFixtures.legacyPartsJson)
+                BlockPartFixtures.legacyParts
+                "a block with no view citations member reads as none recorded"
+        }
+
+        test "a page request over a view resolves with the view citations a block of it records" {
+            let vw = viewWorld ()
+
+            let request =
+                blockRequest ToolUp.Facts.Presentation.PresentationKind.Trend "trade_revenue" "revenue" [] 2 3
+
+            let session =
+                (PageResolutionCache None).Session(vw.World.Scope, "reader")
+                |> Async.RunSynchronously
+
+            let resolver =
+                PageRequestResolver.create
+                    session
+                    (fun () -> async.Return "viewer")
+                    vw.World.Deps
+                    vw.World.Scope
+                    "reader"
+
+            match resolver.ResolvePresentation request |> Async.RunSynchronously with
+            | Ok resolution ->
+                Expect.equal (Some resolution.ViewCitations) (blockOf vw request).ViewCitations "the block's own"
+                Expect.isNonEmpty resolution.ViewCitations "a reference per point"
+
+                Expect.stringContains (PageResolution.toJson resolution) "\"viewCitations\"" "the resolution names them"
+            | Error e -> failtestf "the page refused: %s" (PageRefusal.describe e)
+        }
+    ]
+
 let tests =
     testList "A grounded narrative cites a figure read through a declared view" [
+        blockTests
         doorTests
         contractTests
         beforeTests

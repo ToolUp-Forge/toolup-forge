@@ -799,8 +799,39 @@ let private caseEndTests =
             Expect.isTrue plainTeardownRan "the teardown a plain case registered ran when it ended")
     ]
 
+// ─── The view citations a block carries ─────────────────────────────
+
+/// What the browser's reflection decoder makes of `text` at `'T`, as the
+/// remoting proxy runs it.
+let inline private decodeAs<'T> (text: string) : 'T =
+    Fable.SimpleJson.Convert.fromJsonAs
+        (Fable.SimpleJson.SimpleJson.parseNative text)
+        (Fable.SimpleJson.Converter.createTypeInfo typeof<'T>)
+    :?> 'T
+
+let private viewCitationTests =
+    testList "the view citations a block carries" [
+        testCase "the browser reads a block drawn through a view with the view points it cites"
+        <| fun () ->
+            Expect.equal
+                (decodeAs<AIContentPart list> ToolUp.AI.Wire.Conformance.BlockPartFixtures.viewPartsJson)
+                [ ToolUp.AI.Wire.Conformance.BlockPartFixtures.viewBlock ]
+                "as the server wrote it"
+
+        testCase "the browser reads a block stored before blocks recorded view citations as none recorded"
+        <| fun () ->
+            Expect.equal
+                (decodeAs<AIContentPart list> ToolUp.AI.Wire.Conformance.BlockPartFixtures.legacyPartsJson)
+                ToolUp.AI.Wire.Conformance.BlockPartFixtures.legacyParts
+                "the stored blocks, their facts intact"
+
+        testCase "a block the browser rebuilds over its table records no view point"
+        <| fun () -> Expect.equal tableStored.ViewCitations (Some []) "drawn through no view"
+    ]
+
 let tests =
     testList "Conversation block render (Phase 1130)" [
+        viewCitationTests
         noBlockTests
         renderTests
         driftTests
