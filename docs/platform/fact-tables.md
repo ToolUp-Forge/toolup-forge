@@ -696,13 +696,17 @@ replaces and its change summary were computed against the head it opened on. Ret
 it would land a change summary the producer never saw. The refusal is data the producer acts on, as the
 default writer's stale-commit refusal is: open a run on the new head and deliver again.
 
-**Cost.** Against a commit without the guard, a commit makes four more requests on Azure Blob Storage
-and Amazon S3: a read and a write of the intent, a read of the record of the run its head names, a
-write of the fence, and a read of the head after the refresh, less the refresh mark's existence check,
-now carried in the intent. On Google Cloud Storage, where a read with its etag is two requests, it makes
-about seven more, and `WriteRows` one more. `Abandon` and a refusal each write the fence once more.
-Each is under 200 bytes. A failed or refused commit pays for its re-reads. The fence directory grows by
-one blob per run, as the run records do, and nothing lists it.
+**Cost.** Measured over the in-memory store, where a read with its etag is one request as it is on
+Azure Blob Storage and Amazon S3, a commit makes seven more requests than one without the guard: a
+read and a write of the intent, a write of the fence, a read of the record of the run its head names, a
+second read of its own run's record before writing it, a read of the head after the refresh, and a
+second read of the run's provenance (for a computed run, which has none, a miss and its existence
+probe), less the refresh mark's existence check, now carried in the intent. A run with imported
+certificates makes six more. On Google Cloud Storage, where a read with its etag is two requests, a
+commit makes about ten more, and `WriteRows` one more. `Abandon` and a refusal each write the fence
+once more. The fence and the intent are each under 200 bytes, and the head grows by about 60. A failed
+or refused commit pays for its re-reads. The fence directory grows by one blob per run, as the run
+records do, and nothing lists it.
 
 **A store without conditional writes.** Azure Blob Storage, Amazon S3, Google Cloud Storage and the
 local file store implement `IConditionalBlobStorage`, and the encrypting and resilient decorators
