@@ -11,8 +11,12 @@ open ToolUp.PublicRendering
 open ToolUp.Remoting.Json.SystemTextJson
 open ToolUp.Platform.Infra
 open ToolUp.Platform.Compose
+open ToolUp.Platform.VectorKnowledgeTypes
+open ToolUp.Platform.Tests.Contracts
 
-// ─── Phase 521 — fact-referencing narrative `Metric` spans ───────────
+module Doors = ToolUp.Platform.Tests.InProcess.CitationDoorFixtures
+
+// ─── Fact-referencing narrative `Metric` spans ───────────────────────
 //
 // Covers the additive `InlineSpan.Metric.factRef` field: wire round-trip
 // with / without a ref, renderer pass-through (HTML `data-fact` / Markdown
@@ -44,8 +48,65 @@ let private jsonOptions = PlatformJson.options
 let private seed (store: INarrativeStore) (moduleId: string) (doc: NarrativeDocument) : NarrativeId =
     store.Publish("s1", moduleId, None, doc) |> Async.RunSynchronously
 
+/// The citation gate a lone fact disclosure gate stands in as, and the same
+/// with a session verifier composed: Facts judged by the fact gate, a
+/// session's commitment by the verifier, every other kind not judged.
+let private factGateHarness (sessions: ISessionCitationVerifier option) () =
+    let facts =
+        Doors.presetFacts (Map.ofList [ "f-ok", FactDisclosable; "f-secret", FactNotDisclosable "Internal" ])
+
+    let session = NarrativeFacts.CitationRef.Session("sess-1", "c0ffee")
+    let refused = NarrativeFacts.CitationRef.Session("sess-2", "c0ffee")
+
+    let others = [
+        NarrativeFacts.CitationRef.Calc "margin"
+        NarrativeFacts.CitationRef.Forecast "weekly"
+        NarrativeFacts.CitationRef.ModelledFact "mf-1"
+        NarrativeFacts.CitationRef.View "trading/revenue"
+        NarrativeFacts.CitationRef.Knowledge "policies/doc@1#0"
+    ]
+
+    let harness: ICitationDisclosureGateContract.CitationDisclosureGateHarness = {
+        Gate = CitationDisclosure.withSessions sessions (CitationDisclosure.ofFactGate facts)
+        Scope = TestScope.resolved "s1"
+        Principal = "reader"
+        Surface = FactRetrieval
+        Disclosable = [ NarrativeFacts.CitationRef.Fact "f-ok" ]
+        Withheld = [ NarrativeFacts.CitationRef.Fact "f-secret" ]
+        Unjudged = others @ [ session ]
+    }
+
+    match sessions with
+    | None -> harness
+    | Some _ -> {
+        harness with
+            Disclosable = harness.Disclosable @ [ session ]
+            Withheld = harness.Withheld @ [ refused ]
+            Unjudged = others
+      }
+
+/// A verifier holding the one commitment of `sess-1`, and withholding the
+/// commitments of any other session.
+let private oneSession =
+    { new ISessionCitationVerifier with
+        member _.Verify(_, _, _, sessionId, _) =
+            async.Return(
+                if sessionId = "sess-1" then
+                    CitationVerdict.Disclosable
+                else
+                    CitationVerdict.Withheld "session-scope"
+            )
+    }
+
+let private gateContractTests =
+    testList "the citation gate contract" [
+        ICitationDisclosureGateContract.tests "CitationDisclosure.ofFactGate" (factGateHarness None)
+        ICitationDisclosureGateContract.tests "CitationDisclosure.withSessions" (factGateHarness (Some oneSession))
+    ]
+
 let tests =
     testList "Phase 521 fact-referencing narratives" [
+        gateContractTests
 
         // ─── Wire round-trip (STJ / FableConverters) ─────────────────
         test "a fact-less Metric span round-trips through the wire unchanged" {
@@ -118,7 +179,7 @@ let tests =
             Expect.isFalse (html.Contains "<strong></strong>") "empty strong is not emitted"
         }
 
-        // ─── metricGridWithFacts (Phase 521.B) ───────────────────────
+        // ─── metricGridWithFacts ──────────────────────────────────────
         test
             "metricGridWithFacts emits fact-referencing value spans; a None row is byte-identical to the fact-less grid" {
             match
@@ -144,7 +205,7 @@ let tests =
             | other -> failtestf "expected KeyValueGrid, got %A" other
         }
 
-        // ─── Fact-reference walk (Phase 521.C/D primitive) ───────────
+        // ─── Fact-reference walk ──────────────────────────────────────
         test "factRefs / cites collect referenced fact ids across spans, links and table cells" {
             let doc =
                 docOf [
@@ -179,7 +240,7 @@ let tests =
                 "only the Some-ref is collected"
         }
 
-        // ─── staleFlags on a seeded supersession chain (Phase 521.C) ──
+        // ─── staleFlags on a seeded supersession chain ─────────────────
         test "staleFlags flags exactly the cited-and-superseded facts, carrying the superseding head" {
             let doc =
                 docOf [
@@ -232,4 +293,141 @@ let tests =
 
             Expect.isEmpty none "an empty superseded set flags nothing"
         }
+
+        testList "the citation algebra" [
+            let seven = [
+                NarrativeFacts.CitationRef.Fact "f-abc"
+                NarrativeFacts.CitationRef.Calc "margin-ratio"
+                NarrativeFacts.CitationRef.Forecast "weekly-trend"
+                NarrativeFacts.CitationRef.ModelledFact "mf-1"
+                NarrativeFacts.CitationRef.View "trading/revenue@site=s2;day=2026-10-02"
+                NarrativeFacts.CitationRef.Knowledge "policies/doc-trading@1#1"
+                NarrativeFacts.CitationRef.Session("sess-1", "c0ffee")
+            ]
+
+            test "each of the seven kinds renders as the reference it reads back from" {
+                for citation in seven do
+                    Expect.equal
+                        (NarrativeFacts.CitationRef.tryParse (NarrativeFacts.CitationRef.render citation))
+                        (Some citation)
+                        (NarrativeFacts.CitationRef.render citation)
+
+                Expect.equal
+                    (seven |> List.map NarrativeFacts.CitationRef.render)
+                    [
+                        "f-abc"
+                        "calc:margin-ratio"
+                        "fcst:weekly-trend"
+                        "mfact:mf-1"
+                        "view:trading/revenue@site=s2;day=2026-10-02"
+                        "knowledge:policies/doc-trading@1#1"
+                        "session:sess-1:c0ffee"
+                    ]
+                    "the written forms"
+            }
+
+            test "a reference of no kind the algebra reads does not parse" {
+                for reference in [ "wiki:page"; "calc:"; "session:sess-1"; "session::c0ffee"; "session:sess-1:" ] do
+                    Expect.equal (NarrativeFacts.CitationRef.tryParse reference) None reference
+
+                Expect.equal
+                    (NarrativeFacts.CitationRef.parseAll [ "f1"; "wiki:page"; "calc:c" ])
+                    ([ NarrativeFacts.CitationRef.Fact "f1"; NarrativeFacts.CitationRef.Calc "c" ], [ "wiki:page" ])
+                    "the readable and the unreadable, apart"
+            }
+
+            test "chunk metadata carries every kind losslessly, and still reads a bare fact list" {
+                let awkward = NarrativeFacts.CitationRef.Knowledge "notes/a,b%2C@1#0"
+                let all = seven @ [ awkward ]
+                let encoded = NarrativeFacts.CitationRef.encodeMetadata all
+
+                Expect.equal (NarrativeFacts.CitationRef.decodeMetadata encoded) (all |> List.map Ok) "round trip"
+
+                Expect.equal
+                    (NarrativeFacts.CitationRef.decodeMetadata "f1, f2")
+                    [
+                        Ok(NarrativeFacts.CitationRef.Fact "f1")
+                        Ok(NarrativeFacts.CitationRef.Fact "f2")
+                    ]
+                    "the legacy bare fact list"
+
+                Expect.isError
+                    (NarrativeFacts.CitationRef.decodeMetadata "wiki:page" |> List.head)
+                    "an unreadable entry"
+            }
+
+            test "a chart's bindings are references wherever the chart sits" {
+                let chart refs =
+                    Component("line-chart", Map.ofList [ NarrativeFacts.FactRefsProp, refs; "title", "T" ])
+
+                let doc =
+                    docOf [
+                        chart "f1, calc:c"
+                        Card {
+                            Heading = None
+                            Image = None
+                            Body = [ Tabs [ "a", [ chart "view:v;f2" ] ] ]
+                        }
+                        Accordion [ "b", [ chart "knowledge:k" ] ]
+                    ]
+
+                Expect.equal
+                    (NarrativeFacts.factRefs doc)
+                    (Set.ofList [ "f1"; "calc:c"; "view:v"; "f2"; "knowledge:k" ])
+                    "every binding, nested or not"
+            }
+
+            test "a block's provenance cites each fact it served, once, in order" {
+                let provenance: ToolUp.Platform.AI.BlockProvenance = {
+                    Kind = "table"
+                    Request = "{}"
+                    FactIds = [ "f2"; "f1"; "f2" ]
+                    Withheld = []
+                    TableId = "t"
+                    Metric = "revenue"
+                    Period = "2026-10-01"
+                }
+
+                Expect.equal
+                    (ToolUp.Facts.Presentation.Provenance.citations provenance)
+                    [ NarrativeFacts.CitationRef.Fact "f2"; NarrativeFacts.CitationRef.Fact "f1" ]
+                    ""
+            }
+
+            test "redaction drops a denied chart binding and names it withheld, keeping the chart" {
+                let doc =
+                    docOf [
+                        Card {
+                            Heading = None
+                            Image = None
+                            Body = [ Component("bar-chart", Map.ofList [ "factRefs", "f1,f2"; "title", "T" ]) ]
+                        }
+                        Component("bar-chart", Map.ofList [ "factRefs", "f2" ])
+                    ]
+
+                let redacted =
+                    NarrativeFacts.redactDeniedFacts (Map.ofList [ "f2", "Internal" ]) doc
+
+                match redacted.Sections.Head.Elements with
+                | [ Card {
+                             Body = [ Component("bar-chart", kept) ]
+                         }
+                    Component("bar-chart", emptied) ] ->
+                    Expect.equal kept.["factRefs"] "f1" "the permitted binding stays"
+                    Expect.equal kept.["title"] "T" "the chart's other props stay"
+
+                    Expect.equal
+                        kept.[NarrativeFacts.WithheldProp]
+                        (NarrativeFacts.notDisclosableMarker "Internal")
+                        "the withheld binding is named by policy"
+
+                    Expect.isFalse (emptied.ContainsKey "factRefs") "a chart with no permitted binding binds nothing"
+                    Expect.isTrue (emptied.ContainsKey NarrativeFacts.WithheldProp) "and says why"
+                | other -> failtestf "the document's shape changed: %A" other
+
+                Expect.isEmpty
+                    (NarrativeFacts.factRefs redacted |> Set.filter ((=) "f2"))
+                    "the denied id is bound nowhere"
+            }
+        ]
     ]

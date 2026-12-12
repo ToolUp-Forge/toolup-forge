@@ -1851,6 +1851,7 @@ let aiAssistantApi
                     AnswerVerifier.scopedFacts turn.Contribution.RetrievedSources
                     @ (factResults |> List.collect AnswerVerifier.toolResultFacts)
                 Subjects = factResults |> List.collect AnswerVerifier.toolResultSubjects |> Map.ofList
+                PeriodStarts = factResults |> List.collect AnswerVerifier.toolResultPeriodStarts |> Map.ofList
                 References = references
                 Question = turn.Request.Content
                 ResultCounts = contents |> List.collect AnswerVerifier.toolResultCounts

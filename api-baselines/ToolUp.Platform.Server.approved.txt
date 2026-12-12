@@ -761,6 +761,37 @@ ToolUp.Platform.Compose.CitableReferenceResolution+Tags.CitableReferenceCurrent 
 ToolUp.Platform.Compose.CitableReferenceResolution+Tags.CitableReferenceSuperseded : System.Int32 (literal)
 ToolUp.Platform.Compose.CitableReferenceResolution+Tags.CitableReferenceUnresolved : System.Int32 (literal)
 ToolUp.Platform.Compose.CitableReferenceResolution+Tags.CitableReferenceWithheld : System.Int32 (literal)
+ToolUp.Platform.Compose.CitationDisclosure (class)
+ToolUp.Platform.Compose.CitationDisclosure.describe(ToolUp.Platform.Narrative.NarrativeFacts+CitationRef, ToolUp.Platform.Compose.CitationVerdict) : System.String
+ToolUp.Platform.Compose.CitationDisclosure.judge(Microsoft.FSharp.Core.FSharpOption`1[System.Tuple`2[ToolUp.Platform.Compose.ICitationDisclosureGate, ToolUp.Platform.ResolvedScope]], System.String, ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Narrative.NarrativeFacts+CitationRef]) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpMap`2[ToolUp.Platform.Narrative.NarrativeFacts+CitationRef, ToolUp.Platform.Compose.CitationVerdict]]
+ToolUp.Platform.Compose.CitationDisclosure.ofFactGate(ToolUp.Platform.VectorKnowledgeTypes+IFactDisclosureGate) : ToolUp.Platform.Compose.ICitationDisclosureGate
+ToolUp.Platform.Compose.CitationDisclosure.uncomposed(ToolUp.Platform.Narrative.NarrativeFacts+CitationRef) : ToolUp.Platform.Compose.CitationVerdict
+ToolUp.Platform.Compose.CitationDisclosure.ungated(ToolUp.Platform.Narrative.NarrativeFacts+CitationRef) : ToolUp.Platform.Compose.CitationVerdict
+ToolUp.Platform.Compose.CitationDisclosure.verdictFor(Microsoft.FSharp.Collections.FSharpMap`2[ToolUp.Platform.Narrative.NarrativeFacts+CitationRef, ToolUp.Platform.Compose.CitationVerdict], ToolUp.Platform.Narrative.NarrativeFacts+CitationRef) : ToolUp.Platform.Compose.CitationVerdict
+ToolUp.Platform.Compose.CitationDisclosure.withSessions(Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Compose.ISessionCitationVerifier], ToolUp.Platform.Compose.ICitationDisclosureGate) : ToolUp.Platform.Compose.ICitationDisclosureGate
+ToolUp.Platform.Compose.CitationVerdict (class)
+ToolUp.Platform.Compose.CitationVerdict.Disclosable : ToolUp.Platform.Compose.CitationVerdict { get }
+ToolUp.Platform.Compose.CitationVerdict.IsDisclosable : System.Boolean { get }
+ToolUp.Platform.Compose.CitationVerdict.IsKindUncomposed : System.Boolean { get }
+ToolUp.Platform.Compose.CitationVerdict.IsSessionVerifierUncomposed : System.Boolean { get }
+ToolUp.Platform.Compose.CitationVerdict.IsSuperseded : System.Boolean { get }
+ToolUp.Platform.Compose.CitationVerdict.IsUnresolved : System.Boolean { get }
+ToolUp.Platform.Compose.CitationVerdict.IsWithheld : System.Boolean { get }
+ToolUp.Platform.Compose.CitationVerdict.SessionVerifierUncomposed : ToolUp.Platform.Compose.CitationVerdict { get }
+ToolUp.Platform.Compose.CitationVerdict.Superseded : ToolUp.Platform.Compose.CitationVerdict { get }
+ToolUp.Platform.Compose.CitationVerdict.Tag : System.Int32 { get }
+ToolUp.Platform.Compose.CitationVerdict.Unresolved : ToolUp.Platform.Compose.CitationVerdict { get }
+ToolUp.Platform.Compose.CitationVerdict+KindUncomposed (class)
+ToolUp.Platform.Compose.CitationVerdict+KindUncomposed.kind : System.String { get }
+ToolUp.Platform.Compose.CitationVerdict+Tags (class)
+ToolUp.Platform.Compose.CitationVerdict+Tags.Disclosable : System.Int32 (literal)
+ToolUp.Platform.Compose.CitationVerdict+Tags.KindUncomposed : System.Int32 (literal)
+ToolUp.Platform.Compose.CitationVerdict+Tags.SessionVerifierUncomposed : System.Int32 (literal)
+ToolUp.Platform.Compose.CitationVerdict+Tags.Superseded : System.Int32 (literal)
+ToolUp.Platform.Compose.CitationVerdict+Tags.Unresolved : System.Int32 (literal)
+ToolUp.Platform.Compose.CitationVerdict+Tags.Withheld : System.Int32 (literal)
+ToolUp.Platform.Compose.CitationVerdict+Withheld (class)
+ToolUp.Platform.Compose.CitationVerdict+Withheld.policyRef : System.String { get }
 ToolUp.Platform.Compose.ClassifiedCompositionRule (class)
 ToolUp.Platform.Compose.ClassifiedCompositionRule..ctor(System.String, ToolUp.Platform.Compose.CompositionDefectSeverity, System.String, ToolUp.Platform.Compose.CompositionRuleClass)
 ToolUp.Platform.Compose.ClassifiedCompositionRule.Class : ToolUp.Platform.Compose.CompositionRuleClass { get }
@@ -3464,6 +3495,8 @@ ToolUp.Platform.Compose.HotSwapOutcome+Tags.SwapRolledBack : System.Int32 (liter
 ToolUp.Platform.Compose.ICitableReferenceKind (interface)
 ToolUp.Platform.Compose.ICitableReferenceKind.Kind : System.String { get }
 ToolUp.Platform.Compose.ICitableReferenceKind.Resolve(System.String, System.String, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[ToolUp.Platform.Compose.CitableReferenceResolution]
+ToolUp.Platform.Compose.ICitationDisclosureGate (interface)
+ToolUp.Platform.Compose.ICitationDisclosureGate.Disclose(ToolUp.Platform.ResolvedScope, System.String, ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Narrative.NarrativeFacts+CitationRef]) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpMap`2[ToolUp.Platform.Narrative.NarrativeFacts+CitationRef, ToolUp.Platform.Compose.CitationVerdict]]
 ToolUp.Platform.Compose.ICompositionCapabilityGate (interface)
 ToolUp.Platform.Compose.ICompositionCapabilityGate.Check(ToolUp.Platform.ComponentId, ToolUp.Platform.CompanionCapability) : ToolUp.Platform.Compose.CapabilityGateDecision
 ToolUp.Platform.Compose.ICountersignatureRegistry (interface)
@@ -3572,6 +3605,8 @@ ToolUp.Platform.Compose.IServerHost.App : Microsoft.FSharp.Core.FSharpOption`1[M
 ToolUp.Platform.Compose.IServerHost.Host : Microsoft.Extensions.Hosting.IHost { get }
 ToolUp.Platform.Compose.IServerHost.Invoke(Microsoft.AspNetCore.Http.HttpContext) : System.Threading.Tasks.Task
 ToolUp.Platform.Compose.IServerHost.RunBlocking() : System.Int32
+ToolUp.Platform.Compose.ISessionCitationVerifier (interface)
+ToolUp.Platform.Compose.ISessionCitationVerifier.Verify(ToolUp.Platform.ResolvedScope, System.String, ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface, System.String, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[ToolUp.Platform.Compose.CitationVerdict]
 ToolUp.Platform.Compose.ITenantLifecycle (interface)
 ToolUp.Platform.Compose.ITenantLifecycle.Name : System.String { get }
 ToolUp.Platform.Compose.ITenantLifecycle.OnDeprovisioned(System.String, ToolUp.Platform.UserId) : Microsoft.FSharp.Control.FSharpAsync`1[ToolUp.Platform.LifecycleHookResult]

@@ -23,6 +23,8 @@ open ToolUp.Platform.Audit
 open ToolUp.Platform.Compose
 open ToolUp.Platform.Testing
 
+module Doors = ToolUp.Platform.Tests.InProcess.CitationDoorFixtures
+
 // ─── Authorised narrative calculations ──────────────────
 //
 // A grounded report states a derived figure only as a `calc:` reference the
@@ -859,8 +861,62 @@ let signingTests =
         }
     ]
 
+let doorTests =
+    testList "the doors past publication" [
+
+        testCaseAsync
+            "a calculation commits and is retrieved while its inputs are disclosable, and is withheld at both once one is not"
+        <| async {
+            let f = fixture ()
+            let september, october = revenueMonths f
+
+            let reference, value =
+                requested f calculations (Some registry) "revenue-change" [ september.FactId; october.FactId ]
+
+            let gateUnder disclosure =
+                FactNarrativeGroundingGate.createWithCalculations
+                    calculations
+                    f.Store
+                    disclosure
+                    (Some registry)
+                    []
+                    f.Issuer
+                :?> ICitationDisclosureGate
+
+            let scope = TestScope.resolved f.Scope
+
+            let! permitted = Doors.throughBothDoors (Some(gateUnder f.Disclosure)) scope "analyst" value reference
+
+            Expect.equal
+                permitted.Committed
+                (Ok(
+                    NarrativeFacts.CitationRef.encodeMetadata [ NarrativeFacts.CitationRef.Calc(reference.Substring 5) ]
+                ))
+                "committed, its chunk carrying the calculation"
+
+            Expect.isTrue permitted.Retrieved "and retrieved"
+
+            let denying =
+                Doors.presetFacts (
+                    Map.ofList [
+                        september.FactId, FactNotDisclosable "Internal"
+                        october.FactId, FactDisclosable
+                    ]
+                )
+
+            let! withheld = Doors.throughBothDoors (Some(gateUnder denying)) scope "analyst" value reference
+
+            match withheld.Committed with
+            | Error reason -> Expect.stringContains reason "(policy Internal)" "refused under the input's policy"
+            | Ok _ -> failtest "a calculation over a withheld input was committed"
+
+            Expect.isFalse withheld.Retrieved "and its chunk is not retrieved"
+        }
+    ]
+
 let tests =
     testList "Phase 1180 — authorised narrative calculations" [
+        doorTests
         declarationTests
         differentialTests
         gateTests

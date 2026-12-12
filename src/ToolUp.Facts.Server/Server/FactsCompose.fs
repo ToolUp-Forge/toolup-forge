@@ -793,6 +793,18 @@ module FactsCompose =
                     )
                     :> INarrativeGroundingGate)
             )
+            // The same gate judges every kind a narrative cites at the doors
+            // past publication — the knowledge-base commit and retrieval —
+            // with a session's query commitments judged by the
+            // `ISessionCitationVerifier` a deployment registers (none: each
+            // one fails closed).
+            .AddSingleton<ICitationDisclosureGate>(
+                Func<IServiceProvider, ICitationDisclosureGate>(fun sp ->
+                    match sp.GetRequiredService<INarrativeGroundingGate>() with
+                    | :? ICitationDisclosureGate as gate ->
+                        CitationDisclosure.withSessions (tryService<ISessionCitationVerifier> sp) gate
+                    | _ -> CitationDisclosure.ofFactGate (sp.GetRequiredService<IFactDisclosureGate>()))
+            )
 
     // ─── Reactive recomputation ───────────────────────────────────────
     //
