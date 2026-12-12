@@ -137,11 +137,20 @@ let! url = ContentPreview.issuePreviewToken shareTokenStore scopeId "case-studie
 ```
 
 The `/preview` route (mounted automatically by the PublicRendering
-companion, before the catch-all page handler) validates the token and
-renders the referenced page **bypassing the visibility filter** — so an
-editor previews a Draft — with `noindex` / `no-store` headers. No token,
-an invalid/expired token, or no `IShareTokenStore` → the route declines
-(404). The page is never reachable without a valid signature (GP 4).
+companion, before the catch-all page handler) validates the token, reads
+the referenced page **in the token's scope**, and renders it **bypassing
+the visibility filter** — so an editor previews a Draft — with `noindex` /
+`no-store` headers. It does not bypass the page's audience: a link conveys
+its scope, never a role, so a `ClientGated` page previews only for its own
+scope and a page restricted to roles or to publication readers answers
+`403`. No token, an invalid/expired token, or no `IShareTokenStore` → the
+route declines (404). The page is never reachable without a valid
+signature (GP 4).
+
+`ContentPreview.mintPreviewLink` mints a link for a caller who holds the
+`content:can-approve` role — a module permission of that name, or an
+identity-provider role of that name — or is a platform admin. A deployment
+that configured no module permissions grants the role to nobody.
 
 ## Authoring admin API
 

@@ -27,7 +27,7 @@ open ToolUp.Platform.Jobs
 open ToolUp.Platform.Compose
 open ToolUp.Platform.Testing
 
-// ─── Phase 89 — content-type bridge (FormSchema/Submission → PublicPage)
+// ─── Content-type bridge (FormSchema/Submission → PublicPage) ──────────
 //
 // The CMS cornerstone: a content type IS a `FormSchema`, a content entry
 // IS a `Submission`, and `ContentTypeBridge.project` validates the entry
@@ -104,7 +104,7 @@ let private mkPageStore (dir: TempDir) : IEntityStore =
     registry.Register<PublicPageEntity>(PublicPageEntity.registration)
     BlobEntityStore(dos, blob, registry, (NoOpAuditLog())) :> IEntityStore
 
-// ─── Phase 198 — draft preview-link minting ───────────────────────────
+// ─── Draft preview-link minting ───────────────────────────────────────
 
 let private mkShareTokenStore () : IShareTokenStore =
     let blob = InMemoryBlobStorage.InMemoryBlobStorage() :> IBlobStorage
@@ -150,7 +150,7 @@ let private claimBearer =
 
 /// Fixtures that need the Giraffe / ASP.NET surface. Scoped to a nested
 /// module so `Giraffe.ViewEngine`'s element functions (`body`, `summary`,
-/// `title`, …) do not shadow anything in the Phase 89 tests above.
+/// `title`, …) do not shadow anything in the tests above.
 module private PreviewRoute =
     open System.Threading.Tasks
     open Microsoft.AspNetCore.Http
@@ -175,7 +175,7 @@ module private PreviewRoute =
             member _.GetPageInContext(slug, _ctx) = async { return Map.tryFind slug bySlug }
         }
 
-    /// Drive the SHIPPED Phase 89 `/preview` route once, against the
+    /// Drive the SHIPPED `/preview` route once, against the
     /// deployment's real `IShareTokenStore` (or none). Returns the status
     /// code the route set — `None` when the handler DECLINED, which in a
     /// live pipeline falls through to a 404 — plus the response body.
@@ -318,7 +318,7 @@ let tests =
             | Error e -> failtestf "expected Ok, got %A" e
         }
 
-        // ─── Lifecycle (Phase 89) ─────────────────────────────────────
+        // ─── Lifecycle ────────────────────────────────────────────────
         test "isPubliclyVisible gates serving by publish status" {
             Expect.isTrue (PublicPage.isPubliclyVisible now (pageWith Published "p")) "published is visible"
             Expect.isFalse (PublicPage.isPubliclyVisible now (pageWith PublishStatus.Draft "p")) "draft is hidden"
@@ -411,7 +411,7 @@ let tests =
             | Error err -> failtestf "due page missing: %A" err
         }
 
-        // ─── Versioning (Phase 89) ────────────────────────────────────
+        // ─── Versioning ───────────────────────────────────────────────
         testCaseAsync "page revisions list, read, and restore append-only"
         <| async {
             use dir = TempDir.create "cms-test"
@@ -457,7 +457,7 @@ let tests =
             | Error e -> failtestf "current failed: %A" e
         }
 
-        // ─── Shareable preview links (Phase 89) ───────────────────────
+        // ─── Shareable preview links ──────────────────────────────────
         testCaseAsync "a preview token grants PublicPage access for its slug"
         <| async {
             let blob = InMemoryBlobStorage.InMemoryBlobStorage() :> IBlobStorage
@@ -479,7 +479,7 @@ let tests =
                 | Error e -> failtestf "validate failed: %A" e
         }
 
-        // ─── Authoring admin API (Phase 89) ───────────────────────────
+        // ─── Authoring admin API ──────────────────────────────────────
         testCaseAsync "content admin API saves, lists, and transitions pages"
         <| async {
             use dir = TempDir.create "cms-test"
@@ -519,9 +519,9 @@ let tests =
             Expect.isGreaterThanOrEqual (List.length revisions) 2 "intro has at least two revisions"
         }
 
-        // ─── Draft preview-link minting (Phase 198) ───────────────────
+        // ─── Draft preview-link minting ───────────────────────────────
         //
-        // The admin half of the Phase 89 preview surface. The load-
+        // The admin half of the preview surface. The load-
         // bearing property across these cases is that there is ONE
         // preview-token format: everything minted here is validated by
         // the shipped `/preview` route, unmodified.
@@ -632,10 +632,10 @@ let tests =
             | Error PreviewLinkDecline.PreviewsNotEnabled -> ()
             | other -> failtestf "expected PreviewsNotEnabled, got %A" other
 
-            // …and the Phase 89 route behaves exactly as before: it
+            // …and the route behaves as with previews disabled: it
             // declines, so the request 404s like any unknown path.
             let status, _ = PreviewRoute.run None [ draft ] "anything"
-            Expect.equal status None "the route declines with no store registered, as pre-198"
+            Expect.equal status None "the route declines with no store registered"
         }
 
         testCaseAsync "a caller without the approval role is denied, and nothing is minted"
@@ -672,11 +672,12 @@ let tests =
 
             Expect.isFalse (ContentPreview.canMintPreviewLink nonApprover) "a configured non-approver may not mint"
 
-            // GP 11 — a deployment that never configured RBAC is not
-            // silently locked out of its own authoring surface.
-            Expect.isTrue
+            // Minting bypasses the publish-visibility filter, so the role
+            // must be stated: a deployment that never configured RBAC
+            // grants it to nobody.
+            Expect.isFalse
                 (ContentPreview.canMintPreviewLink (AccessContexts.forSubject (TeamMember("editor-1", previewScope))))
-                "an authenticated editor in an unconfigured-RBAC deployment may mint"
+                "an authenticated editor in an unconfigured-RBAC deployment may not mint"
         }
 
         testCaseAsync "an unmintable request is a typed InvalidRequest, never an exception"

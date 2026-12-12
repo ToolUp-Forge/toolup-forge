@@ -353,6 +353,7 @@
         <Compile Include="InProcess\MultiSiteTests.fs" />
         <Compile Include="InProcess\StructuredDataConformanceTests.fs" />
         <Compile Include="InProcess\GatedSsrTests.fs" />
+        <Compile Include="InProcess\PublicRenderingIsolationTests.fs" />
         <Compile Include="InProcess\DirectoryRoleApiGrantTests.fs" />
         <Compile Include="InProcess\KnowledgeSurfaceTests.fs" />
         <Compile Include="InProcess\KnowledgeOriginalRetrievalTests.fs" />

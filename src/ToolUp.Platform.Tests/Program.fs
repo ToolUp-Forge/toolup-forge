@@ -383,6 +383,7 @@ let private registeredTests =
         MultiSiteTests.tests
         StructuredDataConformanceTests.tests
         GatedSsrTests.tests
+        PublicRenderingIsolationTests.tests
         DirectoryRoleApiGrantTests.tests
         KnowledgeSurfaceTests.tests
         KnowledgeOriginalRetrievalTests.tests
