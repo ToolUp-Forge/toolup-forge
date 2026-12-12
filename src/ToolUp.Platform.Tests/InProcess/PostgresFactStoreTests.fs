@@ -2837,3 +2837,318 @@ let tests =
             ptestCase "skipped — TOOLUP_TEST_POSTGRES not set" <| fun _ -> ()
         ]
     | conn -> liveTests conn
+
+// ─── The id migration re-keys the disclosure-taint index ────────────
+//
+// `FactStoreMigration.migrateIds` moves a scope's rows onto their
+// recomputed ids, and the scope's `<table>_taint` rows move with them in
+// the same transaction: each node under its fact's new id, each `fact:`
+// input a node names following the fact it names, and no node left under an
+// id the table no longer holds. The taint walk then answers every fact
+// exactly as it did before the move, and nothing is left for a read to heal.
+
+/// The policy the restricted fact is classified under, declared as
+/// taint-propagating so the walk carries it downstream.
+[<Literal>]
+let private RekeyPolicy = "board-only"
+
+let private rekeyTaintConfig =
+    DisclosureTaintConfig.ofLists [
+        {
+            PolicyRef = RekeyPolicy
+            Mode = TaintPropagating
+            PermitSurfaces = []
+            ContributorScope = None
+        }
+    ] []
+
+/// The policies the walk carries into `factId` over `index`.
+let private inheritedAt (index: DisclosureTaintIndex) (factId: string) : string list =
+    (DisclosureTaint.analyzeIndex rekeyTaintConfig index (DisclosureTaintIndex.upstream index) factId)
+        .InheritedPolicyRefs
+
+let private taintRekeyLive (conn: string) =
+    let dataSource = NpgsqlDataSource.Create conn
+    let taintTable = TestTable + "_taint"
+
+    let store () =
+        PostgresFactStore.createWithDataSource
+            dataSource
+            liveOptions
+            (InMemoryEventStore.InMemoryEventStore())
+            None
+            (fun () -> DateTime.UtcNow)
+
+    let run (sql: string) (bind: (string * obj) list) = async {
+        use cmd = dataSource.CreateCommand sql
+
+        for name, value in bind do
+            cmd.Parameters.AddWithValue(name, value) |> ignore
+
+        let! _ = cmd.ExecuteNonQueryAsync() |> Async.AwaitTask
+        ()
+    }
+
+    let pairs (sql: string) (scope: string) = async {
+        use cmd = dataSource.CreateCommand sql
+        cmd.Parameters.AddWithValue("scope", scope) |> ignore
+        use! reader = cmd.ExecuteReaderAsync() |> Async.AwaitTask
+        let rows = ResizeArray<string * string>()
+
+        let rec loop () = async {
+            let! more = reader.ReadAsync() |> Async.AwaitTask
+
+            if more then
+                rows.Add((reader.GetString 0, reader.GetString 1))
+                return! loop ()
+        }
+
+        do! loop ()
+        return List.ofSeq rows
+    }
+
+    // The scope's taint rows exactly as stored, read past the store, whose
+    // own read records a node for any fact that has none.
+    let taintRows (scope: string) = async {
+        let! rows = pairs (sprintf "SELECT fact_id, node FROM %s WHERE scope = @scope" taintTable) scope
+
+        return
+            rows
+            |> List.map (fun (factId, node) ->
+                factId,
+                JsonSerializer.Deserialize<DisclosureTaintNode>(
+                    node,
+                    ToolUp.Remoting.Json.SystemTextJson.PlatformJson.options
+                ))
+            |> Map.ofList
+    }
+
+    let factIds (scope: string) = async {
+        let! rows = pairs (sprintf "SELECT fact_id, payload FROM %s WHERE scope = @scope" TestTable) scope
+        return rows |> List.map fst |> Set.ofList
+    }
+
+    let indexOf (rows: Map<string, DisclosureTaintNode>) =
+        DisclosureTaintIndex.ofEntries (Map.toList rows)
+
+    let assertFact (target: PostgresFactStore) (scope: string) (draft: FactDraft) = async {
+        match! (target :> IFactStore).Assert(TestScope.resolved scope, draft) with
+        | Ok fact -> return fact
+        | Error e -> return failtestf "assert: %s" (FactStoreError.describe e)
+    }
+
+    // Put a stored fact back under its legacy id, as a store that predates
+    // the canonical frame left it: its row (id and payload, the legacy
+    // saved shape) and its taint node's key.
+    let toLegacy (scope: string) (fact: Fact) = async {
+        let legacy = {
+            fact with
+                FactId = IFactStoreContract.legacyFactId fact
+        }
+
+        do!
+            run (MigrationSql.rekeyRow TestTable) [
+                "scope", box scope
+                "from", box fact.FactId
+                "to", box legacy.FactId
+                "supersedes", box DBNull.Value
+                "payload", box (JsonSerializer.Serialize(legacy, FactStorageJson.options))
+            ]
+
+        do!
+            run (sprintf "UPDATE %s SET fact_id = @to WHERE scope = @scope AND fact_id = @from" taintTable) [
+                "scope", box scope
+                "from", box fact.FactId
+                "to", box legacy.FactId
+            ]
+
+        return legacy
+    }
+
+    // A second copy of a stored fact under its legacy id, row and node: a
+    // scope an interrupted earlier move left holding both. The copy is not
+    // its lineage's head; the row under the recomputed id is.
+    let duplicateUnderLegacy (scope: string) (fact: Fact) = async {
+        let legacy = IFactStoreContract.legacyFactId fact
+
+        let copy (table: string) (setPayload: bool) =
+            let payload =
+                if setPayload then
+                    ", is_head = false, payload = @payload"
+                else
+                    ""
+
+            run
+                (sprintf
+                    "CREATE TEMP TABLE IF NOT EXISTS rekey_copy AS SELECT * FROM %s WITH NO DATA; TRUNCATE rekey_copy; INSERT INTO rekey_copy SELECT * FROM %s WHERE scope = @scope AND fact_id = @from; UPDATE rekey_copy SET fact_id = @to%s; INSERT INTO %s SELECT * FROM rekey_copy; DROP TABLE rekey_copy"
+                    table
+                    table
+                    payload
+                    table)
+                [
+                    "scope", box scope
+                    "from", box fact.FactId
+                    "to", box legacy
+                    "payload", box (JsonSerializer.Serialize({ fact with FactId = legacy }, FactStorageJson.options))
+                ]
+
+        do! copy TestTable true
+        do! copy taintTable false
+        return legacy
+    }
+
+    // A scope as an upgrading deployment finds it: a restricted fact, a fact
+    // computed from it (its evidence naming it, `fact:<legacy id>`), both
+    // under their legacy ids; a surfaceable fact held twice, under its
+    // recomputed id and its legacy one; and a fact already current.
+    let seed () = async {
+        let target = store ()
+        let scope = newScope ()
+
+        let! restricted =
+            assertFact target scope {
+                draftFor "uk" "revenue" "sha256:aa" 100m with
+                    Disclosure = Restricted RekeyPolicy
+            }
+
+        let restrictedLegacy = IFactStoreContract.legacyFactId restricted
+
+        let! derived =
+            assertFact target scope {
+                draftFor "uk" "margin" "sha256:bb" 10m with
+                    Evidence = {
+                        ResultRef = None
+                        InputHashes = [ FactInput.ofFactId restrictedLegacy ]
+                        TriggerRef = None
+                    }
+            }
+
+        let! twice = assertFact target scope (draftFor "fr" "revenue" "sha256:cc" 90m)
+        let! current = assertFact target scope (draftFor "de" "revenue" "sha256:dd" 80m)
+        let! restrictedAtRest = toLegacy scope restricted
+        let! derivedAtRest = toLegacy scope derived
+        let! twiceLegacy = duplicateUnderLegacy scope twice
+
+        return
+            target,
+            scope,
+            {|
+                Restricted = restrictedAtRest
+                Derived = derivedAtRest
+                Twice = twice
+                TwiceLegacy = twiceLegacy
+                Current = current
+            |}
+    }
+
+    let migrated (report: Result<FactIdMigrationReport, string>) =
+        match report with
+        | Ok r -> r
+        | Error e -> failtestf "expected the migration to run, got %s" e
+
+    testList "Phase 1586 — the id migration re-keys the disclosure-taint index (live)" [
+
+        testCaseAsync "every node moves with its fact, a dropped row's node goes, and the walk answers as before"
+        <| async {
+            let! target, scope, at = seed ()
+            let! before = taintRows scope
+            let! idsBefore = factIds scope
+
+            Expect.equal (before |> Map.keys |> Set.ofSeq) idsBefore "seeded: one node per stored row"
+
+            Expect.equal
+                (inheritedAt (indexOf before) at.Derived.FactId)
+                [ RekeyPolicy ]
+                "seeded: the derived fact inherits the restriction through its legacy input"
+
+            let! report = FactStoreMigration.migrateIds target scope false
+            let r = migrated report
+            Expect.equal r.Rekeyed 3 "the two legacy facts and the legacy copy moved"
+
+            let! after = taintRows scope
+            let! idsAfter = factIds scope
+            let restrictedNow = Fact.computeFor at.Restricted
+            let derivedNow = Fact.computeFor at.Derived
+            let keys = after |> Map.keys |> Set.ofSeq
+
+            // What the run found, before any expectation: the measurement.
+            printfn
+                "taint rekey: %d rows, %d nodes; orphans %A; missing %A; stale fact inputs %A"
+                idsAfter.Count
+                keys.Count
+                (Set.difference keys idsAfter |> Set.toList)
+                (Set.difference idsAfter keys |> Set.toList)
+                (after
+                 |> Map.toList
+                 |> List.collect (fun (factId, node) ->
+                     DisclosureTaintNode.namedInputs node
+                     |> List.filter (fun named -> not (keys.Contains named))
+                     |> List.map (fun named -> factId, named)))
+
+            Expect.equal
+                idsAfter
+                (Set [ restrictedNow; derivedNow; at.Twice.FactId; at.Current.FactId ])
+                "the table holds the recomputed ids, the legacy copy dropped"
+
+            Expect.equal keys idsAfter "one node per stored row: none left under an old id, none missing"
+
+            Expect.equal after[restrictedNow] before[at.Restricted.FactId] "the restricted fact's node moved whole"
+
+            Expect.equal
+                (DisclosureTaintNode.namedInputs after[derivedNow])
+                [ restrictedNow ]
+                "the derived fact's evidence input follows the fact it names"
+
+            Expect.equal after[at.Twice.FactId] before[at.Twice.FactId] "the copy kept under its own id is untouched"
+            Expect.equal after[at.Current.FactId] before[at.Current.FactId] "a current fact's node is untouched"
+
+            for previous, now in
+                [
+                    at.Restricted.FactId, restrictedNow
+                    at.Derived.FactId, derivedNow
+                    at.TwiceLegacy, at.Twice.FactId
+                    at.Current.FactId, at.Current.FactId
+                ] do
+                Expect.equal
+                    (inheritedAt (indexOf after) now)
+                    (inheritedAt (indexOf before) previous)
+                    $"the walk at {now} answers as it did at {previous}"
+
+            // The store's own read finds nothing to record.
+            let! read = (target :> IDisclosureTaintIndexSource).ReadTaintIndex(TestScope.resolved scope)
+            let! afterRead = taintRows scope
+            Expect.equal afterRead after "the store's read recorded no node: none was missing"
+            Expect.equal (DisclosureTaintIndex.toEntries read) (Map.toList after) "and reads the moved nodes"
+
+            Expect.equal (inheritedAt read derivedNow) [ RekeyPolicy ] "a gated check still carries the restriction"
+        }
+
+        testCaseAsync "a dry run moves no node, and a second run changes nothing"
+        <| async {
+            let! target, scope, _ = seed ()
+            let! before = taintRows scope
+
+            let! dry = FactStoreMigration.migrateIds target scope true
+            Expect.isTrue (migrated dry).DryRun "a dry run"
+            let! afterDry = taintRows scope
+            Expect.equal afterDry before "a dry run writes no taint row"
+
+            let! _ = FactStoreMigration.migrateIds target scope false
+            let! once = taintRows scope
+            let! again = FactStoreMigration.migrateIds target scope false
+            Expect.equal (migrated again).Rekeyed 0 "a second run plans nothing"
+            let! twice = taintRows scope
+            Expect.equal twice once "and leaves every node as the first run did"
+        }
+    ]
+
+/// The taint re-key's live list: one Pending case without
+/// `TOOLUP_TEST_POSTGRES`, never Failed.
+let taintRekeyTests =
+    match Environment.GetEnvironmentVariable "TOOLUP_TEST_POSTGRES" with
+    | null
+    | "" ->
+        testList "Phase 1586 — the id migration re-keys the disclosure-taint index (live)" [
+            ptestCase "skipped — TOOLUP_TEST_POSTGRES not set" <| fun _ -> ()
+        ]
+    | conn -> taintRekeyLive conn
