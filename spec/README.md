@@ -1,6 +1,6 @@
 # forge composition profile
 
-This folder publishes **forge's composition profile**, `server-app-host` 8.10: the vocabulary a composition carries when
+This folder publishes **forge's composition profile**, `server-app-host` 8.11: the vocabulary a composition carries when
 forge is the evaluator it reduces to. It is a profile of the
 [App-composition wire specification](https://github.com/Fuaran-Build/fuaran-app-composition-specification), format
 version 1, which registers it in its §8.5 and names this folder as its home. forge is the evaluator Fuaran app
@@ -77,7 +77,9 @@ no modelled store, as before.
 whether it has it. No composition changes.
 8.9 adds the key a host signs its grounding certificates with to the environment profile, judged by the
 `validate-config` check: unset is admitted in a local loopback run only. No composition changes.
-8.10 restates the environment profile in format 0.2 of the environment contract: carrying settings, conditional
+8.10 lets a subscription addressed to an audience name its operational recipients by a setting
+(`operationalRecipientsSetting`), the alternative to listing them. Every 8.9 composition is unchanged.
+8.11 restates the environment profile in format 0.2 of the environment contract: carrying settings, conditional
 requiredness, the shared cache, two new slot demands, the settings a composition names, where each JSON document starts,
 and the start refusal, as data. No composition changes.
 

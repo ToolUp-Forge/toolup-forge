@@ -9,7 +9,7 @@ layers, companion slots and settings forge composes, registered as found on forg
 
 ## Which profile version this release satisfies
 
-**This release of forge satisfies `server-app-host` 8.10**, the version in `spec/composition-profile.md`, its
+**This release of forge satisfies `server-app-host` 8.11**, the version in `spec/composition-profile.md`, its
 registry and its fixture manifest. The profile is versioned with the surface it describes, so the version a forge
 release satisfies is the one in that release's own `spec/` folder. Pin a profile version, not a forge commit; a
 profile version moves only when its vocabulary does (§P1 of the profile).
@@ -336,12 +336,22 @@ or has a public base URL. A signer registered by a factory is judged by its pres
 only from an instance. The composition root reads the setting through `ConfigResolution.tryValue` and builds its
 signer over it; see [the migration page](../migrations/1585-grounding-certificate-signing-key.md).
 
-8.10 restates the environment profile in format 0.2 of the environment contract. The data now says, as members, what
-8.9 said only in prose: the settings that carry each dependency (`carriedBy`); the issuer `TOOLUP_AUTH_MODE=oidc`
+8.10 lets a subscription addressed to an audience name its operational recipients by a setting (§P3.14, §P4.105,
+§P4.122, §P9.5): the OPTIONAL member `operationalRecipientsSetting`, the alternative to `operationalRecipients`. An
+evaluator reduces it to the same `SubscriptionAudience.OperationalRecipientUserIds`, reading the setting when the host
+starts and splitting its value at commas, so forge's reporting packages do not change for it. Giving both forms is the
+new class `subscription-operational-recipients-twice`; the setting beside no audience, or a name no environment can
+hold, is `subscription-operational-recipients-unfit`. An absent or empty setting is a start-up finding naming the
+subscription and the setting, never a refused start, and the subscription then records its failures on the run and the
+audit trail only. The environment profile's data gains no setting, since the setting's name is the composition's. It is
+additive: a composition without the member keeps its verdict and its meaning.
+
+8.11 restates the environment profile in format 0.2 of the environment contract. The data now says, as members, what
+8.10 said only in prose: the settings that carry each dependency (`carriedBy`); the issuer `TOOLUP_AUTH_MODE=oidc`
 requires (`requiredWhen`, listing each letter case); a shared cache whenever `TOOLUP_DISTRIBUTED_LOCK` is `redis`
-(`appliesWhen`); a model service for `aiProvider` and a delivery service for `transactionalSink`; the three settings a
-composition names (`namedBy`); where each JSON check's document starts (`fromOpeningLine`); and exit code 134 as the
-start the host refuses. No host behaviour changes. A reader of format 0.2 refuses the 0.1 data, so a tool that read 8.9
+(`appliesWhen`); a model service for `aiProvider` and a delivery service for `transactionalSink`; the four settings a
+composition names (`namedBy`, `operationalRecipientsSetting`'s among them); where each JSON check's document starts (`fromOpeningLine`); and exit code 134 as the
+start the host refuses. No host behaviour changes. A reader of format 0.2 refuses the 0.1 data, so a tool that read 8.10
 moves to 0.2 with it. Three things 0.2 still cannot say are stated in §P9 instead: a JSON check's document at the
 default log level, which log lines precede; a configuration profile as a posture's value; and a slot whose dependency
 depends on the implementation composed.
@@ -422,8 +432,8 @@ stated. The three compose steps and the two routes the kind reduces to must reso
 zone is bound to nothing: forge realises no narrative cadence.
 
 **A subscription's audience.** `standingSubscription.audience` is bound to `StandingReportSubscription.Audience` and
-`standingSubscription.operationalRecipients` to `SubscriptionAudience.OperationalRecipientUserIds`, each of which must
-resolve.
+`standingSubscription.operationalRecipients` and `standingSubscription.operationalRecipientsSetting` to
+`SubscriptionAudience.OperationalRecipientUserIds`, each of which must resolve.
 
 **The answer gate.** Each token of `answerGate.mode` is bound to a case of `AnswerGateMode`, and the binding names the
 case a composition with no gate means, which must be the case `off` is bound to. Every case of that union must be one of

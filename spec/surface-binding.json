@@ -1,6 +1,6 @@
 {
   "profile": "server-app-host",
-  "profileVersion": "8.10",
+  "profileVersion": "8.11",
   "note": "forge's binding of the profile's registered tokens to its own composable surface. Not part of the wire format and not normative for any other evaluator: a token is a wire spelling, and this file says which forge type, field or builder each one reduces to. It also names the parts of forge's reflected surface the profile deliberately does not register, each with its reason, so a forge release that grows its surface fails the surface check until the profile either registers the addition or says here why it does not.",
   "bases": {
     "serverApp": { "assembly": "ToolUp.Platform.Server", "type": "ToolUp.Platform.Compose.ServerApp" },
@@ -621,6 +621,12 @@
     },
     "operationalRecipients": {
       "reducesTo": "The OperationalRecipientUserIds of the subscription's SubscriptionAudience: the identities a run's terminal failure is sent to, through the address book as named recipients are, in place of the audience. Absent, it is the empty list and a failure is recorded on the run and in the audit trail only (profile section P4.105).",
+      "assembly": "ToolUp.Reporting.Core",
+      "type": "ToolUp.Reporting.SubscriptionAudience",
+      "member": "OperationalRecipientUserIds"
+    },
+    "operationalRecipientsSetting": {
+      "reducesTo": "The same OperationalRecipientUserIds, read from the setting the member names when the host starts: the value is the identities separated by commas, each with its surrounding whitespace dropped and a blank one skipped, so a deployment names who is told without editing the composition. Read once, a change takes effect at the next start. An absent setting, or one naming nobody, is a start-up finding naming the subscription and the setting, never a refused start, and the list is then empty, so a failure is recorded on the run and in the audit trail only (profile sections P3.14 and P9.5). The setting is the composition's, so the member is bound here and not under settings.",
       "assembly": "ToolUp.Reporting.Core",
       "type": "ToolUp.Reporting.SubscriptionAudience",
       "member": "OperationalRecipientUserIds"
