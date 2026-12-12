@@ -8,7 +8,7 @@ Shared types — referenced by both `Server` and `Client`. Source ships under `f
 
 ### `AISlotFills`
 
-The AI companion's three shell slots (`ToolUp.AI.Client`, Phase 1074): `AIAssistant:
+The AI companion's three shell slots (`ToolUp.AI.Client`): `AIAssistant:
 SlotFill<AIAssistantClientBranding>` (a `Name`, a typed `Icon: ReactElement`, `ShowSidePanel`),
 `AISettings: SlotFill<ModuleLabel>` and `PlatformAIKeys: SlotFill<ModuleLabel>`.
 `AISlotFills.defaults` is the built-in family, `AISlotFills.empty` none of it, and
@@ -243,7 +243,7 @@ and AIProviderResponse = {
 and AIProviderMessage = {
     Role: string                // "user" | "assistant" | "system"
     Content: string             // plain-text body; for multipart messages, the concatenated text parts
-    Parts: AIContentPart list   // multimodal content blocks (Phase 6o); [] for plain-text messages
+    Parts: AIContentPart list   // multimodal content blocks; [] for plain-text messages
 }
 
 and AIProviderToolCall = {
@@ -395,7 +395,7 @@ recorded on its verdict (`VerifiedNumber.AdmittedBy`):
 | `GroundedValue` | `grounded-value` | It is a Fact in scope's value at the precision the number states. |
 | `DerivedTotal` | `derived-total` | It is a total a fact tool computed from Facts all in scope, for a metric declared `Additive`, within the declared tolerance. |
 | `CitableReference reference` | `citable-reference` | It is the value of a reference a tool returned in the turn (written `<kind>:<id>`) that resolved current through the `ICitableReferenceKind` the deployment registered: the registry and the terms the narrative grounding gate uses. A `knowledge:` passage names a document, never a figure. |
-| `DeclaredComparison kind` | `comparison:<kind>` | It is a difference, a percentage change, a ratio or a share the gate re-derives from two Facts in scope with the same metric, or from a Fact and an additive total it is an input of; or a ratio of two Facts of different metrics (revenue over orders, an average order value), stated as a plain number. It must agree within half a unit in the number's last stated place (`NumericFidelity.comparisonTolerance`). A percentage is compared only with a percentage change or a share. |
+| `DeclaredComparison kind` | `comparison:<kind>` | It is a difference, a percentage change, a ratio or a share the gate re-derives from two Facts in scope with the same metric, or from a Fact and an additive total it is an input of; or a ratio of two Facts of different metrics (revenue over orders, an average order value), stated as a plain number. It must agree within half a unit in the number's last stated place (`NumericFidelity.comparisonTolerance`). A percentage is compared only with a percentage change or a share. A percentage change of one subject over two periods the turn orders (`AnswerTurn.PeriodStarts`, read off a fact tool's result) is over the earlier period alone; between subjects, or where the order is unknown, it is re-derived both ways. An unsigned percentage ("fell 20%") states a change's magnitude; a signed one agrees only in its own direction. |
 | `InstructionEcho` | `instruction-echo` | It is a whole number the user's message states, counting the same noun ("the top 3 categories" when asked for the top three categories). |
 | `ToolResultCount` | `tool-result-count` | It is a whole number a fact tool's result in the turn states, counting the same noun: "the chart shows 7 points" when the drawing tool's result says it read 7 point(s). |
 | `StructuralCount` | `structural-count` | It is a whole number equal to the distinct subjects of the Facts the answer's grounded values matched, the items of a list or the rows of a table in the answer, or the rows of a table in the turn's tool results. |

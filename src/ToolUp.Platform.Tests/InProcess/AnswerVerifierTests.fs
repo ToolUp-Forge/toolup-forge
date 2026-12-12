@@ -549,6 +549,7 @@ module private Corpus =
     let turnOf (case: CorpusCase) : AnswerTurn = {
         Facts = case.ToolResults |> List.collect toolResultFacts
         Subjects = case.ToolResults |> List.collect toolResultSubjects |> Map.ofList
+        PeriodStarts = case.ToolResults |> List.collect toolResultPeriodStarts |> Map.ofList
         References =
             case.References
             |> List.map (fun (reference, renderings, value) -> {
@@ -1559,6 +1560,141 @@ let tests =
                     (verdict "Revenue per order was 2375%.").Unmatched
                     1
                     "a ratio of two metrics is stated as a plain number"
+            }
+        ]
+
+        testList "a percentage is no difference, and a change over time has its earlier period for a base" [
+            // A turn as the assistant handler assembles it from one fact
+            // tool's result: each fact with its subject and period start.
+            let periodTurn (facts: (string * string * string * string * string) list) : AnswerTurn =
+                let result =
+                    facts
+                    |> List.map (fun (factId, subject, metric, rendering, periodFrom) ->
+                        sprintf
+                            """{"factId":"%s","subject":"%s","metric":"%s","rendering":"%s","periodFrom":"%s"}"""
+                            factId
+                            subject
+                            metric
+                            rendering
+                            periodFrom)
+                    |> String.concat ","
+                    |> sprintf """{"facts":[%s]}"""
+
+                {
+                    AnswerTurn.ofFacts (toolResultFacts result) with
+                        Subjects = toolResultSubjects result |> Map.ofList
+                        PeriodStarts = toolResultPeriodStarts result |> Map.ofList
+                }
+
+            let admittedIn (turn: AnswerTurn) (answer: string) =
+                (NumericFidelity.verifyTurn answer turn None "Strict").Unmatched = 0
+
+            let january = "2026-01-01T00:00:00.0000000Z"
+            let february = "2026-02-01T00:00:00.0000000Z"
+
+            test "a tool result's period starts are read off it, as UTC instants" {
+                let content =
+                    """{"facts":[{"factId":"p1","periodFrom":"2026-01-01T00:00:00.0000000Z"},{"factId":"p2","periodFrom":"not an instant"},{"periodFrom":"2026-02-01T00:00:00Z"}]}"""
+
+                Expect.equal
+                    (toolResultPeriodStarts content)
+                    [ "p1", System.DateTime(2026, 1, 1, 0, 0, 0, System.DateTimeKind.Utc) ]
+                    "one fact with a parseable start"
+
+                Expect.equal
+                    (toolResultPeriodStarts content |> List.map (snd >> _.Kind))
+                    [ System.DateTimeKind.Utc ]
+                    "read as UTC"
+            }
+
+            test "a difference of two percentages is never stated as a percentage" {
+                let turn =
+                    AnswerTurn.ofFacts [ scoped "m1" "10%" "margin"; scoped "m2" "15%" "margin" ]
+
+                Expect.isFalse (admittedIn turn "The margin rose 5%.") "a five-point move is no 5% change"
+                Expect.isTrue (admittedIn turn "The margin rose 50%.") "the relative change is"
+            }
+
+            test "a difference is stated as a plain number, a percentage change as a percentage" {
+                let turn =
+                    AnswerTurn.ofFacts [ scoped "r1" "100" "revenue"; scoped "r2" "105" "revenue" ]
+
+                Expect.isFalse (admittedIn turn "Revenue rose 500%.") "the difference of 5 is no 500%"
+                Expect.isTrue (admittedIn turn "Revenue rose by 5.") "the difference"
+                Expect.isTrue (admittedIn turn "Revenue rose by £5.") "the difference in currency"
+                Expect.isTrue (admittedIn turn "Revenue rose 5%.") "the percentage change"
+            }
+
+            test "a change of one subject over two periods is over the earlier period, whatever order the facts came in" {
+                let turn =
+                    periodTurn [
+                        "p2", "site/north", "revenue", "80", february
+                        "p1", "site/north", "revenue", "100", january
+                    ]
+
+                Expect.isFalse (admittedIn turn "Revenue fell 25%.") "the later period is no base"
+                Expect.isFalse (admittedIn turn "Revenue moved +20%.") "a stated rise contradicts the drop"
+                Expect.isTrue (admittedIn turn "Revenue moved -20%.") "the signed drop"
+                Expect.isTrue (admittedIn turn "Revenue fell 20%.") "the unsigned drop"
+
+                Expect.equal
+                    ((NumericFidelity.verifyTurn "Revenue fell 20%." turn None "Strict").Numbers
+                     |> List.map _.AdmittedBy)
+                    [ Some(DeclaredComparison ComparisonKind.PercentageChange) ]
+                    "admitted as a percentage change"
+            }
+
+            test "a rise of one subject over two periods admits no stated fall" {
+                let turn =
+                    periodTurn [
+                        "p1", "site/north", "revenue", "100", january
+                        "p2", "site/north", "revenue", "125", february
+                    ]
+
+                Expect.isTrue (admittedIn turn "Revenue rose 25%.") "the unsigned rise"
+                Expect.isTrue (admittedIn turn "Revenue moved +25%.") "the signed rise"
+                Expect.isFalse (admittedIn turn "Revenue moved -25%.") "a stated fall contradicts the rise"
+                Expect.isFalse (admittedIn turn "Revenue fell 20%.") "the later period is no base"
+            }
+
+            test "a change from a negative earlier period is over its magnitude" {
+                let turn =
+                    periodTurn [
+                        "p1", "site/north", "profit", "-100", january
+                        "p2", "site/north", "profit", "-80", february
+                    ]
+
+                Expect.isTrue (admittedIn turn "The loss narrowed, profit up +20%.") "a loss narrowing is a rise"
+                Expect.isFalse (admittedIn turn "Profit moved -20%.") "and no fall"
+            }
+
+            test "two subjects on one period compare both ways" {
+                let turn =
+                    periodTurn [
+                        "a", "region/a", "revenue", "100", january
+                        "b", "region/b", "revenue", "80", january
+                    ]
+
+                Expect.isTrue (admittedIn turn "Region A is 25% above Region B.") "A over B"
+                Expect.isTrue (admittedIn turn "Region B is 20% below Region A.") "B under A"
+                Expect.isTrue (admittedIn turn "Region B is -20% on Region A.") "B under A, signed"
+            }
+
+            test "where period order is unknown a change of one subject compares both ways" {
+                let unordered =
+                    periodTurn [
+                        "p1", "site/north", "revenue", "100", january
+                        "p2", "site/north", "revenue", "80", january
+                    ]
+
+                let unstated = {
+                    unordered with
+                        PeriodStarts = Map.empty
+                }
+
+                for turn, label in [ unordered, "one period start"; unstated, "no period starts" ] do
+                    Expect.isTrue (admittedIn turn "Revenue fell 25%.") (sprintf "%s: one direction" label)
+                    Expect.isTrue (admittedIn turn "Revenue fell 20%.") (sprintf "%s: the other" label)
             }
         ]
 
