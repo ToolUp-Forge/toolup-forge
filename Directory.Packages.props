@@ -14,19 +14,21 @@
     <FuaranComputeVersion>0.50.1</FuaranComputeVersion>
     <!-- The Fuaran-DB repository's pin, for Fuaran.DB (the dataset model and
          its pipeline check; ToolUp.Facts.Server only). Public: a release on
-         nuget.org. 0.6.0 is built on the pins above: every Fuaran.Core
-         package it depends on floors at 0.46.0, and Fuaran.Compute.DataFrame
-         at 0.50.1, so the graph holds one version of each (the
-         FuaranCoResolution row refuses a second). The core package only: no
-         provider, session or dialect. -->
-    <FuaranDbVersion>0.6.0</FuaranDbVersion>
+         nuget.org. 0.7.0 tightens what the policy admits and widens two closed
+         unions (PolicyRefusal, and Construct in the provider), and is built on
+         the pins above: every Fuaran.Core package it depends on floors at
+         0.46.0, and Fuaran.Compute.DataFrame at 0.50.1, so the graph holds one
+         version of each (the FuaranCoResolution row refuses a second). The
+         core package only: no provider, session or dialect. -->
+    <FuaranDbVersion>0.7.0</FuaranDbVersion>
     <!-- The fuaran-facts repository's pin, for Fuaran.Facts: the Fact kernel,
          its identity rule, codec, laws, definitions and rendering standard,
          which ToolUp.Platform.Core and ToolUp.Facts.Core build on. Public: a
-         release on nuget.org. 0.4.0 adds ModelledFact (Fact wire specification
-         v1, revision 1.4) on the same Fuaran.Core.Text and Fuaran.Core.Unit
-         0.46.0 floors as 0.3.0. -->
-    <FuaranFactsVersion>0.4.0</FuaranFactsVersion>
+         release on nuget.org. 0.4.1 reads the Fact wire specification v1 at
+         revision 1.5 (a duplicate key or a non-canonical order is refused in
+         every document) on the same Fuaran.Core.Text and Fuaran.Core.Unit
+         0.46.0 floors as 0.4.0, with no public type or signature changed. -->
+    <FuaranFactsVersion>0.4.1</FuaranFactsVersion>
     <!-- The fuaran-method-cards repository's pin, for Fuaran.MethodCards: the
          method card specification's card type, codec, rules and hash, which
          ToolUp.Facts.Core's method registry reads cards as. Public: a release
