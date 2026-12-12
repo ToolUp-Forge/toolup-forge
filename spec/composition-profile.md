@@ -1,6 +1,6 @@
 # forge composition profile — `server-app-host`
 
-**Profile version 8.11.** forge's evaluator profile of the **App-composition wire specification, format version 1**
+**Profile version 8.12.** forge's evaluator profile of the **App-composition wire specification, format version 1**
 (<https://github.com/Fuaran-Build/fuaran-app-composition-specification>, cited throughout as *core*). Sections §P1–§P9 are **normative** within this profile. §P0 and Appendix P-A
 are not.
 
@@ -47,7 +47,7 @@ Each shape this profile fills in is the core's, cited by its section: the root (
 | | |
 |---|---|
 | Profile identifier | `server-app-host` |
-| Profile version | 8.11 |
+| Profile version | 8.12 |
 | Profile kind | vocabulary (core §8.6) |
 | Core | App-composition wire specification, format version 1 — <https://github.com/Fuaran-Build/fuaran-app-composition-specification> |
 | Core version | 1 |
@@ -746,6 +746,21 @@ and a dependency that depends on the implementation a slot composes (§P9.3). No
 class changes, and no host behaviour. It is additive: every 8.10 composition encodes byte for byte as before and is valid
 at 8.11 with the same verdict and the same meaning. A reader of format 0.2 refuses 0.1 data, so a tool that read the
 8.10 data moves to format 0.2 with it.
+
+**8.11 → 8.12 lets one narrative run be served on several pages, each in its own form, additively.** Since 7.13 a
+narrative served one `page`: its latest narrative at a literal route, or, with `pageCapture`, the narrative published
+under the address a captured route names. A composition that adopted the addressed form lost the latest page, its
+entry point, and none could give a report an address that outlives the next one. 8.12 adds the OPTIONAL member `pages` to
+§P3.4, a set of entries each naming a `pageRef` and its form from the new closed vocabulary §P2.34: `latest`, the run's
+newest narrative; `dated`, the narrative published under the address a capture names, exactly as `pageCapture` selects
+it; and `permalink`, the one narrative stored under the id a capture names. §P4.23 is restated to hold every page a
+narrative serves in either form, and three refusal classes are added: two pages of one form on one run
+(`narrative-page-form-twice`), a dated or permalink page that names no capture (`narrative-page-capture-absent`), and
+the set beside `page` (`narrative-pages-beside-page`). A latest page at a captured route, a capture its page's route
+does not carry, and one page named by two narratives stay `narrative-page-invalid`; a dated page on a run published
+under no address is `narrative-malformed` (§P4.24), as `pageCapture` without one is; and §P4.22 and §P4.99 read each page
+of the set as they read `page`. Every 8.11 composition carries no `pages`, so it encodes byte for byte as before and is
+valid at 8.12 with the same verdict and the same meaning, and a host serves its pages as before.
 
 ## §P2. Token vocabularies
 
@@ -1470,6 +1485,18 @@ Which store keeps a composition's published model outputs (8.7, §P3.27).
 A token outside this set is `token-unregistered`. Where the database is, and how the host reaches it, is deployment
 configuration the composition does not carry, as it is for the fact tier's backend (§P2.5).
 
+### §P2.34 `groundedNarrative.pages.form` — **closed**
+
+How a page a narrative declares in its `pages` selects the narrative it serves (8.12, §P3.4).
+
+| Token | The page serves | Capture |
+|---|---|---|
+| `latest` | The newest narrative the run published, in the reader's scope, as `page` alone serves it. | absent |
+| `dated` | The narrative the run published under the address equal to the capture's value, as `pageCapture` selects it (7.13). | REQUIRED |
+| `permalink` | The one narrative of the run stored under the id equal to the capture's value, whatever the run published after it. | REQUIRED |
+
+A token outside this set is `token-unregistered`.
+
 ## §P3. Profile-only node kinds
 
 All of them are declared by this profile and none exists in the core (core §5.9). A `core` reader
@@ -1687,6 +1714,7 @@ reader from an application user:
 | `page` | string | OPTIONAL |
 | `address` | string | OPTIONAL (7.13); absent when the narrative is published under no address |
 | `pageCapture` | string | OPTIONAL (7.13); carried only beside `page` and `address` |
+| `pages` | array of page entry objects | OPTIONAL (8.12); absent beside `page` (§P4.23), never empty |
 | `cadence` | string | OPTIONAL; carried exactly when `runsAs` is (6.3, §P4.24) |
 | `timeZone` | string | OPTIONAL (7.16); carried only beside `cadence` (§P4.24); absent when the cadence is read in UTC |
 | `runsAs` | string | OPTIONAL; carried exactly when `cadence` is (6.3, §P4.24) |
@@ -1695,6 +1723,14 @@ reader from an application user:
 
 A section object is `{ "id": string, "heading": string, "guidance": string }`, all three REQUIRED, in
 that order.
+
+A page entry object (8.12), its members in this order:
+
+| Member | Type | Presence |
+|---|---|---|
+| `page` | string | REQUIRED; the `id` of a declared `pageRef` (§P4.22) |
+| `form` | profile token (§P2.34) | REQUIRED |
+| `capture` | string | REQUIRED when `form` is `dated` or `permalink`; absent beside `latest` (§P4.23) |
 
 A trigger object, its members in this order:
 
@@ -1735,7 +1771,7 @@ surface may disclose. The node's `id` is the run's stable key. Its one admissibl
     declares stays, in the template's order, and one the composition does not list keeps the template's guidance.
 
   What stays the application's is everything a deployment decides: `displayName`, `principal`, `title`, the metrics
-  and tables that enqueue the run, `tags`, `surface`, `page`, `cadence`, `timeZone` and `runsAs`, `triggers` and
+  and tables that enqueue the run, `tags`, `surface`, `page`, `pages`, `cadence`, `timeZone` and `runsAs`, `triggers` and
   `allowsConjecture`, and the narrative's children. Without `template`, `prompt` and `sections` are the narrative's own
   and every rule reads as before 7.10.
 - `dependsOnMetrics` are the ids of the registered metrics the narrative is written from. A host
@@ -1760,6 +1796,20 @@ surface may disclose. The node's `id` is the run's stable key. Its one admissibl
   reader the audience refuses is refused exactly as on a page at a literal route, so the answer never says whether
   something was published there. On forge it is `ServedNarrative.Capture`, read through the same publication read and
   audience gate as the latest narrative.
+- `pages`, when present (8.12), is the set of pages the run is served on, each entry naming a `pageRef` by its `id` and
+  the `form` (§P2.34) in which that page selects the narrative it serves. A `latest` page serves the run's newest
+  narrative, as `page` alone does. A `dated` page serves the narrative the run published under the address equal to the
+  value of its `capture`, a `{name}` capture of the page's route, exactly as `pageCapture` selects it. A `permalink` page
+  serves the one narrative of the run stored under the id equal to that value, published with an address or without one,
+  whatever the run published after it: the id is the one a host gives the narrative when it stores it, so a permalink
+  outlives the next run, and an id another run's narrative is stored under, one stored in another scope and one naming
+  nothing are all missing alike. Each page is served to the readers its own audience admits, in each reader's own scope,
+  and answers a value that selects nothing, and a reader its audience refuses, as a `dated` page does. One run serves at
+  most one page of each form (§P4.23). The set is the single-page members said another way: a narrative carries
+  `page`, with `pageCapture` beside it, or `pages`, never both (§P4.23). Entries are kept in the order written, which
+  carries no meaning, since each page is served at its own route. On forge each entry is a `DeclaredPage` whose
+  `ServedNarrative.Capture` is absent for `latest`, `NarrativeCapture.ByAddress` over the capture for `dated`, and
+  `NarrativeCapture.ById` over it for `permalink`.
 - `cadence`, when present, is a five-field cron expression (§P4.62) on each tick of which the host runs the
   narrative, as the `subscriptionPrincipal` named by `runsAs` (6.3): the run reads and publishes in the scope
   the host's resolver maps that principal to, exactly as a pull or a watch runs as one (§P3.8). A schedule has
@@ -3043,22 +3093,37 @@ bound — a scheduler to enqueue it on — is the evaluator's completeness quest
 
 A `groundedNarrative`'s `moduleId` is the `id` of a `moduleRef` in the composition; every `onCommit`
 entry is the `id` of a fact table some `moduleRef` declares; every `dependsOnMetrics` entry is the `id`
-of a metric some `moduleRef` registers in its `metricDefinitions`; `page`, when present, is the `id`
-of a `pageRef`; and `runsAs`, when present, is the `id` of a `subscriptionPrincipal` (6.3). A narrative naming
-something the composition does not declare would read, or publish to, something that is not there, or run as
-nobody.
+of a metric some `moduleRef` registers in its `metricDefinitions`; `page`, when present, and the `page` of every entry
+of `pages` (8.12) is the `id` of a `pageRef`; and `runsAs`, when present, is the `id` of a `subscriptionPrincipal`
+(6.3). A narrative naming something the composition does not declare would read, or publish to, something that is not
+there, or run as nobody.
 
-### §P4.23 A narrative serves one page at a literal route — `narrative-page-invalid`
+### §P4.23 A narrative's pages each select its narrative one way — `narrative-page-invalid`, `narrative-page-form-twice`, `narrative-page-capture-absent`, `narrative-pages-beside-page`
 
-The `pageRef` a `groundedNarrative` names as its `page` has a route with no `{name}` capture, unless the narrative
-carries `pageCapture` (7.13); and no two `groundedNarrative`s name the same `page`. The page serves the run's LATEST
-narrative: a captured route names a family of pages that no single narrative chooses between, and two runs serving one
-page would give it two latest narratives.
+A `groundedNarrative` serves its `page`, or each page its `pages` names (8.12). This rule holds each of them, in either
+form, and refuses under the class it names:
 
-A narrative carrying `pageCapture` names a `page` whose route has a `{name}` capture of that name (7.13): the capture
-chooses between the narratives the run published, one per address, so the family of pages has one narrative for each.
-A `pageCapture` beside no `page`, or naming a capture its page's route does not have, selects by a value no request
-could ever carry.
+- **A latest page at a captured route** — `narrative-page-invalid`. The `pageRef` a narrative names as its `page`, with
+  no `pageCapture`, or as a `latest` entry, has a route with no `{name}` capture. The page serves the run's LATEST
+  narrative, and a captured route names a family of pages that no single narrative chooses between.
+- **A capture the page's route does not carry** — `narrative-page-invalid`. A `pageCapture` (7.13), or the `capture` of a
+  `dated` or `permalink` entry, is the name of a `{name}` capture of its page's route, and a `pageCapture` stands beside a
+  `page`. The capture chooses between the narratives the run published, one per address or one per stored id, so the
+  family of pages has one narrative for each; a capture the route lacks selects by a value no request could ever carry.
+- **One page named twice** — `narrative-page-invalid`. No page is named by two narratives, nor twice by one, whether as
+  a `page` or in an entry of `pages`: two runs serving one page would give it two latest narratives, and one page
+  selecting two ways would answer one request twice.
+- **Two pages of one form** — `narrative-page-form-twice`. A narrative's `pages` holds at most one entry of each form
+  (8.12). Two pages of one form serve the same narratives at two routes, so a reader could not tell which address is the
+  report's, and a link to one would not be a link to it.
+- **A dated or permalink page selected by no capture** — `narrative-page-capture-absent`. An entry whose `form` is
+  `dated` or `permalink` carries a `capture` (8.12). Without one the page names no value to select its narrative by, so
+  it would serve none, or every one at once.
+- **The set beside the single-page members** — `narrative-pages-beside-page`. A narrative carries `page` or `pages`,
+  never both (8.12): the set says where the run is served, and a second statement beside it would say it twice, with
+  nothing to tell a host which is meant.
+
+Each fault is refused once for the narrative that commits it, and one page named twice once for the page.
 
 ### §P4.24 A narrative is well-formed — `narrative-malformed`
 
@@ -3086,9 +3151,9 @@ and a re-wording of nothing, are malformed before any template is read.
 A narrative carrying `knowledgeReads` (7.11) names at least one collection, and no collection twice: a read of nothing
 is the absent member spelled a second way, and a collection named twice is one read twice.
 
-A narrative carrying `address` (7.13) names it in §P3.20's grammar for `seed`, and one carrying `pageCapture` carries
-`address` beside it and is not empty: a page selecting by an address no run publishes under would answer every request
-as missing.
+A narrative carrying `address` (7.13) names it in §P3.20's grammar for `seed`, and one carrying `pageCapture`, or a
+`dated` entry in its `pages` (8.12), carries `address` beside it, and its `pageCapture` is not empty: a page selecting by
+an address no run publishes under would answer every request as missing.
 
 ### §P4.25 A funding composes over model inference — `ai-funding-tier-absent`
 
@@ -3703,9 +3768,10 @@ narrative reaches (7.11), read as §P2.7 reads it of a page's reader:
 
 - `public` admits any narrative;
 - `authenticated` admits a narrative whose `surface` keeps it among the deployment's identified users — `retrieval`,
-  `toolResult`, `narrativePublication`, `browse` or `teamPublication` (§P2.9) — that serves no `page` whose audience is
-  `public` or `publication`, and that no `standingSubscription` with a `digest` carries out of the deployment by email,
-  as the narrative of the `reportProducer` its `producer` or a `further` entry names (§P3.14);
+  `toolResult`, `narrativePublication`, `browse` or `teamPublication` (§P2.9) — that serves no page, as its `page` or in
+  its `pages` (8.12), whose audience is `public` or `publication`, and that no `standingSubscription` with a `digest`
+  carries out of the deployment by email, as the narrative of the `reportProducer` its `producer` or a `further` entry
+  names (§P3.14);
 - `scope`, `client` and `publication` admit no narrative: a narrative is published to the readers of the scope it runs
   in, not only to the roles, the relationship or the readers such a collection is confined to.
 

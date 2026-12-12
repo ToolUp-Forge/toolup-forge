@@ -3,7 +3,7 @@
   "formatVersion": 1,
   "profile": "server-app-host",
   "profileKind": "vocabulary",
-  "profileVersion": "8.11",
+  "profileVersion": "8.12",
   "registry": "../registry.json",
   "conformanceFamilies": [
     "document",
@@ -1526,6 +1526,88 @@
       "reject": "narrative-malformed",
       "detect": "profile",
       "description": "Two grounded narratives breaking section P4.24's address clause (7.13): one selects its page's narrative by a capture its route has but carries no address to select it by; the other names its address function with one segment, outside section P3.20's grammar for seed. Every other member is well formed and the page rule (section P4.23) is met."
+    },
+    {
+      "id": "profile-server-app-host/grounded-narrative-pages",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "round-trip",
+      "file": "profile-server-app-host/grounded-narrative-pages.json",
+      "sha256": "bf4cc79d6e6166da32f831b510107b916ee55ebbba6d3a3987d12ae44ba0dcca",
+      "description": "One grounded narrative served on three pages over one run (8.12, sections P3.4 and P4.23): its latest narrative at the literal route insights/latest, the narrative published for a day at insights/{date}, selected by the date capture against the address Trade.Narratives.reportDay computes, and one narrative by its stored id at insights/by-id/{id}; beside it a narrative in the single-page form, serving its latest narrative at board/daily as before 8.12. Synthetic: no application's composition is copied. An emitter that drops the set, writes an entry's members out of order or reorders the entries fails it."
+    },
+    {
+      "id": "profile-server-app-host/reject-narrative-page-form-twice",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-narrative-page-form-twice.json",
+      "sha256": "6be328e95c947d1f52510d3fa92d2884486a8ffa6d44a96d16c3ba6015fad3d7",
+      "reject": "narrative-page-form-twice",
+      "detect": "profile",
+      "description": "The three-page narrative with a second dated entry, on its own page insights/week/{date} (section P4.23, 8.12). Every page is declared and named once and every capture is its route's; two dated pages over one run would answer one address twice."
+    },
+    {
+      "id": "profile-server-app-host/reject-narrative-page-capture-absent",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-narrative-page-capture-absent.json",
+      "sha256": "bcbba837ff41f4240c177892928220b63aa0a3ae290fe70d121baefd95ed5ed0",
+      "reject": "narrative-page-capture-absent",
+      "detect": "profile",
+      "description": "The three-page narrative whose permalink entry names no capture (sections P3.4 and P4.23, 8.12). The page's route insights/by-id/{id} captures a segment; an entry that names none selects the stored narrative by nothing a request carries."
+    },
+    {
+      "id": "profile-server-app-host/reject-narrative-pages-beside-page",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-narrative-pages-beside-page.json",
+      "sha256": "b359a0b400e2d5d8543f73d5e31da0379a3e10af06ec81afa4e09b2779f0841a",
+      "reject": "narrative-pages-beside-page",
+      "detect": "profile",
+      "description": "The three-page narrative carrying the single-page member page beside its set (sections P3.4 and P4.23, 8.12). Every page it names is declared once and every entry is well formed; the narrative says two things about where it is served."
+    },
+    {
+      "id": "profile-server-app-host/reject-narrative-pages-capture-undeclared",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-narrative-pages-capture-undeclared.json",
+      "sha256": "515b99d798383742390f99356eb2e9a2fda62744dda7d6ad303833746eabe8a3",
+      "reject": "narrative-page-invalid",
+      "detect": "profile",
+      "description": "The three-page narrative whose dated entry selects by the capture day, where its page's route insights/{date} captures date (section P4.23, 8.12). The narrative carries an address; no request could ever carry a day capture."
+    },
+    {
+      "id": "profile-server-app-host/reject-narrative-pages-page-twice",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-narrative-pages-page-twice.json",
+      "sha256": "955e173a106c49c5e0a4571c0f2f56060276373496b598725a1e5f25472a407f",
+      "reject": "narrative-page-invalid",
+      "detect": "profile",
+      "description": "The three-page narrative beside a single-page narrative naming its latest page insights/latest (section P4.23, 8.12). Each narrative is well formed on its own; one page served by two runs would have two latest narratives."
+    },
+    {
+      "id": "profile-server-app-host/reject-narrative-pages-dated-without-address",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-narrative-pages-dated-without-address.json",
+      "sha256": "253fc85d8adbf38364944cd3cd807d1d668d6588774a91824721b69d32194ef3",
+      "reject": "narrative-malformed",
+      "detect": "profile",
+      "description": "The three-page narrative with its address removed (section P4.24's address clause, 8.12). Every page is declared and every capture is its route's, so the page rule (section P4.23) is met; a dated page over a run published under no address would answer every request as missing."
     },
     {
       "id": "profile-server-app-host/reject-narrative-malformed",
